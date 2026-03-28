@@ -16,8 +16,12 @@ export const rendererConfig: UserConfig = {
   css: {
     devSourcemap: true
   },
+  server: {
+    watch: {
+      ignored: ['**/dist/**', '**/release/**']
+    }
+  },
   clearScreen: false
 };
 
 export default defineConfig(rendererConfig);
-
