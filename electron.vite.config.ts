@@ -1,0 +1,36 @@
+import { resolve } from 'node:path';
+
+import { defineConfig, externalizeDepsPlugin } from 'electron-vite';
+import { mergeConfig } from 'vite';
+
+import { rendererConfig } from './vite.config';
+
+export default defineConfig({
+  main: {
+    plugins: [externalizeDepsPlugin()],
+    build: {
+      outDir: 'dist/main',
+      sourcemap: true
+    }
+  },
+  preload: {
+    plugins: [externalizeDepsPlugin()],
+    build: {
+      outDir: 'dist/preload',
+      sourcemap: 'inline'
+    }
+  },
+  renderer: mergeConfig(rendererConfig, {
+    root: resolve(__dirname),
+    publicDir: false,
+    build: {
+      outDir: 'dist/renderer',
+      rollupOptions: {
+        input: {
+          app: resolve(__dirname, 'index.html')
+        }
+      }
+    }
+  })
+});
+
