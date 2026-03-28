@@ -1,0 +1,153 @@
+@config "../../tailwind.config.ts";
+@import "tailwindcss";
+
+:root {
+  --background: #0a0a0a;
+  --foreground: #f3f5fb;
+  --surface: rgba(17, 17, 22, 0.82);
+  --surface-elevated: rgba(24, 24, 31, 0.94);
+  --border: rgba(255, 255, 255, 0.08);
+  --muted: rgba(255, 255, 255, 0.05);
+  --muted-foreground: rgba(214, 219, 242, 0.58);
+  --accent: #7d5cff;
+  --accent-secondary: #3d8bff;
+  --success: #44d17f;
+  --danger: #ff6b8d;
+  --font-sans: "Space Grotesk Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-display: "Space Grotesk Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, monospace;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-surface: var(--surface);
+  --color-surface-elevated: var(--surface-elevated);
+  --color-border: var(--border);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-secondary: var(--accent-secondary);
+  --font-sans: var(--font-sans);
+  --font-display: var(--font-display);
+  --font-mono: var(--font-mono);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  overflow: hidden;
+  color: var(--foreground);
+  background:
+    radial-gradient(circle at top, rgba(125, 92, 255, 0.14), transparent 24%),
+    radial-gradient(circle at right, rgba(61, 139, 255, 0.12), transparent 20%),
+    linear-gradient(180deg, #101015 0%, var(--background) 24%, #060608 100%);
+  font-family: var(--font-sans);
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+}
+
+button,
+input {
+  font: inherit;
+}
+
+::selection {
+  background: rgba(125, 92, 255, 0.32);
+  color: white;
+}
+
+.panel-surface {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.03), rgba(255, 255, 255, 0.01)),
+    linear-gradient(180deg, rgba(7, 7, 9, 0.84), rgba(9, 9, 12, 0.96));
+  border: 1px solid var(--border);
+  box-shadow:
+    0 0 0 1px rgba(255, 255, 255, 0.02),
+    0 24px 60px rgba(0, 0, 0, 0.38),
+    inset 0 1px 0 rgba(255, 255, 255, 0.03);
+  backdrop-filter: blur(28px);
+}
+
+.panel-glow {
+  position: relative;
+}
+
+.panel-glow::before {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  z-index: -1;
+  border-radius: inherit;
+  background: linear-gradient(160deg, rgba(125, 92, 255, 0.16), transparent 25%, transparent 70%, rgba(61, 139, 255, 0.14));
+  opacity: 0.8;
+}
+
+.resize-handle {
+  position: relative;
+  height: 64px;
+  width: 4px;
+  border-radius: 9999px;
+  background: linear-gradient(180deg, transparent, rgba(255, 255, 255, 0.16), transparent);
+  transition: transform 180ms ease, background 180ms ease;
+}
+
+.group[data-resize-handle-active] .resize-handle,
+.group:hover .resize-handle {
+  transform: scaleY(1.08);
+  background: linear-gradient(180deg, rgba(125, 92, 255, 0.18), rgba(61, 139, 255, 0.62), rgba(125, 92, 255, 0.18));
+}
+
+.timeline-grid {
+  background-image:
+    linear-gradient(to right, rgba(255, 255, 255, 0.08) 1px, transparent 1px),
+    linear-gradient(to right, rgba(255, 255, 255, 0.035) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.055) 1px, transparent 1px);
+  background-size:
+    128px 100%,
+    32px 100%,
+    100% 68px;
+  background-position:
+    0 0,
+    0 0,
+    0 0;
+}
+
+.noise-overlay {
+  position: relative;
+}
+
+.noise-overlay::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0.08;
+  mix-blend-mode: soft-light;
+  background-image:
+    radial-gradient(circle at 25% 25%, rgba(255, 255, 255, 0.14) 0, transparent 36%),
+    radial-gradient(circle at 75% 55%, rgba(125, 92, 255, 0.12) 0, transparent 30%),
+    radial-gradient(circle at 50% 80%, rgba(61, 139, 255, 0.12) 0, transparent 24%);
+}
+
+.glass-chip {
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+
+.status-dot {
+  box-shadow:
+    0 0 0 4px rgba(68, 209, 127, 0.1),
+    0 0 24px rgba(68, 209, 127, 0.35);
+}
+
