@@ -2,9 +2,9 @@ import { Bot, CornerDownLeft, Sparkles } from 'lucide-react';
 
 import type { ChatMessage } from '@common/types';
 import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Separator } from '@/components/ui/separator';
+import { Textarea } from '@/components/ui/textarea';
 import { formatTimestamp } from '@/lib/utils';
 
 interface ChatPanelProps {
@@ -83,11 +83,11 @@ export function ChatPanel({
             void onSend();
           }}
         >
-          <Input
+          <Textarea
             value={draft}
             onChange={(event) => onDraftChange(event.target.value)}
             placeholder="Describe the mood, genre, or edit you want..."
-            className="h-12 rounded-2xl border-white/8 bg-black/20 px-4 text-sm text-foreground placeholder:text-muted-foreground focus-visible:border-accent/40 focus-visible:ring-accent/20"
+            className="rounded-2xl border-white/8 bg-black/20 px-4 text-sm text-foreground placeholder:text-muted-foreground focus-visible:border-accent/40 focus-visible:ring-accent/20"
           />
           <div className="flex items-center justify-between gap-3">
             <p className="text-xs leading-5 text-muted-foreground">
