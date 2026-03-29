@@ -19,7 +19,16 @@ interface GenerateMidiOptions {
   targetSections?: ArrangementSection[];
   intensity?: number;
   noteDensity?: number;
-  mood?: string;
+  mood?: 'chill' | 'focused' | 'emotional' | 'energetic';
+  harmonicStyle?: 'standard' | 'jazzy';
+}
+
+interface StyleProfile {
+  bassOctave: number;
+  hatEvery: number;
+  chordOctave: number;
+  includeSeventh: boolean;
+  patternName: string;
 }
 
 const NOTE_TO_SEMITONE: Record<string, number> = {
@@ -40,6 +49,30 @@ const NOTE_TO_SEMITONE: Record<string, number> = {
   'A#': 10,
   Bb: 10,
   B: 11
+};
+
+const STYLE_PROFILES: Record<GenerateMidiOptions['style'], StyleProfile> = {
+  lofi: {
+    bassOctave: 1,
+    hatEvery: 0.5,
+    chordOctave: 3,
+    includeSeventh: true,
+    patternName: 'dusty-loop'
+  },
+  hiphop: {
+    bassOctave: 1,
+    hatEvery: 0.25,
+    chordOctave: 3,
+    includeSeventh: false,
+    patternName: 'boom-bap'
+  },
+  cinematic: {
+    bassOctave: 2,
+    hatEvery: 1,
+    chordOctave: 4,
+    includeSeventh: true,
+    patternName: 'score-bed'
+  }
 };
 
 const SECTION_ORDER: ArrangementSectionConfig[] = [
@@ -90,23 +123,28 @@ function getRootMidi(tonic: string, octave: number): number {
   return 12 * (octave + 1) + (NOTE_TO_SEMITONE[tonic] ?? 9);
 }
 
-function getProgression(style: GenerateMidiOptions['style'], isMinor: boolean): number[] {
+function getProgression(
+  style: GenerateMidiOptions['style'],
+  isMinor: boolean,
+  mood: GenerateMidiOptions['mood']
+): number[] {
   if (style === 'cinematic') {
-    return isMinor ? [1, 6, 3, 7] : [1, 5, 6, 4];
+    return mood === 'emotional' ? [1, 6, 4, 5] : isMinor ? [1, 6, 3, 7] : [1, 5, 6, 4];
   }
 
   if (style === 'hiphop') {
-    return isMinor ? [1, 4, 6, 5] : [1, 6, 4, 5];
+    return mood === 'energetic' ? [1, 4, 5, 4] : isMinor ? [1, 4, 6, 5] : [1, 6, 4, 5];
   }
 
-  return isMinor ? [1, 6, 2, 5] : [1, 4, 5, 6];
+  return mood === 'emotional' ? [1, 3, 6, 4] : isMinor ? [1, 6, 2, 5] : [1, 4, 5, 6];
 }
 
 function getChordNotes(
   key: ReturnType<typeof parseKey>,
   degree: number,
   octave: number,
-  includeSeventh: boolean
+  includeSeventh: boolean,
+  harmonicStyle: GenerateMidiOptions['harmonicStyle']
 ): number[] {
   const tonicMidi = getRootMidi(key.tonic, octave);
   const degreeIndex = (degree - 1) % 7;
@@ -120,8 +158,12 @@ function getChordNotes(
     tonicMidi + (key.scale[fifthIndex] ?? 0)
   ];
 
-  if (includeSeventh) {
+  if (includeSeventh || harmonicStyle === 'jazzy') {
     notes.push(tonicMidi + (key.scale[seventhIndex] ?? 0));
+  }
+
+  if (harmonicStyle === 'jazzy') {
+    notes.push(root + 14);
   }
 
   return notes.sort((a, b) => a - b);
@@ -139,15 +181,9 @@ function getArrangement(durationBars: number): ArrangementSectionConfig[] {
 }
 
 function getSectionIntensity(section: ArrangementSection): number {
-  if (section === 'intro' || section === 'outro') {
-    return 0.55;
-  }
-  if (section === 'bridge') {
-    return 0.7;
-  }
-  if (section === 'chorus') {
-    return 1;
-  }
+  if (section === 'intro' || section === 'outro') return 0.52;
+  if (section === 'bridge') return 0.7;
+  if (section === 'chorus') return 1;
   return 0.8;
 }
 
@@ -167,22 +203,32 @@ function createClip(
   };
 }
 
-function generateDrumNotes(section: ArrangementSectionConfig, style: GenerateMidiOptions['style'], intensity: number): MidiNoteEvent[] {
+function generateDrumNotes(
+  section: ArrangementSectionConfig,
+  style: GenerateMidiOptions['style'],
+  intensity: number,
+  density: number
+): MidiNoteEvent[] {
   const notes: MidiNoteEvent[] = [];
+  const profile = STYLE_PROFILES[style];
   const barOffset = section.barStart - 1;
-  const hatEvery = style === 'hiphop' ? 0.25 : 0.5;
 
   for (let bar = 0; bar < section.barLength; bar += 1) {
     const start = barOffset + bar;
-    notes.push(note(36, start, 0.22, clamp(0.84 * intensity, 0.4, 1)));
+    notes.push(note(36, start, 0.22, clamp(0.8 * intensity, 0.35, 1)));
     notes.push(note(38, start + 0.5, 0.18, clamp(0.72 * intensity, 0.35, 1)));
 
-    if (style !== 'cinematic') {
-      notes.push(note(36, start + 0.75, 0.18, clamp(0.52 * intensity, 0.25, 0.9)));
+    if (density > 0.65 || style !== 'cinematic') {
+      notes.push(note(36, start + 0.75, 0.18, clamp(0.5 * intensity, 0.2, 0.95)));
     }
 
-    for (let step = 0; step < 1; step += hatEvery) {
-      notes.push(note(42, start + step, 0.08, clamp(0.42 + intensity * 0.3, 0.2, 0.92)));
+    if (density > 0.8 && style === 'hiphop') {
+      notes.push(note(38, start + 0.875, 0.12, clamp(0.56 * intensity, 0.24, 0.92)));
+    }
+
+    for (let step = 0; step < 1; step += profile.hatEvery) {
+      const hatVelocity = density > 0.75 ? 0.58 : 0.44;
+      notes.push(note(42, start + step, 0.08, clamp(hatVelocity + intensity * 0.24, 0.2, 0.95)));
     }
   }
 
@@ -194,17 +240,21 @@ function generateBassNotes(
   style: GenerateMidiOptions['style'],
   key: ReturnType<typeof parseKey>,
   progression: number[],
-  density: number
+  density: number,
+  mood: GenerateMidiOptions['mood']
 ): MidiNoteEvent[] {
   const notes: MidiNoteEvent[] = [];
-  const rootOctave = style === 'cinematic' ? 2 : 1;
+  const rootOctave = STYLE_PROFILES[style].bassOctave;
 
   for (let bar = 0; bar < section.barLength; bar += 1) {
     const chordDegree = progression[bar % progression.length] ?? 1;
-    const root = getChordNotes(key, chordDegree, rootOctave, false)[0] ?? getRootMidi(key.tonic, rootOctave);
+    const root = getChordNotes(key, chordDegree, rootOctave, false, 'standard')[0] ?? getRootMidi(key.tonic, rootOctave);
     const barTime = section.barStart - 1 + bar;
-    notes.push(note(root, barTime, 0.48, 0.72));
-    notes.push(note(root + (density > 0.6 ? 7 : 0), barTime + 0.5, 0.42, 0.58));
+    notes.push(note(root, barTime, style === 'cinematic' ? 0.96 : 0.48, 0.74));
+
+    if (density > 0.52) {
+      notes.push(note(root + (mood === 'emotional' ? 3 : 7), barTime + 0.5, 0.36, 0.56));
+    }
   }
 
   return notes;
@@ -215,19 +265,19 @@ function generateChordNotes(
   key: ReturnType<typeof parseKey>,
   progression: number[],
   style: GenerateMidiOptions['style'],
-  intensity: number
+  intensity: number,
+  harmonicStyle: GenerateMidiOptions['harmonicStyle']
 ): MidiNoteEvent[] {
   const notes: MidiNoteEvent[] = [];
-  const chordOctave = style === 'cinematic' ? 4 : 3;
-  const includeSeventh = style !== 'hiphop';
+  const profile = STYLE_PROFILES[style];
 
   for (let bar = 0; bar < section.barLength; bar += 2) {
     const degree = progression[Math.floor(bar / 2) % progression.length] ?? 1;
-    const chord = getChordNotes(key, degree, chordOctave, includeSeventh);
+    const chord = getChordNotes(key, degree, profile.chordOctave, profile.includeSeventh, harmonicStyle);
     const chordTime = section.barStart - 1 + bar;
 
-    chord.forEach((midi) => {
-      notes.push(note(midi, chordTime, 1.8, clamp(0.5 + intensity * 0.24, 0.3, 0.92)));
+    chord.forEach((midi, index) => {
+      notes.push(note(midi + (harmonicStyle === 'jazzy' && index === 0 ? -12 : 0), chordTime, 1.8, clamp(0.48 + intensity * 0.24, 0.3, 0.92)));
     });
   }
 
@@ -238,16 +288,17 @@ function generateTextureNotes(
   section: ArrangementSectionConfig,
   key: ReturnType<typeof parseKey>,
   progression: number[],
-  intensity: number
+  intensity: number,
+  harmonicStyle: GenerateMidiOptions['harmonicStyle']
 ): MidiNoteEvent[] {
   const notes: MidiNoteEvent[] = [];
 
   for (let bar = 0; bar < section.barLength; bar += 4) {
     const degree = progression[Math.floor(bar / 4) % progression.length] ?? 1;
-    const chord = getChordNotes(key, degree, 5, true);
+    const chord = getChordNotes(key, degree, 5, true, harmonicStyle);
     const barTime = section.barStart - 1 + bar;
     chord.slice(1).forEach((midi) => {
-      notes.push(note(midi, barTime, Math.max(2.5, section.barLength / 2), clamp(0.34 + intensity * 0.18, 0.2, 0.72)));
+      notes.push(note(midi, barTime, Math.max(2.5, section.barLength / 2), clamp(0.3 + intensity * 0.16, 0.18, 0.74)));
     });
   }
 
@@ -272,28 +323,31 @@ function buildSectionClip(
 ): MidiClip {
   const intensity = clamp((options.intensity ?? 0.72) * getSectionIntensity(section.section), 0.2, 1);
   const density = clamp(options.noteDensity ?? 0.58, 0.2, 1);
+  const harmonicStyle = options.harmonicStyle ?? 'standard';
+  const mood = options.mood ?? 'chill';
+  const patternPrefix = STYLE_PROFILES[options.style].patternName;
 
   if (track.type === 'drums') {
-    return createClip(section, `${options.style}-drums`, generateDrumNotes(section, options.style, intensity));
+    return createClip(section, `${patternPrefix}-drums`, generateDrumNotes(section, options.style, intensity, density));
   }
 
   if (track.type === 'bass') {
-    return createClip(section, `${options.style}-bass`, generateBassNotes(section, options.style, key, progression, density));
+    return createClip(section, `${patternPrefix}-bass`, generateBassNotes(section, options.style, key, progression, density, mood));
   }
 
   if (track.type === 'piano') {
-    return createClip(section, `${options.style}-chords`, generateChordNotes(section, key, progression, options.style, intensity));
+    return createClip(section, harmonicStyle === 'jazzy' ? 'jazzy-chords' : `${patternPrefix}-chords`, generateChordNotes(section, key, progression, options.style, intensity, harmonicStyle));
   }
 
   if (track.type === 'synth' || track.type === 'strings' || track.type === 'vocals') {
-    return createClip(section, `${options.style}-texture`, generateTextureNotes(section, key, progression, intensity));
+    return createClip(section, `${patternPrefix}-texture`, generateTextureNotes(section, key, progression, intensity, harmonicStyle));
   }
 
   if (track.type === 'fx' || track.type === 'other') {
-    return createClip(section, `${options.style}-fx`, generateFxNotes(section, key));
+    return createClip(section, `${patternPrefix}-fx`, generateFxNotes(section, key));
   }
 
-  return createClip(section, `${options.style}-fallback`, []);
+  return createClip(section, `${patternPrefix}-fallback`, []);
 }
 
 function mergeClips(
@@ -328,7 +382,7 @@ export function generateProjectMidi(
     ? arrangement.filter((section) => options.targetSections?.includes(section.section))
     : arrangement;
   const key = parseKey(project.key);
-  const progression = getProgression(options.style, key.isMinor);
+  const progression = getProgression(options.style, key.isMinor, options.mood);
 
   const tracks = project.tracks.map((track) => {
     if (options.targetTrackIds?.length && !options.targetTrackIds.includes(track.id)) {
@@ -346,7 +400,8 @@ export function generateProjectMidi(
         template: options.style,
         noteDensity: options.noteDensity ?? track.midiData?.noteDensity ?? 0.58,
         intensity: options.intensity ?? track.midiData?.intensity ?? 0.72,
-        registerHint: track.midiData?.registerHint ?? 'mid'
+        registerHint: track.midiData?.registerHint ?? 'mid',
+        mood: options.mood ?? track.midiData?.mood ?? 'chill'
       }
     };
   });
@@ -356,7 +411,9 @@ export function generateProjectMidi(
     tracks,
     metadata: {
       ...project.metadata,
-      style: options.style
+      style: options.style,
+      mood: options.mood ?? project.metadata.mood ?? 'chill',
+      harmonicStyle: options.harmonicStyle ?? project.metadata.harmonicStyle ?? 'standard'
     }
   };
 }

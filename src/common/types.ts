@@ -66,6 +66,7 @@ export interface TrackMidiData {
   noteDensity?: number;
   intensity?: number;
   registerHint?: 'low' | 'mid' | 'high';
+  mood?: 'chill' | 'focused' | 'emotional' | 'energetic';
 }
 
 export interface Track {
@@ -129,6 +130,15 @@ export interface AudioPlaybackState {
   lastLoadedProjectId?: string;
   error?: string;
 }
+
+export type GenerationStage =
+  | 'idle'
+  | 'interpreting'
+  | 'applying'
+  | 'generating'
+  | 'loading_audio'
+  | 'ready'
+  | 'error';
 
 export interface IpcResult<T> {
   success: boolean;

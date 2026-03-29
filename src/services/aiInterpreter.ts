@@ -7,39 +7,46 @@ import type { AIResponse, ArrangementSection, MusicAction, MusicProject, TrackTy
 const ACTION_SCHEMA = z.object({
   type: z.enum(['create_song', 'add_instrument', 'modify_section', 'adjust_track', 'change_tempo', 'change_key']),
   parameters: z.record(z.string(), z.any()),
-  reasoning: z.string().optional()
+  reasoning: z.string().min(1).optional()
 });
 
 const AI_RESPONSE_SCHEMA = z.object({
-  actions: z.array(ACTION_SCHEMA),
+  actions: z.array(ACTION_SCHEMA).min(1),
   explanation: z.string().min(1)
 });
 
 const SYSTEM_PROMPT = `
-You are an expert music command planner for an AI-native desktop DAW.
-Return only valid JSON with this shape:
+You are the music command planner for AI Music OS, an AI-native desktop DAW.
+Your job is to convert a user prompt into a small, deterministic list of JSON actions.
+
+Return JSON only with this exact shape:
 {
-  "actions": [{ "type": "...", "parameters": { ... }, "reasoning": "..." }],
-  "explanation": "..."
+  "actions": [
+    {
+      "type": "create_song | add_instrument | modify_section | adjust_track | change_tempo | change_key",
+      "parameters": { "..." : "..." },
+      "reasoning": "short reason"
+    }
+  ],
+  "explanation": "brief user-facing explanation"
 }
 
-Supported action types:
-- create_song
-- add_instrument
-- modify_section
-- adjust_track
-- change_tempo
-- change_key
-
-Rules:
-- Prefer compact action lists.
-- Use section names from: intro, verse, chorus, bridge, outro.
-- Track types should be one of: drums, bass, piano, synth, strings, vocals, fx, other.
-- For prompts like "punchier", raise intensity and noteDensity for drums.
-- For prompts like "more emotional", prefer piano/strings and chorus-focused changes.
-- If prompt implies a new full arrangement, include create_song.
-- explanation must be plain English, concise, and user-facing.
+Constraints:
+- Prefer 1-4 actions.
+- Supported sections: intro, verse, chorus, bridge, outro.
+- Supported track types: drums, bass, piano, synth, strings, vocals, fx, other.
+- Supported style values: lofi, hiphop, cinematic.
+- Supported moods: chill, focused, emotional, energetic.
+- If the user asks to create, generate, build, or make a song/beat, include create_song.
+- If the user names a BPM, include it in create_song or change_tempo.
+- If the user names a musical key, include change_key or key inside create_song.
+- For "punchier drums", use adjust_track with trackType=drums, intensity high, noteDensity higher.
+- For "jazzy chords", bias toward piano and emotional/chill moods with richer harmony.
+- For "add strings in the chorus", use add_instrument with trackType=strings and section=chorus.
+- Keep explanation concise and production-oriented.
 `.trim();
+
+const SECTION_NAMES: ArrangementSection[] = ['intro', 'verse', 'chorus', 'bridge', 'outro'];
 
 function cleanJsonResponse(raw: string): string {
   const fenced = raw.match(/```(?:json)?\s*([\s\S]*?)```/i);
@@ -48,11 +55,17 @@ function cleanJsonResponse(raw: string): string {
 
 function detectSection(prompt: string): ArrangementSection | undefined {
   const lowered = prompt.toLowerCase();
-  if (lowered.includes('intro')) return 'intro';
-  if (lowered.includes('verse')) return 'verse';
-  if (lowered.includes('chorus') || lowered.includes('hook')) return 'chorus';
-  if (lowered.includes('bridge')) return 'bridge';
-  if (lowered.includes('outro')) return 'outro';
+
+  for (const section of SECTION_NAMES) {
+    if (lowered.includes(section)) {
+      return section;
+    }
+  }
+
+  if (lowered.includes('hook')) {
+    return 'chorus';
+  }
+
   return undefined;
 }
 
@@ -60,7 +73,7 @@ function detectTrackType(prompt: string): TrackType | undefined {
   const lowered = prompt.toLowerCase();
   if (lowered.includes('drum') || lowered.includes('beat')) return 'drums';
   if (lowered.includes('bass')) return 'bass';
-  if (lowered.includes('piano') || lowered.includes('keys')) return 'piano';
+  if (lowered.includes('piano') || lowered.includes('keys') || lowered.includes('jazzy chords')) return 'piano';
   if (lowered.includes('pad') || lowered.includes('synth')) return 'synth';
   if (lowered.includes('string')) return 'strings';
   if (lowered.includes('vocal')) return 'vocals';
@@ -70,30 +83,42 @@ function detectTrackType(prompt: string): TrackType | undefined {
 
 function detectGenre(prompt: string): 'lofi' | 'hiphop' | 'cinematic' {
   const lowered = prompt.toLowerCase();
-  if (lowered.includes('cinematic') || lowered.includes('orchestra')) return 'cinematic';
-  if (lowered.includes('hip hop') || lowered.includes('hip-hop') || lowered.includes('trap')) return 'hiphop';
+  if (lowered.includes('cinematic') || lowered.includes('orchestra') || lowered.includes('score')) return 'cinematic';
+  if (lowered.includes('hip hop') || lowered.includes('hip-hop') || lowered.includes('boom bap') || lowered.includes('trap')) return 'hiphop';
   return 'lofi';
+}
+
+function detectMood(prompt: string): 'chill' | 'focused' | 'emotional' | 'energetic' {
+  const lowered = prompt.toLowerCase();
+  if (lowered.includes('emotional') || lowered.includes('warm')) return 'emotional';
+  if (lowered.includes('energetic') || lowered.includes('punchier') || lowered.includes('harder')) return 'energetic';
+  if (lowered.includes('focus') || lowered.includes('study')) return 'focused';
+  return 'chill';
 }
 
 function detectBpm(prompt: string, fallback: number): number {
   const match = prompt.match(/(\d{2,3})\s*bpm/i);
-  if (!match) return fallback;
-  return Number(match[1]);
+  return match?.[1] ? Number(match[1]) : fallback;
 }
 
 function detectKey(prompt: string, fallback: string): string {
   const match = prompt.match(/\b([A-G](?:#|b)?)\s*(major|minor)\b/i);
-  if (!match) return fallback;
-  const tonic = match[1];
-  const mode = match[2];
+  const tonic = match?.[1];
+  const mode = match?.[2];
+
   if (!tonic || !mode) {
     return fallback;
   }
+
   return `${tonic.toUpperCase()} ${mode[0]?.toUpperCase() ?? ''}${mode.slice(1).toLowerCase()}`;
 }
 
 function toJsonRecord(value: Record<string, unknown>): Record<string, JsonValue> {
   return value as Record<string, JsonValue>;
+}
+
+function hasTrack(project: MusicProject, type: TrackType): boolean {
+  return project.tracks.some((track) => track.type === type);
 }
 
 function fallbackInterpretPrompt(prompt: string, currentProject: MusicProject): AIResponse {
@@ -102,77 +127,91 @@ function fallbackInterpretPrompt(prompt: string, currentProject: MusicProject): 
   const section = detectSection(prompt);
   const trackType = detectTrackType(prompt);
   const genre = detectGenre(prompt);
-
-  if (
+  const mood = detectMood(prompt);
+  const bpm = detectBpm(prompt, currentProject.bpm);
+  const key = detectKey(prompt, currentProject.key);
+  const asksForCreation =
     lowered.includes('create') ||
     lowered.includes('make ') ||
     lowered.includes('build ') ||
-    lowered.includes('generate')
-  ) {
+    lowered.includes('generate') ||
+    lowered.includes('beat') ||
+    lowered.includes('song');
+
+  if (asksForCreation) {
     actions.push({
       type: 'create_song',
       parameters: toJsonRecord({
         genre,
-        bpm: detectBpm(prompt, currentProject.bpm),
-        key: detectKey(prompt, currentProject.key),
-        mood: lowered.includes('emotional') ? 'emotional' : lowered.includes('chill') ? 'chill' : 'focused',
-        lengthBars: currentProject.durationBars
+        bpm,
+        key,
+        mood,
+        lengthBars: currentProject.durationBars,
+        harmonicStyle: lowered.includes('jazzy') ? 'jazzy' : 'standard'
       }),
-      reasoning: 'The prompt reads like a full song-generation request.'
+      reasoning: 'The prompt requests a fresh arrangement or beat.'
     });
   }
 
-  if (lowered.includes('tempo') || lowered.includes('bpm')) {
+  if (!asksForCreation && (lowered.includes('tempo') || lowered.includes('bpm')) && bpm !== currentProject.bpm) {
     actions.push({
       type: 'change_tempo',
-      parameters: toJsonRecord({ bpm: detectBpm(prompt, currentProject.bpm) }),
-      reasoning: 'The prompt explicitly references tempo.'
+      parameters: toJsonRecord({ bpm }),
+      reasoning: 'The prompt directly changes tempo.'
     });
   }
 
-  if (lowered.includes('key') || lowered.includes('minor') || lowered.includes('major')) {
+  if (!asksForCreation && (lowered.includes('key') || lowered.includes('minor') || lowered.includes('major')) && key !== currentProject.key) {
     actions.push({
       type: 'change_key',
-      parameters: toJsonRecord({ key: detectKey(prompt, currentProject.key) }),
-      reasoning: 'The prompt implies a key center update.'
+      parameters: toJsonRecord({ key }),
+      reasoning: 'The prompt directly changes key.'
     });
   }
 
   if (lowered.includes('add ') || lowered.includes('bring in')) {
+    const requestedTrack = trackType ?? (lowered.includes('chord') ? 'piano' : 'strings');
     actions.push({
       type: 'add_instrument',
       parameters: toJsonRecord({
-        trackType: trackType ?? 'piano',
-        ...(section ? { section } : {})
+        trackType: requestedTrack,
+        ...(section ? { section } : {}),
+        mood
       }),
-      reasoning: 'The prompt asks for an additional instrument layer.'
+      reasoning: 'The prompt asks for another instrument layer.'
     });
   }
 
-  if (lowered.includes('punchier') || lowered.includes('more emotional') || lowered.includes('more energy')) {
+  if (lowered.includes('punchier') || lowered.includes('more emotional') || lowered.includes('jazzy')) {
+    const requestedTrack =
+      trackType ??
+      (lowered.includes('punchier') ? 'drums' : lowered.includes('jazzy') ? 'piano' : 'strings');
+
     actions.push({
       type: 'adjust_track',
       parameters: toJsonRecord({
-        trackType: trackType ?? (lowered.includes('punchier') ? 'drums' : 'piano'),
+        trackType: requestedTrack,
         ...(section ? { section } : {}),
-        intensity: lowered.includes('punchier') ? 0.95 : 0.82,
-        noteDensity: lowered.includes('punchier') ? 0.88 : 0.68,
-        ...(lowered.includes('emotional') ? { register: 'high' } : {})
+        intensity: lowered.includes('punchier') ? 0.96 : lowered.includes('emotional') ? 0.78 : 0.74,
+        noteDensity: lowered.includes('punchier') ? 0.9 : lowered.includes('jazzy') ? 0.68 : 0.56,
+        harmonicStyle: lowered.includes('jazzy') ? 'jazzy' : 'standard',
+        register: lowered.includes('emotional') ? 'high' : requestedTrack === 'bass' ? 'low' : 'mid'
       }),
-      reasoning: 'The prompt requests a musical character change on a track.'
+      reasoning: 'The prompt requests a change in musical character.'
     });
   }
 
-  if (section && (lowered.includes('section') || lowered.includes('chorus') || lowered.includes('verse'))) {
+  if (section && (lowered.includes('chorus') || lowered.includes('verse') || lowered.includes('bridge'))) {
     actions.push({
       type: 'modify_section',
       parameters: toJsonRecord({
         section,
         ...(trackType ? { trackType } : {}),
-        intensity: lowered.includes('lift') ? 0.92 : 0.74,
-        noteDensity: lowered.includes('less busy') ? 0.4 : 0.62
+        intensity: lowered.includes('lift') ? 0.9 : mood === 'energetic' ? 0.84 : 0.72,
+        noteDensity: lowered.includes('less busy') ? 0.38 : 0.6,
+        mood
       }),
-      reasoning: 'The prompt targets a specific section.'
+      reasoning: 'The prompt targets a specific section of the arrangement.'
     });
   }
 
@@ -181,19 +220,35 @@ function fallbackInterpretPrompt(prompt: string, currentProject: MusicProject): 
       type: 'create_song',
       parameters: toJsonRecord({
         genre,
-        bpm: detectBpm(prompt, currentProject.bpm),
-        key: detectKey(prompt, currentProject.key),
-        mood: 'chill',
-        lengthBars: currentProject.durationBars
+        bpm,
+        key,
+        mood,
+        lengthBars: currentProject.durationBars,
+        harmonicStyle: lowered.includes('jazzy') ? 'jazzy' : 'standard'
       }),
-      reasoning: 'Defaulting to song creation because the prompt describes a musical direction.'
+      reasoning: 'Defaulting to a full-song command because the prompt describes a musical direction.'
     });
+  }
+
+  if (actions.some((action) => action.type === 'create_song')) {
+    for (const coreTrack of ['drums', 'bass', 'piano', genre === 'cinematic' ? 'strings' : 'synth'] as TrackType[]) {
+      if (!hasTrack(currentProject, coreTrack)) {
+        actions.push({
+          type: 'add_instrument',
+          parameters: toJsonRecord({ trackType: coreTrack }),
+          reasoning: `Ensuring the core ${coreTrack} layer exists for the generated arrangement.`
+        });
+      }
+    }
   }
 
   return {
     provider: 'fallback',
     actions,
-    explanation: `Interpreted locally: ${actions.map((action) => action.type.replace('_', ' ')).join(', ')}.`
+    explanation:
+      actions.length > 1
+        ? `Built a ${genre} arrangement plan with ${actions.length} targeted steps for tempo, instrumentation, and musical feel.`
+        : `Built a focused ${genre} arrangement plan from your prompt.`
   };
 }
 
@@ -220,10 +275,14 @@ async function tryAnthropic(prompt: string, currentProject: MusicProject): Promi
             key: currentProject.key,
             durationBars: currentProject.durationBars,
             style: currentProject.metadata.style,
+            mood: currentProject.metadata.mood,
             tracks: currentProject.tracks.map((track) => ({
               name: track.name,
               type: track.type,
-              clips: track.midiData?.clips.map((clip) => clip.section) ?? []
+              clips: track.midiData?.clips.map((clip) => ({
+                section: clip.section,
+                pattern: clip.pattern
+              })) ?? []
             }))
           }
         })

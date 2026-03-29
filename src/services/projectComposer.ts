@@ -16,11 +16,24 @@ function normalizeStyle(value: unknown): 'lofi' | 'hiphop' | 'cinematic' {
     return 'cinematic';
   }
 
-  if (normalized.includes('hip') || normalized.includes('trap')) {
+  if (normalized.includes('hip') || normalized.includes('trap') || normalized.includes('boom')) {
     return 'hiphop';
   }
 
   return 'lofi';
+}
+
+function normalizeMood(value: unknown): 'chill' | 'focused' | 'emotional' | 'energetic' {
+  if (typeof value !== 'string') {
+    return 'chill';
+  }
+
+  const normalized = value.toLowerCase();
+
+  if (normalized.includes('emotional') || normalized.includes('warm')) return 'emotional';
+  if (normalized.includes('energetic') || normalized.includes('punchy') || normalized.includes('hard')) return 'energetic';
+  if (normalized.includes('focus')) return 'focused';
+  return 'chill';
 }
 
 function normalizeSection(value: unknown): ArrangementSection | undefined {
@@ -57,17 +70,19 @@ function normalizeTrackType(value: unknown): TrackType {
   return 'other';
 }
 
-function createDefaultTrack(type: TrackType = 'other'): Track {
+function createDefaultTrack(type: TrackType = 'other', style: 'lofi' | 'hiphop' | 'cinematic' = 'lofi'): Track {
+  const baseTemplate = style === 'cinematic' ? 'cinematic' : style === 'hiphop' ? 'hiphop' : 'lofi';
+
   const trackMap: Record<TrackType, Omit<Track, 'id'>> = {
     drums: {
-      name: 'Drums',
+      name: style === 'cinematic' ? 'Percussion' : 'Drums',
       type: 'drums',
       color: '#ff7a59',
       volume: -3,
       pan: 0,
       muted: false,
       solo: false,
-      midiData: { clips: [], template: 'hiphop', noteDensity: 0.62, intensity: 0.78, registerHint: 'mid' }
+      midiData: { clips: [], template: baseTemplate, noteDensity: style === 'hiphop' ? 0.72 : 0.62, intensity: 0.78, registerHint: 'mid', mood: 'chill' }
     },
     bass: {
       name: 'Bass',
@@ -77,7 +92,7 @@ function createDefaultTrack(type: TrackType = 'other'): Track {
       pan: 0,
       muted: false,
       solo: false,
-      midiData: { clips: [], template: 'lofi', noteDensity: 0.52, intensity: 0.68, registerHint: 'low' }
+      midiData: { clips: [], template: baseTemplate, noteDensity: 0.52, intensity: 0.68, registerHint: 'low', mood: 'chill' }
     },
     piano: {
       name: 'Piano',
@@ -87,17 +102,17 @@ function createDefaultTrack(type: TrackType = 'other'): Track {
       pan: -0.12,
       muted: false,
       solo: false,
-      midiData: { clips: [], template: 'lofi', noteDensity: 0.56, intensity: 0.74, registerHint: 'mid' }
+      midiData: { clips: [], template: baseTemplate, noteDensity: 0.58, intensity: 0.74, registerHint: 'mid', mood: 'chill' }
     },
     synth: {
-      name: 'Synth',
+      name: style === 'lofi' ? 'Pads' : 'Synth',
       type: 'synth',
       color: '#b785ff',
       volume: -7,
       pan: 0.12,
       muted: false,
       solo: false,
-      midiData: { clips: [], template: 'lofi', noteDensity: 0.5, intensity: 0.7, registerHint: 'mid' }
+      midiData: { clips: [], template: baseTemplate, noteDensity: 0.48, intensity: 0.7, registerHint: 'mid', mood: 'chill' }
     },
     strings: {
       name: 'Strings',
@@ -107,7 +122,7 @@ function createDefaultTrack(type: TrackType = 'other'): Track {
       pan: 0.08,
       muted: false,
       solo: false,
-      midiData: { clips: [], template: 'cinematic', noteDensity: 0.48, intensity: 0.76, registerHint: 'high' }
+      midiData: { clips: [], template: 'cinematic', noteDensity: 0.46, intensity: 0.76, registerHint: 'high', mood: 'emotional' }
     },
     vocals: {
       name: 'Vocals',
@@ -117,7 +132,7 @@ function createDefaultTrack(type: TrackType = 'other'): Track {
       pan: 0,
       muted: false,
       solo: false,
-      midiData: { clips: [], template: 'lofi', noteDensity: 0.44, intensity: 0.66, registerHint: 'high' }
+      midiData: { clips: [], template: baseTemplate, noteDensity: 0.44, intensity: 0.66, registerHint: 'high', mood: 'emotional' }
     },
     fx: {
       name: 'FX',
@@ -127,7 +142,7 @@ function createDefaultTrack(type: TrackType = 'other'): Track {
       pan: 0.2,
       muted: false,
       solo: false,
-      midiData: { clips: [], template: 'lofi', noteDensity: 0.3, intensity: 0.5, registerHint: 'high' }
+      midiData: { clips: [], template: baseTemplate, noteDensity: 0.3, intensity: 0.5, registerHint: 'high', mood: 'focused' }
     },
     other: {
       name: 'Track',
@@ -137,7 +152,7 @@ function createDefaultTrack(type: TrackType = 'other'): Track {
       pan: 0,
       muted: false,
       solo: false,
-      midiData: { clips: [], template: 'lofi', noteDensity: 0.5, intensity: 0.6, registerHint: 'mid' }
+      midiData: { clips: [], template: baseTemplate, noteDensity: 0.5, intensity: 0.6, registerHint: 'mid', mood: 'focused' }
     }
   };
 
@@ -147,21 +162,39 @@ function createDefaultTrack(type: TrackType = 'other'): Track {
   };
 }
 
+function getCoreTracks(style: 'lofi' | 'hiphop' | 'cinematic'): TrackType[] {
+  if (style === 'cinematic') {
+    return ['drums', 'bass', 'piano', 'strings', 'fx'];
+  }
+
+  if (style === 'hiphop') {
+    return ['drums', 'bass', 'piano', 'synth', 'fx'];
+  }
+
+  return ['drums', 'bass', 'piano', 'synth', 'fx'];
+}
+
 function findTrack(project: MusicProject, target: unknown): Track | undefined {
   const type = normalizeTrackType(target);
   return project.tracks.find((track) => track.type === type || track.name.toLowerCase() === String(target).toLowerCase());
 }
 
-function ensureTrack(project: MusicProject, target: unknown): Track {
+function ensureTrack(project: MusicProject, target: unknown, style: 'lofi' | 'hiphop' | 'cinematic'): Track {
   const existing = findTrack(project, target);
 
   if (existing) {
     return existing;
   }
 
-  const nextTrack = createDefaultTrack(normalizeTrackType(target));
+  const nextTrack = createDefaultTrack(normalizeTrackType(target), style);
   project.tracks = [...project.tracks, nextTrack];
   return nextTrack;
+}
+
+function normalizeCoreTrackSet(project: MusicProject, style: 'lofi' | 'hiphop' | 'cinematic'): void {
+  for (const trackType of getCoreTracks(style)) {
+    ensureTrack(project, trackType, style);
+  }
 }
 
 export function applyActionsToProject(project: MusicProject, actions: MusicAction[]): MusicProject {
@@ -170,15 +203,19 @@ export function applyActionsToProject(project: MusicProject, actions: MusicActio
   const targetSections = new Set<ArrangementSection>();
   let regenerateAll = false;
   let style = normalizeStyle(nextProject.metadata.style);
+  let mood = normalizeMood(nextProject.metadata.mood);
   let intensity = 0.72;
   let noteDensity = 0.58;
+  let harmonicStyle: 'standard' | 'jazzy' = nextProject.metadata.harmonicStyle === 'jazzy' ? 'jazzy' : 'standard';
 
   ensureArrangement(nextProject);
 
-  actions.forEach((action) => {
+  for (const action of actions) {
     switch (action.type) {
       case 'create_song': {
         style = normalizeStyle(action.parameters.genre ?? action.parameters.style ?? nextProject.metadata.style);
+        mood = normalizeMood(action.parameters.mood ?? nextProject.metadata.mood);
+        harmonicStyle = action.parameters.harmonicStyle === 'jazzy' ? 'jazzy' : harmonicStyle;
         nextProject.bpm = typeof action.parameters.bpm === 'number' ? action.parameters.bpm : nextProject.bpm;
         nextProject.key =
           typeof action.parameters.key === 'string' && action.parameters.key.length > 0
@@ -189,12 +226,22 @@ export function applyActionsToProject(project: MusicProject, actions: MusicActio
             ? Math.max(16, Math.round(action.parameters.lengthBars))
             : nextProject.durationBars;
         nextProject.metadata.style = style;
-        nextProject.metadata.mood = typeof action.parameters.mood === 'string' ? action.parameters.mood : 'chill';
+        nextProject.metadata.mood = mood;
+        nextProject.metadata.harmonicStyle = harmonicStyle;
+        normalizeCoreTrackSet(nextProject, style);
         regenerateAll = true;
         break;
       }
       case 'add_instrument': {
-        const nextTrack = ensureTrack(nextProject, action.parameters.trackType ?? action.parameters.instrument);
+        const nextTrack = ensureTrack(nextProject, action.parameters.trackType ?? action.parameters.instrument, style);
+        nextTrack.midiData = {
+          clips: nextTrack.midiData?.clips ?? [],
+          template: style,
+          noteDensity: nextTrack.midiData?.noteDensity ?? noteDensity,
+          intensity: nextTrack.midiData?.intensity ?? intensity,
+          registerHint: nextTrack.midiData?.registerHint ?? 'mid',
+          mood
+        };
         targetTrackIds.add(nextTrack.id);
         const section = normalizeSection(action.parameters.section);
         if (section) {
@@ -216,6 +263,7 @@ export function applyActionsToProject(project: MusicProject, actions: MusicActio
           noteDensity = action.parameters.noteDensity;
         }
 
+        mood = normalizeMood(action.parameters.mood ?? mood);
         const targetTrack = findTrack(nextProject, action.parameters.trackType ?? action.parameters.trackName);
         if (targetTrack) {
           targetTrackIds.add(targetTrack.id);
@@ -223,7 +271,7 @@ export function applyActionsToProject(project: MusicProject, actions: MusicActio
         break;
       }
       case 'adjust_track': {
-        const targetTrack = ensureTrack(nextProject, action.parameters.trackType ?? action.parameters.trackName);
+        const targetTrack = ensureTrack(nextProject, action.parameters.trackType ?? action.parameters.trackName, style);
         targetTrackIds.add(targetTrack.id);
 
         targetTrack.midiData = {
@@ -242,8 +290,13 @@ export function applyActionsToProject(project: MusicProject, actions: MusicActio
             action.parameters.register === 'mid' ||
             action.parameters.register === 'high'
               ? action.parameters.register
-              : targetTrack.midiData?.registerHint ?? 'mid'
+              : targetTrack.midiData?.registerHint ?? 'mid',
+          mood: normalizeMood(action.parameters.mood ?? targetTrack.midiData?.mood ?? mood)
         };
+
+        if (action.parameters.harmonicStyle === 'jazzy') {
+          harmonicStyle = 'jazzy';
+        }
 
         if (typeof action.parameters.volumeDelta === 'number') {
           targetTrack.volume = Math.max(-24, Math.min(6, targetTrack.volume + action.parameters.volumeDelta));
@@ -270,10 +323,12 @@ export function applyActionsToProject(project: MusicProject, actions: MusicActio
         break;
       }
     }
-  });
+  }
 
   const generatedProject = generateProjectMidi(nextProject, {
     style,
+    mood,
+    harmonicStyle,
     intensity,
     noteDensity,
     ...(regenerateAll ? {} : targetTrackIds.size > 0 ? { targetTrackIds: [...targetTrackIds] } : {}),
@@ -282,6 +337,12 @@ export function applyActionsToProject(project: MusicProject, actions: MusicActio
 
   return {
     ...generatedProject,
+    metadata: {
+      ...generatedProject.metadata,
+      style,
+      mood,
+      harmonicStyle
+    },
     updatedAt: new Date().toISOString()
   };
 }

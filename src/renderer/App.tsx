@@ -83,6 +83,7 @@ export default function App() {
   const audioState = useAppStore((state) => state.audioState);
   const currentProject = useAppStore((state) => state.currentProject);
   const draft = useAppStore((state) => state.draft);
+  const generationStage = useAppStore((state) => state.generationStage);
   const initializeApp = useAppStore((state) => state.initializeApp);
   const isDirty = useAppStore((state) => state.isDirty);
   const isExporting = useAppStore((state) => state.isExporting);
@@ -92,6 +93,7 @@ export default function App() {
   const isSaving = useAppStore((state) => state.isSaving);
   const messages = useAppStore((state) => state.messages);
   const removeTrack = useAppStore((state) => state.removeTrack);
+  const regenerateLastPrompt = useAppStore((state) => state.regenerateLastPrompt);
   const runProjectAction = useAppStore((state) => state.runProjectAction);
   const saveCurrentProject = useAppStore((state) => state.saveCurrentProject);
   const seekPlayback = useAppStore((state) => state.seekPlayback);
@@ -218,9 +220,11 @@ export default function App() {
             <PanelSurface>
               <ChatPanel
                 draft={draft}
+                generationStage={generationStage}
                 isBusy={isBusy}
                 messages={messages}
                 onDraftChange={setDraft}
+                onRegenerate={regenerateLastPrompt}
                 onSend={sendChatMessage}
                 {...(currentProject?.name ? { projectName: currentProject.name } : {})}
               />

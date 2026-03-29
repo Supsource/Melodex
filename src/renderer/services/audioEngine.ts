@@ -9,7 +9,7 @@ interface DrumVoices {
 }
 
 interface TrackVoice {
-  synth?: Tone.PolySynth | Tone.MonoSynth | Tone.Synth;
+  synth?: Tone.PolySynth | Tone.MonoSynth | Tone.Synth | Tone.FMSynth | Tone.AMSynth;
   drums?: DrumVoices;
   gain: Tone.Gain;
   panner: Tone.Panner;
@@ -68,15 +68,26 @@ function createTrackVoice(track: Track): TrackVoice {
     return { synth, gain, panner };
   }
 
-  if (track.type === 'piano' || track.type === 'synth' || track.type === 'strings') {
+  if (track.type === 'piano') {
     const synth = new Tone.PolySynth(Tone.Synth, {
-      oscillator: { type: track.type === 'strings' ? 'sawtooth' : 'triangle' },
-      envelope: {
-        attack: track.type === 'strings' ? 0.12 : 0.03,
-        decay: 0.2,
-        sustain: 0.6,
-        release: track.type === 'strings' ? 1.2 : 0.8
-      }
+      oscillator: { type: 'triangle' },
+      envelope: { attack: 0.02, decay: 0.2, sustain: 0.55, release: 0.9 }
+    }).connect(panner);
+    return { synth, gain, panner };
+  }
+
+  if (track.type === 'synth') {
+    const synth = new Tone.AMSynth({
+      harmonicity: 1.5,
+      envelope: { attack: 0.06, decay: 0.15, sustain: 0.45, release: 0.8 }
+    }).connect(panner);
+    return { synth, gain, panner };
+  }
+
+  if (track.type === 'strings') {
+    const synth = new Tone.FMSynth({
+      harmonicity: 2.2,
+      envelope: { attack: 0.16, decay: 0.18, sustain: 0.65, release: 1.4 }
     }).connect(panner);
     return { synth, gain, panner };
   }
@@ -147,6 +158,20 @@ class AudioEngine {
     voices.hat.triggerAttackRelease('16n', time, noteEvent.velocity);
   }
 
+  private disposeVoices(): void {
+    this.voices.forEach((voice) => {
+      voice.synth?.dispose();
+      if (voice.drums) {
+        voice.drums.kick.dispose();
+        voice.drums.snare.dispose();
+        voice.drums.hat.dispose();
+      }
+      voice.panner.dispose();
+      voice.gain.dispose();
+    });
+    this.voices.clear();
+  }
+
   private scheduleTrack(track: Track, hasSolo: boolean): void {
     if (track.muted || (hasSolo && !track.solo)) {
       return;
@@ -175,30 +200,50 @@ class AudioEngine {
   }
 
   async loadProjectToAudio(project: MusicProject): Promise<void> {
-    await Tone.start();
-    this.dispose();
+    try {
+      await Tone.start();
+      this.transport.stop();
+      this.transport.cancel(0);
+      this.disposeVoices();
 
-    this.transport.bpm.value = project.bpm;
-    this.transport.cancel(0);
-    this.transport.position = 0;
-    this.transport.loop = true;
-    this.transport.loopEnd = barsToTransportTime(project.durationBars);
+      if (this.playheadInterval !== null) {
+        window.clearInterval(this.playheadInterval);
+        this.playheadInterval = null;
+      }
 
-    const hasSolo = project.tracks.some((track) => track.solo);
-    project.tracks.forEach((track) => {
-      this.scheduleTrack(track, hasSolo);
-    });
+      this.transport.bpm.rampTo(project.bpm, 0.05);
+      this.transport.position = 0;
+      this.transport.loop = true;
+      this.transport.loopEnd = barsToTransportTime(project.durationBars);
 
-    this.syncPlayhead(project);
-    this.publish({
-      isReady: true,
-      isPlaying: false,
-      currentPlayhead: 0,
-      lastLoadedProjectId: project.id
-    });
+      const hasSolo = project.tracks.some((track) => track.solo);
+      project.tracks.forEach((track) => {
+        this.scheduleTrack(track, hasSolo);
+      });
+
+      this.syncPlayhead(project);
+      this.publish({
+        isReady: true,
+        isPlaying: false,
+        currentPlayhead: 0,
+        lastLoadedProjectId: project.id
+      });
+    } catch (error) {
+      this.publish({
+        isReady: false,
+        isPlaying: false,
+        currentPlayhead: 0,
+        error: error instanceof Error ? error.message : 'Unable to load the audio engine.'
+      });
+      throw error;
+    }
   }
 
   async play(): Promise<void> {
+    if (this.transport.state === 'started') {
+      return;
+    }
+
     await Tone.start();
     this.transport.start();
     this.publish({
@@ -208,6 +253,10 @@ class AudioEngine {
   }
 
   pause(): void {
+    if (this.transport.state !== 'started') {
+      return;
+    }
+
     this.transport.pause();
     this.publish({
       ...this.state,
@@ -242,17 +291,7 @@ class AudioEngine {
       this.playheadInterval = null;
     }
 
-    this.voices.forEach((voice) => {
-      voice.synth?.dispose();
-      if (voice.drums) {
-        voice.drums.kick.dispose();
-        voice.drums.snare.dispose();
-        voice.drums.hat.dispose();
-      }
-      voice.panner.dispose();
-      voice.gain.dispose();
-    });
-    this.voices.clear();
+    this.disposeVoices();
 
     this.publish({
       ...this.state,
