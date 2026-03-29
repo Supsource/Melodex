@@ -1,0 +1,50 @@
+import type { AudioInstrumentId, TrackType } from './types';
+
+const AUDIO_INSTRUMENT_IDS: AudioInstrumentId[] = [
+  'acoustic_grand_piano',
+  'electric_bass_finger',
+  'pad_2_warm',
+  'string_ensemble_1',
+  'acoustic_guitar_nylon',
+  'electric_guitar_clean',
+  'choir_aahs',
+  'fx_4_atmosphere',
+  'synth_drum',
+  'fallback_drums',
+  'fallback_bass',
+  'fallback_piano',
+  'fallback_pad',
+  'fallback_strings',
+  'fallback_vocals',
+  'fallback_fx',
+  'fallback_generic'
+];
+
+export function defaultInstrumentForTrackType(type: TrackType): AudioInstrumentId {
+  switch (type) {
+    case 'drums':
+      return 'fallback_drums';
+    case 'bass':
+      return 'electric_bass_finger';
+    case 'piano':
+      return 'acoustic_grand_piano';
+    case 'synth':
+      return 'pad_2_warm';
+    case 'strings':
+      return 'string_ensemble_1';
+    case 'vocals':
+      return 'choir_aahs';
+    case 'fx':
+      return 'fx_4_atmosphere';
+    default:
+      return 'fallback_generic';
+  }
+}
+
+export function isSoundfontInstrumentId(instrumentId: AudioInstrumentId): boolean {
+  return !instrumentId.startsWith('fallback_');
+}
+
+export function isAudioInstrumentId(value: unknown): value is AudioInstrumentId {
+  return typeof value === 'string' && AUDIO_INSTRUMENT_IDS.includes(value as AudioInstrumentId);
+}
