@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 
+import { defaultInstrumentForTrackType } from '@common/audio';
 import type {
   AIResponse,
   AppInfo,
@@ -11,7 +12,7 @@ import type {
   Track,
   TrackType
 } from '@common/types';
-import { getDesktopApi } from '@/lib/ipc';
+import { getDesktopApi, hasElectronBridge } from '@/lib/ipc';
 import { audioEngine } from '@/services/audioEngine';
 import { applyActionsToProject } from '../../services/projectComposer';
 
@@ -103,6 +104,7 @@ function createTrack(type: TrackType = 'other'): Track {
     id: crypto.randomUUID(),
     name: names[type],
     type,
+    instrumentId: defaultInstrumentForTrackType(type),
     color: DEFAULT_TRACK_COLORS[type],
     volume: type === 'fx' ? -10 : -6,
     pan: 0,
@@ -133,7 +135,7 @@ async function reloadAudio(project: MusicProject | null): Promise<void> {
     return;
   }
 
-  await audioEngine.loadProjectToAudio(project);
+  await audioEngine.loadProject(project);
 }
 
 async function ensureProject(): Promise<MusicProject> {
@@ -231,7 +233,11 @@ export const useAppStore = create<AppState>((set, get) => ({
   audioState: {
     isReady: false,
     isPlaying: false,
-    currentPlayhead: 0
+    isInitializing: false,
+    isLoadingVoices: false,
+    engineMode: 'synth',
+    currentPlayhead: 0,
+    currentTimeSeconds: 0
   },
   currentProject: null,
   draft: '',
@@ -261,7 +267,9 @@ export const useAppStore = create<AppState>((set, get) => ({
       const info = await getDesktopApi().app.getInfo();
       set({
         appInfo: info,
-        statusLine: `${info.name} is ready on ${info.platform}.`
+        statusLine: hasElectronBridge()
+          ? 'Electron bridge connected.'
+          : 'Browser fallback mode.'
       });
     } finally {
       set({ isInitializing: false });
@@ -376,6 +384,15 @@ export const useAppStore = create<AppState>((set, get) => ({
       statusLine: 'Project updated.'
     });
 
+    if (
+      project.id === nextProject.id &&
+      project.bpm !== nextProject.bpm &&
+      project.durationBars === nextProject.durationBars &&
+      project.tracks === nextProject.tracks
+    ) {
+      audioEngine.setBPM(nextProject.bpm);
+    }
+
     await reloadAudio(nextProject);
   },
   async addTrack(type = 'other') {
@@ -443,6 +460,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
   async togglePlayback() {
+    await audioEngine.init();
+
     if (!get().audioState.isReady && get().currentProject) {
       await reloadAudio(get().currentProject);
     }
