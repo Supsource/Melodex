@@ -2,10 +2,22 @@ import type { HTMLAttributes } from 'react';
 
 import { cn } from '@/lib/utils';
 
-export function PanelSurface({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
+interface PanelSurfaceProps extends HTMLAttributes<HTMLDivElement> {
+  tone?: 'default' | 'dock';
+}
+
+export function PanelSurface({
+  className,
+  tone = 'default',
+  ...props
+}: PanelSurfaceProps) {
   return (
     <div
-      className={cn('panel-surface panel-glow flex h-full min-h-0 flex-col rounded-[28px]', className)}
+      className={cn(
+        'panel-surface flex h-full min-h-0 flex-col',
+        tone === 'default' ? 'panel-glow rounded-[28px]' : 'panel-surface--dock rounded-[18px]',
+        className
+      )}
       {...props}
     />
   );

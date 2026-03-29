@@ -177,13 +177,13 @@ export function TimelinePanel({
                   Start with a prompt
                 </h3>
                 <p className="mx-auto mt-3 max-w-md text-sm leading-6 text-muted-foreground">
-                  Generate tracks, arrange sections, and build the first playable loop directly into the timeline.
+                  Use the AI dock below to generate tracks, arrange sections, and build the first playable loop directly into the timeline.
                 </p>
                 <Button
                   className="mt-5 rounded-md px-5"
                   onClick={onStartFromPrompt}
                 >
-                  Generate First Arrangement
+                  Open Prompt in Dock
                 </Button>
               </div>
             </div>
