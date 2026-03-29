@@ -4,6 +4,7 @@ import { dirname } from 'node:path';
 
 import JSZip from 'jszip';
 
+import { defaultInstrumentForTrackType, isAudioInstrumentId } from '../common/audio';
 import {
   PROJECT_VERSION,
   type MusicProject,
@@ -133,6 +134,9 @@ function validateTrack(value: unknown, index: number): Track {
     id: assertString(value.id, `tracks[${index}].id`),
     name: assertString(value.name, `tracks[${index}].name`),
     type: assertString(value.type, `tracks[${index}].type`) as TrackType,
+    ...(isAudioInstrumentId(value.instrumentId)
+      ? { instrumentId: value.instrumentId }
+      : {}),
     color: assertString(value.color, `tracks[${index}].color`),
     volume: clamp(assertNumber(value.volume, `tracks[${index}].volume`), -60, 12),
     pan: clamp(assertNumber(value.pan, `tracks[${index}].pan`), -1, 1),
@@ -214,6 +218,7 @@ function createTrack(template: TrackTemplate): Track {
     id: randomUUID(),
     name: template.name,
     type: template.type,
+    instrumentId: defaultInstrumentForTrackType(template.type),
     color: template.color,
     volume: template.volume,
     pan: template.pan,
