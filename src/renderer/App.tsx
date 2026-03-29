@@ -124,6 +124,17 @@ export default function App() {
   const layout = readLayout();
 
   const isBusy = isInitializing || isLoading || isSaving || isExporting || isGenerating;
+  const audioStatusLabel = audioState.isInitializing
+    ? 'Initializing audio'
+    : audioState.isLoadingVoices
+      ? 'Loading soundfonts'
+      : audioState.isReady
+        ? audioState.engineMode === 'mixed'
+          ? 'Soundfonts + synth fallback ready'
+          : audioState.engineMode === 'soundfont'
+            ? 'Soundfonts ready'
+            : 'Tone synth fallback ready'
+        : 'Secure preload bridge active';
 
   useEffect(() => {
     void initializeApp();
@@ -318,7 +329,7 @@ export default function App() {
 
       <div className="pointer-events-none absolute bottom-3 left-1/2 flex -translate-x-1/2 items-center gap-2 rounded-md border border-white/8 bg-black/38 px-3 py-1 text-[10px] uppercase tracking-[0.18em] text-muted-foreground backdrop-blur-xl">
         <AudioLines className="size-3.5 text-foreground/55" />
-        {audioState.isReady ? 'Tone engine armed' : 'Secure preload bridge active'}
+        {audioStatusLabel}
       </div>
     </div>
   );
