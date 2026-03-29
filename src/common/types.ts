@@ -41,6 +41,27 @@ export type ActionType =
 export type JsonPrimitive = string | number | boolean | null;
 export type JsonValue = JsonPrimitive | JsonValue[] | { [key: string]: JsonValue };
 
+export type AudioInstrumentId =
+  | 'acoustic_grand_piano'
+  | 'electric_bass_finger'
+  | 'pad_2_warm'
+  | 'string_ensemble_1'
+  | 'acoustic_guitar_nylon'
+  | 'electric_guitar_clean'
+  | 'choir_aahs'
+  | 'fx_4_atmosphere'
+  | 'synth_drum'
+  | 'fallback_drums'
+  | 'fallback_bass'
+  | 'fallback_piano'
+  | 'fallback_pad'
+  | 'fallback_strings'
+  | 'fallback_vocals'
+  | 'fallback_fx'
+  | 'fallback_generic';
+
+export type AudioEngineMode = 'soundfont' | 'synth' | 'mixed';
+
 export interface MidiNoteEvent {
   id: string;
   pitch: string;
@@ -73,6 +94,7 @@ export interface Track {
   id: string;
   name: string;
   type: TrackType;
+  instrumentId?: AudioInstrumentId;
   color: string;
   volume: number;
   pan: number;
@@ -126,7 +148,11 @@ export interface AIResponse {
 export interface AudioPlaybackState {
   isReady: boolean;
   isPlaying: boolean;
+  isInitializing: boolean;
+  isLoadingVoices: boolean;
+  engineMode: AudioEngineMode;
   currentPlayhead: number;
+  currentTimeSeconds: number;
   lastLoadedProjectId?: string;
   error?: string;
 }
@@ -170,18 +196,21 @@ export interface DesktopBridge {
     openProject: () => Promise<IpcResult<MusicProject | null>>;
     saveProject: (project: MusicProject) => Promise<IpcResult<MusicProject | null>>;
     exportStems: (project: MusicProject) => Promise<IpcResult<null>>;
+    exportProject: (project: MusicProject) => Promise<IpcResult<null>>;
   };
   ai: {
-    interpretPrompt: (prompt: string, project: MusicProject) => Promise<IpcResult<AIResponse | null>>;
+    interpretPrompt: (prompt: string, project?: MusicProject) => Promise<IpcResult<AIResponse | null>>;
   };
   menu: {
     onAction: (listener: (action: MenuAction) => void) => () => void;
   };
 }
 
+export type ElectronBridge = DesktopBridge;
+
 declare global {
   interface Window {
-    aiMusicOS: DesktopBridge;
+    electron?: ElectronBridge;
   }
 }
 
