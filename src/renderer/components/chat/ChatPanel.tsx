@@ -13,6 +13,7 @@ interface ChatPanelProps {
   messages: ChatMessage[];
   onDraftChange: (value: string) => void;
   onSend: () => Promise<void>;
+  projectName?: string;
 }
 
 export function ChatPanel({
@@ -20,7 +21,8 @@ export function ChatPanel({
   isBusy,
   messages,
   onDraftChange,
-  onSend
+  onSend,
+  projectName
 }: ChatPanelProps) {
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -89,7 +91,9 @@ export function ChatPanel({
           />
           <div className="flex items-center justify-between gap-3">
             <p className="text-xs leading-5 text-muted-foreground">
-              Prompt-aware layout is ready. Audio generation and timeline edits plug in here next.
+              {projectName
+                ? `Project context armed for ${projectName}. Audio generation and timeline edits can plug into this real project next.`
+                : 'Prompt-aware layout is ready. Create or open a project to attach timeline and track context.'}
             </p>
             <Button
               type="submit"
