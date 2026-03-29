@@ -20,8 +20,8 @@ function buildBars(durationBars: number): string[] {
 }
 
 function laneAccent(index: number): string {
-  const tone = 74 + (index % 5) * 10;
-  return `linear-gradient(180deg, rgba(${tone},${tone},${tone},0.92), rgba(${tone - 16},${tone - 16},${tone - 16},0.96))`;
+  const green = 124 + (index % 4) * 18;
+  return `linear-gradient(180deg, rgba(${green},${Math.min(green + 24, 220)},86,0.95), rgba(${green - 18},${Math.min(green + 6, 200)},68,0.95))`;
 }
 
 function trackClips(track: Track): MidiClip[] {
@@ -42,7 +42,7 @@ export function TimelinePanel({
   const playheadPercent = Math.max(0, Math.min(100, (currentPlayhead / Math.max(project?.durationBars ?? 16, 1)) * 100));
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-[linear-gradient(180deg,#1f2024,#141518)]">
+    <div className="flex h-full min-h-0 flex-col bg-[linear-gradient(180deg,#212429,#141518)]">
       <div className="flex items-center justify-between border-b border-white/6 px-4 py-3">
         <div>
           <div className="flex items-center gap-2 text-[10px] uppercase tracking-[0.28em] text-muted-foreground">
@@ -73,10 +73,10 @@ export function TimelinePanel({
 
       <div className="flex min-h-0 flex-1">
         <div
-          className="flex shrink-0 flex-col border-r border-white/6 bg-[linear-gradient(180deg,#25272b,#1b1c20)]"
+          className="flex shrink-0 flex-col border-r border-white/6 bg-[linear-gradient(180deg,#31353a,#21242a)]"
           style={{ width: TRACK_HEADER_WIDTH }}
         >
-          <div className="flex h-12 items-center border-b border-white/6 px-3 text-[10px] uppercase tracking-[0.24em] text-muted-foreground">
+          <div className="flex h-12 items-center border-b border-white/6 px-3 text-[10px] uppercase tracking-[0.24em] text-muted-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]">
             Track Headers
           </div>
 
@@ -85,7 +85,7 @@ export function TimelinePanel({
               {tracks.map((track) => (
                 <div
                   key={track.id}
-                  className="flex h-[72px] items-center justify-between border-b border-white/6 px-3"
+                  className="flex h-[72px] items-center justify-between border-b border-white/6 bg-[linear-gradient(180deg,rgba(255,255,255,0.02),transparent)] px-3"
                 >
                   <div className="min-w-0">
                     <div className="truncate text-sm font-medium text-foreground">{track.name}</div>
@@ -93,11 +93,11 @@ export function TimelinePanel({
                       {track.type}
                     </div>
                   </div>
-                  <div className="flex gap-1">
-                    <div className="rounded-sm border border-white/8 bg-black/18 px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                    <div className="flex gap-1">
+                    <div className="rounded-sm border border-white/8 bg-black/18 px-1.5 py-0.5 text-[10px] text-muted-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.03)]">
                       M
                     </div>
-                    <div className="rounded-sm border border-white/8 bg-black/18 px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                    <div className="rounded-sm border border-white/8 bg-black/18 px-1.5 py-0.5 text-[10px] text-muted-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.03)]">
                       S
                     </div>
                   </div>
@@ -111,10 +111,10 @@ export function TimelinePanel({
           )}
         </div>
 
-        <div className="timeline-grid relative min-h-0 flex-1 overflow-hidden bg-[linear-gradient(180deg,#1a1b1f,#101114)]">
+        <div className="timeline-grid relative min-h-0 flex-1 overflow-hidden bg-[linear-gradient(180deg,#1e2124,#101114)]">
           {project ? (
             <div
-              className="pointer-events-none absolute inset-y-0 z-20 w-px bg-[linear-gradient(180deg,rgba(255,255,255,0),rgba(255,255,255,0.9),rgba(255,255,255,0))] shadow-[0_0_10px_rgba(255,255,255,0.35)]"
+              className="pointer-events-none absolute inset-y-0 z-20 w-px bg-[linear-gradient(180deg,rgba(127,224,125,0),rgba(127,224,125,0.95),rgba(127,224,125,0))] shadow-[0_0_12px_rgba(127,224,125,0.42)]"
               style={{ left: `${playheadPercent}%` }}
             />
           ) : null}
@@ -142,7 +142,7 @@ export function TimelinePanel({
               {tracks.map((track, index) => (
                 <div
                   key={track.id}
-                  className="relative h-[72px] border-b border-white/6 px-3 py-2"
+                  className="relative h-[72px] border-b border-white/6 bg-[linear-gradient(180deg,rgba(255,255,255,0.015),transparent)] px-3 py-2"
                 >
                   <div className="grid h-full gap-1.5" style={{ gridTemplateColumns: `repeat(${bars.length}, minmax(0, 1fr))` }}>
                     {trackClips(track).map((clip, clipIndex) => (
