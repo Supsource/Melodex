@@ -70,17 +70,26 @@ function persistLayout(layout: Layout): void {
 
 export default function App() {
   const appInfo = useAppStore((state) => state.appInfo);
+  const addTrack = useAppStore((state) => state.addTrack);
+  const currentProject = useAppStore((state) => state.currentProject);
   const draft = useAppStore((state) => state.draft);
   const initializeApp = useAppStore((state) => state.initializeApp);
-  const isBusy = useAppStore((state) => state.isBusy);
+  const isDirty = useAppStore((state) => state.isDirty);
+  const isExporting = useAppStore((state) => state.isExporting);
+  const isInitializing = useAppStore((state) => state.isInitializing);
+  const isLoading = useAppStore((state) => state.isLoading);
+  const isSaving = useAppStore((state) => state.isSaving);
   const messages = useAppStore((state) => state.messages);
-  const project = useAppStore((state) => state.project);
+  const removeTrack = useAppStore((state) => state.removeTrack);
   const runProjectAction = useAppStore((state) => state.runProjectAction);
+  const saveCurrentProject = useAppStore((state) => state.saveCurrentProject);
   const sendChatMessage = useAppStore((state) => state.sendChatMessage);
   const setDraft = useAppStore((state) => state.setDraft);
   const statusLine = useAppStore((state) => state.statusLine);
   const subscribeToMenu = useAppStore((state) => state.subscribeToMenu);
-  const tracks = useAppStore((state) => state.tracks);
+  const updateTrack = useAppStore((state) => state.updateTrack);
+
+  const isBusy = isInitializing || isLoading || isSaving || isExporting;
 
   useEffect(() => {
     void initializeApp();
@@ -88,12 +97,30 @@ export default function App() {
 
   useEffect(() => subscribeToMenu(), [subscribeToMenu]);
 
+  useEffect(() => {
+    if (!currentProject?.filePath || !isDirty) {
+      return;
+    }
+
+    const timer = window.setInterval(() => {
+      if (!useAppStore.getState().isDirty || useAppStore.getState().isSaving) {
+        return;
+      }
+
+      void saveCurrentProject({ silent: true });
+    }, 30_000);
+
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, [currentProject?.filePath, isDirty, saveCurrentProject]);
+
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-background text-foreground">
       <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_top_left,rgba(125,92,255,0.16),transparent_32%),radial-gradient(circle_at_top_right,rgba(54,124,255,0.14),transparent_26%),linear-gradient(180deg,rgba(255,255,255,0.02),transparent_20%)]" />
       <AppHeader
         appInfo={appInfo}
-        project={project}
+        project={currentProject}
         statusLine={statusLine}
         quickActions={
           <div className="flex flex-wrap items-center gap-2">
@@ -135,6 +162,7 @@ export default function App() {
                 messages={messages}
                 onDraftChange={setDraft}
                 onSend={sendChatMessage}
+                {...(currentProject?.name ? { projectName: currentProject.name } : {})}
               />
             </PanelSurface>
           </Panel>
@@ -152,7 +180,7 @@ export default function App() {
             <PanelSurface className="overflow-hidden">
               <TimelinePanel
                 onStartFromPrompt={() => void sendChatMessage()}
-                project={project}
+                project={currentProject}
               />
             </PanelSurface>
           </Panel>
@@ -168,7 +196,13 @@ export default function App() {
             className="min-w-[280px]"
           >
             <PanelSurface>
-              <TrackManagerPanel tracks={tracks} />
+              <TrackManagerPanel
+                isDirty={isDirty}
+                onAddTrack={addTrack}
+                onRemoveTrack={removeTrack}
+                onTrackChange={updateTrack}
+                tracks={currentProject?.tracks ?? []}
+              />
             </PanelSurface>
           </Panel>
         </Group>
