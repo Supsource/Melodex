@@ -13,6 +13,10 @@ const bridge: DesktopBridge = {
     exportStems: (project: MusicProject) =>
       ipcRenderer.invoke(IPC_CHANNELS.projectExportStems, project)
   },
+  ai: {
+    interpretPrompt: (prompt: string, project: MusicProject) =>
+      ipcRenderer.invoke(IPC_CHANNELS.aiInterpretPrompt, prompt, project)
+  },
   menu: {
     onAction: (listener: (action: MenuAction) => void) => {
       const handler = (_event: Electron.IpcRendererEvent, action: MenuAction) => {
