@@ -1,3 +1,4 @@
+import { defaultInstrumentForTrackType } from '../common/audio';
 import type { ArrangementSection, MusicAction, MusicProject, Track, TrackType } from '../common/types';
 import { ensureArrangement, generateProjectMidi } from './midiGenerator';
 
@@ -158,6 +159,7 @@ function createDefaultTrack(type: TrackType = 'other', style: 'lofi' | 'hiphop' 
 
   return {
     id: crypto.randomUUID(),
+    instrumentId: defaultInstrumentForTrackType(type),
     ...trackMap[type]
   };
 }
