@@ -91,6 +91,17 @@ textarea {
   opacity: 0.5;
 }
 
+.panel-surface--dock {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.02), rgba(255, 255, 255, 0)),
+    linear-gradient(180deg, rgba(33, 35, 39, 0.99), rgba(18, 19, 22, 0.995));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.02),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.55),
+    0 4px 10px rgba(0, 0, 0, 0.16);
+  backdrop-filter: blur(10px);
+}
+
 .resize-handle {
   position: relative;
   height: 120px;
@@ -100,10 +111,22 @@ textarea {
   transition: transform 140ms ease, background 140ms ease;
 }
 
+.resize-handle-vertical {
+  height: 3px;
+  width: 120px;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.24), transparent);
+}
+
 .group[data-resize-handle-active] .resize-handle,
 .group:hover .resize-handle {
   transform: scaleY(1.04);
   background: linear-gradient(180deg, transparent, rgba(136, 210, 106, 0.62), transparent);
+}
+
+.group[data-resize-handle-active] .resize-handle-vertical,
+.group:hover .resize-handle-vertical {
+  transform: scaleX(1.04);
+  background: linear-gradient(90deg, transparent, rgba(136, 210, 106, 0.62), transparent);
 }
 
 .timeline-grid {
