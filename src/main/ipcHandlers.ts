@@ -1,7 +1,8 @@
 import { app, dialog, ipcMain, type BrowserWindow } from 'electron';
 import { basename, dirname, join } from 'node:path';
 
-import { IPC_CHANNELS, type IpcResult, type MusicProject } from '../common/types';
+import { IPC_CHANNELS, type AIResponse, type IpcResult, type MusicProject } from '../common/types';
+import { interpretPrompt } from '../services/aiInterpreter';
 import {
   createNewProject,
   exportStems,
@@ -161,12 +162,31 @@ async function handleExportStems(
   }
 }
 
+async function handleInterpretPrompt(
+  prompt: string,
+  project: MusicProject | null
+): Promise<IpcResult<AIResponse | null>> {
+  const targetProject = project ?? currentProject;
+
+  if (!targetProject) {
+    return cancelled(null, 'Create or open a project before using AI composition.');
+  }
+
+  try {
+    const response = await interpretPrompt(prompt, targetProject);
+    return ok(response, response.provider === 'anthropic' ? 'Interpreted with Anthropic.' : 'Interpreted locally.');
+  } catch (error) {
+    return failure(null, error, 'Unable to interpret that prompt right now.');
+  }
+}
+
 export function registerIpcHandlers(browserWindow: BrowserWindow): void {
   ipcMain.removeHandler(IPC_CHANNELS.appGetInfo);
   ipcMain.removeHandler(IPC_CHANNELS.projectNew);
   ipcMain.removeHandler(IPC_CHANNELS.projectOpen);
   ipcMain.removeHandler(IPC_CHANNELS.projectSave);
   ipcMain.removeHandler(IPC_CHANNELS.projectExportStems);
+  ipcMain.removeHandler(IPC_CHANNELS.aiInterpretPrompt);
 
   ipcMain.handle(IPC_CHANNELS.appGetInfo, async () => ({
     name: app.getName(),
@@ -181,5 +201,8 @@ export function registerIpcHandlers(browserWindow: BrowserWindow): void {
   );
   ipcMain.handle(IPC_CHANNELS.projectExportStems, async (_event, project: MusicProject | null) =>
     handleExportStems(browserWindow, project)
+  );
+  ipcMain.handle(IPC_CHANNELS.aiInterpretPrompt, async (_event, prompt: string, project: MusicProject | null) =>
+    handleInterpretPrompt(prompt, project)
   );
 }
