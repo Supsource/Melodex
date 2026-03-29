@@ -5,6 +5,7 @@ import type {
   AppInfo,
   AudioPlaybackState,
   ChatMessage,
+  GenerationStage,
   MenuAction,
   MusicProject,
   Track,
@@ -21,8 +22,9 @@ interface SaveOptions {
 interface AppState {
   appInfo: AppInfo | null;
   audioState: AudioPlaybackState;
-  draft: string;
   currentProject: MusicProject | null;
+  draft: string;
+  generationStage: GenerationStage;
   isDirty: boolean;
   isExporting: boolean;
   isGenerating: boolean;
@@ -31,11 +33,13 @@ interface AppState {
   isSaving: boolean;
   lastAction: MenuAction | null;
   lastAIResponse: AIResponse | null;
+  lastPrompt: string | null;
   messages: ChatMessage[];
   statusLine: string;
   initializeApp: () => Promise<void>;
   runProjectAction: (action: MenuAction) => Promise<void>;
   sendChatMessage: () => Promise<void>;
+  regenerateLastPrompt: () => Promise<void>;
   setDraft: (value: string) => void;
   setCurrentProject: (project: MusicProject | null) => Promise<void>;
   updateProject: (updater: (project: MusicProject) => MusicProject) => Promise<void>;
@@ -109,7 +113,8 @@ function createTrack(type: TrackType = 'other'): Track {
       template: 'lofi',
       noteDensity: 0.58,
       intensity: 0.72,
-      registerHint: 'mid'
+      registerHint: 'mid',
+      mood: 'chill'
     }
   };
 }
@@ -119,7 +124,7 @@ function describeActions(response: AIResponse): string {
     .map((action) => `- ${action.type}: ${JSON.stringify(action.parameters)}`)
     .join('\n');
 
-  return `${response.explanation}\n\nApplied actions:\n${actionSummary}`;
+  return `${response.explanation}\n\nProvider: ${response.provider}\n\nApplied actions:\n${actionSummary}`;
 }
 
 async function reloadAudio(project: MusicProject | null): Promise<void> {
@@ -131,6 +136,96 @@ async function reloadAudio(project: MusicProject | null): Promise<void> {
   await audioEngine.loadProjectToAudio(project);
 }
 
+async function ensureProject(): Promise<MusicProject> {
+  const currentProject = useAppStore.getState().currentProject;
+
+  if (currentProject) {
+    return currentProject;
+  }
+
+  const newProjectResult = await getDesktopApi().project.newProject();
+
+  if (!newProjectResult.success || newProjectResult.data === null) {
+    throw new Error(newProjectResult.message);
+  }
+
+  return newProjectResult.data;
+}
+
+async function executePrompt(prompt: string): Promise<void> {
+  const api = getDesktopApi();
+  const nextMessages = [...useAppStore.getState().messages, createMessage('user', prompt)];
+
+  useAppStore.setState({
+    draft: '',
+    messages: nextMessages,
+    isGenerating: true,
+    generationStage: 'interpreting',
+    statusLine: 'Interpreting prompt...'
+  });
+
+  try {
+    let project = await ensureProject();
+
+    if (!useAppStore.getState().currentProject) {
+      await useAppStore.getState().setCurrentProject(project);
+    }
+
+    const interpretation = await api.ai.interpretPrompt(prompt, project);
+
+    if (!interpretation.success || interpretation.data === null) {
+      throw new Error(interpretation.message);
+    }
+
+    useAppStore.setState({
+      generationStage: 'applying',
+      lastAIResponse: interpretation.data,
+      lastPrompt: prompt,
+      statusLine: 'Applying actions...'
+    });
+
+    const nextProject = applyActionsToProject(project, interpretation.data.actions);
+
+    useAppStore.setState({
+      generationStage: 'generating',
+      statusLine: 'Generating MIDI clips...'
+    });
+
+    project = nextProject;
+
+    useAppStore.setState({
+      generationStage: 'loading_audio',
+      statusLine: 'Loading audio preview...'
+    });
+
+    await useAppStore.getState().setCurrentProject(project);
+
+    useAppStore.setState({
+      isDirty: true,
+      generationStage: 'ready',
+      messages: [
+        ...nextMessages,
+        createMessage('assistant', describeActions(interpretation.data))
+      ],
+      statusLine: 'Playback ready.'
+    });
+  } catch (error) {
+    useAppStore.setState({
+      generationStage: 'error',
+      messages: [
+        ...nextMessages,
+        createMessage(
+          'assistant',
+          `I hit a problem while generating that idea.\n\n${error instanceof Error ? error.message : 'Unknown error.'}`
+        )
+      ],
+      statusLine: error instanceof Error ? error.message : 'Unable to generate music right now.'
+    });
+  } finally {
+    useAppStore.setState({ isGenerating: false });
+  }
+}
+
 export const useAppStore = create<AppState>((set, get) => ({
   appInfo: null,
   audioState: {
@@ -138,8 +233,9 @@ export const useAppStore = create<AppState>((set, get) => ({
     isPlaying: false,
     currentPlayhead: 0
   },
-  draft: '',
   currentProject: null,
+  draft: '',
+  generationStage: 'idle',
   isDirty: false,
   isExporting: false,
   isGenerating: false,
@@ -148,6 +244,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   isSaving: false,
   lastAction: null,
   lastAIResponse: null,
+  lastPrompt: null,
   messages: INITIAL_MESSAGES,
   statusLine: 'Ready for the first prompt.',
   async initializeApp() {
@@ -241,70 +338,16 @@ export const useAppStore = create<AppState>((set, get) => ({
       return;
     }
 
-    const api = getDesktopApi();
-    let project = get().currentProject;
-    const nextMessages = [...get().messages, createMessage('user', draft)];
+    await executePrompt(draft);
+  },
+  async regenerateLastPrompt() {
+    const lastPrompt = get().lastPrompt;
 
-    set({
-      draft: '',
-      messages: nextMessages,
-      isGenerating: true,
-      statusLine: 'Interpreting prompt...'
-    });
-
-    try {
-      if (!project) {
-        const newProjectResult = await api.project.newProject();
-
-        if (!newProjectResult.success || newProjectResult.data === null) {
-          throw new Error(newProjectResult.message);
-        }
-
-        project = newProjectResult.data;
-        await get().setCurrentProject(project);
-      }
-
-      const interpretation = await api.ai.interpretPrompt(draft, project);
-
-      if (!interpretation.success || interpretation.data === null) {
-        throw new Error(interpretation.message);
-      }
-
-      set({
-        lastAIResponse: interpretation.data,
-        statusLine: 'Generating arrangement...'
-      });
-
-      const nextProject = applyActionsToProject(project, interpretation.data.actions);
-
-      set({
-        statusLine: 'Loading audio preview...'
-      });
-
-      await get().setCurrentProject(nextProject);
-
-      set({
-        isDirty: true,
-        messages: [
-          ...nextMessages,
-          createMessage('assistant', describeActions(interpretation.data))
-        ],
-        statusLine: 'Playback ready.'
-      });
-    } catch (error) {
-      set({
-        messages: [
-          ...nextMessages,
-          createMessage(
-            'assistant',
-            `I hit a problem while generating that idea.\n\n${error instanceof Error ? error.message : 'Unknown error.'}`
-          )
-        ],
-        statusLine: error instanceof Error ? error.message : 'Unable to generate music right now.'
-      });
-    } finally {
-      set({ isGenerating: false });
+    if (!lastPrompt || get().isGenerating) {
+      return;
     }
+
+    await executePrompt(lastPrompt);
   },
   setDraft(value) {
     set({ draft: value });
