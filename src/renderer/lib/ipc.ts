@@ -4,6 +4,7 @@ import type {
   AIResponse,
   AppInfo,
   DesktopBridge,
+  ElectronBridge,
   IpcResult,
   MenuAction,
   MusicProject,
@@ -342,10 +343,23 @@ const fallbackBridge: DesktopBridge = {
           message: error instanceof Error ? error.message : 'Unable to export stems in browser mode.'
         };
       }
+    },
+    async exportProject(project: MusicProject): Promise<IpcResult<null>> {
+      return exportBrowserStemBundle(project)
+        .then(() => ({
+          success: true,
+          data: null,
+          message: 'Downloaded a browser stem export preview bundle.'
+        }))
+        .catch((error: unknown) => ({
+          success: false,
+          data: null,
+          message: error instanceof Error ? error.message : 'Unable to export stems in browser mode.'
+        }));
     }
   },
   ai: {
-    async interpretPrompt(_prompt: string, _project: MusicProject): Promise<IpcResult<AIResponse | null>> {
+    async interpretPrompt(_prompt: string, _project?: MusicProject): Promise<IpcResult<AIResponse | null>> {
       return createFallbackResult(
         'AI interpreter unavailable. Launch the Electron shell to use project actions.',
         null
@@ -359,6 +373,30 @@ const fallbackBridge: DesktopBridge = {
   }
 };
 
+function adaptElectronBridge(bridge: ElectronBridge): DesktopBridge {
+  return {
+    app: bridge.app,
+    ai: bridge.ai,
+    project: {
+      ...bridge.project,
+      exportProject: bridge.project.exportProject
+    },
+    menu: bridge.menu
+  };
+}
+
+export function hasElectronBridge(): boolean {
+  return typeof window !== 'undefined' && Boolean(window.electron);
+}
+
 export function getDesktopApi(): DesktopBridge {
-  return typeof window !== 'undefined' && window.aiMusicOS ? window.aiMusicOS : fallbackBridge;
+  if (typeof window === 'undefined') {
+    return fallbackBridge;
+  }
+
+  if (window.electron) {
+    return adaptElectronBridge(window.electron);
+  }
+
+  return fallbackBridge;
 }
