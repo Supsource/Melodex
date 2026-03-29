@@ -32,14 +32,32 @@ const QUICK_ACTIONS: Array<{
   { action: 'project:export-stems', label: 'Export', icon: Download }
 ];
 
-const DEFAULT_LAYOUT: Layout = {
-  chat: 20,
-  timeline: 62,
-  tracks: 18
-};
-const LAYOUT_STORAGE_KEY = 'ai-music-os.layout.v1';
+interface DockedLayoutState {
+  horizontal: Layout;
+  vertical: Layout;
+}
 
-function readLayout(): Layout {
+const DEFAULT_LAYOUT: DockedLayoutState = {
+  horizontal: {
+    timeline: 78,
+    tracks: 22
+  },
+  vertical: {
+    workspace: 74,
+    chatDock: 26
+  }
+};
+const LAYOUT_STORAGE_KEY = 'ai-music-os.layout.v2';
+
+function isValidLayout(layout: unknown, keys: string[]): layout is Layout {
+  return (
+    typeof layout === 'object' &&
+    layout !== null &&
+    keys.every((key) => typeof (layout as Record<string, unknown>)[key] === 'number')
+  );
+}
+
+function readLayout(): DockedLayoutState {
   if (typeof window === 'undefined') {
     return { ...DEFAULT_LAYOUT };
   }
@@ -56,11 +74,10 @@ function readLayout(): Layout {
     if (
       typeof parsedValue === 'object' &&
       parsedValue !== null &&
-      typeof parsedValue.chat === 'number' &&
-      typeof parsedValue.timeline === 'number' &&
-      typeof parsedValue.tracks === 'number'
+      isValidLayout((parsedValue as DockedLayoutState).horizontal, ['timeline', 'tracks']) &&
+      isValidLayout((parsedValue as DockedLayoutState).vertical, ['workspace', 'chatDock'])
     ) {
-      return parsedValue;
+      return parsedValue as DockedLayoutState;
     }
   } catch {
     return { ...DEFAULT_LAYOUT };
@@ -69,7 +86,7 @@ function readLayout(): Layout {
   return { ...DEFAULT_LAYOUT };
 }
 
-function persistLayout(layout: Layout): void {
+function persistLayout(layout: DockedLayoutState): void {
   try {
     window.localStorage.setItem(LAYOUT_STORAGE_KEY, JSON.stringify(layout));
   } catch {
@@ -104,6 +121,7 @@ export default function App() {
   const subscribeToMenu = useAppStore((state) => state.subscribeToMenu);
   const togglePlayback = useAppStore((state) => state.togglePlayback);
   const updateTrack = useAppStore((state) => state.updateTrack);
+  const layout = readLayout();
 
   const isBusy = isInitializing || isLoading || isSaving || isExporting || isGenerating;
 
@@ -206,18 +224,83 @@ export default function App() {
       <div className="relative flex min-h-0 flex-1 px-2 pb-2 pt-1">
         <div className="absolute inset-x-2 top-0 h-px bg-gradient-to-r from-transparent via-white/8 to-transparent" />
         <Group
-          orientation="horizontal"
-          defaultLayout={readLayout()}
-          onLayoutChanged={persistLayout}
+          orientation="vertical"
+          defaultLayout={layout.vertical}
+          onLayoutChanged={(vertical) =>
+            persistLayout({
+              horizontal: readLayout().horizontal,
+              vertical
+            })
+          }
           className="relative min-h-0 min-w-0 flex-1"
         >
           <Panel
-            id="chat"
-            defaultSize={24}
-            minSize={18.6}
-            className="min-w-[260px]"
+            id="workspace"
+            defaultSize={74}
+            minSize={46}
           >
-            <PanelSurface>
+            <Group
+              orientation="horizontal"
+              defaultLayout={layout.horizontal}
+              onLayoutChanged={(horizontal) =>
+                persistLayout({
+                  horizontal,
+                  vertical: readLayout().vertical
+                })
+              }
+              className="min-h-0 min-w-0 flex-1"
+            >
+              <Panel
+                id="timeline"
+                defaultSize={78}
+                minSize={52}
+                className="min-w-[560px]"
+              >
+                <PanelSurface className="overflow-hidden">
+                  <TimelinePanel
+                    currentPlayhead={audioState.currentPlayhead}
+                    isPlaying={audioState.isPlaying}
+                    onPlayPause={() => void togglePlayback()}
+                    onSeek={seekPlayback}
+                    onStartFromPrompt={() => void sendChatMessage()}
+                    project={currentProject}
+                  />
+                </PanelSurface>
+              </Panel>
+
+              <ResizeSeparator className="group mx-1 flex w-2 items-center justify-center bg-transparent outline-none">
+                <PanelHandle />
+              </ResizeSeparator>
+
+              <Panel
+                id="tracks"
+                defaultSize={22}
+                minSize={18}
+                className="min-w-[300px]"
+              >
+                <PanelSurface>
+                  <TrackManagerPanel
+                    isDirty={isDirty}
+                    onAddTrack={addTrack}
+                    onRemoveTrack={removeTrack}
+                    onTrackChange={updateTrack}
+                    tracks={currentProject?.tracks ?? []}
+                  />
+                </PanelSurface>
+              </Panel>
+            </Group>
+          </Panel>
+
+          <ResizeSeparator className="group my-1 flex h-2 items-center justify-center bg-transparent outline-none">
+            <PanelHandle orientation="vertical" />
+          </ResizeSeparator>
+
+          <Panel
+            id="chatDock"
+            defaultSize={26}
+            minSize={18}
+          >
+            <PanelSurface tone="dock" className="overflow-hidden">
               <ChatPanel
                 draft={draft}
                 generationStage={generationStage}
@@ -227,49 +310,6 @@ export default function App() {
                 onRegenerate={regenerateLastPrompt}
                 onSend={sendChatMessage}
                 {...(currentProject?.name ? { projectName: currentProject.name } : {})}
-              />
-            </PanelSurface>
-          </Panel>
-
-          <ResizeSeparator className="group mx-1 flex w-2 items-center justify-center bg-transparent outline-none">
-            <PanelHandle />
-          </ResizeSeparator>
-
-          <Panel
-            id="timeline"
-            defaultSize={56}
-            minSize={34.3}
-            className="min-w-[480px]"
-          >
-            <PanelSurface className="overflow-hidden">
-              <TimelinePanel
-                currentPlayhead={audioState.currentPlayhead}
-                isPlaying={audioState.isPlaying}
-                onPlayPause={() => void togglePlayback()}
-                onSeek={seekPlayback}
-                onStartFromPrompt={() => void sendChatMessage()}
-                project={currentProject}
-              />
-            </PanelSurface>
-          </Panel>
-
-          <ResizeSeparator className="group mx-1 flex w-2 items-center justify-center bg-transparent outline-none">
-            <PanelHandle />
-          </ResizeSeparator>
-
-          <Panel
-            id="tracks"
-            defaultSize={20}
-            minSize={20}
-            className="min-w-[280px]"
-          >
-            <PanelSurface>
-              <TrackManagerPanel
-                isDirty={isDirty}
-                onAddTrack={addTrack}
-                onRemoveTrack={removeTrack}
-                onTrackChange={updateTrack}
-                tracks={currentProject?.tracks ?? []}
               />
             </PanelSurface>
           </Panel>
