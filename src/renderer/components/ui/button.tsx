@@ -9,9 +9,9 @@ const buttonVariants = cva(
     variants: {
       variant: {
         default:
-          'border-transparent bg-[linear-gradient(135deg,var(--accent),#4c7dff)] text-white shadow-[0_12px_32px_rgba(85,88,255,0.24)] hover:brightness-110',
-        secondary: 'border-white/8 bg-white/[0.04] text-foreground hover:bg-white/[0.08]',
-        ghost: 'border-transparent bg-transparent text-muted-foreground hover:bg-white/[0.05] hover:text-foreground'
+          'border-white/12 bg-[linear-gradient(180deg,#4c4f55,#2a2d31)] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] hover:bg-[linear-gradient(180deg,#575b61,#303338)]',
+        secondary: 'border-white/10 bg-[linear-gradient(180deg,rgba(255,255,255,0.05),rgba(255,255,255,0.025))] text-foreground hover:bg-white/[0.08]',
+        ghost: 'border-transparent bg-transparent text-muted-foreground hover:bg-white/[0.04] hover:text-foreground'
       },
       size: {
         default: 'h-10 px-4 py-2',
@@ -42,4 +42,3 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
     />
   );
 });
-

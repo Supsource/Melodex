@@ -16,7 +16,7 @@ const ADD_TRACK_TYPES: TrackType[] = ['drums', 'bass', 'piano', 'synth', 'string
 
 function formatPan(pan: number): string {
   if (pan === 0) {
-    return 'Center';
+    return 'CTR';
   }
 
   return pan < 0 ? `${Math.round(Math.abs(pan) * 100)}L` : `${Math.round(Math.abs(pan) * 100)}R`;
@@ -30,34 +30,32 @@ export function TrackManagerPanel({
   tracks
 }: TrackManagerPanelProps) {
   return (
-    <div className="flex h-full min-h-0 flex-col">
-      <div className="px-5 py-4">
-        <div className="flex items-center gap-2 text-[11px] uppercase tracking-[0.3em] text-muted-foreground">
-          <SlidersHorizontal className="size-3.5 text-accent-secondary" />
-          Track Manager
+    <div className="flex h-full min-h-0 flex-col bg-[linear-gradient(180deg,#212327,#17181b)]">
+      <div className="border-b border-white/6 px-4 py-3">
+        <div className="flex items-center gap-2 text-[10px] uppercase tracking-[0.28em] text-muted-foreground">
+          <SlidersHorizontal className="size-3 text-foreground/45" />
+          Mixer / Inspector
         </div>
         <div className="mt-2 flex items-center justify-between gap-3">
-          <h2 className="font-display text-lg font-medium text-foreground">Inspector</h2>
-          <div className="rounded-full border border-white/8 bg-muted px-3 py-1 text-[10px] uppercase tracking-[0.28em] text-muted-foreground">
-            {isDirty ? 'Unsaved changes' : 'Synced'}
+          <h2 className="font-display text-[1.05rem] font-medium text-foreground">Channel Detail</h2>
+          <div className="rounded-md border border-white/8 bg-black/18 px-2 py-1 text-[10px] uppercase tracking-[0.18em] text-muted-foreground">
+            {isDirty ? 'Edited' : 'Synced'}
           </div>
         </div>
       </div>
 
-      <Separator className="mx-5" />
-
-      <div className="border-b border-white/6 px-5 py-4">
-        <div className="mb-3 flex items-center justify-between gap-2">
-          <div className="text-[10px] uppercase tracking-[0.28em] text-muted-foreground">Add Track</div>
-          <div className="text-[10px] uppercase tracking-[0.28em] text-muted-foreground">{tracks.length} total</div>
+      <div className="border-b border-white/6 px-4 py-3">
+        <div className="mb-2 flex items-center justify-between text-[10px] uppercase tracking-[0.22em] text-muted-foreground">
+          <span>Quick Add</span>
+          <span>{tracks.length} tracks</span>
         </div>
-        <div className="flex flex-wrap gap-2">
+        <div className="grid grid-cols-2 gap-2">
           {ADD_TRACK_TYPES.map((trackType) => (
             <Button
               key={trackType}
               size="sm"
               variant="secondary"
-              className="rounded-full px-3"
+              className="justify-start rounded-md px-3"
               onClick={() => onAddTrack(trackType)}
             >
               <Plus className="size-3.5" />
@@ -67,56 +65,53 @@ export function TrackManagerPanel({
         </div>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-auto px-5 py-5">
+      <div className="min-h-0 flex-1 overflow-auto px-4 py-3">
         {tracks.length === 0 ? (
-          <div className="flex h-full flex-col gap-5">
-            <div className="rounded-[26px] border border-white/8 bg-white/[0.02] p-5">
-              <div className="mb-4 flex size-12 items-center justify-center rounded-2xl border border-white/8 bg-muted">
-                <Waves className="size-5 text-accent" />
-              </div>
-              <h3 className="font-display text-lg text-foreground">No tracks yet</h3>
-              <p className="mt-2 text-sm leading-6 text-muted-foreground">
-                Create a project to load the default writing template or add a fresh track from the controls above.
-              </p>
+          <div className="rounded-xl border border-white/8 bg-[#17181b] p-4">
+            <div className="mb-3 flex size-10 items-center justify-center rounded-lg border border-white/8 bg-white/[0.03]">
+              <Waves className="size-4.5 text-foreground/65" />
             </div>
+            <h3 className="text-base font-medium text-foreground">No channel strips yet</h3>
+            <p className="mt-2 text-sm leading-6 text-muted-foreground">
+              Generate a project or add tracks to start building a mixer view.
+            </p>
           </div>
         ) : (
-          <div className="space-y-4">
+          <div className="space-y-3">
             {tracks.map((track) => (
               <div
                 key={track.id}
-                className="rounded-[24px] border border-white/8 bg-white/[0.03] px-4 py-4"
+                className="rounded-lg border border-white/8 bg-[#17181b] p-3"
               >
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
                       <span
-                        className="size-3 rounded-full"
+                        className="size-2.5 rounded-full"
                         style={{ backgroundColor: track.color }}
                       />
-                      <div className="truncate font-medium text-foreground">{track.name}</div>
+                      <div className="truncate text-sm font-medium text-foreground">{track.name}</div>
                     </div>
-                    <div className="mt-1 text-[10px] uppercase tracking-[0.2em] text-muted-foreground">
+                    <div className="mt-1 text-[10px] uppercase tracking-[0.18em] text-muted-foreground">
                       {track.type} · {formatPan(track.pan)}
                     </div>
                   </div>
-
                   <Button
                     variant="ghost"
                     size="sm"
                     onClick={() => onRemoveTrack(track.id)}
-                    className="rounded-full px-2 text-muted-foreground hover:text-white"
+                    className="rounded-md px-2 text-muted-foreground"
                     aria-label={`Remove ${track.name}`}
                   >
                     <Minus className="size-4" />
                   </Button>
                 </div>
 
-                <div className="mt-4 flex items-center gap-2">
+                <div className="mt-3 grid grid-cols-3 gap-2">
                   <Button
                     size="sm"
                     variant={track.muted ? 'default' : 'secondary'}
-                    className="min-w-[48px] rounded-full"
+                    className="rounded-md"
                     onClick={() =>
                       onTrackChange(track.id, (currentTrack) => ({
                         ...currentTrack,
@@ -124,12 +119,12 @@ export function TrackManagerPanel({
                       }))
                     }
                   >
-                    M
+                    Mute
                   </Button>
                   <Button
                     size="sm"
                     variant={track.solo ? 'default' : 'secondary'}
-                    className="min-w-[48px] rounded-full"
+                    className="rounded-md"
                     onClick={() =>
                       onTrackChange(track.id, (currentTrack) => ({
                         ...currentTrack,
@@ -137,20 +132,22 @@ export function TrackManagerPanel({
                       }))
                     }
                   >
-                    S
+                    Solo
                   </Button>
-                  <div className="ml-auto text-[10px] uppercase tracking-[0.24em] text-muted-foreground">
-                    {track.muted ? 'Muted' : track.solo ? 'Soloed' : 'Ready'}
+                  <div className="rounded-md border border-white/8 bg-black/18 px-2 py-2 text-center text-[10px] uppercase tracking-[0.18em] text-muted-foreground">
+                    {track.volume.toFixed(1)} dB
                   </div>
                 </div>
 
-                <div className="mt-4">
-                  <div className="mb-2 flex items-center justify-between gap-2 text-[10px] uppercase tracking-[0.24em] text-muted-foreground">
+                <Separator className="my-3" />
+
+                <div>
+                  <div className="mb-2 flex items-center justify-between text-[10px] uppercase tracking-[0.18em] text-muted-foreground">
                     <div className="flex items-center gap-2">
-                      <Volume2 className="size-3.5 text-accent-secondary" />
-                      Volume
+                      <Volume2 className="size-3.5 text-foreground/55" />
+                      Fader
                     </div>
-                    <div>{track.volume.toFixed(1)} dB</div>
+                    <span>{track.muted ? 'Muted' : track.solo ? 'Solo' : 'Live'}</span>
                   </div>
                   <input
                     type="range"
@@ -164,7 +161,7 @@ export function TrackManagerPanel({
                         volume: Number(event.target.value)
                       }))
                     }
-                    className="h-2 w-full cursor-pointer appearance-none rounded-full bg-white/10 accent-[#7d5cff]"
+                    className="h-2 w-full cursor-pointer appearance-none rounded-full bg-white/10 accent-[#d9dde3]"
                   />
                 </div>
               </div>

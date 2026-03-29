@@ -1,4 +1,4 @@
-import { Bot, CornerDownLeft, Sparkles } from 'lucide-react';
+import { Bot, CornerDownLeft, MessagesSquare, Sparkles } from 'lucide-react';
 
 import type { ChatMessage } from '@common/types';
 import { Button } from '@/components/ui/button';
@@ -25,85 +25,92 @@ export function ChatPanel({
   projectName
 }: ChatPanelProps) {
   return (
-    <div className="flex h-full min-h-0 flex-col">
-      <div className="flex items-start justify-between gap-3 px-5 py-4">
-        <div>
-          <div className="flex items-center gap-2 text-[11px] uppercase tracking-[0.3em] text-muted-foreground">
-            <Sparkles className="size-3.5 text-accent" />
-            AI Chat
+    <div className="flex h-full min-h-0 flex-col bg-[linear-gradient(180deg,#212327,#17181b)]">
+      <div className="border-b border-white/6 px-4 py-3">
+        <div className="flex items-center justify-between gap-3">
+          <div>
+            <div className="flex items-center gap-2 text-[10px] uppercase tracking-[0.28em] text-muted-foreground">
+              <Sparkles className="size-3 text-foreground/45" />
+              AI Chat
+            </div>
+            <h2 className="mt-1 font-display text-[1.05rem] font-medium text-foreground">
+              Composition Copilot
+            </h2>
           </div>
-          <h2 className="mt-2 font-display text-lg font-medium text-foreground">Composition Copilot</h2>
+          <div className="rounded-md border border-white/8 bg-black/18 px-2 py-1 text-[10px] uppercase tracking-[0.2em] text-muted-foreground">
+            Session
+          </div>
         </div>
-        <div className="rounded-full border border-white/8 bg-muted px-2.5 py-1 text-[10px] uppercase tracking-[0.24em] text-muted-foreground">
-          Context aware
+
+        <div className="mt-3 rounded-lg border border-white/8 bg-[#17181b] px-3 py-2">
+          <div className="flex items-center gap-2 text-[10px] uppercase tracking-[0.22em] text-muted-foreground">
+            <MessagesSquare className="size-3 text-foreground/50" />
+            Active Context
+          </div>
+          <div className="mt-1 text-sm text-foreground/90">{projectName ?? 'No project loaded'}</div>
         </div>
       </div>
 
-      <Separator className="mx-5" />
+      <div className="min-h-0 flex-1">
+        <ScrollArea className="h-full px-3 py-3">
+          <div className="space-y-3">
+            {messages.map((message) => {
+              const isAssistant = message.role === 'assistant';
 
-      <ScrollArea className="min-h-0 flex-1 px-3">
-        <div className="space-y-3 px-2 py-4">
-          {messages.map((message) => {
-            const isAssistant = message.role === 'assistant';
-
-            return (
-              <div
-                key={message.id}
-                className={`rounded-2xl border px-3.5 py-3 ${
-                  isAssistant
-                    ? 'border-accent/25 bg-[linear-gradient(180deg,rgba(125,92,255,0.16),rgba(255,255,255,0.02))]'
-                    : 'border-white/8 bg-white/[0.03]'
-                }`}
-              >
-                <div className="mb-2 flex items-center justify-between gap-3">
-                  <div className="flex items-center gap-2 text-[11px] uppercase tracking-[0.24em] text-muted-foreground">
-                    {isAssistant ? (
-                      <Bot className="size-3.5 text-accent-secondary" />
-                    ) : (
-                      <CornerDownLeft className="size-3.5 text-foreground/75" />
-                    )}
-                    {isAssistant ? 'AI Music OS' : 'You'}
+              return (
+                <div
+                  key={message.id}
+                  className={`rounded-xl border ${
+                    isAssistant
+                      ? 'border-white/8 bg-[#2a2c31]'
+                      : 'border-white/6 bg-[#17181b]'
+                  }`}
+                >
+                  <div className="flex items-center justify-between border-b border-white/6 px-3 py-2">
+                    <div className="flex items-center gap-2 text-[10px] uppercase tracking-[0.22em] text-muted-foreground">
+                      {isAssistant ? (
+                        <Bot className="size-3.5 text-foreground/60" />
+                      ) : (
+                        <CornerDownLeft className="size-3.5 text-foreground/60" />
+                      )}
+                      {isAssistant ? 'AI Music OS' : 'You'}
+                    </div>
+                    <span className="font-mono text-[10px] text-muted-foreground">
+                      {formatTimestamp(message.createdAt)}
+                    </span>
                   </div>
-                  <span className="font-mono text-[10px] text-muted-foreground">
-                    {formatTimestamp(message.createdAt)}
-                  </span>
+                  <p className="whitespace-pre-wrap px-3 py-3 text-sm leading-6 text-foreground/88">
+                    {message.content}
+                  </p>
                 </div>
-                <p className="whitespace-pre-wrap text-sm leading-6 text-foreground/92">{message.content}</p>
-              </div>
-            );
-          })}
-        </div>
-      </ScrollArea>
-
-      <div className="border-t border-white/8 px-4 py-4">
-        <form
-          className="space-y-3"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void onSend();
-          }}
-        >
-          <Textarea
-            value={draft}
-            onChange={(event) => onDraftChange(event.target.value)}
-            placeholder="Describe the mood, genre, or edit you want..."
-            className="rounded-2xl border-white/8 bg-black/20 px-4 text-sm text-foreground placeholder:text-muted-foreground focus-visible:border-accent/40 focus-visible:ring-accent/20"
-          />
-          <div className="flex items-center justify-between gap-3">
-            <p className="text-xs leading-5 text-muted-foreground">
-              {projectName
-                ? `Project context armed for ${projectName}. Audio generation and timeline edits can plug into this real project next.`
-                : 'Prompt-aware layout is ready. Create or open a project to attach timeline and track context.'}
-            </p>
-            <Button
-              type="submit"
-              disabled={isBusy || draft.trim().length === 0}
-              className="rounded-full px-4"
-            >
-              Send
-            </Button>
+              );
+            })}
           </div>
-        </form>
+        </ScrollArea>
+      </div>
+
+      <Separator />
+
+      <div className="space-y-3 px-4 py-3">
+        <Textarea
+          value={draft}
+          onChange={(event) => onDraftChange(event.target.value)}
+          placeholder="Create a chill lo-fi beat at 85 BPM..."
+          className="min-h-[88px] rounded-lg border-white/8 bg-[#131416] px-3 py-3 text-sm text-foreground placeholder:text-muted-foreground focus-visible:border-white/20 focus-visible:ring-white/8"
+        />
+        <div className="flex items-end justify-between gap-3">
+          <p className="max-w-[180px] text-[11px] leading-5 text-muted-foreground">
+            Prompt into arrangement, clips, and playback.
+          </p>
+          <Button
+            type="button"
+            disabled={isBusy || draft.trim().length === 0}
+            onClick={() => void onSend()}
+            className="rounded-md px-4"
+          >
+            Send
+          </Button>
+        </div>
       </div>
     </div>
   );

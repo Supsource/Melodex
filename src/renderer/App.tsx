@@ -33,9 +33,9 @@ const QUICK_ACTIONS: Array<{
 ];
 
 const DEFAULT_LAYOUT: Layout = {
-  chat: 24,
-  timeline: 56,
-  tracks: 20
+  chat: 20,
+  timeline: 62,
+  tracks: 18
 };
 const LAYOUT_STORAGE_KEY = 'ai-music-os.layout.v1';
 
@@ -157,7 +157,7 @@ export default function App() {
 
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-background text-foreground">
-      <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_top_left,rgba(125,92,255,0.16),transparent_32%),radial-gradient(circle_at_top_right,rgba(54,124,255,0.14),transparent_26%),linear-gradient(180deg,rgba(255,255,255,0.02),transparent_20%)]" />
+      <div className="pointer-events-none absolute inset-0 bg-[linear-gradient(180deg,rgba(255,255,255,0.02),transparent_14%)]" />
       <AppHeader
         appInfo={appInfo}
         project={currentProject}
@@ -201,8 +201,8 @@ export default function App() {
         }
       />
 
-      <div className="relative flex min-h-0 flex-1 p-4 pt-0">
-        <div className="absolute inset-x-4 top-0 h-px bg-gradient-to-r from-transparent via-white/10 to-transparent" />
+      <div className="relative flex min-h-0 flex-1 px-2 pb-2 pt-1">
+        <div className="absolute inset-x-2 top-0 h-px bg-gradient-to-r from-transparent via-white/8 to-transparent" />
         <Group
           orientation="horizontal"
           defaultLayout={readLayout()}
@@ -227,7 +227,7 @@ export default function App() {
             </PanelSurface>
           </Panel>
 
-          <ResizeSeparator className="group mx-2 flex w-2 items-center justify-center bg-transparent outline-none">
+          <ResizeSeparator className="group mx-1 flex w-2 items-center justify-center bg-transparent outline-none">
             <PanelHandle />
           </ResizeSeparator>
 
@@ -249,7 +249,7 @@ export default function App() {
             </PanelSurface>
           </Panel>
 
-          <ResizeSeparator className="group mx-2 flex w-2 items-center justify-center bg-transparent outline-none">
+          <ResizeSeparator className="group mx-1 flex w-2 items-center justify-center bg-transparent outline-none">
             <PanelHandle />
           </ResizeSeparator>
 
@@ -272,8 +272,8 @@ export default function App() {
         </Group>
       </div>
 
-      <div className="pointer-events-none absolute bottom-6 left-1/2 flex -translate-x-1/2 items-center gap-2 rounded-full border border-white/8 bg-black/30 px-3 py-1.5 text-[11px] uppercase tracking-[0.32em] text-muted-foreground backdrop-blur-xl">
-        <AudioLines className="size-3.5 text-accent-secondary" />
+      <div className="pointer-events-none absolute bottom-3 left-1/2 flex -translate-x-1/2 items-center gap-2 rounded-md border border-white/8 bg-black/38 px-3 py-1 text-[10px] uppercase tracking-[0.18em] text-muted-foreground backdrop-blur-xl">
+        <AudioLines className="size-3.5 text-foreground/55" />
         {audioState.isReady ? 'Tone engine armed' : 'Secure preload bridge active'}
       </div>
     </div>
