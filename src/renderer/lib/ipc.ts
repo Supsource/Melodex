@@ -1,4 +1,4 @@
-import type { AppInfo, DesktopBridge, IpcResult, MenuAction, ProjectSummary } from '@common/types';
+import type { AppInfo, DesktopBridge, IpcResult, MenuAction, MusicProject } from '@common/types';
 
 function createFallbackResult<T>(message: string, data: T): IpcResult<T> {
   return {
@@ -19,25 +19,25 @@ const fallbackBridge: DesktopBridge = {
     }
   },
   project: {
-    async newProject(): Promise<IpcResult<ProjectSummary | null>> {
+    async newProject(): Promise<IpcResult<MusicProject | null>> {
       return createFallbackResult(
         'Desktop bridge unavailable. Launch the Electron shell to use project actions.',
         null
       );
     },
-    async openProject(): Promise<IpcResult<ProjectSummary | null>> {
+    async openProject(): Promise<IpcResult<MusicProject | null>> {
       return createFallbackResult(
         'Desktop bridge unavailable. Launch the Electron shell to use project actions.',
         null
       );
     },
-    async saveProject(): Promise<IpcResult<ProjectSummary | null>> {
+    async saveProject(_project: MusicProject): Promise<IpcResult<MusicProject | null>> {
       return createFallbackResult(
         'Desktop bridge unavailable. Launch the Electron shell to use project actions.',
         null
       );
     },
-    async exportStems(): Promise<IpcResult<null>> {
+    async exportStems(_project: MusicProject): Promise<IpcResult<null>> {
       return createFallbackResult(
         'Desktop bridge unavailable. Launch the Electron shell to use project actions.',
         null
@@ -54,4 +54,3 @@ const fallbackBridge: DesktopBridge = {
 export function getDesktopApi(): DesktopBridge {
   return typeof window !== 'undefined' && window.aiMusicOS ? window.aiMusicOS : fallbackBridge;
 }
-
