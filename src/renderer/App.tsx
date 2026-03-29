@@ -1,5 +1,14 @@
 import { useEffect } from 'react';
-import { AudioLines, Download, FolderOpen, Save, Sparkles } from 'lucide-react';
+import {
+  AudioLines,
+  Download,
+  FolderOpen,
+  Pause,
+  Play,
+  Save,
+  Sparkles,
+  Square
+} from 'lucide-react';
 import { Group, Panel, Separator as ResizeSeparator, type Layout } from 'react-resizable-panels';
 
 import type { MenuAction } from '@common/types';
@@ -69,13 +78,15 @@ function persistLayout(layout: Layout): void {
 }
 
 export default function App() {
-  const appInfo = useAppStore((state) => state.appInfo);
   const addTrack = useAppStore((state) => state.addTrack);
+  const appInfo = useAppStore((state) => state.appInfo);
+  const audioState = useAppStore((state) => state.audioState);
   const currentProject = useAppStore((state) => state.currentProject);
   const draft = useAppStore((state) => state.draft);
   const initializeApp = useAppStore((state) => state.initializeApp);
   const isDirty = useAppStore((state) => state.isDirty);
   const isExporting = useAppStore((state) => state.isExporting);
+  const isGenerating = useAppStore((state) => state.isGenerating);
   const isInitializing = useAppStore((state) => state.isInitializing);
   const isLoading = useAppStore((state) => state.isLoading);
   const isSaving = useAppStore((state) => state.isSaving);
@@ -83,13 +94,16 @@ export default function App() {
   const removeTrack = useAppStore((state) => state.removeTrack);
   const runProjectAction = useAppStore((state) => state.runProjectAction);
   const saveCurrentProject = useAppStore((state) => state.saveCurrentProject);
+  const seekPlayback = useAppStore((state) => state.seekPlayback);
   const sendChatMessage = useAppStore((state) => state.sendChatMessage);
   const setDraft = useAppStore((state) => state.setDraft);
   const statusLine = useAppStore((state) => state.statusLine);
+  const stopPlayback = useAppStore((state) => state.stopPlayback);
   const subscribeToMenu = useAppStore((state) => state.subscribeToMenu);
+  const togglePlayback = useAppStore((state) => state.togglePlayback);
   const updateTrack = useAppStore((state) => state.updateTrack);
 
-  const isBusy = isInitializing || isLoading || isSaving || isExporting;
+  const isBusy = isInitializing || isLoading || isSaving || isExporting || isGenerating;
 
   useEffect(() => {
     void initializeApp();
@@ -115,6 +129,32 @@ export default function App() {
     };
   }, [currentProject?.filePath, isDirty, saveCurrentProject]);
 
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+
+      if (event.code !== 'Space') {
+        return;
+      }
+
+      if (
+        target instanceof HTMLTextAreaElement ||
+        target instanceof HTMLInputElement ||
+        target?.isContentEditable
+      ) {
+        return;
+      }
+
+      event.preventDefault();
+      void togglePlayback();
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [togglePlayback]);
+
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-background text-foreground">
       <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_top_left,rgba(125,92,255,0.16),transparent_32%),radial-gradient(circle_at_top_right,rgba(54,124,255,0.14),transparent_26%),linear-gradient(180deg,rgba(255,255,255,0.02),transparent_20%)]" />
@@ -124,6 +164,26 @@ export default function App() {
         statusLine={statusLine}
         quickActions={
           <div className="flex flex-wrap items-center gap-2">
+            <Button
+              variant={audioState.isPlaying ? 'default' : 'secondary'}
+              size="sm"
+              onClick={() => void togglePlayback()}
+              disabled={!currentProject || isGenerating}
+              className="border-border/80 bg-surface/85 text-[12px] uppercase tracking-[0.24em] text-foreground/88"
+            >
+              {audioState.isPlaying ? <Pause className="size-3.5" /> : <Play className="size-3.5" />}
+              {audioState.isPlaying ? 'Pause' : 'Play'}
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={stopPlayback}
+              disabled={!audioState.isReady}
+              className="border-border/80 bg-surface/85 text-[12px] uppercase tracking-[0.24em] text-foreground/88"
+            >
+              <Square className="size-3.5" />
+              Stop
+            </Button>
             {QUICK_ACTIONS.map(({ action, icon: Icon, label }) => (
               <Button
                 key={action}
@@ -179,6 +239,10 @@ export default function App() {
           >
             <PanelSurface className="overflow-hidden">
               <TimelinePanel
+                currentPlayhead={audioState.currentPlayhead}
+                isPlaying={audioState.isPlaying}
+                onPlayPause={() => void togglePlayback()}
+                onSeek={seekPlayback}
                 onStartFromPrompt={() => void sendChatMessage()}
                 project={currentProject}
               />
@@ -210,7 +274,7 @@ export default function App() {
 
       <div className="pointer-events-none absolute bottom-6 left-1/2 flex -translate-x-1/2 items-center gap-2 rounded-full border border-white/8 bg-black/30 px-3 py-1.5 text-[11px] uppercase tracking-[0.32em] text-muted-foreground backdrop-blur-xl">
         <AudioLines className="size-3.5 text-accent-secondary" />
-        Secure preload bridge active
+        {audioState.isReady ? 'Tone engine armed' : 'Secure preload bridge active'}
       </div>
     </div>
   );
