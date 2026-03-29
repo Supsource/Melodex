@@ -30,7 +30,7 @@ export function TrackManagerPanel({
   tracks
 }: TrackManagerPanelProps) {
   return (
-    <div className="flex h-full min-h-0 flex-col bg-[linear-gradient(180deg,#212327,#17181b)]">
+    <div className="flex h-full min-h-0 flex-col bg-[linear-gradient(180deg,#2b2f34,#17181b)]">
       <div className="border-b border-white/6 px-4 py-3">
         <div className="flex items-center gap-2 text-[10px] uppercase tracking-[0.28em] text-muted-foreground">
           <SlidersHorizontal className="size-3 text-foreground/45" />
@@ -38,7 +38,7 @@ export function TrackManagerPanel({
         </div>
         <div className="mt-2 flex items-center justify-between gap-3">
           <h2 className="font-display text-[1.05rem] font-medium text-foreground">Channel Detail</h2>
-          <div className="rounded-md border border-white/8 bg-black/18 px-2 py-1 text-[10px] uppercase tracking-[0.18em] text-muted-foreground">
+          <div className="rounded-md border border-white/8 bg-black/18 px-2 py-1 text-[10px] uppercase tracking-[0.18em] text-muted-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.03)]">
             {isDirty ? 'Edited' : 'Synced'}
           </div>
         </div>
@@ -67,7 +67,7 @@ export function TrackManagerPanel({
 
       <div className="min-h-0 flex-1 overflow-auto px-4 py-3">
         {tracks.length === 0 ? (
-          <div className="rounded-xl border border-white/8 bg-[#17181b] p-4">
+          <div className="rounded-lg border border-white/8 bg-[#17181b] p-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.03)]">
             <div className="mb-3 flex size-10 items-center justify-center rounded-lg border border-white/8 bg-white/[0.03]">
               <Waves className="size-4.5 text-foreground/65" />
             </div>
@@ -81,7 +81,7 @@ export function TrackManagerPanel({
             {tracks.map((track) => (
               <div
                 key={track.id}
-                className="rounded-lg border border-white/8 bg-[#17181b] p-3"
+                className="rounded-md border border-white/8 bg-[#17181b] p-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.03)]"
               >
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
@@ -111,7 +111,7 @@ export function TrackManagerPanel({
                   <Button
                     size="sm"
                     variant={track.muted ? 'default' : 'secondary'}
-                    className="rounded-md"
+                    className="rounded-sm"
                     onClick={() =>
                       onTrackChange(track.id, (currentTrack) => ({
                         ...currentTrack,
@@ -124,7 +124,7 @@ export function TrackManagerPanel({
                   <Button
                     size="sm"
                     variant={track.solo ? 'default' : 'secondary'}
-                    className="rounded-md"
+                    className="rounded-sm"
                     onClick={() =>
                       onTrackChange(track.id, (currentTrack) => ({
                         ...currentTrack,
@@ -134,7 +134,7 @@ export function TrackManagerPanel({
                   >
                     Solo
                   </Button>
-                  <div className="rounded-md border border-white/8 bg-black/18 px-2 py-2 text-center text-[10px] uppercase tracking-[0.18em] text-muted-foreground">
+                  <div className="rounded-sm border border-white/8 bg-black/18 px-2 py-2 text-center text-[10px] uppercase tracking-[0.18em] text-muted-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.03)]">
                     {track.volume.toFixed(1)} dB
                   </div>
                 </div>
