@@ -6,10 +6,10 @@ import JSZip from 'jszip';
 
 import {
   PROJECT_VERSION,
-  type JsonValue,
   type MusicProject,
   type ProjectManifest,
   type Track,
+  type TrackMidiData,
   type TrackType
 } from '../common/types';
 
@@ -19,7 +19,7 @@ interface TrackTemplate {
   color: string;
   volume: number;
   pan: number;
-  midiData: JsonValue;
+  midiData: TrackMidiData;
 }
 
 const DEFAULT_BPM = 85;
@@ -27,20 +27,44 @@ const DEFAULT_KEY = 'A Minor';
 const DEFAULT_TIME_SIGNATURE = '4/4';
 const DEFAULT_DURATION_BARS = 32;
 
+function createEmptyMidiData(template: TrackMidiData['template'] = 'lofi'): TrackMidiData {
+  return {
+    clips: [],
+    template,
+    noteDensity: 0.5,
+    intensity: 0.5,
+    registerHint: 'mid'
+  };
+}
+
 const DEFAULT_TEMPLATE: TrackTemplate[] = [
-  { name: 'Drums', type: 'drums', color: '#ff7a59', volume: -3, pan: 0, midiData: [] },
-  { name: 'Bass', type: 'bass', color: '#58d5ff', volume: -4, pan: 0, midiData: [] },
-  { name: 'Piano', type: 'piano', color: '#ffd166', volume: -5, pan: -0.12, midiData: [] },
-  { name: 'Pads', type: 'synth', color: '#b785ff', volume: -7, pan: 0.15, midiData: [] },
-  { name: 'FX', type: 'fx', color: '#45d483', volume: -10, pan: 0.22, midiData: [] }
+  { name: 'Drums', type: 'drums', color: '#ff7a59', volume: -3, pan: 0, midiData: createEmptyMidiData('lofi') },
+  { name: 'Bass', type: 'bass', color: '#58d5ff', volume: -4, pan: 0, midiData: createEmptyMidiData('lofi') },
+  { name: 'Piano', type: 'piano', color: '#ffd166', volume: -5, pan: -0.12, midiData: createEmptyMidiData('lofi') },
+  { name: 'Pads', type: 'synth', color: '#b785ff', volume: -7, pan: 0.15, midiData: createEmptyMidiData('lofi') },
+  { name: 'FX', type: 'fx', color: '#45d483', volume: -10, pan: 0.22, midiData: createEmptyMidiData('lofi') }
 ];
 
 const CINEMATIC_TEMPLATE: TrackTemplate[] = [
-  { name: 'Low Percussion', type: 'drums', color: '#ff7a59', volume: -6, pan: 0, midiData: [] },
-  { name: 'Celli', type: 'strings', color: '#58d5ff', volume: -4, pan: -0.1, midiData: [] },
-  { name: 'Piano', type: 'piano', color: '#ffd166', volume: -6, pan: 0.08, midiData: [] },
-  { name: 'Brass Swells', type: 'synth', color: '#b785ff', volume: -8, pan: 0.12, midiData: [] },
-  { name: 'Atmosphere', type: 'fx', color: '#45d483', volume: -12, pan: 0.2, midiData: [] }
+  {
+    name: 'Low Percussion',
+    type: 'drums',
+    color: '#ff7a59',
+    volume: -6,
+    pan: 0,
+    midiData: createEmptyMidiData('cinematic')
+  },
+  { name: 'Celli', type: 'strings', color: '#58d5ff', volume: -4, pan: -0.1, midiData: createEmptyMidiData('cinematic') },
+  { name: 'Piano', type: 'piano', color: '#ffd166', volume: -6, pan: 0.08, midiData: createEmptyMidiData('cinematic') },
+  {
+    name: 'Brass Swells',
+    type: 'synth',
+    color: '#b785ff',
+    volume: -8,
+    pan: 0.12,
+    midiData: createEmptyMidiData('cinematic')
+  },
+  { name: 'Atmosphere', type: 'fx', color: '#45d483', volume: -12, pan: 0.2, midiData: createEmptyMidiData('cinematic') }
 ];
 
 export const PROJECT_TEMPLATES = {
@@ -80,6 +104,26 @@ function assertBoolean(value: unknown, field: string): boolean {
   return value;
 }
 
+function validateTrackMidiData(value: unknown): TrackMidiData {
+  if (!isPlainObject(value)) {
+    return createEmptyMidiData();
+  }
+
+  const clips = Array.isArray(value.clips) ? value.clips : [];
+
+  return {
+    clips: clips as TrackMidiData['clips'],
+    ...(value.template === 'lofi' || value.template === 'hiphop' || value.template === 'cinematic'
+      ? { template: value.template }
+      : {}),
+    ...(typeof value.noteDensity === 'number' ? { noteDensity: clamp(value.noteDensity, 0.1, 1) } : {}),
+    ...(typeof value.intensity === 'number' ? { intensity: clamp(value.intensity, 0.1, 1) } : {}),
+    ...(value.registerHint === 'low' || value.registerHint === 'mid' || value.registerHint === 'high'
+      ? { registerHint: value.registerHint }
+      : {})
+  };
+}
+
 function validateTrack(value: unknown, index: number): Track {
   if (!isPlainObject(value)) {
     throw new Error(`Track ${index + 1} is not a valid object.`);
@@ -94,7 +138,7 @@ function validateTrack(value: unknown, index: number): Track {
     pan: clamp(assertNumber(value.pan, `tracks[${index}].pan`), -1, 1),
     muted: assertBoolean(value.muted, `tracks[${index}].muted`),
     solo: assertBoolean(value.solo, `tracks[${index}].solo`),
-    ...(value.midiData !== undefined ? { midiData: value.midiData as JsonValue } : {}),
+    midiData: validateTrackMidiData(value.midiData),
     ...(typeof value.stemPath === 'string' && value.stemPath.length > 0
       ? { stemPath: value.stemPath }
       : {})
@@ -129,7 +173,7 @@ function normalizeProject(project: MusicProject): MusicProject {
     timeSignature: project.timeSignature.trim() || DEFAULT_TIME_SIGNATURE,
     durationBars: Math.max(8, Math.round(project.durationBars)),
     tracks: project.tracks.map((track, index) => validateTrack(track, index)),
-    metadata: isPlainObject(project.metadata) ? (project.metadata as Record<string, JsonValue>) : {},
+    metadata: isPlainObject(project.metadata) ? (project.metadata as MusicProject['metadata']) : {},
     ...(project.filePath ? { filePath: project.filePath } : {})
   };
 }
@@ -160,7 +204,7 @@ function hydrateManifest(manifest: unknown, filePath?: string): MusicProject {
     timeSignature: assertString(manifest.timeSignature, 'timeSignature'),
     durationBars: assertNumber(manifest.durationBars, 'durationBars'),
     tracks: manifest.tracks.map((track, index) => validateTrack(track, index)),
-    metadata: isPlainObject(manifest.metadata) ? (manifest.metadata as Record<string, JsonValue>) : {},
+    metadata: isPlainObject(manifest.metadata) ? (manifest.metadata as MusicProject['metadata']) : {},
     ...(filePath ? { filePath } : {})
   });
 }
@@ -175,20 +219,20 @@ function createTrack(template: TrackTemplate): Track {
     pan: template.pan,
     muted: false,
     solo: false,
-    midiData: template.midiData
+    midiData: structuredClone(template.midiData)
   };
 }
 
 export function createDefaultTrack(type: TrackType = 'other'): Track {
   const trackMap: Record<TrackType, TrackTemplate> = {
-    drums: { name: 'Drums', type: 'drums', color: '#ff7a59', volume: -3, pan: 0, midiData: [] },
-    bass: { name: 'Bass', type: 'bass', color: '#58d5ff', volume: -4, pan: 0, midiData: [] },
-    piano: { name: 'Piano', type: 'piano', color: '#ffd166', volume: -5, pan: -0.12, midiData: [] },
-    synth: { name: 'Synth', type: 'synth', color: '#b785ff', volume: -7, pan: 0.12, midiData: [] },
-    strings: { name: 'Strings', type: 'strings', color: '#7fe7c4', volume: -6, pan: 0.08, midiData: [] },
-    vocals: { name: 'Vocals', type: 'vocals', color: '#ff9ecf', volume: -4, pan: 0, midiData: [] },
-    fx: { name: 'FX', type: 'fx', color: '#45d483', volume: -10, pan: 0.2, midiData: [] },
-    other: { name: 'Track', type: 'other', color: '#9aa3b2', volume: -6, pan: 0, midiData: [] }
+    drums: { name: 'Drums', type: 'drums', color: '#ff7a59', volume: -3, pan: 0, midiData: createEmptyMidiData('hiphop') },
+    bass: { name: 'Bass', type: 'bass', color: '#58d5ff', volume: -4, pan: 0, midiData: createEmptyMidiData('lofi') },
+    piano: { name: 'Piano', type: 'piano', color: '#ffd166', volume: -5, pan: -0.12, midiData: createEmptyMidiData('lofi') },
+    synth: { name: 'Synth', type: 'synth', color: '#b785ff', volume: -7, pan: 0.12, midiData: createEmptyMidiData('lofi') },
+    strings: { name: 'Strings', type: 'strings', color: '#7fe7c4', volume: -6, pan: 0.08, midiData: createEmptyMidiData('cinematic') },
+    vocals: { name: 'Vocals', type: 'vocals', color: '#ff9ecf', volume: -4, pan: 0, midiData: createEmptyMidiData('lofi') },
+    fx: { name: 'FX', type: 'fx', color: '#45d483', volume: -10, pan: 0.2, midiData: createEmptyMidiData('lofi') },
+    other: { name: 'Track', type: 'other', color: '#9aa3b2', volume: -6, pan: 0, midiData: createEmptyMidiData('lofi') }
   };
 
   return createTrack(trackMap[type]);
@@ -214,7 +258,8 @@ export async function createNewProject(
     tracks: PROJECT_TEMPLATES.default.map(createTrack),
     metadata: {
       template: 'default',
-      sceneLabels: ['Intro', 'Verse', 'Chorus', 'Bridge', 'Outro']
+      style: 'lofi',
+      sceneLabels: ['intro', 'verse', 'chorus', 'bridge', 'outro']
     }
   });
 }

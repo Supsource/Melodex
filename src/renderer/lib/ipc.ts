@@ -1,4 +1,11 @@
-import type { AppInfo, DesktopBridge, IpcResult, MenuAction, MusicProject } from '@common/types';
+import type {
+  AIResponse,
+  AppInfo,
+  DesktopBridge,
+  IpcResult,
+  MenuAction,
+  MusicProject
+} from '@common/types';
 
 function createFallbackResult<T>(message: string, data: T): IpcResult<T> {
   return {
@@ -40,6 +47,14 @@ const fallbackBridge: DesktopBridge = {
     async exportStems(_project: MusicProject): Promise<IpcResult<null>> {
       return createFallbackResult(
         'Desktop bridge unavailable. Launch the Electron shell to use project actions.',
+        null
+      );
+    }
+  },
+  ai: {
+    async interpretPrompt(_prompt: string, _project: MusicProject): Promise<IpcResult<AIResponse | null>> {
+      return createFallbackResult(
+        'AI interpreter unavailable. Launch the Electron shell to use project actions.',
         null
       );
     }

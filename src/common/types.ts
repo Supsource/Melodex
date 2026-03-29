@@ -6,6 +6,7 @@ export const IPC_CHANNELS = {
   projectOpen: 'project:open',
   projectSave: 'project:save',
   projectExportStems: 'project:export-stems',
+  aiInterpretPrompt: 'ai:interpret-prompt',
   menuAction: 'menu:action'
 } as const;
 
@@ -27,8 +28,45 @@ export type TrackType =
   | 'fx'
   | 'other';
 
+export type ArrangementSection = 'intro' | 'verse' | 'chorus' | 'bridge' | 'outro';
+
+export type ActionType =
+  | 'create_song'
+  | 'add_instrument'
+  | 'modify_section'
+  | 'adjust_track'
+  | 'change_tempo'
+  | 'change_key';
+
 export type JsonPrimitive = string | number | boolean | null;
 export type JsonValue = JsonPrimitive | JsonValue[] | { [key: string]: JsonValue };
+
+export interface MidiNoteEvent {
+  id: string;
+  pitch: string;
+  midi: number;
+  time: number;
+  duration: number;
+  velocity: number;
+}
+
+export interface MidiClip {
+  id: string;
+  section: ArrangementSection;
+  barStart: number;
+  barLength: number;
+  pattern: string;
+  notes: MidiNoteEvent[];
+  updatedAt: string;
+}
+
+export interface TrackMidiData {
+  clips: MidiClip[];
+  template?: 'lofi' | 'hiphop' | 'cinematic';
+  noteDensity?: number;
+  intensity?: number;
+  registerHint?: 'low' | 'mid' | 'high';
+}
 
 export interface Track {
   id: string;
@@ -39,7 +77,7 @@ export interface Track {
   pan: number;
   muted: boolean;
   solo: boolean;
-  midiData?: JsonValue;
+  midiData?: TrackMidiData;
   stemPath?: string;
 }
 
@@ -72,6 +110,26 @@ export interface ProjectManifest {
   metadata: Record<string, JsonValue>;
 }
 
+export interface MusicAction {
+  type: ActionType;
+  parameters: Record<string, JsonValue>;
+  reasoning?: string;
+}
+
+export interface AIResponse {
+  actions: MusicAction[];
+  explanation: string;
+  provider: 'anthropic' | 'fallback';
+}
+
+export interface AudioPlaybackState {
+  isReady: boolean;
+  isPlaying: boolean;
+  currentPlayhead: number;
+  lastLoadedProjectId?: string;
+  error?: string;
+}
+
 export interface IpcResult<T> {
   success: boolean;
   data: T;
@@ -102,6 +160,9 @@ export interface DesktopBridge {
     openProject: () => Promise<IpcResult<MusicProject | null>>;
     saveProject: (project: MusicProject) => Promise<IpcResult<MusicProject | null>>;
     exportStems: (project: MusicProject) => Promise<IpcResult<null>>;
+  };
+  ai: {
+    interpretPrompt: (prompt: string, project: MusicProject) => Promise<IpcResult<AIResponse | null>>;
   };
   menu: {
     onAction: (listener: (action: MenuAction) => void) => () => void;

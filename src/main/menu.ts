@@ -45,6 +45,21 @@ export function createAppMenu(getWindow: () => BrowserWindow | null): void {
       ]
     },
     {
+      label: 'Edit',
+      submenu: [
+        { role: 'undo' },
+        { role: 'redo' },
+        { type: 'separator' },
+        { role: 'cut' },
+        { role: 'copy' },
+        { role: 'paste' },
+        ...(isMac ? ([{ role: 'pasteAndMatchStyle' }] satisfies MenuItemConstructorOptions[]) : []),
+        { role: 'delete' },
+        { type: 'separator' },
+        { role: 'selectAll' }
+      ]
+    },
+    {
       label: 'View',
       submenu: [
         { role: 'reload' },
@@ -62,4 +77,3 @@ export function createAppMenu(getWindow: () => BrowserWindow | null): void {
 
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
-
