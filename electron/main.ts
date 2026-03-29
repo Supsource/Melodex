@@ -1,11 +1,12 @@
 import { app, BrowserWindow, shell } from 'electron';
-import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { registerIpcHandlers } from './ipcHandlers';
-import { createAppMenu } from './menu';
+import { registerIpcHandlers } from '../src/main/ipcHandlers';
+import { createAppMenu } from '../src/main/menu';
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
+const PRELOAD_PATH = fileURLToPath(new URL('../preload/index.mjs', import.meta.url));
+const RENDERER_INDEX_PATH = fileURLToPath(new URL('../renderer/index.html', import.meta.url));
+const DEV_SERVER_URL = process.env.ELECTRON_RENDERER_URL;
 
 let mainWindow: BrowserWindow | null = null;
 
@@ -14,21 +15,21 @@ function createMainWindow(): BrowserWindow {
     title: 'AI Music OS',
     width: 1400,
     height: 900,
-    minWidth: 1400,
-    minHeight: 900,
+    minWidth: 1280,
+    minHeight: 860,
     show: false,
     backgroundColor: '#0a0a0a',
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
     webPreferences: {
-      preload: join(__dirname, '../preload/index.js'),
+      preload: PRELOAD_PATH,
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: true,
+      sandbox: false,
       spellcheck: false
     }
   });
 
-  window.on('ready-to-show', () => {
+  window.once('ready-to-show', () => {
     window.show();
   });
 
@@ -37,10 +38,10 @@ function createMainWindow(): BrowserWindow {
     return { action: 'deny' };
   });
 
-  if (process.env.ELECTRON_RENDERER_URL) {
-    void window.loadURL(process.env.ELECTRON_RENDERER_URL);
+  if (DEV_SERVER_URL) {
+    void window.loadURL(DEV_SERVER_URL);
   } else {
-    void window.loadFile(join(__dirname, '../renderer/index.html'));
+    void window.loadFile(RENDERER_INDEX_PATH);
   }
 
   return window;
@@ -71,4 +72,3 @@ app.on('window-all-closed', () => {
     app.quit();
   }
 });
-

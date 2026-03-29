@@ -9,6 +9,11 @@ export default defineConfig({
   main: {
     plugins: [externalizeDepsPlugin()],
     build: {
+      rollupOptions: {
+        input: {
+          index: resolve(__dirname, 'electron/main.ts')
+        }
+      },
       outDir: 'dist/main',
       sourcemap: true
     }
@@ -16,6 +21,11 @@ export default defineConfig({
   preload: {
     plugins: [externalizeDepsPlugin()],
     build: {
+      rollupOptions: {
+        input: {
+          index: resolve(__dirname, 'electron/preload.ts')
+        }
+      },
       outDir: 'dist/preload',
       sourcemap: 'inline'
     }
@@ -33,4 +43,3 @@ export default defineConfig({
     }
   })
 });
-

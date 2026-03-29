@@ -1,6 +1,6 @@
 # AI Music OS
 
-AI Music OS is a modern Electron + React + TypeScript desktop scaffold for an AI-native music production environment. This starter gives you a secure Electron foundation, a polished three-panel DAW-style shell, and room to expand into project management, MIDI generation, playback, and export workflows.
+AI Music OS is a modern Electron + React + TypeScript desktop scaffold for an AI-native music production environment. This starter gives you a secure Electron foundation, a polished DAW-style shell, and room to expand into project management, MIDI generation, playback, and export workflows.
 
 ## Stack
 
@@ -20,8 +20,8 @@ AI Music OS is a modern Electron + React + TypeScript desktop scaffold for an AI
   - `Open Project`
   - `Save Project`
   - `Export Stems`
-- Secure preload bridge exposed as `window.aiMusicOS`
-- Resizable three-panel layout with persisted panel sizing
+- Secure preload bridge exposed as `window.electron`
+- Resizable workstation layout with persisted panel sizing
 - Premium dark DAW-inspired styling
 - Left AI chat panel
 - Center timeline placeholder with bar grid and welcome state
@@ -31,9 +31,11 @@ AI Music OS is a modern Electron + React + TypeScript desktop scaffold for an AI
 
 ```text
 flows/
+├── electron/
+│   ├── main.ts
+│   └── preload.ts
 ├── src/
 │   ├── main/
-│   ├── preload/
 │   ├── renderer/
 │   │   ├── components/
 │   │   ├── hooks/
@@ -59,12 +61,14 @@ npm install
 Start the desktop app in development:
 
 ```bash
-npm run dev
+npm run electron:dev
 ```
 
 ## Available Scripts
 
-- `npm run dev` starts the Electron + Vite development workflow
+- `npm run dev` starts the Vite renderer only
+- `npm run electron` starts the built Electron app
+- `npm run electron:dev` starts the Electron + Vite development workflow
 - `npm run build` runs strict type-checking and creates production builds
 - `npm run preview` previews the production Electron app
 - `npm run typecheck` runs TypeScript in no-emit mode
@@ -75,8 +79,9 @@ npm run dev
 
 ## Architecture Notes
 
-- `src/main/` owns native Electron lifecycle, window creation, menus, and IPC handlers.
-- `src/preload/` exposes a narrow, typed bridge to the renderer through `contextBridge`.
+- `electron/main.ts` owns native Electron lifecycle, window creation, and desktop bootstrapping.
+- `electron/preload.ts` exposes the secure `window.electron` bridge through `contextBridge`.
+- `src/main/` owns shared menu and IPC handler logic used by the desktop entry.
 - `src/common/` holds shared types used by main, preload, and renderer.
 - `src/services/` is the expansion seam for `.musicproj`, audio, AI, and export logic.
 - `src/renderer/` contains the React UI shell and UI state.

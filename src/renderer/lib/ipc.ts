@@ -1,11 +1,19 @@
+import JSZip from 'jszip';
+
 import type {
   AIResponse,
   AppInfo,
   DesktopBridge,
+  ElectronBridge,
   IpcResult,
   MenuAction,
-  MusicProject
+  MusicProject,
+  ProjectManifest,
+  Track,
+  TrackMidiData,
+  TrackType
 } from '@common/types';
+import { PROJECT_VERSION as PROJECT_VERSION_VALUE } from '@common/types';
 
 function createFallbackResult<T>(message: string, data: T): IpcResult<T> {
   return {
@@ -13,6 +21,240 @@ function createFallbackResult<T>(message: string, data: T): IpcResult<T> {
     data,
     message
   };
+}
+
+const DEFAULT_TRACK_COLORS: Record<TrackType, string> = {
+  drums: '#ff7a59',
+  bass: '#58d5ff',
+  piano: '#ffd166',
+  synth: '#b785ff',
+  strings: '#7fe7c4',
+  vocals: '#ff9ecf',
+  fx: '#45d483',
+  other: '#9aa3b2'
+};
+
+const TRACK_LABELS: Record<TrackType, string> = {
+  drums: 'Drums',
+  bass: 'Bass',
+  piano: 'Piano',
+  synth: 'Synth',
+  strings: 'Strings',
+  vocals: 'Vocals',
+  fx: 'FX',
+  other: 'Track'
+};
+
+const MIME_MUSIC_PROJECT = 'application/octet-stream';
+
+function createEmptyMidiData(template: TrackMidiData['template'] = 'lofi'): TrackMidiData {
+  return {
+    clips: [],
+    template,
+    noteDensity: 0.5,
+    intensity: 0.5,
+    registerHint: 'mid',
+    mood: 'chill'
+  };
+}
+
+function createTrack(type: TrackType, overrides?: Partial<Track>): Track {
+  return {
+    id: crypto.randomUUID(),
+    name: TRACK_LABELS[type],
+    type,
+    color: DEFAULT_TRACK_COLORS[type],
+    volume: type === 'drums' ? -3 : type === 'fx' ? -10 : -6,
+    pan: 0,
+    muted: false,
+    solo: false,
+    midiData: createEmptyMidiData(type === 'drums' ? 'hiphop' : type === 'strings' ? 'cinematic' : 'lofi'),
+    ...overrides
+  };
+}
+
+function createBrowserProject(name = 'Untitled Project'): MusicProject {
+  const now = new Date().toISOString();
+
+  return {
+    version: PROJECT_VERSION_VALUE,
+    id: crypto.randomUUID(),
+    name,
+    createdAt: now,
+    updatedAt: now,
+    bpm: 85,
+    key: 'A Minor',
+    timeSignature: '4/4',
+    durationBars: 32,
+    tracks: [
+      createTrack('drums', { name: 'Drums', volume: -3 }),
+      createTrack('bass', { name: 'Bass', volume: -4 }),
+      createTrack('piano', { name: 'Piano', volume: -5, pan: -0.12 }),
+      createTrack('synth', { name: 'Pads', volume: -7, pan: 0.15 }),
+      createTrack('fx', { name: 'FX', volume: -10, pan: 0.22 })
+    ],
+    metadata: {
+      template: 'default',
+      style: 'lofi',
+      sceneLabels: ['intro', 'verse', 'chorus', 'bridge', 'outro']
+    }
+  };
+}
+
+function sanitizeFilename(name: string, extension: string): string {
+  const base = name
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+
+  return `${base || 'untitled-project'}.${extension}`;
+}
+
+function downloadBlob(blob: Blob, fileName: string): void {
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+
+  anchor.href = url;
+  anchor.download = fileName;
+  anchor.click();
+
+  window.setTimeout(() => {
+    URL.revokeObjectURL(url);
+  }, 1000);
+}
+
+function promptForFile(accept: string): Promise<File | null> {
+  return new Promise((resolve) => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = accept;
+    input.style.display = 'none';
+
+    input.addEventListener(
+      'change',
+      () => {
+        resolve(input.files?.[0] ?? null);
+        input.remove();
+      },
+      { once: true }
+    );
+
+    document.body.appendChild(input);
+    input.click();
+  });
+}
+
+function validateProjectManifest(manifest: unknown): ProjectManifest {
+  if (typeof manifest !== 'object' || manifest === null) {
+    throw new Error('Project manifest is invalid.');
+  }
+
+  const candidate = manifest as Partial<ProjectManifest>;
+
+  if (candidate.version !== PROJECT_VERSION_VALUE) {
+    throw new Error(`Unsupported project version "${String(candidate.version)}".`);
+  }
+
+  if (!Array.isArray(candidate.tracks)) {
+    throw new Error('Project manifest is missing track data.');
+  }
+
+  return candidate as ProjectManifest;
+}
+
+async function serializeProject(project: MusicProject): Promise<Blob> {
+  const zip = new JSZip();
+  const normalizedProject: MusicProject = {
+    ...project,
+    version: PROJECT_VERSION_VALUE,
+    updatedAt: new Date().toISOString()
+  };
+  const manifest: ProjectManifest = {
+    version: PROJECT_VERSION_VALUE,
+    id: normalizedProject.id,
+    name: normalizedProject.name,
+    createdAt: normalizedProject.createdAt,
+    updatedAt: normalizedProject.updatedAt,
+    bpm: normalizedProject.bpm,
+    key: normalizedProject.key,
+    timeSignature: normalizedProject.timeSignature,
+    durationBars: normalizedProject.durationBars,
+    tracks: normalizedProject.tracks,
+    metadata: normalizedProject.metadata
+  };
+  const tracksFolder = zip.folder('tracks');
+
+  zip.file('manifest.json', JSON.stringify(manifest, null, 2));
+  zip.folder('history');
+
+  normalizedProject.tracks.forEach((track) => {
+    tracksFolder?.file(`${track.id}.json`, JSON.stringify(track, null, 2));
+  });
+
+  return zip.generateAsync({
+    type: 'blob',
+    mimeType: MIME_MUSIC_PROJECT,
+    compression: 'DEFLATE',
+    compressionOptions: { level: 6 }
+  });
+}
+
+async function deserializeProject(file: File): Promise<MusicProject> {
+  const zip = await JSZip.loadAsync(file);
+  const manifestFile = zip.file('manifest.json');
+
+  if (!manifestFile) {
+    throw new Error('Invalid .musicproj archive: missing manifest.json.');
+  }
+
+  const manifest = validateProjectManifest(JSON.parse(await manifestFile.async('string')) as unknown);
+
+  await Promise.all(
+    manifest.tracks.map(async (track) => {
+      const trackFile = zip.file(`tracks/${track.id}.json`);
+
+      if (!trackFile) {
+        throw new Error(`Project archive is missing tracks/${track.id}.json.`);
+      }
+
+      await trackFile.async('string');
+    })
+  );
+
+  return {
+    ...manifest,
+    filePath: file.name
+  };
+}
+
+async function exportBrowserStemBundle(project: MusicProject): Promise<void> {
+  const zip = new JSZip();
+
+  zip.file(
+    'README.txt',
+    [
+      'AI Music OS stem export preview',
+      '',
+      'Audio stem rendering is still stubbed in this MVP.',
+      'This bundle lists the tracks that would be exported as stems.'
+    ].join('\n')
+  );
+
+  project.tracks.forEach((track, index) => {
+    zip.file(
+      `${String(index + 1).padStart(2, '0')}-${sanitizeFilename(track.name, 'txt')}`,
+      [`Track: ${track.name}`, `Type: ${track.type}`, `Volume: ${track.volume} dB`, `Pan: ${track.pan}`].join('\n')
+    );
+  });
+
+  const blob = await zip.generateAsync({
+    type: 'blob',
+    compression: 'DEFLATE',
+    compressionOptions: { level: 6 }
+  });
+
+  downloadBlob(blob, sanitizeFilename(`${project.name}-stems`, 'zip'));
 }
 
 const fallbackBridge: DesktopBridge = {
@@ -27,32 +269,97 @@ const fallbackBridge: DesktopBridge = {
   },
   project: {
     async newProject(): Promise<IpcResult<MusicProject | null>> {
-      return createFallbackResult(
-        'Desktop bridge unavailable. Launch the Electron shell to use project actions.',
-        null
-      );
+      return {
+        success: true,
+        data: createBrowserProject(),
+        message: 'Started a new browser project. Save will download a .musicproj file.'
+      };
     },
     async openProject(): Promise<IpcResult<MusicProject | null>> {
-      return createFallbackResult(
-        'Desktop bridge unavailable. Launch the Electron shell to use project actions.',
-        null
-      );
+      try {
+        const file = await promptForFile('.musicproj,application/octet-stream');
+
+        if (!file) {
+          return {
+            success: false,
+            data: null,
+            message: 'Open project was cancelled.',
+            cancelled: true
+          };
+        }
+
+        const project = await deserializeProject(file);
+
+        return {
+          success: true,
+          data: project,
+          message: `Opened ${project.name} from browser storage.`
+        };
+      } catch (error) {
+        return {
+          success: false,
+          data: null,
+          message: error instanceof Error ? error.message : 'Unable to open the selected project.'
+        };
+      }
     },
-    async saveProject(_project: MusicProject): Promise<IpcResult<MusicProject | null>> {
-      return createFallbackResult(
-        'Desktop bridge unavailable. Launch the Electron shell to use project actions.',
-        null
-      );
+    async saveProject(project: MusicProject): Promise<IpcResult<MusicProject | null>> {
+      try {
+        const savedProject = {
+          ...project,
+          updatedAt: new Date().toISOString(),
+          ...(project.filePath ? {} : { filePath: sanitizeFilename(project.name, 'musicproj') })
+        };
+        const blob = await serializeProject(savedProject);
+
+        downloadBlob(blob, savedProject.filePath ?? sanitizeFilename(savedProject.name, 'musicproj'));
+
+        return {
+          success: true,
+          data: savedProject,
+          message: 'Downloaded project archive from browser mode.'
+        };
+      } catch (error) {
+        return {
+          success: false,
+          data: null,
+          message: error instanceof Error ? error.message : 'Unable to save the current project.'
+        };
+      }
     },
-    async exportStems(_project: MusicProject): Promise<IpcResult<null>> {
-      return createFallbackResult(
-        'Desktop bridge unavailable. Launch the Electron shell to use project actions.',
-        null
-      );
+    async exportStems(project: MusicProject): Promise<IpcResult<null>> {
+      try {
+        await exportBrowserStemBundle(project);
+
+        return {
+          success: true,
+          data: null,
+          message: 'Downloaded a browser stem export preview bundle.'
+        };
+      } catch (error) {
+        return {
+          success: false,
+          data: null,
+          message: error instanceof Error ? error.message : 'Unable to export stems in browser mode.'
+        };
+      }
+    },
+    async exportProject(project: MusicProject): Promise<IpcResult<null>> {
+      return exportBrowserStemBundle(project)
+        .then(() => ({
+          success: true,
+          data: null,
+          message: 'Downloaded a browser stem export preview bundle.'
+        }))
+        .catch((error: unknown) => ({
+          success: false,
+          data: null,
+          message: error instanceof Error ? error.message : 'Unable to export stems in browser mode.'
+        }));
     }
   },
   ai: {
-    async interpretPrompt(_prompt: string, _project: MusicProject): Promise<IpcResult<AIResponse | null>> {
+    async interpretPrompt(_prompt: string, _project?: MusicProject): Promise<IpcResult<AIResponse | null>> {
       return createFallbackResult(
         'AI interpreter unavailable. Launch the Electron shell to use project actions.',
         null
@@ -66,6 +373,30 @@ const fallbackBridge: DesktopBridge = {
   }
 };
 
+function adaptElectronBridge(bridge: ElectronBridge): DesktopBridge {
+  return {
+    app: bridge.app,
+    ai: bridge.ai,
+    project: {
+      ...bridge.project,
+      exportProject: bridge.project.exportProject
+    },
+    menu: bridge.menu
+  };
+}
+
+export function hasElectronBridge(): boolean {
+  return typeof window !== 'undefined' && Boolean(window.electron);
+}
+
 export function getDesktopApi(): DesktopBridge {
-  return typeof window !== 'undefined' && window.aiMusicOS ? window.aiMusicOS : fallbackBridge;
+  if (typeof window === 'undefined') {
+    return fallbackBridge;
+  }
+
+  if (window.electron) {
+    return adaptElectronBridge(window.electron);
+  }
+
+  return fallbackBridge;
 }
