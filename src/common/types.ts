@@ -1,3 +1,5 @@
+export const PROJECT_VERSION = '1.0' as const;
+
 export const IPC_CHANNELS = {
   appGetInfo: 'app:get-info',
   projectNew: 'project:new',
@@ -15,33 +17,67 @@ export type MenuAction =
 
 export type ChatRole = 'assistant' | 'user' | 'system';
 
+export type TrackType =
+  | 'drums'
+  | 'bass'
+  | 'piano'
+  | 'synth'
+  | 'strings'
+  | 'vocals'
+  | 'fx'
+  | 'other';
+
+export type JsonPrimitive = string | number | boolean | null;
+export type JsonValue = JsonPrimitive | JsonValue[] | { [key: string]: JsonValue };
+
+export interface Track {
+  id: string;
+  name: string;
+  type: TrackType;
+  color: string;
+  volume: number;
+  pan: number;
+  muted: boolean;
+  solo: boolean;
+  midiData?: JsonValue;
+  stemPath?: string;
+}
+
+export interface MusicProject {
+  version: typeof PROJECT_VERSION;
+  id: string;
+  name: string;
+  createdAt: string;
+  updatedAt: string;
+  bpm: number;
+  key: string;
+  timeSignature: string;
+  durationBars: number;
+  tracks: Track[];
+  metadata: Record<string, JsonValue>;
+  filePath?: string;
+}
+
+export interface ProjectManifest {
+  version: typeof PROJECT_VERSION;
+  id: string;
+  name: string;
+  createdAt: string;
+  updatedAt: string;
+  bpm: number;
+  key: string;
+  timeSignature: string;
+  durationBars: number;
+  tracks: Track[];
+  metadata: Record<string, JsonValue>;
+}
+
 export interface IpcResult<T> {
   success: boolean;
   data: T;
   message: string;
   error?: string;
   cancelled?: boolean;
-}
-
-export interface TrackSummary {
-  id: string;
-  name: string;
-  kind: 'drums' | 'bass' | 'keys' | 'lead' | 'pad' | 'fx' | 'vocal' | 'other';
-  muted: boolean;
-  solo: boolean;
-  volumeDb: number;
-}
-
-export interface ProjectSummary {
-  id: string;
-  name: string;
-  tempo: number;
-  key: string;
-  timeSignature: string;
-  trackCount: number;
-  durationBars: number;
-  updatedAt: string;
-  filePath?: string;
 }
 
 export interface ChatMessage {
@@ -62,10 +98,10 @@ export interface DesktopBridge {
     getInfo: () => Promise<AppInfo>;
   };
   project: {
-    newProject: () => Promise<IpcResult<ProjectSummary | null>>;
-    openProject: () => Promise<IpcResult<ProjectSummary | null>>;
-    saveProject: () => Promise<IpcResult<ProjectSummary | null>>;
-    exportStems: () => Promise<IpcResult<null>>;
+    newProject: () => Promise<IpcResult<MusicProject | null>>;
+    openProject: () => Promise<IpcResult<MusicProject | null>>;
+    saveProject: (project: MusicProject) => Promise<IpcResult<MusicProject | null>>;
+    exportStems: (project: MusicProject) => Promise<IpcResult<null>>;
   };
   menu: {
     onAction: (listener: (action: MenuAction) => void) => () => void;
@@ -79,4 +115,3 @@ declare global {
 }
 
 export {};
-

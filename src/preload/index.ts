@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron';
 
-import { IPC_CHANNELS, type DesktopBridge, type MenuAction } from '../common/types';
+import { IPC_CHANNELS, type DesktopBridge, type MenuAction, type MusicProject } from '../common/types';
 
 const bridge: DesktopBridge = {
   app: {
@@ -9,8 +9,9 @@ const bridge: DesktopBridge = {
   project: {
     newProject: () => ipcRenderer.invoke(IPC_CHANNELS.projectNew),
     openProject: () => ipcRenderer.invoke(IPC_CHANNELS.projectOpen),
-    saveProject: () => ipcRenderer.invoke(IPC_CHANNELS.projectSave),
-    exportStems: () => ipcRenderer.invoke(IPC_CHANNELS.projectExportStems)
+    saveProject: (project: MusicProject) => ipcRenderer.invoke(IPC_CHANNELS.projectSave, project),
+    exportStems: (project: MusicProject) =>
+      ipcRenderer.invoke(IPC_CHANNELS.projectExportStems, project)
   },
   menu: {
     onAction: (listener: (action: MenuAction) => void) => {
@@ -28,4 +29,3 @@ const bridge: DesktopBridge = {
 };
 
 contextBridge.exposeInMainWorld('aiMusicOS', bridge);
-

@@ -1,14 +1,15 @@
 import { app, dialog, ipcMain, type BrowserWindow } from 'electron';
-import { basename, dirname, join, parse } from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { basename, dirname, join } from 'node:path';
 
-import { IPC_CHANNELS, type IpcResult, type ProjectSummary } from '../common/types';
+import { IPC_CHANNELS, type IpcResult, type MusicProject } from '../common/types';
 import {
-  createEmptyProjectSummary,
-  createProjectSummaryFromPath
+  createNewProject,
+  exportStems,
+  loadProject,
+  saveProject
 } from '../services/projectService';
 
-let currentProject: ProjectSummary | null = null;
+let currentProject: MusicProject | null = null;
 
 function ok<T>(data: T, message: string): IpcResult<T> {
   return {
@@ -36,16 +37,16 @@ function failure<T>(data: T, error: unknown, message: string): IpcResult<T> {
   };
 }
 
-async function handleNewProject(): Promise<IpcResult<ProjectSummary | null>> {
-  currentProject = createEmptyProjectSummary({
-    id: randomUUID(),
-    name: 'Untitled Project'
-  });
-
-  return ok(currentProject, 'Started a new project.');
+async function handleNewProject(): Promise<IpcResult<MusicProject | null>> {
+  try {
+    currentProject = await createNewProject('Untitled Project');
+    return ok(currentProject, 'Started a new project with the default writing template.');
+  } catch (error) {
+    return failure(null, error, 'Unable to create a new project.');
+  }
 }
 
-async function handleOpenProject(browserWindow: BrowserWindow): Promise<IpcResult<ProjectSummary | null>> {
+async function handleOpenProject(browserWindow: BrowserWindow): Promise<IpcResult<MusicProject | null>> {
   try {
     const result = await dialog.showOpenDialog(browserWindow, {
       title: 'Open Project',
@@ -59,70 +60,89 @@ async function handleOpenProject(browserWindow: BrowserWindow): Promise<IpcResul
     });
 
     if (result.canceled || result.filePaths.length === 0) {
-      return cancelled(null, 'Open project was cancelled.');
+      return cancelled(currentProject, 'Open project was cancelled.');
     }
 
     const [selectedPath] = result.filePaths;
 
     if (!selectedPath) {
-      return cancelled(null, 'Open project was cancelled.');
+      return cancelled(currentProject, 'Open project was cancelled.');
     }
 
-    currentProject = createProjectSummaryFromPath(selectedPath);
+    currentProject = await loadProject(selectedPath);
 
     return ok(currentProject, `Opened ${currentProject.name}.`);
   } catch (error) {
-    return failure(null, error, 'Unable to open the selected project.');
+    return failure(currentProject, error, 'Unable to open the selected project.');
   }
 }
 
-async function handleSaveProject(browserWindow: BrowserWindow): Promise<IpcResult<ProjectSummary | null>> {
+async function resolveSavePath(
+  browserWindow: BrowserWindow,
+  project: MusicProject
+): Promise<string | null> {
+  if (project.filePath) {
+    return project.filePath;
+  }
+
+  const defaultName = `${project.name || 'untitled-project'}.musicproj`;
+  const result = await dialog.showSaveDialog(browserWindow, {
+    title: 'Save Project',
+    defaultPath: join(app.getPath('documents'), defaultName),
+    filters: [
+      {
+        name: 'AI Music OS Project',
+        extensions: ['musicproj']
+      }
+    ]
+  });
+
+  return result.canceled ? null : result.filePath ?? null;
+}
+
+async function handleSaveProject(
+  browserWindow: BrowserWindow,
+  project: MusicProject | null
+): Promise<IpcResult<MusicProject | null>> {
+  const projectToSave = project ?? currentProject;
+
+  if (!projectToSave) {
+    return cancelled(null, 'There is no project to save yet.');
+  }
+
   try {
-    const defaultName = currentProject?.filePath
-      ? basename(currentProject.filePath)
-      : `${currentProject?.name ?? 'untitled-project'}.musicproj`;
-    const defaultDirectory = currentProject?.filePath
-      ? dirname(currentProject.filePath)
-      : app.getPath('documents');
+    const targetPath = await resolveSavePath(browserWindow, projectToSave);
 
-    const result = await dialog.showSaveDialog(browserWindow, {
-      title: 'Save Project',
-      defaultPath: join(defaultDirectory, defaultName),
-      filters: [
-        {
-          name: 'AI Music OS Project',
-          extensions: ['musicproj']
-        }
-      ]
-    });
-
-    if (result.canceled || !result.filePath) {
-      return cancelled(currentProject, 'Save project was cancelled.');
+    if (!targetPath) {
+      return cancelled(projectToSave, 'Save project was cancelled.');
     }
 
-    const nextProject =
-      currentProject === null
-        ? createProjectSummaryFromPath(result.filePath)
-        : {
-            ...currentProject,
-            filePath: result.filePath,
-            updatedAt: new Date().toISOString(),
-            name: parse(result.filePath).name
-          };
-
-    currentProject = nextProject;
+    await saveProject(projectToSave, targetPath);
+    currentProject = await loadProject(targetPath);
 
     return ok(currentProject, `Saved ${currentProject.name}.`);
   } catch (error) {
-    return failure(currentProject, error, 'Unable to save the current project.');
+    return failure(projectToSave, error, 'Unable to save the current project.');
   }
 }
 
-async function handleExportStems(browserWindow: BrowserWindow): Promise<IpcResult<null>> {
+async function handleExportStems(
+  browserWindow: BrowserWindow,
+  project: MusicProject | null
+): Promise<IpcResult<null>> {
+  const projectToExport = project ?? currentProject;
+
+  if (!projectToExport) {
+    return cancelled(null, 'Create or open a project before exporting stems.');
+  }
+
   try {
+    const defaultDirectory = projectToExport.filePath
+      ? dirname(projectToExport.filePath)
+      : app.getPath('music');
     const result = await dialog.showOpenDialog(browserWindow, {
       title: 'Export Stems',
-      defaultPath: app.getPath('music'),
+      defaultPath: defaultDirectory,
       properties: ['openDirectory', 'createDirectory']
     });
 
@@ -130,13 +150,12 @@ async function handleExportStems(browserWindow: BrowserWindow): Promise<IpcResul
       return cancelled(null, 'Export stems was cancelled.');
     }
 
+    await exportStems(projectToExport);
+
     const [selectedPath] = result.filePaths;
+    const targetLabel = selectedPath ?? basename(defaultDirectory);
 
-    if (!selectedPath) {
-      return cancelled(null, 'Export stems was cancelled.');
-    }
-
-    return ok(null, `Stem export placeholder is armed for ${selectedPath}.`);
+    return ok(null, `Stem export is stubbed for now. Target folder: ${targetLabel}.`);
   } catch (error) {
     return failure(null, error, 'Unable to prepare stem export.');
   }
@@ -157,6 +176,10 @@ export function registerIpcHandlers(browserWindow: BrowserWindow): void {
 
   ipcMain.handle(IPC_CHANNELS.projectNew, async () => handleNewProject());
   ipcMain.handle(IPC_CHANNELS.projectOpen, async () => handleOpenProject(browserWindow));
-  ipcMain.handle(IPC_CHANNELS.projectSave, async () => handleSaveProject(browserWindow));
-  ipcMain.handle(IPC_CHANNELS.projectExportStems, async () => handleExportStems(browserWindow));
+  ipcMain.handle(IPC_CHANNELS.projectSave, async (_event, project: MusicProject | null) =>
+    handleSaveProject(browserWindow, project)
+  );
+  ipcMain.handle(IPC_CHANNELS.projectExportStems, async (_event, project: MusicProject | null) =>
+    handleExportStems(browserWindow, project)
+  );
 }
