@@ -1,11 +1,11 @@
 import type { ReactNode } from 'react';
 import { LaptopMinimal, Music4, Sparkles } from 'lucide-react';
 
-import type { AppInfo, ProjectSummary } from '@common/types';
+import type { AppInfo, MusicProject } from '@common/types';
 
 interface AppHeaderProps {
   appInfo: AppInfo | null;
-  project: ProjectSummary | null;
+  project: MusicProject | null;
   quickActions: ReactNode;
   statusLine: string;
 }
@@ -39,7 +39,7 @@ export function AppHeader({
 
       <div className="hidden min-w-0 flex-1 items-center justify-center gap-2 xl:flex">
         <div className="glass-chip rounded-full px-3 py-1.5 text-[11px] uppercase tracking-[0.22em] text-muted-foreground">
-          {project?.tempo ?? 120} BPM
+          {project?.bpm ?? 120} BPM
         </div>
         <div className="glass-chip rounded-full px-3 py-1.5 text-[11px] uppercase tracking-[0.22em] text-muted-foreground">
           {project?.key ?? 'A Minor'}
