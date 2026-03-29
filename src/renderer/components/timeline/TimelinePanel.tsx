@@ -1,46 +1,41 @@
-import { Grid2X2, Waves } from 'lucide-react';
+import { Grid2X2, Pause, Play, Waves } from 'lucide-react';
 
-import type { MusicProject, Track } from '@common/types';
+import type { MidiClip, MusicProject, Track } from '@common/types';
 import { Button } from '@/components/ui/button';
 
 interface TimelinePanelProps {
+  currentPlayhead: number;
+  isPlaying: boolean;
+  onPlayPause: () => void;
+  onSeek: (bar: number) => void;
   onStartFromPrompt: () => void;
   project: MusicProject | null;
 }
 
-const SECTION_LABELS = ['Intro', 'Verse', 'Chorus', 'Bridge', 'Outro'];
-
 function buildBars(durationBars: number): string[] {
-  const totalBars = Math.max(8, Math.min(durationBars, 16));
-
+  const totalBars = Math.max(8, Math.min(durationBars, 32));
   return Array.from({ length: totalBars }, (_, index) => String(index + 1).padStart(2, '0'));
-}
-
-function buildSections(durationBars: number): Array<{ label: string; span: number }> {
-  const totalBars = Math.max(8, durationBars);
-  const baseSpan = Math.max(4, Math.floor(totalBars / SECTION_LABELS.length));
-  let remaining = totalBars;
-
-  return SECTION_LABELS.map((label, index) => {
-    const isLast = index === SECTION_LABELS.length - 1;
-    const span = isLast ? remaining : Math.min(remaining, baseSpan);
-    remaining -= span;
-
-    return {
-      label,
-      span: Math.max(2, span)
-    };
-  });
 }
 
 function laneAccent(track: Track, index: number): string {
   return `linear-gradient(135deg, ${track.color}, rgba(255,255,255,${0.08 + index * 0.02}))`;
 }
 
-export function TimelinePanel({ onStartFromPrompt, project }: TimelinePanelProps) {
+function trackClips(track: Track): MidiClip[] {
+  return [...(track.midiData?.clips ?? [])].sort((a, b) => a.barStart - b.barStart);
+}
+
+export function TimelinePanel({
+  currentPlayhead,
+  isPlaying,
+  onPlayPause,
+  onSeek,
+  onStartFromPrompt,
+  project
+}: TimelinePanelProps) {
   const bars = buildBars(project?.durationBars ?? 16);
-  const sections = buildSections(project?.durationBars ?? 32);
   const hasTracks = (project?.tracks.length ?? 0) > 0;
+  const playheadPercent = Math.max(0, Math.min(100, (currentPlayhead / Math.max(project?.durationBars ?? 16, 1)) * 100));
 
   return (
     <div className="noise-overlay flex h-full min-h-0 flex-col overflow-hidden">
@@ -55,19 +50,45 @@ export function TimelinePanel({ onStartFromPrompt, project }: TimelinePanelProps
           </h2>
         </div>
 
-        <div className="rounded-full border border-white/8 bg-muted px-3 py-1.5 text-[10px] uppercase tracking-[0.28em] text-muted-foreground">
-          {project ? `${project.tracks.length} lanes · ${project.durationBars} bars` : 'Grid armed'}
+        <div className="flex items-center gap-2">
+          <Button
+            variant={isPlaying ? 'default' : 'secondary'}
+            size="sm"
+            className="rounded-full px-4"
+            onClick={onPlayPause}
+            disabled={!project}
+          >
+            {isPlaying ? <Pause className="size-3.5" /> : <Play className="size-3.5" />}
+            {isPlaying ? 'Pause' : 'Play'}
+          </Button>
+          <div className="rounded-full border border-white/8 bg-muted px-3 py-1.5 text-[10px] uppercase tracking-[0.28em] text-muted-foreground">
+            {project ? `${project.tracks.length} lanes · ${project.durationBars} bars` : 'Grid armed'}
+          </div>
         </div>
       </div>
 
       <div className="timeline-grid relative min-h-0 flex-1 overflow-hidden border-y border-white/6 bg-[linear-gradient(180deg,rgba(255,255,255,0.03),rgba(0,0,0,0.18))]">
+        {project ? (
+          <div
+            className="pointer-events-none absolute inset-y-0 z-10 w-px bg-[linear-gradient(180deg,rgba(125,92,255,0),rgba(125,92,255,0.95),rgba(61,139,255,0.7),rgba(125,92,255,0))] shadow-[0_0_18px_rgba(125,92,255,0.7)]"
+            style={{ left: `${playheadPercent}%` }}
+          />
+        ) : null}
+
         <div className="flex h-12 items-center border-b border-white/6 px-6">
           <div
             className="grid w-full gap-0 text-[11px] uppercase tracking-[0.3em] text-muted-foreground"
             style={{ gridTemplateColumns: `repeat(${bars.length}, minmax(0, 1fr))` }}
           >
-            {bars.map((bar) => (
-              <div key={bar}>{bar}</div>
+            {bars.map((bar, index) => (
+              <button
+                key={bar}
+                type="button"
+                onClick={() => onSeek(index)}
+                className="cursor-pointer border-none bg-transparent p-0 text-left text-[11px] uppercase tracking-[0.3em] text-muted-foreground"
+              >
+                {bar}
+              </button>
             ))}
           </div>
         </div>
@@ -94,26 +115,25 @@ export function TimelinePanel({ onStartFromPrompt, project }: TimelinePanelProps
                       </div>
                     </div>
                     <div className="text-[10px] uppercase tracking-[0.28em] text-muted-foreground">
-                      {track.muted ? 'Muted' : track.solo ? 'Solo' : 'Active'}
+                      {track.muted ? 'Muted' : track.solo ? 'Solo' : `${trackClips(track).length} clips`}
                     </div>
                   </div>
 
-                  <div className="grid gap-2" style={{ gridTemplateColumns: `repeat(${bars.length}, minmax(0, 1fr))` }}>
-                    {sections.map((section, sectionIndex) => (
+                  <div className="relative grid gap-2" style={{ gridTemplateColumns: `repeat(${bars.length}, minmax(0, 1fr))` }}>
+                    {trackClips(track).map((clip, clipIndex) => (
                       <div
-                        key={`${track.id}-${section.label}`}
-                        className="group relative overflow-hidden rounded-2xl border border-white/10 px-3 py-3"
+                        key={clip.id}
+                        className="group relative overflow-hidden rounded-2xl border border-white/10 px-3 py-3 text-left"
                         style={{
-                          gridColumn: `span ${Math.max(1, Math.round((section.span / (project?.durationBars ?? 32)) * bars.length))}`,
-                          backgroundImage: laneAccent(track, index + sectionIndex)
+                          gridColumn: `${Math.max(1, clip.barStart)} / span ${Math.max(1, Math.min(clip.barLength, bars.length))}`,
+                          backgroundImage: laneAccent(track, index + clipIndex)
                         }}
                       >
                         <div className="text-[10px] uppercase tracking-[0.28em] text-white/70">
-                          {section.label}
+                          {clip.section}
                         </div>
-                        <div className="mt-2 text-sm text-white/92">
-                          {sectionIndex % 2 === 0 ? 'Pattern placeholder' : 'Clip placeholder'}
-                        </div>
+                        <div className="mt-2 text-sm text-white/92">{clip.pattern}</div>
+                        <div className="mt-2 text-[11px] text-white/70">{clip.notes.length} notes</div>
                       </div>
                     ))}
                   </div>
@@ -137,8 +157,7 @@ export function TimelinePanel({ onStartFromPrompt, project }: TimelinePanelProps
                 Describe the music you want to create...
               </p>
               <p className="mx-auto mt-3 max-w-xl text-sm leading-6 text-muted-foreground">
-                This timeline is ready for generated sections, clip blocks, arrangement intelligence, and future audio
-                playback. Start with a prompt on the left or create a project to seed the first arrangement.
+                The first prompt will create clips, arrange sections, and arm playback through the Tone transport.
               </p>
               <Button
                 className="mt-7 rounded-full px-6"
