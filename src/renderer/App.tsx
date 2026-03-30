@@ -30,7 +30,7 @@ const QUICK_ACTIONS: Array<{
   { action: 'project:new', label: 'New', icon: Sparkles },
   { action: 'project:open', label: 'Open', icon: FolderOpen },
   { action: 'project:save', label: 'Save', icon: Save },
-  { action: 'project:export-stems', label: 'Export', icon: Download }
+  { action: 'project:export', label: 'Export', icon: Download }
 ];
 
 interface DockedLayoutState {
