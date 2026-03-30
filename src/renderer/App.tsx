@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react';
 import {
-  AudioLines,
   Download,
   FolderOpen,
   Pause,
@@ -129,17 +128,6 @@ export default function App() {
 
   const isBusy = isInitializing || isLoading || isSaving || isExporting || isGenerating;
   const canPlayProject = hasPlayableContent(currentProject);
-  const audioStatusLabel = audioState.isInitializing
-    ? 'Initializing audio'
-    : audioState.isLoadingVoices
-      ? 'Loading soundfonts'
-      : audioState.isReady
-        ? audioState.engineMode === 'mixed'
-          ? 'Soundfonts + synth fallback ready'
-          : audioState.engineMode === 'soundfont'
-            ? 'Soundfonts ready'
-            : 'Tone synth fallback ready'
-        : 'Secure preload bridge active';
   const playbackHint = currentProject && !canPlayProject
     ? 'No clips yet. Generate music or add MIDI to hear playback.'
     : null;
@@ -595,10 +583,6 @@ export default function App() {
           {playbackHint}
         </div>
       ) : null}
-      <div className="pointer-events-none absolute bottom-3 left-1/2 flex -translate-x-1/2 items-center gap-2 rounded-md border border-white/8 bg-black/38 px-3 py-1 text-[10px] uppercase tracking-[0.18em] text-muted-foreground backdrop-blur-xl">
-        <AudioLines className="size-3.5 text-foreground/55" />
-        {audioStatusLabel}
-      </div>
     </div>
   );
 }

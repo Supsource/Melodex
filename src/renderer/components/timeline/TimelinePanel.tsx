@@ -64,6 +64,42 @@ interface ContextMenuState {
 }
 
 const TRACK_HEADER_WIDTH = 170;
+const DEFAULT_BAR_WIDTH_PX = 92;
+const MIN_BAR_WIDTH_PX = 48;
+const MAX_BAR_WIDTH_PX = 160;
+const BAR_WIDTH_STEP_PX = 16;
+const TIMELINE_ZOOM_STORAGE_KEY = 'ai-music-os.timeline-bar-width.v1';
+
+function clampBarWidth(value: number): number {
+  return Math.max(MIN_BAR_WIDTH_PX, Math.min(MAX_BAR_WIDTH_PX, value));
+}
+
+function readBarWidth(): number {
+  if (typeof window === 'undefined') {
+    return DEFAULT_BAR_WIDTH_PX;
+  }
+
+  try {
+    const value = window.localStorage.getItem(TIMELINE_ZOOM_STORAGE_KEY);
+
+    if (!value) {
+      return DEFAULT_BAR_WIDTH_PX;
+    }
+
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? clampBarWidth(parsed) : DEFAULT_BAR_WIDTH_PX;
+  } catch {
+    return DEFAULT_BAR_WIDTH_PX;
+  }
+}
+
+function persistBarWidth(value: number): void {
+  try {
+    window.localStorage.setItem(TIMELINE_ZOOM_STORAGE_KEY, String(value));
+  } catch {
+    // Timeline zoom persistence is best-effort only.
+  }
+}
 
 function buildBars(durationBars: number): string[] {
   const totalBars = Math.max(8, Math.min(durationBars, 64));
@@ -92,12 +128,14 @@ export function TimelinePanel({
   onStartFromPrompt,
   project
 }: TimelinePanelProps) {
+  const [barWidth, setBarWidth] = useState(() => readBarWidth());
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [moveState, setMoveState] = useState<MoveState | null>(null);
   const [resizeState, setResizeState] = useState<ResizeState | null>(null);
   const bars = buildBars(project?.durationBars ?? 16);
   const tracks = project?.tracks ?? [];
   const hasTracks = tracks.length > 0;
+  const timelineWidth = bars.length * barWidth;
   const playheadPercent = Math.max(
     0,
     Math.min(100, (currentPlayhead / Math.max(project?.durationBars ?? 16, 1)) * 100)
@@ -286,34 +324,55 @@ export function TimelinePanel({
           )}
         </div>
 
-        <div className="timeline-grid relative min-h-0 flex-1 overflow-hidden bg-[linear-gradient(180deg,#1e2124,#101114)]">
-          {project ? (
-            <div
-              className="pointer-events-none absolute inset-y-0 z-20 w-px bg-[linear-gradient(180deg,rgba(127,224,125,0),rgba(127,224,125,0.95),rgba(127,224,125,0))] shadow-[0_0_12px_rgba(127,224,125,0.42)]"
-              style={{ left: `${playheadPercent}%` }}
-            />
-          ) : null}
+        <div
+          className="timeline-grid min-h-0 flex-1 overflow-auto bg-[linear-gradient(180deg,#1e2124,#101114)]"
+          onWheel={(event) => {
+            if (!event.ctrlKey && !event.metaKey) {
+              return;
+            }
 
-          <div className="flex h-12 items-center border-b border-white/6 px-3">
-            <div
-              className="grid w-full gap-0 text-[10px] uppercase tracking-[0.22em] text-muted-foreground"
-              style={{ gridTemplateColumns: `repeat(${bars.length}, minmax(0, 1fr))` }}
-            >
-              {bars.map((bar, index) => (
-                <button
-                  key={bar}
-                  type="button"
-                  onClick={() => onSeek(index)}
-                  className="border-none bg-transparent p-0 text-left text-[10px] uppercase tracking-[0.22em] text-muted-foreground"
-                >
-                  {bar}
-                </button>
-              ))}
+            event.preventDefault();
+
+            const next = clampBarWidth(
+              barWidth + (event.deltaY < 0 ? BAR_WIDTH_STEP_PX : -BAR_WIDTH_STEP_PX)
+            );
+
+            if (next === barWidth) {
+              return;
+            }
+
+            setBarWidth(next);
+            persistBarWidth(next);
+          }}
+        >
+          <div className="relative min-h-full" style={{ width: `${timelineWidth}px` }}>
+            {project ? (
+              <div
+                className="pointer-events-none absolute inset-y-0 z-20 w-px bg-[linear-gradient(180deg,rgba(127,224,125,0),rgba(127,224,125,0.95),rgba(127,224,125,0))] shadow-[0_0_12px_rgba(127,224,125,0.42)]"
+                style={{ left: `${playheadPercent}%` }}
+              />
+            ) : null}
+
+            <div className="sticky top-0 z-10 flex h-12 items-center border-b border-white/6 bg-[linear-gradient(180deg,#1e2124,#16181b)] px-3">
+              <div
+                className="grid gap-0 text-[10px] uppercase tracking-[0.22em] text-muted-foreground"
+                style={{ gridTemplateColumns: `repeat(${bars.length}, ${barWidth}px)` }}
+              >
+                {bars.map((bar, index) => (
+                  <button
+                    key={bar}
+                    type="button"
+                    onClick={() => onSeek(index)}
+                    className="border-none bg-transparent p-0 text-left text-[10px] uppercase tracking-[0.22em] text-muted-foreground"
+                  >
+                    {bar}
+                  </button>
+                ))}
+              </div>
             </div>
-          </div>
 
-          {hasTracks ? (
-            <div className="min-h-0 overflow-auto">
+            {hasTracks ? (
+              <div className="min-h-0">
               {tracks.map((track, index) => {
                 const clips = trackClips(track);
 
@@ -324,7 +383,7 @@ export function TimelinePanel({
                   >
                     <div
                       className="grid h-full gap-1.5"
-                      style={{ gridTemplateColumns: `repeat(${bars.length}, minmax(0, 1fr))` }}
+                      style={{ gridTemplateColumns: `repeat(${bars.length}, ${barWidth}px)` }}
                     >
                       {bars.map((bar, barIndex) => {
                         const barStart = barIndex + 1;
@@ -357,7 +416,7 @@ export function TimelinePanel({
                     <div
                       data-clip-overlay="true"
                       className="pointer-events-none absolute inset-x-3 inset-y-2 grid gap-1.5"
-                      style={{ gridTemplateColumns: `repeat(${bars.length}, minmax(0, 1fr))` }}
+                      style={{ gridTemplateColumns: `repeat(${bars.length}, ${barWidth}px)` }}
                     >
                       {clips.map((clip, clipIndex) => {
                         const previousClip = clips[clipIndex - 1];
@@ -501,31 +560,32 @@ export function TimelinePanel({
                   </div>
                 );
               })}
-            </div>
-          ) : (
-            <div className="flex h-full items-center justify-center p-10">
-              <div className="rounded-xl border border-white/8 bg-[linear-gradient(180deg,#1d1f22,#151619)] px-8 py-7 text-center shadow-[0_12px_30px_rgba(0,0,0,0.24)]">
-                <div className="mx-auto mb-4 flex size-12 items-center justify-center rounded-xl border border-white/8 bg-white/[0.03]">
-                  <Waves className="size-5 text-foreground/68" />
-                </div>
-                <div className="text-[10px] uppercase tracking-[0.28em] text-muted-foreground">
-                  Arrangement Engine
-                </div>
-                <h3 className="mt-3 font-display text-2xl font-medium text-foreground">
-                  Start with a prompt
-                </h3>
-                <p className="mx-auto mt-3 max-w-md text-sm leading-6 text-muted-foreground">
-                  Use the AI dock below to generate tracks, arrange sections, and build the first playable loop directly into the timeline.
-                </p>
-                <Button
-                  className="mt-5 rounded-md px-5"
-                  onClick={onStartFromPrompt}
-                >
-                  Open Prompt in Dock
-                </Button>
               </div>
-            </div>
-          )}
+            ) : (
+              <div className="flex h-full items-center justify-center p-10">
+                <div className="rounded-xl border border-white/8 bg-[linear-gradient(180deg,#1d1f22,#151619)] px-8 py-7 text-center shadow-[0_12px_30px_rgba(0,0,0,0.24)]">
+                  <div className="mx-auto mb-4 flex size-12 items-center justify-center rounded-xl border border-white/8 bg-white/[0.03]">
+                    <Waves className="size-5 text-foreground/68" />
+                  </div>
+                  <div className="text-[10px] uppercase tracking-[0.28em] text-muted-foreground">
+                    Arrangement Engine
+                  </div>
+                  <h3 className="mt-3 font-display text-2xl font-medium text-foreground">
+                    Start with a prompt
+                  </h3>
+                  <p className="mx-auto mt-3 max-w-md text-sm leading-6 text-muted-foreground">
+                    Use the AI dock below to generate tracks, arrange sections, and build the first playable loop directly into the timeline.
+                  </p>
+                  <Button
+                    className="mt-5 rounded-md px-5"
+                    onClick={onStartFromPrompt}
+                  >
+                    Open Prompt in Dock
+                  </Button>
+                </div>
+              </div>
+            )}
+          </div>
         </div>
       </div>
 
