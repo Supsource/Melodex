@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 
 import { defaultInstrumentForTrackType } from '@common/audio';
+import { hasPlayableContent } from '@common/playback';
 import type {
   AIResponse,
   AppInfo,
@@ -461,14 +462,22 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
   async togglePlayback() {
     await audioEngine.init();
+    const currentProject = get().currentProject;
 
-    if (!get().audioState.isReady && get().currentProject) {
-      await reloadAudio(get().currentProject);
+    if (!get().audioState.isReady && currentProject) {
+      await reloadAudio(currentProject);
     }
 
     if (get().audioState.isPlaying) {
       audioEngine.pause();
       set({ statusLine: 'Playback paused.' });
+      return;
+    }
+
+    if (!hasPlayableContent(currentProject)) {
+      set({
+        statusLine: 'No clips to play yet. Generate music from the prompt or add MIDI content first.'
+      });
       return;
     }
 

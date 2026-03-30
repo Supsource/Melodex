@@ -1,0 +1,223 @@
+import type {
+  ArrangementSection,
+  MidiClip,
+  MidiNoteEvent,
+  MusicProject,
+  Track
+} from '../common/types';
+
+const NOTE_TO_SEMITONE: Record<string, number> = {
+  C: 0,
+  'C#': 1,
+  Db: 1,
+  D: 2,
+  'D#': 3,
+  Eb: 3,
+  E: 4,
+  F: 5,
+  'F#': 6,
+  Gb: 6,
+  G: 7,
+  'G#': 8,
+  Ab: 8,
+  A: 9,
+  'A#': 10,
+  Bb: 10,
+  B: 11
+};
+
+interface ArrangementBlock {
+  section: ArrangementSection;
+  barStart: number;
+  barLength: number;
+}
+
+function parseKey(key: string): { tonic: string; isMinor: boolean } {
+  const normalized = key.trim() || 'A Minor';
+  const [tonicRaw, modeRaw] = normalized.split(/\s+/);
+  const tonicCandidate = tonicRaw ?? 'A';
+  const tonic = NOTE_TO_SEMITONE[tonicCandidate] !== undefined ? tonicCandidate : 'A';
+
+  return {
+    tonic,
+    isMinor: modeRaw?.toLowerCase().includes('minor') ?? true
+  };
+}
+
+function midiToPitch(midi: number): string {
+  const noteNames = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+  const note = noteNames[((midi % 12) + 12) % 12] ?? 'C';
+  const octave = Math.floor(midi / 12) - 1;
+  return `${note}${octave}`;
+}
+
+function note(midi: number, time: number, duration: number, velocity: number): MidiNoteEvent {
+  return {
+    id: crypto.randomUUID(),
+    midi,
+    pitch: midiToPitch(midi),
+    time,
+    duration,
+    velocity
+  };
+}
+
+function tonicMidi(tonic: string, octave: number): number {
+  return 12 * (octave + 1) + (NOTE_TO_SEMITONE[tonic] ?? 9);
+}
+
+function chordTones(root: number, isMinor: boolean): number[] {
+  return [root, root + (isMinor ? 3 : 4), root + 7];
+}
+
+function isArrangementBlock(value: unknown): value is ArrangementBlock {
+  if (typeof value !== 'object' || value === null) {
+    return false;
+  }
+
+  const candidate = value as Record<string, unknown>;
+
+  return (
+    (candidate.section === 'intro' ||
+      candidate.section === 'verse' ||
+      candidate.section === 'chorus' ||
+      candidate.section === 'bridge' ||
+      candidate.section === 'outro') &&
+    typeof candidate.barStart === 'number' &&
+    typeof candidate.barLength === 'number'
+  );
+}
+
+function sectionForBar(project: MusicProject, barStart: number): ArrangementSection {
+  const rawArrangement = project.metadata.arrangement;
+  const arrangement: ArrangementBlock[] = Array.isArray(rawArrangement)
+    ? rawArrangement.reduce<ArrangementBlock[]>((sections, section) => {
+        if (isArrangementBlock(section)) {
+          sections.push(section);
+        }
+
+        return sections;
+      }, [])
+    : [];
+
+  const match = arrangement.find(
+    (section) => barStart >= section.barStart && barStart < section.barStart + section.barLength
+  );
+
+  return match?.section ?? 'verse';
+}
+
+function patternForTrack(track: Track): string {
+  switch (track.type) {
+    case 'drums':
+      return 'manual-drums';
+    case 'bass':
+      return 'manual-bass';
+    case 'piano':
+      return 'manual-chords';
+    case 'synth':
+      return 'manual-pad';
+    case 'strings':
+      return 'manual-strings';
+    case 'vocals':
+      return 'manual-vocals';
+    case 'fx':
+      return 'manual-fx';
+    default:
+      return 'manual-clip';
+  }
+}
+
+function buildClipNotes(project: MusicProject, track: Track, barStart: number, barLength: number): MidiNoteEvent[] {
+  const key = parseKey(project.key);
+  const rootLow = tonicMidi(key.tonic, 2);
+  const rootMid = tonicMidi(key.tonic, 4);
+  const rootHigh = tonicMidi(key.tonic, 5);
+  const notes: MidiNoteEvent[] = [];
+  const clipOffset = barStart - 1;
+
+  if (track.type === 'drums') {
+    for (let bar = 0; bar < barLength; bar += 1) {
+      const start = clipOffset + bar;
+      notes.push(note(36, start, 0.2, 0.82));
+      notes.push(note(42, start, 0.08, 0.46));
+      notes.push(note(38, start + 0.5, 0.16, 0.72));
+      notes.push(note(42, start + 0.5, 0.08, 0.42));
+    }
+
+    return notes;
+  }
+
+  if (track.type === 'bass') {
+    for (let bar = 0; bar < barLength; bar += 1) {
+      const start = clipOffset + bar;
+      notes.push(note(rootLow, start, 0.48, 0.74));
+      notes.push(note(rootLow + 7, start + 0.5, 0.28, 0.52));
+    }
+
+    return notes;
+  }
+
+  if (track.type === 'piano') {
+    const chord = chordTones(rootMid, key.isMinor);
+
+    for (let bar = 0; bar < barLength; bar += 2) {
+      const start = clipOffset + bar;
+      chord.forEach((midi) => {
+        notes.push(note(midi, start, Math.min(1.8, barLength - bar), 0.62));
+      });
+    }
+
+    return notes;
+  }
+
+  if (track.type === 'synth' || track.type === 'strings' || track.type === 'vocals') {
+    const chord = chordTones(rootMid, key.isMinor);
+    const sustain = Math.max(1.5, Math.min(3.5, barLength - 0.1));
+
+    chord.forEach((midi, index) => {
+      const registerOffset = track.type === 'strings' ? 12 : track.type === 'vocals' ? 7 : 0;
+      notes.push(note(midi + registerOffset + (index === 0 ? 12 : 0), clipOffset, sustain, 0.44));
+    });
+
+    return notes;
+  }
+
+  notes.push(note(rootHigh + 7, clipOffset, 0.6, 0.3));
+  notes.push(note(rootHigh + 12, clipOffset + Math.max(0.5, barLength - 0.5), 0.45, 0.22));
+  return notes;
+}
+
+export function createManualMidiClip(
+  project: MusicProject,
+  track: Track,
+  barStart: number,
+  barLength: number
+): MidiClip {
+  return {
+    id: crypto.randomUUID(),
+    section: sectionForBar(project, barStart),
+    barStart,
+    barLength,
+    pattern: patternForTrack(track),
+    notes: buildClipNotes(project, track, barStart, barLength),
+    updatedAt: new Date().toISOString()
+  };
+}
+
+export function resizeMidiClip(
+  project: MusicProject,
+  track: Track,
+  clip: MidiClip,
+  barStart: number,
+  barLength: number
+): MidiClip {
+  return {
+    ...clip,
+    section: sectionForBar(project, barStart),
+    barStart,
+    barLength,
+    notes: buildClipNotes(project, track, barStart, barLength),
+    updatedAt: new Date().toISOString()
+  };
+}
