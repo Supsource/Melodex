@@ -1,95 +1,112 @@
-# AI Music OS
+# Melodex Studio
 
-AI Music OS is a modern Electron + React + TypeScript desktop scaffold for an AI-native music production environment. This starter gives you a secure Electron foundation, a polished DAW-style shell, and room to expand into project management, MIDI generation, playback, and export workflows.
+> **The AI-Native Music Operating System.**  
+> Effortlessly transform ideas into full-scale musical compositions with the power of generative AI and a professional DAW-grade interface.
 
-## Stack
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+[![React 19](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=white)](https://react.dev/)
+[![Electron](https://img.shields.io/badge/Electron-Latest-47848F?logo=electron&logoColor=white)](https://www.electronjs.org/)
+[![Tailwind CSS 4](https://img.shields.io/badge/Tailwind-4.0-38B2AC?logo=tailwind-css&logoColor=white)](https://tailwindcss.com/)
 
-- Electron + `electron-vite`
-- React 19 + TypeScript (strict)
-- Tailwind CSS 4
-- shadcn/ui conventions + Radix primitives
-- Zustand for UI state
-- Lucide React icons
-- Secure `contextBridge` preload API
+---
 
-## Features In This Initial Scaffold
+## Overview
 
-- Cross-platform Electron app shell for macOS, Windows, and Linux
-- Native `File` menu with:
-  - `New Project`
-  - `Open Project`
-  - `Save Project`
-  - `Export Stems`
-- Secure preload bridge exposed as `window.electron`
-- Resizable workstation layout with persisted panel sizing
-- Premium dark DAW-inspired styling
-- Left AI chat panel
-- Center timeline placeholder with bar grid and welcome state
-- Right track manager / inspector placeholder
+Melodex Studio is a high-performance desktop workstation designed for the next generation of music producers. By blending the precision of a Digital Audio Workstation (DAW) with the creative flexibility of Large Language Models, Melodex allows you to "chat" your music into existence.
 
-## Folder Structure
+### Why Melodex?
+- **AI-First Workflow**: Don't start from a blank screen. Use prompt-to-MIDI generation to kickstart your creative process.
+- **Desktop Native**: Built with Electron for maximum performance, offline capability, and deep OS integration.
+- **Modern Stack**: Leverages React 19, TypeScript, and Tailwind CSS 4 for a smooth, lag-free UI.
 
-```text
-flows/
-├── electron/
-│   ├── main.ts
-│   └── preload.ts
-├── src/
-│   ├── main/
-│   ├── renderer/
-│   │   ├── components/
-│   │   ├── hooks/
-│   │   └── lib/
-│   ├── common/
-│   └── services/
-├── electron.vite.config.ts
-├── vite.config.ts
-├── tailwind.config.ts
-├── package.json
-├── tsconfig.json
-└── README.md
-```
+---
+
+## Key Features
+
+| Feature | Description |
+| :--- | :--- |
+| **Narrative Production** | A dedicated AI chat panel to generate clips, structure tracks, and ask for creative advice. |
+| **Pro Timeline** | A bar-grid focused timeline for granular clip management, resizing, and precision editing. |
+| **Track Inspector** | Professional track management system with gain, pan, and plugin placeholders. |
+| **Native Shell** | Secure project management (New, Open, Save) with `.musicproj` file support. |
+| **Stem Export** | Export your AI-generated ideas into high-quality stems for your favorite DAW. |
+
+---
+
+## Technology Stack
+
+- **Core**: [Electron](https://www.electronjs.org/) + React 19 + TypeScript
+- **Styling**: [Tailwind CSS 4](https://tailwindcss.com/) + Shadcn/UI + Radix UI
+- **State**: [Zustand](https://github.com/pmndrs/zustand) (Persistent Layouts & App State)
+- **Icons**: [Lucide React](https://lucide.dev/)
+- **Build**: [Vite](https://vitejs.dev/) + `electron-vite`
+
+---
 
 ## Getting Started
 
-Install dependencies:
+### Prerequisites
+- [Node.js](https://nodejs.org/) (v18+)
+- `npm` or `yarn`
 
-```bash
-npm install
+### Installation
+ 
+1. **Clone the repository**
+   ```bash
+   git clone https://github.com/Supsource/Melodex.git
+   cd Melodex
+   ```
+
+2. **Install dependencies**
+   ```bash
+   npm install
+   ```
+
+3. **Launch the development environment**
+   ```bash
+   npm run electron:dev
+   ```
+
+---
+
+## Project Architecture
+
+```text
+flows/
+├── electron/           # Main process, lifecycle & preload bridge
+├── src/
+│   ├── renderer/       # React UI (Timeline, Chat, Tracks)
+│   ├── services/       # Audio engines, AI connectors & project logic
+│   └── common/         # Shared types and constants
+├── public/             # Static assets
+└── electron.vite.config.ts
 ```
 
-Start the desktop app in development:
+---
 
-```bash
-npm run electron:dev
-```
+## Roadmap
 
-## Available Scripts
+- [ ] **WebAudio / Tone.js Integration**: Real-time synthesized playback.
+- [ ] **VST/AU Support**: (Future) Load your own instruments.
+- [ ] **Multi-Model Support**: Swap between different AI generation backends.
+- [ ] **Collaborative Sessions**: Real-time project sharing via WebRTC.
 
-- `npm run dev` starts the Vite renderer only
-- `npm run electron` starts the built Electron app
-- `npm run electron:dev` starts the Electron + Vite development workflow
-- `npm run build` runs strict type-checking and creates production builds
-- `npm run preview` previews the production Electron app
-- `npm run typecheck` runs TypeScript in no-emit mode
-- `npm run package` packages the current platform with Electron Builder
-- `npm run package:mac` packages for macOS
-- `npm run package:win` packages for Windows
-- `npm run package:linux` packages for Linux
+---
 
-## Architecture Notes
+## Contributing
 
-- `electron/main.ts` owns native Electron lifecycle, window creation, and desktop bootstrapping.
-- `electron/preload.ts` exposes the secure `window.electron` bridge through `contextBridge`.
-- `src/main/` owns shared menu and IPC handler logic used by the desktop entry.
-- `src/common/` holds shared types used by main, preload, and renderer.
-- `src/services/` is the expansion seam for `.musicproj`, audio, AI, and export logic.
-- `src/renderer/` contains the React UI shell and UI state.
+We love contributions! Whether it's a bug report, a feature request, or a pull request, we welcome all help to make Melodex the best AI music tool in the world.
 
-## Next Steps
+1. Fork the Project
+2. Create your Feature Branch (`git checkout -b feature/AmazingFeature`)
+3. Commit your Changes (`git commit -m 'Add some AmazingFeature'`)
+4. Push to the Branch (`git push origin feature/AmazingFeature`)
+5. Open a Pull Request
 
-- Wire the chat panel into a structured AI action pipeline
-- Define the `.musicproj` format and persistence layer
-- Add transport controls and real timeline clips
-- Introduce WebAudio / Tone.js playback
-- Connect export flows to actual audio rendering
+---
+
+## License
+
+Distributed under the MIT License. See `LICENSE` for more information.
+
+Built with ❤️ by the **Melodex Studio Team**.
