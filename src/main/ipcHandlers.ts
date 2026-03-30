@@ -1,11 +1,20 @@
 import { app, dialog, ipcMain, type BrowserWindow } from 'electron';
 import { basename, dirname, join } from 'node:path';
 
-import { IPC_CHANNELS, type AIResponse, type IpcResult, type MusicProject } from '../common/types';
+import { hasPlayableContent } from '../common/playback';
+import {
+  IPC_CHANNELS,
+  type AIResponse,
+  type ExportMasterFormat,
+  type ExportProjectOptions,
+  type ExportProjectResult,
+  type IpcResult,
+  type MusicProject
+} from '../common/types';
 import { interpretPrompt } from '../services/aiInterpreter';
+import { exportProject as runExportProject } from '../services/exportService';
 import {
   createNewProject,
-  exportStems,
   loadProject,
   saveProject
 } from '../services/projectService';
@@ -129,12 +138,17 @@ async function handleSaveProject(
 
 async function handleExportStems(
   browserWindow: BrowserWindow,
-  project: MusicProject | null
-): Promise<IpcResult<null>> {
+  project: MusicProject | null,
+  options?: Partial<ExportProjectOptions>
+): Promise<IpcResult<ExportProjectResult | null>> {
   const projectToExport = project ?? currentProject;
 
   if (!projectToExport) {
     return cancelled(null, 'Create or open a project before exporting stems.');
+  }
+
+  if (!hasPlayableContent(projectToExport)) {
+    return cancelled(null, 'There is no playable audio content to export yet.');
   }
 
   try {
@@ -142,7 +156,7 @@ async function handleExportStems(
       ? dirname(projectToExport.filePath)
       : app.getPath('music');
     const result = await dialog.showOpenDialog(browserWindow, {
-      title: 'Export Stems',
+      title: 'Export Stems & Master',
       defaultPath: defaultDirectory,
       properties: ['openDirectory', 'createDirectory']
     });
@@ -151,12 +165,37 @@ async function handleExportStems(
       return cancelled(null, 'Export stems was cancelled.');
     }
 
-    await exportStems(projectToExport);
+    const formatSelection = await dialog.showMessageBox(browserWindow, {
+      type: 'question',
+      title: 'Master Format',
+      message: 'Choose the master export format.',
+      detail: 'Track stems will always be exported as WAV files for the MVP.',
+      buttons: ['Master WAV', 'Master MP3', 'Cancel'],
+      defaultId: options?.masterFormat === 'mp3' ? 1 : 0,
+      cancelId: 2
+    });
+
+    if (formatSelection.response === 2) {
+      return cancelled(null, 'Export stems was cancelled.');
+    }
+
+    const masterFormat: ExportMasterFormat =
+      options?.masterFormat ?? (formatSelection.response === 1 ? 'mp3' : 'wav');
 
     const [selectedPath] = result.filePaths;
     const targetLabel = selectedPath ?? basename(defaultDirectory);
+    const exportResult = await runExportProject(
+      projectToExport,
+      {
+        directory: selectedPath ?? defaultDirectory,
+        stems: true,
+        master: true,
+        masterFormat
+      },
+      browserWindow
+    );
 
-    return ok(null, `Stem export is stubbed for now. Target folder: ${targetLabel}.`);
+    return ok(exportResult, `Exported ${exportResult.files.length} audio files to ${targetLabel}.`);
   } catch (error) {
     return failure(null, error, 'Unable to prepare stem export.');
   }
@@ -185,7 +224,7 @@ export function registerIpcHandlers(browserWindow: BrowserWindow): void {
   ipcMain.removeHandler(IPC_CHANNELS.projectNew);
   ipcMain.removeHandler(IPC_CHANNELS.projectOpen);
   ipcMain.removeHandler(IPC_CHANNELS.projectSave);
-  ipcMain.removeHandler(IPC_CHANNELS.projectExportStems);
+  ipcMain.removeHandler(IPC_CHANNELS.projectExport);
   ipcMain.removeHandler(IPC_CHANNELS.aiInterpretPrompt);
 
   ipcMain.handle(IPC_CHANNELS.appGetInfo, async () => ({
@@ -199,8 +238,10 @@ export function registerIpcHandlers(browserWindow: BrowserWindow): void {
   ipcMain.handle(IPC_CHANNELS.projectSave, async (_event, project: MusicProject | null) =>
     handleSaveProject(browserWindow, project)
   );
-  ipcMain.handle(IPC_CHANNELS.projectExportStems, async (_event, project: MusicProject | null) =>
-    handleExportStems(browserWindow, project)
+  ipcMain.handle(
+    IPC_CHANNELS.projectExport,
+    async (_event, project: MusicProject | null, options?: Partial<ExportProjectOptions>) =>
+      handleExportStems(browserWindow, project, options)
   );
   ipcMain.handle(IPC_CHANNELS.aiInterpretPrompt, async (_event, prompt: string, project: MusicProject | null) =>
     handleInterpretPrompt(prompt, project)

@@ -38,9 +38,9 @@ export function createAppMenu(getWindow: () => BrowserWindow | null): void {
         },
         { type: 'separator' },
         {
-          label: 'Export Stems',
+          label: 'Export Stems & Master…',
           accelerator: 'CmdOrCtrl+Shift+E',
-          click: () => dispatchMenuAction('project:export-stems', getWindow())
+          click: () => dispatchMenuAction('project:export', getWindow())
         }
       ]
     },

@@ -5,6 +5,9 @@ import type {
   AppInfo,
   DesktopBridge,
   ElectronBridge,
+  ExportJobProgress,
+  ExportProjectOptions,
+  ExportProjectResult,
   IpcResult,
   MenuAction,
   MusicProject,
@@ -327,13 +330,19 @@ const fallbackBridge: DesktopBridge = {
         };
       }
     },
-    async exportStems(project: MusicProject): Promise<IpcResult<null>> {
+    async exportProject(
+      project: MusicProject,
+      _options?: Partial<ExportProjectOptions>
+    ): Promise<IpcResult<ExportProjectResult | null>> {
       try {
         await exportBrowserStemBundle(project);
 
         return {
           success: true,
-          data: null,
+          data: {
+            success: true,
+            files: [sanitizeFilename(`${project.name}-stems`, 'zip')]
+          },
           message: 'Downloaded a browser stem export preview bundle.'
         };
       } catch (error) {
@@ -344,18 +353,8 @@ const fallbackBridge: DesktopBridge = {
         };
       }
     },
-    async exportProject(project: MusicProject): Promise<IpcResult<null>> {
-      return exportBrowserStemBundle(project)
-        .then(() => ({
-          success: true,
-          data: null,
-          message: 'Downloaded a browser stem export preview bundle.'
-        }))
-        .catch((error: unknown) => ({
-          success: false,
-          data: null,
-          message: error instanceof Error ? error.message : 'Unable to export stems in browser mode.'
-        }));
+    onExportProgress(_listener: (progress: ExportJobProgress) => void) {
+      return () => undefined;
     }
   },
   ai: {
@@ -370,6 +369,26 @@ const fallbackBridge: DesktopBridge = {
     onAction(_listener: (action: MenuAction) => void) {
       return () => undefined;
     }
+  },
+  exporter: {
+    sendReady() {
+      return undefined;
+    },
+    onStart(_listener) {
+      return () => undefined;
+    },
+    sendProgress(_payload) {
+      return undefined;
+    },
+    sendComplete(_payload) {
+      return undefined;
+    },
+    sendError(_jobId, _message) {
+      return undefined;
+    },
+    async writeFile() {
+      throw new Error('Export renderer is unavailable in browser mode.');
+    }
   }
 };
 
@@ -379,9 +398,11 @@ function adaptElectronBridge(bridge: ElectronBridge): DesktopBridge {
     ai: bridge.ai,
     project: {
       ...bridge.project,
-      exportProject: bridge.project.exportProject
+      exportProject: bridge.project.exportProject,
+      onExportProgress: bridge.project.onExportProgress
     },
-    menu: bridge.menu
+    menu: bridge.menu,
+    exporter: bridge.exporter
   };
 }
 

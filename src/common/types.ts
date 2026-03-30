@@ -5,16 +5,23 @@ export const IPC_CHANNELS = {
   projectNew: 'project:new',
   projectOpen: 'project:open',
   projectSave: 'project:save',
-  projectExportStems: 'project:export-stems',
+  projectExport: 'project:export',
   aiInterpretPrompt: 'ai:interpret-prompt',
-  menuAction: 'menu:action'
+  menuAction: 'menu:action',
+  exportProgress: 'export:progress',
+  exportRendererReady: 'export-renderer:ready',
+  exportRendererStart: 'export-renderer:start',
+  exportRendererProgress: 'export-renderer:progress',
+  exportRendererComplete: 'export-renderer:complete',
+  exportRendererError: 'export-renderer:error',
+  exportWriteFile: 'export:write-file'
 } as const;
 
 export type MenuAction =
   | 'project:new'
   | 'project:open'
   | 'project:save'
-  | 'project:export-stems';
+  | 'project:export';
 
 export type ChatRole = 'assistant' | 'user' | 'system';
 
@@ -187,6 +194,48 @@ export interface AppInfo {
   platform: NodeJS.Platform;
 }
 
+export type ExportMasterFormat = 'wav' | 'mp3';
+
+export interface ExportProjectOptions {
+  directory?: string;
+  stems: boolean;
+  master: boolean;
+  masterFormat: ExportMasterFormat;
+}
+
+export interface ExportProjectResult {
+  success: boolean;
+  files: string[];
+}
+
+export interface ExportJobProgress {
+  phase: 'preparing' | 'rendering_stems' | 'rendering_master' | 'encoding_mp3' | 'writing_files' | 'complete';
+  message: string;
+  progress?: number;
+}
+
+export interface ExportRendererRequest {
+  jobId: string;
+  project: MusicProject;
+  options: ExportProjectOptions;
+}
+
+export interface ExportRendererProgressPayload {
+  jobId: string;
+  progress: ExportJobProgress;
+}
+
+export interface ExportRendererCompletePayload {
+  jobId: string;
+  result: ExportProjectResult;
+}
+
+export interface ExportWriteFileRequest {
+  jobId: string;
+  suggestedName: string;
+  data: Uint8Array;
+}
+
 export interface DesktopBridge {
   app: {
     getInfo: () => Promise<AppInfo>;
@@ -195,14 +244,25 @@ export interface DesktopBridge {
     newProject: () => Promise<IpcResult<MusicProject | null>>;
     openProject: () => Promise<IpcResult<MusicProject | null>>;
     saveProject: (project: MusicProject) => Promise<IpcResult<MusicProject | null>>;
-    exportStems: (project: MusicProject) => Promise<IpcResult<null>>;
-    exportProject: (project: MusicProject) => Promise<IpcResult<null>>;
+    exportProject: (
+      project: MusicProject,
+      options?: Partial<ExportProjectOptions>
+    ) => Promise<IpcResult<ExportProjectResult | null>>;
+    onExportProgress: (listener: (progress: ExportJobProgress) => void) => () => void;
   };
   ai: {
     interpretPrompt: (prompt: string, project?: MusicProject) => Promise<IpcResult<AIResponse | null>>;
   };
   menu: {
     onAction: (listener: (action: MenuAction) => void) => () => void;
+  };
+  exporter: {
+    sendReady: () => void;
+    onStart: (listener: (request: ExportRendererRequest) => void) => () => void;
+    sendProgress: (payload: ExportRendererProgressPayload) => void;
+    sendComplete: (payload: ExportRendererCompletePayload) => void;
+    sendError: (jobId: string, message: string) => void;
+    writeFile: (request: ExportWriteFileRequest) => Promise<string>;
   };
 }
 
