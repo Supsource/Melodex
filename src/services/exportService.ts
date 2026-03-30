@@ -1,0 +1,220 @@
+import { randomUUID } from 'node:crypto';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { basename, extname, join, parse } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { BrowserWindow, ipcMain } from 'electron';
+
+import type {
+  ExportJobProgress,
+  ExportProjectOptions,
+  ExportProjectResult,
+  ExportRendererCompletePayload,
+  ExportRendererProgressPayload,
+  ExportWriteFileRequest,
+  MusicProject
+} from '../common/types';
+import { IPC_CHANNELS } from '../common/types';
+
+interface ActiveExportJob {
+  directory: string;
+  usedNames: Set<string>;
+}
+
+interface ExportWindowConfig {
+  preloadPath: string;
+  rendererUrl?: string;
+}
+
+const activeJobs = new Map<string, ActiveExportJob>();
+const EXPORT_RENDERER_INDEX_PATH = fileURLToPath(new URL('../renderer/export.html', import.meta.url));
+
+let exportWindowConfig: ExportWindowConfig | null = null;
+
+function ensureUniqueName(fileName: string, usedNames: Set<string>): string {
+  if (!usedNames.has(fileName)) {
+    usedNames.add(fileName);
+    return fileName;
+  }
+
+  const parsed = parse(fileName);
+  let suffix = 1;
+
+  while (usedNames.has(`${parsed.name}-${suffix}${parsed.ext}`)) {
+    suffix += 1;
+  }
+
+  const nextName = `${parsed.name}-${suffix}${parsed.ext}`;
+  usedNames.add(nextName);
+  return nextName;
+}
+
+function normalizeBinary(data: Uint8Array): Uint8Array {
+  if (data instanceof Uint8Array) {
+    return data;
+  }
+
+  return new Uint8Array(data);
+}
+
+function publishExportProgress(browserWindow: BrowserWindow | null, progress: ExportJobProgress): void {
+  browserWindow?.webContents.send(IPC_CHANNELS.exportProgress, progress);
+}
+
+function loadExportWindow(exportWindow: BrowserWindow): Promise<void> {
+  const rendererUrl = exportWindowConfig?.rendererUrl;
+
+  if (rendererUrl) {
+    return exportWindow.loadURL(`${rendererUrl.replace(/\/$/, '')}/export.html`);
+  }
+
+  return exportWindow.loadFile(EXPORT_RENDERER_INDEX_PATH);
+}
+
+function createExportWindow(): BrowserWindow {
+  if (!exportWindowConfig) {
+    throw new Error('Export window config is not initialized.');
+  }
+
+  return new BrowserWindow({
+    show: false,
+    width: 640,
+    height: 480,
+    backgroundColor: '#101214',
+    webPreferences: {
+      preload: exportWindowConfig.preloadPath,
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+      backgroundThrottling: false
+    }
+  });
+}
+
+export function configureExportService(config: ExportWindowConfig): void {
+  exportWindowConfig = config;
+}
+
+export function registerExportFileHandler(): void {
+  ipcMain.removeHandler(IPC_CHANNELS.exportWriteFile);
+  ipcMain.handle(IPC_CHANNELS.exportWriteFile, async (_event, request: ExportWriteFileRequest) => {
+    const job = activeJobs.get(request.jobId);
+
+    if (!job) {
+      throw new Error('Export job is no longer active.');
+    }
+
+    const extension = extname(request.suggestedName);
+    const baseName = basename(request.suggestedName, extension);
+    const uniqueName = ensureUniqueName(`${baseName}${extension}`, job.usedNames);
+    const targetPath = join(job.directory, uniqueName);
+
+    await mkdir(job.directory, { recursive: true });
+    await writeFile(targetPath, normalizeBinary(request.data));
+
+    return targetPath;
+  });
+}
+
+export async function exportProject(
+  project: MusicProject,
+  options: ExportProjectOptions,
+  browserWindow: BrowserWindow | null,
+  onProgress?: (progress: ExportJobProgress) => void
+): Promise<ExportProjectResult> {
+  if (!exportWindowConfig) {
+    throw new Error('Export service has not been configured yet.');
+  }
+
+  const jobId = randomUUID();
+  const exportWindow = createExportWindow();
+  activeJobs.set(jobId, {
+    directory: options.directory ?? '',
+    usedNames: new Set<string>()
+  });
+
+  const forwardProgress = (progress: ExportJobProgress) => {
+    publishExportProgress(browserWindow, progress);
+    onProgress?.(progress);
+  };
+
+  forwardProgress({
+    phase: 'preparing',
+    message: 'Preparing offline export render...',
+    progress: 0.02
+  });
+
+  try {
+    const ready = new Promise<void>((resolve, reject) => {
+      const timeoutId = setTimeout(() => {
+        ipcMain.removeListener(IPC_CHANNELS.exportRendererReady, readyListener);
+        reject(new Error('Export renderer did not initialize in time.'));
+      }, 15_000);
+
+      const readyListener = () => {
+        clearTimeout(timeoutId);
+        ipcMain.removeListener(IPC_CHANNELS.exportRendererReady, readyListener);
+        resolve();
+      };
+
+      ipcMain.on(IPC_CHANNELS.exportRendererReady, readyListener);
+    });
+
+    await loadExportWindow(exportWindow);
+    await ready;
+
+    return await new Promise<ExportProjectResult>((resolve, reject) => {
+      const cleanup = () => {
+        ipcMain.removeListener(IPC_CHANNELS.exportRendererProgress, progressListener);
+        ipcMain.removeListener(IPC_CHANNELS.exportRendererComplete, completeListener);
+        ipcMain.removeListener(IPC_CHANNELS.exportRendererError, errorListener);
+      };
+
+      const progressListener = (_event: Electron.IpcMainEvent, payload: ExportRendererProgressPayload) => {
+        if (payload.jobId !== jobId) {
+          return;
+        }
+
+        forwardProgress(payload.progress);
+      };
+
+      const completeListener = (_event: Electron.IpcMainEvent, payload: ExportRendererCompletePayload) => {
+        if (payload.jobId !== jobId) {
+          return;
+        }
+
+        cleanup();
+        forwardProgress({
+          phase: 'complete',
+          message: `Export complete. Wrote ${payload.result.files.length} files.`,
+          progress: 1
+        });
+        resolve(payload.result);
+      };
+
+      const errorListener = (_event: Electron.IpcMainEvent, payload: { jobId: string; message: string }) => {
+        if (payload.jobId !== jobId) {
+          return;
+        }
+
+        cleanup();
+        reject(new Error(payload.message));
+      };
+
+      ipcMain.on(IPC_CHANNELS.exportRendererProgress, progressListener);
+      ipcMain.on(IPC_CHANNELS.exportRendererComplete, completeListener);
+      ipcMain.on(IPC_CHANNELS.exportRendererError, errorListener);
+
+      exportWindow.webContents.send(IPC_CHANNELS.exportRendererStart, {
+        jobId,
+        project,
+        options
+      });
+    });
+  } finally {
+    activeJobs.delete(jobId);
+    if (!exportWindow.isDestroyed()) {
+      exportWindow.destroy();
+    }
+  }
+}
