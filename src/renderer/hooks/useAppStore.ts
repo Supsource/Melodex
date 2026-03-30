@@ -7,6 +7,7 @@ import type {
   AppInfo,
   AudioPlaybackState,
   ChatMessage,
+  ExportProjectResult,
   GenerationStage,
   MenuAction,
   MusicProject,
@@ -79,6 +80,7 @@ const INITIAL_MESSAGES: ChatMessage[] = [
 ];
 
 let hasAudioSubscription = false;
+let hasExportProgressSubscription = false;
 
 function createMessage(role: ChatMessage['role'], content: string): ChatMessage {
   return {
@@ -264,6 +266,15 @@ export const useAppStore = create<AppState>((set, get) => ({
       });
     }
 
+    if (!hasExportProgressSubscription) {
+      hasExportProgressSubscription = true;
+      getDesktopApi().project.onExportProgress((progress) => {
+        set({
+          statusLine: progress.message
+        });
+      });
+    }
+
     try {
       const info = await getDesktopApi().app.getInfo();
       set({
@@ -284,32 +295,53 @@ export const useAppStore = create<AppState>((set, get) => ({
       lastAction: action,
       ...(action === 'project:open' ? { isLoading: true } : {}),
       ...(action === 'project:save' ? { isSaving: true } : {}),
-      ...(action === 'project:export-stems' ? { isExporting: true } : {}),
+      ...(action === 'project:export' ? { isExporting: true } : {}),
       statusLine: `Running ${action.replace('project:', '').replace('-', ' ')}...`
     });
 
     try {
-      const result =
-        action === 'project:new'
-          ? await api.project.newProject()
-          : action === 'project:open'
-            ? await api.project.openProject()
-            : action === 'project:save'
-              ? await api.project.saveProject(currentProject as MusicProject)
-              : await api.project.exportStems(currentProject as MusicProject);
+      if (action === 'project:export') {
+        const result = await api.project.exportProject(currentProject as MusicProject);
 
-      if (result.success) {
-        if (action !== 'project:export-stems' && result.data !== null) {
-          await get().setCurrentProject(result.data);
+        if (result.success) {
           set({
-            isDirty: false,
             statusLine: result.message
           });
+
+          if (result.data !== null) {
+            const exportResult: ExportProjectResult = result.data;
+
+            set((state) => ({
+              messages: [
+                ...state.messages,
+                createMessage(
+                  'assistant',
+                  `Export complete.\n\n${exportResult.files.map((filePath) => `- ${filePath}`).join('\n')}`
+                )
+              ]
+            }));
+          }
         } else {
           set({
             statusLine: result.message
           });
         }
+
+        return;
+      }
+
+      const result = action === 'project:new'
+        ? await api.project.newProject()
+        : action === 'project:open'
+          ? await api.project.openProject()
+          : await api.project.saveProject(currentProject as MusicProject);
+
+      if (result.success && result.data !== null) {
+        await get().setCurrentProject(result.data);
+        set({
+          isDirty: false,
+          statusLine: result.message
+        });
       } else {
         set({
           statusLine: result.message
