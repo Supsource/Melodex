@@ -21,7 +21,9 @@ export type MenuAction =
   | 'project:new'
   | 'project:open'
   | 'project:save'
-  | 'project:export';
+  | 'project:export'
+  | 'edit:undo'
+  | 'edit:redo';
 
 export type ChatRole = 'assistant' | 'user' | 'system';
 
