@@ -95,8 +95,18 @@ export interface TrackMidiData {
   template?: 'lofi' | 'hiphop' | 'cinematic';
   noteDensity?: number;
   intensity?: number;
+  drumComplexity?: number;
   registerHint?: 'low' | 'mid' | 'high';
   mood?: 'chill' | 'focused' | 'emotional' | 'energetic';
+  harmonicStyle?: 'standard' | 'jazzy';
+  chordProgression?: string[];
+  drumPattern?: JsonValue;
+  velocityProfile?: JsonValue;
+  sections?: JsonValue;
+  bassStyle?: string;
+  padStyle?: string;
+  chordStyle?: string;
+  melodyIdea?: string;
 }
 
 export interface Track {
