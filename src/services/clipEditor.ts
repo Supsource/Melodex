@@ -111,14 +111,24 @@ function patternForTrack(track: Track): string {
   switch (track.type) {
     case 'drums':
       return 'manual-drums';
+    case 'percussion':
+      return 'manual-percussion';
     case 'bass':
       return 'manual-bass';
     case 'piano':
       return 'manual-chords';
+    case 'pads':
+      return 'manual-pads';
+    case 'lead':
+      return 'manual-lead';
+    case 'guitar':
+      return 'manual-guitar';
     case 'synth':
       return 'manual-pad';
     case 'strings':
       return 'manual-strings';
+    case 'ambient':
+      return 'manual-ambient';
     case 'vocals':
       return 'manual-vocals';
     case 'fx':
@@ -148,6 +158,18 @@ function buildClipNotes(project: MusicProject, track: Track, barStart: number, b
     return notes;
   }
 
+  if (track.type === 'percussion') {
+    for (let bar = 0; bar < barLength; bar += 1) {
+      const start = clipOffset + bar;
+      notes.push(note(54, start, 0.08, 0.34));
+      notes.push(note(54, start + 0.25, 0.08, 0.28));
+      notes.push(note(37, start + 0.5, 0.06, 0.3));
+      notes.push(note(54, start + 0.75, 0.08, 0.32));
+    }
+
+    return notes;
+  }
+
   if (track.type === 'bass') {
     for (let bar = 0; bar < barLength; bar += 1) {
       const start = clipOffset + bar;
@@ -171,12 +193,40 @@ function buildClipNotes(project: MusicProject, track: Track, barStart: number, b
     return notes;
   }
 
-  if (track.type === 'synth' || track.type === 'strings' || track.type === 'vocals') {
+  if (track.type === 'lead') {
+    for (let bar = 0; bar < barLength; bar += 2) {
+      const start = clipOffset + bar;
+      notes.push(note(rootHigh + 12, start, 0.24, 0.54));
+      notes.push(note(rootHigh + 15, start + 0.5, 0.18, 0.5));
+      notes.push(note(rootHigh + 19, start + 1, 0.28, 0.58));
+    }
+
+    return notes;
+  }
+
+  if (track.type === 'guitar') {
+    const chord = chordTones(rootMid, key.isMinor);
+
+    for (let bar = 0; bar < barLength; bar += 1) {
+      const start = clipOffset + bar;
+      chord.forEach((midi, index) => {
+        notes.push(note(midi + 7, start + index * 0.08, 0.42, 0.5 - index * 0.04));
+      });
+    }
+
+    return notes;
+  }
+
+  if (track.type === 'pads' || track.type === 'synth' || track.type === 'strings' || track.type === 'ambient' || track.type === 'vocals') {
     const chord = chordTones(rootMid, key.isMinor);
     const sustain = Math.max(1.5, Math.min(3.5, barLength - 0.1));
 
     chord.forEach((midi, index) => {
-      const registerOffset = track.type === 'strings' ? 12 : track.type === 'vocals' ? 7 : 0;
+      const registerOffset =
+        track.type === 'strings' ? 12 :
+        track.type === 'ambient' ? 19 :
+        track.type === 'vocals' ? 7 :
+        0;
       notes.push(note(midi + registerOffset + (index === 0 ? 12 : 0), clipOffset, sustain, 0.44));
     });
 

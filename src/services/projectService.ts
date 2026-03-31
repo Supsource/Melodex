@@ -42,7 +42,7 @@ const DEFAULT_TEMPLATE: TrackTemplate[] = [
   { name: 'Drums', type: 'drums', color: '#ff7a59', volume: -3, pan: 0, midiData: createEmptyMidiData('lofi') },
   { name: 'Bass', type: 'bass', color: '#58d5ff', volume: -4, pan: 0, midiData: createEmptyMidiData('lofi') },
   { name: 'Piano', type: 'piano', color: '#ffd166', volume: -5, pan: -0.12, midiData: createEmptyMidiData('lofi') },
-  { name: 'Pads', type: 'synth', color: '#b785ff', volume: -7, pan: 0.15, midiData: createEmptyMidiData('lofi') },
+  { name: 'Pads', type: 'pads', color: '#b785ff', volume: -7, pan: 0.15, midiData: createEmptyMidiData('lofi') },
   { name: 'FX', type: 'fx', color: '#45d483', volume: -10, pan: 0.22, midiData: createEmptyMidiData('lofi') }
 ];
 
@@ -59,7 +59,7 @@ const CINEMATIC_TEMPLATE: TrackTemplate[] = [
   { name: 'Piano', type: 'piano', color: '#ffd166', volume: -6, pan: 0.08, midiData: createEmptyMidiData('cinematic') },
   {
     name: 'Brass Swells',
-    type: 'synth',
+    type: 'pads',
     color: '#b785ff',
     volume: -8,
     pan: 0.12,
@@ -246,10 +246,15 @@ function createTrack(template: TrackTemplate): Track {
 export function createDefaultTrack(type: TrackType = 'other'): Track {
   const trackMap: Record<TrackType, TrackTemplate> = {
     drums: { name: 'Drums', type: 'drums', color: '#ff7a59', volume: -3, pan: 0, midiData: createEmptyMidiData('hiphop') },
+    percussion: { name: 'Percussion', type: 'percussion', color: '#ff9b71', volume: -8, pan: 0.08, midiData: createEmptyMidiData('hiphop') },
     bass: { name: 'Bass', type: 'bass', color: '#58d5ff', volume: -4, pan: 0, midiData: createEmptyMidiData('lofi') },
     piano: { name: 'Piano', type: 'piano', color: '#ffd166', volume: -5, pan: -0.12, midiData: createEmptyMidiData('lofi') },
+    pads: { name: 'Pads', type: 'pads', color: '#b785ff', volume: -7, pan: 0.12, midiData: createEmptyMidiData('lofi') },
+    lead: { name: 'Lead', type: 'lead', color: '#ff9ecf', volume: -7, pan: 0.04, midiData: createEmptyMidiData('hiphop') },
+    guitar: { name: 'Guitar', type: 'guitar', color: '#ffcf7d', volume: -7, pan: -0.16, midiData: createEmptyMidiData('lofi') },
     synth: { name: 'Synth', type: 'synth', color: '#b785ff', volume: -7, pan: 0.12, midiData: createEmptyMidiData('lofi') },
     strings: { name: 'Strings', type: 'strings', color: '#7fe7c4', volume: -6, pan: 0.08, midiData: createEmptyMidiData('cinematic') },
+    ambient: { name: 'Ambient', type: 'ambient', color: '#62c8a7', volume: -11, pan: 0.14, midiData: createEmptyMidiData('cinematic') },
     vocals: { name: 'Vocals', type: 'vocals', color: '#ff9ecf', volume: -4, pan: 0, midiData: createEmptyMidiData('lofi') },
     fx: { name: 'FX', type: 'fx', color: '#45d483', volume: -10, pan: 0.2, midiData: createEmptyMidiData('lofi') },
     other: { name: 'Track', type: 'other', color: '#9aa3b2', volume: -6, pan: 0, midiData: createEmptyMidiData('lofi') }

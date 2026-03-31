@@ -28,10 +28,15 @@ function createFallbackResult<T>(message: string, data: T): IpcResult<T> {
 
 const DEFAULT_TRACK_COLORS: Record<TrackType, string> = {
   drums: '#ff7a59',
+  percussion: '#ff9b71',
   bass: '#58d5ff',
   piano: '#ffd166',
+  pads: '#b785ff',
+  lead: '#ff9ecf',
+  guitar: '#ffcf7d',
   synth: '#b785ff',
   strings: '#7fe7c4',
+  ambient: '#62c8a7',
   vocals: '#ff9ecf',
   fx: '#45d483',
   other: '#9aa3b2'
@@ -39,10 +44,15 @@ const DEFAULT_TRACK_COLORS: Record<TrackType, string> = {
 
 const TRACK_LABELS: Record<TrackType, string> = {
   drums: 'Drums',
+  percussion: 'Percussion',
   bass: 'Bass',
   piano: 'Piano',
+  pads: 'Pads',
+  lead: 'Lead',
+  guitar: 'Guitar',
   synth: 'Synth',
   strings: 'Strings',
+  ambient: 'Ambient',
   vocals: 'Vocals',
   fx: 'FX',
   other: 'Track'
@@ -67,11 +77,17 @@ function createTrack(type: TrackType, overrides?: Partial<Track>): Track {
     name: TRACK_LABELS[type],
     type,
     color: DEFAULT_TRACK_COLORS[type],
-    volume: type === 'drums' ? -3 : type === 'fx' ? -10 : -6,
+    volume: type === 'drums' ? -3 : type === 'bass' ? -4 : type === 'fx' || type === 'ambient' ? -10 : -6,
     pan: 0,
     muted: false,
     solo: false,
-    midiData: createEmptyMidiData(type === 'drums' ? 'hiphop' : type === 'strings' ? 'cinematic' : 'lofi'),
+    midiData: createEmptyMidiData(
+      type === 'drums' || type === 'percussion' || type === 'lead'
+        ? 'hiphop'
+        : type === 'strings' || type === 'ambient'
+          ? 'cinematic'
+          : 'lofi'
+    ),
     ...overrides
   };
 }
@@ -93,7 +109,7 @@ function createBrowserProject(name = 'Untitled Project'): MusicProject {
       createTrack('drums', { name: 'Drums', volume: -3 }),
       createTrack('bass', { name: 'Bass', volume: -4 }),
       createTrack('piano', { name: 'Piano', volume: -5, pan: -0.12 }),
-      createTrack('synth', { name: 'Pads', volume: -7, pan: 0.15 }),
+      createTrack('pads', { name: 'Pads', volume: -7, pan: 0.15 }),
       createTrack('fx', { name: 'FX', volume: -10, pan: 0.22 })
     ],
     metadata: {

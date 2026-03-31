@@ -118,13 +118,34 @@ function normalizeTrackType(value: unknown): TrackType {
 
   const lowered = value.toLowerCase();
   if (lowered.includes('drum') || lowered.includes('beat')) return 'drums';
+  if (lowered.includes('perc') || lowered.includes('shaker') || lowered.includes('rim') || lowered.includes('tamb')) return 'percussion';
   if (lowered.includes('bass')) return 'bass';
   if (lowered.includes('piano') || lowered.includes('key') || lowered.includes('chord')) return 'piano';
+  if (lowered.includes('pad')) return 'pads';
+  if (lowered.includes('lead') || lowered.includes('melody') || lowered.includes('hook')) return 'lead';
+  if (lowered.includes('guitar') || lowered.includes('strum') || lowered.includes('pluck')) return 'guitar';
   if (lowered.includes('string')) return 'strings';
+  if (lowered.includes('ambient') || lowered.includes('atmos') || lowered.includes('drone')) return 'ambient';
   if (lowered.includes('vocal')) return 'vocals';
-  if (lowered.includes('fx')) return 'fx';
-  if (lowered.includes('pad') || lowered.includes('synth')) return 'synth';
+  if (lowered.includes('fx') || lowered.includes('texture')) return 'fx';
+  if (lowered.includes('synth')) return 'pads';
   return 'other';
+}
+
+function trackMatchesType(existing: TrackType, requested: TrackType): boolean {
+  if (existing === requested) {
+    return true;
+  }
+
+  if (requested === 'pads' && existing === 'synth') {
+    return true;
+  }
+
+  if (requested === 'lead' && existing === 'vocals') {
+    return true;
+  }
+
+  return false;
 }
 
 function normalizeRegister(value: unknown, fallback: 'low' | 'mid' | 'high'): 'low' | 'mid' | 'high' {
@@ -176,7 +197,7 @@ function normalizeDrumPattern(value: unknown): DrumPatternRecipe | undefined {
 }
 
 function velocityProfileFromArray(values: number[], trackType?: TrackType): VelocityProfileRecipe {
-  if (trackType === 'drums') {
+  if (trackType === 'drums' || trackType === 'percussion') {
     return { drums: values };
   }
 
@@ -184,7 +205,7 @@ function velocityProfileFromArray(values: number[], trackType?: TrackType): Velo
     return { bass: values };
   }
 
-  if (trackType === 'piano') {
+  if (trackType === 'piano' || trackType === 'pads' || trackType === 'synth' || trackType === 'guitar') {
     return { chords: values };
   }
 
@@ -343,6 +364,16 @@ function createDefaultTrack(type: TrackType = 'other', style: 'lofi' | 'hiphop' 
       solo: false,
       midiData: { clips: [], template: baseTemplate, noteDensity: 0.52, intensity: 0.68, registerHint: 'low', mood: 'chill', harmonicStyle: 'standard' }
     },
+    percussion: {
+      name: 'Percussion',
+      type: 'percussion',
+      color: '#ff9b71',
+      volume: -8,
+      pan: 0.08,
+      muted: false,
+      solo: false,
+      midiData: { clips: [], template: baseTemplate, noteDensity: 0.48, intensity: 0.62, drumComplexity: 0.58, registerHint: 'mid', mood: 'focused', harmonicStyle: 'standard' }
+    },
     piano: {
       name: 'Piano',
       type: 'piano',
@@ -352,6 +383,36 @@ function createDefaultTrack(type: TrackType = 'other', style: 'lofi' | 'hiphop' 
       muted: false,
       solo: false,
       midiData: { clips: [], template: baseTemplate, noteDensity: 0.58, intensity: 0.74, registerHint: 'mid', mood: 'chill', harmonicStyle: 'standard' }
+    },
+    pads: {
+      name: 'Pads',
+      type: 'pads',
+      color: '#b785ff',
+      volume: -7,
+      pan: 0.12,
+      muted: false,
+      solo: false,
+      midiData: { clips: [], template: baseTemplate, noteDensity: 0.46, intensity: 0.66, registerHint: 'mid', mood: 'chill', harmonicStyle: 'standard' }
+    },
+    lead: {
+      name: 'Lead',
+      type: 'lead',
+      color: '#ff9ecf',
+      volume: -7,
+      pan: 0.04,
+      muted: false,
+      solo: false,
+      midiData: { clips: [], template: baseTemplate, noteDensity: 0.5, intensity: 0.76, registerHint: 'high', mood: 'energetic', harmonicStyle: 'standard' }
+    },
+    guitar: {
+      name: 'Guitar',
+      type: 'guitar',
+      color: '#ffcf7d',
+      volume: -7,
+      pan: -0.18,
+      muted: false,
+      solo: false,
+      midiData: { clips: [], template: baseTemplate, noteDensity: 0.52, intensity: 0.68, registerHint: 'mid', mood: 'focused', harmonicStyle: 'standard' }
     },
     synth: {
       name: style === 'lofi' ? 'Pads' : 'Synth',
@@ -372,6 +433,16 @@ function createDefaultTrack(type: TrackType = 'other', style: 'lofi' | 'hiphop' 
       muted: false,
       solo: false,
       midiData: { clips: [], template: 'cinematic', noteDensity: 0.46, intensity: 0.76, registerHint: 'high', mood: 'emotional', harmonicStyle: 'standard' }
+    },
+    ambient: {
+      name: 'Ambient',
+      type: 'ambient',
+      color: '#62c8a7',
+      volume: -11,
+      pan: 0.16,
+      muted: false,
+      solo: false,
+      midiData: { clips: [], template: baseTemplate, noteDensity: 0.24, intensity: 0.44, registerHint: 'high', mood: 'emotional', harmonicStyle: 'standard' }
     },
     vocals: {
       name: 'Vocals',
@@ -413,13 +484,14 @@ function createDefaultTrack(type: TrackType = 'other', style: 'lofi' | 'hiphop' 
 }
 
 function getCoreTracks(style: 'lofi' | 'hiphop' | 'cinematic'): TrackType[] {
-  if (style === 'cinematic') return ['drums', 'bass', 'piano', 'strings', 'fx'];
-  return ['drums', 'bass', 'piano', 'synth', 'fx'];
+  if (style === 'cinematic') return ['drums', 'bass', 'piano', 'pads', 'lead', 'percussion', 'strings', 'ambient', 'fx'];
+  if (style === 'hiphop') return ['drums', 'bass', 'piano', 'pads', 'lead', 'percussion', 'ambient', 'fx'];
+  return ['drums', 'bass', 'piano', 'pads', 'lead', 'percussion', 'guitar', 'ambient', 'fx'];
 }
 
 function findTrack(project: MusicProject, target: unknown): Track | undefined {
   const type = normalizeTrackType(target);
-  return project.tracks.find((track) => track.type === type || track.name.toLowerCase() === String(target).toLowerCase());
+  return project.tracks.find((track) => trackMatchesType(track.type, type) || track.name.toLowerCase() === String(target).toLowerCase());
 }
 
 function ensureTrack(project: MusicProject, target: unknown, style: 'lofi' | 'hiphop' | 'cinematic'): Track {
@@ -583,6 +655,22 @@ function noteCountForTrack(track?: Track): number {
   return track?.midiData?.clips.reduce((total, clip) => total + clip.notes.length, 0) ?? 0;
 }
 
+function clearMidiForTracks(project: MusicProject, trackIds?: Set<string>): void {
+  project.tracks = project.tracks.map((track) => {
+    if (trackIds && !trackIds.has(track.id)) {
+      return track;
+    }
+
+    return {
+      ...track,
+      midiData: {
+        ...(track.midiData ?? { clips: [] }),
+        clips: []
+      }
+    };
+  });
+}
+
 export function applyActionsToProject(
   project: MusicProject,
   actions: MusicAction[],
@@ -617,7 +705,12 @@ export function applyActionsToProject(
 
         nextProject.tracks.forEach((track) => persistStateIntoTrack(track, stateFromTrack(track, projectState)));
 
-        for (const directive of normalizeTrackDirectives(parameters.tracks)) {
+        const trackDirectives = [
+          ...normalizeTrackDirectives(parameters.tracks),
+          ...normalizeTrackDirectives(parameters.instruments)
+        ];
+
+        for (const directive of trackDirectives) {
           const track = ensureTrack(nextProject, directive.trackType, projectState.style);
           applyTrackDirective(track, projectState, directive);
         }
@@ -677,6 +770,17 @@ export function applyActionsToProject(
     ...stateToMetadata(projectState)
   };
 
+  const regenerationTimestamp = new Date().toISOString();
+  const affectedTrackIds = regenerateAll
+    ? new Set(nextProject.tracks.map((track) => track.id))
+    : targetTrackIds.size > 0
+      ? new Set(targetTrackIds)
+      : undefined;
+
+  if (affectedTrackIds) {
+    clearMidiForTracks(nextProject, affectedTrackIds);
+  }
+
   const generatedProject = generateProjectMidi(nextProject, {
     style: projectState.style,
     mood: projectState.mood,
@@ -692,6 +796,10 @@ export function applyActionsToProject(
   const afterDrumTrack = findTrack(generatedProject, 'drums');
   const afterDrumNoteCount = noteCountForTrack(afterDrumTrack);
 
+  console.log('=== NEW MIDI GENERATED ===', {
+    trackCount: generatedProject.tracks.length,
+    actions
+  });
   console.log('Applied actions from Gemini: ' + JSON.stringify(actions, null, 2));
   console.log('Resolved project generation config: ' + JSON.stringify({
     style: projectState.style,
@@ -714,6 +822,7 @@ export function applyActionsToProject(
     metadata: {
       ...generatedProject.metadata,
       ...stateToMetadata(projectState),
+      midiGenerationTimestamp: regenerationTimestamp,
       aiDebugSummary: {
         appliedActionCount: actions.length,
         progression: generatedProject.metadata.chordProgression ?? [],
@@ -722,10 +831,11 @@ export function applyActionsToProject(
           : generatedProject.tracks.filter((track) => targetTrackIds.has(track.id)).map((track) => track.name),
         drumNoteCountBefore: beforeDrumNoteCount,
         drumNoteCountAfter: afterDrumNoteCount,
-        drumNoteDelta: afterDrumNoteCount - beforeDrumNoteCount
+        drumNoteDelta: afterDrumNoteCount - beforeDrumNoteCount,
+        midiGenerationTimestamp: regenerationTimestamp
       } as JsonValue
     },
-    updatedAt: new Date().toISOString()
+    updatedAt: regenerationTimestamp
   };
 
   if (shouldRecordHistory) {

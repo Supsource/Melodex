@@ -29,10 +29,15 @@ export type ChatRole = 'assistant' | 'user' | 'system';
 
 export type TrackType =
   | 'drums'
+  | 'percussion'
   | 'bass'
   | 'piano'
+  | 'pads'
+  | 'lead'
+  | 'guitar'
   | 'synth'
   | 'strings'
+  | 'ambient'
   | 'vocals'
   | 'fx'
   | 'other';
@@ -64,7 +69,11 @@ export type AudioInstrumentId =
   | 'fallback_bass'
   | 'fallback_piano'
   | 'fallback_pad'
+  | 'fallback_lead'
+  | 'fallback_percussion'
   | 'fallback_strings'
+  | 'fallback_guitar'
+  | 'fallback_ambient'
   | 'fallback_vocals'
   | 'fallback_fx'
   | 'fallback_generic';
