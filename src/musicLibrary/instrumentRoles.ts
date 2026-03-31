@@ -1,11 +1,21 @@
 import type { TrackType } from '../common/types';
 
+/**
+ * Instrument role assignments used by the section instrumentation engine.
+ *
+ * Categories:
+ *   rhythm  - Percussive time-keepers (drums, percussion)
+ *   low     - Low-frequency bass layer (bass only – always exactly one)
+ *   harmony - Chordal harmonic instruments (capped at maxHarmonyLayers = 2)
+ *   melody  - Single-voice melodic instruments (capped at maxMelodyLayers = 1)
+ *   texture - Atmospheric / FX colouring (capped at 1)
+ */
 export const instrumentRoles = {
-  rhythm: ['drums', 'percussion'],
-  low: ['bass'],
-  harmony: ['piano', 'pads', 'guitar'],
-  melody: ['lead', 'strings'],
-  texture: ['ambient', 'fx']
+  rhythm:  ['drums', 'percussion'] as const,
+  low:     ['bass'] as const,
+  harmony: ['piano', 'pads', 'strings', 'guitar', 'ambient'] as const,
+  melody:  ['lead', 'strings', 'synth'] as const,
+  texture: ['ambient', 'fx'] as const
 } as const satisfies Record<string, readonly TrackType[]>;
 
 export type InstrumentRole = keyof typeof instrumentRoles;
