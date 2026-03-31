@@ -1,0 +1,73 @@
+import type { MouseEvent } from 'react';
+
+import type { MidiClip } from '@common/types';
+
+import { barLengthToWidth, barToX } from './timelineMath';
+
+interface TimelineClipBlockProps {
+  clip: MidiClip;
+  colorIndex: number;
+  isMoving: boolean;
+  onContextMenu: (event: MouseEvent<HTMLDivElement>) => void;
+  onMoveStart: (event: MouseEvent<HTMLDivElement>) => void;
+  onResizeStart: (edge: 'start' | 'end', event: MouseEvent<HTMLButtonElement>) => void;
+  zoomLevel: number;
+}
+
+function laneAccent(index: number): string {
+  const green = 124 + (index % 4) * 18;
+  return `linear-gradient(180deg, rgba(${green},${Math.min(green + 24, 220)},86,0.95), rgba(${green - 18},${Math.min(green + 6, 200)},68,0.95))`;
+}
+
+export function TimelineClipBlock({
+  clip,
+  colorIndex,
+  isMoving,
+  onContextMenu,
+  onMoveStart,
+  onResizeStart,
+  zoomLevel
+}: TimelineClipBlockProps) {
+  const clipLeft = barToX(clip.barStart, zoomLevel);
+  const clipWidth = Math.max(18, barLengthToWidth(clip.barLength, zoomLevel));
+
+  return (
+    <div
+      onMouseDown={onMoveStart}
+      onContextMenu={onContextMenu}
+      className={`absolute top-2 bottom-2 z-10 overflow-hidden rounded-md border border-white/12 shadow-[inset_0_1px_0_rgba(255,255,255,0.04),0_6px_18px_rgba(0,0,0,0.16)] ${
+        isMoving ? 'opacity-80 ring-1 ring-white/18' : ''
+      }`}
+      style={{
+        left: `${clipLeft}px`,
+        width: `${clipWidth}px`,
+        backgroundImage: laneAccent(colorIndex)
+      }}
+    >
+      {clip.barLength >= 2 ? (
+        <>
+          <div className="truncate px-3 pt-2 text-[10px] uppercase tracking-[0.16em] text-white/72">
+            {clip.section}
+          </div>
+          <div className="mt-1 truncate px-3 text-xs text-white/92">{clip.pattern}</div>
+        </>
+      ) : (
+        <div className="flex h-full items-center justify-center text-[10px] uppercase tracking-[0.16em] text-white/78">
+          {clip.section.slice(0, 1)}
+        </div>
+      )}
+      <button
+        type="button"
+        onMouseDown={(event) => onResizeStart('start', event)}
+        className="absolute inset-y-0 left-0 w-2 cursor-ew-resize border-r border-white/10 bg-black/12 transition hover:bg-black/20"
+        aria-label={`Resize ${clip.pattern} from start`}
+      />
+      <button
+        type="button"
+        onMouseDown={(event) => onResizeStart('end', event)}
+        className="absolute inset-y-0 right-0 w-2 cursor-ew-resize border-l border-white/10 bg-black/12 transition hover:bg-black/20"
+        aria-label={`Resize ${clip.pattern} from end`}
+      />
+    </div>
+  );
+}
