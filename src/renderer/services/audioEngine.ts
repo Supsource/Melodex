@@ -198,6 +198,7 @@ class AudioEngine {
 
   private async promoteSoundfonts(project: MusicProject, token: number): Promise<void> {
     const soundfontVoices = await this.buildPreferredVoices(project);
+    const audibleTrackCount = project.tracks.filter((track) => !track.muted).length;
 
     if (token !== this.loadToken) {
       soundfontVoices.forEach((voice) => disposeVoice(voice));
@@ -208,7 +209,8 @@ class AudioEngine {
       this.publish({
         ...this.state,
         isLoadingVoices: false,
-        engineMode: 'synth'
+        engineMode: 'synth',
+        error: 'Failed to load soundfonts — falling back to synths.'
       });
       return;
     }
@@ -217,7 +219,10 @@ class AudioEngine {
     this.publish({
       ...this.state,
       isLoadingVoices: false,
-      engineMode: voiceMode(this.voices.values())
+      engineMode: voiceMode(this.voices.values()),
+      ...(soundfontVoices.size < audibleTrackCount
+        ? { error: 'Loaded partial soundfonts — blended with synth fallback.' }
+        : this.clearErrorState())
     });
   }
 
