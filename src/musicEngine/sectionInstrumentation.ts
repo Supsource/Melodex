@@ -1,163 +1,202 @@
 import type { ArrangementSection, TrackType } from '../common/types';
-import { getInstrumentsForRole, getRandomInstrumentFromRole } from '../musicLibrary/instrumentRoles';
+import { applyDensityLimits, pickOne, pickRandom, LAYER_LIMITS } from './instrumentDensity';
 
 type GeneratorStyle = 'lofi' | 'hiphop' | 'cinematic';
 type GeneratorMood = 'chill' | 'focused' | 'emotional' | 'energetic';
 
+// ---------------------------------------------------------------------------
+// Section-level total instrument caps (upperbound safety net)
+// ---------------------------------------------------------------------------
+
 export const sectionInstrumentLimits = {
-  intro: 3,
-  verse: 5,
-  chorus: 7,
+  intro:  3,
+  verse:  5,
+  chorus: 6,
   bridge: 4,
-  outro: 3
+  outro:  3
 } as const satisfies Record<ArrangementSection, number>;
 
-function hashSeed(seed: string): number {
-  let hash = 0;
+// ---------------------------------------------------------------------------
+// Style / section harmony pools (max 2 selected per section)
+// ---------------------------------------------------------------------------
 
-  for (let index = 0; index < seed.length; index += 1) {
-    hash = (hash << 5) - hash + seed.charCodeAt(index);
-    hash |= 0;
+const HARMONY_POOLS: Record<GeneratorStyle, Record<ArrangementSection, TrackType[]>> = {
+  lofi: {
+    intro:  ['piano', 'pads'],
+    verse:  ['piano', 'pads'],
+    chorus: ['piano', 'strings'],
+    bridge: ['pads', 'ambient'],
+    outro:  ['piano', 'pads']
+  },
+  hiphop: {
+    intro:  ['piano', 'pads'],
+    verse:  ['piano', 'guitar'],
+    chorus: ['piano', 'pads'],
+    bridge: ['pads', 'guitar'],
+    outro:  ['piano', 'pads']
+  },
+  cinematic: {
+    intro:  ['piano', 'strings'],
+    verse:  ['piano', 'strings'],
+    chorus: ['strings', 'pads'],
+    bridge: ['ambient', 'strings'],
+    outro:  ['piano', 'strings']
   }
+};
 
-  return Math.abs(hash);
-}
+// ---------------------------------------------------------------------------
+// Melody pools (exactly 1 selected per section, or none)
+// ---------------------------------------------------------------------------
 
-function pick(seed: string): number {
-  return (hashSeed(seed) % 1000) / 1000;
-}
-
-function chooseFrom<T>(values: T[], seed: string): T | undefined {
-  if (values.length === 0) {
-    return undefined;
+const MELODY_POOLS: Record<GeneratorStyle, Partial<Record<ArrangementSection, TrackType[]>>> = {
+  lofi: {
+    verse:  [],           // lo-fi verse rarely has a lead
+    chorus: ['lead'],
+    bridge: []
+  },
+  hiphop: {
+    verse:  ['lead'],
+    chorus: ['lead'],
+    bridge: []
+  },
+  cinematic: {
+    verse:  ['strings'],
+    chorus: ['lead', 'strings'],
+    bridge: ['strings']
   }
+};
 
-  const index = hashSeed(seed) % values.length;
-  return values[index];
-}
+// ---------------------------------------------------------------------------
+// Rhythm rules
+// ---------------------------------------------------------------------------
 
-function pushUnique(selected: TrackType[], limit: number, trackType?: TrackType): void {
-  if (!trackType || selected.length >= limit || selected.includes(trackType)) {
-    return;
-  }
-
-  selected.push(trackType);
-}
-
-function chooseRhythm(section: ArrangementSection, style: GeneratorStyle, mood: GeneratorMood, seed: string): TrackType | undefined {
-  if (section === 'intro' || section === 'bridge' || section === 'outro') {
-    return undefined;
-  }
-
-  if (section === 'chorus' && style === 'cinematic' && mood === 'emotional') {
-    return 'percussion';
-  }
-
-  return chooseFrom(getInstrumentsForRole('rhythm'), `${seed}:rhythm`) ?? 'drums';
-}
-
-function chooseHarmony(style: GeneratorStyle, section: ArrangementSection, seed: string): TrackType {
-  const harmonyPool: TrackType[] = style === 'hiphop'
-    ? ['pads', 'piano', 'guitar']
-    : style === 'cinematic'
-      ? section === 'bridge' ? ['pads', 'piano', 'guitar'] : ['piano', 'pads', 'guitar']
-      : section === 'verse' ? ['guitar', 'piano', 'pads'] : ['piano', 'pads', 'guitar'];
-
-  return chooseFrom(harmonyPool, `${seed}:harmony`) ?? getRandomInstrumentFromRole('harmony', `${seed}:fallback-harmony`);
-}
-
-function chooseTexture(style: GeneratorStyle, mood: GeneratorMood, section: ArrangementSection, seed: string): TrackType | undefined {
-  if (section === 'verse' && mood === 'focused') {
-    return undefined;
-  }
-
-  const texturePool: TrackType[] = style === 'cinematic' || mood === 'emotional'
-    ? ['ambient', 'fx']
-    : section === 'chorus'
-      ? ['fx', 'ambient']
-      : ['ambient', 'fx'];
-
-  return chooseFrom(texturePool, `${seed}:texture`) ?? getRandomInstrumentFromRole('texture', `${seed}:fallback-texture`);
-}
-
-function chooseMelody(style: GeneratorStyle, mood: GeneratorMood, section: ArrangementSection, seed: string): TrackType | undefined {
+function chooseRhythm(
+  section: ArrangementSection,
+  style: GeneratorStyle,
+  mood: GeneratorMood,
+  seed: string
+): TrackType[] {
   if (section === 'intro' || section === 'outro') {
-    return undefined;
+    return [];
   }
 
   if (section === 'bridge') {
-    return mood === 'emotional' || style === 'cinematic' ? 'strings' : undefined;
+    // Bridges are sparse — no drums in cinematic emotional contexts
+    if (style === 'cinematic' && mood === 'emotional') {
+      return [];
+    }
+    return [];   // Bridges default to no drums; callers can override
   }
 
-  if (section === 'verse') {
-    return mood === 'energetic' || pick(`${seed}:verse-melody`) > 0.7
-      ? chooseFrom(['lead', 'strings'], `${seed}:verse-melody-choice`)
-      : undefined;
+  const rhythm: TrackType[] = ['drums'];
+
+  // Add optional percussion in chorus / energetic moods only
+  if (
+    section === 'chorus' &&
+    (mood === 'energetic' || (hashSeed(`${seed}:perc`) % 100) > 60)
+  ) {
+    rhythm.push('percussion');
   }
 
-  return chooseFrom(getInstrumentsForRole('melody'), `${seed}:chorus-melody`) ?? 'lead';
+  return rhythm;
 }
 
-function chooseChorusExtraMelody(primaryMelody: TrackType | undefined, seed: string): TrackType | undefined {
-  const melodyPool = getInstrumentsForRole('melody').filter((instrument) => instrument !== primaryMelody);
-  return chooseFrom(melodyPool, `${seed}:chorus-extra-melody`);
+// ---------------------------------------------------------------------------
+// Seed helpers (local — mirrors instrumentDensity.ts without import cycle)
+// ---------------------------------------------------------------------------
+
+function hashSeed(seed: string): number {
+  let hash = 2166136261;
+
+  for (let index = 0; index < seed.length; index += 1) {
+    hash ^= seed.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+
+  return hash >>> 0;
 }
 
+// ---------------------------------------------------------------------------
+// Main export
+// ---------------------------------------------------------------------------
+
+/**
+ * Generate a density-controlled instrument list for a single arrangement section.
+ *
+ * Guarantees:
+ *   • Max 2 harmony instruments (piano/pads/strings/guitar/ambient)
+ *   • Max 1 melody instrument (lead/strings/synth)
+ *   • Drums only in verse/chorus
+ *   • Bass always present
+ *   • Redundant harmonic combos (pads+ambient+strings etc.) blocked
+ *   • Total count capped by `sectionInstrumentLimits[section]`
+ */
 export function generateSectionInstrumentation(
   section: ArrangementSection,
   style: GeneratorStyle,
   mood: GeneratorMood,
   seed = `${style}:${mood}:${section}`
 ): TrackType[] {
-  const limit = sectionInstrumentLimits[section];
-  const selected: TrackType[] = [];
-  const rhythm = chooseRhythm(section, style, mood, seed);
-  const harmony = chooseHarmony(style, section, seed);
-  const melody = chooseMelody(style, mood, section, seed);
-  const texture = chooseTexture(style, mood, section, seed);
+  const { maxHarmonyLayers } = LAYER_LIMITS;
+  const totalLimit = sectionInstrumentLimits[section];
 
-  if (section === 'intro') {
-    pushUnique(selected, limit, 'bass');
-    pushUnique(selected, limit, harmony);
-    pushUnique(selected, limit, texture);
-    return selected;
-  }
+  // --- 1. Rhythm ----------------------------------------------------------
+  const rhythmTracks = chooseRhythm(section, style, mood, seed);
 
-  if (section === 'bridge') {
-    pushUnique(selected, limit, 'bass');
-    pushUnique(selected, limit, harmony);
-    pushUnique(selected, limit, texture);
-    pushUnique(selected, limit, melody ?? 'strings');
-    return selected;
-  }
+  // --- 2. Harmony (capped at maxHarmonyLayers) ----------------------------
+  const harmonyPool = HARMONY_POOLS[style][section];
+  const selectedHarmony = pickRandom(harmonyPool, maxHarmonyLayers, `${seed}:harmony`);
 
-  if (rhythm) {
-    pushUnique(selected, limit, rhythm);
-  }
+  // --- 3. Melody (exactly 0 or 1) ----------------------------------------
+  const melodyPool = MELODY_POOLS[style][section] ?? [];
+  const melodyInstrument = melodyPool.length > 0
+    ? pickOne(melodyPool, `${seed}:melody`)
+    : undefined;
 
-  pushUnique(selected, limit, 'bass');
-  pushUnique(selected, limit, harmony);
+  // --- 4. Optional FX / texture (never stacked) ---------------------------
+  let fxInstrument: TrackType | undefined;
 
-  if (section === 'verse') {
-    pushUnique(selected, limit, texture);
-    pushUnique(selected, limit, melody);
-    return selected;
-  }
-
-  pushUnique(selected, limit, texture);
-  pushUnique(selected, limit, melody);
-
-  if (section === 'chorus') {
-    pushUnique(selected, limit, chooseChorusExtraMelody(melody, seed));
-
-    if (!selected.includes('percussion') && pick(`${seed}:chorus-percussion`) > 0.35) {
-      pushUnique(selected, limit, 'percussion');
+  if (section === 'intro' || section === 'outro') {
+    // Ambient texture in quieter sections
+    if (style === 'cinematic' || mood === 'emotional') {
+      fxInstrument = 'ambient';
     }
+  } else if (section === 'bridge') {
+    if (style === 'cinematic' || mood === 'emotional') {
+      fxInstrument = 'ambient';
+    }
+  } else if ((hashSeed(`${seed}:fx`) % 100) > 55) {
+    fxInstrument = 'fx';
   }
 
-  if (section === 'outro') {
-    return selected.slice(0, limit);
+  // --- 5. Assemble proposed list (priority order) -------------------------
+  const proposed: TrackType[] = [
+    ...rhythmTracks,
+    'bass',
+    ...selectedHarmony
+  ];
+
+  if (melodyInstrument) {
+    proposed.push(melodyInstrument);
   }
 
-  return selected;
+  if (fxInstrument && !proposed.includes(fxInstrument)) {
+    proposed.push(fxInstrument);
+  }
+
+  // --- 6. Apply density limits (harmony cap, melody cap, redundancy prune) -
+  const active = applyDensityLimits(proposed, seed);
+
+  // --- 7. Final total cap -------------------------------------------------
+  const result = active.slice(0, totalLimit);
+
+  console.log(`[SectionInstrumentation] Section="${section}" style=${style} mood=${mood}`, {
+    harmonyPool,
+    selectedHarmony,
+    melodyPool,
+    melodyInstrument,
+    'Active instruments': result
+  });
+
+  return result;
 }

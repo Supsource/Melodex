@@ -1,6 +1,7 @@
 import { defaultInstrumentForTrackType } from '../common/audio';
 import type { ArrangementSection, JsonValue, MusicAction, MusicProject, Track, TrackMidiData, TrackType } from '../common/types';
 import { ensureArrangement, generateProjectMidi } from './midiGenerator';
+import { createGenerationToken } from '../musicEngine/generationVariation';
 import { projectHistory } from './projectHistory';
 
 interface DrumPatternRecipe {
@@ -483,10 +484,17 @@ function createDefaultTrack(type: TrackType = 'other', style: 'lofi' | 'hiphop' 
   };
 }
 
-function getCoreTracks(style: 'lofi' | 'hiphop' | 'cinematic'): TrackType[] {
-  if (style === 'cinematic') return ['drums', 'bass', 'piano', 'pads', 'lead', 'percussion', 'strings', 'ambient', 'fx'];
-  if (style === 'hiphop') return ['drums', 'bass', 'piano', 'pads', 'lead', 'percussion', 'ambient', 'fx'];
-  return ['drums', 'bass', 'piano', 'pads', 'lead', 'percussion', 'guitar', 'ambient', 'fx'];
+function pickInstrumentsForSong(style: 'lofi' | 'hiphop' | 'cinematic'): TrackType[] {
+  if (style === 'lofi') {
+    return ['drums', 'bass', 'piano', 'pads'];
+  }
+  if (style === 'hiphop') {
+    return ['drums', 'bass', 'piano', 'lead'];
+  }
+  if (style === 'cinematic') {
+    return ['drums', 'bass', 'strings', 'pads', 'lead'];
+  }
+  return ['drums', 'bass', 'piano'];
 }
 
 function findTrack(project: MusicProject, target: unknown): Track | undefined {
@@ -506,11 +514,7 @@ function ensureTrack(project: MusicProject, target: unknown, style: 'lofi' | 'hi
   return nextTrack;
 }
 
-function normalizeCoreTrackSet(project: MusicProject, style: 'lofi' | 'hiphop' | 'cinematic'): void {
-  for (const trackType of getCoreTracks(style)) {
-    ensureTrack(project, trackType, style);
-  }
-}
+
 
 function recipeFromTrackMidiData(midiData?: TrackMidiData): GenerationRecipe {
   return {
@@ -701,9 +705,15 @@ export function applyActionsToProject(
         nextProject.bpm = typeof parameters.bpm === 'number' ? parameters.bpm : nextProject.bpm;
         nextProject.key = typeof parameters.key === 'string' && parameters.key.length > 0 ? parameters.key : nextProject.key;
         nextProject.durationBars = typeof parameters.lengthBars === 'number' ? Math.max(16, Math.round(parameters.lengthBars)) : nextProject.durationBars;
-        normalizeCoreTrackSet(nextProject, projectState.style);
-
-        nextProject.tracks.forEach((track) => persistStateIntoTrack(track, stateFromTrack(track, projectState)));
+        
+        const instruments = pickInstrumentsForSong(projectState.style);
+        nextProject.tracks = nextProject.tracks.filter((track) => instruments.includes(track.type));
+        
+        instruments.forEach((instrument) => {
+          const track = ensureTrack(nextProject, instrument, projectState.style);
+          targetTrackIds.add(track.id);
+          persistStateIntoTrack(track, stateFromTrack(track, projectState));
+        });
 
         const trackDirectives = [
           ...normalizeTrackDirectives(parameters.tracks),
@@ -713,9 +723,9 @@ export function applyActionsToProject(
         for (const directive of trackDirectives) {
           const track = ensureTrack(nextProject, directive.trackType, projectState.style);
           applyTrackDirective(track, projectState, directive);
+          targetTrackIds.add(track.id);
         }
 
-        regenerateAll = true;
         break;
       }
       case 'add_instrument': {
@@ -781,6 +791,10 @@ export function applyActionsToProject(
     clearMidiForTracks(nextProject, affectedTrackIds);
   }
 
+  // Generate a fresh entropy token per user action so repeated generations
+  // with the same prompt produce a different arrangement every time.
+  const generationToken = createGenerationToken();
+
   const generatedProject = generateProjectMidi(nextProject, {
     style: projectState.style,
     mood: projectState.mood,
@@ -789,6 +803,7 @@ export function applyActionsToProject(
     noteDensity: projectState.noteDensity,
     drumComplexity: projectState.drumComplexity,
     recipe: projectState.recipe,
+    generationToken,
     ...(regenerateAll ? {} : targetTrackIds.size > 0 ? { targetTrackIds: [...targetTrackIds] } : {}),
     ...(regenerateAll ? {} : targetSections.size > 0 ? { targetSections: [...targetSections] } : {})
   });

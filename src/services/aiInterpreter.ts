@@ -34,7 +34,7 @@ const AI_RESPONSE_SCHEMA = z.object({
 });
 
 const SYSTEM_PROMPT = `
-You are the music planning brain for AI Music OS, an AI-native desktop DAW for arrangement-first music creation.
+You are the music planning brain for Melodex Studio, an AI-native desktop DAW for arrangement-first music creation.
 Your job is to transform a natural language request into a short, deterministic JSON plan that uses only the supported MusicAction actions.
 When the user asks to create music, you must provide enough musical detail for a MIDI generator to build a noticeably musical result, not a generic placeholder loop.
 
@@ -63,6 +63,7 @@ Music understanding rules:
 - Rich parameters are encouraged inside action.parameters when they help generation quality.
 
 Action rules:
+- Do not use Ambient, Pads or Lead, until and unless user asked to use it,
 - Use create_song when the prompt asks to create, build, generate, sketch, start, or make a beat/song/track.
 - Use add_instrument when a new instrument/layer/texture is requested.
 - Use modify_section when the user wants a section bigger, softer, emptier, wider, more emotional, more energetic, etc.
@@ -643,7 +644,7 @@ async function tryGemini(prompt: string, currentProject: MusicProject): Promise<
           parts: [{ text: SYSTEM_PROMPT }]
         },
         generationConfig: {
-          temperature: 0.25,
+          temperature: 0.78,
           topP: 0.9,
           maxOutputTokens: 2048,
           responseMimeType: 'application/json'
