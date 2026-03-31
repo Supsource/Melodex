@@ -9,12 +9,25 @@ export const RULER_HEIGHT_PX = 44;
 export const LANE_INSET_PX = 0;
 export const MAX_VISIBLE_GRID_LINES = 120;
 
+/** Number of beats in one bar (4/4 time). */
+export const BEATS_PER_BAR = 4;
+
+/**
+ * Number of steps per bar in the step-grid system.
+ * 16 steps = one sixteenth-note resolution per bar.
+ */
+export const STEPS_PER_BAR = 16;
+
+/** Number of steps per beat (STEPS_PER_BAR / BEATS_PER_BAR = 4). */
+export const STEPS_PER_BEAT = STEPS_PER_BAR / BEATS_PER_BAR;
+
 export enum GridResolution {
   BAR = 'bar',
   BEAT = 'beat',
   HALF_BEAT = 'half-beat',
   QUARTER_BEAT = 'quarter-beat'
 }
+
 
 export interface TimeSignatureParts {
   beatsPerBar: number;
@@ -147,4 +160,57 @@ export function visibleBarRange(
   );
 
   return { startBar, endBar };
+}
+
+// ---------------------------------------------------------------------------
+// Step-grid pixel helpers (16 steps / bar, fixed resolution)
+// ---------------------------------------------------------------------------
+
+/**
+ * Width of one sixteenth-note step in pixels.
+ * Always uses the 16-step grid regardless of time-signature subdivisions.
+ *
+ * @example pixelsPerGridStep(1)  // → 7 px  (112 / 16)
+ * @example pixelsPerGridStep(2)  // → 14 px
+ */
+export function pixelsPerGridStep(zoomLevel: number): number {
+  return pixelsPerBar(zoomLevel) / STEPS_PER_BAR;
+}
+
+/**
+ * Convert a clip-relative step index to a pixel X position.
+ * `barStart` is the 1-based bar number where the clip begins.
+ */
+export function stepToX(step: number, barStart: number, zoomLevel: number): number {
+  const clipOriginX = barToX(barStart, zoomLevel);
+  return clipOriginX + step * pixelsPerGridStep(zoomLevel);
+}
+
+/**
+ * Convert an absolute pixel X position to the nearest step index,
+ * given the clip's barStart.
+ */
+export function xToStep(x: number, barStart: number, zoomLevel: number): number {
+  const clipOriginX = barToX(barStart, zoomLevel);
+  const relativeX = x - clipOriginX;
+  return Math.round(relativeX / pixelsPerGridStep(zoomLevel));
+}
+
+/**
+ * Snap a pixel drag offset (relative to clip start) to the nearest step boundary.
+ * Returns the pixel-snapped offset.
+ *
+ * Usage: pass `delta` from a pointer-move event, get back a grid-snapped delta.
+ */
+export function snapXToStep(deltaX: number, zoomLevel: number): number {
+  const stepPx = pixelsPerGridStep(zoomLevel);
+  return Math.round(deltaX / stepPx) * stepPx;
+}
+
+/**
+ * Convert a step count to bars (floating), for clip-width calculations.
+ * Clip width = `bars * pixelsPerBar` = `steps * pixelsPerGridStep`.
+ */
+export function stepsToBarWidth(steps: number, zoomLevel: number): number {
+  return steps * pixelsPerGridStep(zoomLevel);
 }

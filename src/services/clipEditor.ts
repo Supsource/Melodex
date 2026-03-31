@@ -5,6 +5,13 @@ import type {
   MusicProject,
   Track
 } from '../common/types';
+import { patternFromMidiNotes, generateMidiFromPattern } from '../musicEngine/patternToMidi';
+import {
+  type PatternGrid,
+  addStepEvent as gridAddStepEvent,
+  moveStepEvent as gridMoveStepEvent,
+  removeStepEvent as gridRemoveStepEvent
+} from '../musicEngine/patternGrid';
 
 const NOTE_TO_SEMITONE: Record<string, number> = {
   C: 0,
@@ -244,13 +251,17 @@ export function createManualMidiClip(
   barStart: number,
   barLength: number
 ): MidiClip {
+  const notes = buildClipNotes(project, track, barStart, barLength);
+  const stepGrid = patternFromMidiNotes(notes, barStart, barLength, project.bpm);
+
   return {
     id: crypto.randomUUID(),
     section: sectionForBar(project, barStart),
     barStart,
     barLength,
     pattern: patternForTrack(track),
-    notes: buildClipNotes(project, track, barStart, barLength),
+    notes,
+    stepGrid,
     updatedAt: new Date().toISOString()
   };
 }
@@ -262,12 +273,115 @@ export function resizeMidiClip(
   barStart: number,
   barLength: number
 ): MidiClip {
+  const notes = buildClipNotes(project, track, barStart, barLength);
+  const stepGrid = patternFromMidiNotes(notes, barStart, barLength, project.bpm);
+
   return {
     ...clip,
     section: sectionForBar(project, barStart),
     barStart,
     barLength,
-    notes: buildClipNotes(project, track, barStart, barLength),
+    notes,
+    stepGrid,
     updatedAt: new Date().toISOString()
   };
+}
+
+// ---------------------------------------------------------------------------
+// Pattern editing helpers
+// These operate on clip.stepGrid and re-derive clip.notes via patternToMidi.
+// ---------------------------------------------------------------------------
+
+/**
+ * Move a step event within a clip's pattern grid.
+ * Returns an updated clip with both `stepGrid` and `notes` refreshed.
+ */
+export function moveClipStepEvent(
+  clip: MidiClip,
+  eventId: string,
+  newStep: number,
+  bpm: number
+): MidiClip {
+  if (!clip.stepGrid) {
+    return clip;
+  }
+
+  const updatedGrid = gridMoveStepEvent(clip.stepGrid as PatternGrid, eventId, newStep);
+  const notes = generateMidiFromPattern(updatedGrid as PatternGrid, bpm, clip.barStart);
+
+  return { ...clip, stepGrid: updatedGrid, notes, updatedAt: new Date().toISOString() };
+}
+
+/**
+ * Add a new step event to a clip's pattern grid.
+ * Returns an updated clip with both `stepGrid` and `notes` refreshed.
+ */
+export function addClipStepEvent(
+  clip: MidiClip,
+  step: number,
+  pitch: number,
+  velocity: number,
+  durationSteps: number,
+  bpm: number,
+  label?: string
+): MidiClip {
+  const currentGrid: PatternGrid = clip.stepGrid
+    ? (clip.stepGrid as PatternGrid)
+    : { bars: clip.barLength, stepsPerBar: 16, events: [] };
+
+  const updatedGrid = gridAddStepEvent(currentGrid, step, pitch, velocity, durationSteps, label);
+  const notes = generateMidiFromPattern(updatedGrid, bpm, clip.barStart);
+
+  return { ...clip, stepGrid: updatedGrid, notes, updatedAt: new Date().toISOString() };
+}
+
+/**
+ * Remove a step event from a clip's pattern grid.
+ * Returns an updated clip with both `stepGrid` and `notes` refreshed.
+ */
+export function removeClipStepEvent(
+  clip: MidiClip,
+  eventId: string,
+  bpm: number
+): MidiClip {
+  if (!clip.stepGrid) {
+    return clip;
+  }
+
+  const updatedGrid = gridRemoveStepEvent(clip.stepGrid as PatternGrid, eventId);
+  const notes = generateMidiFromPattern(updatedGrid as PatternGrid, bpm, clip.barStart);
+
+  return { ...clip, stepGrid: updatedGrid, notes, updatedAt: new Date().toISOString() };
+}
+
+/**
+ * Regenerate a clip's MIDI notes from its step grid.
+ * Call this after any bulk edit to the stepGrid.
+ */
+export function regenerateMidiFromStepGrid(
+  clip: MidiClip,
+  bpm: number
+): MidiClip {
+  if (!clip.stepGrid) {
+    return clip;
+  }
+
+  const notes = generateMidiFromPattern(clip.stepGrid as PatternGrid, bpm, clip.barStart);
+  return { ...clip, notes, updatedAt: new Date().toISOString() };
+}
+
+/**
+ * Back-fill a step grid for a legacy clip that only has MIDI notes.
+ * Safe to call on clips that already have a stepGrid (returns unchanged).
+ */
+export function ensureClipStepGrid(
+  clip: MidiClip,
+  bpm: number
+): MidiClip {
+  if (clip.stepGrid) {
+    return clip;
+  }
+
+  const stepGrid = patternFromMidiNotes(clip.notes, clip.barStart, clip.barLength, bpm);
+  return { ...clip, stepGrid };
 }

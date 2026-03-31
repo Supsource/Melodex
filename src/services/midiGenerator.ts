@@ -12,6 +12,7 @@ import { defaultInstrumentForTrackType } from '../common/audio';
 import { generateArrangementPlan, generateSectionLengths, type ArrangementPlan } from '../musicEngine/arrangementEngine';
 import { applyGrooveHumanization, deterministicRange, deterministicUnit } from '../musicEngine/grooveHumanizer';
 import { generateSectionInstrumentation } from '../musicEngine/sectionInstrumentation';
+import { patternFromMidiNotes } from '../musicEngine/patternToMidi';
 
 interface ArrangementSectionConfig {
   section: ArrangementSection;
@@ -537,7 +538,13 @@ function sectionState(base: TrackGenerationState, section: ArrangementSection, p
   };
 }
 
-function createClip(section: ArrangementSectionConfig, pattern: string, notes: MidiNoteEvent[]): MidiClip {
+function createClip(section: ArrangementSectionConfig, pattern: string, notes: MidiNoteEvent[], projectBpm = 120): MidiClip {
+  // Build an editable step-grid from the generated notes.
+  // This is a non-destructive additive pass — playback still reads clip.notes.
+  const stepGrid = notes.length > 0
+    ? patternFromMidiNotes(notes, section.barStart, section.barLength, projectBpm)
+    : { bars: section.barLength, stepsPerBar: 16, events: [] };
+
   return {
     id: crypto.randomUUID(),
     section: section.section,
@@ -545,6 +552,7 @@ function createClip(section: ArrangementSectionConfig, pattern: string, notes: M
     barLength: section.barLength,
     pattern,
     notes,
+    stepGrid,
     updatedAt: new Date().toISOString()
   };
 }
@@ -1152,21 +1160,28 @@ function clipPatternName(track: Track, section: ArrangementSectionConfig, state:
   return `ai-${section.section}-${track.type}`;
 }
 
+/**
+ * Build a clip for one track in one section.
+ * Returns null when the track is silent in this section — no clip is created.
+ */
 function buildSectionClip(
   track: Track,
   section: ArrangementSectionConfig,
   baseState: TrackGenerationState,
   key: ReturnType<typeof parseKey>,
   progression: string[],
-  plan: ArrangementPlan
-): MidiClip {
+  plan: ArrangementPlan,
+  bpm: number
+): MidiClip | null {
   const profile = arrangementProfile(plan, section.section);
+
+  // Skip: track is silent in this section — return null so no clip is created
+  if (!trackIsActive(track, profile)) {
+    return null;
+  }
+
   const state = sectionState(baseState, section.section, profile);
   const pattern = clipPatternName(track, section, state, profile);
-
-  if (!trackIsActive(track, profile)) {
-    return createClip(section, `${pattern}-rest`, []);
-  }
 
   const rawNotes =
     track.type === 'drums'
@@ -1187,15 +1202,29 @@ function buildSectionClip(
             ? generateTextureNotes(track, section, state, key, progression)
             : generateFxNotes(section, state, key);
 
-  return createClip(section, pattern, humanizeClipNotes(track, section, state, rawNotes));
+  const finalNotes = humanizeClipNotes(track, section, state, rawNotes);
+
+  // Skip: generator produced no notes (e.g. intro with early-entry suppression)
+  if (finalNotes.length === 0) {
+    return null;
+  }
+
+  return createClip(section, pattern, finalNotes, bpm);
 }
 
+/**
+ * Merge generated clips into the existing clip list.
+ * Strips legacy rest clips (pattern ends with '-rest') from the kept set
+ * so reruns of the generator clean up old projects automatically.
+ */
 function mergeClips(existing: MidiClip[], incoming: MidiClip[], targetSections?: ArrangementSection[]): MidiClip[] {
   if (!targetSections || targetSections.length === 0) {
     return incoming;
   }
 
-  const keep = existing.filter((clip) => !targetSections.includes(clip.section));
+  const keep = existing.filter(
+    (clip) => !targetSections.includes(clip.section) && !clip.pattern.endsWith('-rest')
+  );
   return [...keep, ...incoming].sort((a, b) => a.barStart - b.barStart);
 }
 
@@ -1306,7 +1335,11 @@ export function generateSongStructure(
     const progression = generationState.recipe.progression && generationState.recipe.progression.length > 0 && !shouldForceFreshHarmony
       ? generationState.recipe.progression
       : getFallbackProgression(key, generationState.harmonicStyle);
-    const generatedClips = sections.map((section) => buildSectionClip(track, section, generationState, key, progression, arrangementPlan));
+    // buildSectionClip returns null for silent sections — filter them out so
+    // only clips with real notes appear on the timeline.
+    const generatedClips = sections
+      .map((section) => buildSectionClip(track, section, generationState, key, progression, arrangementPlan, workingProject.bpm))
+      .filter((clip): clip is MidiClip => clip !== null);
     const previousCount = noteCount(track.midiData?.clips ?? []);
     const nextCount = noteCount(generatedClips);
 

@@ -12,11 +12,13 @@ import { ZoomController } from './ZoomController';
 import {
   LANE_INSET_PX,
   RULER_HEIGHT_PX,
+  STEPS_PER_BAR,
   TIMELINE_BASE_PIXELS_PER_BAR,
   TIMELINE_MAX_ZOOM,
   TIMELINE_MIN_ZOOM,
   TRACK_HEADER_WIDTH,
   TRACK_ROW_HEIGHT_PX,
+  pixelsPerGridStep,
   visibleBarRange,
   totalTimelineWidth
 } from './timelineMath';
@@ -237,8 +239,10 @@ export function TimelinePanel({
     }
 
     const handleMouseMove = (event: MouseEvent) => {
-      const laneBarWidth = resizeState.laneWidth / Math.max(project?.durationBars ?? 16, 1);
-      const deltaBars = Math.round((event.clientX - resizeState.startX) / Math.max(laneBarWidth, 1));
+      // Snap drag to step grid: calculate delta in steps, then convert to bars
+      const stepWidth = pixelsPerGridStep(zoomLevel);
+      const deltaSteps = Math.round((event.clientX - resizeState.startX) / Math.max(stepWidth, 1));
+      const deltaBars = deltaSteps / STEPS_PER_BAR;
       const nextBarStart =
         resizeState.edge === 'start'
           ? Math.max(
@@ -249,13 +253,13 @@ export function TimelinePanel({
       const nextBarLength =
         resizeState.edge === 'start'
           ? Math.max(
-              1,
+              1 / STEPS_PER_BAR,
               Math.min(
                 resizeState.maxBarLength,
                 resizeState.startBarLength + (resizeState.startBarStart - nextBarStart)
               )
             )
-          : Math.min(resizeState.maxBarLength, Math.max(1, resizeState.startBarLength + deltaBars));
+          : Math.min(resizeState.maxBarLength, Math.max(1 / STEPS_PER_BAR, resizeState.startBarLength + deltaBars));
 
       setResizeState((currentState) =>
         currentState
@@ -293,8 +297,10 @@ export function TimelinePanel({
     }
 
     const handleMouseMove = (event: MouseEvent) => {
-      const laneBarWidth = moveState.laneWidth / Math.max(project?.durationBars ?? 16, 1);
-      const deltaBars = Math.round((event.clientX - moveState.startX) / Math.max(laneBarWidth, 1));
+      // Snap clip move to step grid
+      const stepWidth = pixelsPerGridStep(zoomLevel);
+      const deltaSteps = Math.round((event.clientX - moveState.startX) / Math.max(stepWidth, 1));
+      const deltaBars = deltaSteps / STEPS_PER_BAR;
       const nextBarStart = Math.max(
         moveState.minBarStart,
         Math.min(moveState.maxBarStart, moveState.startBarStart + deltaBars)

@@ -89,6 +89,26 @@ export interface MidiNoteEvent {
   velocity: number;
 }
 
+/**
+ * Lightweight step-grid shape embedded in the clip.
+ * Mirrors PatternGrid from musicEngine/patternGrid.ts but is declared
+ * inline here to avoid a circular dependency between common/types and musicEngine.
+ */
+export interface ClipStepEvent {
+  id: string;
+  step: number;
+  pitch: number;
+  velocity: number;
+  durationSteps: number;
+  label?: string;
+}
+
+export interface ClipPatternGrid {
+  bars: number;
+  stepsPerBar: number;
+  events: ClipStepEvent[];
+}
+
 export interface MidiClip {
   id: string;
   section: ArrangementSection;
@@ -97,6 +117,12 @@ export interface MidiClip {
   pattern: string;
   notes: MidiNoteEvent[];
   updatedAt: string;
+  /**
+   * Editable step-grid representation.
+   * When present, `notes` is derived from this grid.
+   * When absent (legacy clip), `notes` is the source of truth.
+   */
+  stepGrid?: ClipPatternGrid;
 }
 
 export interface TrackMidiData {
