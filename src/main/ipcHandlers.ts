@@ -213,7 +213,12 @@ async function handleInterpretPrompt(
 
   try {
     const response = await interpretPrompt(prompt, targetProject);
-    return ok(response, response.provider === 'anthropic' ? 'Interpreted with Anthropic.' : 'Interpreted locally.');
+    const providerLabel = response.provider === 'gemini'
+      ? `Gemini (${response.model ?? 'model unknown'})`
+      : response.provider === 'anthropic'
+        ? `Anthropic (${response.model ?? 'model unknown'})`
+        : `Fallback (${response.model ?? 'rule-based'})`;
+    return ok(response, `Interpreted with ${providerLabel}.`);
   } catch (error) {
     return failure(null, error, 'Unable to interpret that prompt right now.');
   }

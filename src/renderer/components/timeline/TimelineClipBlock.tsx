@@ -19,6 +19,21 @@ function laneAccent(index: number): string {
   return `linear-gradient(180deg, rgba(${green},${Math.min(green + 24, 220)},86,0.95), rgba(${green - 18},${Math.min(green + 6, 200)},68,0.95))`;
 }
 
+function sectionAccent(section: MidiClip['section'], colorIndex: number): string {
+  switch (section) {
+    case 'intro':
+      return 'linear-gradient(180deg, rgba(119, 155, 216, 0.92), rgba(83, 112, 164, 0.94))';
+    case 'chorus':
+      return 'linear-gradient(180deg, rgba(137, 180, 96, 0.96), rgba(99, 138, 70, 0.95))';
+    case 'bridge':
+      return 'linear-gradient(180deg, rgba(187, 149, 96, 0.94), rgba(144, 107, 61, 0.95))';
+    case 'outro':
+      return 'linear-gradient(180deg, rgba(143, 128, 164, 0.9), rgba(104, 88, 124, 0.94))';
+    default:
+      return laneAccent(colorIndex);
+  }
+}
+
 export function TimelineClipBlock({
   clip,
   colorIndex,
@@ -41,7 +56,7 @@ export function TimelineClipBlock({
       style={{
         left: `${clipLeft}px`,
         width: `${clipWidth}px`,
-        backgroundImage: laneAccent(colorIndex)
+        backgroundImage: sectionAccent(clip.section, colorIndex)
       }}
     >
       {clip.barLength >= 2 ? (

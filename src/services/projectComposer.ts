@@ -1,7 +1,74 @@
 import { defaultInstrumentForTrackType } from '../common/audio';
-import type { ArrangementSection, MusicAction, MusicProject, Track, TrackType } from '../common/types';
+import type { ArrangementSection, JsonValue, MusicAction, MusicProject, Track, TrackMidiData, TrackType } from '../common/types';
 import { ensureArrangement, generateProjectMidi } from './midiGenerator';
 import { projectHistory } from './projectHistory';
+
+interface DrumPatternRecipe {
+  kick?: number[];
+  snare?: number[];
+  hat?: number[];
+  ghostSnare?: number[];
+  swing?: number;
+}
+
+interface VelocityProfileRecipe {
+  drums?: number[];
+  chords?: number[];
+  bass?: number[];
+  texture?: number[];
+}
+
+interface SectionRecipe {
+  durationBars?: number;
+  intensity?: number;
+  noteDensity?: number;
+  drumComplexity?: number;
+  velocityScale?: number;
+  swing?: number;
+}
+
+interface GenerationRecipe {
+  progression?: string[];
+  chordStyle?: string;
+  drumPattern?: DrumPatternRecipe;
+  bassStyle?: string;
+  padStyle?: string;
+  melodyIdea?: string;
+  velocityProfile?: VelocityProfileRecipe;
+  sections?: Partial<Record<ArrangementSection, SectionRecipe>>;
+}
+
+interface GenerationState {
+  style: 'lofi' | 'hiphop' | 'cinematic';
+  mood: 'chill' | 'focused' | 'emotional' | 'energetic';
+  harmonicStyle: 'standard' | 'jazzy';
+  intensity: number;
+  noteDensity: number;
+  drumComplexity: number;
+  registerHint: 'low' | 'mid' | 'high';
+  recipe: GenerationRecipe;
+}
+
+interface ApplyActionsOptions {
+  historyLabel?: string;
+  recordHistory?: boolean;
+}
+
+interface TrackDirective {
+  trackType: TrackType;
+  intensity?: number;
+  noteDensity?: number;
+  drumComplexity?: number;
+  harmonicStyle?: 'standard' | 'jazzy';
+  registerHint?: 'low' | 'mid' | 'high';
+  recipe: GenerationRecipe;
+}
+
+const SECTION_NAMES: ArrangementSection[] = ['intro', 'verse', 'chorus', 'bridge', 'outro'];
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(Math.max(value, min), max);
+}
 
 function cloneProject(project: MusicProject): MusicProject {
   return structuredClone(project);
@@ -13,15 +80,8 @@ function normalizeStyle(value: unknown): 'lofi' | 'hiphop' | 'cinematic' {
   }
 
   const normalized = value.toLowerCase();
-
-  if (normalized.includes('cinematic')) {
-    return 'cinematic';
-  }
-
-  if (normalized.includes('hip') || normalized.includes('trap') || normalized.includes('boom')) {
-    return 'hiphop';
-  }
-
+  if (normalized.includes('cinematic')) return 'cinematic';
+  if (normalized.includes('hip') || normalized.includes('trap') || normalized.includes('boom')) return 'hiphop';
   return 'lofi';
 }
 
@@ -31,7 +91,6 @@ function normalizeMood(value: unknown): 'chill' | 'focused' | 'emotional' | 'ene
   }
 
   const normalized = value.toLowerCase();
-
   if (normalized.includes('emotional') || normalized.includes('warm')) return 'emotional';
   if (normalized.includes('energetic') || normalized.includes('punchy') || normalized.includes('hard')) return 'energetic';
   if (normalized.includes('focus')) return 'focused';
@@ -44,13 +103,11 @@ function normalizeSection(value: unknown): ArrangementSection | undefined {
   }
 
   const lowered = value.toLowerCase();
-
   if (lowered.includes('intro')) return 'intro';
   if (lowered.includes('verse')) return 'verse';
-  if (lowered.includes('chorus') || lowered.includes('hook')) return 'chorus';
+  if (lowered.includes('chorus') || lowered.includes('hook') || lowered.includes('drop')) return 'chorus';
   if (lowered.includes('bridge')) return 'bridge';
   if (lowered.includes('outro')) return 'outro';
-
   return undefined;
 }
 
@@ -60,16 +117,206 @@ function normalizeTrackType(value: unknown): TrackType {
   }
 
   const lowered = value.toLowerCase();
-
   if (lowered.includes('drum') || lowered.includes('beat')) return 'drums';
   if (lowered.includes('bass')) return 'bass';
-  if (lowered.includes('piano') || lowered.includes('key')) return 'piano';
+  if (lowered.includes('piano') || lowered.includes('key') || lowered.includes('chord')) return 'piano';
   if (lowered.includes('string')) return 'strings';
   if (lowered.includes('vocal')) return 'vocals';
   if (lowered.includes('fx')) return 'fx';
   if (lowered.includes('pad') || lowered.includes('synth')) return 'synth';
-
   return 'other';
+}
+
+function normalizeRegister(value: unknown, fallback: 'low' | 'mid' | 'high'): 'low' | 'mid' | 'high' {
+  return value === 'low' || value === 'mid' || value === 'high' ? value : fallback;
+}
+
+function normalizeNumber(value: unknown, fallback: number, min = 0.1, max = 1): number {
+  return typeof value === 'number' && Number.isFinite(value) ? clamp(value, min, max) : fallback;
+}
+
+function normalizeStringArray(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) {
+    return undefined;
+  }
+
+  const entries = value.filter((entry): entry is string => typeof entry === 'string' && entry.trim().length > 0);
+  return entries.length > 0 ? entries : undefined;
+}
+
+function normalizeNumberArray(value: unknown): number[] | undefined {
+  if (!Array.isArray(value)) {
+    return undefined;
+  }
+
+  const entries = value.filter((entry): entry is number => typeof entry === 'number' && Number.isFinite(entry));
+  return entries.length > 0 ? entries : undefined;
+}
+
+function normalizeDrumPattern(value: unknown): DrumPatternRecipe | undefined {
+  if (typeof value !== 'object' || value === null) {
+    return undefined;
+  }
+
+  const pattern = value as Record<string, unknown>;
+  const kick = normalizeNumberArray(pattern.kick);
+  const snare = normalizeNumberArray(pattern.snare);
+  const hat = normalizeNumberArray(pattern.hat);
+  const ghostSnare = normalizeNumberArray(pattern.ghostSnare);
+
+  const nextPattern: DrumPatternRecipe = {
+    ...(kick ? { kick } : {}),
+    ...(snare ? { snare } : {}),
+    ...(hat ? { hat } : {}),
+    ...(ghostSnare ? { ghostSnare } : {}),
+    ...(typeof pattern.swing === 'number' ? { swing: pattern.swing } : {})
+  };
+
+  return Object.keys(nextPattern).length > 0 ? nextPattern : undefined;
+}
+
+function velocityProfileFromArray(values: number[], trackType?: TrackType): VelocityProfileRecipe {
+  if (trackType === 'drums') {
+    return { drums: values };
+  }
+
+  if (trackType === 'bass') {
+    return { bass: values };
+  }
+
+  if (trackType === 'piano') {
+    return { chords: values };
+  }
+
+  return { texture: values };
+}
+
+function normalizeVelocityProfile(value: unknown, trackType?: TrackType): VelocityProfileRecipe | undefined {
+  const arrayValues = normalizeNumberArray(value);
+
+  if (arrayValues) {
+    return velocityProfileFromArray(arrayValues, trackType);
+  }
+
+  if (typeof value !== 'object' || value === null) {
+    return undefined;
+  }
+
+  const profile = value as Record<string, unknown>;
+  const drums = normalizeNumberArray(profile.drums);
+  const chords = normalizeNumberArray(profile.chords);
+  const bass = normalizeNumberArray(profile.bass);
+  const texture = normalizeNumberArray(profile.texture);
+
+  const nextProfile: VelocityProfileRecipe = {
+    ...(drums ? { drums } : {}),
+    ...(chords ? { chords } : {}),
+    ...(bass ? { bass } : {}),
+    ...(texture ? { texture } : {})
+  };
+
+  return Object.keys(nextProfile).length > 0 ? nextProfile : undefined;
+}
+
+function normalizeSections(value: unknown): Partial<Record<ArrangementSection, SectionRecipe>> | undefined {
+  if (typeof value !== 'object' || value === null) {
+    return undefined;
+  }
+
+  const source = value as Record<string, unknown>;
+  const nextSections: Partial<Record<ArrangementSection, SectionRecipe>> = {};
+
+  for (const sectionName of SECTION_NAMES) {
+    const raw = source[sectionName];
+
+    if (typeof raw !== 'object' || raw === null) {
+      continue;
+    }
+
+    const section = raw as Record<string, unknown>;
+    const recipe: SectionRecipe = {
+      ...(typeof section.durationBars === 'number' ? { durationBars: Math.max(2, Math.round(section.durationBars)) } : {}),
+      ...(typeof section.intensity === 'number' ? { intensity: clamp(section.intensity, 0.1, 1) } : {}),
+      ...(typeof section.noteDensity === 'number' ? { noteDensity: clamp(section.noteDensity, 0.1, 1) } : {}),
+      ...(typeof section.drumComplexity === 'number' ? { drumComplexity: clamp(section.drumComplexity, 0.1, 1) } : {}),
+      ...(typeof section.velocityScale === 'number' ? { velocityScale: clamp(section.velocityScale, 0.2, 1.4) } : {}),
+      ...(typeof section.swing === 'number' ? { swing: clamp(section.swing, 0, 0.35) } : {})
+    };
+
+    if (Object.keys(recipe).length > 0) {
+      nextSections[sectionName] = recipe;
+    }
+  }
+
+  return Object.keys(nextSections).length > 0 ? nextSections : undefined;
+}
+
+function mergeRecipe(base: GenerationRecipe, patch: GenerationRecipe): GenerationRecipe {
+  const mergedSections =
+    base.sections || patch.sections
+      ? Object.fromEntries(
+          SECTION_NAMES
+            .map((section) => [section, { ...(base.sections?.[section] ?? {}), ...(patch.sections?.[section] ?? {}) }] as const)
+            .filter(([, value]) => Object.keys(value as object).length > 0)
+        ) as Partial<Record<ArrangementSection, SectionRecipe>>
+      : undefined;
+
+  return {
+    ...base,
+    ...patch,
+    ...(base.drumPattern || patch.drumPattern
+      ? { drumPattern: { ...(base.drumPattern ?? {}), ...(patch.drumPattern ?? {}) } }
+      : {}),
+    ...(base.velocityProfile || patch.velocityProfile
+      ? { velocityProfile: { ...(base.velocityProfile ?? {}), ...(patch.velocityProfile ?? {}) } }
+      : {}),
+    ...(mergedSections ? { sections: mergedSections } : {})
+  };
+}
+
+function normalizeRecipePatch(parameters: Record<string, unknown>, trackType?: TrackType): GenerationRecipe {
+  const progression = normalizeStringArray(parameters.chordProgression) ?? normalizeStringArray(parameters.progression);
+  const drumPattern = normalizeDrumPattern(parameters.drumPattern);
+  const velocityProfile = normalizeVelocityProfile(parameters.velocityProfile, trackType);
+  const sections = normalizeSections(parameters.sections);
+
+  return {
+    ...(progression ? { progression } : {}),
+    ...(typeof parameters.chordStyle === 'string' && parameters.chordStyle.trim() ? { chordStyle: parameters.chordStyle } : {}),
+    ...(typeof parameters.bassStyle === 'string' && parameters.bassStyle.trim() ? { bassStyle: parameters.bassStyle } : {}),
+    ...(typeof parameters.padStyle === 'string' && parameters.padStyle.trim() ? { padStyle: parameters.padStyle } : {}),
+    ...(typeof parameters.melodyIdea === 'string' && parameters.melodyIdea.trim() ? { melodyIdea: parameters.melodyIdea } : {}),
+    ...(drumPattern ? { drumPattern } : {}),
+    ...(velocityProfile ? { velocityProfile } : {}),
+    ...(sections ? { sections } : {})
+  };
+}
+
+function normalizeTrackDirectives(value: unknown): TrackDirective[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+
+  return value.flatMap((entry) => {
+    if (typeof entry !== 'object' || entry === null) {
+      return [];
+    }
+
+    const directive = entry as Record<string, unknown>;
+    const trackType = normalizeTrackType(directive.type ?? directive.trackType ?? directive.instrument);
+
+    return [{
+      trackType,
+      ...(typeof directive.intensity === 'number' ? { intensity: clamp(directive.intensity, 0.1, 1) } : {}),
+      ...(typeof directive.noteDensity === 'number' ? { noteDensity: clamp(directive.noteDensity, 0.1, 1) } : {}),
+      ...(typeof directive.drumComplexity === 'number' ? { drumComplexity: clamp(directive.drumComplexity, 0.1, 1) } : {}),
+      ...(directive.harmonicStyle === 'jazzy' || directive.harmonicStyle === 'standard'
+        ? { harmonicStyle: directive.harmonicStyle }
+        : {}),
+      registerHint: normalizeRegister(directive.register ?? directive.registerHint, 'mid'),
+      recipe: normalizeRecipePatch(directive, trackType)
+    }];
+  });
 }
 
 function createDefaultTrack(type: TrackType = 'other', style: 'lofi' | 'hiphop' | 'cinematic' = 'lofi'): Track {
@@ -84,7 +331,7 @@ function createDefaultTrack(type: TrackType = 'other', style: 'lofi' | 'hiphop' 
       pan: 0,
       muted: false,
       solo: false,
-      midiData: { clips: [], template: baseTemplate, noteDensity: style === 'hiphop' ? 0.72 : 0.62, intensity: 0.78, registerHint: 'mid', mood: 'chill' }
+      midiData: { clips: [], template: baseTemplate, noteDensity: style === 'hiphop' ? 0.72 : 0.62, intensity: 0.78, drumComplexity: 0.64, registerHint: 'mid', mood: 'chill', harmonicStyle: 'standard' }
     },
     bass: {
       name: 'Bass',
@@ -94,7 +341,7 @@ function createDefaultTrack(type: TrackType = 'other', style: 'lofi' | 'hiphop' 
       pan: 0,
       muted: false,
       solo: false,
-      midiData: { clips: [], template: baseTemplate, noteDensity: 0.52, intensity: 0.68, registerHint: 'low', mood: 'chill' }
+      midiData: { clips: [], template: baseTemplate, noteDensity: 0.52, intensity: 0.68, registerHint: 'low', mood: 'chill', harmonicStyle: 'standard' }
     },
     piano: {
       name: 'Piano',
@@ -104,7 +351,7 @@ function createDefaultTrack(type: TrackType = 'other', style: 'lofi' | 'hiphop' 
       pan: -0.12,
       muted: false,
       solo: false,
-      midiData: { clips: [], template: baseTemplate, noteDensity: 0.58, intensity: 0.74, registerHint: 'mid', mood: 'chill' }
+      midiData: { clips: [], template: baseTemplate, noteDensity: 0.58, intensity: 0.74, registerHint: 'mid', mood: 'chill', harmonicStyle: 'standard' }
     },
     synth: {
       name: style === 'lofi' ? 'Pads' : 'Synth',
@@ -114,7 +361,7 @@ function createDefaultTrack(type: TrackType = 'other', style: 'lofi' | 'hiphop' 
       pan: 0.12,
       muted: false,
       solo: false,
-      midiData: { clips: [], template: baseTemplate, noteDensity: 0.48, intensity: 0.7, registerHint: 'mid', mood: 'chill' }
+      midiData: { clips: [], template: baseTemplate, noteDensity: 0.48, intensity: 0.7, registerHint: 'mid', mood: 'chill', harmonicStyle: 'standard' }
     },
     strings: {
       name: 'Strings',
@@ -124,7 +371,7 @@ function createDefaultTrack(type: TrackType = 'other', style: 'lofi' | 'hiphop' 
       pan: 0.08,
       muted: false,
       solo: false,
-      midiData: { clips: [], template: 'cinematic', noteDensity: 0.46, intensity: 0.76, registerHint: 'high', mood: 'emotional' }
+      midiData: { clips: [], template: 'cinematic', noteDensity: 0.46, intensity: 0.76, registerHint: 'high', mood: 'emotional', harmonicStyle: 'standard' }
     },
     vocals: {
       name: 'Vocals',
@@ -134,7 +381,7 @@ function createDefaultTrack(type: TrackType = 'other', style: 'lofi' | 'hiphop' 
       pan: 0,
       muted: false,
       solo: false,
-      midiData: { clips: [], template: baseTemplate, noteDensity: 0.44, intensity: 0.66, registerHint: 'high', mood: 'emotional' }
+      midiData: { clips: [], template: baseTemplate, noteDensity: 0.44, intensity: 0.66, registerHint: 'high', mood: 'emotional', harmonicStyle: 'standard' }
     },
     fx: {
       name: 'FX',
@@ -144,7 +391,7 @@ function createDefaultTrack(type: TrackType = 'other', style: 'lofi' | 'hiphop' 
       pan: 0.2,
       muted: false,
       solo: false,
-      midiData: { clips: [], template: baseTemplate, noteDensity: 0.3, intensity: 0.5, registerHint: 'high', mood: 'focused' }
+      midiData: { clips: [], template: baseTemplate, noteDensity: 0.3, intensity: 0.5, registerHint: 'high', mood: 'focused', harmonicStyle: 'standard' }
     },
     other: {
       name: 'Track',
@@ -154,7 +401,7 @@ function createDefaultTrack(type: TrackType = 'other', style: 'lofi' | 'hiphop' 
       pan: 0,
       muted: false,
       solo: false,
-      midiData: { clips: [], template: baseTemplate, noteDensity: 0.5, intensity: 0.6, registerHint: 'mid', mood: 'focused' }
+      midiData: { clips: [], template: baseTemplate, noteDensity: 0.5, intensity: 0.6, registerHint: 'mid', mood: 'focused', harmonicStyle: 'standard' }
     }
   };
 
@@ -166,14 +413,7 @@ function createDefaultTrack(type: TrackType = 'other', style: 'lofi' | 'hiphop' 
 }
 
 function getCoreTracks(style: 'lofi' | 'hiphop' | 'cinematic'): TrackType[] {
-  if (style === 'cinematic') {
-    return ['drums', 'bass', 'piano', 'strings', 'fx'];
-  }
-
-  if (style === 'hiphop') {
-    return ['drums', 'bass', 'piano', 'synth', 'fx'];
-  }
-
+  if (style === 'cinematic') return ['drums', 'bass', 'piano', 'strings', 'fx'];
   return ['drums', 'bass', 'piano', 'synth', 'fx'];
 }
 
@@ -200,9 +440,147 @@ function normalizeCoreTrackSet(project: MusicProject, style: 'lofi' | 'hiphop' |
   }
 }
 
-interface ApplyActionsOptions {
-  historyLabel?: string;
-  recordHistory?: boolean;
+function recipeFromTrackMidiData(midiData?: TrackMidiData): GenerationRecipe {
+  return {
+    ...(Array.isArray(midiData?.chordProgression) ? { progression: midiData.chordProgression } : {}),
+    ...(typeof midiData?.chordStyle === 'string' ? { chordStyle: midiData.chordStyle } : {}),
+    ...(typeof midiData?.bassStyle === 'string' ? { bassStyle: midiData.bassStyle } : {}),
+    ...(typeof midiData?.padStyle === 'string' ? { padStyle: midiData.padStyle } : {}),
+    ...(typeof midiData?.melodyIdea === 'string' ? { melodyIdea: midiData.melodyIdea } : {}),
+    ...(midiData?.drumPattern && typeof midiData.drumPattern === 'object' ? { drumPattern: midiData.drumPattern as DrumPatternRecipe } : {}),
+    ...(midiData?.velocityProfile && typeof midiData.velocityProfile === 'object' ? { velocityProfile: midiData.velocityProfile as VelocityProfileRecipe } : {}),
+    ...(midiData?.sections && typeof midiData.sections === 'object' ? { sections: midiData.sections as Partial<Record<ArrangementSection, SectionRecipe>> } : {})
+  };
+}
+
+function recipeFromProject(project: MusicProject): GenerationRecipe {
+  return {
+    ...(Array.isArray(project.metadata.chordProgression) ? { progression: project.metadata.chordProgression as string[] } : {}),
+    ...(typeof project.metadata.chordStyle === 'string' ? { chordStyle: project.metadata.chordStyle } : {}),
+    ...(typeof project.metadata.bassStyle === 'string' ? { bassStyle: project.metadata.bassStyle } : {}),
+    ...(typeof project.metadata.padStyle === 'string' ? { padStyle: project.metadata.padStyle } : {}),
+    ...(typeof project.metadata.melodyIdea === 'string' ? { melodyIdea: project.metadata.melodyIdea } : {}),
+    ...(project.metadata.drumPattern && typeof project.metadata.drumPattern === 'object' ? { drumPattern: project.metadata.drumPattern as DrumPatternRecipe } : {}),
+    ...(project.metadata.velocityProfile && typeof project.metadata.velocityProfile === 'object' ? { velocityProfile: project.metadata.velocityProfile as VelocityProfileRecipe } : {}),
+    ...(project.metadata.sections && typeof project.metadata.sections === 'object' ? { sections: project.metadata.sections as Partial<Record<ArrangementSection, SectionRecipe>> } : {})
+  };
+}
+
+function stateFromProject(project: MusicProject): GenerationState {
+  return {
+    style: normalizeStyle(project.metadata.style),
+    mood: normalizeMood(project.metadata.mood),
+    harmonicStyle: project.metadata.harmonicStyle === 'jazzy' ? 'jazzy' : 'standard',
+    intensity: normalizeNumber(project.metadata.intensity, 0.72),
+    noteDensity: normalizeNumber(project.metadata.noteDensity, 0.58),
+    drumComplexity: normalizeNumber(project.metadata.drumComplexity, 0.56),
+    registerHint: normalizeRegister(project.metadata.registerHint, 'mid'),
+    recipe: recipeFromProject(project)
+  };
+}
+
+function stateFromTrack(track: Track, projectState: GenerationState): GenerationState {
+  return {
+    ...projectState,
+    intensity: normalizeNumber(track.midiData?.intensity, projectState.intensity),
+    noteDensity: normalizeNumber(track.midiData?.noteDensity, projectState.noteDensity),
+    drumComplexity: normalizeNumber(track.midiData?.drumComplexity, projectState.drumComplexity),
+    registerHint: normalizeRegister(track.midiData?.registerHint, projectState.registerHint),
+    mood: normalizeMood(track.midiData?.mood ?? projectState.mood),
+    harmonicStyle: track.midiData?.harmonicStyle === 'jazzy' ? 'jazzy' : projectState.harmonicStyle,
+    recipe: mergeRecipe(projectState.recipe, recipeFromTrackMidiData(track.midiData))
+  };
+}
+
+function applyActionToState(base: GenerationState, parameters: Record<string, unknown>, trackType?: TrackType): GenerationState {
+  const recipePatch = normalizeRecipePatch(parameters, trackType);
+  const requestedMood = parameters.mood ?? parameters.energy ?? parameters.feel;
+
+  const state: GenerationState = {
+    ...base,
+    style: normalizeStyle(parameters.genre ?? parameters.style ?? base.style),
+    mood: normalizeMood(requestedMood ?? base.mood),
+    harmonicStyle:
+      parameters.harmonicStyle === 'jazzy'
+        ? 'jazzy'
+        : parameters.harmonicStyle === 'standard'
+          ? 'standard'
+          : base.harmonicStyle,
+    intensity: normalizeNumber(parameters.intensity, base.intensity),
+    noteDensity: normalizeNumber(parameters.noteDensity, base.noteDensity),
+    drumComplexity: normalizeNumber(parameters.drumComplexity, base.drumComplexity),
+    registerHint: normalizeRegister(parameters.register ?? parameters.registerHint, base.registerHint),
+    recipe: mergeRecipe(base.recipe, recipePatch)
+  };
+
+  if (trackType === 'drums' && parameters.intensity === undefined && typeof parameters.drumComplexity === 'number') {
+    state.intensity = clamp(base.intensity + (state.drumComplexity - base.drumComplexity) * 0.35, 0.1, 1);
+  }
+
+  if (trackType === 'drums' && parameters.noteDensity === undefined && parameters.drumPattern) {
+    state.noteDensity = clamp(base.noteDensity + 0.08, 0.1, 1);
+  }
+
+  return state;
+}
+
+function persistStateIntoTrack(track: Track, state: GenerationState): void {
+  track.midiData = {
+    clips: track.midiData?.clips ?? [],
+    template: state.style,
+    noteDensity: state.noteDensity,
+    intensity: state.intensity,
+    drumComplexity: state.drumComplexity,
+    registerHint: state.registerHint,
+    mood: state.mood,
+    harmonicStyle: state.harmonicStyle,
+    ...(state.recipe.progression ? { chordProgression: state.recipe.progression } : {}),
+    ...(state.recipe.drumPattern ? { drumPattern: state.recipe.drumPattern as JsonValue } : {}),
+    ...(state.recipe.velocityProfile ? { velocityProfile: state.recipe.velocityProfile as JsonValue } : {}),
+    ...(state.recipe.bassStyle ? { bassStyle: state.recipe.bassStyle } : {}),
+    ...(state.recipe.padStyle ? { padStyle: state.recipe.padStyle } : {}),
+    ...(state.recipe.chordStyle ? { chordStyle: state.recipe.chordStyle } : {}),
+    ...(state.recipe.melodyIdea ? { melodyIdea: state.recipe.melodyIdea } : {}),
+    ...(state.recipe.sections ? { sections: state.recipe.sections as JsonValue } : {})
+  };
+}
+
+function stateToMetadata(state: GenerationState): Record<string, JsonValue> {
+  return {
+    style: state.style,
+    mood: state.mood,
+    harmonicStyle: state.harmonicStyle,
+    intensity: state.intensity,
+    noteDensity: state.noteDensity,
+    drumComplexity: state.drumComplexity,
+    registerHint: state.registerHint,
+    ...(state.recipe.progression ? { chordProgression: state.recipe.progression } : {}),
+    ...(state.recipe.drumPattern ? { drumPattern: state.recipe.drumPattern as JsonValue } : {}),
+    ...(state.recipe.velocityProfile ? { velocityProfile: state.recipe.velocityProfile as JsonValue } : {}),
+    ...(state.recipe.bassStyle ? { bassStyle: state.recipe.bassStyle } : {}),
+    ...(state.recipe.padStyle ? { padStyle: state.recipe.padStyle } : {}),
+    ...(state.recipe.chordStyle ? { chordStyle: state.recipe.chordStyle } : {}),
+    ...(state.recipe.melodyIdea ? { melodyIdea: state.recipe.melodyIdea } : {}),
+    ...(state.recipe.sections ? { sections: state.recipe.sections as JsonValue } : {})
+  };
+}
+
+function applyTrackDirective(track: Track, projectState: GenerationState, directive: TrackDirective): void {
+  const mergedState: GenerationState = {
+    ...stateFromTrack(track, projectState),
+    ...(typeof directive.intensity === 'number' ? { intensity: directive.intensity } : {}),
+    ...(typeof directive.noteDensity === 'number' ? { noteDensity: directive.noteDensity } : {}),
+    ...(typeof directive.drumComplexity === 'number' ? { drumComplexity: directive.drumComplexity } : {}),
+    ...(directive.harmonicStyle ? { harmonicStyle: directive.harmonicStyle } : {}),
+    ...(directive.registerHint ? { registerHint: directive.registerHint } : {}),
+    recipe: mergeRecipe(stateFromTrack(track, projectState).recipe, directive.recipe)
+  };
+
+  persistStateIntoTrack(track, mergedState);
+}
+
+function noteCountForTrack(track?: Track): number {
+  return track?.midiData?.clips.reduce((total, clip) => total + clip.notes.length, 0) ?? 0;
 }
 
 export function applyActionsToProject(
@@ -217,125 +595,76 @@ export function applyActionsToProject(
   }
 
   const nextProject = cloneProject(project);
+  ensureArrangement(nextProject);
+
   const targetTrackIds = new Set<string>();
   const targetSections = new Set<ArrangementSection>();
   let regenerateAll = false;
-  let style = normalizeStyle(nextProject.metadata.style);
-  let mood = normalizeMood(nextProject.metadata.mood);
-  let intensity = 0.72;
-  let noteDensity = 0.58;
-  let harmonicStyle: 'standard' | 'jazzy' = nextProject.metadata.harmonicStyle === 'jazzy' ? 'jazzy' : 'standard';
-
-  ensureArrangement(nextProject);
+  let projectState = stateFromProject(nextProject);
+  const beforeDrumTrack = findTrack(project, 'drums');
+  const beforeDrumNoteCount = noteCountForTrack(beforeDrumTrack);
 
   for (const action of actions) {
+    const parameters = action.parameters as Record<string, unknown>;
+
     switch (action.type) {
       case 'create_song': {
-        style = normalizeStyle(action.parameters.genre ?? action.parameters.style ?? nextProject.metadata.style);
-        mood = normalizeMood(action.parameters.mood ?? nextProject.metadata.mood);
-        harmonicStyle = action.parameters.harmonicStyle === 'jazzy' ? 'jazzy' : harmonicStyle;
-        nextProject.bpm = typeof action.parameters.bpm === 'number' ? action.parameters.bpm : nextProject.bpm;
-        nextProject.key =
-          typeof action.parameters.key === 'string' && action.parameters.key.length > 0
-            ? action.parameters.key
-            : nextProject.key;
-        nextProject.durationBars =
-          typeof action.parameters.lengthBars === 'number'
-            ? Math.max(16, Math.round(action.parameters.lengthBars))
-            : nextProject.durationBars;
-        nextProject.metadata.style = style;
-        nextProject.metadata.mood = mood;
-        nextProject.metadata.harmonicStyle = harmonicStyle;
-        normalizeCoreTrackSet(nextProject, style);
+        projectState = applyActionToState(projectState, parameters);
+        nextProject.bpm = typeof parameters.bpm === 'number' ? parameters.bpm : nextProject.bpm;
+        nextProject.key = typeof parameters.key === 'string' && parameters.key.length > 0 ? parameters.key : nextProject.key;
+        nextProject.durationBars = typeof parameters.lengthBars === 'number' ? Math.max(16, Math.round(parameters.lengthBars)) : nextProject.durationBars;
+        normalizeCoreTrackSet(nextProject, projectState.style);
+
+        nextProject.tracks.forEach((track) => persistStateIntoTrack(track, stateFromTrack(track, projectState)));
+
+        for (const directive of normalizeTrackDirectives(parameters.tracks)) {
+          const track = ensureTrack(nextProject, directive.trackType, projectState.style);
+          applyTrackDirective(track, projectState, directive);
+        }
+
         regenerateAll = true;
         break;
       }
       case 'add_instrument': {
-        const nextTrack = ensureTrack(nextProject, action.parameters.trackType ?? action.parameters.instrument, style);
-        nextTrack.midiData = {
-          clips: nextTrack.midiData?.clips ?? [],
-          template: style,
-          noteDensity: nextTrack.midiData?.noteDensity ?? noteDensity,
-          intensity: nextTrack.midiData?.intensity ?? intensity,
-          registerHint: nextTrack.midiData?.registerHint ?? 'mid',
-          mood
-        };
-        targetTrackIds.add(nextTrack.id);
-        const section = normalizeSection(action.parameters.section);
-        if (section) {
-          targetSections.add(section);
-        }
+        const track = ensureTrack(nextProject, parameters.trackType ?? parameters.instrument, projectState.style);
+        const trackState = applyActionToState(stateFromTrack(track, projectState), parameters, track.type);
+        persistStateIntoTrack(track, trackState);
+        targetTrackIds.add(track.id);
+        const section = normalizeSection(parameters.section);
+        if (section) targetSections.add(section);
         break;
       }
       case 'modify_section': {
-        const section = normalizeSection(action.parameters.section);
-        if (section) {
-          targetSections.add(section);
-        }
-
-        if (typeof action.parameters.intensity === 'number') {
-          intensity = action.parameters.intensity;
-        }
-
-        if (typeof action.parameters.noteDensity === 'number') {
-          noteDensity = action.parameters.noteDensity;
-        }
-
-        mood = normalizeMood(action.parameters.mood ?? mood);
-        const targetTrack = findTrack(nextProject, action.parameters.trackType ?? action.parameters.trackName);
-        if (targetTrack) {
-          targetTrackIds.add(targetTrack.id);
+        projectState = applyActionToState(projectState, parameters);
+        const section = normalizeSection(parameters.section);
+        if (section) targetSections.add(section);
+        const track = parameters.trackType || parameters.trackName ? findTrack(nextProject, parameters.trackType ?? parameters.trackName) : undefined;
+        if (track) {
+          const trackState = applyActionToState(stateFromTrack(track, projectState), parameters, track.type);
+          persistStateIntoTrack(track, trackState);
+          targetTrackIds.add(track.id);
         }
         break;
       }
       case 'adjust_track': {
-        const targetTrack = ensureTrack(nextProject, action.parameters.trackType ?? action.parameters.trackName, style);
-        targetTrackIds.add(targetTrack.id);
-
-        targetTrack.midiData = {
-          clips: targetTrack.midiData?.clips ?? [],
-          template: style,
-          noteDensity:
-            typeof action.parameters.noteDensity === 'number'
-              ? action.parameters.noteDensity
-              : targetTrack.midiData?.noteDensity ?? 0.58,
-          intensity:
-            typeof action.parameters.intensity === 'number'
-              ? action.parameters.intensity
-              : targetTrack.midiData?.intensity ?? 0.72,
-          registerHint:
-            action.parameters.register === 'low' ||
-            action.parameters.register === 'mid' ||
-            action.parameters.register === 'high'
-              ? action.parameters.register
-              : targetTrack.midiData?.registerHint ?? 'mid',
-          mood: normalizeMood(action.parameters.mood ?? targetTrack.midiData?.mood ?? mood)
-        };
-
-        if (action.parameters.harmonicStyle === 'jazzy') {
-          harmonicStyle = 'jazzy';
-        }
-
-        if (typeof action.parameters.volumeDelta === 'number') {
-          targetTrack.volume = Math.max(-24, Math.min(6, targetTrack.volume + action.parameters.volumeDelta));
-        }
-
-        const section = normalizeSection(action.parameters.section);
-        if (section) {
-          targetSections.add(section);
-        }
+        const track = ensureTrack(nextProject, parameters.trackType ?? parameters.trackName, projectState.style);
+        const trackState = applyActionToState(stateFromTrack(track, projectState), parameters, track.type);
+        persistStateIntoTrack(track, trackState);
+        targetTrackIds.add(track.id);
+        const section = normalizeSection(parameters.section);
+        if (section) targetSections.add(section);
         break;
       }
       case 'change_tempo': {
-        if (typeof action.parameters.bpm === 'number') {
-          nextProject.bpm = action.parameters.bpm;
+        if (typeof parameters.bpm === 'number') {
+          nextProject.bpm = parameters.bpm;
           regenerateAll = true;
         }
         break;
       }
       case 'change_key': {
-        if (typeof action.parameters.key === 'string' && action.parameters.key.length > 0) {
-          nextProject.key = action.parameters.key;
+        if (typeof parameters.key === 'string' && parameters.key.length > 0) {
+          nextProject.key = parameters.key;
           regenerateAll = true;
         }
         break;
@@ -343,23 +672,58 @@ export function applyActionsToProject(
     }
   }
 
+  nextProject.metadata = {
+    ...nextProject.metadata,
+    ...stateToMetadata(projectState)
+  };
+
   const generatedProject = generateProjectMidi(nextProject, {
-    style,
-    mood,
-    harmonicStyle,
-    intensity,
-    noteDensity,
+    style: projectState.style,
+    mood: projectState.mood,
+    harmonicStyle: projectState.harmonicStyle,
+    intensity: projectState.intensity,
+    noteDensity: projectState.noteDensity,
+    drumComplexity: projectState.drumComplexity,
+    recipe: projectState.recipe,
     ...(regenerateAll ? {} : targetTrackIds.size > 0 ? { targetTrackIds: [...targetTrackIds] } : {}),
     ...(regenerateAll ? {} : targetSections.size > 0 ? { targetSections: [...targetSections] } : {})
   });
 
-  const committedProject = {
+  const afterDrumTrack = findTrack(generatedProject, 'drums');
+  const afterDrumNoteCount = noteCountForTrack(afterDrumTrack);
+
+  console.log('Applied actions from Gemini: ' + JSON.stringify(actions, null, 2));
+  console.log('Resolved project generation config: ' + JSON.stringify({
+    style: projectState.style,
+    mood: projectState.mood,
+    harmonicStyle: projectState.harmonicStyle,
+    intensity: projectState.intensity,
+    noteDensity: projectState.noteDensity,
+    drumComplexity: projectState.drumComplexity,
+    chordProgression: projectState.recipe.progression ?? [],
+    sections: projectState.recipe.sections ?? {}
+  }, null, 2));
+  console.log('Targeted tracks/sections: ' + JSON.stringify({
+    targetTrackIds: regenerateAll ? generatedProject.tracks.map((track) => track.id) : [...targetTrackIds],
+    targetSections: regenerateAll ? SECTION_NAMES : [...targetSections]
+  }, null, 2));
+  console.log(`Drum note count increased from ${beforeDrumNoteCount} to ${afterDrumNoteCount}`);
+
+  const committedProject: MusicProject = {
     ...generatedProject,
     metadata: {
       ...generatedProject.metadata,
-      style,
-      mood,
-      harmonicStyle
+      ...stateToMetadata(projectState),
+      aiDebugSummary: {
+        appliedActionCount: actions.length,
+        progression: generatedProject.metadata.chordProgression ?? [],
+        regeneratedTracks: regenerateAll
+          ? generatedProject.tracks.map((track) => track.name)
+          : generatedProject.tracks.filter((track) => targetTrackIds.has(track.id)).map((track) => track.name),
+        drumNoteCountBefore: beforeDrumNoteCount,
+        drumNoteCountAfter: afterDrumNoteCount,
+        drumNoteDelta: afterDrumNoteCount - beforeDrumNoteCount
+      } as JsonValue
     },
     updatedAt: new Date().toISOString()
   };

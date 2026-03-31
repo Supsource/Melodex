@@ -95,8 +95,18 @@ export interface TrackMidiData {
   template?: 'lofi' | 'hiphop' | 'cinematic';
   noteDensity?: number;
   intensity?: number;
+  drumComplexity?: number;
   registerHint?: 'low' | 'mid' | 'high';
   mood?: 'chill' | 'focused' | 'emotional' | 'energetic';
+  harmonicStyle?: 'standard' | 'jazzy';
+  chordProgression?: string[];
+  drumPattern?: JsonValue;
+  velocityProfile?: JsonValue;
+  sections?: JsonValue;
+  bassStyle?: string;
+  padStyle?: string;
+  chordStyle?: string;
+  melodyIdea?: string;
 }
 
 export interface Track {
@@ -151,7 +161,9 @@ export interface MusicAction {
 export interface AIResponse {
   actions: MusicAction[];
   explanation: string;
-  provider: 'anthropic' | 'fallback';
+  provider: 'anthropic' | 'gemini' | 'fallback';
+  model?: string;
+  warnings?: string[];
 }
 
 export interface AudioPlaybackState {

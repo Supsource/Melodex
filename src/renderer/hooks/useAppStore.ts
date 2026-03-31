@@ -55,10 +55,12 @@ interface AppState {
   sendChatMessage: () => Promise<void>;
   regenerateLastPrompt: () => Promise<void>;
   setDraft: (value: string) => void;
+  setStatusLine: (value: string) => void;
   setCurrentProject: (project: MusicProject | null) => Promise<void>;
   updateProject: (updater: (project: MusicProject) => MusicProject, options?: UpdateProjectOptions) => Promise<void>;
   addTrack: (type?: TrackType) => Promise<void>;
   removeTrack: (trackId: string) => Promise<void>;
+  moveTrack: (trackId: string, direction: 'up' | 'down') => Promise<void>;
   updateTrack: (trackId: string, updater: (track: Track) => Track) => Promise<void>;
   markProjectDirty: () => void;
   clearDirty: () => void;
@@ -95,6 +97,7 @@ const INITIAL_MESSAGES: ChatMessage[] = [
 let hasAudioSubscription = false;
 let hasExportProgressSubscription = false;
 let hasHistorySubscription = false;
+let lastAudioNotice: string | null = null;
 
 function createMessage(role: ChatMessage['role'], content: string): ChatMessage {
   return {
@@ -139,11 +142,62 @@ function createTrack(type: TrackType = 'other'): Track {
 }
 
 function describeActions(response: AIResponse): string {
+  const providerLabel = response.model ? `${response.provider} (${response.model})` : response.provider;
+  const highlightedProgression = response.actions.find((action) => Array.isArray(action.parameters.progression))?.parameters.progression;
+  const highlightedBassStyle = response.actions.find((action) => typeof action.parameters.bassStyle === 'string')?.parameters.bassStyle;
   const actionSummary = response.actions
-    .map((action) => `- ${action.type}: ${JSON.stringify(action.parameters)}`)
+    .map((action, index) => {
+      const reasoning = action.reasoning ? `\n  Why: ${action.reasoning}` : '';
+      return `${index + 1}. ${action.type}\n  Params: ${JSON.stringify(action.parameters)}${reasoning}`;
+    })
     .join('\n');
 
-  return `${response.explanation}\n\nProvider: ${response.provider}\n\nApplied actions:\n${actionSummary}`;
+  const warnings = response.warnings && response.warnings.length > 0
+    ? `\n\nNotes:\n- ${response.warnings.join('\n- ')}`
+    : '';
+
+  const musicSummary = [
+    Array.isArray(highlightedProgression) ? `Progression: ${highlightedProgression.join(' - ')}` : null,
+    typeof highlightedBassStyle === 'string' ? `Bassline: ${highlightedBassStyle}` : null
+  ].filter(Boolean).join('\n');
+
+  return `${response.explanation}\n\nProvider: ${providerLabel}${musicSummary ? `\n${musicSummary}` : ''}\n\nAI plan:\n${actionSummary}${warnings}`;
+}
+
+function describeGenerationDebug(project: MusicProject): string {
+  const summary = project.metadata.aiDebugSummary as
+    | {
+        appliedActionCount?: number;
+        progression?: string[];
+        regeneratedTracks?: string[];
+        drumNoteCountBefore?: number;
+        drumNoteCountAfter?: number;
+        drumNoteDelta?: number;
+      }
+    | undefined;
+
+  if (!summary) {
+    return '';
+  }
+
+  const lines = ['Generation debug:'];
+  lines.push(`Applied actions: ${summary.appliedActionCount ?? 0}`);
+
+  if (Array.isArray(summary.progression) && summary.progression.length > 0) {
+    lines.push(`Progression: ${summary.progression.join(' -> ')}`);
+  }
+
+  if (Array.isArray(summary.regeneratedTracks) && summary.regeneratedTracks.length > 0) {
+    lines.push(`Regenerated tracks: ${summary.regeneratedTracks.join(', ')}`);
+  }
+
+  if (typeof summary.drumNoteDelta === 'number') {
+    lines.push(
+      `Drum note count increased from ${summary.drumNoteCountBefore ?? 0} to ${summary.drumNoteCountAfter ?? 0}`
+    );
+  }
+
+  return lines.join('\n');
 }
 
 function toHistoryEntries(): ProjectHistoryEntry[] {
@@ -174,6 +228,17 @@ async function reloadAudio(project: MusicProject | null): Promise<void> {
     return;
   }
 
+  console.log('[AppStore] Reloading audio with project', {
+    projectId: project.id,
+    updatedAt: project.updatedAt,
+    tracks: project.tracks.map((track) => ({
+      id: track.id,
+      name: track.name,
+      clips: track.midiData?.clips.length ?? 0,
+      notes: track.midiData?.clips.reduce((total, clip) => total + clip.notes.length, 0) ?? 0
+    }))
+  });
+
   await audioEngine.loadProject(project);
 }
 
@@ -194,6 +259,8 @@ async function ensureProject(): Promise<MusicProject> {
 }
 
 async function executePrompt(prompt: string): Promise<void> {
+  // MVP Complete: this prompt loop covers interpretation, project mutation,
+  // MIDI generation, audio reload, and user-facing reasoning feedback.
   const api = getDesktopApi();
   const nextMessages = [...useAppStore.getState().messages, createMessage('user', prompt)];
 
@@ -223,7 +290,7 @@ async function executePrompt(prompt: string): Promise<void> {
       generationStage: 'applying',
       lastAIResponse: interpretation.data,
       lastPrompt: prompt,
-      statusLine: 'Applying actions...'
+      statusLine: 'Applying AI composition plan...'
     });
 
     const nextProject = applyActionsToProject(project, interpretation.data.actions, {
@@ -232,14 +299,14 @@ async function executePrompt(prompt: string): Promise<void> {
 
     useAppStore.setState({
       generationStage: 'generating',
-      statusLine: 'Generating MIDI clips...'
+      statusLine: 'Generating MIDI arrangement...'
     });
 
     project = nextProject;
 
     useAppStore.setState({
       generationStage: 'loading_audio',
-      statusLine: 'Loading audio preview...'
+      statusLine: 'Loading instruments and audio preview...'
     });
 
     await useAppStore.getState().setCurrentProject(project);
@@ -249,9 +316,12 @@ async function executePrompt(prompt: string): Promise<void> {
       generationStage: 'ready',
       messages: [
         ...nextMessages,
-        createMessage('assistant', describeActions(interpretation.data))
+        createMessage(
+          'assistant',
+          [describeActions(interpretation.data), describeGenerationDebug(project)].filter(Boolean).join('\n\n')
+        )
       ],
-      statusLine: 'Playback ready.'
+      statusLine: 'Playback ready. AI arrangement committed.'
     });
   } catch (error) {
     useAppStore.setState({
@@ -305,7 +375,30 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (!hasAudioSubscription) {
       hasAudioSubscription = true;
       audioEngine.subscribe((audioState) => {
-        set({ audioState });
+        const nextState: Partial<AppState> = { audioState };
+
+        if (audioState.error && audioState.error !== lastAudioNotice) {
+          lastAudioNotice = audioState.error;
+          nextState.statusLine = audioState.error;
+        } else if (!audioState.error && !audioState.isLoadingVoices && audioState.engineMode === 'synth') {
+          const fallbackNotice = 'Failed to load soundfonts — falling back to synths.';
+
+          if (lastAudioNotice !== fallbackNotice) {
+            lastAudioNotice = fallbackNotice;
+            nextState.statusLine = fallbackNotice;
+          }
+        } else if (audioState.engineMode === 'mixed') {
+          const mixedNotice = 'Loaded partial soundfonts — blended with synth fallback.';
+
+          if (lastAudioNotice !== mixedNotice) {
+            lastAudioNotice = mixedNotice;
+            nextState.statusLine = mixedNotice;
+          }
+        } else if (audioState.engineMode === 'soundfont') {
+          lastAudioNotice = null;
+        }
+
+        set(nextState);
       });
     }
 
@@ -473,6 +566,9 @@ export const useAppStore = create<AppState>((set, get) => ({
   setDraft(value) {
     set({ draft: value });
   },
+  setStatusLine(value) {
+    set({ statusLine: value });
+  },
   async setCurrentProject(project) {
     set({
       currentProject: project
@@ -538,6 +634,41 @@ export const useAppStore = create<AppState>((set, get) => ({
     }), {
       historyLabel: `Removed ${trackName}`,
       statusLine: `Removed ${trackName}.`
+    });
+  },
+  async moveTrack(trackId, direction) {
+    const currentTracks = get().currentProject?.tracks ?? [];
+    const currentIndex = currentTracks.findIndex((track) => track.id === trackId);
+
+    if (currentIndex === -1) {
+      return;
+    }
+
+    const targetIndex = direction === 'up' ? currentIndex - 1 : currentIndex + 1;
+
+    if (targetIndex < 0 || targetIndex >= currentTracks.length) {
+      return;
+    }
+
+    const trackName = currentTracks[currentIndex]?.name ?? 'track';
+
+    await get().updateProject((project) => {
+      const nextTracks = [...project.tracks];
+      const [track] = nextTracks.splice(currentIndex, 1);
+
+      if (!track) {
+        return project;
+      }
+
+      nextTracks.splice(targetIndex, 0, track);
+
+      return {
+        ...project,
+        tracks: nextTracks
+      };
+    }, {
+      historyLabel: `Reordered ${trackName}`,
+      statusLine: `Moved ${trackName} ${direction}.`
     });
   },
   async updateTrack(trackId, updater) {

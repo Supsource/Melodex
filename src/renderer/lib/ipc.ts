@@ -237,10 +237,10 @@ async function exportBrowserStemBundle(project: MusicProject): Promise<void> {
   zip.file(
     'README.txt',
     [
-      'AI Music OS stem export preview',
+      'AI Music OS browser export preview',
       '',
-      'Audio stem rendering is still stubbed in this MVP.',
-      'This bundle lists the tracks that would be exported as stems.'
+      'Browser mode cannot render offline audio.',
+      'This preview bundle lists the tracks and export structure that the desktop app will write as real stems and a master file.'
     ].join('\n')
   );
 

@@ -1,4 +1,5 @@
-import { Minus, Plus, SlidersHorizontal, Volume2, Waves } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { ChevronDown, ChevronUp, Minus, PencilLine, Plus, SlidersHorizontal, Volume2, Waves } from 'lucide-react';
 
 import type { Track, TrackType } from '@common/types';
 import { Button } from '@/components/ui/button';
@@ -7,6 +8,7 @@ import { Separator } from '@/components/ui/separator';
 interface TrackManagerPanelProps {
   isDirty: boolean;
   onAddTrack: (type?: TrackType) => void;
+  onMoveTrack: (trackId: string, direction: 'up' | 'down') => void;
   onRemoveTrack: (trackId: string) => void;
   onTrackChange: (trackId: string, updater: (track: Track) => Track) => void;
   tracks: Track[];
@@ -25,10 +27,34 @@ function formatPan(pan: number): string {
 export function TrackManagerPanel({
   isDirty,
   onAddTrack,
+  onMoveTrack,
   onRemoveTrack,
   onTrackChange,
   tracks
 }: TrackManagerPanelProps) {
+  const [nameDrafts, setNameDrafts] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    setNameDrafts((currentDrafts) => {
+      const nextDrafts: Record<string, string> = {};
+
+      tracks.forEach((track) => {
+        nextDrafts[track.id] = currentDrafts[track.id] ?? track.name;
+      });
+
+      return nextDrafts;
+    });
+  }, [tracks]);
+
+  const commitTrackName = (trackId: string, fallbackName: string) => {
+    const nextName = (nameDrafts[trackId] ?? fallbackName).trim() || fallbackName;
+
+    onTrackChange(trackId, (currentTrack) => ({
+      ...currentTrack,
+      name: nextName
+    }));
+  };
+
   return (
     <div className="flex h-full min-h-0 flex-col bg-[linear-gradient(180deg,#2b2f34,#17181b)]">
       <div className="border-b border-white/6 px-4 py-3">
@@ -90,21 +116,66 @@ export function TrackManagerPanel({
                         className="size-2.5 rounded-full"
                         style={{ backgroundColor: track.color }}
                       />
-                      <div className="truncate text-sm font-medium text-foreground">{track.name}</div>
+                      <input
+                        value={nameDrafts[track.id] ?? track.name}
+                        onChange={(event) =>
+                          setNameDrafts((currentDrafts) => ({
+                            ...currentDrafts,
+                            [track.id]: event.target.value
+                          }))
+                        }
+                        onBlur={() => commitTrackName(track.id, track.name)}
+                        onKeyDown={(event) => {
+                          if (event.key === 'Enter') {
+                            event.currentTarget.blur();
+                          }
+                        }}
+                        className="min-w-0 flex-1 bg-transparent text-sm font-medium text-foreground outline-none placeholder:text-muted-foreground/60"
+                        aria-label={`Rename ${track.name}`}
+                      />
                     </div>
                     <div className="mt-1 text-[10px] uppercase tracking-[0.18em] text-muted-foreground">
                       {track.type} · {formatPan(track.pan)}
                     </div>
                   </div>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => onRemoveTrack(track.id)}
-                    className="rounded-md px-2 text-muted-foreground"
-                    aria-label={`Remove ${track.name}`}
-                  >
-                    <Minus className="size-4" />
-                  </Button>
+                  <div className="flex items-center gap-1">
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => onMoveTrack(track.id, 'up')}
+                      className="rounded-md px-2 text-muted-foreground"
+                      aria-label={`Move ${track.name} up`}
+                    >
+                      <ChevronUp className="size-4" />
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => onMoveTrack(track.id, 'down')}
+                      className="rounded-md px-2 text-muted-foreground"
+                      aria-label={`Move ${track.name} down`}
+                    >
+                      <ChevronDown className="size-4" />
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="rounded-md px-2 text-muted-foreground"
+                      aria-hidden="true"
+                      tabIndex={-1}
+                    >
+                      <PencilLine className="size-4" />
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => onRemoveTrack(track.id)}
+                      className="rounded-md px-2 text-muted-foreground"
+                      aria-label={`Remove ${track.name}`}
+                    >
+                      <Minus className="size-4" />
+                    </Button>
+                  </div>
                 </div>
 
                 <div className="mt-3 grid grid-cols-3 gap-2">

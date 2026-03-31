@@ -8,13 +8,14 @@ function dispatchMenuAction(action: MenuAction, browserWindow: BrowserWindow | n
 
 export function createAppMenu(getWindow: () => BrowserWindow | null): void {
   const isMac = process.platform === 'darwin';
+  const aboutItem = { role: 'about' } satisfies MenuItemConstructorOptions;
 
   const template: MenuItemConstructorOptions[] = [
     ...(isMac
       ? [
           {
             label: 'AI Music OS',
-            submenu: [{ role: 'about' }, { type: 'separator' }, { role: 'quit' }]
+            submenu: [aboutItem, { type: 'separator' }, { role: 'quit' }]
           } satisfies MenuItemConstructorOptions
         ]
       : []),
@@ -79,6 +80,16 @@ export function createAppMenu(getWindow: () => BrowserWindow | null): void {
         { role: 'zoomOut' },
         { type: 'separator' },
         { role: 'togglefullscreen' }
+      ]
+    },
+    {
+      label: 'Help',
+      submenu: [
+        aboutItem,
+        {
+          label: 'Shortcuts: Space / CmdOrCtrl+Z / CmdOrCtrl+Shift+Z',
+          enabled: false
+        }
       ]
     }
   ];

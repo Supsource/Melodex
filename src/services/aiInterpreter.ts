@@ -1,52 +1,153 @@
-import type { JsonValue } from '../common/types';
 import Anthropic from '@anthropic-ai/sdk';
+import { existsSync, readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { z } from 'zod';
 
-import type { AIResponse, ArrangementSection, MusicAction, MusicProject, TrackType } from '../common/types';
+import type {
+  AIResponse,
+  ArrangementSection,
+  JsonValue,
+  MusicAction,
+  MusicProject,
+  TrackType
+} from '../common/types';
+
+const GEMINI_MODEL = 'gemini-2.5-flash';
+const ANTHROPIC_MODEL = 'claude-3-5-haiku-latest';
 
 const ACTION_SCHEMA = z.object({
-  type: z.enum(['create_song', 'add_instrument', 'modify_section', 'adjust_track', 'change_tempo', 'change_key']),
+  type: z.enum([
+    'create_song',
+    'add_instrument',
+    'modify_section',
+    'adjust_track',
+    'change_tempo',
+    'change_key'
+  ]),
   parameters: z.record(z.string(), z.any()),
   reasoning: z.string().min(1).optional()
 });
 
 const AI_RESPONSE_SCHEMA = z.object({
-  actions: z.array(ACTION_SCHEMA).min(1),
+  actions: z.array(ACTION_SCHEMA).min(1).max(6),
   explanation: z.string().min(1)
 });
 
 const SYSTEM_PROMPT = `
-You are the music command planner for AI Music OS, an AI-native desktop DAW.
-Your job is to convert a user prompt into a small, deterministic list of JSON actions.
+You are the music planning brain for AI Music OS, an AI-native desktop DAW for arrangement-first music creation.
+Your job is to transform a natural language request into a short, deterministic JSON plan that uses only the supported MusicAction actions.
+When the user asks to create music, you must provide enough musical detail for a MIDI generator to build a noticeably musical result, not a generic placeholder loop.
 
-Return JSON only with this exact shape:
+Return JSON only. No markdown. No prose outside the JSON object.
+
+Required response shape:
 {
   "actions": [
     {
       "type": "create_song | add_instrument | modify_section | adjust_track | change_tempo | change_key",
       "parameters": { "..." : "..." },
-      "reasoning": "short reason"
+      "reasoning": "one short sentence explaining the musical intent"
     }
   ],
-  "explanation": "brief user-facing explanation"
+  "explanation": "brief user-facing production summary"
 }
 
-Constraints:
-- Prefer 1-4 actions.
+Music understanding rules:
+- Think like a producer and arranger, not a songwriter chatbot.
+- Understand genre, BPM, key, groove, mood, harmony, dynamics, texture, arrangement arcs, and section lift.
+- Strongly map prompts about verse / chorus / drop / bridge / intro / outro into section-aware actions.
 - Supported sections: intro, verse, chorus, bridge, outro.
 - Supported track types: drums, bass, piano, synth, strings, vocals, fx, other.
 - Supported style values: lofi, hiphop, cinematic.
 - Supported moods: chill, focused, emotional, energetic.
-- If the user asks to create, generate, build, or make a song/beat, include create_song.
-- If the user names a BPM, include it in create_song or change_tempo.
-- If the user names a musical key, include change_key or key inside create_song.
-- For "punchier drums", use adjust_track with trackType=drums, intensity high, noteDensity higher.
-- For "jazzy chords", bias toward piano and emotional/chill moods with richer harmony.
-- For "add strings in the chorus", use add_instrument with trackType=strings and section=chorus.
-- Keep explanation concise and production-oriented.
+- Rich parameters are encouraged inside action.parameters when they help generation quality.
+
+Action rules:
+- Use create_song when the prompt asks to create, build, generate, sketch, start, or make a beat/song/track.
+- Use add_instrument when a new instrument/layer/texture is requested.
+- Use modify_section when the user wants a section bigger, softer, emptier, wider, more emotional, more energetic, etc.
+- Use adjust_track when changing the character of an existing part, such as punchier drums, warmer chords, deeper bass, or brighter pads.
+- Use change_tempo only when the user explicitly changes BPM or tempo.
+- Use change_key only when the user explicitly changes musical key.
+- Prefer 1-4 actions. Never exceed 6.
+- Parameters should stay compact and concrete. Avoid nested structures unless necessary.
+- Prefer expressive generation parameters such as:
+  - progression: ["Am9", "Dm9", "G13", "Cmaj7"]
+  - chordProgression: ["Am9", "Dm9", "G13", "Cmaj7"]
+  - chordStyle: "jazzy voicings with 7ths and 9ths"
+  - harmonicStyle: "jazzy"
+  - intensity: 0.82
+  - noteDensity: 0.76
+  - drumComplexity: 0.84
+  - drumPattern: { kick: [0, 1.5, 2.75], snare: [1, 3], hat: [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5], swing: 0.12 }
+  - bassStyle: "root-note with passing tones"
+  - padStyle: "slow attack tape pad"
+  - velocityProfile: { drums: [0.88, 0.72, 0.58], chords: [0.62, 0.56, 0.5], bass: [0.74, 0.6] }
+  - melodyIdea: "short descending motif with warm syncopation"
+- For follow-up edits, target existing sections and tracks with specific musical changes, not generic statements.
+- For prompts like "add more drums", increase drumComplexity, noteDensity, intensity, kick variation, hat subdivision, and ghost notes instead of returning a vague instruction.
+- For prompts like "less jazzy", explicitly lower harmonicStyle and simplify chordProgression/chordStyle.
+- If you know the exact chord progression, include it directly instead of relying on the generator to invent one.
+
+Production heuristics:
+- "chill lo-fi beat at 85 BPM with jazzy chords" should usually create_song with genre=lofi, bpm=85, mood=chill, harmonicStyle=jazzy, a concrete progression, laid-back drumPattern, bassStyle, and mellow pad/chord guidance.
+- "make the drums punchier" should usually adjust_track for trackType=drums with higher intensity, stronger backbeat, more defined kick placements, and updated drumPattern or velocityProfile.
+- "add emotional strings in the chorus" should usually add_instrument for strings with section=chorus and emotional mood, and may also modify_section for chorus lift if needed.
+- If the current project already has useful context, build on it instead of restarting unless the user clearly asks for a new song.
+- Keep reasoning crisp and production-oriented.
 `.trim();
 
 const SECTION_NAMES: ArrangementSection[] = ['intro', 'verse', 'chorus', 'bridge', 'outro'];
+
+interface ProviderResult {
+  response: AIResponse;
+}
+
+interface ProviderDefinition {
+  available: () => boolean;
+  name: 'gemini' | 'anthropic';
+  run: (prompt: string, currentProject: MusicProject) => Promise<ProviderResult>;
+}
+
+const envCache = new Map<string, string>();
+
+function readEnvFileValue(key: string): string | undefined {
+  if (envCache.size === 0) {
+    const envPath = resolve(process.cwd(), '.env');
+
+    if (existsSync(envPath)) {
+      const content = readFileSync(envPath, 'utf8');
+
+      content.split(/\r?\n/).forEach((line) => {
+        const trimmed = line.trim();
+
+        if (!trimmed || trimmed.startsWith('#')) {
+          return;
+        }
+
+        const separatorIndex = trimmed.indexOf('=');
+
+        if (separatorIndex === -1) {
+          return;
+        }
+
+        const nextKey = trimmed.slice(0, separatorIndex).trim();
+        const nextValue = trimmed
+          .slice(separatorIndex + 1)
+          .trim()
+          .replace(/^['"]|['"]$/g, '');
+
+        envCache.set(nextKey, nextValue);
+      });
+    }
+  }
+
+  return envCache.get(key);
+}
+
+function getApiKey(key: string): string | undefined {
+  return process.env[key] || readEnvFileValue(key);
+}
 
 export function createHistoryLabelFromPrompt(prompt: string): string {
   const normalized = prompt.trim().replace(/\s+/g, ' ');
@@ -65,6 +166,79 @@ function cleanJsonResponse(raw: string): string {
   return fenced?.[1]?.trim() ?? raw.trim();
 }
 
+function extractJsonObject(raw: string): string | null {
+  const start = raw.indexOf('{');
+
+  if (start === -1) {
+    return null;
+  }
+
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+
+  for (let index = start; index < raw.length; index += 1) {
+    const char = raw[index];
+
+    if (escaped) {
+      escaped = false;
+      continue;
+    }
+
+    if (char === '\\') {
+      escaped = true;
+      continue;
+    }
+
+    if (char === '"') {
+      inString = !inString;
+      continue;
+    }
+
+    if (inString) {
+      continue;
+    }
+
+    if (char === '{') {
+      depth += 1;
+      continue;
+    }
+
+    if (char === '}') {
+      depth -= 1;
+
+      if (depth === 0) {
+        return raw.slice(start, index + 1);
+      }
+    }
+  }
+
+  return null;
+}
+
+function parseStructuredResponse(raw: string, provider: 'gemini' | 'anthropic'): z.infer<typeof AI_RESPONSE_SCHEMA> {
+  const cleaned = cleanJsonResponse(raw);
+  const candidates = [cleaned, extractJsonObject(cleaned), extractJsonObject(raw)].filter(
+    (candidate): candidate is string => Boolean(candidate && candidate.trim())
+  );
+
+  let lastError: unknown;
+
+  for (const candidate of candidates) {
+    try {
+      return AI_RESPONSE_SCHEMA.parse(JSON.parse(candidate));
+    } catch (error) {
+      lastError = error;
+    }
+  }
+
+  const preview = cleaned.slice(0, 500);
+  console.error(`[AI Interpreter] ${provider} raw response parse failure`, preview);
+  throw new Error(
+    `${provider} returned invalid or incomplete JSON.${preview ? ` Raw preview: ${preview}` : ''}${lastError instanceof Error ? ` ${lastError.message}` : ''}`
+  );
+}
+
 function detectSection(prompt: string): ArrangementSection | undefined {
   const lowered = prompt.toLowerCase();
 
@@ -74,7 +248,7 @@ function detectSection(prompt: string): ArrangementSection | undefined {
     }
   }
 
-  if (lowered.includes('hook')) {
+  if (lowered.includes('hook') || lowered.includes('drop')) {
     return 'chorus';
   }
 
@@ -83,13 +257,13 @@ function detectSection(prompt: string): ArrangementSection | undefined {
 
 function detectTrackType(prompt: string): TrackType | undefined {
   const lowered = prompt.toLowerCase();
-  if (lowered.includes('drum') || lowered.includes('beat')) return 'drums';
+  if (lowered.includes('drum') || lowered.includes('beat') || lowered.includes('kick') || lowered.includes('snare')) return 'drums';
   if (lowered.includes('bass')) return 'bass';
-  if (lowered.includes('piano') || lowered.includes('keys') || lowered.includes('jazzy chords')) return 'piano';
+  if (lowered.includes('piano') || lowered.includes('keys') || lowered.includes('chord')) return 'piano';
   if (lowered.includes('pad') || lowered.includes('synth')) return 'synth';
   if (lowered.includes('string')) return 'strings';
   if (lowered.includes('vocal')) return 'vocals';
-  if (lowered.includes('fx')) return 'fx';
+  if (lowered.includes('fx') || lowered.includes('texture')) return 'fx';
   return undefined;
 }
 
@@ -102,9 +276,9 @@ function detectGenre(prompt: string): 'lofi' | 'hiphop' | 'cinematic' {
 
 function detectMood(prompt: string): 'chill' | 'focused' | 'emotional' | 'energetic' {
   const lowered = prompt.toLowerCase();
-  if (lowered.includes('emotional') || lowered.includes('warm')) return 'emotional';
-  if (lowered.includes('energetic') || lowered.includes('punchier') || lowered.includes('harder')) return 'energetic';
-  if (lowered.includes('focus') || lowered.includes('study')) return 'focused';
+  if (lowered.includes('emotional') || lowered.includes('warm') || lowered.includes('melancholic')) return 'emotional';
+  if (lowered.includes('energetic') || lowered.includes('punchier') || lowered.includes('harder') || lowered.includes('bigger')) return 'energetic';
+  if (lowered.includes('focus') || lowered.includes('study') || lowered.includes('minimal')) return 'focused';
   return 'chill';
 }
 
@@ -125,6 +299,63 @@ function detectKey(prompt: string, fallback: string): string {
   return `${tonic.toUpperCase()} ${mode[0]?.toUpperCase() ?? ''}${mode.slice(1).toLowerCase()}`;
 }
 
+function buildRichLofiProgression(prompt: string, key: string): string[] {
+  const lowered = prompt.toLowerCase();
+  const normalizedKey = key.toLowerCase();
+
+  if (lowered.includes('jazzy')) {
+    if (normalizedKey.includes('a minor')) {
+      return ['Am9', 'Dm9', 'G13', 'Cmaj7'];
+    }
+
+    if (normalizedKey.includes('c major')) {
+      return ['Cmaj7', 'E7#9', 'Am9', 'D13'];
+    }
+  }
+
+  if (lowered.includes('emotional')) {
+    return normalizedKey.includes('minor')
+      ? ['Am7', 'Fmaj7', 'Cmaj7', 'G6']
+      : ['Cmaj7', 'G/B', 'Am7', 'Fmaj7'];
+  }
+
+  return normalizedKey.includes('minor')
+    ? ['Am7', 'Dm7', 'G7', 'Cmaj7']
+    : ['Cmaj7', 'Am7', 'Dm7', 'G7'];
+}
+
+function buildDrumPattern(style: 'lofi' | 'hiphop' | 'cinematic', mood: 'chill' | 'focused' | 'emotional' | 'energetic', prompt: string) {
+  const lowered = prompt.toLowerCase();
+  const swing = style === 'lofi' ? 0.14 : style === 'hiphop' ? 0.08 : 0.02;
+
+  if (style === 'cinematic') {
+    return {
+      kick: [0, 2.5],
+      snare: [1.5, 3.5],
+      hat: [0, 1, 2, 3],
+      swing
+    };
+  }
+
+  if (lowered.includes('punchier') || mood === 'energetic') {
+    return {
+      kick: [0, 1.5, 2.75, 3.25],
+      snare: [1, 3],
+      hat: [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5],
+      ghostSnare: [2.875],
+      swing
+    };
+  }
+
+  return {
+    kick: [0, 1.75, 2.75],
+    snare: [1, 3],
+    hat: [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5],
+    ghostSnare: [3.25],
+    swing
+  };
+}
+
 function toJsonRecord(value: Record<string, unknown>): Record<string, JsonValue> {
   return value as Record<string, JsonValue>;
 }
@@ -133,7 +364,60 @@ function hasTrack(project: MusicProject, type: TrackType): boolean {
   return project.tracks.some((track) => track.type === type);
 }
 
-function fallbackInterpretPrompt(prompt: string, currentProject: MusicProject): AIResponse {
+function buildPromptContext(prompt: string, currentProject: MusicProject): string {
+  return JSON.stringify({
+    prompt,
+    project: {
+      name: currentProject.name,
+      bpm: currentProject.bpm,
+      key: currentProject.key,
+      timeSignature: currentProject.timeSignature,
+      durationBars: currentProject.durationBars,
+      style: currentProject.metadata.style,
+      mood: currentProject.metadata.mood,
+      tracks: currentProject.tracks.map((track) => ({
+        name: track.name,
+        type: track.type,
+        clipCount: track.midiData?.clips.length ?? 0,
+        clips: track.midiData?.clips.map((clip) => ({
+          section: clip.section,
+          pattern: clip.pattern,
+          barStart: clip.barStart,
+          barLength: clip.barLength
+        })) ?? []
+      }))
+    }
+  });
+}
+
+function normalizeParsedResponse(parsed: z.infer<typeof AI_RESPONSE_SCHEMA>, provider: AIResponse['provider'], model: string): AIResponse {
+  const response: AIResponse = {
+    actions: parsed.actions.map((action) => ({
+      type: action.type,
+      parameters: {
+        ...(action.parameters as Record<string, JsonValue>),
+        ...(!Array.isArray(action.parameters.chordProgression) && Array.isArray(action.parameters.progression)
+          ? { chordProgression: action.parameters.progression as JsonValue[] }
+          : {}),
+        ...(!Array.isArray(action.parameters.progression) && Array.isArray(action.parameters.chordProgression)
+          ? { progression: action.parameters.chordProgression as JsonValue[] }
+          : {})
+      },
+      ...(action.reasoning ? { reasoning: action.reasoning } : {})
+    })),
+    explanation: parsed.explanation,
+    provider,
+    model
+  };
+
+  console.log(
+    `[AI Interpreter] Provider=${provider} Model=${model} Actions=${JSON.stringify(response.actions, null, 2)}`
+  );
+
+  return response;
+}
+
+function fallbackInterpretPrompt(prompt: string, currentProject: MusicProject, warnings: string[] = []): AIResponse {
   const lowered = prompt.toLowerCase();
   const actions: MusicAction[] = [];
   const section = detectSection(prompt);
@@ -147,10 +431,13 @@ function fallbackInterpretPrompt(prompt: string, currentProject: MusicProject): 
     lowered.includes('make ') ||
     lowered.includes('build ') ||
     lowered.includes('generate') ||
+    lowered.includes('start ') ||
     lowered.includes('beat') ||
-    lowered.includes('song');
+    lowered.includes('song') ||
+    lowered.includes('track');
 
   if (asksForCreation) {
+    const progression = buildRichLofiProgression(prompt, key);
     actions.push({
       type: 'create_song',
       parameters: toJsonRecord({
@@ -159,9 +446,23 @@ function fallbackInterpretPrompt(prompt: string, currentProject: MusicProject): 
         key,
         mood,
         lengthBars: currentProject.durationBars,
-        harmonicStyle: lowered.includes('jazzy') ? 'jazzy' : 'standard'
+        harmonicStyle: lowered.includes('jazzy') ? 'jazzy' : 'standard',
+        arrangementIntent: section ? `feature-${section}` : 'full-song',
+        progression,
+        chordStyle: lowered.includes('jazzy') ? 'jazzy voicings with 7ths and 9ths' : 'warm diatonic voicings',
+        drumPattern: buildDrumPattern(genre, mood, prompt),
+        bassStyle: lowered.includes('jazzy') ? 'root note with chromatic passing tones' : 'laid-back root and fifth groove',
+        padStyle: genre === 'lofi' ? 'slow attack tape pad' : genre === 'hiphop' ? 'warm supporting synth bed' : 'wide sustained texture',
+        velocityProfile: {
+          drums: lowered.includes('punchier') ? [0.92, 0.78, 0.64] : [0.84, 0.7, 0.56],
+          chords: [0.62, 0.56, 0.5],
+          bass: [0.76, 0.62]
+        },
+        melodyIdea: lowered.includes('jazzy')
+          ? 'short dusty top-line with descending chord extensions'
+          : 'minimal motif that leaves space for the groove'
       }),
-      reasoning: 'The prompt requests a fresh arrangement or beat.'
+      reasoning: 'The prompt asks for a fresh arrangement plan.'
     });
   }
 
@@ -169,7 +470,7 @@ function fallbackInterpretPrompt(prompt: string, currentProject: MusicProject): 
     actions.push({
       type: 'change_tempo',
       parameters: toJsonRecord({ bpm }),
-      reasoning: 'The prompt directly changes tempo.'
+      reasoning: 'The prompt explicitly changes tempo.'
     });
   }
 
@@ -177,7 +478,7 @@ function fallbackInterpretPrompt(prompt: string, currentProject: MusicProject): 
     actions.push({
       type: 'change_key',
       parameters: toJsonRecord({ key }),
-      reasoning: 'The prompt directly changes key.'
+      reasoning: 'The prompt explicitly changes key.'
     });
   }
 
@@ -188,42 +489,59 @@ function fallbackInterpretPrompt(prompt: string, currentProject: MusicProject): 
       parameters: toJsonRecord({
         trackType: requestedTrack,
         ...(section ? { section } : {}),
-        mood
+        mood,
+        texture: lowered.includes('emotional') ? 'expressive' : lowered.includes('texture') ? 'atmospheric' : 'supportive',
+        padStyle: requestedTrack === 'strings' ? 'bowed emotional lift' : requestedTrack === 'synth' ? 'slow attack tape pad' : undefined,
+        progression: requestedTrack === 'strings' && section === 'chorus' ? buildRichLofiProgression(prompt, key) : undefined
       }),
-      reasoning: 'The prompt asks for another instrument layer.'
+      reasoning: 'The prompt asks for a new arrangement layer.'
     });
   }
 
-  if (lowered.includes('punchier') || lowered.includes('more emotional') || lowered.includes('jazzy')) {
+  if (
+    lowered.includes('punchier') ||
+    lowered.includes('more emotional') ||
+    lowered.includes('jazzy') ||
+    lowered.includes('warmer') ||
+    lowered.includes('bigger')
+  ) {
     const requestedTrack =
       trackType ??
-      (lowered.includes('punchier') ? 'drums' : lowered.includes('jazzy') ? 'piano' : 'strings');
+      (lowered.includes('punchier') ? 'drums' : lowered.includes('jazzy') ? 'piano' : lowered.includes('emotional') ? 'strings' : 'synth');
 
     actions.push({
       type: 'adjust_track',
       parameters: toJsonRecord({
         trackType: requestedTrack,
         ...(section ? { section } : {}),
-        intensity: lowered.includes('punchier') ? 0.96 : lowered.includes('emotional') ? 0.78 : 0.74,
-        noteDensity: lowered.includes('punchier') ? 0.9 : lowered.includes('jazzy') ? 0.68 : 0.56,
+        intensity: lowered.includes('punchier') ? 0.96 : lowered.includes('bigger') ? 0.88 : lowered.includes('emotional') ? 0.78 : 0.74,
+        noteDensity: lowered.includes('punchier') ? 0.88 : lowered.includes('jazzy') ? 0.68 : 0.56,
         harmonicStyle: lowered.includes('jazzy') ? 'jazzy' : 'standard',
-        register: lowered.includes('emotional') ? 'high' : requestedTrack === 'bass' ? 'low' : 'mid'
+        register: lowered.includes('emotional') ? 'high' : requestedTrack === 'bass' ? 'low' : 'mid',
+        progression: requestedTrack === 'piano' || requestedTrack === 'bass' ? buildRichLofiProgression(prompt, key) : undefined,
+        drumPattern: requestedTrack === 'drums' ? buildDrumPattern(genre, lowered.includes('punchier') ? 'energetic' : mood, prompt) : undefined,
+        velocityProfile: requestedTrack === 'drums'
+          ? { drums: lowered.includes('punchier') ? [0.96, 0.8, 0.66] : [0.82, 0.68, 0.52] }
+          : requestedTrack === 'piano'
+            ? { chords: [0.66, 0.58, 0.52] }
+            : undefined,
+        bassStyle: requestedTrack === 'bass' ? 'support root with passing motion' : undefined
       }),
-      reasoning: 'The prompt requests a change in musical character.'
+      reasoning: 'The prompt requests a character change in an existing part.'
     });
   }
 
-  if (section && (lowered.includes('chorus') || lowered.includes('verse') || lowered.includes('bridge'))) {
+  if (section && (lowered.includes('chorus') || lowered.includes('verse') || lowered.includes('bridge') || lowered.includes('drop'))) {
     actions.push({
       type: 'modify_section',
       parameters: toJsonRecord({
         section,
         ...(trackType ? { trackType } : {}),
-        intensity: lowered.includes('lift') ? 0.9 : mood === 'energetic' ? 0.84 : 0.72,
-        noteDensity: lowered.includes('less busy') ? 0.38 : 0.6,
+        intensity: lowered.includes('lift') || lowered.includes('bigger') ? 0.9 : mood === 'energetic' ? 0.84 : 0.72,
+        noteDensity: lowered.includes('less busy') ? 0.38 : lowered.includes('punchier') ? 0.72 : 0.6,
         mood
       }),
-      reasoning: 'The prompt targets a specific section of the arrangement.'
+      reasoning: 'The prompt targets a specific arrangement section.'
     });
   }
 
@@ -254,18 +572,22 @@ function fallbackInterpretPrompt(prompt: string, currentProject: MusicProject): 
     }
   }
 
+  const warningSummary = warnings.length > 0 ? `\n\nFallback note: ${warnings.join(' ')}` : '';
+
   return {
     provider: 'fallback',
+    model: 'rule-based',
+    warnings,
     actions,
     explanation:
-      actions.length > 1
-        ? `Built a ${genre} arrangement plan with ${actions.length} targeted steps for tempo, instrumentation, and musical feel.`
-        : `Built a focused ${genre} arrangement plan from your prompt.`
+      (actions.length > 1
+        ? `Generated a ${genre} arrangement plan with ${actions.length} focused steps, including ${buildRichLofiProgression(prompt, key).join(' - ')} and a more musical groove blueprint.`
+        : `Generated a focused ${genre} plan built around ${buildRichLofiProgression(prompt, key).join(' - ')}.`) + warningSummary
   };
 }
 
-async function tryAnthropic(prompt: string, currentProject: MusicProject): Promise<AIResponse> {
-  const apiKey = process.env.ANTHROPIC_API_KEY;
+async function tryAnthropic(prompt: string, currentProject: MusicProject): Promise<ProviderResult> {
+  const apiKey = getApiKey('ANTHROPIC_API_KEY');
 
   if (!apiKey) {
     throw new Error('ANTHROPIC_API_KEY is not configured.');
@@ -273,33 +595,10 @@ async function tryAnthropic(prompt: string, currentProject: MusicProject): Promi
 
   const client = new Anthropic({ apiKey });
   const response = await client.messages.create({
-    model: 'claude-3-5-haiku-latest',
+    model: ANTHROPIC_MODEL,
     max_tokens: 900,
     system: SYSTEM_PROMPT,
-    messages: [
-      {
-        role: 'user',
-        content: JSON.stringify({
-          prompt,
-          project: {
-            name: currentProject.name,
-            bpm: currentProject.bpm,
-            key: currentProject.key,
-            durationBars: currentProject.durationBars,
-            style: currentProject.metadata.style,
-            mood: currentProject.metadata.mood,
-            tracks: currentProject.tracks.map((track) => ({
-              name: track.name,
-              type: track.type,
-              clips: track.midiData?.clips.map((clip) => ({
-                section: clip.section,
-                pattern: clip.pattern
-              })) ?? []
-            }))
-          }
-        })
-      }
-    ]
+    messages: [{ role: 'user', content: buildPromptContext(prompt, currentProject) }]
   });
 
   const text = response.content
@@ -307,23 +606,128 @@ async function tryAnthropic(prompt: string, currentProject: MusicProject): Promi
     .map((part) => part.text)
     .join('\n');
 
-  const parsed = AI_RESPONSE_SCHEMA.parse(JSON.parse(cleanJsonResponse(text)));
+  const parsed = parseStructuredResponse(text, 'anthropic');
 
   return {
-    actions: parsed.actions.map((action) => ({
-      type: action.type,
-      parameters: action.parameters as Record<string, JsonValue>,
-      ...(action.reasoning ? { reasoning: action.reasoning } : {})
-    })),
-    explanation: parsed.explanation,
-    provider: 'anthropic'
+    response: normalizeParsedResponse(parsed, 'anthropic', ANTHROPIC_MODEL)
   };
 }
 
-export async function interpretPrompt(prompt: string, currentProject: MusicProject): Promise<AIResponse> {
-  try {
-    return await tryAnthropic(prompt, currentProject);
-  } catch {
-    return fallbackInterpretPrompt(prompt, currentProject);
+async function tryGemini(prompt: string, currentProject: MusicProject): Promise<ProviderResult> {
+  const apiKey = getApiKey('GEMINI_API_KEY');
+
+  if (!apiKey) {
+    throw new Error('GEMINI_API_KEY is not configured.');
   }
+
+  const response = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${encodeURIComponent(apiKey)}`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        systemInstruction: {
+          parts: [{ text: SYSTEM_PROMPT }]
+        },
+        generationConfig: {
+          temperature: 0.25,
+          topP: 0.9,
+          maxOutputTokens: 2048,
+          responseMimeType: 'application/json'
+        },
+        contents: [
+          {
+            role: 'user',
+            parts: [{ text: buildPromptContext(prompt, currentProject) }]
+          }
+        ]
+      })
+    }
+  );
+
+  if (!response.ok) {
+    throw new Error(`Gemini request failed with ${response.status}.`);
+  }
+
+  const payload = await response.json() as {
+    candidates?: Array<{
+      finishReason?: string;
+      content?: {
+        parts?: Array<{ text?: string }>;
+      };
+    }>;
+    promptFeedback?: {
+      blockReason?: string;
+    };
+  };
+
+  const candidate = payload.candidates?.[0];
+  const text = candidate?.content?.parts?.map((part) => part.text ?? '').join('\n').trim();
+
+  if (payload.promptFeedback?.blockReason) {
+    throw new Error(`Gemini blocked the prompt: ${payload.promptFeedback.blockReason}.`);
+  }
+
+  if (!text) {
+    throw new Error('Gemini returned an empty response.');
+  }
+
+  if (candidate?.finishReason && candidate.finishReason !== 'STOP') {
+    console.error('[AI Interpreter] Gemini returned incomplete candidate', {
+      finishReason: candidate.finishReason,
+      preview: text.slice(0, 500)
+    });
+    throw new Error(`Gemini response was incomplete (${candidate.finishReason}).`);
+  }
+
+  const parsed = parseStructuredResponse(text, 'gemini');
+
+  return {
+    response: normalizeParsedResponse(parsed, 'gemini', GEMINI_MODEL)
+  };
+}
+
+const PROVIDERS: ProviderDefinition[] = [
+  {
+    name: 'gemini',
+    available: () => Boolean(getApiKey('GEMINI_API_KEY')),
+    run: tryGemini
+  },
+  {
+    name: 'anthropic',
+    available: () => Boolean(getApiKey('ANTHROPIC_API_KEY')),
+    run: tryAnthropic
+  }
+];
+
+export async function interpretPrompt(prompt: string, currentProject: MusicProject): Promise<AIResponse> {
+  const errors: string[] = [];
+  let availableProviderCount = 0;
+
+  for (const provider of PROVIDERS) {
+    if (!provider.available()) {
+      continue;
+    }
+
+    availableProviderCount += 1;
+
+    try {
+      const { response } = await provider.run(prompt, currentProject);
+      return response;
+    } catch (error) {
+      errors.push(`${provider.name} failed: ${error instanceof Error ? error.message : 'Unknown error.'}`);
+    }
+  }
+
+  if (errors.length === 0) {
+    errors.push('No AI API key found. Add GEMINI_API_KEY to prefer Gemini 2.5 Flash, or ANTHROPIC_API_KEY to use Anthropic.');
+  }
+
+  if (availableProviderCount > 0) {
+    throw new Error(errors.join(' '));
+  }
+
+  return fallbackInterpretPrompt(prompt, currentProject, errors);
 }
