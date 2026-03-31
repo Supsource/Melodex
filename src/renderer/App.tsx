@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   Clipboard,
+  Circle,
   Copy,
   Download,
   FolderOpen,
@@ -129,15 +130,18 @@ export default function App() {
   const seekPlayback = useAppStore((state) => state.seekPlayback);
   const sendChatMessage = useAppStore((state) => state.sendChatMessage);
   const setDraft = useAppStore((state) => state.setDraft);
+  const setStatusLine = useAppStore((state) => state.setStatusLine);
   const statusLine = useAppStore((state) => state.statusLine);
   const stopPlayback = useAppStore((state) => state.stopPlayback);
   const subscribeToMenu = useAppStore((state) => state.subscribeToMenu);
   const togglePlayback = useAppStore((state) => state.togglePlayback);
   const undo = useAppStore((state) => state.undo);
+  const moveTrack = useAppStore((state) => state.moveTrack);
   const updateProject = useAppStore((state) => state.updateProject);
   const updateTrack = useAppStore((state) => state.updateTrack);
   const redo = useAppStore((state) => state.redo);
   const layout = readLayout();
+  const lastAIResponse = useAppStore((state) => state.lastAIResponse);
 
   const isBusy = isInitializing || isLoading || isSaving || isExporting || isGenerating;
   const canPlayProject = hasPlayableContent(currentProject);
@@ -483,31 +487,42 @@ export default function App() {
         project={currentProject}
         statusLine={statusLine}
         quickActions={
-          <div className="flex items-center gap-1 whitespace-nowrap">
-            <div className="flex items-center gap-1 rounded-[7px] border border-white/6 bg-black/12 px-1 py-1 shadow-[inset_0_1px_0_rgba(255,255,255,0.02)]">
+          <div className="flex items-center gap-1.5 whitespace-nowrap">
+            <div className="flex items-center gap-1 rounded-[10px] border border-white/6 bg-black/12 px-1.5 py-1 shadow-[inset_0_1px_0_rgba(255,255,255,0.02)]">
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => setStatusLine('Record is stubbed for the MVP. Composition capture is coming next.')}
+                title="Record"
+                aria-label="Record"
+                className="size-8 rounded-[8px] border-[#d46d6d]/20 bg-[#d46d6d]/10 px-0 text-[#f0b0b0] hover:bg-[#d46d6d]/16"
+              >
+                <Circle className="size-3 fill-current" />
+              </Button>
               <Button
                 variant={audioState.isPlaying ? 'default' : 'secondary'}
                 size="sm"
                 onClick={() => void togglePlayback()}
                 disabled={!currentProject || isGenerating || (!audioState.isPlaying && !canPlayProject)}
-                className="h-6 rounded-[5px] border-white/8 bg-black/10 px-2 text-[9px] uppercase tracking-[0.24em] text-foreground/88"
+                aria-label={audioState.isPlaying ? 'Pause' : 'Play'}
                 title={playbackHint ?? undefined}
+                className="size-8 rounded-[8px] border-white/8 bg-black/10 px-0 text-foreground/88 hover:bg-white/[0.08]"
               >
                 {audioState.isPlaying ? <Pause className="size-3" /> : <Play className="size-3" />}
-                {audioState.isPlaying ? 'Pause' : 'Play'}
               </Button>
               <Button
                 variant="secondary"
                 size="sm"
                 onClick={stopPlayback}
                 disabled={!audioState.isReady}
-                className="h-6 rounded-[5px] border-white/8 bg-black/10 px-2 text-[9px] uppercase tracking-[0.24em] text-foreground/88"
+                title="Stop"
+                aria-label="Stop"
+                className="size-8 rounded-[8px] border-white/8 bg-black/10 px-0 text-foreground/88 hover:bg-white/[0.08]"
               >
                 <Square className="size-3" />
-                Stop
               </Button>
             </div>
-            <div className="flex items-center gap-1 rounded-[7px] border border-white/6 bg-black/12 px-1 py-1 shadow-[inset_0_1px_0_rgba(255,255,255,0.02)]">
+            <div className="flex items-center gap-1 rounded-[10px] border border-white/6 bg-black/12 px-1.5 py-1 shadow-[inset_0_1px_0_rgba(255,255,255,0.02)]">
               {QUICK_ACTIONS.map(({ action, icon: Icon, label }) => (
                 <Button
                   key={action}
@@ -515,10 +530,11 @@ export default function App() {
                   size="sm"
                   onClick={() => void runProjectAction(action)}
                   disabled={isBusy}
-                  className="h-6 rounded-[5px] border-white/8 bg-black/10 px-2 text-[9px] uppercase tracking-[0.24em] text-foreground/88"
+                  title={label}
+                  aria-label={label}
+                  className="size-8 rounded-[8px] border-white/8 bg-black/10 px-0 text-foreground/88 hover:bg-white/[0.08]"
                 >
                   <Icon className="size-3" />
-                  {label}
                 </Button>
               ))}
             </div>
@@ -644,6 +660,7 @@ export default function App() {
                   <TrackManagerPanel
                     isDirty={isDirty}
                     onAddTrack={addTrack}
+                    onMoveTrack={moveTrack}
                     onRemoveTrack={removeTrack}
                     onTrackChange={updateTrack}
                     tracks={currentProject?.tracks ?? []}
@@ -665,9 +682,10 @@ export default function App() {
             <PanelSurface tone="dock" className="overflow-hidden">
               <ChatPanel
                 draft={draft}
-                generationStage={generationStage}
-                isBusy={isBusy}
-                messages={messages}
+                  generationStage={generationStage}
+                  isBusy={isBusy}
+                  lastAIResponse={lastAIResponse}
+                  messages={messages}
                 onDraftChange={setDraft}
                 onRegenerate={regenerateLastPrompt}
                 onSend={sendChatMessage}
