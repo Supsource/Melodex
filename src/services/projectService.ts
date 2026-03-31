@@ -119,9 +119,24 @@ function validateTrackMidiData(value: unknown): TrackMidiData {
       : {}),
     ...(typeof value.noteDensity === 'number' ? { noteDensity: clamp(value.noteDensity, 0.1, 1) } : {}),
     ...(typeof value.intensity === 'number' ? { intensity: clamp(value.intensity, 0.1, 1) } : {}),
+    ...(typeof value.drumComplexity === 'number' ? { drumComplexity: clamp(value.drumComplexity, 0.1, 1) } : {}),
     ...(value.registerHint === 'low' || value.registerHint === 'mid' || value.registerHint === 'high'
       ? { registerHint: value.registerHint }
-      : {})
+      : {}),
+    ...(value.mood === 'chill' || value.mood === 'focused' || value.mood === 'emotional' || value.mood === 'energetic'
+      ? { mood: value.mood }
+      : {}),
+    ...(value.harmonicStyle === 'standard' || value.harmonicStyle === 'jazzy'
+      ? { harmonicStyle: value.harmonicStyle }
+      : {}),
+    ...(Array.isArray(value.chordProgression) ? { chordProgression: value.chordProgression.filter((entry): entry is string => typeof entry === 'string') } : {}),
+    ...(isPlainObject(value.drumPattern) ? { drumPattern: value.drumPattern as NonNullable<TrackMidiData['drumPattern']> } : {}),
+    ...(isPlainObject(value.velocityProfile) ? { velocityProfile: value.velocityProfile as NonNullable<TrackMidiData['velocityProfile']> } : {}),
+    ...(isPlainObject(value.sections) ? { sections: value.sections as NonNullable<TrackMidiData['sections']> } : {}),
+    ...(typeof value.bassStyle === 'string' ? { bassStyle: value.bassStyle } : {}),
+    ...(typeof value.padStyle === 'string' ? { padStyle: value.padStyle } : {}),
+    ...(typeof value.chordStyle === 'string' ? { chordStyle: value.chordStyle } : {}),
+    ...(typeof value.melodyIdea === 'string' ? { melodyIdea: value.melodyIdea } : {})
   };
 }
 

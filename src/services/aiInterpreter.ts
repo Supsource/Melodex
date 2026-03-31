@@ -73,13 +73,21 @@ Action rules:
 - Parameters should stay compact and concrete. Avoid nested structures unless necessary.
 - Prefer expressive generation parameters such as:
   - progression: ["Am9", "Dm9", "G13", "Cmaj7"]
+  - chordProgression: ["Am9", "Dm9", "G13", "Cmaj7"]
   - chordStyle: "jazzy voicings with 7ths and 9ths"
+  - harmonicStyle: "jazzy"
+  - intensity: 0.82
+  - noteDensity: 0.76
+  - drumComplexity: 0.84
   - drumPattern: { kick: [0, 1.5, 2.75], snare: [1, 3], hat: [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5], swing: 0.12 }
   - bassStyle: "root-note with passing tones"
   - padStyle: "slow attack tape pad"
   - velocityProfile: { drums: [0.88, 0.72, 0.58], chords: [0.62, 0.56, 0.5], bass: [0.74, 0.6] }
   - melodyIdea: "short descending motif with warm syncopation"
 - For follow-up edits, target existing sections and tracks with specific musical changes, not generic statements.
+- For prompts like "add more drums", increase drumComplexity, noteDensity, intensity, kick variation, hat subdivision, and ghost notes instead of returning a vague instruction.
+- For prompts like "less jazzy", explicitly lower harmonicStyle and simplify chordProgression/chordStyle.
+- If you know the exact chord progression, include it directly instead of relying on the generator to invent one.
 
 Production heuristics:
 - "chill lo-fi beat at 85 BPM with jazzy chords" should usually create_song with genre=lofi, bpm=85, mood=chill, harmonicStyle=jazzy, a concrete progression, laid-back drumPattern, bassStyle, and mellow pad/chord guidance.
@@ -156,6 +164,79 @@ export function createHistoryLabelFromPrompt(prompt: string): string {
 function cleanJsonResponse(raw: string): string {
   const fenced = raw.match(/```(?:json)?\s*([\s\S]*?)```/i);
   return fenced?.[1]?.trim() ?? raw.trim();
+}
+
+function extractJsonObject(raw: string): string | null {
+  const start = raw.indexOf('{');
+
+  if (start === -1) {
+    return null;
+  }
+
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+
+  for (let index = start; index < raw.length; index += 1) {
+    const char = raw[index];
+
+    if (escaped) {
+      escaped = false;
+      continue;
+    }
+
+    if (char === '\\') {
+      escaped = true;
+      continue;
+    }
+
+    if (char === '"') {
+      inString = !inString;
+      continue;
+    }
+
+    if (inString) {
+      continue;
+    }
+
+    if (char === '{') {
+      depth += 1;
+      continue;
+    }
+
+    if (char === '}') {
+      depth -= 1;
+
+      if (depth === 0) {
+        return raw.slice(start, index + 1);
+      }
+    }
+  }
+
+  return null;
+}
+
+function parseStructuredResponse(raw: string, provider: 'gemini' | 'anthropic'): z.infer<typeof AI_RESPONSE_SCHEMA> {
+  const cleaned = cleanJsonResponse(raw);
+  const candidates = [cleaned, extractJsonObject(cleaned), extractJsonObject(raw)].filter(
+    (candidate): candidate is string => Boolean(candidate && candidate.trim())
+  );
+
+  let lastError: unknown;
+
+  for (const candidate of candidates) {
+    try {
+      return AI_RESPONSE_SCHEMA.parse(JSON.parse(candidate));
+    } catch (error) {
+      lastError = error;
+    }
+  }
+
+  const preview = cleaned.slice(0, 500);
+  console.error(`[AI Interpreter] ${provider} raw response parse failure`, preview);
+  throw new Error(
+    `${provider} returned invalid or incomplete JSON.${preview ? ` Raw preview: ${preview}` : ''}${lastError instanceof Error ? ` ${lastError.message}` : ''}`
+  );
 }
 
 function detectSection(prompt: string): ArrangementSection | undefined {
@@ -310,16 +391,30 @@ function buildPromptContext(prompt: string, currentProject: MusicProject): strin
 }
 
 function normalizeParsedResponse(parsed: z.infer<typeof AI_RESPONSE_SCHEMA>, provider: AIResponse['provider'], model: string): AIResponse {
-  return {
+  const response: AIResponse = {
     actions: parsed.actions.map((action) => ({
       type: action.type,
-      parameters: action.parameters as Record<string, JsonValue>,
+      parameters: {
+        ...(action.parameters as Record<string, JsonValue>),
+        ...(!Array.isArray(action.parameters.chordProgression) && Array.isArray(action.parameters.progression)
+          ? { chordProgression: action.parameters.progression as JsonValue[] }
+          : {}),
+        ...(!Array.isArray(action.parameters.progression) && Array.isArray(action.parameters.chordProgression)
+          ? { progression: action.parameters.chordProgression as JsonValue[] }
+          : {})
+      },
       ...(action.reasoning ? { reasoning: action.reasoning } : {})
     })),
     explanation: parsed.explanation,
     provider,
     model
   };
+
+  console.log(
+    `[AI Interpreter] Provider=${provider} Model=${model} Actions=${JSON.stringify(response.actions, null, 2)}`
+  );
+
+  return response;
 }
 
 function fallbackInterpretPrompt(prompt: string, currentProject: MusicProject, warnings: string[] = []): AIResponse {
@@ -511,7 +606,7 @@ async function tryAnthropic(prompt: string, currentProject: MusicProject): Promi
     .map((part) => part.text)
     .join('\n');
 
-  const parsed = AI_RESPONSE_SCHEMA.parse(JSON.parse(cleanJsonResponse(text)));
+  const parsed = parseStructuredResponse(text, 'anthropic');
 
   return {
     response: normalizeParsedResponse(parsed, 'anthropic', ANTHROPIC_MODEL)
@@ -539,7 +634,7 @@ async function tryGemini(prompt: string, currentProject: MusicProject): Promise<
         generationConfig: {
           temperature: 0.25,
           topP: 0.9,
-          maxOutputTokens: 900,
+          maxOutputTokens: 2048,
           responseMimeType: 'application/json'
         },
         contents: [
@@ -558,19 +653,36 @@ async function tryGemini(prompt: string, currentProject: MusicProject): Promise<
 
   const payload = await response.json() as {
     candidates?: Array<{
+      finishReason?: string;
       content?: {
         parts?: Array<{ text?: string }>;
       };
     }>;
+    promptFeedback?: {
+      blockReason?: string;
+    };
   };
 
-  const text = payload.candidates?.[0]?.content?.parts?.map((part) => part.text ?? '').join('\n').trim();
+  const candidate = payload.candidates?.[0];
+  const text = candidate?.content?.parts?.map((part) => part.text ?? '').join('\n').trim();
+
+  if (payload.promptFeedback?.blockReason) {
+    throw new Error(`Gemini blocked the prompt: ${payload.promptFeedback.blockReason}.`);
+  }
 
   if (!text) {
     throw new Error('Gemini returned an empty response.');
   }
 
-  const parsed = AI_RESPONSE_SCHEMA.parse(JSON.parse(cleanJsonResponse(text)));
+  if (candidate?.finishReason && candidate.finishReason !== 'STOP') {
+    console.error('[AI Interpreter] Gemini returned incomplete candidate', {
+      finishReason: candidate.finishReason,
+      preview: text.slice(0, 500)
+    });
+    throw new Error(`Gemini response was incomplete (${candidate.finishReason}).`);
+  }
+
+  const parsed = parseStructuredResponse(text, 'gemini');
 
   return {
     response: normalizeParsedResponse(parsed, 'gemini', GEMINI_MODEL)
@@ -592,11 +704,14 @@ const PROVIDERS: ProviderDefinition[] = [
 
 export async function interpretPrompt(prompt: string, currentProject: MusicProject): Promise<AIResponse> {
   const errors: string[] = [];
+  let availableProviderCount = 0;
 
   for (const provider of PROVIDERS) {
     if (!provider.available()) {
       continue;
     }
+
+    availableProviderCount += 1;
 
     try {
       const { response } = await provider.run(prompt, currentProject);
@@ -608,6 +723,10 @@ export async function interpretPrompt(prompt: string, currentProject: MusicProje
 
   if (errors.length === 0) {
     errors.push('No AI API key found. Add GEMINI_API_KEY to prefer Gemini 2.5 Flash, or ANTHROPIC_API_KEY to use Anthropic.');
+  }
+
+  if (availableProviderCount > 0) {
+    throw new Error(errors.join(' '));
   }
 
   return fallbackInterpretPrompt(prompt, currentProject, errors);

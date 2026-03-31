@@ -164,6 +164,42 @@ function describeActions(response: AIResponse): string {
   return `${response.explanation}\n\nProvider: ${providerLabel}${musicSummary ? `\n${musicSummary}` : ''}\n\nAI plan:\n${actionSummary}${warnings}`;
 }
 
+function describeGenerationDebug(project: MusicProject): string {
+  const summary = project.metadata.aiDebugSummary as
+    | {
+        appliedActionCount?: number;
+        progression?: string[];
+        regeneratedTracks?: string[];
+        drumNoteCountBefore?: number;
+        drumNoteCountAfter?: number;
+        drumNoteDelta?: number;
+      }
+    | undefined;
+
+  if (!summary) {
+    return '';
+  }
+
+  const lines = ['Generation debug:'];
+  lines.push(`Applied actions: ${summary.appliedActionCount ?? 0}`);
+
+  if (Array.isArray(summary.progression) && summary.progression.length > 0) {
+    lines.push(`Progression: ${summary.progression.join(' -> ')}`);
+  }
+
+  if (Array.isArray(summary.regeneratedTracks) && summary.regeneratedTracks.length > 0) {
+    lines.push(`Regenerated tracks: ${summary.regeneratedTracks.join(', ')}`);
+  }
+
+  if (typeof summary.drumNoteDelta === 'number') {
+    lines.push(
+      `Drum note count increased from ${summary.drumNoteCountBefore ?? 0} to ${summary.drumNoteCountAfter ?? 0}`
+    );
+  }
+
+  return lines.join('\n');
+}
+
 function toHistoryEntries(): ProjectHistoryEntry[] {
   const historyState = projectHistory.getState();
 
@@ -191,6 +227,17 @@ async function reloadAudio(project: MusicProject | null): Promise<void> {
     audioEngine.dispose();
     return;
   }
+
+  console.log('[AppStore] Reloading audio with project', {
+    projectId: project.id,
+    updatedAt: project.updatedAt,
+    tracks: project.tracks.map((track) => ({
+      id: track.id,
+      name: track.name,
+      clips: track.midiData?.clips.length ?? 0,
+      notes: track.midiData?.clips.reduce((total, clip) => total + clip.notes.length, 0) ?? 0
+    }))
+  });
 
   await audioEngine.loadProject(project);
 }
@@ -269,7 +316,10 @@ async function executePrompt(prompt: string): Promise<void> {
       generationStage: 'ready',
       messages: [
         ...nextMessages,
-        createMessage('assistant', describeActions(interpretation.data))
+        createMessage(
+          'assistant',
+          [describeActions(interpretation.data), describeGenerationDebug(project)].filter(Boolean).join('\n\n')
+        )
       ],
       statusLine: 'Playback ready. AI arrangement committed.'
     });

@@ -265,6 +265,17 @@ class AudioEngine {
     this.currentProject = project;
     this.loadToken += 1;
     const token = this.loadToken;
+    const trackClipCounts = project.tracks.map((track) => ({
+      name: track.name,
+      clips: track.midiData?.clips.length ?? 0,
+      notes: track.midiData?.clips.reduce((total, clip) => total + clip.notes.length, 0) ?? 0
+    }));
+
+    console.log('[AudioEngine] Loading project', {
+      projectId: project.id,
+      updatedAt: project.updatedAt,
+      trackClipCounts
+    });
 
     this.publish({
       ...this.clearErrorState(),
@@ -273,6 +284,7 @@ class AudioEngine {
     });
 
     this.scheduleProject(project);
+    console.log('[AudioEngine] Scheduled note counts', trackClipCounts);
 
     // Soundfonts are treated as an enhancement layer. Playback is already armed
     // with Tone synths while the higher-quality voices load in parallel.
