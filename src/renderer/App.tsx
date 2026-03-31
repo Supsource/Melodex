@@ -1,12 +1,19 @@
 import { useEffect, useState } from 'react';
 import {
+  Clipboard,
+  Copy,
   Download,
   FolderOpen,
+  History,
   Pause,
+  Scissors,
   Play,
+  PlusSquare,
+  Redo2,
   Save,
   Sparkles,
-  Square
+  Square,
+  Undo2
 } from 'lucide-react';
 import { Group, Panel, Separator as ResizeSeparator, type Layout } from 'react-resizable-panels';
 
@@ -100,9 +107,13 @@ export default function App() {
   const addTrack = useAppStore((state) => state.addTrack);
   const appInfo = useAppStore((state) => state.appInfo);
   const audioState = useAppStore((state) => state.audioState);
+  const canRedo = useAppStore((state) => state.canRedo);
+  const canUndo = useAppStore((state) => state.canUndo);
   const currentProject = useAppStore((state) => state.currentProject);
   const draft = useAppStore((state) => state.draft);
   const generationStage = useAppStore((state) => state.generationStage);
+  const historyEntries = useAppStore((state) => state.historyEntries);
+  const historyLabel = useAppStore((state) => state.historyLabel);
   const initializeApp = useAppStore((state) => state.initializeApp);
   const isDirty = useAppStore((state) => state.isDirty);
   const isExporting = useAppStore((state) => state.isExporting);
@@ -122,8 +133,10 @@ export default function App() {
   const stopPlayback = useAppStore((state) => state.stopPlayback);
   const subscribeToMenu = useAppStore((state) => state.subscribeToMenu);
   const togglePlayback = useAppStore((state) => state.togglePlayback);
+  const undo = useAppStore((state) => state.undo);
   const updateProject = useAppStore((state) => state.updateProject);
   const updateTrack = useAppStore((state) => state.updateTrack);
+  const redo = useAppStore((state) => state.redo);
   const layout = readLayout();
 
   const isBusy = isInitializing || isLoading || isSaving || isExporting || isGenerating;
@@ -153,7 +166,7 @@ export default function App() {
       const maxBarLength = nextClip
         ? Math.max(1, nextClip.barStart - barStart)
         : Math.max(1, project.durationBars - barStart + 1);
-      const nextClipDraft = createManualMidiClip(project, targetTrack, barStart, Math.min(2, maxBarLength));
+      const nextClipDraft = createManualMidiClip(project, targetTrack, barStart, Math.min(1, maxBarLength));
 
       return {
         ...project,
@@ -169,6 +182,9 @@ export default function App() {
               }
         )
       };
+    }, {
+      historyLabel: 'Added MIDI clip',
+      statusLine: 'Added MIDI clip.'
     });
   };
 
@@ -217,6 +233,9 @@ export default function App() {
               }
         )
       };
+    }, {
+      historyLabel: 'Pasted MIDI clip',
+      statusLine: 'Pasted MIDI clip.'
     });
   };
 
@@ -275,6 +294,9 @@ export default function App() {
               }
         )
       };
+    }, {
+      historyLabel: 'Resized MIDI clip',
+      statusLine: 'Resized MIDI clip.'
     });
   };
 
@@ -324,6 +346,9 @@ export default function App() {
               }
         )
       };
+    }, {
+      historyLabel: 'Moved MIDI clip',
+      statusLine: 'Moved MIDI clip.'
     });
   };
 
@@ -376,9 +401,12 @@ export default function App() {
                 ...(candidateTrack.midiData ?? {}),
                 clips: (candidateTrack.midiData?.clips ?? []).filter((candidateClip) => candidateClip.id !== clipId)
               }
-            }
+          }
       )
-    }));
+    }), {
+      historyLabel: action === 'cut' ? 'Cut MIDI clip' : 'Deleted MIDI clip',
+      statusLine: action === 'cut' ? 'Cut MIDI clip.' : 'Deleted MIDI clip.'
+    });
   };
 
   useEffect(() => {
@@ -408,16 +436,28 @@ export default function App() {
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
+      const isEditingTarget =
+        target instanceof HTMLTextAreaElement ||
+        target instanceof HTMLInputElement ||
+        target?.isContentEditable;
+
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'z' && !isEditingTarget) {
+        event.preventDefault();
+
+        if (event.shiftKey) {
+          void redo();
+        } else {
+          void undo();
+        }
+
+        return;
+      }
 
       if (event.code !== 'Space') {
         return;
       }
 
-      if (
-        target instanceof HTMLTextAreaElement ||
-        target instanceof HTMLInputElement ||
-        target?.isContentEditable
-      ) {
+      if (isEditingTarget) {
         return;
       }
 
@@ -429,57 +469,75 @@ export default function App() {
     return () => {
       window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [togglePlayback]);
+  }, [redo, togglePlayback, undo]);
 
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-background text-foreground">
       <div className="pointer-events-none absolute inset-0 bg-[linear-gradient(180deg,rgba(255,255,255,0.02),transparent_14%)]" />
       <AppHeader
         appInfo={appInfo}
+        canRedo={canRedo}
+        canUndo={canUndo}
+        historyCount={historyEntries.length}
+        historyLabel={historyLabel}
         project={currentProject}
         statusLine={statusLine}
         quickActions={
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              variant={audioState.isPlaying ? 'default' : 'secondary'}
-              size="sm"
-              onClick={() => void togglePlayback()}
-              disabled={!currentProject || isGenerating || (!audioState.isPlaying && !canPlayProject)}
-              className="border-border/80 bg-surface/85 text-[12px] uppercase tracking-[0.24em] text-foreground/88"
-              title={playbackHint ?? undefined}
-            >
-              {audioState.isPlaying ? <Pause className="size-3.5" /> : <Play className="size-3.5" />}
-              {audioState.isPlaying ? 'Pause' : 'Play'}
-            </Button>
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={stopPlayback}
-              disabled={!audioState.isReady}
-              className="border-border/80 bg-surface/85 text-[12px] uppercase tracking-[0.24em] text-foreground/88"
-            >
-              <Square className="size-3.5" />
-              Stop
-            </Button>
-            {QUICK_ACTIONS.map(({ action, icon: Icon, label }) => (
+          <div className="flex items-center gap-1 whitespace-nowrap">
+            <div className="flex items-center gap-1 rounded-[7px] border border-white/6 bg-black/12 px-1 py-1 shadow-[inset_0_1px_0_rgba(255,255,255,0.02)]">
               <Button
-                key={action}
+                variant={audioState.isPlaying ? 'default' : 'secondary'}
+                size="sm"
+                onClick={() => void togglePlayback()}
+                disabled={!currentProject || isGenerating || (!audioState.isPlaying && !canPlayProject)}
+                className="h-6 rounded-[5px] border-white/8 bg-black/10 px-2 text-[9px] uppercase tracking-[0.24em] text-foreground/88"
+                title={playbackHint ?? undefined}
+              >
+                {audioState.isPlaying ? <Pause className="size-3" /> : <Play className="size-3" />}
+                {audioState.isPlaying ? 'Pause' : 'Play'}
+              </Button>
+              <Button
                 variant="secondary"
                 size="sm"
-                onClick={() => void runProjectAction(action)}
-                disabled={isBusy}
-                className="border-border/80 bg-surface/85 text-[12px] uppercase tracking-[0.24em] text-foreground/88"
+                onClick={stopPlayback}
+                disabled={!audioState.isReady}
+                className="h-6 rounded-[5px] border-white/8 bg-black/10 px-2 text-[9px] uppercase tracking-[0.24em] text-foreground/88"
               >
-                <Icon className="size-3.5" />
-                {label}
+                <Square className="size-3" />
+                Stop
               </Button>
-            ))}
+            </div>
+            <div className="flex items-center gap-1 rounded-[7px] border border-white/6 bg-black/12 px-1 py-1 shadow-[inset_0_1px_0_rgba(255,255,255,0.02)]">
+              {QUICK_ACTIONS.map(({ action, icon: Icon, label }) => (
+                <Button
+                  key={action}
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => void runProjectAction(action)}
+                  disabled={isBusy}
+                  className="h-6 rounded-[5px] border-white/8 bg-black/10 px-2 text-[9px] uppercase tracking-[0.24em] text-foreground/88"
+                >
+                  <Icon className="size-3" />
+                  {label}
+                </Button>
+              ))}
+            </div>
           </div>
         }
       />
 
       <div className="relative flex min-h-0 flex-1 px-2 pb-2 pt-1">
         <div className="absolute inset-x-2 top-0 h-px bg-gradient-to-r from-transparent via-white/8 to-transparent" />
+        <div className="absolute right-4 top-3 z-10 hidden max-w-[360px] rounded-md border border-white/8 bg-black/28 px-3 py-2 shadow-[0_12px_40px_rgba(0,0,0,0.22)] 2xl:block">
+          <div className="flex items-center gap-2 text-[10px] uppercase tracking-[0.22em] text-muted-foreground">
+            <History className="size-3 text-foreground/55" />
+            History
+          </div>
+          <div className="mt-2 text-sm text-foreground/88">{historyLabel}</div>
+          <div className="mt-2 text-[11px] leading-5 text-muted-foreground">
+            {historyEntries.slice(0, 4).map((entry) => entry.label).join(' • ') || 'No edits yet.'}
+          </div>
+        </div>
         <Group
           orientation="vertical"
           defaultLayout={layout.vertical}
@@ -526,6 +584,48 @@ export default function App() {
                     onSeek={seekPlayback}
                     onStartFromPrompt={() => void sendChatMessage()}
                     project={currentProject}
+                    toolsRow={
+                      <div className="inline-flex h-5 items-center gap-0.5 rounded-[6px] border border-white/6 bg-black/14 px-1 py-0.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.03)]">
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => void undo()}
+                          disabled={!canUndo || isBusy}
+                          className="h-4 w-4 shrink-0 rounded-[3px] border border-[#7ea7ff]/18 bg-[#7ea7ff]/8 p-0 text-[#9bb8ff] hover:bg-[#7ea7ff]/14 hover:text-[#bfd0ff] disabled:border-white/6 disabled:bg-white/[0.02] disabled:text-muted-foreground"
+                          title="Undo"
+                        >
+                          <Undo2 className="size-2.25" />
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => void redo()}
+                          disabled={!canRedo || isBusy}
+                          className="h-4 w-4 shrink-0 rounded-[3px] border border-[#7ea7ff]/18 bg-[#7ea7ff]/8 p-0 text-[#9bb8ff] hover:bg-[#7ea7ff]/14 hover:text-[#bfd0ff] disabled:border-white/6 disabled:bg-white/[0.02] disabled:text-muted-foreground"
+                          title="Redo"
+                        >
+                          <Redo2 className="size-2.25" />
+                        </Button>
+                        <div className="mx-0.5 h-2.5 w-px shrink-0 bg-white/8" />
+                        {[
+                          { label: 'Cut', icon: Scissors },
+                          { label: 'Copy', icon: Copy },
+                          { label: 'Paste', icon: Clipboard },
+                          { label: 'Duplicate', icon: PlusSquare }
+                        ].map(({ label, icon: Icon }) => (
+                          <Button
+                            key={label}
+                            variant="ghost"
+                            size="sm"
+                            disabled
+                            className="h-4 w-4 shrink-0 rounded-[3px] border border-white/6 bg-white/[0.02] p-0 text-muted-foreground"
+                            title={`${label} coming soon`}
+                          >
+                            <Icon className="size-2.25" />
+                          </Button>
+                        ))}
+                      </div>
+                    }
                   />
                 </PanelSurface>
               </Panel>
