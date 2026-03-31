@@ -14,7 +14,11 @@ const AUDIO_INSTRUMENT_IDS: AudioInstrumentId[] = [
   'fallback_bass',
   'fallback_piano',
   'fallback_pad',
+  'fallback_lead',
+  'fallback_percussion',
   'fallback_strings',
+  'fallback_guitar',
+  'fallback_ambient',
   'fallback_vocals',
   'fallback_fx',
   'fallback_generic'
@@ -28,10 +32,19 @@ export function defaultInstrumentForTrackType(type: TrackType): AudioInstrumentI
       return 'electric_bass_finger';
     case 'piano':
       return 'acoustic_grand_piano';
+    case 'pads':
     case 'synth':
       return 'pad_2_warm';
+    case 'lead':
+      return 'fallback_lead';
+    case 'percussion':
+      return 'fallback_percussion';
     case 'strings':
       return 'string_ensemble_1';
+    case 'guitar':
+      return 'acoustic_guitar_nylon';
+    case 'ambient':
+      return 'fallback_ambient';
     case 'vocals':
       return 'choir_aahs';
     case 'fx':

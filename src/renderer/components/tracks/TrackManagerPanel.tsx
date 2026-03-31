@@ -14,7 +14,7 @@ interface TrackManagerPanelProps {
   tracks: Track[];
 }
 
-const ADD_TRACK_TYPES: TrackType[] = ['drums', 'bass', 'piano', 'synth', 'strings', 'fx'];
+const ADD_TRACK_TYPES: TrackType[] = ['drums', 'percussion', 'bass', 'piano', 'pads', 'lead', 'guitar', 'strings', 'ambient', 'fx'];
 
 function formatPan(pan: number): string {
   if (pan === 0) {

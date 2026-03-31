@@ -131,6 +131,24 @@ class AudioEngine {
     this.scheduledEventIds = [];
   }
 
+  clear(): void {
+    this.loadToken += 1;
+    this.transport.stop();
+    this.cancelScheduledEvents();
+    this.disposeVoices();
+    this.clearPlayheadInterval();
+
+    this.publish({
+      ...this.clearErrorState(),
+      isReady: false,
+      isPlaying: false,
+      isLoadingVoices: false,
+      currentPlayhead: 0,
+      currentTimeSeconds: 0,
+      engineMode: 'synth'
+    });
+  }
+
   private scheduleProject(project: MusicProject, preferredVoices?: Map<string, TrackVoice>): void {
     const resumePlayback = this.transport.state === 'started';
     const resumeSeconds = this.transport.seconds;
@@ -274,6 +292,7 @@ class AudioEngine {
     console.log('[AudioEngine] Loading project', {
       projectId: project.id,
       updatedAt: project.updatedAt,
+      midiGenerationTimestamp: project.metadata.midiGenerationTimestamp,
       trackClipCounts
     });
 

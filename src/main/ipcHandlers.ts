@@ -220,7 +220,11 @@ async function handleInterpretPrompt(
         : `Fallback (${response.model ?? 'rule-based'})`;
     return ok(response, `Interpreted with ${providerLabel}.`);
   } catch (error) {
-    return failure(null, error, 'Unable to interpret that prompt right now.');
+    return failure(
+      null,
+      error,
+      error instanceof Error ? error.message : 'Unable to interpret that prompt right now.'
+    );
   }
 }
 

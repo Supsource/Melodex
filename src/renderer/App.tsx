@@ -5,7 +5,6 @@ import {
   Copy,
   Download,
   FolderOpen,
-  History,
   Pause,
   Scissors,
   Play,
@@ -113,8 +112,6 @@ export default function App() {
   const currentProject = useAppStore((state) => state.currentProject);
   const draft = useAppStore((state) => state.draft);
   const generationStage = useAppStore((state) => state.generationStage);
-  const historyEntries = useAppStore((state) => state.historyEntries);
-  const historyLabel = useAppStore((state) => state.historyLabel);
   const initializeApp = useAppStore((state) => state.initializeApp);
   const isDirty = useAppStore((state) => state.isDirty);
   const isExporting = useAppStore((state) => state.isExporting);
@@ -480,10 +477,6 @@ export default function App() {
       <div className="pointer-events-none absolute inset-0 bg-[linear-gradient(180deg,rgba(255,255,255,0.02),transparent_14%)]" />
       <AppHeader
         appInfo={appInfo}
-        canRedo={canRedo}
-        canUndo={canUndo}
-        historyCount={historyEntries.length}
-        historyLabel={historyLabel}
         project={currentProject}
         statusLine={statusLine}
         quickActions={
@@ -544,16 +537,6 @@ export default function App() {
 
       <div className="relative flex min-h-0 flex-1 px-2 pb-2 pt-1">
         <div className="absolute inset-x-2 top-0 h-px bg-gradient-to-r from-transparent via-white/8 to-transparent" />
-        <div className="absolute right-4 top-3 z-10 hidden max-w-[360px] rounded-md border border-white/8 bg-black/28 px-3 py-2 shadow-[0_12px_40px_rgba(0,0,0,0.22)] 2xl:block">
-          <div className="flex items-center gap-2 text-[10px] uppercase tracking-[0.22em] text-muted-foreground">
-            <History className="size-3 text-foreground/55" />
-            History
-          </div>
-          <div className="mt-2 text-sm text-foreground/88">{historyLabel}</div>
-          <div className="mt-2 text-[11px] leading-5 text-muted-foreground">
-            {historyEntries.slice(0, 4).map((entry) => entry.label).join(' • ') || 'No edits yet.'}
-          </div>
-        </div>
         <Group
           orientation="vertical"
           defaultLayout={layout.vertical}

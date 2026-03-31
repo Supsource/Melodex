@@ -1,0 +1,156 @@
+import type { ArrangementSection } from '../common/types';
+import { generateSectionInstrumentation } from './sectionInstrumentation';
+
+type GeneratorStyle = 'lofi' | 'hiphop' | 'cinematic';
+type GeneratorMood = 'chill' | 'focused' | 'emotional' | 'energetic';
+
+interface ArrangementSectionPlan {
+  section: ArrangementSection;
+  intensity: number;
+  noteDensity: number;
+  drumComplexity: number;
+  instrumentation: string[];
+}
+
+export interface ArrangementPlan {
+  sections: ArrangementSectionPlan[];
+}
+
+const SECTION_ORDER: ArrangementSection[] = ['intro', 'verse', 'chorus', 'bridge', 'outro'];
+
+const SECTION_WEIGHTS: Record<ArrangementSection, number> = {
+  intro: 1,
+  verse: 3,
+  chorus: 3,
+  bridge: 1.5,
+  outro: 1.5
+};
+
+const SECTION_MINIMUMS: Record<ArrangementSection, number> = {
+  intro: 2,
+  verse: 4,
+  chorus: 4,
+  bridge: 2,
+  outro: 2
+};
+
+const BASE_ARRANGEMENTS: Record<GeneratorStyle, Record<ArrangementSection, Omit<ArrangementSectionPlan, 'section'>>> = {
+  lofi: {
+    intro: { intensity: 0.36, noteDensity: 0.3, drumComplexity: 0.12, instrumentation: ['pads', 'piano', 'fx'] },
+    verse: { intensity: 0.62, noteDensity: 0.52, drumComplexity: 0.48, instrumentation: ['drums', 'bass', 'piano', 'pads'] },
+    chorus: { intensity: 0.9, noteDensity: 0.82, drumComplexity: 0.84, instrumentation: ['drums', 'bass', 'piano', 'pads', 'fx'] },
+    bridge: { intensity: 0.72, noteDensity: 0.56, drumComplexity: 0.36, instrumentation: ['bass', 'pads', 'fx'] },
+    outro: { intensity: 0.34, noteDensity: 0.24, drumComplexity: 0.14, instrumentation: ['piano', 'pads', 'fx'] }
+  },
+  hiphop: {
+    intro: { intensity: 0.42, noteDensity: 0.28, drumComplexity: 0.18, instrumentation: ['piano', 'fx'] },
+    verse: { intensity: 0.7, noteDensity: 0.56, drumComplexity: 0.62, instrumentation: ['drums', 'bass', 'piano', 'pads'] },
+    chorus: { intensity: 0.96, noteDensity: 0.86, drumComplexity: 0.92, instrumentation: ['drums', 'bass', 'piano', 'pads', 'fx'] },
+    bridge: { intensity: 0.76, noteDensity: 0.54, drumComplexity: 0.42, instrumentation: ['bass', 'pads', 'fx'] },
+    outro: { intensity: 0.38, noteDensity: 0.26, drumComplexity: 0.16, instrumentation: ['piano', 'pads', 'fx'] }
+  },
+  cinematic: {
+    intro: { intensity: 0.4, noteDensity: 0.26, drumComplexity: 0.1, instrumentation: ['piano', 'pads', 'fx'] },
+    verse: { intensity: 0.64, noteDensity: 0.48, drumComplexity: 0.42, instrumentation: ['bass', 'piano', 'strings', 'fx'] },
+    chorus: { intensity: 0.94, noteDensity: 0.78, drumComplexity: 0.78, instrumentation: ['drums', 'bass', 'piano', 'strings', 'fx'] },
+    bridge: { intensity: 0.74, noteDensity: 0.44, drumComplexity: 0.24, instrumentation: ['pads', 'strings', 'fx'] },
+    outro: { intensity: 0.36, noteDensity: 0.22, drumComplexity: 0.08, instrumentation: ['piano', 'strings', 'fx'] }
+  }
+};
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(Math.max(value, min), max);
+}
+
+function unique(values: string[]): string[] {
+  return [...new Set(values)];
+}
+
+function moodBias(mood: GeneratorMood): { intensity: number; density: number; drum: number; additions: string[] } {
+  if (mood === 'energetic') {
+    return { intensity: 0.08, density: 0.08, drum: 0.1, additions: ['lead', 'percussion'] };
+  }
+
+  if (mood === 'emotional') {
+    return { intensity: 0.04, density: 0.02, drum: -0.06, additions: ['strings', 'ambient'] };
+  }
+
+  if (mood === 'focused') {
+    return { intensity: 0.02, density: 0.04, drum: 0.02, additions: ['piano'] };
+  }
+
+  return { intensity: -0.02, density: -0.02, drum: -0.04, additions: ['pads', 'ambient'] };
+}
+
+export function generateSectionLengths(durationBars: number): Record<ArrangementSection, number> {
+  const targetBars = Math.max(14, Math.round(durationBars));
+  const minimumTotal = SECTION_ORDER.reduce((total, section) => total + SECTION_MINIMUMS[section], 0);
+  const remainingBars = Math.max(0, targetBars - minimumTotal);
+  const weightTotal = SECTION_ORDER.reduce((total, section) => total + SECTION_WEIGHTS[section], 0);
+  const lengths = Object.fromEntries(
+    SECTION_ORDER.map((section) => [section, SECTION_MINIMUMS[section]])
+  ) as Record<ArrangementSection, number>;
+
+  if (remainingBars === 0) {
+    return lengths;
+  }
+
+  const exactExtras = SECTION_ORDER.map((section) => ({
+    section,
+    exact: remainingBars * (SECTION_WEIGHTS[section] / weightTotal)
+  }));
+
+  let assigned = 0;
+
+  exactExtras.forEach(({ section, exact }) => {
+    const wholeBars = Math.floor(exact);
+    lengths[section] += wholeBars;
+    assigned += wholeBars;
+  });
+
+  let leftover = remainingBars - assigned;
+
+  exactExtras
+    .sort((left, right) => (right.exact % 1) - (left.exact % 1))
+    .forEach(({ section }) => {
+      if (leftover <= 0) {
+        return;
+      }
+
+      lengths[section] += 1;
+      leftover -= 1;
+    });
+
+  return lengths;
+}
+
+export function generateArrangementPlan(
+  style: GeneratorStyle,
+  mood: GeneratorMood,
+  durationBars: number
+): ArrangementPlan {
+  const basePlan = BASE_ARRANGEMENTS[style] ?? BASE_ARRANGEMENTS.lofi;
+  const bias = moodBias(mood);
+  const shortForm = durationBars <= 16;
+
+  return {
+    sections: SECTION_ORDER.map((section) => {
+      const profile = basePlan[section];
+      const intensityBump = section === 'chorus' ? 0.04 : section === 'outro' ? -0.03 : 0;
+      const densityBump = section === 'intro' ? -0.04 : section === 'chorus' ? 0.05 : 0;
+      const shortFormReduction = shortForm && section === 'bridge' ? 0.08 : 0;
+      const instrumentation = unique([
+        ...generateSectionInstrumentation(section, style, mood, `${style}:${mood}:${durationBars}:${section}`),
+        ...(section === 'chorus' ? bias.additions : section === 'bridge' && mood === 'emotional' ? ['strings'] : [])
+      ]);
+
+      return {
+        section,
+        intensity: clamp(profile.intensity + bias.intensity + intensityBump - shortFormReduction, 0.2, 1),
+        noteDensity: clamp(profile.noteDensity + bias.density + densityBump - shortFormReduction * 0.5, 0.16, 1),
+        drumComplexity: clamp(profile.drumComplexity + bias.drum + (section === 'bridge' ? -0.08 : 0), 0.08, 1),
+        instrumentation
+      };
+    })
+  };
+}

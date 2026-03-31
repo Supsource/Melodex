@@ -57,7 +57,7 @@ Music understanding rules:
 - Understand genre, BPM, key, groove, mood, harmony, dynamics, texture, arrangement arcs, and section lift.
 - Strongly map prompts about verse / chorus / drop / bridge / intro / outro into section-aware actions.
 - Supported sections: intro, verse, chorus, bridge, outro.
-- Supported track types: drums, bass, piano, synth, strings, vocals, fx, other.
+- Supported track types: drums, percussion, bass, piano, pads, lead, strings, guitar, ambient, fx, synth, vocals, other.
 - Supported style values: lofi, hiphop, cinematic.
 - Supported moods: chill, focused, emotional, energetic.
 - Rich parameters are encouraged inside action.parameters when they help generation quality.
@@ -258,9 +258,14 @@ function detectSection(prompt: string): ArrangementSection | undefined {
 function detectTrackType(prompt: string): TrackType | undefined {
   const lowered = prompt.toLowerCase();
   if (lowered.includes('drum') || lowered.includes('beat') || lowered.includes('kick') || lowered.includes('snare')) return 'drums';
+  if (lowered.includes('perc') || lowered.includes('shaker') || lowered.includes('rim') || lowered.includes('tamb')) return 'percussion';
   if (lowered.includes('bass')) return 'bass';
   if (lowered.includes('piano') || lowered.includes('keys') || lowered.includes('chord')) return 'piano';
-  if (lowered.includes('pad') || lowered.includes('synth')) return 'synth';
+  if (lowered.includes('pad')) return 'pads';
+  if (lowered.includes('lead') || lowered.includes('melody') || lowered.includes('hook')) return 'lead';
+  if (lowered.includes('guitar') || lowered.includes('strum') || lowered.includes('pluck')) return 'guitar';
+  if (lowered.includes('ambient') || lowered.includes('atmos') || lowered.includes('drone')) return 'ambient';
+  if (lowered.includes('synth')) return 'pads';
   if (lowered.includes('string')) return 'strings';
   if (lowered.includes('vocal')) return 'vocals';
   if (lowered.includes('fx') || lowered.includes('texture')) return 'fx';
@@ -361,7 +366,11 @@ function toJsonRecord(value: Record<string, unknown>): Record<string, JsonValue>
 }
 
 function hasTrack(project: MusicProject, type: TrackType): boolean {
-  return project.tracks.some((track) => track.type === type);
+  return project.tracks.some((track) => (
+    track.type === type ||
+    (type === 'pads' && track.type === 'synth') ||
+    (type === 'lead' && track.type === 'vocals')
+  ));
 }
 
 function buildPromptContext(prompt: string, currentProject: MusicProject): string {
@@ -491,7 +500,7 @@ function fallbackInterpretPrompt(prompt: string, currentProject: MusicProject, w
         ...(section ? { section } : {}),
         mood,
         texture: lowered.includes('emotional') ? 'expressive' : lowered.includes('texture') ? 'atmospheric' : 'supportive',
-        padStyle: requestedTrack === 'strings' ? 'bowed emotional lift' : requestedTrack === 'synth' ? 'slow attack tape pad' : undefined,
+        padStyle: requestedTrack === 'strings' ? 'bowed emotional lift' : requestedTrack === 'pads' ? 'slow attack tape pad' : undefined,
         progression: requestedTrack === 'strings' && section === 'chorus' ? buildRichLofiProgression(prompt, key) : undefined
       }),
       reasoning: 'The prompt asks for a new arrangement layer.'
@@ -507,7 +516,7 @@ function fallbackInterpretPrompt(prompt: string, currentProject: MusicProject, w
   ) {
     const requestedTrack =
       trackType ??
-      (lowered.includes('punchier') ? 'drums' : lowered.includes('jazzy') ? 'piano' : lowered.includes('emotional') ? 'strings' : 'synth');
+      (lowered.includes('punchier') ? 'drums' : lowered.includes('jazzy') ? 'piano' : lowered.includes('emotional') ? 'strings' : 'pads');
 
     actions.push({
       type: 'adjust_track',
@@ -561,7 +570,9 @@ function fallbackInterpretPrompt(prompt: string, currentProject: MusicProject, w
   }
 
   if (actions.some((action) => action.type === 'create_song')) {
-    for (const coreTrack of ['drums', 'bass', 'piano', genre === 'cinematic' ? 'strings' : 'synth'] as TrackType[]) {
+    for (const coreTrack of (genre === 'cinematic'
+      ? ['drums', 'percussion', 'bass', 'piano', 'pads', 'lead', 'strings', 'ambient', 'fx']
+      : ['drums', 'percussion', 'bass', 'piano', 'pads', 'lead', 'guitar', 'ambient', 'fx']) as TrackType[]) {
       if (!hasTrack(currentProject, coreTrack)) {
         actions.push({
           type: 'add_instrument',
@@ -648,6 +659,10 @@ async function tryGemini(prompt: string, currentProject: MusicProject): Promise<
   );
 
   if (!response.ok) {
+    if (response.status === 429) {
+      throw new Error('Gemini request failed with 429 (rate limit or quota exceeded).');
+    }
+
     throw new Error(`Gemini request failed with ${response.status}.`);
   }
 
@@ -726,7 +741,8 @@ export async function interpretPrompt(prompt: string, currentProject: MusicProje
   }
 
   if (availableProviderCount > 0) {
-    throw new Error(errors.join(' '));
+    console.warn('[AI Interpreter] Falling back to rule-based planning', errors);
+    return fallbackInterpretPrompt(prompt, currentProject, errors);
   }
 
   return fallbackInterpretPrompt(prompt, currentProject, errors);

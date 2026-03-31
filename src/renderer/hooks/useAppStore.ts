@@ -75,10 +75,15 @@ interface AppState {
 
 const DEFAULT_TRACK_COLORS: Record<TrackType, string> = {
   drums: '#ff7a59',
+  percussion: '#ff9b71',
   bass: '#58d5ff',
   piano: '#ffd166',
+  pads: '#b785ff',
+  lead: '#ff9ecf',
+  guitar: '#ffcf7d',
   synth: '#b785ff',
   strings: '#7fe7c4',
+  ambient: '#62c8a7',
   vocals: '#ff9ecf',
   fx: '#45d483',
   other: '#9aa3b2'
@@ -111,10 +116,15 @@ function createMessage(role: ChatMessage['role'], content: string): ChatMessage 
 function createTrack(type: TrackType = 'other'): Track {
   const names: Record<TrackType, string> = {
     drums: 'Drums',
+    percussion: 'Percussion',
     bass: 'Bass',
     piano: 'Piano',
+    pads: 'Pads',
+    lead: 'Lead',
+    guitar: 'Guitar',
     synth: 'Synth',
     strings: 'Strings',
+    ambient: 'Ambient',
     vocals: 'Vocals',
     fx: 'FX',
     other: 'Track'
@@ -126,13 +136,13 @@ function createTrack(type: TrackType = 'other'): Track {
     type,
     instrumentId: defaultInstrumentForTrackType(type),
     color: DEFAULT_TRACK_COLORS[type],
-    volume: type === 'fx' ? -10 : -6,
+    volume: type === 'drums' ? -3 : type === 'bass' ? -4 : type === 'fx' || type === 'ambient' ? -10 : -6,
     pan: 0,
     muted: false,
     solo: false,
     midiData: {
       clips: [],
-      template: 'lofi',
+      template: type === 'drums' || type === 'percussion' || type === 'lead' ? 'hiphop' : type === 'strings' || type === 'ambient' ? 'cinematic' : 'lofi',
       noteDensity: 0.58,
       intensity: 0.72,
       registerHint: 'mid',
@@ -181,6 +191,11 @@ function describeGenerationDebug(project: MusicProject): string {
   }
 
   const lines = ['Generation debug:'];
+  if (Array.isArray(summary.regeneratedTracks) && summary.regeneratedTracks.length > 0) {
+    lines.push(
+      `Regenerated MIDI for ${summary.regeneratedTracks.join(', ')}. Chord progression: ${(summary.progression ?? []).join(' -> ') || 'n/a'}. Drum notes: ${summary.drumNoteCountAfter ?? 0}`
+    );
+  }
   lines.push(`Applied actions: ${summary.appliedActionCount ?? 0}`);
 
   if (Array.isArray(summary.progression) && summary.progression.length > 0) {
@@ -228,6 +243,11 @@ async function reloadAudio(project: MusicProject | null): Promise<void> {
     return;
   }
 
+  console.log('Reloading audio engine with new MIDI data', {
+    projectId: project.id,
+    updatedAt: project.updatedAt,
+    midiGenerationTimestamp: project.metadata.midiGenerationTimestamp
+  });
   console.log('[AppStore] Reloading audio with project', {
     projectId: project.id,
     updatedAt: project.updatedAt,
@@ -239,6 +259,7 @@ async function reloadAudio(project: MusicProject | null): Promise<void> {
     }))
   });
 
+  audioEngine.clear();
   await audioEngine.loadProject(project);
 }
 
@@ -283,7 +304,7 @@ async function executePrompt(prompt: string): Promise<void> {
     const interpretation = await api.ai.interpretPrompt(prompt, project);
 
     if (!interpretation.success || interpretation.data === null) {
-      throw new Error(interpretation.message);
+      throw new Error(interpretation.error ?? interpretation.message);
     }
 
     useAppStore.setState({

@@ -13,6 +13,12 @@ export interface DrumVoices {
   hat: Tone.MetalSynth;
 }
 
+export interface PercussionVoices {
+  shaker: Tone.MetalSynth;
+  rim: Tone.NoiseSynth;
+  tambourine: Tone.MetalSynth;
+}
+
 export interface OutputChain {
   gainNode: GainNode;
   pannerNode: StereoPannerNode;
@@ -44,7 +50,14 @@ export interface SoundfontTrackVoice {
   output: OutputChain;
 }
 
-export type TrackVoice = ToneTrackVoice | DrumTrackVoice | SoundfontTrackVoice;
+export interface PercussionTrackVoice {
+  kind: 'percussion';
+  instrumentId: AudioInstrumentId;
+  percussion: PercussionVoices;
+  output: OutputChain;
+}
+
+export type TrackVoice = ToneTrackVoice | DrumTrackVoice | PercussionTrackVoice | SoundfontTrackVoice;
 
 const SOUND_FONT_FORMAT = 'mp3';
 const SOUND_FONT_FAMILY = 'MusyngKite';
@@ -94,6 +107,27 @@ function createDrumVoices(): DrumVoices {
   };
 }
 
+function createPercussionVoices(): PercussionVoices {
+  return {
+    shaker: new Tone.MetalSynth({
+      harmonicity: 7.5,
+      resonance: 1800,
+      modulationIndex: 18,
+      envelope: { attack: 0.001, decay: 0.08, release: 0.03 }
+    }),
+    rim: new Tone.NoiseSynth({
+      noise: { type: 'pink' },
+      envelope: { attack: 0.001, decay: 0.05, sustain: 0, release: 0.02 }
+    }),
+    tambourine: new Tone.MetalSynth({
+      harmonicity: 6.1,
+      resonance: 2400,
+      modulationIndex: 22,
+      envelope: { attack: 0.001, decay: 0.12, release: 0.04 }
+    })
+  };
+}
+
 export function createFallbackVoice(track: Track, context: AudioNodeContext, destination: AudioNode): TrackVoice {
   const output = createOutputChain(context, track, destination);
   const instrumentId = track.instrumentId;
@@ -108,6 +142,20 @@ export function createFallbackVoice(track: Track, context: AudioNodeContext, des
       kind: 'drums',
       instrumentId: 'fallback_drums',
       drums,
+      output
+    };
+  }
+
+  if (track.type === 'percussion' || instrumentId === 'fallback_percussion') {
+    const percussion = createPercussionVoices();
+    percussion.shaker.connect(output.pannerNode);
+    percussion.rim.connect(output.pannerNode);
+    percussion.tambourine.connect(output.pannerNode);
+
+    return {
+      kind: 'percussion',
+      instrumentId: 'fallback_percussion',
+      percussion,
       output
     };
   }
@@ -149,7 +197,7 @@ export function createFallbackVoice(track: Track, context: AudioNodeContext, des
     };
   }
 
-  if (track.type === 'synth' || instrumentId === 'fallback_pad') {
+  if (track.type === 'pads' || track.type === 'synth' || instrumentId === 'fallback_pad') {
     const synth = new Tone.PolySynth(Tone.AMSynth, {
       harmonicity: 1.5,
       envelope: { attack: 0.28, decay: 0.18, sustain: 0.5, release: 1.6 }
@@ -158,6 +206,20 @@ export function createFallbackVoice(track: Track, context: AudioNodeContext, des
     return {
       kind: 'tone',
       instrumentId: 'fallback_pad',
+      synth,
+      output
+    };
+  }
+
+  if (track.type === 'lead' || instrumentId === 'fallback_lead') {
+    const synth = new Tone.PolySynth(Tone.Synth, {
+      oscillator: { type: 'sawtooth' },
+      envelope: { attack: 0.01, decay: 0.12, sustain: 0.24, release: 0.45 }
+    }).connect(output.pannerNode);
+
+    return {
+      kind: 'tone',
+      instrumentId: 'fallback_lead',
       synth,
       output
     };
@@ -172,6 +234,34 @@ export function createFallbackVoice(track: Track, context: AudioNodeContext, des
     return {
       kind: 'tone',
       instrumentId: 'fallback_strings',
+      synth,
+      output
+    };
+  }
+
+  if (track.type === 'guitar' || instrumentId === 'fallback_guitar') {
+    const synth = new Tone.PolySynth(Tone.Synth, {
+      oscillator: { type: 'triangle' },
+      envelope: { attack: 0.002, decay: 0.18, sustain: 0.08, release: 0.42 }
+    }).connect(output.pannerNode);
+
+    return {
+      kind: 'tone',
+      instrumentId: 'fallback_guitar',
+      synth,
+      output
+    };
+  }
+
+  if (track.type === 'ambient' || instrumentId === 'fallback_ambient') {
+    const synth = new Tone.PolySynth(Tone.FMSynth, {
+      harmonicity: 1.2,
+      envelope: { attack: 0.45, decay: 0.24, sustain: 0.7, release: 2.6 }
+    }).connect(output.pannerNode);
+
+    return {
+      kind: 'tone',
+      instrumentId: 'fallback_ambient',
       synth,
       output
     };
@@ -264,6 +354,12 @@ export function disposeVoice(voice: TrackVoice): void {
     voice.drums.hat.dispose();
   }
 
+  if (voice.kind === 'percussion') {
+    voice.percussion.shaker.dispose();
+    voice.percussion.rim.dispose();
+    voice.percussion.tambourine.dispose();
+  }
+
   if (voice.kind === 'soundfont') {
     voice.player.stop();
   }
@@ -286,12 +382,31 @@ function triggerDrum(noteEvent: MidiNoteEvent, drums: DrumVoices, time: number):
   drums.hat.triggerAttackRelease('16n', time, clamp(noteEvent.velocity * 0.8, 0.05, 1));
 }
 
+function triggerPercussion(noteEvent: MidiNoteEvent, percussion: PercussionVoices, time: number): void {
+  if (noteEvent.midi <= 37) {
+    percussion.rim.triggerAttackRelease(0.06, time, clamp(noteEvent.velocity, 0.05, 1));
+    return;
+  }
+
+  if (noteEvent.midi <= 55) {
+    percussion.shaker.triggerAttackRelease('32n', time, clamp(noteEvent.velocity * 0.85, 0.05, 1));
+    return;
+  }
+
+  percussion.tambourine.triggerAttackRelease('16n', time, clamp(noteEvent.velocity * 0.9, 0.05, 1));
+}
+
 export function triggerVoice(voice: TrackVoice, noteEvent: MidiNoteEvent, bpm: number, time: number): void {
   const durationSeconds = Math.max(0.04, barsToSeconds(noteEvent.duration, bpm));
   const velocity = clamp(noteEvent.velocity, 0.05, 1);
 
   if (voice.kind === 'drums') {
     triggerDrum(noteEvent, voice.drums, time);
+    return;
+  }
+
+  if (voice.kind === 'percussion') {
+    triggerPercussion(noteEvent, voice.percussion, time);
     return;
   }
 

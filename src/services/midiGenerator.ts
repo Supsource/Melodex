@@ -1,0 +1,1392 @@
+import type {
+  ArrangementSection,
+  JsonValue,
+  MidiClip,
+  MidiNoteEvent,
+  MusicProject,
+  Track,
+  TrackType,
+  TrackMidiData
+} from '../common/types';
+import { defaultInstrumentForTrackType } from '../common/audio';
+import { generateArrangementPlan, generateSectionLengths, type ArrangementPlan } from '../musicEngine/arrangementEngine';
+import { applyGrooveHumanization, deterministicRange, deterministicUnit } from '../musicEngine/grooveHumanizer';
+import { generateSectionInstrumentation } from '../musicEngine/sectionInstrumentation';
+
+interface ArrangementSectionConfig {
+  section: ArrangementSection;
+  barStart: number;
+  barLength: number;
+}
+
+interface DrumPatternRecipe {
+  kick?: number[];
+  snare?: number[];
+  hat?: number[];
+  ghostSnare?: number[];
+  swing?: number;
+}
+
+interface VelocityProfileRecipe {
+  drums?: number[];
+  chords?: number[];
+  bass?: number[];
+  texture?: number[];
+}
+
+interface SectionRecipe {
+  durationBars?: number;
+  intensity?: number;
+  noteDensity?: number;
+  drumComplexity?: number;
+  velocityScale?: number;
+  swing?: number;
+}
+
+interface GenerationRecipe {
+  progression?: string[];
+  chordStyle?: string;
+  drumPattern?: DrumPatternRecipe;
+  bassStyle?: string;
+  padStyle?: string;
+  melodyIdea?: string;
+  velocityProfile?: VelocityProfileRecipe;
+  sections?: Partial<Record<ArrangementSection, SectionRecipe>>;
+}
+
+interface GenerateMidiOptions {
+  style: 'lofi' | 'hiphop' | 'cinematic';
+  targetTrackIds?: string[];
+  targetSections?: ArrangementSection[];
+  intensity?: number;
+  noteDensity?: number;
+  drumComplexity?: number;
+  mood?: 'chill' | 'focused' | 'emotional' | 'energetic';
+  harmonicStyle?: 'standard' | 'jazzy';
+  recipe?: GenerationRecipe;
+}
+
+interface TrackGenerationState {
+  style: 'lofi' | 'hiphop' | 'cinematic';
+  mood: 'chill' | 'focused' | 'emotional' | 'energetic';
+  harmonicStyle: 'standard' | 'jazzy';
+  intensity: number;
+  noteDensity: number;
+  drumComplexity: number;
+  registerHint: 'low' | 'mid' | 'high';
+  recipe: GenerationRecipe;
+}
+
+type ArrangementProfile = ArrangementPlan['sections'][number];
+
+const SECTION_ORDER: ArrangementSection[] = ['intro', 'verse', 'chorus', 'bridge', 'outro'];
+
+const NOTE_TO_SEMITONE: Record<string, number> = {
+  C: 0,
+  'C#': 1,
+  Db: 1,
+  D: 2,
+  'D#': 3,
+  Eb: 3,
+  E: 4,
+  F: 5,
+  'F#': 6,
+  Gb: 6,
+  G: 7,
+  'G#': 8,
+  Ab: 8,
+  A: 9,
+  'A#': 10,
+  Bb: 10,
+  B: 11
+};
+
+interface GeneratedTrackBlueprint {
+  name: string;
+  color: string;
+  volume: number;
+  pan: number;
+  template: NonNullable<TrackMidiData['template']>;
+  noteDensity: number;
+  intensity: number;
+  drumComplexity?: number;
+  registerHint: 'low' | 'mid' | 'high';
+}
+
+const AUTO_TRACK_ORDER: TrackType[] = ['drums', 'percussion', 'bass', 'piano', 'pads', 'guitar', 'lead', 'strings', 'ambient', 'fx'];
+
+const GENERATED_TRACK_BLUEPRINTS: Record<TrackType, GeneratedTrackBlueprint> = {
+  drums: { name: 'Drums', color: '#ff7a59', volume: -3, pan: 0, template: 'hiphop', noteDensity: 0.7, intensity: 0.82, drumComplexity: 0.72, registerHint: 'mid' },
+  percussion: { name: 'Percussion', color: '#ff9b71', volume: -8, pan: 0.12, template: 'hiphop', noteDensity: 0.54, intensity: 0.66, drumComplexity: 0.62, registerHint: 'mid' },
+  bass: { name: 'Bass', color: '#58d5ff', volume: -4, pan: 0, template: 'lofi', noteDensity: 0.54, intensity: 0.72, registerHint: 'low' },
+  piano: { name: 'Piano', color: '#ffd166', volume: -5, pan: -0.12, template: 'lofi', noteDensity: 0.6, intensity: 0.76, registerHint: 'mid' },
+  pads: { name: 'Pads', color: '#b785ff', volume: -7, pan: 0.14, template: 'lofi', noteDensity: 0.42, intensity: 0.66, registerHint: 'mid' },
+  lead: { name: 'Lead', color: '#ff9ecf', volume: -7, pan: 0.02, template: 'hiphop', noteDensity: 0.52, intensity: 0.78, registerHint: 'high' },
+  guitar: { name: 'Guitar', color: '#ffcf7d', volume: -7, pan: -0.18, template: 'lofi', noteDensity: 0.5, intensity: 0.68, registerHint: 'mid' },
+  synth: { name: 'Synth', color: '#b785ff', volume: -7, pan: 0.12, template: 'lofi', noteDensity: 0.48, intensity: 0.68, registerHint: 'mid' },
+  strings: { name: 'Strings', color: '#7fe7c4', volume: -6, pan: 0.1, template: 'cinematic', noteDensity: 0.44, intensity: 0.78, registerHint: 'high' },
+  ambient: { name: 'Ambient', color: '#62c8a7', volume: -11, pan: 0.18, template: 'cinematic', noteDensity: 0.22, intensity: 0.48, registerHint: 'high' },
+  vocals: { name: 'Vocals', color: '#ff9ecf', volume: -5, pan: 0.03, template: 'lofi', noteDensity: 0.4, intensity: 0.64, registerHint: 'high' },
+  fx: { name: 'FX', color: '#45d483', volume: -10, pan: 0.2, template: 'cinematic', noteDensity: 0.24, intensity: 0.46, registerHint: 'high' },
+  other: { name: 'Track', color: '#9aa3b2', volume: -6, pan: 0, template: 'lofi', noteDensity: 0.5, intensity: 0.6, registerHint: 'mid' }
+};
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(Math.max(value, min), max);
+}
+
+function normalizeNumber(value: unknown, fallback: number, min = 0.1, max = 1): number {
+  return typeof value === 'number' && Number.isFinite(value) ? clamp(value, min, max) : fallback;
+}
+
+function normalizeStringArray(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) {
+    return undefined;
+  }
+
+  const values = value.filter((entry): entry is string => typeof entry === 'string' && entry.trim().length > 0);
+  return values.length > 0 ? values : undefined;
+}
+
+function normalizeNumberArray(value: unknown): number[] | undefined {
+  if (!Array.isArray(value)) {
+    return undefined;
+  }
+
+  const values = value.filter((entry): entry is number => typeof entry === 'number' && Number.isFinite(entry));
+  return values.length > 0 ? values : undefined;
+}
+
+function jsonEqual(left: unknown, right: unknown): boolean {
+  return JSON.stringify(left ?? null) === JSON.stringify(right ?? null);
+}
+
+function mergeRecipe(base: GenerationRecipe, patch: GenerationRecipe): GenerationRecipe {
+  const mergedSections =
+    base.sections || patch.sections
+      ? Object.fromEntries(
+          SECTION_ORDER
+            .map((section) => [section, { ...(base.sections?.[section] ?? {}), ...(patch.sections?.[section] ?? {}) }] as const)
+            .filter(([, value]) => Object.keys(value as object).length > 0)
+        ) as Partial<Record<ArrangementSection, SectionRecipe>>
+      : undefined;
+
+  return {
+    ...base,
+    ...patch,
+    ...(base.drumPattern || patch.drumPattern
+      ? { drumPattern: { ...(base.drumPattern ?? {}), ...(patch.drumPattern ?? {}) } }
+      : {}),
+    ...(base.velocityProfile || patch.velocityProfile
+      ? { velocityProfile: { ...(base.velocityProfile ?? {}), ...(patch.velocityProfile ?? {}) } }
+      : {}),
+    ...(mergedSections ? { sections: mergedSections } : {})
+  };
+}
+
+function velocityProfileFromArray(values: number[], trackType: Track['type']): VelocityProfileRecipe {
+  if (trackType === 'drums' || trackType === 'percussion') return { drums: values };
+  if (trackType === 'bass') return { bass: values };
+  if (trackType === 'piano' || trackType === 'pads' || trackType === 'synth' || trackType === 'guitar') return { chords: values };
+  return { texture: values };
+}
+
+function recipeFromMidiData(midiData: TrackMidiData | undefined, trackType: Track['type']): GenerationRecipe {
+  const velocityArray = normalizeNumberArray(midiData?.velocityProfile);
+
+  return {
+    ...(Array.isArray(midiData?.chordProgression) ? { progression: midiData.chordProgression } : {}),
+    ...(typeof midiData?.chordStyle === 'string' ? { chordStyle: midiData.chordStyle } : {}),
+    ...(typeof midiData?.bassStyle === 'string' ? { bassStyle: midiData.bassStyle } : {}),
+    ...(typeof midiData?.padStyle === 'string' ? { padStyle: midiData.padStyle } : {}),
+    ...(typeof midiData?.melodyIdea === 'string' ? { melodyIdea: midiData.melodyIdea } : {}),
+    ...(midiData?.drumPattern && typeof midiData.drumPattern === 'object' ? { drumPattern: midiData.drumPattern as DrumPatternRecipe } : {}),
+    ...(velocityArray ? { velocityProfile: velocityProfileFromArray(velocityArray, trackType) } : {}),
+    ...(!velocityArray && midiData?.velocityProfile && typeof midiData.velocityProfile === 'object'
+      ? { velocityProfile: midiData.velocityProfile as VelocityProfileRecipe }
+      : {}),
+    ...(midiData?.sections && typeof midiData.sections === 'object' ? { sections: midiData.sections as Partial<Record<ArrangementSection, SectionRecipe>> } : {})
+  };
+}
+
+function recipeFromProject(project: MusicProject): GenerationRecipe {
+  const progression = normalizeStringArray(project.metadata.chordProgression);
+
+  return {
+    ...(progression ? { progression } : {}),
+    ...(typeof project.metadata.chordStyle === 'string' ? { chordStyle: project.metadata.chordStyle } : {}),
+    ...(typeof project.metadata.bassStyle === 'string' ? { bassStyle: project.metadata.bassStyle } : {}),
+    ...(typeof project.metadata.padStyle === 'string' ? { padStyle: project.metadata.padStyle } : {}),
+    ...(typeof project.metadata.melodyIdea === 'string' ? { melodyIdea: project.metadata.melodyIdea } : {}),
+    ...(project.metadata.drumPattern && typeof project.metadata.drumPattern === 'object' ? { drumPattern: project.metadata.drumPattern as DrumPatternRecipe } : {}),
+    ...(project.metadata.velocityProfile && typeof project.metadata.velocityProfile === 'object' ? { velocityProfile: project.metadata.velocityProfile as VelocityProfileRecipe } : {}),
+    ...(project.metadata.sections && typeof project.metadata.sections === 'object' ? { sections: project.metadata.sections as Partial<Record<ArrangementSection, SectionRecipe>> } : {})
+  };
+}
+
+function parseKey(key: string): { tonic: string; isMinor: boolean } {
+  const normalized = key.trim() || 'A Minor';
+  const [tonicRaw, modeRaw] = normalized.split(/\s+/);
+  const tonic = NOTE_TO_SEMITONE[tonicRaw ?? 'A'] !== undefined ? tonicRaw ?? 'A' : 'A';
+  const isMinor = modeRaw?.toLowerCase().includes('minor') ?? true;
+  return { tonic, isMinor };
+}
+
+function midiToPitch(midi: number): string {
+  const noteNames = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+  return `${noteNames[((midi % 12) + 12) % 12] ?? 'C'}${Math.floor(midi / 12) - 1}`;
+}
+
+function note(midi: number, time: number, duration: number, velocity: number): MidiNoteEvent {
+  return { id: crypto.randomUUID(), midi, pitch: midiToPitch(midi), time, duration, velocity: clamp(velocity, 0.12, 1) };
+}
+
+function getRootMidi(tonic: string, octave: number): number {
+  return 12 * (octave + 1) + (NOTE_TO_SEMITONE[tonic] ?? 9);
+}
+
+function parseChordSymbol(symbol: string, key: ReturnType<typeof parseKey>, octave: number): number[] {
+  const match = symbol.trim().match(/^([A-G](?:#|b)?)(maj|min|m|dim|aug|sus2|sus4|add)?(\d+)?([#b]\d+)?(?:\/([A-G](?:#|b)?))?$/i);
+
+  if (!match) {
+    const root = getRootMidi(key.tonic, octave);
+    return [root, root + (key.isMinor ? 3 : 4), root + 7];
+  }
+
+  const [, rootToken = key.tonic, qualityToken, extensionToken, alterationToken, slashToken] = match;
+  const rootName = rootToken[0]?.toUpperCase() + rootToken.slice(1);
+  const rootMidi = 12 * (octave + 1) + (NOTE_TO_SEMITONE[rootName] ?? NOTE_TO_SEMITONE[key.tonic] ?? 9);
+  const quality = (qualityToken ?? '').toLowerCase();
+  const intervals = quality === 'dim'
+    ? [0, 3, 6]
+    : quality === 'aug'
+      ? [0, 4, 8]
+      : quality === 'sus2'
+        ? [0, 2, 7]
+        : quality === 'sus4'
+          ? [0, 5, 7]
+          : quality === 'min' || quality === 'm'
+            ? [0, 3, 7]
+            : [0, 4, 7];
+
+  const notes = [...intervals];
+  const extension = extensionToken ? Number(extensionToken) : 0;
+
+  if (extension >= 7) notes.push(quality === 'min' || quality === 'm' ? 10 : 11);
+  if (extension >= 9) notes.push(14);
+  if (extension >= 11) notes.push(17);
+  if (extension >= 13) notes.push(21);
+  if (quality === 'add' && extension === 9) notes.push(14);
+  if (alterationToken === '#9') notes.push(15);
+  if (alterationToken === 'b9') notes.push(13);
+
+  const voiced = notes.map((interval) => rootMidi + interval).sort((a, b) => a - b);
+
+  if (slashToken) {
+    const bassName = slashToken[0]?.toUpperCase() + slashToken.slice(1);
+    const bassSemitone = NOTE_TO_SEMITONE[bassName];
+    if (bassSemitone !== undefined) voiced.unshift(12 * octave + bassSemitone);
+  }
+
+  return voiced;
+}
+
+function getFallbackProgression(key: ReturnType<typeof parseKey>, harmonicStyle: 'standard' | 'jazzy'): string[] {
+  const tonic = key.isMinor ? `${key.tonic}m` : key.tonic;
+  if (harmonicStyle === 'jazzy') {
+    return key.isMinor ? [`${tonic}9`, 'Dm9', 'G13', 'Cmaj7'] : [`${tonic}maj9`, 'E7#9', 'Am9', 'D13'];
+  }
+  return key.isMinor ? [`${tonic}m7`, 'Fmaj7', 'Cmaj7', 'G7'] : [`${tonic}maj7`, 'Am7', 'Dm7', 'G7'];
+}
+
+function resolveArrangement(project: MusicProject): ArrangementSectionConfig[] {
+  const sections = project.metadata.sections && typeof project.metadata.sections === 'object'
+    ? project.metadata.sections as Partial<Record<ArrangementSection, SectionRecipe>>
+    : {};
+  const defaults = generateSectionLengths(project.durationBars);
+  let barStart = 1;
+  const arrangement: ArrangementSectionConfig[] = [];
+
+  for (const section of SECTION_ORDER) {
+    const configuredLength = sections[section]?.durationBars;
+    const barLength = Math.max(0, Math.round(configuredLength ?? defaults[section] ?? 0));
+
+    if (barLength <= 0) {
+      continue;
+    }
+
+    arrangement.push({ section, barStart, barLength });
+    barStart += barLength;
+  }
+
+  if (arrangement.length === 0) {
+    arrangement.push({ section: 'verse', barStart: 1, barLength: Math.max(8, project.durationBars) });
+  }
+
+  return arrangement;
+}
+
+function sectionDefaults(section: ArrangementSection): SectionRecipe {
+  if (section === 'intro') return { intensity: 0.4, noteDensity: 0.34, drumComplexity: 0.18, velocityScale: 0.82, swing: 0.04 };
+  if (section === 'chorus') return { intensity: 0.94, noteDensity: 0.84, drumComplexity: 0.9, velocityScale: 1.1, swing: 0.11 };
+  if (section === 'bridge') return { intensity: 0.74, noteDensity: 0.54, drumComplexity: 0.42, velocityScale: 0.96, swing: 0.05 };
+  if (section === 'outro') return { intensity: 0.36, noteDensity: 0.22, drumComplexity: 0.16, velocityScale: 0.76, swing: 0.02 };
+  return { intensity: 0.68, noteDensity: 0.56, drumComplexity: 0.58, velocityScale: 0.94, swing: 0.07 };
+}
+
+function normalizePatternSteps(value: number[] | undefined): number[] {
+  return (value ?? []).filter((step) => Number.isFinite(step)).sort((a, b) => a - b);
+}
+
+function isTrackType(value: string): value is TrackType {
+  return value in GENERATED_TRACK_BLUEPRINTS;
+}
+
+function preferredTemplateForTrack(type: TrackType, style: GenerateMidiOptions['style']): NonNullable<TrackMidiData['template']> {
+  if (type === 'strings' || type === 'ambient') {
+    return style === 'cinematic' ? 'cinematic' : 'lofi';
+  }
+
+  if (type === 'drums' || type === 'percussion' || type === 'lead') {
+    return style === 'cinematic' ? 'cinematic' : 'hiphop';
+  }
+
+  return style;
+}
+
+function createGeneratedTrack(
+  type: TrackType,
+  style: GenerateMidiOptions['style'],
+  mood: TrackGenerationState['mood']
+): Track {
+  const blueprint = GENERATED_TRACK_BLUEPRINTS[type];
+
+  return {
+    id: crypto.randomUUID(),
+    name: blueprint.name,
+    type,
+    instrumentId: defaultInstrumentForTrackType(type),
+    color: blueprint.color,
+    volume: blueprint.volume,
+    pan: blueprint.pan,
+    muted: false,
+    solo: false,
+    midiData: {
+      clips: [],
+      template: preferredTemplateForTrack(type, style),
+      noteDensity: blueprint.noteDensity,
+      intensity: blueprint.intensity,
+      ...(blueprint.drumComplexity !== undefined ? { drumComplexity: blueprint.drumComplexity } : {}),
+      registerHint: blueprint.registerHint,
+      mood,
+      harmonicStyle: 'standard'
+    }
+  };
+}
+
+function satisfiesRequiredTrack(existing: TrackType, required: TrackType): boolean {
+  if (existing === required) {
+    return true;
+  }
+
+  if (required === 'pads' && existing === 'synth') {
+    return true;
+  }
+
+  if (required === 'lead' && existing === 'vocals') {
+    return true;
+  }
+
+  return false;
+}
+
+function materializeArrangementTracks(
+  project: MusicProject,
+  style: GenerateMidiOptions['style'],
+  mood: TrackGenerationState['mood'],
+  arrangementPlan: ArrangementPlan
+): Track[] {
+  const requiredTrackTypes = AUTO_TRACK_ORDER.filter((type) =>
+    arrangementPlan.sections.some((profile) => profile.instrumentation.includes(type))
+  );
+  const nextTracks = [...project.tracks];
+
+  requiredTrackTypes.forEach((type) => {
+    if (!nextTracks.some((track) => satisfiesRequiredTrack(track.type, type))) {
+      nextTracks.push(createGeneratedTrack(type, style, mood));
+    }
+  });
+
+  return nextTracks;
+}
+
+function trackGenerationState(track: Track, project: MusicProject, options: GenerateMidiOptions): TrackGenerationState {
+  const projectRecipe = mergeRecipe(recipeFromProject(project), options.recipe ?? {});
+  const trackRecipe = mergeRecipe(projectRecipe, recipeFromMidiData(track.midiData, track.type));
+
+  return {
+    style: track.midiData?.template ?? options.style,
+    mood: (track.midiData?.mood ?? options.mood ?? project.metadata.mood ?? 'chill') as TrackGenerationState['mood'],
+    harmonicStyle: track.midiData?.harmonicStyle === 'jazzy'
+      ? 'jazzy'
+      : options.harmonicStyle === 'jazzy' || project.metadata.harmonicStyle === 'jazzy'
+        ? 'jazzy'
+        : 'standard',
+    intensity: normalizeNumber(track.midiData?.intensity, options.intensity ?? 0.72),
+    noteDensity: normalizeNumber(track.midiData?.noteDensity, options.noteDensity ?? 0.58),
+    drumComplexity: normalizeNumber(track.midiData?.drumComplexity, options.drumComplexity ?? 0.56),
+    registerHint: track.midiData?.registerHint === 'low' || track.midiData?.registerHint === 'mid' || track.midiData?.registerHint === 'high'
+      ? track.midiData.registerHint
+      : 'mid',
+    recipe: trackRecipe
+  };
+}
+
+function arrangementProfile(plan: ArrangementPlan, section: ArrangementSection): ArrangementProfile | undefined {
+  return plan.sections.find((entry) => entry.section === section);
+}
+
+function uniqueTrackTypes(trackTypes: TrackType[]): TrackType[] {
+  return [...new Set(trackTypes)];
+}
+
+function sectionOptionalInstruments(section: ArrangementSection): TrackType[] {
+  if (section === 'chorus') {
+    return ['ambient', 'fx', 'percussion', 'strings', 'lead', 'guitar', 'pads', 'piano'];
+  }
+
+  if (section === 'bridge') {
+    return ['strings', 'lead', 'pads', 'piano', 'guitar', 'fx', 'ambient'];
+  }
+
+  return ['ambient', 'fx', 'percussion', 'strings', 'lead', 'guitar', 'pads', 'piano'];
+}
+
+function applySectionInstrumentVariation(
+  section: ArrangementSectionConfig,
+  instrumentation: TrackType[],
+  seed: string
+): TrackType[] {
+  const varied = uniqueTrackTypes(instrumentation);
+
+  if (section.barLength >= 8) {
+    const optionalPool = sectionOptionalInstruments(section.section).filter((trackType) => varied.includes(trackType));
+
+    if (optionalPool.length > 0) {
+      const dropIndex = Math.floor(deterministicRange(`${seed}:drop`, 0, optionalPool.length - 0.001));
+      const toDrop = optionalPool[dropIndex];
+
+      if (toDrop) {
+        return varied.filter((trackType) => trackType !== toDrop);
+      }
+    }
+  }
+
+  return varied;
+}
+
+function blendSectionValue(base: number, target: number, configured?: number): number {
+  if (typeof configured === 'number') {
+    return clamp(configured, 0.1, 1);
+  }
+
+  return clamp(base * 0.58 + target * 0.42, 0.1, 1);
+}
+
+function sectionSwing(section: ArrangementSection, intensity: number, density: number): number {
+  if (section === 'intro') return clamp(0.03 + intensity * 0.03, 0.02, 0.07);
+  if (section === 'chorus') return clamp(0.09 + density * 0.03, 0.08, 0.14);
+  if (section === 'bridge') return clamp(0.03 + density * 0.02, 0.03, 0.07);
+  if (section === 'outro') return clamp(0.015 + intensity * 0.015, 0.015, 0.04);
+  return clamp(0.05 + density * 0.03, 0.04, 0.1);
+}
+
+function sectionState(base: TrackGenerationState, section: ArrangementSection, profile?: ArrangementProfile): TrackGenerationState {
+  const defaults = sectionDefaults(section);
+  const configured = base.recipe.sections?.[section] ?? {};
+  const targetIntensity = profile?.intensity ?? defaults.intensity ?? base.intensity;
+  const targetDensity = profile?.noteDensity ?? defaults.noteDensity ?? base.noteDensity;
+  const targetDrumComplexity = profile?.drumComplexity ?? defaults.drumComplexity ?? base.drumComplexity;
+  const intensity = blendSectionValue(base.intensity, targetIntensity, configured.intensity);
+  const noteDensity = blendSectionValue(base.noteDensity, targetDensity, configured.noteDensity);
+  const drumComplexity = blendSectionValue(base.drumComplexity, targetDrumComplexity, configured.drumComplexity);
+  const velocityScale = configured.velocityScale ?? defaults.velocityScale ?? clamp(0.76 + intensity * 0.38, 0.72, 1.18);
+  const swing = configured.swing ?? defaults.swing ?? sectionSwing(section, intensity, noteDensity);
+  const drumPattern = base.recipe.drumPattern
+    ? { ...base.recipe.drumPattern, swing }
+    : { swing };
+
+  const velocityProfile = base.recipe.velocityProfile
+    ? {
+        ...(base.recipe.velocityProfile.drums ? { drums: base.recipe.velocityProfile.drums.map((value) => clamp(value * velocityScale, 0.18, 1)) } : {}),
+        ...(base.recipe.velocityProfile.chords ? { chords: base.recipe.velocityProfile.chords.map((value) => clamp(value * velocityScale, 0.18, 1)) } : {}),
+        ...(base.recipe.velocityProfile.bass ? { bass: base.recipe.velocityProfile.bass.map((value) => clamp(value * velocityScale, 0.18, 1)) } : {}),
+        ...(base.recipe.velocityProfile.texture ? { texture: base.recipe.velocityProfile.texture.map((value) => clamp(value * velocityScale, 0.18, 1)) } : {})
+      }
+    : undefined;
+
+  return {
+    ...base,
+    intensity,
+    noteDensity,
+    drumComplexity,
+    recipe: mergeRecipe(base.recipe, {
+      ...(drumPattern ? { drumPattern } : {}),
+      ...(velocityProfile ? { velocityProfile } : {})
+    })
+  };
+}
+
+function createClip(section: ArrangementSectionConfig, pattern: string, notes: MidiNoteEvent[]): MidiClip {
+  return {
+    id: crypto.randomUUID(),
+    section: section.section,
+    barStart: section.barStart,
+    barLength: section.barLength,
+    pattern,
+    notes,
+    updatedAt: new Date().toISOString()
+  };
+}
+
+function noteCount(clips: MidiClip[]): number {
+  return clips.reduce((total, clip) => total + clip.notes.length, 0);
+}
+
+function humanizeVelocity(base: number, lane: number, spread = 0.05): number {
+  const offset = ((lane % 3) - 1) * spread;
+  return clamp(base + offset, 0.18, 1);
+}
+
+function swingTime(step: number, swing: number): number {
+  const fractional = step % 1;
+  return Math.abs(fractional - 0.5) < 0.001 || Math.abs(fractional - 0.25) < 0.001 || Math.abs(fractional - 0.75) < 0.001
+    ? step + swing * 0.12
+    : step;
+}
+
+function beatStepToBars(step: number): number {
+  return step / 4;
+}
+
+function trackAliases(type: Track['type']): string[] {
+  if (type === 'drums') return ['drums'];
+  if (type === 'percussion') return ['percussion'];
+  if (type === 'bass') return ['bass'];
+  if (type === 'piano') return ['piano'];
+  if (type === 'pads' || type === 'synth') return ['pads'];
+  if (type === 'lead' || type === 'vocals') return ['lead'];
+  if (type === 'guitar') return ['guitar'];
+  if (type === 'strings') return ['strings'];
+  if (type === 'ambient') return ['ambient'];
+  if (type === 'fx') return ['fx'];
+  return ['texture'];
+}
+
+function trackIsActive(track: Track, profile?: ArrangementProfile): boolean {
+  if (!profile) {
+    return true;
+  }
+
+  const aliases = trackAliases(track.type);
+  return aliases.some((alias) => profile.instrumentation.includes(alias));
+}
+
+function invertChord(notes: number[], inversions: number): number[] {
+  const voiced = [...notes].sort((left, right) => left - right);
+
+  for (let index = 0; index < inversions; index += 1) {
+    const lowest = voiced.shift();
+    if (lowest === undefined) {
+      break;
+    }
+    voiced.push(lowest + 12);
+  }
+
+  return voiced.sort((left, right) => left - right);
+}
+
+function voiceChord(
+  chord: number[],
+  intensity: number,
+  seed: string,
+  harmonicStyle: TrackGenerationState['harmonicStyle']
+): number[] {
+  const uniqueNotes = [...new Set(chord)].sort((left, right) => left - right);
+  const safeChord = uniqueNotes.length > 0 ? uniqueNotes : [48, 52, 55];
+
+  if (intensity < 0.5) {
+    return safeChord.slice(0, 3);
+  }
+
+  if (intensity < 0.8) {
+    const seventh = safeChord.slice(0, Math.min(4, safeChord.length));
+    const inversions = Math.floor(deterministicRange(`${seed}:seventh-inversion`, 0, Math.max(1, seventh.length - 1) + 0.999));
+    return invertChord(seventh, inversions);
+  }
+
+  const ninth = safeChord.slice(0, Math.min(5, safeChord.length));
+  const inversions = Math.floor(deterministicRange(`${seed}:ninth-inversion`, 1, Math.max(2, ninth.length - 1) + 0.999));
+  const inverted = invertChord(ninth, inversions);
+  const spread = inverted.map((midi, index) => {
+    if (index === 0) return midi - 12;
+    if (index >= 2) return midi + 12;
+    return midi;
+  }).sort((left, right) => left - right);
+
+  return harmonicStyle === 'jazzy' ? spread : spread.filter((_, index) => index !== 1 || intensity > 0.92);
+}
+
+function motifShapes(): number[][] {
+  return [
+    [0, 0.5, 1, 1.5],
+    [0, 0.75, 1.25],
+    [0, 0.5, 1.25, 1.75]
+  ];
+}
+
+function generateMelodicMotif(
+  section: ArrangementSectionConfig,
+  state: TrackGenerationState,
+  key: ReturnType<typeof parseKey>,
+  progression: string[],
+  trackFlavor: 'piano' | 'lead'
+): MidiNoteEvent[] {
+  const notes: MidiNoteEvent[] = [];
+  const shapes = motifShapes();
+  const repeatBars = trackFlavor === 'lead' && deterministicUnit(`${section.section}:${state.style}:${state.mood}:repeat`) > 0.5 ? 4 : 2;
+  const octave = trackFlavor === 'piano' ? 4 : 5;
+  const baseVelocity = trackFlavor === 'piano' ? 0.46 : 0.58;
+
+  for (let phraseBar = 0; phraseBar < section.barLength; phraseBar += repeatBars) {
+    const phraseLength = Math.min(repeatBars, section.barLength - phraseBar);
+    const shapeIndex = Math.floor(deterministicRange(`${trackFlavor}:${section.section}:${phraseBar}:shape`, 0, shapes.length - 0.001));
+    const shape = shapes[shapeIndex] ?? [0, 0.5, 1, 1.5];
+    const symbol = progression[Math.floor(phraseBar / 2) % progression.length] ?? progression[0] ?? `${key.tonic}m7`;
+    const source = voiceChord(
+      parseChordSymbol(symbol, key, octave),
+      clamp(state.intensity + 0.12, 0.1, 1),
+      `${trackFlavor}:${section.section}:${phraseBar}:motif`,
+      state.harmonicStyle
+    ).slice(-4);
+
+    if (source.length === 0) {
+      continue;
+    }
+
+    shape.forEach((offset, index) => {
+      if (offset >= phraseLength) {
+        return;
+      }
+
+      const variationIndex = phraseBar > 0
+        ? Math.floor(deterministicRange(`${trackFlavor}:${section.section}:${phraseBar}:variation`, 0, source.length - 0.001))
+        : 0;
+      let midi = source[(index + variationIndex) % source.length] ?? source[source.length - 1] ?? getRootMidi(key.tonic, octave);
+
+      if ((phraseBar / repeatBars) % 2 === 1 && index === shape.length - 1) {
+        midi += deterministicUnit(`${trackFlavor}:${section.section}:${phraseBar}:ending`) > 0.5 ? 2 : -2;
+      }
+
+      if (trackFlavor === 'lead') {
+        midi += 12;
+      }
+
+      notes.push(note(
+        midi,
+        section.barStart - 1 + phraseBar + offset,
+        index === shape.length - 1 ? 0.3 : 0.22,
+        clamp(baseVelocity + state.intensity * 0.1 - index * 0.02, 0.24, 0.86)
+      ));
+    });
+  }
+
+  return notes;
+}
+
+function removeOneStep(steps: number[], seed: string): number[] {
+  if (steps.length <= 1) {
+    return steps;
+  }
+
+  const removeIndex = Math.floor(deterministicRange(seed, 0, steps.length - 0.001));
+  return steps.filter((_, index) => index !== removeIndex);
+}
+
+function drumPatternForBar(
+  section: ArrangementSectionConfig,
+  bar: number,
+  state: TrackGenerationState
+): DrumPatternRecipe {
+  const density = clamp(state.noteDensity, 0.1, 1);
+  const complexity = clamp(state.drumComplexity, 0.1, 1);
+  const phraseIndex = Math.floor(bar / 4);
+  const finalBars = section.barLength - bar;
+  let kick: number[] = [];
+  let snare: number[] = [];
+  let hat: number[] = [];
+  let ghostSnare: number[] = [];
+
+  if (section.section === 'intro') {
+    hat = density > 0.42 ? [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5] : [0, 1, 2, 3];
+    if (bar >= 2 && complexity > 0.55) {
+      kick = [0];
+    }
+  } else if (section.section === 'verse') {
+    kick = density > 0.62 ? [0, 1.5, 2.75] : [0, 2.5];
+    snare = [1, 3];
+    hat = complexity > 0.64 ? [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5] : [0, 1, 2, 3];
+    if (complexity > 0.7) {
+      ghostSnare = [2.875];
+    }
+  } else if (section.section === 'chorus') {
+    kick = complexity > 0.82 ? [0, 0.75, 1.5, 2, 2.5, 3.25] : [0, 1.5, 2.5, 3.25];
+    snare = [1, 3];
+    hat = density > 0.72
+      ? [0, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 2.75, 3, 3.25, 3.5, 3.75]
+      : [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5];
+    ghostSnare = complexity > 0.74 ? [0.875, 2.875, 3.25] : [2.875];
+  } else if (section.section === 'bridge') {
+    kick = complexity > 0.58 ? [0, 2.5] : [0];
+    snare = [2];
+    hat = density > 0.55 ? [0, 0.5, 1.5, 2, 3, 3.5] : [0, 2];
+  } else {
+    const strippingBack = finalBars <= 2;
+    kick = strippingBack ? [0] : [0, 2.5];
+    snare = strippingBack ? [3] : [1, 3];
+    hat = strippingBack ? [0, 2] : [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5];
+  }
+
+  if (bar > 0 && deterministicUnit(`${section.section}:${bar}:drop-hit`) > 0.68) {
+    hat = removeOneStep(hat, `${section.section}:${bar}:drop-target`);
+  }
+
+  if ((bar + 1) % 4 === 0 && section.section === 'chorus') {
+    snare = [...snare, 3.25, 3.5, 3.75];
+  }
+
+  if ((bar + 1) % 4 === 0 && section.section === 'bridge' && deterministicUnit(`${section.section}:${phraseIndex}:half-time`) > 0.45) {
+    kick = [0, 2];
+  }
+
+  return {
+    kick,
+    snare,
+    hat,
+    ghostSnare,
+    swing: sectionSwing(section.section, state.intensity, state.noteDensity)
+  };
+}
+
+function generateDrumNotes(section: ArrangementSectionConfig, state: TrackGenerationState): MidiNoteEvent[] {
+  const notes: MidiNoteEvent[] = [];
+  const velocities = state.recipe.velocityProfile?.drums ?? [0.82, 0.66, 0.54];
+
+  for (let bar = 0; bar < section.barLength; bar += 1) {
+    const barTime = section.barStart - 1 + bar;
+    const generatedPattern = drumPatternForBar(section, bar, state);
+    const pattern = { ...generatedPattern, ...(state.recipe.drumPattern ?? {}), swing: generatedPattern.swing };
+    const kick = normalizePatternSteps(pattern.kick);
+    const snare = normalizePatternSteps(pattern.snare);
+    const hat = normalizePatternSteps(pattern.hat);
+    const ghostSnare = normalizePatternSteps(pattern.ghostSnare);
+    const swing = typeof pattern.swing === 'number' ? pattern.swing : 0.08;
+
+    kick.forEach((step, index) => {
+      notes.push(note(
+        36,
+        barTime + beatStepToBars(swingTime(step, swing)),
+        0.12,
+        humanizeVelocity((velocities[0] ?? 0.82) * clamp(state.intensity + 0.08, 0.1, 1), index)
+      ));
+    });
+
+    snare.forEach((step, index) => {
+      const pitch = step >= 3.25 ? 39 : 38;
+      notes.push(note(
+        pitch,
+        barTime + beatStepToBars(swingTime(step, swing)),
+        pitch === 39 ? 0.08 : 0.1,
+        humanizeVelocity((velocities[1] ?? 0.66) * clamp(state.intensity + 0.02, 0.1, 1), index, 0.04)
+      ));
+    });
+
+    ghostSnare.forEach((step, index) => {
+      notes.push(note(
+        37,
+        barTime + beatStepToBars(swingTime(step, swing)),
+        0.06,
+        humanizeVelocity((velocities[2] ?? 0.54) * clamp(state.intensity - 0.18, 0.12, 0.72), index, 0.03)
+      ));
+    });
+
+    hat.forEach((step, index) => {
+      const openHat = section.section === 'chorus' && step >= 3.5;
+      const pitch = openHat ? 46 : 42;
+      const velocity = clamp((velocities[2] ?? 0.54) + (index % 2 === 0 ? 0.08 : -0.02) + state.drumComplexity * 0.08, 0.18, 0.96);
+      notes.push(note(
+        pitch,
+        barTime + beatStepToBars(swingTime(step, swing)),
+        openHat ? 0.14 : 0.06,
+        velocity
+      ));
+    });
+  }
+
+  return notes;
+}
+
+function generateBassNotes(
+  section: ArrangementSectionConfig,
+  state: TrackGenerationState,
+  key: ReturnType<typeof parseKey>,
+  progression: string[]
+): MidiNoteEvent[] {
+  const notes: MidiNoteEvent[] = [];
+  const octave = state.registerHint === 'high' ? 2 : 1;
+  const velocities = state.recipe.velocityProfile?.bass ?? [0.74, 0.62, 0.54];
+  const bassStyle = state.recipe.bassStyle?.toLowerCase() ?? '';
+
+  for (let bar = 0; bar < section.barLength; bar += 1) {
+    if (section.section === 'intro' && bar < Math.min(2, section.barLength)) {
+      continue;
+    }
+
+    const chord = parseChordSymbol(progression[bar % progression.length] ?? progression[0] ?? `${key.tonic}m7`, key, octave);
+    const root = chord[0] ?? getRootMidi(key.tonic, octave);
+    const third = chord[1] ?? root + 3;
+    const fifth = chord[2] ?? root + 7;
+    const seventh = chord[3] ?? root + 10;
+    const octaveRoot = root + 12;
+    const time = section.barStart - 1 + bar;
+    const phraseFill = bar > 0 && (bar + 1) % 4 === 0;
+    const simplifiedOutro = section.section === 'outro' && section.barLength - bar <= 2;
+
+    if (section.section === 'bridge') {
+      notes.push(note(root, time, 0.72, velocities[0] ?? 0.74));
+      if (state.intensity > 0.7) {
+        notes.push(note(octaveRoot, time + 0.5, 0.2, velocities[1] ?? 0.62));
+      }
+      continue;
+    }
+
+    notes.push(note(root, time, simplifiedOutro ? 0.62 : 0.48, velocities[0] ?? 0.74));
+
+    if (!simplifiedOutro && state.noteDensity > 0.46) {
+      const accentTone = bassStyle.includes('third') ? third : fifth;
+      notes.push(note(accentTone, time + 0.5, 0.2, velocities[1] ?? 0.62));
+    }
+
+    if (!simplifiedOutro && section.section === 'chorus' && state.noteDensity > 0.68) {
+      notes.push(note(octaveRoot, time + 0.25, 0.18, clamp((velocities[1] ?? 0.62) + 0.08, 0.18, 0.92)));
+    }
+
+    if (!simplifiedOutro && (state.harmonicStyle === 'jazzy' || bassStyle.includes('passing') || phraseFill)) {
+      const passingNote = phraseFill ? third : seventh;
+      notes.push(note(passingNote, time + 0.75, 0.14, velocities[2] ?? 0.54));
+    }
+  }
+
+  return notes;
+}
+
+function generateChordNotes(
+  section: ArrangementSectionConfig,
+  state: TrackGenerationState,
+  key: ReturnType<typeof parseKey>,
+  progression: string[]
+): MidiNoteEvent[] {
+  const notes: MidiNoteEvent[] = [];
+  const octave = state.registerHint === 'low' ? 2 : state.registerHint === 'high' ? 4 : 3;
+  const velocities = state.recipe.velocityProfile?.chords ?? [0.68, 0.58, 0.52, 0.46, 0.42];
+  const harmonicInterval = section.section === 'chorus' || state.noteDensity > 0.7 ? 1 : 2;
+
+  for (let bar = 0; bar < section.barLength; bar += harmonicInterval) {
+    const phraseLength = Math.min(harmonicInterval, section.barLength - bar);
+    const symbol = progression[Math.floor(bar / 2) % progression.length] ?? progression[0] ?? `${key.tonic}m7`;
+    const chord = parseChordSymbol(symbol, key, octave);
+    const voiced = voiceChord(chord, state.intensity, `${section.section}:${bar}:chord`, state.harmonicStyle);
+    const time = section.barStart - 1 + bar;
+    const sustain = section.section === 'intro' || section.section === 'outro';
+    const duration = sustain ? Math.max(0.5, phraseLength - 0.08) : harmonicInterval === 1 ? 0.86 : 1.5;
+
+    voiced.forEach((midi, index) => {
+      notes.push(note(
+        midi,
+        time,
+        duration,
+        clamp((velocities[index] ?? velocities[velocities.length - 1] ?? 0.42) * state.intensity, 0.22, 0.96)
+      ));
+    });
+
+    if (section.section === 'chorus' && state.noteDensity > 0.76) {
+      voiced.slice(-3).forEach((midi, index) => {
+        notes.push(note(
+          midi + 12,
+          time + 0.5,
+          0.22,
+          clamp((velocities[index] ?? 0.52) * 0.82, 0.18, 0.9)
+        ));
+      });
+    }
+  }
+
+  if (state.noteDensity > 0.42) {
+    notes.push(...generateMelodicMotif(section, state, key, progression, 'piano'));
+  }
+
+  return notes;
+}
+
+function generateLeadNotes(
+  section: ArrangementSectionConfig,
+  state: TrackGenerationState,
+  key: ReturnType<typeof parseKey>,
+  progression: string[]
+): MidiNoteEvent[] {
+  const notes = generateMelodicMotif(section, state, key, progression, 'lead');
+
+  for (let phraseBar = 0; phraseBar < section.barLength; phraseBar += 2) {
+    if (section.section === 'intro' || section.section === 'outro') {
+      continue;
+    }
+
+    if ((phraseBar + 2) % 4 === 0 && deterministicUnit(`${section.section}:${phraseBar}:lead-tail`) > 0.4) {
+      const symbol = progression[Math.floor(phraseBar / 2) % progression.length] ?? progression[0] ?? `${key.tonic}m7`;
+      const topTone = voiceChord(
+        parseChordSymbol(symbol, key, 5),
+        clamp(state.intensity + 0.16, 0.1, 1),
+        `lead:${section.section}:${phraseBar}:tail`,
+        state.harmonicStyle
+      ).slice(-1)[0] ?? getRootMidi(key.tonic, 5);
+
+      notes.push(note(topTone + 12, section.barStart - 1 + phraseBar + 1.5, 0.3, clamp(0.52 + state.intensity * 0.18, 0.3, 0.9)));
+    }
+  }
+
+  return notes;
+}
+
+function generatePercussionNotes(section: ArrangementSectionConfig, state: TrackGenerationState): MidiNoteEvent[] {
+  const notes: MidiNoteEvent[] = [];
+  const shakerStep = state.noteDensity > 0.7 ? 0.25 : 0.5;
+  const includeTambourine = section.section === 'chorus' || (section.section === 'verse' && state.intensity > 0.78);
+
+  for (let bar = 0; bar < section.barLength; bar += 1) {
+    const barTime = section.barStart - 1 + bar;
+
+    for (let step = 0; step < 4; step += shakerStep) {
+      notes.push(note(54, barTime + beatStepToBars(swingTime(step, 0.04)), 0.04, clamp(0.28 + state.noteDensity * 0.18, 0.18, 0.64)));
+    }
+
+    if (section.section !== 'intro' && section.section !== 'outro') {
+      notes.push(note(37, barTime + beatStepToBars(1.5), 0.04, clamp(0.24 + state.intensity * 0.1, 0.18, 0.58)));
+    }
+
+    if (includeTambourine && bar % 2 === 1) {
+      notes.push(note(56, barTime + beatStepToBars(3.5), 0.08, clamp(0.3 + state.intensity * 0.12, 0.22, 0.68)));
+    }
+
+    const isFillBar = (bar + 1) % 8 === 0;
+    if (isFillBar && deterministicUnit(`${section.section}:${bar}:perc-fill`) > 0.32) {
+      [3.25, 3.5, 3.75].forEach((step, index) => {
+        notes.push(note(
+          index === 2 ? 56 : 37,
+          barTime + beatStepToBars(swingTime(step, 0.04)),
+          0.05,
+          clamp(0.26 + state.drumComplexity * 0.16 - index * 0.02, 0.18, 0.66)
+        ));
+      });
+    }
+  }
+
+  return notes;
+}
+
+function generateGuitarNotes(
+  section: ArrangementSectionConfig,
+  state: TrackGenerationState,
+  key: ReturnType<typeof parseKey>,
+  progression: string[]
+): MidiNoteEvent[] {
+  const notes: MidiNoteEvent[] = [];
+  const strumSpan = section.section === 'chorus' ? 1 : 2;
+  const pickingEnabled = state.noteDensity > 0.52;
+
+  for (let bar = 0; bar < section.barLength; bar += strumSpan) {
+    const phraseLength = Math.min(strumSpan, section.barLength - bar);
+    const symbol = progression[Math.floor(bar / 2) % progression.length] ?? progression[0] ?? `${key.tonic}m7`;
+    const voiced = voiceChord(
+      parseChordSymbol(symbol, key, 3),
+      clamp(state.intensity + 0.04, 0.1, 1),
+      `guitar:${section.section}:${bar}`,
+      state.harmonicStyle
+    ).slice(-4);
+    const time = section.barStart - 1 + bar;
+
+    voiced.forEach((midi, index) => {
+      notes.push(note(midi, time + index * 0.02, Math.max(0.24, phraseLength - 0.12), clamp(0.48 - index * 0.04 + state.intensity * 0.1, 0.24, 0.78)));
+    });
+
+    if (pickingEnabled) {
+      const pickNotes = voiced.slice(-2);
+      pickNotes.forEach((midi, index) => {
+        notes.push(note(midi + 12, time + 0.5 + index * 0.2, 0.16, clamp(0.34 + state.noteDensity * 0.16, 0.2, 0.72)));
+      });
+    }
+  }
+
+  return notes;
+}
+
+function generateTextureNotes(
+  track: Track,
+  section: ArrangementSectionConfig,
+  state: TrackGenerationState,
+  key: ReturnType<typeof parseKey>,
+  progression: string[]
+): MidiNoteEvent[] {
+  const notes: MidiNoteEvent[] = [];
+  const velocities = state.recipe.velocityProfile?.texture ?? [0.4, 0.34, 0.3, 0.26];
+  const padStyle = state.recipe.padStyle?.toLowerCase() ?? '';
+  const octave = track.type === 'strings' ? 5 : 4;
+  const phraseSpan = track.type === 'strings' || section.section === 'intro' || section.section === 'outro' ? 2 : 1;
+  const isPadFamily = track.type === 'pads' || track.type === 'synth';
+
+  for (let bar = 0; bar < section.barLength; bar += phraseSpan) {
+    const phraseLength = Math.min(phraseSpan, section.barLength - bar);
+    const chord = parseChordSymbol(progression[Math.floor(bar / 2) % progression.length] ?? progression[0] ?? `${key.tonic}m7`, key, octave);
+    const voiced = voiceChord(chord, clamp(state.intensity + 0.08, 0.1, 1), `${track.type}:${section.section}:${bar}:texture`, state.harmonicStyle);
+    const time = section.barStart - 1 + bar;
+    const duration = padStyle.includes('slow attack') ? Math.max(1.6, phraseLength + 0.45) : Math.max(1.2, phraseLength + 0.18);
+    const textureNotes = track.type === 'strings' ? voiced.slice(-4) : voiced.slice(1, 4);
+
+    textureNotes.forEach((midi, index) => {
+      notes.push(note(
+        isPadFamily ? midi + 12 : midi,
+        time,
+        duration,
+        clamp((velocities[index] ?? velocities[velocities.length - 1] ?? 0.26) * (track.type === 'strings' ? 1.08 : 1), 0.18, 0.88)
+      ));
+    });
+
+    if (track.type === 'strings' && section.section === 'chorus') {
+      voiced.slice(-2).forEach((midi, index) => {
+        notes.push(note(midi + 12, time + Math.max(0.25, phraseLength - 0.4), 0.28, clamp((velocities[index] ?? 0.32) + 0.08, 0.2, 0.82)));
+      });
+    }
+  }
+
+  return notes;
+}
+
+function generateAmbientNotes(
+  section: ArrangementSectionConfig,
+  state: TrackGenerationState,
+  key: ReturnType<typeof parseKey>,
+  progression: string[]
+): MidiNoteEvent[] {
+  const notes: MidiNoteEvent[] = [];
+
+  for (let bar = 0; bar < section.barLength; bar += 2) {
+    const phraseLength = Math.min(2, section.barLength - bar);
+    const symbol = progression[Math.floor(bar / 2) % progression.length] ?? progression[0] ?? `${key.tonic}m7`;
+    const voiced = voiceChord(
+      parseChordSymbol(symbol, key, 4),
+      clamp(state.intensity, 0.1, 0.84),
+      `ambient:${section.section}:${bar}`,
+      state.harmonicStyle
+    );
+    const time = section.barStart - 1 + bar;
+
+    [voiced[0], voiced[2], voiced[voiced.length - 1]].filter((midi): midi is number => typeof midi === 'number').forEach((midi, index) => {
+      notes.push(note(midi + (index === 2 ? 12 : 0), time, Math.max(1.6, phraseLength + 0.6), clamp(0.2 + state.noteDensity * 0.08 - index * 0.02, 0.16, 0.42)));
+    });
+  }
+
+  return notes;
+}
+
+function generateFxNotes(section: ArrangementSectionConfig, state: TrackGenerationState, key: ReturnType<typeof parseKey>): MidiNoteEvent[] {
+  const root = getRootMidi(key.tonic, 5);
+  const startVelocity = clamp(0.24 + state.intensity * 0.12, 0.18, 0.52);
+  const endVelocity = clamp(0.2 + state.noteDensity * 0.1, 0.16, 0.44);
+  const notes = [
+    note(root + 7, section.barStart - 1, 0.6, startVelocity),
+    note(root + 12, section.barStart - 1 + Math.max(0.5, section.barLength - 0.5), 0.45, endVelocity)
+  ];
+
+  if (section.section === 'chorus' || section.section === 'bridge') {
+    notes.push(note(root + 19, section.barStart - 1 + Math.max(0.25, section.barLength / 2), 0.35, clamp(startVelocity - 0.04, 0.16, 0.48)));
+  }
+
+  return notes;
+}
+
+function humanizeClipNotes(track: Track, section: ArrangementSectionConfig, state: TrackGenerationState, notes: MidiNoteEvent[]): MidiNoteEvent[] {
+  const swing = state.recipe.drumPattern?.swing ?? sectionSwing(section.section, state.intensity, state.noteDensity);
+  const rhythmTrack = track.type === 'drums' || track.type === 'percussion';
+  const velocityVariation = rhythmTrack ? 0.055 : track.type === 'bass' ? 0.042 : track.type === 'lead' ? 0.04 : 0.035;
+  const timingVariation = rhythmTrack ? 0.01 : track.type === 'bass' ? 0.008 : track.type === 'ambient' ? 0.004 : 0.006;
+
+  return applyGrooveHumanization(notes, {
+    seed: `${track.id}:${section.section}:${section.barStart}`,
+    swing: rhythmTrack ? swing : swing * 0.55,
+    velocityVariation,
+    timingVariation
+  });
+}
+
+function clipPatternName(track: Track, section: ArrangementSectionConfig, state: TrackGenerationState, profile?: ArrangementProfile): string {
+  if (track.type === 'drums') {
+    const pattern = state.recipe.drumPattern ?? {};
+    return `ai-${section.section}-drums-k${pattern.kick?.length ?? 0}-s${pattern.snare?.length ?? 0}-h${pattern.hat?.length ?? 0}-i${Math.round(state.intensity * 100)}`;
+  }
+
+  if (track.type === 'piano') {
+    const progression = state.recipe.progression ?? [];
+    const instrumentation = profile?.instrumentation.join('-') ?? 'arranged';
+    return `ai-${section.section}-${state.harmonicStyle}-${progression[Math.floor((section.barStart - 1) / 2) % Math.max(progression.length, 1)] ?? 'chords'}-${instrumentation}`;
+  }
+
+  return `ai-${section.section}-${track.type}`;
+}
+
+function buildSectionClip(
+  track: Track,
+  section: ArrangementSectionConfig,
+  baseState: TrackGenerationState,
+  key: ReturnType<typeof parseKey>,
+  progression: string[],
+  plan: ArrangementPlan
+): MidiClip {
+  const profile = arrangementProfile(plan, section.section);
+  const state = sectionState(baseState, section.section, profile);
+  const pattern = clipPatternName(track, section, state, profile);
+
+  if (!trackIsActive(track, profile)) {
+    return createClip(section, `${pattern}-rest`, []);
+  }
+
+  const rawNotes =
+    track.type === 'drums'
+      ? generateDrumNotes(section, state)
+      : track.type === 'percussion'
+        ? generatePercussionNotes(section, state)
+      : track.type === 'bass'
+        ? generateBassNotes(section, state, key, progression)
+        : track.type === 'piano'
+          ? generateChordNotes(section, state, key, progression)
+          : track.type === 'lead' || track.type === 'vocals'
+            ? generateLeadNotes(section, state, key, progression)
+            : track.type === 'guitar'
+              ? generateGuitarNotes(section, state, key, progression)
+              : track.type === 'ambient'
+                ? generateAmbientNotes(section, state, key, progression)
+          : track.type === 'pads' || track.type === 'synth' || track.type === 'strings'
+            ? generateTextureNotes(track, section, state, key, progression)
+            : generateFxNotes(section, state, key);
+
+  return createClip(section, pattern, humanizeClipNotes(track, section, state, rawNotes));
+}
+
+function mergeClips(existing: MidiClip[], incoming: MidiClip[], targetSections?: ArrangementSection[]): MidiClip[] {
+  if (!targetSections || targetSections.length === 0) {
+    return incoming;
+  }
+
+  const keep = existing.filter((clip) => !targetSections.includes(clip.section));
+  return [...keep, ...incoming].sort((a, b) => a.barStart - b.barStart);
+}
+
+export function ensureArrangement(project: MusicProject): ArrangementSectionConfig[] {
+  const arrangement = resolveArrangement(project);
+  project.metadata.arrangement = arrangement.map((section) => ({
+    section: section.section,
+    barStart: section.barStart,
+    barLength: section.barLength
+  })) as JsonValue;
+  return arrangement;
+}
+
+export function generateSongStructure(
+  project: MusicProject,
+  style: GenerateMidiOptions['style'],
+  mood: TrackGenerationState['mood'] = 'chill',
+  options: Partial<GenerateMidiOptions> = {}
+): MusicProject {
+  const resolvedOptions: GenerateMidiOptions = {
+    style,
+    mood,
+    ...(options.targetTrackIds ? { targetTrackIds: options.targetTrackIds } : {}),
+    ...(options.targetSections ? { targetSections: options.targetSections } : {}),
+    ...(options.intensity !== undefined ? { intensity: options.intensity } : {}),
+    ...(options.noteDensity !== undefined ? { noteDensity: options.noteDensity } : {}),
+    ...(options.drumComplexity !== undefined ? { drumComplexity: options.drumComplexity } : {}),
+    ...(options.harmonicStyle ? { harmonicStyle: options.harmonicStyle } : {}),
+    ...(options.recipe ? { recipe: options.recipe } : {})
+  };
+  const existingTrackIds = new Set(project.tracks.map((track) => track.id));
+  const sectionLengths = generateSectionLengths(project.durationBars);
+  const sectionTimeline = Object.entries(sectionLengths).reduce(
+    (state, [section, barLength]) => {
+      const typedSection = section as ArrangementSection;
+      state.map.set(typedSection, {
+        section: typedSection,
+        barStart: state.barStart,
+        barLength
+      });
+      return {
+        barStart: state.barStart + barLength,
+        map: state.map
+      };
+    },
+    {
+      barStart: 1,
+      map: new Map<ArrangementSection, ArrangementSectionConfig>()
+    }
+  ).map;
+  const arrangementPlan: ArrangementPlan = {
+    sections: generateArrangementPlan(style, mood, project.durationBars).sections.map((profile) => ({
+      ...profile,
+      instrumentation: applySectionInstrumentVariation(
+        sectionTimeline.get(profile.section) ?? {
+          section: profile.section,
+          barStart: 1,
+          barLength: sectionLengths[profile.section]
+        },
+        generateSectionInstrumentation(profile.section, style, mood, `${project.id}:${profile.section}:${project.durationBars}`)
+          .filter(isTrackType),
+        `${project.id}:${profile.section}:${project.durationBars}`
+      )
+    }))
+  };
+  const workingProject: MusicProject = {
+    ...project,
+    tracks: materializeArrangementTracks(project, style, mood, arrangementPlan)
+  };
+  const arrangement = ensureArrangement(workingProject);
+  const key = parseKey(project.key);
+  const sections = resolvedOptions.targetSections?.length ? arrangement.filter((section) => resolvedOptions.targetSections?.includes(section.section)) : arrangement;
+
+  const tracks = workingProject.tracks.map((track) => {
+    if (resolvedOptions.targetTrackIds?.length && !resolvedOptions.targetTrackIds.includes(track.id) && existingTrackIds.has(track.id)) {
+      return track;
+    }
+
+    const state = trackGenerationState(track, workingProject, resolvedOptions);
+    const harmonyChanged =
+      (track.midiData?.harmonicStyle ?? workingProject.metadata.harmonicStyle ?? 'standard') !== state.harmonicStyle;
+    const storedProgression = Array.isArray(track.midiData?.chordProgression)
+      ? track.midiData.chordProgression
+      : normalizeStringArray(workingProject.metadata.chordProgression);
+    const shouldForceFreshHarmony = harmonyChanged && jsonEqual(storedProgression, state.recipe.progression);
+    const drumStateChanged =
+      track.type === 'drums' &&
+      (
+        normalizeNumber(track.midiData?.intensity, state.intensity) !== state.intensity ||
+        normalizeNumber(track.midiData?.noteDensity, state.noteDensity) !== state.noteDensity ||
+        normalizeNumber(track.midiData?.drumComplexity, state.drumComplexity) !== state.drumComplexity
+      );
+    const storedDrumPattern =
+      track.midiData?.drumPattern && typeof track.midiData.drumPattern === 'object'
+        ? track.midiData.drumPattern
+        : workingProject.metadata.drumPattern;
+    const shouldForceFreshDrumPattern =
+      track.type === 'drums' &&
+      drumStateChanged &&
+      jsonEqual(storedDrumPattern, state.recipe.drumPattern);
+    const { drumPattern: _previousDrumPattern, ...recipeWithoutDrumPattern } = state.recipe;
+
+    const generationState: TrackGenerationState = {
+      ...state,
+      recipe: shouldForceFreshDrumPattern ? recipeWithoutDrumPattern : state.recipe
+    };
+
+    const progression = generationState.recipe.progression && generationState.recipe.progression.length > 0 && !shouldForceFreshHarmony
+      ? generationState.recipe.progression
+      : getFallbackProgression(key, generationState.harmonicStyle);
+    const generatedClips = sections.map((section) => buildSectionClip(track, section, generationState, key, progression, arrangementPlan));
+    const previousCount = noteCount(track.midiData?.clips ?? []);
+    const nextCount = noteCount(generatedClips);
+
+    console.log(`Generating MIDI with params from Gemini: ${track.name}`, {
+      trackType: track.type,
+      harmonicStyle: generationState.harmonicStyle,
+      intensity: generationState.intensity,
+      noteDensity: generationState.noteDensity,
+      drumComplexity: generationState.drumComplexity,
+      progression,
+      forceFreshHarmony: shouldForceFreshHarmony,
+      forceFreshDrumPattern: shouldForceFreshDrumPattern
+    });
+    console.log(`Generated chord progression: ${progression.join(' -> ')}`);
+    console.log(`Track "${track.name}" section note count ${previousCount} -> ${nextCount}`);
+
+    return {
+      ...track,
+      midiData: {
+        clips: mergeClips(track.midiData?.clips ?? [], generatedClips, resolvedOptions.targetSections),
+        template: generationState.style,
+        noteDensity: generationState.noteDensity,
+        intensity: generationState.intensity,
+        drumComplexity: generationState.drumComplexity,
+        registerHint: generationState.registerHint,
+        mood: generationState.mood,
+        harmonicStyle: generationState.harmonicStyle,
+        chordProgression: progression,
+        ...(generationState.recipe.drumPattern ? { drumPattern: generationState.recipe.drumPattern as JsonValue } : {}),
+        ...(generationState.recipe.velocityProfile ? { velocityProfile: generationState.recipe.velocityProfile as JsonValue } : {}),
+        ...(generationState.recipe.bassStyle ? { bassStyle: generationState.recipe.bassStyle } : {}),
+        ...(generationState.recipe.padStyle ? { padStyle: generationState.recipe.padStyle } : {}),
+        ...(generationState.recipe.chordStyle ? { chordStyle: generationState.recipe.chordStyle } : {}),
+        ...(generationState.recipe.melodyIdea ? { melodyIdea: generationState.recipe.melodyIdea } : {}),
+        ...(generationState.recipe.sections ? { sections: generationState.recipe.sections as JsonValue } : {})
+      }
+    };
+  });
+
+  const resolvedProgression = options.recipe?.progression
+    ?? normalizeStringArray(workingProject.metadata.chordProgression)
+    ?? getFallbackProgression(key, resolvedOptions.harmonicStyle ?? 'standard');
+
+  console.log('Per-track note counts: ' + JSON.stringify(
+    tracks.map((track) => ({
+      name: track.name,
+      notes: noteCount(track.midiData?.clips ?? []),
+      clips: track.midiData?.clips.map((clip) => ({ section: clip.section, pattern: clip.pattern, notes: clip.notes.length }))
+    }))
+  ));
+
+  return {
+    ...workingProject,
+    tracks,
+    metadata: {
+      ...workingProject.metadata,
+      style,
+      mood,
+      harmonicStyle: options.harmonicStyle ?? workingProject.metadata.harmonicStyle ?? 'standard',
+      intensity: options.intensity ?? workingProject.metadata.intensity ?? 0.72,
+      noteDensity: options.noteDensity ?? workingProject.metadata.noteDensity ?? 0.58,
+      drumComplexity: options.drumComplexity ?? workingProject.metadata.drumComplexity ?? 0.56,
+      chordProgression: resolvedProgression,
+      arrangementPlan: arrangementPlan.sections.map((section) => ({ ...section })) as unknown as JsonValue,
+      ...(options.recipe?.sections ? { sections: options.recipe.sections as JsonValue } : typeof project.metadata.sections === 'object' ? { sections: project.metadata.sections } : {}),
+      ...((options.recipe?.drumPattern ?? project.metadata.drumPattern) && typeof (options.recipe?.drumPattern ?? project.metadata.drumPattern) === 'object'
+        ? { drumPattern: (options.recipe?.drumPattern ?? project.metadata.drumPattern) as JsonValue }
+        : {}),
+      ...((options.recipe?.velocityProfile ?? project.metadata.velocityProfile) && typeof (options.recipe?.velocityProfile ?? project.metadata.velocityProfile) === 'object'
+        ? { velocityProfile: (options.recipe?.velocityProfile ?? project.metadata.velocityProfile) as JsonValue }
+        : {}),
+      ...(typeof (options.recipe?.bassStyle ?? project.metadata.bassStyle) === 'string' ? { bassStyle: (options.recipe?.bassStyle ?? project.metadata.bassStyle) as string } : {}),
+      ...(typeof (options.recipe?.chordStyle ?? project.metadata.chordStyle) === 'string' ? { chordStyle: (options.recipe?.chordStyle ?? project.metadata.chordStyle) as string } : {}),
+      ...(typeof (options.recipe?.padStyle ?? project.metadata.padStyle) === 'string' ? { padStyle: (options.recipe?.padStyle ?? project.metadata.padStyle) as string } : {}),
+      ...(typeof (options.recipe?.melodyIdea ?? project.metadata.melodyIdea) === 'string' ? { melodyIdea: (options.recipe?.melodyIdea ?? project.metadata.melodyIdea) as string } : {})
+    }
+  };
+}
+
+export function generateProjectMidi(project: MusicProject, options: GenerateMidiOptions): MusicProject {
+  console.log('Generating MIDI with params from Gemini:', options);
+  return generateSongStructure(project, options.style, options.mood ?? 'chill', options);
+}

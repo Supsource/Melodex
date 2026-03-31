@@ -5,10 +5,6 @@ import type { AppInfo, MusicProject } from '@common/types';
 
 interface AppHeaderProps {
   appInfo: AppInfo | null;
-  canRedo: boolean;
-  canUndo: boolean;
-  historyCount: number;
-  historyLabel: string;
   project: MusicProject | null;
   quickActions: ReactNode;
   statusLine: string;
@@ -16,10 +12,6 @@ interface AppHeaderProps {
 
 export function AppHeader({
   appInfo,
-  canRedo,
-  canUndo,
-  historyCount,
-  historyLabel,
   project,
   quickActions,
   statusLine
@@ -51,12 +43,6 @@ export function AppHeader({
           {project?.timeSignature ?? '4/4'}
         </div>
         <div className="mx-1 h-3.5 w-px bg-white/6" />
-        <div className="max-w-[150px] truncate rounded-[5px] border border-white/6 bg-black/8 px-2 py-[4px] text-[8px] uppercase tracking-[0.16em] text-muted-foreground/78">
-          {historyLabel}
-        </div>
-        <div className="rounded-[5px] border border-white/6 bg-black/8 px-2 py-[4px] text-[8px] uppercase tracking-[0.16em] text-muted-foreground/78">
-          {historyCount} History · {canUndo ? 'Undo' : 'Undo Off'} · {canRedo ? 'Redo' : 'Redo Off'}
-        </div>
         <div className="max-w-[220px] truncate rounded-[5px] border border-[#c6a96a]/12 bg-[#c6a96a]/8 px-2 py-[4px] text-[8px] uppercase tracking-[0.16em] text-[#baa778]">
           {statusLine}
         </div>
