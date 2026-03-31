@@ -47,8 +47,16 @@ export function createAppMenu(getWindow: () => BrowserWindow | null): void {
     {
       label: 'Edit',
       submenu: [
-        { role: 'undo' },
-        { role: 'redo' },
+        {
+          label: 'Undo',
+          accelerator: 'CmdOrCtrl+Z',
+          click: () => dispatchMenuAction('edit:undo', getWindow())
+        },
+        {
+          label: 'Redo',
+          accelerator: 'CmdOrCtrl+Shift+Z',
+          click: () => dispatchMenuAction('edit:redo', getWindow())
+        },
         { type: 'separator' },
         { role: 'cut' },
         { role: 'copy' },
