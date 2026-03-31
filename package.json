@@ -1,23 +1,24 @@
 {
   "name": "ai-music-os",
-  "productName": "AI Music OS",
+  "productName": "Melodex Studio",
   "version": "0.1.0",
-  "description": "AI-native desktop workstation for music production.",
+  "description": "AI-native desktop workstation for music production and arrangement.",
   "private": true,
   "type": "module",
   "main": "dist/main/index.js",
-  "author": "OpenAI Codex",
+  "author": "Melodex Studio",
   "license": "MIT",
   "engines": {
     "node": ">=20.19.0"
   },
   "scripts": {
-    "dev": "vite",
+    "dev": "concurrently -k \"npm:dev:renderer\" \"npm:electron:start\"",
+    "dev:renderer": "vite",
     "build": "npm run typecheck && electron-vite build",
     "preview": "electron-vite preview",
     "electron": "electron .",
     "electron:start": "wait-on http://127.0.0.1:5173 && npm run build && cross-env ELECTRON_RENDERER_URL=http://127.0.0.1:5173 electron .",
-    "electron:dev": "concurrently -k \"npm:dev\" \"npm:electron:start\"",
+    "electron:dev": "npm run dev",
     "typecheck": "tsc --noEmit",
     "package": "npm run build && electron-builder",
     "package:mac": "npm run build && electron-builder --mac",
@@ -26,10 +27,11 @@
   },
   "build": {
     "appId": "com.aimusicos.desktop",
-    "productName": "AI Music OS",
+    "productName": "Melodex Studio",
     "asar": true,
     "directories": {
-      "output": "release"
+      "output": "release",
+      "buildResources": "build"
     },
     "files": [
       "dist/**/*",
@@ -38,18 +40,21 @@
     ],
     "mac": {
       "category": "public.app-category.music",
+      "icon": "build/icon.icns",
       "target": [
         "dmg",
         "zip"
       ]
     },
     "win": {
+      "icon": "build/icon.png",
       "target": [
         "nsis"
       ]
     },
     "linux": {
       "category": "AudioVideo",
+      "icon": "build/icon.png",
       "target": [
         "AppImage"
       ]
