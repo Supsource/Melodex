@@ -151,7 +151,9 @@ export interface MusicAction {
 export interface AIResponse {
   actions: MusicAction[];
   explanation: string;
-  provider: 'anthropic' | 'fallback';
+  provider: 'anthropic' | 'gemini' | 'fallback';
+  model?: string;
+  warnings?: string[];
 }
 
 export interface AudioPlaybackState {
