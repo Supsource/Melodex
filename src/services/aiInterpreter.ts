@@ -48,6 +48,18 @@ Constraints:
 
 const SECTION_NAMES: ArrangementSection[] = ['intro', 'verse', 'chorus', 'bridge', 'outro'];
 
+export function createHistoryLabelFromPrompt(prompt: string): string {
+  const normalized = prompt.trim().replace(/\s+/g, ' ');
+
+  if (normalized.length === 0) {
+    return 'AI composition update';
+  }
+
+  return normalized.length > 52
+    ? `AI: ${normalized.slice(0, 49).trimEnd()}...`
+    : `AI: ${normalized}`;
+}
+
 function cleanJsonResponse(raw: string): string {
   const fenced = raw.match(/```(?:json)?\s*([\s\S]*?)```/i);
   return fenced?.[1]?.trim() ?? raw.trim();

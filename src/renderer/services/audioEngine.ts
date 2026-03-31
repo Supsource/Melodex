@@ -336,6 +336,11 @@ class AudioEngine {
     });
   }
 
+  getPlayheadBars(): number {
+    const bpm = this.currentProject?.bpm ?? 120;
+    return this.transport.seconds / barsToSeconds(1, bpm);
+  }
+
   dispose(): void {
     this.loadToken += 1;
     this.currentProject = null;

@@ -17,17 +17,28 @@ import type {
 import { getDesktopApi, hasElectronBridge } from '@/lib/ipc';
 import { audioEngine } from '@/services/audioEngine';
 import { applyActionsToProject } from '../../services/projectComposer';
+import { projectHistory, type ProjectHistoryEntry } from '../../services/projectHistory';
 
 interface SaveOptions {
   silent?: boolean;
 }
 
+interface UpdateProjectOptions {
+  historyLabel?: string;
+  skipHistory?: boolean;
+  statusLine?: string;
+}
+
 interface AppState {
   appInfo: AppInfo | null;
   audioState: AudioPlaybackState;
+  canRedo: boolean;
+  canUndo: boolean;
   currentProject: MusicProject | null;
   draft: string;
   generationStage: GenerationStage;
+  historyEntries: ProjectHistoryEntry[];
+  historyLabel: string;
   isDirty: boolean;
   isExporting: boolean;
   isGenerating: boolean;
@@ -45,7 +56,7 @@ interface AppState {
   regenerateLastPrompt: () => Promise<void>;
   setDraft: (value: string) => void;
   setCurrentProject: (project: MusicProject | null) => Promise<void>;
-  updateProject: (updater: (project: MusicProject) => MusicProject) => Promise<void>;
+  updateProject: (updater: (project: MusicProject) => MusicProject, options?: UpdateProjectOptions) => Promise<void>;
   addTrack: (type?: TrackType) => Promise<void>;
   removeTrack: (trackId: string) => Promise<void>;
   updateTrack: (trackId: string, updater: (track: Track) => Track) => Promise<void>;
@@ -55,6 +66,8 @@ interface AppState {
   togglePlayback: () => Promise<void>;
   stopPlayback: () => void;
   seekPlayback: (bar: number) => void;
+  undo: () => Promise<void>;
+  redo: () => Promise<void>;
   subscribeToMenu: () => () => void;
 }
 
@@ -81,6 +94,7 @@ const INITIAL_MESSAGES: ChatMessage[] = [
 
 let hasAudioSubscription = false;
 let hasExportProgressSubscription = false;
+let hasHistorySubscription = false;
 
 function createMessage(role: ChatMessage['role'], content: string): ChatMessage {
   return {
@@ -132,6 +146,28 @@ function describeActions(response: AIResponse): string {
   return `${response.explanation}\n\nProvider: ${response.provider}\n\nApplied actions:\n${actionSummary}`;
 }
 
+function toHistoryEntries(): ProjectHistoryEntry[] {
+  const historyState = projectHistory.getState();
+
+  return [
+    ...historyState.past,
+    ...(historyState.current ? [historyState.current] : []),
+    ...historyState.future
+  ].reverse();
+}
+
+function createHistoryLabelFromPrompt(prompt: string): string {
+  const normalized = prompt.trim().replace(/\s+/g, ' ');
+
+  if (normalized.length === 0) {
+    return 'AI composition update';
+  }
+
+  return normalized.length > 52
+    ? `AI: ${normalized.slice(0, 49).trimEnd()}...`
+    : `AI: ${normalized}`;
+}
+
 async function reloadAudio(project: MusicProject | null): Promise<void> {
   if (!project) {
     audioEngine.dispose();
@@ -174,6 +210,7 @@ async function executePrompt(prompt: string): Promise<void> {
 
     if (!useAppStore.getState().currentProject) {
       await useAppStore.getState().setCurrentProject(project);
+      projectHistory.reset(project, 'New project');
     }
 
     const interpretation = await api.ai.interpretPrompt(prompt, project);
@@ -189,7 +226,9 @@ async function executePrompt(prompt: string): Promise<void> {
       statusLine: 'Applying actions...'
     });
 
-    const nextProject = applyActionsToProject(project, interpretation.data.actions);
+    const nextProject = applyActionsToProject(project, interpretation.data.actions, {
+      historyLabel: createHistoryLabelFromPrompt(prompt)
+    });
 
     useAppStore.setState({
       generationStage: 'generating',
@@ -242,9 +281,13 @@ export const useAppStore = create<AppState>((set, get) => ({
     currentPlayhead: 0,
     currentTimeSeconds: 0
   },
+  canRedo: false,
+  canUndo: false,
   currentProject: null,
   draft: '',
   generationStage: 'idle',
+  historyEntries: [],
+  historyLabel: 'No history yet.',
   isDirty: false,
   isExporting: false,
   isGenerating: false,
@@ -275,6 +318,18 @@ export const useAppStore = create<AppState>((set, get) => ({
       });
     }
 
+    if (!hasHistorySubscription) {
+      hasHistorySubscription = true;
+      projectHistory.subscribe((historyState) => {
+        set({
+          canRedo: historyState.canRedo,
+          canUndo: historyState.canUndo,
+          historyEntries: toHistoryEntries(),
+          historyLabel: historyState.current?.label ?? 'No history yet.'
+        });
+      });
+    }
+
     try {
       const info = await getDesktopApi().app.getInfo();
       set({
@@ -288,6 +343,16 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
   async runProjectAction(action) {
+    if (action === 'edit:undo') {
+      await get().undo();
+      return;
+    }
+
+    if (action === 'edit:redo') {
+      await get().redo();
+      return;
+    }
+
     const api = getDesktopApi();
     const currentProject = get().currentProject;
 
@@ -342,6 +407,21 @@ export const useAppStore = create<AppState>((set, get) => ({
           isDirty: false,
           statusLine: result.message
         });
+
+        if (action === 'project:new') {
+          projectHistory.reset(result.data, 'New project');
+        }
+
+        if (action === 'project:open') {
+          projectHistory.reset(result.data, `Opened ${result.data.name}`);
+        }
+
+        if (action === 'project:save') {
+          projectHistory.replaceCurrent(
+            result.data,
+            projectHistory.getState().current?.label ?? `Saved ${result.data.name}`
+          );
+        }
       } else {
         set({
           statusLine: result.message
@@ -399,22 +479,34 @@ export const useAppStore = create<AppState>((set, get) => ({
     });
     await reloadAudio(project);
   },
-  async updateProject(updater) {
+  async updateProject(updater, options) {
     const project = get().currentProject;
 
     if (!project) {
       return;
     }
 
+    const updatedProject = updater(project);
+    const projectChanged = JSON.stringify(updatedProject) !== JSON.stringify(project);
+
+    if (!projectChanged) {
+      return;
+    }
+
     const nextProject = {
-      ...updater(project),
+      ...updatedProject,
       updatedAt: new Date().toISOString()
     };
+
+    if (!(options?.skipHistory ?? false)) {
+      projectHistory.pushState(project);
+      projectHistory.replaceCurrent(nextProject, options?.historyLabel ?? 'Project updated');
+    }
 
     set({
       currentProject: nextProject,
       isDirty: true,
-      statusLine: 'Project updated.'
+      statusLine: options?.statusLine ?? 'Project updated.'
     });
 
     if (
@@ -432,19 +524,32 @@ export const useAppStore = create<AppState>((set, get) => ({
     await get().updateProject((project) => ({
       ...project,
       tracks: [...project.tracks, createTrack(type)]
-    }));
+    }), {
+      historyLabel: `Added ${type} track`,
+      statusLine: `Added ${type} track.`
+    });
   },
   async removeTrack(trackId) {
+    const trackName = get().currentProject?.tracks.find((track) => track.id === trackId)?.name ?? 'track';
+
     await get().updateProject((project) => ({
       ...project,
       tracks: project.tracks.filter((track) => track.id !== trackId)
-    }));
+    }), {
+      historyLabel: `Removed ${trackName}`,
+      statusLine: `Removed ${trackName}.`
+    });
   },
   async updateTrack(trackId, updater) {
+    const trackName = get().currentProject?.tracks.find((track) => track.id === trackId)?.name ?? 'track';
+
     await get().updateProject((project) => ({
       ...project,
       tracks: project.tracks.map((track) => (track.id === trackId ? updater(track) : track))
-    }));
+    }), {
+      historyLabel: `Updated ${trackName}`,
+      statusLine: `Updated ${trackName}.`
+    });
   },
   markProjectDirty() {
     set({ isDirty: true });
@@ -469,6 +574,10 @@ export const useAppStore = create<AppState>((set, get) => ({
 
       if (result.success && result.data !== null) {
         await get().setCurrentProject(result.data);
+        projectHistory.replaceCurrent(
+          result.data,
+          projectHistory.getState().current?.label ?? `Saved ${result.data.name}`
+        );
         set({
           isDirty: false,
           statusLine: options?.silent ? 'Autosave complete.' : result.message
@@ -523,8 +632,46 @@ export const useAppStore = create<AppState>((set, get) => ({
   seekPlayback(bar) {
     audioEngine.seek(bar);
   },
+  async undo() {
+    const previousProject = projectHistory.undo();
+
+    if (!previousProject) {
+      set({ statusLine: 'Nothing to undo.' });
+      return;
+    }
+
+    await get().setCurrentProject(previousProject);
+    set({
+      isDirty: true,
+      statusLine: `Undid change. ${projectHistory.getState().current?.label ?? 'Previous state restored.'}`
+    });
+  },
+  async redo() {
+    const nextProject = projectHistory.redo();
+
+    if (!nextProject) {
+      set({ statusLine: 'Nothing to redo.' });
+      return;
+    }
+
+    await get().setCurrentProject(nextProject);
+    set({
+      isDirty: true,
+      statusLine: `Redid change. ${projectHistory.getState().current?.label ?? 'Next state restored.'}`
+    });
+  },
   subscribeToMenu() {
     return getDesktopApi().menu.onAction((action) => {
+      if (action === 'edit:undo') {
+        void get().undo();
+        return;
+      }
+
+      if (action === 'edit:redo') {
+        void get().redo();
+        return;
+      }
+
       void get().runProjectAction(action);
     });
   }
