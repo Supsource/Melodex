@@ -1,6 +1,7 @@
 import { defaultInstrumentForTrackType } from '../common/audio';
 import type { ArrangementSection, MusicAction, MusicProject, Track, TrackType } from '../common/types';
 import { ensureArrangement, generateProjectMidi } from './midiGenerator';
+import { projectHistory } from './projectHistory';
 
 function cloneProject(project: MusicProject): MusicProject {
   return structuredClone(project);
@@ -199,7 +200,22 @@ function normalizeCoreTrackSet(project: MusicProject, style: 'lofi' | 'hiphop' |
   }
 }
 
-export function applyActionsToProject(project: MusicProject, actions: MusicAction[]): MusicProject {
+interface ApplyActionsOptions {
+  historyLabel?: string;
+  recordHistory?: boolean;
+}
+
+export function applyActionsToProject(
+  project: MusicProject,
+  actions: MusicAction[],
+  options: ApplyActionsOptions = {}
+): MusicProject {
+  const shouldRecordHistory = options.recordHistory ?? true;
+
+  if (shouldRecordHistory) {
+    projectHistory.pushState(project);
+  }
+
   const nextProject = cloneProject(project);
   const targetTrackIds = new Set<string>();
   const targetSections = new Set<ArrangementSection>();
@@ -337,7 +353,7 @@ export function applyActionsToProject(project: MusicProject, actions: MusicActio
     ...(regenerateAll ? {} : targetSections.size > 0 ? { targetSections: [...targetSections] } : {})
   });
 
-  return {
+  const committedProject = {
     ...generatedProject,
     metadata: {
       ...generatedProject.metadata,
@@ -347,4 +363,10 @@ export function applyActionsToProject(project: MusicProject, actions: MusicActio
     },
     updatedAt: new Date().toISOString()
   };
+
+  if (shouldRecordHistory) {
+    projectHistory.replaceCurrent(committedProject, options.historyLabel ?? 'AI composition update');
+  }
+
+  return committedProject;
 }
