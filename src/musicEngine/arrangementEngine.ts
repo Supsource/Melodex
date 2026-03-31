@@ -1,4 +1,5 @@
-import type { ArrangementSection } from '../common/types';
+import type { ArrangementSection, TrackType } from '../common/types';
+import { applyDensityLimits } from './instrumentDensity';
 import { generateSectionInstrumentation } from './sectionInstrumentation';
 
 type GeneratorStyle = 'lofi' | 'hiphop' | 'cinematic';
@@ -34,27 +35,30 @@ const SECTION_MINIMUMS: Record<ArrangementSection, number> = {
   outro: 2
 };
 
+// Base arrangements intentionally stay within density limits:
+// max 2 harmony + 1 melody. These are reference profiles only;
+// final instrumentation comes from generateSectionInstrumentation().
 const BASE_ARRANGEMENTS: Record<GeneratorStyle, Record<ArrangementSection, Omit<ArrangementSectionPlan, 'section'>>> = {
   lofi: {
-    intro: { intensity: 0.36, noteDensity: 0.3, drumComplexity: 0.12, instrumentation: ['pads', 'piano', 'fx'] },
-    verse: { intensity: 0.62, noteDensity: 0.52, drumComplexity: 0.48, instrumentation: ['drums', 'bass', 'piano', 'pads'] },
-    chorus: { intensity: 0.9, noteDensity: 0.82, drumComplexity: 0.84, instrumentation: ['drums', 'bass', 'piano', 'pads', 'fx'] },
-    bridge: { intensity: 0.72, noteDensity: 0.56, drumComplexity: 0.36, instrumentation: ['bass', 'pads', 'fx'] },
-    outro: { intensity: 0.34, noteDensity: 0.24, drumComplexity: 0.14, instrumentation: ['piano', 'pads', 'fx'] }
+    intro:  { intensity: 0.36, noteDensity: 0.3,  drumComplexity: 0.12, instrumentation: ['bass', 'piano', 'pads'] },
+    verse:  { intensity: 0.62, noteDensity: 0.52, drumComplexity: 0.48, instrumentation: ['drums', 'bass', 'piano'] },
+    chorus: { intensity: 0.9,  noteDensity: 0.82, drumComplexity: 0.84, instrumentation: ['drums', 'bass', 'piano', 'pads'] },
+    bridge: { intensity: 0.72, noteDensity: 0.56, drumComplexity: 0.36, instrumentation: ['bass', 'pads'] },
+    outro:  { intensity: 0.34, noteDensity: 0.24, drumComplexity: 0.14, instrumentation: ['bass', 'piano'] }
   },
   hiphop: {
-    intro: { intensity: 0.42, noteDensity: 0.28, drumComplexity: 0.18, instrumentation: ['piano', 'fx'] },
-    verse: { intensity: 0.7, noteDensity: 0.56, drumComplexity: 0.62, instrumentation: ['drums', 'bass', 'piano', 'pads'] },
-    chorus: { intensity: 0.96, noteDensity: 0.86, drumComplexity: 0.92, instrumentation: ['drums', 'bass', 'piano', 'pads', 'fx'] },
-    bridge: { intensity: 0.76, noteDensity: 0.54, drumComplexity: 0.42, instrumentation: ['bass', 'pads', 'fx'] },
-    outro: { intensity: 0.38, noteDensity: 0.26, drumComplexity: 0.16, instrumentation: ['piano', 'pads', 'fx'] }
+    intro:  { intensity: 0.42, noteDensity: 0.28, drumComplexity: 0.18, instrumentation: ['bass', 'piano'] },
+    verse:  { intensity: 0.7,  noteDensity: 0.56, drumComplexity: 0.62, instrumentation: ['drums', 'bass', 'piano'] },
+    chorus: { intensity: 0.96, noteDensity: 0.86, drumComplexity: 0.92, instrumentation: ['drums', 'bass', 'piano', 'pads'] },
+    bridge: { intensity: 0.76, noteDensity: 0.54, drumComplexity: 0.42, instrumentation: ['bass', 'guitar'] },
+    outro:  { intensity: 0.38, noteDensity: 0.26, drumComplexity: 0.16, instrumentation: ['bass', 'piano'] }
   },
   cinematic: {
-    intro: { intensity: 0.4, noteDensity: 0.26, drumComplexity: 0.1, instrumentation: ['piano', 'pads', 'fx'] },
-    verse: { intensity: 0.64, noteDensity: 0.48, drumComplexity: 0.42, instrumentation: ['bass', 'piano', 'strings', 'fx'] },
-    chorus: { intensity: 0.94, noteDensity: 0.78, drumComplexity: 0.78, instrumentation: ['drums', 'bass', 'piano', 'strings', 'fx'] },
-    bridge: { intensity: 0.74, noteDensity: 0.44, drumComplexity: 0.24, instrumentation: ['pads', 'strings', 'fx'] },
-    outro: { intensity: 0.36, noteDensity: 0.22, drumComplexity: 0.08, instrumentation: ['piano', 'strings', 'fx'] }
+    intro:  { intensity: 0.4,  noteDensity: 0.26, drumComplexity: 0.1,  instrumentation: ['bass', 'piano', 'strings'] },
+    verse:  { intensity: 0.64, noteDensity: 0.48, drumComplexity: 0.42, instrumentation: ['bass', 'piano', 'strings'] },
+    chorus: { intensity: 0.94, noteDensity: 0.78, drumComplexity: 0.78, instrumentation: ['drums', 'bass', 'strings', 'lead'] },
+    bridge: { intensity: 0.74, noteDensity: 0.44, drumComplexity: 0.24, instrumentation: ['bass', 'ambient', 'strings'] },
+    outro:  { intensity: 0.36, noteDensity: 0.22, drumComplexity: 0.08, instrumentation: ['bass', 'piano', 'strings'] }
   }
 };
 
@@ -66,20 +70,25 @@ function unique(values: string[]): string[] {
   return [...new Set(values)];
 }
 
-function moodBias(mood: GeneratorMood): { intensity: number; density: number; drum: number; additions: string[] } {
+/**
+ * Returns numeric biases only. Instrument additions are handled inside
+ * generateSectionInstrumentation via density-controlled pools — we no
+ * longer accept an open 'additions' list that would bypass layer limits.
+ */
+function moodBias(mood: GeneratorMood): { intensity: number; density: number; drum: number } {
   if (mood === 'energetic') {
-    return { intensity: 0.08, density: 0.08, drum: 0.1, additions: ['lead', 'percussion'] };
+    return { intensity: 0.08, density: 0.08, drum: 0.1 };
   }
 
   if (mood === 'emotional') {
-    return { intensity: 0.04, density: 0.02, drum: -0.06, additions: ['strings', 'ambient'] };
+    return { intensity: 0.04, density: 0.02, drum: -0.06 };
   }
 
   if (mood === 'focused') {
-    return { intensity: 0.02, density: 0.04, drum: 0.02, additions: ['piano'] };
+    return { intensity: 0.02, density: 0.04, drum: 0.02 };
   }
 
-  return { intensity: -0.02, density: -0.02, drum: -0.04, additions: ['pads', 'ambient'] };
+  return { intensity: -0.02, density: -0.02, drum: -0.04 };
 }
 
 export function generateSectionLengths(durationBars: number): Record<ArrangementSection, number> {
@@ -139,10 +148,16 @@ export function generateArrangementPlan(
       const intensityBump = section === 'chorus' ? 0.04 : section === 'outro' ? -0.03 : 0;
       const densityBump = section === 'intro' ? -0.04 : section === 'chorus' ? 0.05 : 0;
       const shortFormReduction = shortForm && section === 'bridge' ? 0.08 : 0;
-      const instrumentation = unique([
-        ...generateSectionInstrumentation(section, style, mood, `${style}:${mood}:${durationBars}:${section}`),
-        ...(section === 'chorus' ? bias.additions : section === 'bridge' && mood === 'emotional' ? ['strings'] : [])
-      ]);
+      // Instrumentation comes fully density-controlled from generateSectionInstrumentation.
+      // We run a final applyDensityLimits pass to handle any edge cases from
+      // the de-duplication step above.
+      const rawInstrumentation = generateSectionInstrumentation(
+        section, style, mood,
+        `${style}:${mood}:${durationBars}:${section}`
+      );
+      const instrumentation = unique(
+        applyDensityLimits(rawInstrumentation as TrackType[], `${style}:${mood}:${durationBars}:${section}`)
+      );
 
       return {
         section,
