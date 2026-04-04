@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Separator } from '@/components/ui/separator';
 import { Textarea } from '@/components/ui/textarea';
+import { StyleMutationPanel } from '@/components/StyleMutationPanel';
 import { formatTimestamp } from '@/lib/utils';
 
 interface ChatPanelProps {
@@ -133,11 +134,10 @@ export function ChatPanel({
               return (
                 <div
                   key={message.id}
-                  className={`max-w-[min(920px,100%)] rounded-lg border ${
-                    isAssistant
-                      ? 'border-white/8 bg-[#24262a]'
-                      : 'border-white/6 bg-[#15171a]'
-                  }`}
+                  className={`max-w-[min(920px,100%)] rounded-lg border ${isAssistant
+                    ? 'border-white/8 bg-[#24262a]'
+                    : 'border-white/6 bg-[#15171a]'
+                    }`}
                 >
                   <div className="flex items-center justify-between border-b border-white/6 px-3 py-2">
                     <div className="flex items-center gap-2 text-[10px] uppercase tracking-[0.22em] text-muted-foreground">
@@ -191,6 +191,9 @@ export function ChatPanel({
               {isBusy ? 'Working…' : 'Send'}
             </Button>
           </div>
+        </div>
+        <div className="mt-2.5 border-t border-white/5 pt-2.5">
+          <StyleMutationPanel />
         </div>
       </div>
     </div>

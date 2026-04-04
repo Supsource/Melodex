@@ -12,6 +12,7 @@ import type {
   MusicStyle,
   TrackType
 } from '../common/types';
+import { isEditingPrompt, isExplicitNewSongPrompt } from '../musicEngine/actionValidator';
 
 const GEMINI_MODEL = 'gemini-2.5-flash';
 const ANTHROPIC_MODEL = 'claude-3-5-haiku-latest';
@@ -443,15 +444,16 @@ function fallbackInterpretPrompt(prompt: string, currentProject: MusicProject, w
   const mood = detectMood(prompt);
   const bpm = detectBpm(prompt, currentProject.bpm);
   const key = detectKey(prompt, currentProject.key);
-  const asksForCreation =
+  const asksForCreation = isExplicitNewSongPrompt(prompt) || (!isEditingPrompt(prompt) && (
     lowered.includes('create') ||
-    lowered.includes('make ') ||
+    lowered.includes('make a') ||
     lowered.includes('build ') ||
     lowered.includes('generate') ||
     lowered.includes('start ') ||
     lowered.includes('beat') ||
     lowered.includes('song') ||
-    lowered.includes('track');
+    lowered.includes('track')
+  ));
 
   if (asksForCreation) {
     const progression = buildRichLofiProgression(prompt, key);
@@ -563,18 +565,47 @@ function fallbackInterpretPrompt(prompt: string, currentProject: MusicProject, w
   }
 
   if (actions.length === 0) {
-    actions.push({
-      type: 'create_song',
-      parameters: toJsonRecord({
-        genre,
-        bpm,
-        key,
-        mood,
-        lengthBars: currentProject.durationBars,
-        harmonicStyle: lowered.includes('jazzy') ? 'jazzy' : 'standard'
-      }),
-      reasoning: 'Defaulting to a full-song command because the prompt describes a musical direction.'
-    });
+    if (currentProject.tracks.length === 0 || asksForCreation) {
+      actions.push({
+        type: 'create_song',
+        parameters: toJsonRecord({
+          genre,
+          bpm,
+          key,
+          mood,
+          lengthBars: currentProject.durationBars,
+          harmonicStyle: lowered.includes('jazzy') ? 'jazzy' : 'standard'
+        }),
+        reasoning: 'Defaulting to a full-song command because the prompt describes a musical direction.'
+      });
+    } else {
+      // Editing fallback
+      const targetTracks: TrackType[] = lowered.includes('drum') ? ['drums', 'bass'] : ['piano', 'pads'];
+      for (const t of targetTracks) {
+        if (hasTrack(currentProject, t)) {
+          actions.push({
+            type: 'adjust_track',
+            parameters: toJsonRecord({
+              trackType: t,
+              intensity: lowered.includes('punchier') || lowered.includes('energy') ? 0.9 : 0.75,
+            }),
+            reasoning: `Adjusting ${t} to match editing intent without destroying the project.`
+          });
+        }
+      }
+
+      // Complete fallback
+      if (actions.length === 0) {
+        actions.push({
+          type: 'modify_section',
+          parameters: toJsonRecord({
+            section: section ?? 'verse',
+            intensity: lowered.includes('energy') ? 0.9 : 0.75
+          }),
+          reasoning: 'Interpreted as a general section intensity modification.'
+        });
+      }
+    }
   }
 
   if (actions.some((action) => action.type === 'create_song')) {
