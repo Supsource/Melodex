@@ -1,7 +1,8 @@
-import type { ArrangementSection, TrackType } from '../common/types';
+import type { ArrangementSection, CoreStyle, MusicStyle, TrackType } from '../common/types';
 import { applyDensityLimits, pickOne, pickRandom, LAYER_LIMITS } from './instrumentDensity';
+import { coreStyleFor } from './generationVariation';
 
-type GeneratorStyle = 'lofi' | 'hiphop' | 'cinematic';
+type GeneratorStyle = MusicStyle;
 type GeneratorMood = 'chill' | 'focused' | 'emotional' | 'energetic';
 
 // ---------------------------------------------------------------------------
@@ -20,7 +21,7 @@ export const sectionInstrumentLimits = {
 // Style / section harmony pools (max 2 selected per section)
 // ---------------------------------------------------------------------------
 
-const HARMONY_POOLS: Record<GeneratorStyle, Record<ArrangementSection, TrackType[]>> = {
+const HARMONY_POOLS: Record<CoreStyle, Record<ArrangementSection, TrackType[]>> = {
   lofi: {
     intro:  ['piano', 'pads'],
     verse:  ['piano', 'pads'],
@@ -48,7 +49,7 @@ const HARMONY_POOLS: Record<GeneratorStyle, Record<ArrangementSection, TrackType
 // Melody pools (exactly 1 selected per section, or none)
 // ---------------------------------------------------------------------------
 
-const MELODY_POOLS: Record<GeneratorStyle, Partial<Record<ArrangementSection, TrackType[]>>> = {
+const MELODY_POOLS: Record<CoreStyle, Partial<Record<ArrangementSection, TrackType[]>>> = {
   lofi: {
     verse:  [],           // lo-fi verse rarely has a lead
     chorus: ['lead'],
@@ -137,6 +138,7 @@ export function generateSectionInstrumentation(
   mood: GeneratorMood,
   seed = `${style}:${mood}:${section}`
 ): TrackType[] {
+  const core = coreStyleFor(style);
   const { maxHarmonyLayers } = LAYER_LIMITS;
   const totalLimit = sectionInstrumentLimits[section];
 
@@ -144,11 +146,11 @@ export function generateSectionInstrumentation(
   const rhythmTracks = chooseRhythm(section, style, mood, seed);
 
   // --- 2. Harmony (capped at maxHarmonyLayers) ----------------------------
-  const harmonyPool = HARMONY_POOLS[style][section];
+  const harmonyPool = HARMONY_POOLS[core][section];
   const selectedHarmony = pickRandom(harmonyPool, maxHarmonyLayers, `${seed}:harmony`);
 
   // --- 3. Melody (exactly 0 or 1) ----------------------------------------
-  const melodyPool = MELODY_POOLS[style][section] ?? [];
+  const melodyPool = MELODY_POOLS[core][section] ?? [];
   const melodyInstrument = melodyPool.length > 0
     ? pickOne(melodyPool, `${seed}:melody`)
     : undefined;
