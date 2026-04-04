@@ -8,7 +8,21 @@ export const chordProgressions = {
     ["Em7", "A7", "Dm7", "G7"],
     ["Am7", "G", "F", "E7"],
     ["Cm7", "Fm7", "Bb7", "Ebmaj7"],
-    ["Dm7", "G7", "Cmaj7", "Fmaj7"]
+    ["Dm7", "G7", "Cmaj7", "Fmaj7"],
+    ["Am9", "Fmaj7", "G13", "Em7"],
+    ["Cm7", "Abmaj7", "Bb7", "Fm7"],
+    ["Em7", "A7", "Dm9", "G13"],
+    ["Fmaj7", "E7#9", "Am9", "Dm7"],
+    ["Am7", "Dm9", "Gmaj7", "Cmaj9"],
+    ["Dm7", "Em7", "Fmaj7", "G7"],
+    ["Cm9", "Fm9", "Bbmaj7", "Ebmaj7"],
+    ["Am7", "Bm7b5", "E7", "Am7"],
+    ["Gmaj7", "Em7", "Am7", "D7"],
+    ["Fmaj7", "Dm7", "Gm7", "C7"],
+    ["Ebmaj7", "Cm7", "Fm7", "Bb7"],
+    ["Dmaj7", "Bm7", "Em7", "A7"],
+    ["Bbmaj7", "Gm7", "Cm7", "F7"],
+    ["Am7", "G7", "Fmaj7", "Em7"]
   ],
 
   hiphop: [
@@ -18,7 +32,22 @@ export const chordProgressions = {
     ["Bm", "G", "D", "A"],
     ["Cm", "Ab", "Eb", "Bb"],
     ["Em", "D", "C", "B"],
-    ["Am", "G", "F", "E"]
+    ["Am", "G", "F", "E"],
+    ["Dm7", "G7", "Cmaj7", "Am7"],
+    ["Am7", "Dm7", "Em7", "Fmaj7"],
+    ["Cm7", "Fm7", "Gm7", "Ab"],
+    ["Em7", "Am7", "Dm7", "G7"],
+    ["Gm7", "Cm7", "F7", "Bbmaj7"],
+    ["Bm7", "Em7", "Am7", "D7"],
+    ["Fm7", "Bbm7", "Eb7", "Abmaj7"],
+    ["Am", "C", "G", "D"],
+    ["Dm", "F", "C", "G"],
+    ["Em", "G", "D", "A"],
+    ["Cm", "Eb", "Bb", "F"],
+    ["Bm", "D", "A", "E"],
+    ["Fm", "Ab", "Eb", "Bb"],
+    ["Am", "E", "F", "G"],
+    ["Dm", "A", "Bb", "C"]
   ],
 
   cinematic: [
@@ -29,8 +58,23 @@ export const chordProgressions = {
     ["Am", "F", "C", "G"],
     ["Bm", "G", "D", "A"],
     ["Fm", "Db", "Ab", "Eb"],
-    ["Dm", "C", "Bb", "A"]
+    ["Dm", "C", "Bb", "A"],
+    ["Am", "Fmaj7", "C", "G"],
+    ["Cm", "Abmaj7", "Fm", "G"],
+    ["Em", "Cmaj7", "Am", "B"],
+    ["Dm", "Bbmaj7", "Gm", "A"],
+    ["Am", "Em", "F", "G"],
+    ["Cm", "Gm", "Ab", "Bb"],
+    ["Em", "Bm", "C", "D"],
+    ["Dm", "Am", "Bb", "C"],
+    ["Am", "G", "Em", "F"],
+    ["Cm", "Bb", "Gm", "Ab"],
+    ["Fm", "Cm", "Db", "Eb"],
+    ["Gm", "Dm", "Eb", "F"],
+    ["Am", "Dm", "G", "Cmaj7"],
+    ["Bm", "Em", "A", "Dmaj7"]
   ],
+
   bollywood: [
     ["C", "G", "Am", "F"],
     ["Am", "F", "C", "G"],

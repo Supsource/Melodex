@@ -315,7 +315,8 @@ async function executePrompt(prompt: string): Promise<void> {
     });
 
     const nextProject = applyActionsToProject(project, interpretation.data.actions, {
-      historyLabel: createHistoryLabelFromPrompt(prompt)
+      historyLabel: createHistoryLabelFromPrompt(prompt),
+      userPrompt: prompt
     });
 
     useAppStore.setState({
