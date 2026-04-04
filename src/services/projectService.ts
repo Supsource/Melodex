@@ -8,11 +8,16 @@ import { defaultInstrumentForTrackType, isAudioInstrumentId } from '../common/au
 import {
   PROJECT_VERSION,
   type MusicProject,
+  type MusicStyle,
   type ProjectManifest,
   type Track,
   type TrackMidiData,
   type TrackType
 } from '../common/types';
+
+const VALID_STYLES: ReadonlySet<string> = new Set<MusicStyle>([
+  'lofi', 'hiphop', 'cinematic', 'bollywood', 'edm', 'jazz', 'rock', 'ambient', 'world'
+]);
 
 interface TrackTemplate {
   name: string;
@@ -114,8 +119,8 @@ function validateTrackMidiData(value: unknown): TrackMidiData {
 
   return {
     clips: clips as TrackMidiData['clips'],
-    ...(value.template === 'lofi' || value.template === 'hiphop' || value.template === 'cinematic'
-      ? { template: value.template }
+    ...(VALID_STYLES.has(value.template as string)
+      ? { template: value.template as MusicStyle }
       : {}),
     ...(typeof value.noteDensity === 'number' ? { noteDensity: clamp(value.noteDensity, 0.1, 1) } : {}),
     ...(typeof value.intensity === 'number' ? { intensity: clamp(value.intensity, 0.1, 1) } : {}),

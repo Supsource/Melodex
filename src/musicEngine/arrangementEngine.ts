@@ -1,8 +1,9 @@
-import type { ArrangementSection, TrackType } from '../common/types';
+import type { ArrangementSection, CoreStyle, MusicStyle, TrackType } from '../common/types';
 import { applyDensityLimits } from './instrumentDensity';
+import { coreStyleFor } from './generationVariation';
 import { generateSectionInstrumentation } from './sectionInstrumentation';
 
-type GeneratorStyle = 'lofi' | 'hiphop' | 'cinematic';
+type GeneratorStyle = MusicStyle;
 type GeneratorMood = 'chill' | 'focused' | 'emotional' | 'energetic';
 
 interface ArrangementSectionPlan {
@@ -38,7 +39,7 @@ const SECTION_MINIMUMS: Record<ArrangementSection, number> = {
 // Base arrangements intentionally stay within density limits:
 // max 2 harmony + 1 melody. These are reference profiles only;
 // final instrumentation comes from generateSectionInstrumentation().
-const BASE_ARRANGEMENTS: Record<GeneratorStyle, Record<ArrangementSection, Omit<ArrangementSectionPlan, 'section'>>> = {
+const BASE_ARRANGEMENTS: Record<CoreStyle, Record<ArrangementSection, Omit<ArrangementSectionPlan, 'section'>>> = {
   lofi: {
     intro:  { intensity: 0.36, noteDensity: 0.3,  drumComplexity: 0.12, instrumentation: ['bass', 'piano', 'pads'] },
     verse:  { intensity: 0.62, noteDensity: 0.52, drumComplexity: 0.48, instrumentation: ['drums', 'bass', 'piano'] },
@@ -138,7 +139,7 @@ export function generateArrangementPlan(
   mood: GeneratorMood,
   durationBars: number
 ): ArrangementPlan {
-  const basePlan = BASE_ARRANGEMENTS[style] ?? BASE_ARRANGEMENTS.lofi;
+  const basePlan = BASE_ARRANGEMENTS[coreStyleFor(style)];
   const bias = moodBias(mood);
   const shortForm = durationBars <= 16;
 

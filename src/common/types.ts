@@ -44,6 +44,20 @@ export type TrackType =
 
 export type ArrangementSection = 'intro' | 'verse' | 'chorus' | 'bridge' | 'outro';
 
+export type MusicStyle =
+  | 'lofi'
+  | 'hiphop'
+  | 'cinematic'
+  | 'bollywood'
+  | 'edm'
+  | 'jazz'
+  | 'rock'
+  | 'ambient'
+  | 'world';
+
+/** The three core styles that the arrangement/instrumentation engines support natively. */
+export type CoreStyle = 'lofi' | 'hiphop' | 'cinematic';
+
 export type ActionType =
   | 'create_song'
   | 'add_instrument'
@@ -56,6 +70,7 @@ export type JsonPrimitive = string | number | boolean | null;
 export type JsonValue = JsonPrimitive | JsonValue[] | { [key: string]: JsonValue };
 
 export type AudioInstrumentId =
+  // ── Original GM / soundfont IDs ──
   | 'acoustic_grand_piano'
   | 'electric_bass_finger'
   | 'pad_2_warm'
@@ -65,6 +80,7 @@ export type AudioInstrumentId =
   | 'choir_aahs'
   | 'fx_4_atmosphere'
   | 'synth_drum'
+  // ── Fallbacks (synth engine) ──
   | 'fallback_drums'
   | 'fallback_bass'
   | 'fallback_piano'
@@ -76,7 +92,122 @@ export type AudioInstrumentId =
   | 'fallback_ambient'
   | 'fallback_vocals'
   | 'fallback_fx'
-  | 'fallback_generic';
+  | 'fallback_generic'
+  // ── Lo-fi palette ──
+  | 'vinylKit'
+  | 'dustyDrums'
+  | 'lofiBreakbeat'
+  | 'lofiSubBass'
+  | 'warmTapeBass'
+  | 'rhodes'
+  | 'detunedPiano'
+  | 'feltPiano'
+  | 'warmPad'
+  | 'analogPad'
+  | 'tapePad'
+  | 'jazzGuitar'
+  | 'lofiBell'
+  | 'softLead'
+  | 'vinylNoise'
+  | 'tapeHiss'
+  | 'rainAmbience'
+  // ── Bollywood palette ──
+  | 'tabla'
+  | 'dholak'
+  | 'mridangam'
+  | 'ghatam'
+  | 'kanjira'
+  | 'bollywoodStrings'
+  | 'indianViolin'
+  | 'sarangi'
+  | 'tanpura'
+  | 'bansuriFlute'
+  | 'shehnai'
+  | 'sitar'
+  | 'santoor'
+  | 'acousticBollywoodGuitar'
+  | 'harmonium'
+  // ── Cinematic palette ──
+  | 'cinematicDrums'
+  | 'epicTaikos'
+  | 'hybridDrums'
+  | 'lowStrings'
+  | 'highStrings'
+  | 'stringEnsemble'
+  | 'stringStaccato'
+  | 'cinematicBrass'
+  | 'hornEnsemble'
+  | 'maleChoir'
+  | 'femaleChoir'
+  | 'darkPad'
+  | 'atmosPad'
+  | 'evolvingPad'
+  | 'impactBoom'
+  | 'riser'
+  | 'reverseHit'
+  // ── Hip-hop palette ──
+  | 'trapKit'
+  | 'boomBapKit'
+  | '808Drums'
+  | '808Bass'
+  | 'distortedSub'
+  | 'slideBass'
+  | 'trapLead'
+  | 'bellLead'
+  | 'squareLead'
+  | 'hiphopKeys'
+  | 'darkTrapPad'
+  | 'vintagePad'
+  // ── EDM palette ──
+  | 'edmKick'
+  | 'houseKit'
+  | 'bigRoomKit'
+  | 'futureBass'
+  | 'sawBass'
+  | 'reeseBass'
+  | 'supersawLead'
+  | 'pluckyLead'
+  | 'festivalLead'
+  | 'sidechainPad'
+  | 'airyPad'
+  // ── Jazz palette ──
+  | 'jazzBrushKit'
+  | 'swingKit'
+  | 'uprightBass'
+  | 'grandPiano'
+  | 'jazzPiano'
+  | 'hollowBodyGuitar'
+  | 'saxophone'
+  | 'trumpet'
+  | 'trombone'
+  | 'organ'
+  // ── Rock palette ──
+  | 'rockKit'
+  | 'arenaDrums'
+  | 'rockBass'
+  | 'distortedGuitar'
+  | 'leadElectricGuitar'
+  | 'rhythmElectricGuitar'
+  | 'rockOrgan'
+  | 'synthLead'
+  // ── Ambient palette ──
+  | 'ambientPad'
+  | 'spacePad'
+  | 'shimmerPad'
+  | 'granularPad'
+  | 'windTexture'
+  | 'oceanWaves'
+  | 'spaceDrone'
+  | 'atmosDrone'
+  // ── World palette ──
+  | 'djembe'
+  | 'udu'
+  | 'cajon'
+  | 'koto'
+  | 'erhu'
+  | 'oud'
+  | 'balalaika'
+  | 'panFlute';
 
 export type AudioEngineMode = 'soundfont' | 'synth' | 'mixed';
 
@@ -101,7 +232,7 @@ export interface MidiClip {
 
 export interface TrackMidiData {
   clips: MidiClip[];
-  template?: 'lofi' | 'hiphop' | 'cinematic';
+  template?: MusicStyle;
   noteDensity?: number;
   intensity?: number;
   drumComplexity?: number;

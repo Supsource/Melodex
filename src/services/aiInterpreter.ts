@@ -9,6 +9,7 @@ import type {
   JsonValue,
   MusicAction,
   MusicProject,
+  MusicStyle,
   TrackType
 } from '../common/types';
 import { isEditingPrompt, isExplicitNewSongPrompt } from '../musicEngine/actionValidator';
@@ -274,9 +275,15 @@ function detectTrackType(prompt: string): TrackType | undefined {
   return undefined;
 }
 
-function detectGenre(prompt: string): 'lofi' | 'hiphop' | 'cinematic' {
+function detectGenre(prompt: string): MusicStyle {
   const lowered = prompt.toLowerCase();
-  if (lowered.includes('cinematic') || lowered.includes('orchestra') || lowered.includes('score')) return 'cinematic';
+  if (lowered.includes('bollywood') || lowered.includes('desi') || lowered.includes('indian')) return 'bollywood';
+  if (lowered.includes('edm') || lowered.includes('house') || lowered.includes('trance') || lowered.includes('electro') || lowered.includes('dubstep')) return 'edm';
+  if (lowered.includes('jazz') || lowered.includes('swing') || lowered.includes('bebop')) return 'jazz';
+  if (lowered.includes('rock') || lowered.includes('metal') || lowered.includes('punk') || lowered.includes('grunge')) return 'rock';
+  if (lowered.includes('ambient') || lowered.includes('drone') || lowered.includes('space')) return 'ambient';
+  if (lowered.includes('world') || lowered.includes('ethnic') || lowered.includes('folk') || lowered.includes('tribal')) return 'world';
+  if (lowered.includes('cinematic') || lowered.includes('orchestra') || lowered.includes('score') || lowered.includes('epic')) return 'cinematic';
   if (lowered.includes('hip hop') || lowered.includes('hip-hop') || lowered.includes('boom bap') || lowered.includes('trap')) return 'hiphop';
   return 'lofi';
 }
@@ -331,7 +338,7 @@ function buildRichLofiProgression(prompt: string, key: string): string[] {
     : ['Cmaj7', 'Am7', 'Dm7', 'G7'];
 }
 
-function buildDrumPattern(style: 'lofi' | 'hiphop' | 'cinematic', mood: 'chill' | 'focused' | 'emotional' | 'energetic', prompt: string) {
+function buildDrumPattern(style: MusicStyle, mood: 'chill' | 'focused' | 'emotional' | 'energetic', prompt: string) {
   const lowered = prompt.toLowerCase();
   const swing = style === 'lofi' ? 0.14 : style === 'hiphop' ? 0.08 : 0.02;
 
@@ -678,7 +685,12 @@ async function tryGemini(prompt: string, currentProject: MusicProject): Promise<
           temperature: 0.78,
           topP: 0.9,
           maxOutputTokens: 2048,
-          responseMimeType: 'application/json'
+          responseMimeType: 'application/json',
+          // Thinking mode must be explicitly disabled when using JSON response
+          // mode on gemini-2.5-flash; leaving it on causes a 400 INVALID_ARGUMENT.
+          thinkingConfig: {
+            thinkingBudget: 0
+          }
         },
         contents: [
           {
@@ -691,11 +703,24 @@ async function tryGemini(prompt: string, currentProject: MusicProject): Promise<
   );
 
   if (!response.ok) {
+    let errorDetail = '';
+    try {
+      const errorBody = await response.json() as { error?: { message?: string; status?: string } };
+      errorDetail = errorBody.error?.message ? ` — ${errorBody.error.message}` : '';
+      console.error('[AI Interpreter] Gemini error body:', errorBody);
+    } catch {
+      // body was not JSON; ignore
+    }
+
     if (response.status === 429) {
       throw new Error('Gemini request failed with 429 (rate limit or quota exceeded).');
     }
 
-    throw new Error(`Gemini request failed with ${response.status}.`);
+    if (response.status === 400 && errorDetail.toLowerCase().includes('api key')) {
+      throw new Error(`Gemini API key is invalid or expired. Update GEMINI_API_KEY in .env.${errorDetail}`);
+    }
+
+    throw new Error(`Gemini request failed with ${response.status}.${errorDetail}`);
   }
 
   const payload = await response.json() as {
