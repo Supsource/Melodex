@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { validateActions } from '../../musicEngine/actionValidator';
 
 import { defaultInstrumentForTrackType } from '@common/audio';
 import { hasPlayableContent } from '@common/playback';
@@ -53,6 +54,7 @@ interface AppState {
   initializeApp: () => Promise<void>;
   runProjectAction: (action: MenuAction) => Promise<void>;
   sendChatMessage: () => Promise<void>;
+  sendMutationPrompt: (prompt: string) => Promise<void>;
   regenerateLastPrompt: () => Promise<void>;
   setDraft: (value: string) => void;
   setStatusLine: (value: string) => void;
@@ -177,13 +179,13 @@ function describeActions(response: AIResponse): string {
 function describeGenerationDebug(project: MusicProject): string {
   const summary = project.metadata.aiDebugSummary as
     | {
-        appliedActionCount?: number;
-        progression?: string[];
-        regeneratedTracks?: string[];
-        drumNoteCountBefore?: number;
-        drumNoteCountAfter?: number;
-        drumNoteDelta?: number;
-      }
+      appliedActionCount?: number;
+      progression?: string[];
+      regeneratedTracks?: string[];
+      drumNoteCountBefore?: number;
+      drumNoteCountAfter?: number;
+      drumNoteDelta?: number;
+    }
     | undefined;
 
   if (!summary) {
@@ -314,9 +316,17 @@ async function executePrompt(prompt: string): Promise<void> {
       statusLine: 'Applying AI composition plan...'
     });
 
-    const nextProject = applyActionsToProject(project, interpretation.data.actions, {
+    const validated = validateActions(interpretation.data.actions, project, prompt);
+    const rejectionNote = validated.rejectedTypes.length > 0
+      ? `\n\n(Blocked ${validated.rejectedTypes.join(', ')} to preserve existing project structure)`
+      : '';
+
+    const nextProject = applyActionsToProject(project, validated.actions, {
       historyLabel: createHistoryLabelFromPrompt(prompt)
     });
+
+    // Update interpretation data internally for the final UI message
+    interpretation.data.explanation += rejectionNote;
 
     useAppStore.setState({
       generationStage: 'generating',
@@ -574,6 +584,13 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
 
     await executePrompt(draft);
+  },
+  async sendMutationPrompt(prompt) {
+    if (get().isGenerating || !prompt.trim()) {
+      return;
+    }
+
+    await executePrompt(prompt);
   },
   async regenerateLastPrompt() {
     const lastPrompt = get().lastPrompt;
