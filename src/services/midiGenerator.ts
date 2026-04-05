@@ -8,6 +8,7 @@ import type {
   TrackType,
   TrackMidiData
 } from '../common/types';
+import { syncClipFields } from '../common/clips';
 import { defaultInstrumentForTrackType } from '../common/audio';
 import { generateArrangementPlan, generateSectionLengths, type ArrangementPlan } from '../musicEngine/arrangementEngine';
 import { applyGrooveHumanization, deterministicRange, deterministicUnit } from '../musicEngine/grooveHumanizer';
@@ -24,6 +25,8 @@ import {
   optionalSectionArrangement
 } from '../musicTheory';
 import { generateSectionInstrumentation } from '../musicEngine/sectionInstrumentation';
+import { generateTrackMidi } from '../music/midiGenerators';
+import { chordSymbolsFromProgression, getChordProgression } from '../music/musicTheory';
 
 /**
  * Current generation token — set once at the top of generateSongStructure().
@@ -135,7 +138,7 @@ interface GeneratedTrackBlueprint {
 
 const AUTO_TRACK_ORDER: TrackType[] = ['drums', 'percussion', 'bass', 'piano', 'pads', 'guitar', 'lead', 'strings', 'ambient', 'fx'];
 
-const GENERATED_TRACK_BLUEPRINTS: Record<TrackType, GeneratedTrackBlueprint> = {
+const GENERATED_TRACK_BLUEPRINTS: Partial<Record<TrackType, GeneratedTrackBlueprint>> = {
   drums: { name: 'Drums', color: '#ff7a59', volume: -3, pan: 0, template: 'hiphop', noteDensity: 0.7, intensity: 0.82, drumComplexity: 0.72, registerHint: 'mid' },
   percussion: { name: 'Percussion', color: '#ff9b71', volume: -8, pan: 0.12, template: 'hiphop', noteDensity: 0.54, intensity: 0.66, drumComplexity: 0.62, registerHint: 'mid' },
   bass: { name: 'Bass', color: '#58d5ff', volume: -4, pan: 0, template: 'lofi', noteDensity: 0.54, intensity: 0.72, registerHint: 'low' },
@@ -316,8 +319,10 @@ function getFallbackProgression(
   harmonicStyle: 'standard' | 'jazzy',
   style: 'lofi' | 'hiphop' | 'cinematic' = 'lofi'
 ): string[] {
-  const stylePool = (chordProgressions as any)[style] ?? chordProgressions.lofi;
-  return pickVariation(stylePool, _genToken, `prog:${style}:${key.tonic}`);
+  const mode = key.isMinor ? 'minor' : 'major';
+  const progressionKey = `${key.tonic} ${mode}`;
+  const theoryGenre = style === 'hiphop' ? 'hiphop' : style === 'cinematic' ? 'cinematic' : harmonicStyle === 'jazzy' ? 'pop' : 'lofi';
+  return chordSymbolsFromProgression(getChordProgression(progressionKey, theoryGenre, `${_genToken}:prog:${style}:${key.tonic}`));
 }
 
 function resolveArrangement(project: MusicProject): ArrangementSectionConfig[] {
@@ -380,11 +385,11 @@ function createGeneratedTrack(
   style: GenerateMidiOptions['style'],
   mood: TrackGenerationState['mood']
 ): Track {
-  const blueprint = GENERATED_TRACK_BLUEPRINTS[type];
+  const blueprint = GENERATED_TRACK_BLUEPRINTS[type] ?? GENERATED_TRACK_BLUEPRINTS.other!;
 
   return {
     id: crypto.randomUUID(),
-    name: blueprint.name,
+    name: GENERATED_TRACK_BLUEPRINTS[type]?.name ?? (type.charAt(0).toUpperCase() + type.slice(1).replace('_', ' ')),
     type,
     instrumentId: defaultInstrumentForTrackType(type),
     color: blueprint.color,
@@ -559,15 +564,25 @@ function sectionState(base: TrackGenerationState, section: ArrangementSection, p
 }
 
 function createClip(section: ArrangementSectionConfig, pattern: string, notes: MidiNoteEvent[]): MidiClip {
-  return {
+  return syncClipFields({
     id: crypto.randomUUID(),
+    trackId: '',
+    startBar: section.barStart,
+    lengthBars: section.barLength,
     section: section.section,
-    barStart: section.barStart,
-    barLength: section.barLength,
     pattern,
     notes,
     updatedAt: new Date().toISOString()
-  };
+  });
+}
+
+function ruleNoteToMidiEvent(section: ArrangementSectionConfig, noteEvent: { time: number; pitch: number; duration: number; velocity: number }): MidiNoteEvent {
+  return note(
+    noteEvent.pitch,
+    section.barStart - 1 + noteEvent.time,
+    noteEvent.duration,
+    noteEvent.velocity
+  );
 }
 
 function noteCount(clips: MidiClip[]): number {
@@ -1173,27 +1188,25 @@ function buildSectionClip(
   const profile = arrangementProfile(plan, section.section);
   const state = sectionState(baseState, section.section, profile);
   const pattern = clipPatternName(track, section, state, profile);
+  const ruleNotes = generateTrackMidi(
+    track.type,
+    section.section,
+    `${key.tonic} ${key.isMinor ? 'minor' : 'major'}`,
+    state.style,
+    section.barLength,
+    {
+      seed: `${_genToken}:${track.id}:${section.section}:${section.barStart}`,
+      progression,
+      intensity: state.intensity,
+      noteDensity: state.noteDensity,
+      drumComplexity: state.drumComplexity
+    }
+  );
 
-  const rawNotes =
-    track.type === 'drums'
-      ? generateDrumNotes(section, state)
-      : track.type === 'percussion'
-        ? generatePercussionNotes(section, state)
-        : track.type === 'bass'
-          ? generateBassNotes(section, state, key, progression)
-          : track.type === 'piano'
-            ? generateChordNotes(section, state, key, progression)
-            : track.type === 'lead' || track.type === 'vocals'
-              ? generateLeadNotes(section, state, key, progression)
-              : track.type === 'guitar'
-                ? generateGuitarNotes(section, state, key, progression)
-                : track.type === 'ambient'
-                  ? generateAmbientNotes(section, state, key, progression)
-                  : track.type === 'pads' || track.type === 'synth' || track.type === 'strings'
-                    ? generateTextureNotes(track, section, state, key, progression)
-                    : generateFxNotes(section, state, key);
-
-  return createClip(section, pattern, humanizeClipNotes(track, section, state, rawNotes));
+  return syncClipFields({
+    ...createClip(section, pattern, ruleNotes.map((noteEvent) => ruleNoteToMidiEvent(section, noteEvent))),
+    trackId: track.id
+  });
 }
 
 function mergeClips(existing: MidiClip[], incoming: MidiClip[], targetSections?: ArrangementSection[]): MidiClip[] {
