@@ -4,6 +4,7 @@ import type {
   MidiClip,
   MidiNoteEvent,
   MusicProject,
+  MusicStyle,
   Track,
   TrackType,
   TrackMidiData
@@ -14,7 +15,13 @@ import { generateArrangementPlan, generateSectionLengths, type ArrangementPlan }
 import { applyGrooveHumanization, deterministicRange, deterministicUnit } from '../musicEngine/grooveHumanizer';
 import {
   createGenerationToken,
-  pickVariation
+  coreStyleFor,
+  pickVariation,
+  pickArrangementTemplate,
+  pickEnergyCurve,
+  MELODY_RHYTHM_SHAPES,
+  CHORD_RHYTHM_PATTERNS,
+  ENERGY_CURVE_SECTIONS
 } from '../musicEngine/generationVariation';
 import {
   chordProgressions,
@@ -29,10 +36,19 @@ import { generateTrackMidi } from '../music/midiGenerators';
 import { chordSymbolsFromProgression, getChordProgression } from '../music/musicTheory';
 
 /**
- * Current generation token — set once at the top of generateSongStructure().
- * Safe as a module variable: JS is single-threaded and generation is synchronous.
+ * Module-level song state — set once at the top of generateSongStructure().
+ * Safe as module variables: JS is single-threaded and generation is synchronous.
  */
 let _genToken = 'init';
+
+/** Core melodic motif for the current song — all sections derive from this. */
+let _themeMotif: number[] = [0, 2, 4, 7];
+
+/** Per-section energy multipliers [intro, verse, chorus, bridge, outro]. */
+let _energyCurve: number[] = [0.72, 0.86, 1.00, 0.84, 0.62];
+
+/** Sections that immediately precede a chorus — receive a drum fill. */
+let _preChorusSections = new Set<ArrangementSection>();
 
 interface ArrangementSectionConfig {
   section: ArrangementSection;
@@ -76,7 +92,7 @@ interface GenerationRecipe {
 }
 
 interface GenerateMidiOptions {
-  style: 'lofi' | 'hiphop' | 'cinematic';
+  style: MusicStyle;
   targetTrackIds?: string[];
   targetSections?: ArrangementSection[];
   intensity?: number;
@@ -90,7 +106,7 @@ interface GenerateMidiOptions {
 }
 
 interface TrackGenerationState {
-  style: 'lofi' | 'hiphop' | 'cinematic';
+  style: MusicStyle;
   mood: 'chill' | 'focused' | 'emotional' | 'energetic';
   harmonicStyle: 'standard' | 'jazzy';
   intensity: number;
@@ -317,12 +333,10 @@ function parseChordSymbol(symbol: string, key: ReturnType<typeof parseKey>, octa
 function getFallbackProgression(
   key: ReturnType<typeof parseKey>,
   harmonicStyle: 'standard' | 'jazzy',
-  style: 'lofi' | 'hiphop' | 'cinematic' = 'lofi'
+  style: MusicStyle = 'lofi'
 ): string[] {
-  const mode = key.isMinor ? 'minor' : 'major';
-  const progressionKey = `${key.tonic} ${mode}`;
-  const theoryGenre = style === 'hiphop' ? 'hiphop' : style === 'cinematic' ? 'cinematic' : harmonicStyle === 'jazzy' ? 'pop' : 'lofi';
-  return chordSymbolsFromProgression(getChordProgression(progressionKey, theoryGenre, `${_genToken}:prog:${style}:${key.tonic}`));
+  const stylePool = (chordProgressions as any)[style] ?? chordProgressions.lofi;
+  return pickVariation(stylePool, _genToken, `prog:${style}:${key.tonic}`);
 }
 
 function resolveArrangement(project: MusicProject): ArrangementSectionConfig[] {
@@ -536,8 +550,17 @@ function sectionState(base: TrackGenerationState, section: ArrangementSection, p
   const intensity = blendSectionValue(base.intensity, targetIntensity, configured.intensity);
   const noteDensity = blendSectionValue(base.noteDensity, targetDensity, configured.noteDensity);
   const drumComplexity = blendSectionValue(base.drumComplexity, targetDrumComplexity, configured.drumComplexity);
-  const velocityScale = configured.velocityScale ?? defaults.velocityScale ?? clamp(0.76 + intensity * 0.38, 0.72, 1.18);
-  const swing = configured.swing ?? defaults.swing ?? sectionSwing(section, intensity, noteDensity);
+
+  // Apply per-song energy curve: scales velocity, density, and drum complexity
+  // so each song has a unique energy arc (some build gradually, others hit hard early).
+  const energyCurveIdx = ENERGY_CURVE_SECTIONS.indexOf(section);
+  const energyFactor = energyCurveIdx >= 0 ? (_energyCurve[energyCurveIdx] ?? 1.0) : 1.0;
+  const scaledNoteDensity = clamp(noteDensity * clamp(energyFactor, 0.72, 1.12), 0.1, 1);
+  const scaledDrumComplexity = clamp(drumComplexity * clamp(energyFactor, 0.72, 1.12), 0.1, 1);
+
+  const baseVelocityScale = configured.velocityScale ?? defaults.velocityScale ?? clamp(0.76 + intensity * 0.38, 0.72, 1.18);
+  const velocityScale = clamp(baseVelocityScale * energyFactor, 0.28, 1.32);
+  const swing = configured.swing ?? defaults.swing ?? sectionSwing(section, intensity, scaledNoteDensity);
   const drumPattern = base.recipe.drumPattern
     ? { ...base.recipe.drumPattern, swing }
     : { swing };
@@ -554,8 +577,8 @@ function sectionState(base: TrackGenerationState, section: ArrangementSection, p
   return {
     ...base,
     intensity,
-    noteDensity,
-    drumComplexity,
+    noteDensity: scaledNoteDensity,
+    drumComplexity: scaledDrumComplexity,
     recipe: mergeRecipe(base.recipe, {
       ...(drumPattern ? { drumPattern } : {}),
       ...(velocityProfile ? { velocityProfile } : {})
@@ -690,6 +713,40 @@ function motifShapes(): number[][] {
   ];
 }
 
+/**
+ * Derive the section's melodic motif from the song's theme motif.
+ * Each section transforms the theme differently to create musical development
+ * while keeping all sections sonically related.
+ */
+function getSectionMotif(section: ArrangementSection): number[] {
+  switch (section) {
+    case 'chorus':
+      // Transpose up: higher chord-degree indices create a brighter, lifted feel
+      return _themeMotif.map((d) => d + 2);
+    case 'bridge':
+      // Reverse: creates a contrasting, reflective character
+      return [..._themeMotif].reverse();
+    case 'outro':
+      // Shorten: sparse callback to the opening theme
+      return _themeMotif.slice(0, Math.max(2, Math.ceil(_themeMotif.length / 2)));
+    case 'intro':
+      // Just the first two notes: a hint of the theme, not the full statement
+      return _themeMotif.slice(0, Math.min(2, _themeMotif.length));
+    default:
+      // Verse: theme as-is — the foundational statement
+      return [..._themeMotif];
+  }
+}
+
+/** Per-section note density gates (0–1) to prevent melody overcrowding. */
+const MELODY_SECTION_DENSITY: Record<string, number> = {
+  intro: 0.30,
+  verse: 0.70,
+  chorus: 1.00,
+  bridge: 0.60,
+  outro: 0.40
+};
+
 function generateMelodicMotif(
   section: ArrangementSectionConfig,
   state: TrackGenerationState,
@@ -701,34 +758,59 @@ function generateMelodicMotif(
   const repeatBars = trackFlavor === 'lead' && deterministicUnit(`${_genToken}:${section.section}:${state.style}:${state.mood}:repeat`) > 0.5 ? 4 : 2;
   const octave = trackFlavor === 'piano' ? 4 : 5;
   const baseVelocity = trackFlavor === 'piano' ? 0.46 : 0.58;
+  const densityFactor = MELODY_SECTION_DENSITY[section.section] ?? 0.6;
 
   for (let phraseBar = 0; phraseBar < section.barLength; phraseBar += repeatBars) {
     const phraseLength = Math.min(repeatBars, section.barLength - phraseBar);
+    const phraseIndex = Math.floor(phraseBar / 4);
 
-    // Pick a motif from the library
-    const motif = pickVariation(melodyMotifs, _genToken, `motif:${trackFlavor}:${section.section}:${phraseBar}`);
+    // ── Theme-derived motif: all sections share musical DNA ──────────────
+    let motif = getSectionMotif(section.section);
+
+    // ── Phrase development: additional mutation every 4 bars ─────────────
+    if (phraseIndex % 2 === 1) {
+      // Odd 4-bar phrases: retrograde — creates call-and-response
+      motif = [...motif].reverse();
+    } else if (phraseIndex % 3 === 2) {
+      // Every 3rd phrase: shift chord-degree indices up by one
+      motif = motif.map((d) => d + 1);
+    }
+
+    // Sparse sections: shorten motif to leave breathing room
+    if (densityFactor < 0.4 && motif.length > 2) {
+      motif = motif.slice(0, 2);
+    }
+
     const symbol = progression[Math.floor(phraseBar / 2) % progression.length] ?? progression[0] ?? `${key.tonic}m7`;
     const chordNotes = parseChordSymbol(symbol, key, octave);
+    const source = chordNotes.length > 0
+      ? chordNotes
+      : [getRootMidi(key.tonic, octave), getRootMidi(key.tonic, octave) + 4, getRootMidi(key.tonic, octave) + 7];
 
-    // Convert scale degree motifs to actual MIDI notes based on the current chord
-    const source = chordNotes.length > 0 ? chordNotes : [getRootMidi(key.tonic, octave), getRootMidi(key.tonic, octave) + 4, getRootMidi(key.tonic, octave) + 7];
+    // ── Rhythm shape (per phrase, not per note) ──────────────────────────
+    const rhythmShape = pickVariation(MELODY_RHYTHM_SHAPES, _genToken, `rhythm:${trackFlavor}:${section.section}:${phraseBar}`);
 
     motif.forEach((degree, index) => {
-      const beatOffset = index * 0.5; // Simple default timing for motif steps
+      const beatOffset = rhythmShape[index % rhythmShape.length] ?? index * 0.5;
       if (beatOffset >= phraseLength) return;
 
-      // Map scale degree (simplified) to chord notes or scale
-      let midi = source[degree % source.length] ?? source[0] ?? 60;
+      // ── Density gate ─────────────────────────────────────────────────
+      if (densityFactor < 1.0 && deterministicUnit(`${_genToken}:density:${section.section}:${phraseBar}:${index}`) > densityFactor) {
+        return;
+      }
 
-      // Add octave shift for lead
+      let midi = source[degree % source.length] ?? source[0] ?? 60;
       if (trackFlavor === 'lead') midi += 12;
 
-      notes.push(note(
-        midi,
-        section.barStart - 1 + phraseBar + beatOffset,
-        0.25,
-        clamp(baseVelocity + state.intensity * 0.1 - index * 0.02, 0.24, 0.86)
-      ));
+      const noteTime = section.barStart - 1 + phraseBar + beatOffset;
+      const noteVel = clamp(baseVelocity + state.intensity * 0.1 - index * 0.02, 0.24, 0.86);
+      notes.push(note(midi, noteTime, 0.25, noteVel));
+
+      // ── Hook doubling: chorus lead is echoed an octave below ──────────
+      // Creates a thicker, doubled hook effect between lead and piano registers.
+      if (section.section === 'chorus' && trackFlavor === 'lead') {
+        notes.push(note(midi - 12, noteTime, 0.25, clamp(noteVel * 0.58, 0.18, 0.66)));
+      }
     });
   }
 
@@ -824,6 +906,8 @@ function drumPatternForBar(
 function generateDrumNotes(section: ArrangementSectionConfig, state: TrackGenerationState): MidiNoteEvent[] {
   const notes: MidiNoteEvent[] = [];
   const velocities = state.recipe.velocityProfile?.drums ?? [0.82, 0.66, 0.54];
+  // Sections that immediately precede a chorus get a transition fill in their last bar
+  const isPreChorus = _preChorusSections.has(section.section);
 
   for (let bar = 0; bar < section.barLength; bar += 1) {
     const barTime = section.barStart - 1 + bar;
@@ -874,6 +958,19 @@ function generateDrumNotes(section: ArrangementSectionConfig, state: TrackGenera
         velocity
       ));
     });
+
+    // ── Section-transition fill: last bar before a chorus ─────────────────
+    // Escalating snare roll with a kick anchor drives momentum into the chorus.
+    if (isPreChorus && bar === section.barLength - 1) {
+      const fillSteps = [3.0, 3.25, 3.5, 3.75] as const;
+      const baseSnareVel = (velocities[1] ?? 0.66) * clamp(state.intensity + 0.12, 0.1, 1);
+      fillSteps.forEach((step, fillIdx) => {
+        const escalation = fillIdx * 0.08;
+        notes.push(note(38, barTime + beatStepToBars(step), 0.07, clamp(baseSnareVel + escalation, 0.48, 1.0)));
+      });
+      // Kick anchors the fill on beat 3
+      notes.push(note(36, barTime + beatStepToBars(3.0), 0.1, clamp((velocities[0] ?? 0.82) * state.intensity, 0.52, 1.0)));
+    }
   }
 
   return notes;
@@ -888,7 +985,6 @@ function generateBassNotes(
   const notes: MidiNoteEvent[] = [];
   const octave = state.registerHint === 'high' ? 2 : 1;
   const velocities = state.recipe.velocityProfile?.bass ?? [0.74, 0.62, 0.54];
-  const bassStyle = state.recipe.bassStyle?.toLowerCase() ?? '';
 
   const groove = pickVariation(bassGrooves, _genToken, `bass-groove:${section.section}`);
   const bassPattern = groove.pattern;
@@ -900,14 +996,33 @@ function generateBassNotes(
 
     const chord = parseChordSymbol(progression[bar % progression.length] ?? progression[0] ?? `${key.tonic}m7`, key, octave);
     const root = chord[0] ?? getRootMidi(key.tonic, octave);
+    const fifth = root + 7;
+    const passingTone = root + 2;
     const time = section.barStart - 1 + bar;
 
+    // Determine the kick pattern for this bar to coordinate bass with drums
+    const kickForBar = pickVariation(drumPatterns.kick, _genToken, `kick:${section.section}:${bar % 4}`);
+
     bassPattern.forEach((step, index) => {
+      // When kick hits at this step, prefer root; otherwise allow passing tones
+      const kickHitsHere = kickForBar.some((k) => Math.abs(k - step) < 0.15);
+      const toneSelector = deterministicUnit(`${_genToken}:bass-tone:${section.section}:${bar}:${index}`);
+
+      let bassNote: number;
+      if (kickHitsHere || toneSelector < 0.7) {
+        bassNote = root;
+      } else if (toneSelector < 0.9) {
+        bassNote = fifth;
+      } else {
+        bassNote = passingTone;
+      }
+
+      const velIndex = bassNote === root ? 0 : 1;
       notes.push(note(
-        root,
+        bassNote,
         time + beatStepToBars(step),
         0.25,
-        humanizeVelocity(velocities[0] ?? 0.74, index)
+        humanizeVelocity(velocities[velIndex] ?? 0.74, index)
       ));
     });
   }
@@ -924,22 +1039,29 @@ function generateChordNotes(
   const notes: MidiNoteEvent[] = [];
   const octave = state.registerHint === 'low' ? 2 : state.registerHint === 'high' ? 4 : 3;
   const velocities = state.recipe.velocityProfile?.chords ?? [0.68, 0.58, 0.52, 0.46, 0.42];
-  const harmonicInterval = section.section === 'chorus' || state.noteDensity > 0.7 ? 1 : 2;
+  const sustain = section.section === 'intro' || section.section === 'outro';
 
-  for (let bar = 0; bar < section.barLength; bar += harmonicInterval) {
-    const phraseLength = Math.min(harmonicInterval, section.barLength - bar);
-    const symbol = progression[Math.floor(bar / 2) % progression.length] ?? progression[0] ?? `${key.tonic}m7`;
+  // Chord rhythm pattern: each value is bars held per chord symbol
+  const chordRhythm = pickVariation(CHORD_RHYTHM_PATTERNS, _genToken, `chord-rhythm:${section.section}`);
+  let bar = 0;
+  let chordStepIndex = 0;
+
+  while (bar < section.barLength) {
+    const stepDuration = chordRhythm[chordStepIndex % chordRhythm.length] ?? 1;
+    const actualDuration = Math.min(stepDuration, section.barLength - bar);
+    if (actualDuration <= 0) break;
+
+    const symbol = progression[chordStepIndex % progression.length] ?? progression[0] ?? `${key.tonic}m7`;
     const chord = parseChordSymbol(symbol, key, octave);
     const voiced = voiceChord(chord, state.intensity, `${section.section}:${bar}:chord`, state.harmonicStyle);
     const time = section.barStart - 1 + bar;
-    const sustain = section.section === 'intro' || section.section === 'outro';
-    const duration = sustain ? Math.max(0.5, phraseLength - 0.08) : harmonicInterval === 1 ? 0.86 : 1.5;
+    const noteDuration = sustain ? Math.max(0.5, actualDuration - 0.08) : stepDuration <= 1 ? 0.86 : 1.5;
 
     voiced.forEach((midi, index) => {
       notes.push(note(
         midi,
         time,
-        duration,
+        noteDuration,
         clamp((velocities[index] ?? velocities[velocities.length - 1] ?? 0.42) * state.intensity, 0.22, 0.96)
       ));
     });
@@ -954,6 +1076,9 @@ function generateChordNotes(
         ));
       });
     }
+
+    bar += stepDuration;
+    chordStepIndex += 1;
   }
 
   if (state.noteDensity > 0.42) {
@@ -1239,6 +1364,11 @@ export function generateSongStructure(
   _genToken = options.generationToken ?? createGenerationToken();
   console.log(`[GenerationVariation] Token=${_genToken.slice(0, 8)}...`);
 
+  // Derive per-song constants from the token — these give every song its unique musical identity.
+  _themeMotif = pickVariation(melodyMotifs, _genToken, 'song-theme');
+  _energyCurve = pickEnergyCurve(_genToken);
+  console.log(`[GenerationVariation] ThemeMotif=[${_themeMotif.join(',')}] EnergyCurve=[${_energyCurve.map((v) => v.toFixed(2)).join(',')}]`);
+
   const resolvedOptions: GenerateMidiOptions = {
     style,
     mood,
@@ -1293,7 +1423,26 @@ export function generateSongStructure(
   };
   const arrangement = ensureArrangement(workingProject);
   const key = parseKey(project.key);
-  const sections = resolvedOptions.targetSections?.length ? arrangement.filter((section) => resolvedOptions.targetSections?.includes(section.section)) : arrangement;
+
+  // Pick an arrangement template so every generation call has a distinct song structure
+  const templateSections = pickArrangementTemplate(_genToken);
+  const arrangedByTemplate = arrangement.filter((s) => templateSections.includes(s.section));
+  // Fall back to full arrangement if template filtering would leave nothing
+  const arrangedSections = arrangedByTemplate.length > 0 ? arrangedByTemplate : arrangement;
+
+  // Identify which sections immediately precede a chorus so drums can add a fill
+  _preChorusSections = new Set<ArrangementSection>();
+  for (let i = 0; i < arrangedSections.length - 1; i++) {
+    const current = arrangedSections[i];
+    const next = arrangedSections[i + 1];
+    if (current && next?.section === 'chorus') {
+      _preChorusSections.add(current.section);
+    }
+  }
+
+  const sections = resolvedOptions.targetSections?.length
+    ? arrangedSections.filter((section) => resolvedOptions.targetSections?.includes(section.section))
+    : arrangedSections;
 
   const activeTracksMap = new Map<TrackType, Track>();
   workingProject.tracks.forEach((track) => activeTracksMap.set(track.type, track));
@@ -1335,9 +1484,18 @@ export function generateSongStructure(
         recipe: shouldForceFreshDrumPattern ? recipeWithoutDrumPattern : state.recipe
       };
 
-      const progression = generationState.recipe.progression && generationState.recipe.progression.length > 0 && !shouldForceFreshHarmony
-        ? generationState.recipe.progression
-        : getFallbackProgression(key, generationState.harmonicStyle, style);
+      // Only reuse a stored progression when the caller explicitly provided one
+      // via options.recipe.progression (i.e. user named specific chords in the
+      // prompt). Progressions from project.metadata are always regenerated so
+      // each new generation token yields fresh harmony.
+      const hasExplicitProgression = Boolean(resolvedOptions.recipe?.progression?.length);
+      let progression: string[];
+      if (hasExplicitProgression && generationState.recipe.progression && generationState.recipe.progression.length > 0 && !shouldForceFreshHarmony) {
+        progression = generationState.recipe.progression;
+      } else {
+        console.log('[MidiGenerator] Using generated chord progression instead of AI suggestion');
+        progression = getFallbackProgression(key, generationState.harmonicStyle, style);
+      }
 
       trackStates.set(trackType, generationState);
       trackProgressions.set(trackType, progression);
@@ -1416,9 +1574,11 @@ export function generateSongStructure(
     };
   });
 
-  const resolvedProgression = options.recipe?.progression
-    ?? normalizeStringArray(workingProject.metadata.chordProgression)
-    ?? getFallbackProgression(key, resolvedOptions.harmonicStyle ?? 'standard');
+  // Use an explicitly requested progression, or derive a fresh one from the
+  // current generation token — never copy the stale project metadata value.
+  const resolvedProgression = options.recipe?.progression?.length
+    ? options.recipe.progression
+    : getFallbackProgression(key, resolvedOptions.harmonicStyle ?? 'standard');
 
   console.log('Per-track note counts: ' + JSON.stringify(
     tracks.map((track) => ({

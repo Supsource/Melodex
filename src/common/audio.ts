@@ -1,6 +1,7 @@
 import type { AudioInstrumentId, TrackType } from './types';
 
 const AUDIO_INSTRUMENT_IDS: AudioInstrumentId[] = [
+  // Original GM / soundfont IDs
   'acoustic_grand_piano',
   'electric_bass_finger',
   'pad_2_warm',
@@ -10,6 +11,7 @@ const AUDIO_INSTRUMENT_IDS: AudioInstrumentId[] = [
   'choir_aahs',
   'fx_4_atmosphere',
   'synth_drum',
+  // Fallbacks (synth engine)
   'fallback_drums',
   'fallback_bass',
   'fallback_piano',
@@ -21,7 +23,38 @@ const AUDIO_INSTRUMENT_IDS: AudioInstrumentId[] = [
   'fallback_ambient',
   'fallback_vocals',
   'fallback_fx',
-  'fallback_generic'
+  'fallback_generic',
+  // Lo-fi
+  'vinylKit', 'dustyDrums', 'lofiBreakbeat', 'lofiSubBass', 'warmTapeBass',
+  'rhodes', 'detunedPiano', 'feltPiano', 'warmPad', 'analogPad', 'tapePad',
+  'jazzGuitar', 'lofiBell', 'softLead', 'vinylNoise', 'tapeHiss', 'rainAmbience',
+  // Bollywood
+  'tabla', 'dholak', 'mridangam', 'ghatam', 'kanjira',
+  'bollywoodStrings', 'indianViolin', 'sarangi', 'tanpura',
+  'bansuriFlute', 'shehnai', 'sitar', 'santoor',
+  'acousticBollywoodGuitar', 'harmonium',
+  // Cinematic
+  'cinematicDrums', 'epicTaikos', 'hybridDrums',
+  'lowStrings', 'highStrings', 'stringEnsemble', 'stringStaccato',
+  'cinematicBrass', 'hornEnsemble', 'maleChoir', 'femaleChoir',
+  'darkPad', 'atmosPad', 'evolvingPad', 'impactBoom', 'riser', 'reverseHit',
+  // Hip-hop
+  'trapKit', 'boomBapKit', '808Drums', '808Bass', 'distortedSub', 'slideBass',
+  'trapLead', 'bellLead', 'squareLead', 'hiphopKeys', 'darkTrapPad', 'vintagePad',
+  // EDM
+  'edmKick', 'houseKit', 'bigRoomKit', 'futureBass', 'sawBass', 'reeseBass',
+  'supersawLead', 'pluckyLead', 'festivalLead', 'sidechainPad', 'airyPad',
+  // Jazz
+  'jazzBrushKit', 'swingKit', 'uprightBass', 'grandPiano', 'jazzPiano',
+  'hollowBodyGuitar', 'saxophone', 'trumpet', 'trombone', 'organ',
+  // Rock
+  'rockKit', 'arenaDrums', 'rockBass', 'distortedGuitar',
+  'leadElectricGuitar', 'rhythmElectricGuitar', 'rockOrgan', 'synthLead',
+  // Ambient
+  'ambientPad', 'spacePad', 'shimmerPad', 'granularPad',
+  'windTexture', 'oceanWaves', 'spaceDrone', 'atmosDrone',
+  // World
+  'djembe', 'udu', 'cajon', 'koto', 'erhu', 'oud', 'balalaika', 'panFlute',
 ];
 
 export function defaultInstrumentForTrackType(type: TrackType): AudioInstrumentId {
@@ -54,8 +87,20 @@ export function defaultInstrumentForTrackType(type: TrackType): AudioInstrumentI
   }
 }
 
+const GM_SOUNDFONT_IDS: ReadonlySet<string> = new Set([
+  'acoustic_grand_piano',
+  'electric_bass_finger',
+  'pad_2_warm',
+  'string_ensemble_1',
+  'acoustic_guitar_nylon',
+  'electric_guitar_clean',
+  'choir_aahs',
+  'fx_4_atmosphere',
+  'synth_drum',
+]);
+
 export function isSoundfontInstrumentId(instrumentId: AudioInstrumentId): boolean {
-  return !instrumentId.startsWith('fallback_');
+  return GM_SOUNDFONT_IDS.has(instrumentId);
 }
 
 export function isAudioInstrumentId(value: unknown): value is AudioInstrumentId {

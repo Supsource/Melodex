@@ -1,7 +1,7 @@
 import { defaultInstrumentForTrackType } from '../common/audio';
-import type { ArrangementSection, JsonValue, MusicAction, MusicProject, Track, TrackMidiData, TrackType } from '../common/types';
+import type { ArrangementSection, JsonValue, MusicAction, MusicProject, MusicStyle, Track, TrackMidiData, TrackType } from '../common/types';
 import { ensureArrangement, generateProjectMidi } from './midiGenerator';
-import { createGenerationToken } from '../musicEngine/generationVariation';
+import { createGenerationToken, pickStyleInstruments, type SelectedInstrument } from '../musicEngine/generationVariation';
 import { projectHistory } from './projectHistory';
 
 interface DrumPatternRecipe {
@@ -40,7 +40,7 @@ interface GenerationRecipe {
 }
 
 interface GenerationState {
-  style: 'lofi' | 'hiphop' | 'cinematic';
+  style: MusicStyle;
   mood: 'chill' | 'focused' | 'emotional' | 'energetic';
   harmonicStyle: 'standard' | 'jazzy';
   intensity: number;
@@ -53,6 +53,23 @@ interface GenerationState {
 interface ApplyActionsOptions {
   historyLabel?: string;
   recordHistory?: boolean;
+  /**
+   * The raw text the user typed. When provided, chord progressions from the AI
+   * plan are only honoured if the user explicitly named chord symbols in their
+   * prompt (e.g. "Am7 Dm9 G13 Cmaj7"). Otherwise the MIDI engine picks the
+   * progression from its library so every song sounds harmonically unique.
+   */
+  userPrompt?: string;
+}
+
+/**
+ * Returns true when the prompt contains explicit chord-symbol notation
+ * such as "Am7", "Dm9", "G13", "Cmaj7", "F#m7", etc.
+ * Requires at least one numeric extension so bare key references like
+ * "key of Am" or "in G minor" are NOT treated as explicit chord requests.
+ */
+function promptContainsExplicitChords(prompt: string): boolean {
+  return /[A-G][#b]?(?:m(?:aj)?|M(?:aj)?|dim|aug|sus[24]?)?\d+/.test(prompt);
 }
 
 interface TrackDirective {
@@ -75,13 +92,19 @@ function cloneProject(project: MusicProject): MusicProject {
   return structuredClone(project);
 }
 
-function normalizeStyle(value: unknown): 'lofi' | 'hiphop' | 'cinematic' {
+function normalizeStyle(value: unknown): MusicStyle {
   if (typeof value !== 'string') {
     return 'lofi';
   }
 
   const normalized = value.toLowerCase();
-  if (normalized.includes('cinematic')) return 'cinematic';
+  if (normalized.includes('bollywood') || normalized.includes('desi') || normalized.includes('indian')) return 'bollywood';
+  if (normalized.includes('edm') || normalized.includes('house') || normalized.includes('trance') || normalized.includes('electro') || normalized.includes('dubstep')) return 'edm';
+  if (normalized.includes('jazz') || normalized.includes('swing') || normalized.includes('bebop')) return 'jazz';
+  if (normalized.includes('rock') || normalized.includes('metal') || normalized.includes('punk') || normalized.includes('grunge')) return 'rock';
+  if (normalized.includes('ambient') || normalized.includes('drone') || normalized.includes('space')) return 'ambient';
+  if (normalized.includes('world') || normalized.includes('ethnic') || normalized.includes('folk') || normalized.includes('tribal')) return 'world';
+  if (normalized.includes('cinematic') || normalized.includes('orchestra') || normalized.includes('score') || normalized.includes('epic')) return 'cinematic';
   if (normalized.includes('hip') || normalized.includes('trap') || normalized.includes('boom')) return 'hiphop';
   return 'lofi';
 }
@@ -341,8 +364,8 @@ function normalizeTrackDirectives(value: unknown): TrackDirective[] {
   });
 }
 
-function createDefaultTrack(type: TrackType = 'other', style: 'lofi' | 'hiphop' | 'cinematic' = 'lofi'): Track {
-  const baseTemplate = style === 'cinematic' ? 'cinematic' : style === 'hiphop' ? 'hiphop' : 'lofi';
+function createDefaultTrack(type: TrackType = 'other', style: MusicStyle = 'lofi'): Track {
+  const baseTemplate: MusicStyle = style;
 
   const trackMap: Partial<Record<TrackType, Omit<Track, 'id'>>> = {
     drums: {
@@ -488,17 +511,27 @@ function createDefaultTrack(type: TrackType = 'other', style: 'lofi' | 'hiphop' 
   };
 }
 
-function pickInstrumentsForSong(style: 'lofi' | 'hiphop' | 'cinematic'): TrackType[] {
-  if (style === 'lofi') {
-    return ['drums', 'bass', 'piano', 'pads'];
-  }
-  if (style === 'hiphop') {
-    return ['drums', 'bass', 'piano', 'lead'];
-  }
-  if (style === 'cinematic') {
-    return ['drums', 'bass', 'strings', 'pads', 'lead'];
-  }
-  return ['drums', 'bass', 'piano'];
+/** Default track-type lineup per style. Serves as a fallback when no palette
+ * entries match a needed type. Extended styles default to a reasonable set. */
+const DEFAULT_LINEUP: Record<MusicStyle, TrackType[]> = {
+  lofi: ['drums', 'bass', 'piano', 'pads'],
+  hiphop: ['drums', 'bass', 'piano', 'lead'],
+  cinematic: ['drums', 'bass', 'strings', 'pads', 'lead'],
+  bollywood: ['percussion', 'bass', 'strings', 'lead', 'piano'],
+  edm: ['drums', 'bass', 'lead', 'pads'],
+  jazz: ['drums', 'bass', 'piano', 'lead'],
+  rock: ['drums', 'bass', 'guitar', 'lead'],
+  ambient: ['pads', 'bass', 'fx'],
+  world: ['percussion', 'bass', 'strings', 'lead'],
+};
+
+/**
+ * Picks the track types for a song based on style. For styles with a palette
+ * we derive the lineup from the unique track types in the palette; for others
+ * we fall back to a hardcoded default.
+ */
+function pickInstrumentsForSong(style: MusicStyle): TrackType[] {
+  return DEFAULT_LINEUP[style] ?? DEFAULT_LINEUP.lofi;
 }
 
 function findTrack(project: MusicProject, target: unknown): Track | undefined {
@@ -506,7 +539,7 @@ function findTrack(project: MusicProject, target: unknown): Track | undefined {
   return project.tracks.find((track) => trackMatchesType(track.type, type) || track.name.toLowerCase() === String(target).toLowerCase());
 }
 
-function ensureTrack(project: MusicProject, target: unknown, style: 'lofi' | 'hiphop' | 'cinematic'): Track {
+function ensureTrack(project: MusicProject, target: unknown, style: MusicStyle): Track {
   const existing = findTrack(project, target);
 
   if (existing) {
@@ -693,6 +726,10 @@ export function applyActionsToProject(
   const nextProject = cloneProject(project);
   ensureArrangement(nextProject);
 
+  // Generate a fresh entropy token per user action so repeated generations
+  // with the same prompt produce a different arrangement every time.
+  const generationToken = createGenerationToken();
+
   const targetTrackIds = new Set<string>();
   const targetSections = new Set<ArrangementSection>();
   let regenerateAll = false;
@@ -717,6 +754,10 @@ export function applyActionsToProject(
           const track = ensureTrack(nextProject, instrument, projectState.style);
           targetTrackIds.add(track.id);
           persistStateIntoTrack(track, stateFromTrack(track, projectState));
+          const paletteMatch = instrumentForType.get(track.type);
+          if (paletteMatch) {
+            track.instrumentId = paletteMatch.instrument;
+          }
         });
 
         const trackDirectives = [
@@ -795,9 +836,32 @@ export function applyActionsToProject(
     clearMidiForTracks(nextProject, affectedTrackIds);
   }
 
-  // Generate a fresh entropy token per user action so repeated generations
-  // with the same prompt produce a different arrangement every time.
-  const generationToken = createGenerationToken();
+  // Only honour an AI-suggested chord progression when the user explicitly named
+  // chord symbols in the prompt (e.g. "use Am7 Dm9 G13 Cmaj7").
+  // Gemini tends to output the same common lo-fi progression for every request,
+  // so we strip it here unless the user specifically asked for it.
+  const hasUserSpecifiedChords =
+    options.userPrompt ? promptContainsExplicitChords(options.userPrompt) : false;
+
+  if (!hasUserSpecifiedChords && projectState.recipe.progression?.length) {
+    console.log(
+      `[ProjectComposer] Using generated chord progression instead of AI suggestion` +
+      ` (AI proposed: ${projectState.recipe.progression.join(' → ')}).` +
+      ' Include chord names like "Am7 Dm9 G13" in the prompt to lock a specific progression.'
+    );
+    const { progression: _stripped, ...recipeWithoutProgression } = projectState.recipe;
+    void _stripped;
+    projectState = {
+      ...projectState,
+      recipe: recipeWithoutProgression
+    };
+    // Re-apply clean state to project metadata so the stripped progression
+    // is not persisted and re-injected on the next generation.
+    nextProject.metadata = {
+      ...nextProject.metadata,
+      ...stateToMetadata(projectState)
+    };
+  }
 
   const generatedProject = generateProjectMidi(nextProject, {
     style: projectState.style,

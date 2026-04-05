@@ -65,7 +65,16 @@ const SOUND_FONT_BASE_URL = (import.meta.env.PROD
   ? '/assets/soundfonts'
   : 'https://gleitz.github.io/midi-js-soundfonts').replace(/\/$/, '');
 
-type SoundfontInstrumentId = Exclude<AudioInstrumentId, `fallback_${string}`>;
+type SoundfontInstrumentId =
+  | 'acoustic_grand_piano'
+  | 'electric_bass_finger'
+  | 'pad_2_warm'
+  | 'string_ensemble_1'
+  | 'acoustic_guitar_nylon'
+  | 'electric_guitar_clean'
+  | 'choir_aahs'
+  | 'fx_4_atmosphere'
+  | 'synth_drum';
 
 export function soundfontUrl(instrumentId: AudioInstrumentId): string {
   return `${SOUND_FONT_BASE_URL}/${SOUND_FONT_FAMILY}/${instrumentId}-${SOUND_FONT_FORMAT}.js`;
