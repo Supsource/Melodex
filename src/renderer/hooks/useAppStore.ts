@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { validateActions } from '../../musicEngine/actionValidator';
 
 import { defaultInstrumentForTrackType } from '@common/audio';
+import { syncClipFields } from '@common/clips';
 import { hasPlayableContent } from '@common/playback';
 import type {
   AIResponse,
@@ -77,17 +78,36 @@ interface AppState {
 
 const DEFAULT_TRACK_COLORS: Record<TrackType, string> = {
   drums: '#ff7a59',
+  kick: '#ff7a59',
+  snare: '#ff7a59',
+  hihat: '#ff7a59',
+  clap: '#ff7a59',
   percussion: '#ff9b71',
   bass: '#58d5ff',
+  sub_bass: '#58d5ff',
+  synth_bass: '#58d5ff',
   piano: '#ffd166',
+  electric_piano: '#ffd166',
+  organ: '#ffd166',
   pads: '#b785ff',
+  ambient_pad: '#b785ff',
+  choir_pad: '#b785ff',
   lead: '#ff9ecf',
+  synth_lead: '#ff9ecf',
+  pluck: '#ff9ecf',
   guitar: '#ffcf7d',
+  acoustic_guitar: '#ffcf7d',
+  electric_guitar: '#ffcf7d',
   synth: '#b785ff',
   strings: '#7fe7c4',
+  violin: '#7fe7c4',
+  cello: '#7fe7c4',
   ambient: '#62c8a7',
   vocals: '#ff9ecf',
   fx: '#45d483',
+  riser: '#45d483',
+  impact: '#45d483',
+  noise: '#45d483',
   other: '#9aa3b2'
 };
 
@@ -118,17 +138,36 @@ function createMessage(role: ChatMessage['role'], content: string): ChatMessage 
 function createTrack(type: TrackType = 'other'): Track {
   const names: Record<TrackType, string> = {
     drums: 'Drums',
+    kick: 'Kick',
+    snare: 'Snare',
+    hihat: 'Hi-Hat',
+    clap: 'Clap',
     percussion: 'Percussion',
     bass: 'Bass',
+    sub_bass: 'Sub Bass',
+    synth_bass: 'Synth Bass',
     piano: 'Piano',
+    electric_piano: 'Electric Piano',
+    organ: 'Organ',
     pads: 'Pads',
+    ambient_pad: 'Ambient Pad',
+    choir_pad: 'Choir Pad',
     lead: 'Lead',
+    synth_lead: 'Synth Lead',
+    pluck: 'Pluck',
     guitar: 'Guitar',
+    acoustic_guitar: 'Acoustic Guitar',
+    electric_guitar: 'Electric Guitar',
     synth: 'Synth',
     strings: 'Strings',
+    violin: 'Violin',
+    cello: 'Cello',
     ambient: 'Ambient',
     vocals: 'Vocals',
     fx: 'FX',
+    riser: 'Riser',
+    impact: 'Impact',
+    noise: 'Noise',
     other: 'Track'
   };
 
@@ -215,6 +254,34 @@ function describeGenerationDebug(project: MusicProject): string {
   }
 
   return lines.join('\n');
+}
+
+function normalizeProjectClips(project: MusicProject | null): MusicProject | null {
+  if (!project) {
+    return null;
+  }
+
+  return {
+    ...project,
+    tracks: project.tracks.map((track) =>
+      track.midiData
+        ? {
+            ...track,
+            midiData: {
+              ...track.midiData,
+              clips: (track.midiData.clips ?? []).map((clip) =>
+                syncClipFields({
+                  ...clip,
+                  trackId: clip.trackId || track.id,
+                  startBar: typeof clip.startBar === 'number' ? clip.startBar : clip.barStart,
+                  lengthBars: typeof clip.lengthBars === 'number' ? clip.lengthBars : clip.barLength
+                })
+              )
+            }
+          }
+        : track
+    )
+  };
 }
 
 function toHistoryEntries(): ProjectHistoryEntry[] {
@@ -608,10 +675,11 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ statusLine: value });
   },
   async setCurrentProject(project) {
+    const normalizedProject = normalizeProjectClips(project);
     set({
-      currentProject: project
+      currentProject: normalizedProject
     });
-    await reloadAudio(project);
+    await reloadAudio(normalizedProject);
   },
   async updateProject(updater, options) {
     const project = get().currentProject;
