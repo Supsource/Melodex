@@ -1,26 +1,26 @@
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
-import { Grid2X2, Pause, Play, Waves } from 'lucide-react';
+import { Grid2X2, Pause, Play } from 'lucide-react';
 
 import type { MidiClip, MusicProject, Track } from '@common/types';
 import { Button } from '@/components/ui/button';
-import { audioEngine } from '@/services/audioEngine';
+import { useTimelineStore } from '@/hooks/useTimelineStore';
 import { TimeRuler } from './TimeRuler';
+import { TimelineClipsLayer } from './TimelineClipsLayer';
 import { TimelineGrid } from './TimelineGrid';
 import { TimelinePlayhead } from './TimelinePlayhead';
-import { TrackLane } from './TrackLane';
+import { TrackHeadersLayer } from './TrackHeadersLayer';
 import { ZoomController } from './ZoomController';
 import {
-  LANE_INSET_PX,
   RULER_HEIGHT_PX,
   snapBar,
-  TIMELINE_BASE_PIXELS_PER_BAR,
   TIMELINE_MAX_ZOOM,
   TIMELINE_MIN_ZOOM,
+  totalTimelineWidth,
   TRACK_HEADER_WIDTH,
   TRACK_ROW_HEIGHT_PX,
   visibleBarRange,
-  xToBarPosition,
-  totalTimelineWidth
+  visibleTrackRange,
+  xToBarPosition
 } from './timelineMath';
 
 interface TimelinePanelProps {
@@ -54,7 +54,6 @@ interface TimelinePanelProps {
 interface ResizeState {
   edge: 'start' | 'end';
   clipId: string;
-  laneWidth: number;
   maxBarLength: number;
   maxBarStart: number;
   minBarStart: number;
@@ -62,22 +61,20 @@ interface ResizeState {
   previewBarStart: number;
   startBarLength: number;
   startBarStart: number;
-  startX: number;
+  startPointerX: number;
   trackId: string;
 }
 
 interface MoveState {
   clipId: string;
   clipLength: number;
-  laneWidth: number;
   maxBarStart: number;
   minBarStart: number;
   previewBarStart: number;
   previewTrackId: string;
   startBarStart: number;
-  startX: number;
+  startPointerX: number;
   trackId: string;
-  startY: number;
 }
 
 interface ContextMenuState {
@@ -136,152 +133,221 @@ export function TimelinePanel({
   selectedClipId,
   toolsRow
 }: TimelinePanelProps) {
+  const scrollRef = useRef<HTMLDivElement | null>(null);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [moveState, setMoveState] = useState<MoveState | null>(null);
   const [resizeState, setResizeState] = useState<ResizeState | null>(null);
-  const [scrollLeft, setScrollLeft] = useState(0);
-  const [viewportWidth, setViewportWidth] = useState(0);
-  const [smoothPlayhead, setSmoothPlayhead] = useState(currentPlayhead);
-  const [zoomLevel, setZoomLevel] = useState(() => readZoomLevel());
-  const gridScrollRef = useRef<HTMLDivElement | null>(null);
-  const trackListRef = useRef<HTMLDivElement | null>(null);
-  const isSyncingScrollRef = useRef(false);
+
+  const zoomLevel = useTimelineStore((state) => state.zoomLevel);
+  const setZoomLevel = useTimelineStore((state) => state.setZoomLevel);
+  const scrollX = useTimelineStore((state) => state.scrollX);
+  const scrollY = useTimelineStore((state) => state.scrollY);
+  const viewportWidth = useTimelineStore((state) => state.viewportWidth);
+  const viewportHeight = useTimelineStore((state) => state.viewportHeight);
+  const openClipEditor = useTimelineStore((state) => state.openClipEditor);
+  const setViewport = useTimelineStore((state) => state.setViewport);
+
+  useEffect(() => {
+    setZoomLevel(readZoomLevel());
+  }, [setZoomLevel]);
+
+  const applyZoom = (nextZoom: number) => {
+    const safeZoom = clampZoomLevel(nextZoom);
+    setZoomLevel(safeZoom);
+    persistZoomLevel(safeZoom);
+  };
 
   const tracks = project?.tracks ?? [];
   const hasTracks = tracks.length > 0;
-  const timelineWidth = project ? totalTimelineWidth(project, zoomLevel) : TIMELINE_BASE_PIXELS_PER_BAR * 16;
+  const timelineWidth = project ? totalTimelineWidth(project, zoomLevel) : 16 * 112;
+  const trackContentHeight = tracks.length * TRACK_ROW_HEIGHT_PX;
   const visibleBars = useMemo(
     () =>
       project
-        ? visibleBarRange(scrollLeft, viewportWidth, project, zoomLevel)
+        ? visibleBarRange(scrollX, viewportWidth, project, zoomLevel)
         : { startBar: 1, endBar: 16 },
-    [project, scrollLeft, viewportWidth, zoomLevel]
+    [project, scrollX, viewportWidth, zoomLevel]
+  );
+  const visibleTracks = useMemo(
+    () => visibleTrackRange(scrollY, Math.max(0, viewportHeight - RULER_HEIGHT_PX), tracks.length),
+    [scrollY, tracks.length, viewportHeight]
   );
 
-  useEffect(() => {
-    setSmoothPlayhead(currentPlayhead);
-  }, [currentPlayhead, isPlaying]);
-
-  useEffect(() => {
-    if (!project || !isPlaying) {
-      return;
+  const previewTracks = useMemo(() => {
+    if (!hasTracks) {
+      return [];
     }
 
-    let frameId = 0;
+    return tracks.map((track) => {
+      let clips = trackClips(track);
 
-    const tick = () => {
-      setSmoothPlayhead(audioEngine.getPlayheadBars());
-      frameId = window.requestAnimationFrame(tick);
-    };
-
-    frameId = window.requestAnimationFrame(tick);
-
-    return () => {
-      window.cancelAnimationFrame(frameId);
-    };
-  }, [isPlaying, project]);
-
-  useEffect(() => {
-    const gridElement = gridScrollRef.current;
-
-    if (!gridElement) {
-      return;
-    }
-
-    const updateViewport = () => {
-      setScrollLeft(gridElement.scrollLeft);
-      setViewportWidth(gridElement.clientWidth);
-    };
-
-    updateViewport();
-    window.addEventListener('resize', updateViewport);
-
-    return () => {
-      window.removeEventListener('resize', updateViewport);
-    };
-  }, []);
-
-  useEffect(() => {
-    const gridElement = gridScrollRef.current;
-    const trackListElement = trackListRef.current;
-
-    if (!gridElement || !trackListElement) {
-      return;
-    }
-
-    const syncTrackScroll = () => {
-      setScrollLeft(gridElement.scrollLeft);
-      setViewportWidth(gridElement.clientWidth);
-
-      if (isSyncingScrollRef.current) {
-        isSyncingScrollRef.current = false;
-        return;
+      if (resizeState?.trackId === track.id) {
+        clips = clips.map((clip) =>
+          clip.id === resizeState.clipId
+            ? {
+                ...clip,
+                startBar: resizeState.previewBarStart,
+                lengthBars: resizeState.previewBarLength,
+                barStart: resizeState.previewBarStart,
+                barLength: resizeState.previewBarLength
+              }
+            : clip
+        );
       }
 
-      isSyncingScrollRef.current = true;
-      trackListElement.scrollTop = gridElement.scrollTop;
+      return {
+        ...track,
+        midiData: {
+          ...(track.midiData ?? {}),
+          clips: clips.sort((a, b) => a.startBar - b.startBar)
+        }
+      };
+    });
+  }, [hasTracks, moveState, resizeState, tracks]);
+
+  const visibleTrackSlice = useMemo(
+    () => previewTracks.slice(visibleTracks.startIndex, visibleTracks.endIndex),
+    [previewTracks, visibleTracks.endIndex, visibleTracks.startIndex]
+  );
+
+  const draggedClipId =
+    moveState?.clipId ??
+    resizeState?.clipId ??
+    null;
+
+  const ghostClip = useMemo(() => {
+    if (!moveState) {
+      return null;
+    }
+
+    const sourceClip = tracks.flatMap(trackClips).find((clip) => clip.id === moveState.clipId);
+
+    if (!sourceClip) {
+      return null;
+    }
+
+    return {
+      ...sourceClip,
+      trackId: moveState.previewTrackId,
+      startBar: moveState.previewBarStart,
+      lengthBars: moveState.clipLength,
+      barStart: moveState.previewBarStart,
+      barLength: moveState.clipLength
     };
-
-    const syncGridScroll = () => {
-      if (isSyncingScrollRef.current) {
-        isSyncingScrollRef.current = false;
-        return;
-      }
-
-      isSyncingScrollRef.current = true;
-      gridElement.scrollTop = trackListElement.scrollTop;
-    };
-
-    gridElement.addEventListener('scroll', syncTrackScroll);
-    trackListElement.addEventListener('scroll', syncGridScroll);
-
-    return () => {
-      gridElement.removeEventListener('scroll', syncTrackScroll);
-      trackListElement.removeEventListener('scroll', syncGridScroll);
-    };
-  }, []);
+  }, [moveState, tracks]);
 
   useEffect(() => {
-    if (!resizeState) {
+    const element = scrollRef.current;
+
+    if (!element) {
       return;
     }
 
-    const handleMouseMove = (event: MouseEvent) => {
-      const laneBarWidth = resizeState.laneWidth / Math.max(project?.durationBars ?? 16, 1);
-      const rawBarDelta = (event.clientX - resizeState.startX) / Math.max(laneBarWidth, 1);
-      const deltaBars = project
-        ? snapBar(project, 1 + rawBarDelta, zoomLevel, viewportWidth) - 1
-        : Math.round(rawBarDelta);
-      const nextBarStart =
+    const updateViewportMetrics = () => {
+      setViewport({
+        scrollX: element.scrollLeft,
+        scrollY: element.scrollTop,
+        viewportWidth: element.clientWidth,
+        viewportHeight: element.clientHeight
+      });
+    };
+
+    updateViewportMetrics();
+    element.addEventListener('scroll', updateViewportMetrics, { passive: true });
+    window.addEventListener('resize', updateViewportMetrics);
+
+    return () => {
+      element.removeEventListener('scroll', updateViewportMetrics);
+      window.removeEventListener('resize', updateViewportMetrics);
+    };
+  }, [setViewport]);
+
+  useEffect(() => {
+    if (!moveState || !project) {
+      return;
+    }
+
+    const handlePointerMove = (event: PointerEvent) => {
+      const barWidth = timelineWidth / Math.max(project.durationBars, 1);
+      const rawBar = moveState.startBarStart + (event.clientX - moveState.startPointerX) / Math.max(barWidth, 1);
+      const snappedBar = snapBar(project, rawBar, zoomLevel, viewportWidth);
+      const previewBarStart = Math.max(moveState.minBarStart, Math.min(moveState.maxBarStart, snappedBar));
+      const viewportTop = scrollRef.current?.getBoundingClientRect().top ?? 0;
+      const trackIndex = Math.max(
+        0,
+        Math.min(
+          tracks.length - 1,
+          Math.floor((event.clientY - viewportTop + scrollY - RULER_HEIGHT_PX) / TRACK_ROW_HEIGHT_PX)
+        )
+      );
+
+      setMoveState((current) =>
+        current
+          ? {
+              ...current,
+              previewBarStart,
+              previewTrackId: tracks[trackIndex]?.id ?? current.previewTrackId
+            }
+          : current
+      );
+    };
+
+    const handlePointerUp = () => {
+      const isNoOpMove =
+        moveState.previewBarStart === moveState.startBarStart &&
+        moveState.previewTrackId === moveState.trackId;
+
+      if (!isNoOpMove) {
+        void onMoveClip(moveState.trackId, moveState.clipId, moveState.previewBarStart, moveState.previewTrackId);
+      }
+      setMoveState(null);
+    };
+
+    window.addEventListener('pointermove', handlePointerMove);
+    window.addEventListener('pointerup', handlePointerUp, { once: true });
+
+    return () => {
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', handlePointerUp);
+    };
+  }, [moveState, onMoveClip, project, scrollY, timelineWidth, tracks, viewportWidth, zoomLevel]);
+
+  useEffect(() => {
+    if (!resizeState || !project) {
+      return;
+    }
+
+    const handlePointerMove = (event: PointerEvent) => {
+      const barWidth = timelineWidth / Math.max(project.durationBars, 1);
+      const rawBarDelta = (event.clientX - resizeState.startPointerX) / Math.max(barWidth, 1);
+      const deltaBars = snapBar(project, 1 + rawBarDelta, zoomLevel, viewportWidth) - 1;
+      const previewBarStart =
         resizeState.edge === 'start'
-          ? Math.max(
-              resizeState.minBarStart,
-              Math.min(resizeState.maxBarStart, resizeState.startBarStart + deltaBars)
-            )
+          ? Math.max(resizeState.minBarStart, Math.min(resizeState.maxBarStart, resizeState.startBarStart + deltaBars))
           : resizeState.startBarStart;
-      const nextBarLength =
+      const previewBarLength =
         resizeState.edge === 'start'
           ? Math.max(
               1,
               Math.min(
                 resizeState.maxBarLength,
-                resizeState.startBarLength + (resizeState.startBarStart - nextBarStart)
+                resizeState.startBarLength + (resizeState.startBarStart - previewBarStart)
               )
             )
           : Math.min(resizeState.maxBarLength, Math.max(1, resizeState.startBarLength + deltaBars));
 
-      setResizeState((currentState) =>
-        currentState
+      setResizeState((current) =>
+        current
           ? {
-              ...currentState,
-              previewBarLength: nextBarLength,
-              previewBarStart: nextBarStart
+              ...current,
+              previewBarStart,
+              previewBarLength
             }
-          : currentState
+          : current
       );
     };
 
-    const handleMouseUp = () => {
+    const handlePointerUp = () => {
       void onResizeClip(
         resizeState.trackId,
         resizeState.clipId,
@@ -291,84 +357,23 @@ export function TimelinePanel({
       setResizeState(null);
     };
 
-    window.addEventListener('mousemove', handleMouseMove);
-    window.addEventListener('mouseup', handleMouseUp);
+    window.addEventListener('pointermove', handlePointerMove);
+    window.addEventListener('pointerup', handlePointerUp, { once: true });
 
     return () => {
-      window.removeEventListener('mousemove', handleMouseMove);
-      window.removeEventListener('mouseup', handleMouseUp);
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', handlePointerUp);
     };
-  }, [onResizeClip, project, resizeState, viewportWidth, zoomLevel]);
-
-  useEffect(() => {
-    if (!moveState) {
-      return;
-    }
-
-    const handleMouseMove = (event: MouseEvent) => {
-      const laneBarWidth = moveState.laneWidth / Math.max(project?.durationBars ?? 16, 1);
-      const rawBar = moveState.startBarStart + (event.clientX - moveState.startX) / Math.max(laneBarWidth, 1);
-      const snappedBar = project ? snapBar(project, rawBar, zoomLevel, viewportWidth) : Math.round(rawBar);
-      const nextBarStart = Math.max(
-        moveState.minBarStart,
-        Math.min(moveState.maxBarStart, snappedBar)
-      );
-      const trackIndex = Math.max(
-        0,
-        Math.min(
-          tracks.length - 1,
-          Math.floor((event.clientY - (gridScrollRef.current?.getBoundingClientRect().top ?? 0) - RULER_HEIGHT_PX) / TRACK_ROW_HEIGHT_PX)
-        )
-      );
-      const previewTrackId = tracks[trackIndex]?.id ?? moveState.previewTrackId;
-
-      setMoveState((currentState) =>
-        currentState
-          ? {
-              ...currentState,
-              previewBarStart: nextBarStart,
-              previewTrackId
-            }
-          : currentState
-      );
-    };
-
-    const handleMouseUp = () => {
-      void onMoveClip(moveState.trackId, moveState.clipId, moveState.previewBarStart, moveState.previewTrackId);
-      setMoveState(null);
-    };
-
-    window.addEventListener('mousemove', handleMouseMove);
-    window.addEventListener('mouseup', handleMouseUp);
-
-    return () => {
-      window.removeEventListener('mousemove', handleMouseMove);
-      window.removeEventListener('mouseup', handleMouseUp);
-    };
-  }, [moveState, onMoveClip, project, tracks, viewportWidth, zoomLevel]);
+  }, [onResizeClip, project, resizeState, timelineWidth, viewportWidth, zoomLevel]);
 
   useEffect(() => {
     const dismissMenu = () => setContextMenu(null);
-    const handleEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setContextMenu(null);
-      }
-    };
 
     window.addEventListener('click', dismissMenu);
-    window.addEventListener('keydown', handleEscape);
-
     return () => {
       window.removeEventListener('click', dismissMenu);
-      window.removeEventListener('keydown', handleEscape);
     };
   }, []);
-
-  const applyZoom = (nextZoom: number) => {
-    const safeZoom = clampZoomLevel(nextZoom);
-    setZoomLevel(safeZoom);
-    persistZoomLevel(safeZoom);
-  };
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-[linear-gradient(180deg,#212429,#141518)]">
@@ -411,323 +416,257 @@ export function TimelinePanel({
         </div>
       </div>
 
-      <div className="flex min-h-0 flex-1">
-        <div
-          className="flex shrink-0 flex-col border-r border-white/6 bg-[linear-gradient(180deg,#31353a,#21242a)]"
-          style={{ width: TRACK_HEADER_WIDTH }}
-        >
+      <div className="flex min-h-0 flex-1 flex-col">
+        <div className="flex min-h-0 flex-1">
           <div
-            className="flex items-center border-b border-white/6 px-3 text-[10px] uppercase tracking-[0.24em] text-muted-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]"
-            style={{ height: RULER_HEIGHT_PX }}
+            className="flex shrink-0 flex-col border-r border-white/6 bg-[linear-gradient(180deg,#31353a,#21242a)]"
+            style={{ width: TRACK_HEADER_WIDTH }}
           >
-            Track Headers
+            <div
+              className="flex items-center border-b border-white/6 px-3 text-[10px] uppercase tracking-[0.24em] text-muted-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]"
+              style={{ height: RULER_HEIGHT_PX }}
+            >
+              Track Headers
+            </div>
+            {hasTracks ? (
+              <div className="relative flex-1 overflow-hidden">
+                <div className="relative" style={{ height: trackContentHeight }}>
+                  <TrackHeadersLayer
+                    tracks={visibleTrackSlice}
+                    startIndex={visibleTracks.startIndex}
+                    scrollY={scrollY}
+                  />
+                </div>
+              </div>
+            ) : (
+              <div className="flex flex-1 items-center justify-center p-4 text-center text-xs leading-5 text-muted-foreground">
+                Tracks will appear here once a project is created.
+              </div>
+            )}
           </div>
 
-          {hasTracks ? (
-            <div ref={trackListRef} className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden">
-              {tracks.map((track) => (
-                <div
-                  key={track.id}
-                  className="flex items-center justify-between border-b border-white/6 bg-[linear-gradient(180deg,rgba(255,255,255,0.02),transparent)] px-3"
-                  style={{ height: TRACK_ROW_HEIGHT_PX }}
-                >
-                  <div className="min-w-0">
-                    <div className="truncate text-sm font-medium text-foreground">{track.name}</div>
-                    <div className="mt-1 text-[10px] uppercase tracking-[0.18em] text-muted-foreground">
-                      {track.type}
-                    </div>
-                  </div>
-                  <div className="flex gap-1">
-                    <div className="rounded-sm border border-white/8 bg-black/18 px-1.5 py-0.5 text-[10px] text-muted-foreground">
-                      M
-                    </div>
-                    <div className="rounded-sm border border-white/8 bg-black/18 px-1.5 py-0.5 text-[10px] text-muted-foreground">
-                      S
-                    </div>
-                  </div>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <div className="flex flex-1 items-center justify-center p-4 text-center text-xs leading-5 text-muted-foreground">
-              Tracks will appear here once a project is created.
-            </div>
-          )}
-        </div>
+          <div className="min-w-0 flex-1 bg-[linear-gradient(180deg,#1e2124,#101114)]">
+            <div
+              ref={scrollRef}
+              className="timeline-grid h-full overflow-auto"
+              onWheel={(event) => {
+                if (!event.ctrlKey && !event.metaKey) {
+                  return;
+                }
 
-        <div
-          ref={gridScrollRef}
-          className="timeline-grid min-h-0 flex-1 overflow-auto bg-[linear-gradient(180deg,#1e2124,#101114)]"
-          onWheel={(event) => {
-            if (!event.ctrlKey && !event.metaKey) {
-              return;
-            }
+                event.preventDefault();
+                applyZoom(zoomLevel + (event.deltaY < 0 ? 0.25 : -0.25));
+              }}
+            >
+              <div
+                className="relative"
+                style={{ width: timelineWidth, height: RULER_HEIGHT_PX + trackContentHeight }}
+                onPointerDown={(event) => {
+                  if (!(event.target instanceof HTMLElement) || event.target.closest('[data-clip-block="true"]')) {
+                    return;
+                  }
 
-            event.preventDefault();
-            applyZoom(zoomLevel + (event.deltaY < 0 ? 0.25 : -0.25));
-          }}
-        >
-          <div
-            className="relative min-h-full"
-            style={{ width: `${timelineWidth + LANE_INSET_PX * 2}px` }}
-            onMouseDown={(event) => {
-              if (!(event.target instanceof HTMLElement) || event.target.closest('[data-clip-block="true"]')) {
-                return;
-              }
-
-              const bounds = event.currentTarget.getBoundingClientRect();
-              const rawBar = xToBarPosition(event.clientX - bounds.left - LANE_INSET_PX, zoomLevel);
-              const nextBar = project ? snapBar(project, rawBar, zoomLevel, viewportWidth) : Math.max(1, rawBar);
-              onSelectClip(null);
-              onSeek(Math.max(0, nextBar - 1));
-            }}
-          >
-            {project ? (
-              <TimelineGrid
-                project={project}
-                viewportWidth={viewportWidth}
-                zoomLevel={zoomLevel}
-              />
-            ) : null}
-            {project ? (
-              <TimelinePlayhead playheadBars={smoothPlayhead} project={project} zoomLevel={zoomLevel} />
-            ) : null}
-
-            {project ? (
-              <TimeRuler
-                project={project}
-                visibleBars={visibleBars}
-                zoomLevel={zoomLevel}
-                onSeek={onSeek}
-              />
-            ) : (
-              <div style={{ height: RULER_HEIGHT_PX }} />
-            )}
-
-            {hasTracks ? (
-              <div className="relative">
-                {tracks.map((track) => {
-                  const clips = trackClips(track)
-                    .filter((clip) => !(moveState && moveState.trackId === track.id && moveState.clipId === clip.id && moveState.previewTrackId !== track.id))
-                    .map((clip) => {
-                      if (moveState?.clipId === clip.id && moveState.previewTrackId === track.id) {
-                        return {
-                          ...clip,
-                          startBar: moveState.previewBarStart,
-                          lengthBars: moveState.clipLength,
-                          barStart: moveState.previewBarStart,
-                          barLength: moveState.clipLength,
-                          trackId: track.id
-                        };
-                      }
-
-                      if (resizeState?.trackId === track.id && resizeState.clipId === clip.id) {
-                        return {
-                          ...clip,
-                          startBar: resizeState.previewBarStart,
-                          lengthBars: resizeState.previewBarLength,
-                          barStart: resizeState.previewBarStart,
-                          barLength: resizeState.previewBarLength
-                        };
-                      }
-
-                      return clip;
-                    });
-
-                  const movingClipSource = moveState
-                    ? tracks
-                        .flatMap((candidateTrack) => trackClips(candidateTrack))
-                        .find((clip) => clip.id === moveState.clipId)
-                    : undefined;
-                  const renderedClips =
-                    moveState?.previewTrackId === track.id && movingClipSource && !clips.some((clip) => clip.id === movingClipSource.id)
-                      ? [...clips, {
-                          ...movingClipSource,
-                          trackId: track.id,
-                          startBar: moveState.previewBarStart,
-                          lengthBars: moveState.clipLength,
-                          barStart: moveState.previewBarStart,
-                          barLength: moveState.clipLength
-                        }].sort((a, b) => a.startBar - b.startBar)
-                      : clips;
-
-                  return (
-                    <TrackLane
-                      key={track.id}
-                      activeClipId={
-                        moveState?.previewTrackId === track.id
-                          ? moveState.clipId
-                          : resizeState?.trackId === track.id
-                            ? resizeState.clipId
-                            : null
-                      }
-                      selectedClipId={selectedClipId}
-                      clips={renderedClips}
-                      onAddClip={onAddClip}
-                      onClipSelect={onSelectClip}
-                      onContextMenu={(event, clipId, barStart) => {
-                        event.preventDefault();
-                        event.stopPropagation();
-                        setContextMenu({
-                          trackId: track.id,
-                          x: event.clientX,
-                          y: event.clientY,
-                          ...(clipId ? { clipId } : {}),
-                          ...(typeof barStart === 'number' ? { barStart } : {})
-                        });
-                      }}
-                      onMoveClipStart={(event, clip, laneClips) => {
-                        if (event.button !== 0) {
-                          return;
-                        }
-
-                        if (event.target instanceof HTMLElement && event.target.closest('button')) {
-                          return;
-                        }
-
-                        onSelectClip(clip.id, track.id);
-                        event.preventDefault();
-                        setContextMenu(null);
-
-                        const lane = event.currentTarget.closest('[data-track-lane]');
-
-                        if (!(lane instanceof HTMLElement)) {
-                          return;
-                        }
-
-                        const clipIndex = laneClips.findIndex((entry) => entry.id === clip.id);
-                        const previousClip = clipIndex > 0 ? laneClips[clipIndex - 1] : undefined;
-                        const nextClip = clipIndex >= 0 ? laneClips[clipIndex + 1] : undefined;
-
-                        setMoveState({
-                          clipId: clip.id,
-                          clipLength: clip.lengthBars,
-                          laneWidth: lane.getBoundingClientRect().width - LANE_INSET_PX * 2,
-                          maxBarStart: Math.max(
-                            previousClip ? previousClip.startBar + previousClip.lengthBars : 1,
-                            (nextClip ? nextClip.startBar : (project?.durationBars ?? clip.startBar) + 1) - clip.lengthBars
-                          ),
-                          minBarStart: previousClip ? previousClip.startBar + previousClip.lengthBars : 1,
-                          previewBarStart: clip.startBar,
-                          previewTrackId: track.id,
-                          startBarStart: clip.startBar,
-                          startX: event.clientX,
-                          startY: event.clientY,
-                          trackId: track.id
-                        });
-                      }}
-                      onResizeClipStart={(edge, event, clip, laneClips) => {
-                        event.preventDefault();
-                        event.stopPropagation();
-
-                        const lane = event.currentTarget.closest('[data-track-lane]');
-
-                        if (!(lane instanceof HTMLElement)) {
-                          return;
-                        }
-
-                        const clipIndex = laneClips.findIndex((entry) => entry.id === clip.id);
-                        const previousClip = clipIndex > 0 ? laneClips[clipIndex - 1] : undefined;
-                        const nextClip = clipIndex >= 0 ? laneClips[clipIndex + 1] : undefined;
-                        onSelectClip(clip.id, track.id);
-                        const maxBarLength = nextClip
-                          ? Math.max(1, nextClip.startBar - clip.startBar)
-                          : Math.max(1, (project?.durationBars ?? clip.startBar) - clip.startBar + 1);
-
-                        setResizeState({
-                          edge,
-                          clipId: clip.id,
-                          laneWidth: lane.getBoundingClientRect().width - LANE_INSET_PX * 2,
-                          maxBarLength,
-                          maxBarStart: clip.startBar + clip.lengthBars - 1,
-                          minBarStart: previousClip ? previousClip.startBar + previousClip.lengthBars : 1,
-                          previewBarLength: clip.lengthBars,
-                          previewBarStart: clip.startBar,
-                          startBarLength: clip.lengthBars,
-                          startBarStart: clip.startBar,
-                          startX: event.clientX,
-                          trackId: track.id
-                        });
-                      }}
-                      projectDurationBars={project?.durationBars ?? 16}
-                      track={track}
+                  const bounds = event.currentTarget.getBoundingClientRect();
+                  const rawBar = xToBarPosition(event.clientX - bounds.left, zoomLevel);
+                  const nextBar = project ? snapBar(project, rawBar, zoomLevel, viewportWidth) : Math.max(1, rawBar);
+                  onSelectClip(null);
+                  onSeek(Math.max(0, nextBar - 1));
+                }}
+              >
+                {project ? (
+                  <>
+                    <TimelineGrid project={project} viewportWidth={viewportWidth} zoomLevel={zoomLevel} />
+                    <TimeRuler
+                      project={project}
+                      visibleBars={visibleBars}
                       zoomLevel={zoomLevel}
+                      onSeek={onSeek}
                     />
-                  );
-                })}
+                    <div
+                      className="absolute left-0 right-0"
+                      style={{ top: RULER_HEIGHT_PX, height: trackContentHeight }}
+                    >
+                      <TimelineClipsLayer
+                        activeClipId={draggedClipId}
+                        ghostClip={ghostClip}
+                        ghostTrackId={moveState?.previewTrackId ?? null}
+                        selectedClipId={selectedClipId}
+                        projectDurationBars={project.durationBars}
+                        tracks={visibleTrackSlice}
+                        startIndex={visibleTracks.startIndex}
+                        visibleBars={visibleBars}
+                        zoomLevel={zoomLevel}
+                        onAddClip={onAddClip}
+                        onClipDoubleClick={(trackId, clipId) => {
+                          onSelectClip(clipId, trackId);
+                          openClipEditor(clipId, trackId);
+                        }}
+                        onClipSelect={onSelectClip}
+                        onContextMenu={(menuEvent, trackId, clipId, barStart) => {
+                          menuEvent.preventDefault();
+                          menuEvent.stopPropagation();
+                          setContextMenu({
+                            trackId,
+                            x: menuEvent.clientX,
+                            y: menuEvent.clientY,
+                            ...(clipId ? { clipId } : {}),
+                            ...(typeof barStart === 'number' ? { barStart } : {})
+                          });
+                        }}
+                        onMoveClipStart={(pointerEvent, trackId, clip, clips) => {
+                          if (pointerEvent.button !== 0) {
+                            return;
+                          }
+
+                          if (pointerEvent.target instanceof HTMLElement && pointerEvent.target.closest('button')) {
+                            return;
+                          }
+
+                          onSelectClip(clip.id, trackId);
+                          setContextMenu(null);
+
+                          const clipIndex = clips.findIndex((entry) => entry.id === clip.id);
+                          const previousClip = clipIndex > 0 ? clips[clipIndex - 1] : undefined;
+                          const nextClip = clipIndex >= 0 ? clips[clipIndex + 1] : undefined;
+
+                          setMoveState({
+                            clipId: clip.id,
+                            clipLength: clip.lengthBars,
+                            maxBarStart: Math.max(
+                              previousClip ? previousClip.startBar + previousClip.lengthBars : 1,
+                              (nextClip ? nextClip.startBar : (project?.durationBars ?? clip.startBar) + 1) - clip.lengthBars
+                            ),
+                            minBarStart: previousClip ? previousClip.startBar + previousClip.lengthBars : 1,
+                            previewBarStart: clip.startBar,
+                            previewTrackId: trackId,
+                            startBarStart: clip.startBar,
+                            startPointerX: pointerEvent.clientX,
+                            trackId
+                          });
+                        }}
+                        onResizeClipStart={(edge, pointerEvent, trackId, clip, clips) => {
+                          pointerEvent.preventDefault();
+                          pointerEvent.stopPropagation();
+                          onSelectClip(clip.id, trackId);
+                          setContextMenu(null);
+
+                          const clipIndex = clips.findIndex((entry) => entry.id === clip.id);
+                          const previousClip = clipIndex > 0 ? clips[clipIndex - 1] : undefined;
+                          const nextClip = clipIndex >= 0 ? clips[clipIndex + 1] : undefined;
+                          const minBarStart = previousClip ? previousClip.startBar + previousClip.lengthBars : 1;
+                          const maxBarStart = nextClip
+                            ? Math.max(minBarStart, nextClip.startBar - 1)
+                            : project?.durationBars ?? clip.startBar;
+                          const maxBarLength = edge === 'start'
+                            ? clip.startBar + clip.lengthBars - minBarStart
+                            : (nextClip ? nextClip.startBar : (project?.durationBars ?? clip.startBar) + 1) - clip.startBar;
+
+                          setResizeState({
+                            edge,
+                            clipId: clip.id,
+                            maxBarLength: Math.max(1, maxBarLength),
+                            maxBarStart,
+                            minBarStart,
+                            previewBarLength: clip.lengthBars,
+                            previewBarStart: clip.startBar,
+                            startBarLength: clip.lengthBars,
+                            startBarStart: clip.startBar,
+                            startPointerX: pointerEvent.clientX,
+                            trackId
+                          });
+                        }}
+                      />
+                    </div>
+                    <TimelinePlayhead
+                      playheadBars={currentPlayhead}
+                      project={project}
+                      zoomLevel={zoomLevel}
+                      isPlaying={isPlaying}
+                    />
+                  </>
+                ) : null}
               </div>
-            ) : (
-              <div className="flex h-[calc(100%-44px)] items-center justify-center p-10">
-                <div className="rounded-xl border border-white/8 bg-[linear-gradient(180deg,#1d1f22,#151619)] px-8 py-7 text-center shadow-[0_12px_30px_rgba(0,0,0,0.24)]">
-                  <div className="mx-auto mb-4 flex size-12 items-center justify-center rounded-xl border border-white/8 bg-white/[0.03]">
-                    <Waves className="size-5 text-foreground/68" />
-                  </div>
-                  <div className="text-[10px] uppercase tracking-[0.28em] text-muted-foreground">
-                    Arrangement Engine
-                  </div>
-                  <h3 className="mt-3 font-display text-2xl font-medium text-foreground">
-                    Start with a prompt
-                  </h3>
-                  <p className="mx-auto mt-3 max-w-md text-sm leading-6 text-muted-foreground">
-                    Use the AI dock below to generate tracks, arrange sections, and build the first playable loop directly into the timeline.
-                  </p>
-                  <Button
-                    className="mt-5 rounded-md px-5"
-                    onClick={onStartFromPrompt}
-                  >
-                    Open Prompt in Dock
-                  </Button>
-                </div>
-              </div>
-            )}
+            </div>
           </div>
         </div>
       </div>
 
       {contextMenu ? (
         <div
-          className="fixed z-40 min-w-[10rem] rounded-md border border-white/10 bg-[#17191d] p-1 shadow-[0_12px_30px_rgba(0,0,0,0.38)]"
+          className="fixed z-50 min-w-[180px] rounded-lg border border-white/8 bg-[#111317]/96 p-1 shadow-[0_14px_32px_rgba(0,0,0,0.42)] backdrop-blur"
           style={{ left: contextMenu.x, top: contextMenu.y }}
-          onClick={(event) => event.stopPropagation()}
         >
           {contextMenu.clipId ? (
             <>
-              {(['copy', 'cut', 'duplicate', 'delete'] as const).map((action) => (
+              {[
+                { label: 'Copy', action: 'copy' as const },
+                { label: 'Cut', action: 'cut' as const },
+                { label: 'Duplicate', action: 'duplicate' as const },
+                { label: 'Split', action: 'split' as const },
+                { label: 'Delete', action: 'delete' as const }
+              ].map((item) => (
                 <button
-                  key={action}
+                  key={item.label}
                   type="button"
-                  className="block w-full rounded-sm px-3 py-2 text-left text-xs uppercase tracking-[0.14em] text-foreground/84 transition hover:bg-white/[0.06]"
-                  onClick={() => void onRequestClipAction(action, contextMenu.trackId, contextMenu.clipId ?? '')}
+                  className="flex w-full items-center rounded-md px-3 py-2 text-left text-sm text-foreground transition hover:bg-white/[0.06]"
+                  onClick={() => {
+                    if (!contextMenu.clipId) {
+                      return;
+                    }
+
+                    if (item.action === 'split') {
+                      void onSplitClip(contextMenu.trackId, contextMenu.clipId, contextMenu.barStart);
+                    } else {
+                      void onRequestClipAction(item.action, contextMenu.trackId, contextMenu.clipId);
+                    }
+                    setContextMenu(null);
+                  }}
                 >
-                  {action}
+                  {item.label}
                 </button>
               ))}
-              <button
-                type="button"
-                className="block w-full rounded-sm px-3 py-2 text-left text-xs uppercase tracking-[0.14em] text-foreground/84 transition hover:bg-white/[0.06]"
-                onClick={() => void onSplitClip(contextMenu.trackId, contextMenu.clipId ?? '', contextMenu.barStart)}
-              >
-                split
-              </button>
             </>
           ) : (
             <>
               <button
                 type="button"
-                className="block w-full rounded-sm px-3 py-2 text-left text-xs uppercase tracking-[0.14em] text-foreground/84 transition hover:bg-white/[0.06]"
-                onClick={() => void onAddClip(contextMenu.trackId, contextMenu.barStart ?? 1)}
+                className="flex w-full items-center rounded-md px-3 py-2 text-left text-sm text-foreground transition hover:bg-white/[0.06]"
+                onClick={() => {
+                  if (typeof contextMenu.barStart === 'number') {
+                    void onAddClip(contextMenu.trackId, contextMenu.barStart);
+                  }
+                  setContextMenu(null);
+                }}
               >
                 Add Clip
               </button>
               <button
                 type="button"
-                className="block w-full rounded-sm px-3 py-2 text-left text-xs uppercase tracking-[0.14em] text-foreground/84 transition hover:bg-white/[0.06]"
-                onClick={() => void onPasteClip(contextMenu.trackId, contextMenu.barStart ?? 1)}
+                className="flex w-full items-center rounded-md px-3 py-2 text-left text-sm text-foreground transition hover:bg-white/[0.06]"
+                onClick={() => {
+                  if (typeof contextMenu.barStart === 'number') {
+                    void onPasteClip(contextMenu.trackId, contextMenu.barStart);
+                  }
+                  setContextMenu(null);
+                }}
               >
-                Paste
+                Paste Clip
               </button>
             </>
           )}
+        </div>
+      ) : null}
+
+      {!project ? (
+        <div className="border-t border-white/6 px-4 py-3 text-sm text-muted-foreground">
+          No project loaded yet. Start with a prompt to generate a song structure and clips.
+          <button
+            type="button"
+            className="ml-2 text-foreground underline decoration-white/30 underline-offset-4"
+            onClick={onStartFromPrompt}
+          >
+            Open prompt
+          </button>
         </div>
       ) : null}
     </div>
