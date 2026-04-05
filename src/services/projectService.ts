@@ -5,6 +5,7 @@ import { dirname } from 'node:path';
 import JSZip from 'jszip';
 
 import { defaultInstrumentForTrackType, isAudioInstrumentId } from '../common/audio';
+import { coreStyleFor } from '../musicEngine/generationVariation';
 import {
   PROJECT_VERSION,
   type MusicProject,
@@ -18,6 +19,14 @@ import {
 const VALID_STYLES: ReadonlySet<string> = new Set<MusicStyle>([
   'lofi', 'hiphop', 'cinematic', 'bollywood', 'edm', 'jazz', 'rock', 'ambient', 'world'
 ]);
+
+function normalizeTemplateStyle(value: unknown): TrackMidiData['template'] | undefined {
+  if (typeof value !== 'string' || !VALID_STYLES.has(value)) {
+    return undefined;
+  }
+
+  return coreStyleFor(value as MusicStyle);
+}
 
 interface TrackTemplate {
   name: string;
@@ -116,12 +125,11 @@ function validateTrackMidiData(value: unknown): TrackMidiData {
   }
 
   const clips = Array.isArray(value.clips) ? value.clips : [];
+  const template = normalizeTemplateStyle(value.template);
 
   return {
     clips: clips as TrackMidiData['clips'],
-    ...(VALID_STYLES.has(value.template as string)
-      ? { template: value.template as MusicStyle }
-      : {}),
+    ...(template ? { template } : {}),
     ...(typeof value.noteDensity === 'number' ? { noteDensity: clamp(value.noteDensity, 0.1, 1) } : {}),
     ...(typeof value.intensity === 'number' ? { intensity: clamp(value.intensity, 0.1, 1) } : {}),
     ...(typeof value.drumComplexity === 'number' ? { drumComplexity: clamp(value.drumComplexity, 0.1, 1) } : {}),
@@ -249,7 +257,7 @@ function createTrack(template: TrackTemplate): Track {
 }
 
 export function createDefaultTrack(type: TrackType = 'other'): Track {
-  const trackMap: Record<TrackType, TrackTemplate> = {
+  const trackMap: Partial<Record<TrackType, TrackTemplate>> = {
     drums: { name: 'Drums', type: 'drums', color: '#ff7a59', volume: -3, pan: 0, midiData: createEmptyMidiData('hiphop') },
     percussion: { name: 'Percussion', type: 'percussion', color: '#ff9b71', volume: -8, pan: 0.08, midiData: createEmptyMidiData('hiphop') },
     bass: { name: 'Bass', type: 'bass', color: '#58d5ff', volume: -4, pan: 0, midiData: createEmptyMidiData('lofi') },
@@ -265,7 +273,13 @@ export function createDefaultTrack(type: TrackType = 'other'): Track {
     other: { name: 'Track', type: 'other', color: '#9aa3b2', volume: -6, pan: 0, midiData: createEmptyMidiData('lofi') }
   };
 
-  return createTrack(trackMap[type]);
+  const baseTemplate = trackMap[type] ?? trackMap.other!;
+
+  return createTrack({
+    ...baseTemplate,
+    type,
+    name: trackMap[type]?.name ?? (type.charAt(0).toUpperCase() + type.slice(1).replace('_', ' '))
+  });
 }
 
 export async function createNewProject(

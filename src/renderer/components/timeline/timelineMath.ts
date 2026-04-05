@@ -51,6 +51,22 @@ export function pixelsPerBar(zoomLevel: number): number {
   return TIMELINE_BASE_PIXELS_PER_BAR * zoomLevel;
 }
 
+export function resolutionToBarStep(project: MusicProject, resolution: GridResolution): number {
+  const signature = parseTimeSignature(project.timeSignature);
+  const beatsPerBar = signature.beatsPerBar;
+
+  switch (resolution) {
+    case GridResolution.BAR:
+      return 1;
+    case GridResolution.BEAT:
+      return 1 / beatsPerBar;
+    case GridResolution.HALF_BEAT:
+      return 1 / (beatsPerBar * 2);
+    case GridResolution.QUARTER_BEAT:
+      return 1 / (beatsPerBar * subdivisionCount(signature.beatUnit));
+  }
+}
+
 export function pixelsPerBeat(project: MusicProject, zoomLevel: number): number {
   const signature = parseTimeSignature(project.timeSignature);
   return pixelsPerBar(zoomLevel) / signature.beatsPerBar;
@@ -125,6 +141,16 @@ export function barLengthToWidth(barLength: number, zoomLevel: number): number {
 
 export function xToBar(x: number, zoomLevel: number): number {
   return Math.floor(x / pixelsPerBar(zoomLevel)) + 1;
+}
+
+export function xToBarPosition(x: number, zoomLevel: number): number {
+  return x / pixelsPerBar(zoomLevel) + 1;
+}
+
+export function snapBar(project: MusicProject, rawBar: number, zoomLevel: number, viewportWidth = 0): number {
+  const resolution = getAdaptiveGridResolution(project, zoomLevel, viewportWidth || pixelsPerBar(zoomLevel) * 8);
+  const step = resolutionToBarStep(project, resolution);
+  return Math.max(1, Number((Math.round((rawBar - 1) / step) * step + 1).toFixed(3)));
 }
 
 export interface VisibleBarRange {

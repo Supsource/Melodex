@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect } from 'react';
 import {
   Clipboard,
   Circle,
@@ -27,7 +27,8 @@ import { TimelinePanel } from '@/components/timeline/TimelinePanel';
 import { TrackManagerPanel } from '@/components/tracks/TrackManagerPanel';
 import { Button } from '@/components/ui/button';
 import { useAppStore } from '@/hooks/useAppStore';
-import { createManualMidiClip, resizeMidiClip } from '../services/clipEditor';
+import { useTimelineStore } from '@/hooks/useTimelineStore';
+import { createManualMidiClip, moveMidiClip, resizeMidiClip, splitMidiClip } from '../services/clipEditor';
 
 const QUICK_ACTIONS: Array<{
   action: MenuAction;
@@ -103,7 +104,6 @@ function persistLayout(layout: DockedLayoutState): void {
 }
 
 export default function App() {
-  const [clipClipboard, setClipClipboard] = useState<{ clip: MidiClip; trackId: string } | null>(null);
   const addTrack = useAppStore((state) => state.addTrack);
   const appInfo = useAppStore((state) => state.appInfo);
   const audioState = useAppStore((state) => state.audioState);
@@ -137,6 +137,10 @@ export default function App() {
   const updateProject = useAppStore((state) => state.updateProject);
   const updateTrack = useAppStore((state) => state.updateTrack);
   const redo = useAppStore((state) => state.redo);
+  const clipClipboard = useTimelineStore((state) => state.clipboard);
+  const selectedClipId = useTimelineStore((state) => state.selectedClipId);
+  const setClipboard = useTimelineStore((state) => state.setClipboard);
+  const setSelectedClip = useTimelineStore((state) => state.setSelectedClip);
   const layout = readLayout();
   const lastAIResponse = useAppStore((state) => state.lastAIResponse);
 
@@ -154,18 +158,18 @@ export default function App() {
         return project;
       }
 
-      const clips = [...(targetTrack.midiData?.clips ?? [])].sort((a, b) => a.barStart - b.barStart);
+      const clips = [...(targetTrack.midiData?.clips ?? [])].sort((a, b) => a.startBar - b.startBar);
       const overlapsExistingClip = clips.some(
-        (clip) => barStart >= clip.barStart && barStart < clip.barStart + clip.barLength
+        (clip) => barStart >= clip.startBar && barStart < clip.startBar + clip.lengthBars
       );
 
       if (overlapsExistingClip) {
         return project;
       }
 
-      const nextClip = clips.find((clip) => clip.barStart > barStart);
+      const nextClip = clips.find((clip) => clip.startBar > barStart);
       const maxBarLength = nextClip
-        ? Math.max(1, nextClip.barStart - barStart)
+        ? Math.max(1, nextClip.startBar - barStart)
         : Math.max(1, project.durationBars - barStart + 1);
       const nextClipDraft = createManualMidiClip(project, targetTrack, barStart, Math.min(1, maxBarLength));
 
@@ -178,7 +182,7 @@ export default function App() {
                 ...track,
                 midiData: {
                   ...(track.midiData ?? {}),
-                  clips: [...clips, nextClipDraft].sort((a, b) => a.barStart - b.barStart)
+                  clips: [...clips, nextClipDraft].sort((a, b) => a.startBar - b.startBar)
                 }
               }
         )
@@ -201,22 +205,25 @@ export default function App() {
         return project;
       }
 
-      const clips = [...(targetTrack.midiData?.clips ?? [])].sort((a, b) => a.barStart - b.barStart);
-      const nextClip = clips.find((clip) => clip.barStart > barStart);
+      const clips = [...(targetTrack.midiData?.clips ?? [])].sort((a, b) => a.startBar - b.startBar);
+      const nextClip = clips.find((clip) => clip.startBar > barStart);
       const availableLength = nextClip
-        ? Math.max(1, nextClip.barStart - barStart)
+        ? Math.max(1, nextClip.startBar - barStart)
         : Math.max(1, project.durationBars - barStart + 1);
       const baseClip = clipClipboard.clip;
       const pastedClip: MidiClip = {
         ...baseClip,
         id: crypto.randomUUID(),
+        trackId,
+        startBar: barStart,
+        lengthBars: Math.min(baseClip.lengthBars, availableLength),
         barStart,
-        barLength: Math.min(baseClip.barLength, availableLength),
+        barLength: Math.min(baseClip.lengthBars, availableLength),
         updatedAt: new Date().toISOString(),
         notes: baseClip.notes.map((note) => ({
           ...note,
           id: crypto.randomUUID(),
-          time: note.time - (baseClip.barStart - 1) + (barStart - 1)
+          time: note.time - (baseClip.startBar - 1) + (barStart - 1)
         }))
       };
 
@@ -229,7 +236,7 @@ export default function App() {
                 ...track,
                 midiData: {
                   ...(track.midiData ?? {}),
-                  clips: [...clips, pastedClip].sort((a, b) => a.barStart - b.barStart)
+                  clips: [...clips, pastedClip].sort((a, b) => a.startBar - b.startBar)
                 }
               }
         )
@@ -253,7 +260,7 @@ export default function App() {
         return project;
       }
 
-      const clips = [...(targetTrack.midiData?.clips ?? [])].sort((a, b) => a.barStart - b.barStart);
+      const clips = [...(targetTrack.midiData?.clips ?? [])].sort((a, b) => a.startBar - b.startBar);
       const clipIndex = clips.findIndex((clip) => clip.id === clipId);
 
       if (clipIndex === -1) {
@@ -269,13 +276,12 @@ export default function App() {
       const previousClip = clips[clipIndex - 1];
       const nextClip = clips[clipIndex + 1];
       const safeBarStart = Math.max(
-        previousClip ? previousClip.barStart + previousClip.barLength : 1,
-        Math.min(nextBarStart, nextClip ? nextClip.barStart - 1 : project.durationBars)
+        previousClip ? previousClip.startBar + previousClip.lengthBars : 1,
+        Math.min(nextBarStart, nextClip ? nextClip.startBar - 1 : project.durationBars)
       );
-      const maxBarLength = (nextClip ? nextClip.barStart : project.durationBars + 1) - safeBarStart;
+      const maxBarLength = (nextClip ? nextClip.startBar : project.durationBars + 1) - safeBarStart;
       const resizedClip = resizeMidiClip(
         project,
-        targetTrack,
         clip,
         safeBarStart,
         Math.max(1, Math.min(nextBarLength, maxBarLength))
@@ -301,7 +307,71 @@ export default function App() {
     });
   };
 
-  const handleMoveClip = async (trackId: string, clipId: string, nextBarStart: number) => {
+  const handleMoveClip = async (trackId: string, clipId: string, nextBarStart: number, destinationTrackId?: string) => {
+    await updateProject((project) => {
+      const sourceTrack = project.tracks.find((track) => track.id === trackId);
+      const targetTrack = project.tracks.find((track) => track.id === (destinationTrackId ?? trackId));
+
+      if (!sourceTrack || !targetTrack) {
+        return project;
+      }
+
+      const sourceClips = [...(sourceTrack.midiData?.clips ?? [])].sort((a, b) => a.startBar - b.startBar);
+      const targetClips = [...(targetTrack.midiData?.clips ?? [])]
+        .filter((candidate) => candidate.id !== clipId)
+        .sort((a, b) => a.startBar - b.startBar);
+      const clipIndex = sourceClips.findIndex((clip) => clip.id === clipId);
+
+      if (clipIndex === -1) {
+        return project;
+      }
+
+      const clip = sourceClips[clipIndex];
+
+      if (!clip) {
+        return project;
+      }
+
+      const previousClip = [...targetClips].reverse().find((candidate) => candidate.startBar <= nextBarStart);
+      const nextClip = targetClips.find((candidate) => candidate.startBar > nextBarStart);
+      const safeBarStart = Math.max(
+        previousClip ? previousClip.startBar + previousClip.lengthBars : 1,
+        Math.min(
+          nextBarStart,
+          Math.max(1, (nextClip ? nextClip.startBar : project.durationBars + 1) - clip.lengthBars)
+        )
+      );
+      const movedClip = moveMidiClip(project, targetTrack, clip, safeBarStart);
+
+      return {
+        ...project,
+        tracks: project.tracks.map((track) =>
+          track.id === sourceTrack.id
+            ? {
+                ...track,
+                midiData: {
+                  ...(track.midiData ?? {}),
+                  clips: (track.midiData?.clips ?? []).filter((currentClip) => currentClip.id !== clipId)
+                }
+              }
+            : track.id === targetTrack.id
+              ? {
+                ...track,
+                midiData: {
+                  ...(track.midiData ?? {}),
+                  clips: [...targetClips, movedClip].sort((a, b) => a.startBar - b.startBar)
+                }
+              }
+              : track
+        )
+      };
+    }, {
+      historyLabel: 'Moved MIDI clip',
+      statusLine: 'Moved MIDI clip.'
+    });
+  };
+
+  const handleSplitClip = async (trackId: string, clipId: string, splitBar?: number) => {
     await updateProject((project) => {
       const targetTrack = project.tracks.find((track) => track.id === trackId);
 
@@ -309,29 +379,19 @@ export default function App() {
         return project;
       }
 
-      const clips = [...(targetTrack.midiData?.clips ?? [])].sort((a, b) => a.barStart - b.barStart);
-      const clipIndex = clips.findIndex((clip) => clip.id === clipId);
-
-      if (clipIndex === -1) {
-        return project;
-      }
-
-      const clip = clips[clipIndex];
+      const clip = targetTrack.midiData?.clips.find((candidate) => candidate.id === clipId);
 
       if (!clip) {
         return project;
       }
 
-      const previousClip = clips[clipIndex - 1];
-      const nextClip = clips[clipIndex + 1];
-      const safeBarStart = Math.max(
-        previousClip ? previousClip.barStart + previousClip.barLength : 1,
-        Math.min(
-          nextBarStart,
-          Math.max(1, (nextClip ? nextClip.barStart : project.durationBars + 1) - clip.barLength)
-        )
-      );
-      const movedClip = resizeMidiClip(project, targetTrack, clip, safeBarStart, clip.barLength);
+      const defaultSplitBar = clip.startBar + Math.floor(clip.lengthBars / 2);
+      const nextSplitBar = typeof splitBar === 'number' ? splitBar : defaultSplitBar;
+      const splitClips = splitMidiClip(project, clip, nextSplitBar);
+
+      if (!splitClips) {
+        return project;
+      }
 
       return {
         ...project,
@@ -342,14 +402,15 @@ export default function App() {
                 ...track,
                 midiData: {
                   ...(track.midiData ?? {}),
-                  clips: clips.map((currentClip) => (currentClip.id === clipId ? movedClip : currentClip))
+                  clips: [...(track.midiData?.clips ?? []).filter((candidate) => candidate.id !== clipId), ...splitClips]
+                    .sort((a, b) => a.startBar - b.startBar)
                 }
               }
         )
       };
     }, {
-      historyLabel: 'Moved MIDI clip',
-      statusLine: 'Moved MIDI clip.'
+      historyLabel: 'Split MIDI clip',
+      statusLine: 'Split MIDI clip.'
     });
   };
 
@@ -370,7 +431,7 @@ export default function App() {
     const clip = track?.midiData?.clips.find((candidate) => candidate.id === clipId);
 
     if ((action === 'copy' || action === 'cut') && clip) {
-      setClipClipboard({
+      setClipboard({
         clip: {
           ...clip,
           notes: clip.notes.map((note) => ({
@@ -387,8 +448,12 @@ export default function App() {
     }
 
     if (action === 'duplicate' && clip) {
-      await handlePasteClip(trackId, Math.min((currentProject?.durationBars ?? clip.barStart) as number, clip.barStart + clip.barLength));
+      await handlePasteClip(trackId, Math.min((currentProject?.durationBars ?? clip.startBar) as number, clip.startBar + clip.lengthBars));
       return;
+    }
+
+    if (action === 'cut' || action === 'delete') {
+      setSelectedClip(null);
     }
 
     await updateProject((project) => ({
@@ -454,6 +519,18 @@ export default function App() {
         return;
       }
 
+      if ((event.key === 'Backspace' || event.key === 'Delete') && !isEditingTarget && selectedClipId && currentProject) {
+        const owningTrack = currentProject.tracks.find((track) =>
+          (track.midiData?.clips ?? []).some((clip) => clip.id === selectedClipId)
+        );
+
+        if (owningTrack) {
+          event.preventDefault();
+          void handleClipAction('delete', owningTrack.id, selectedClipId);
+          return;
+        }
+      }
+
       if (event.code !== 'Space') {
         return;
       }
@@ -470,7 +547,7 @@ export default function App() {
     return () => {
       window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [redo, togglePlayback, undo]);
+  }, [currentProject, redo, selectedClipId, togglePlayback, undo]);
 
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-background text-foreground">
@@ -572,6 +649,7 @@ export default function App() {
               >
                 <PanelSurface className="overflow-hidden">
                   <TimelinePanel
+                    selectedClipId={selectedClipId}
                     currentPlayhead={audioState.currentPlayhead}
                     isPlaying={audioState.isPlaying}
                     onAddClip={handleAddClip}
@@ -580,7 +658,9 @@ export default function App() {
                     onMoveClip={handleMoveClip}
                     onRequestClipAction={handleClipAction}
                     onResizeClip={handleResizeClip}
+                    onSelectClip={setSelectedClip}
                     onSeek={seekPlayback}
+                    onSplitClip={handleSplitClip}
                     onStartFromPrompt={() => void sendChatMessage()}
                     project={currentProject}
                     toolsRow={

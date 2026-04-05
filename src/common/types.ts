@@ -28,35 +28,43 @@ export type MenuAction =
 export type ChatRole = 'assistant' | 'user' | 'system';
 
 export type TrackType =
-  | 'drums'
+  | 'kick'
+  | 'snare'
+  | 'hihat'
+  | 'clap'
   | 'percussion'
   | 'bass'
+  | 'sub_bass'
+  | 'synth_bass'
   | 'piano'
-  | 'pads'
-  | 'lead'
+  | 'electric_piano'
+  | 'organ'
   | 'guitar'
-  | 'synth'
+  | 'acoustic_guitar'
+  | 'electric_guitar'
   | 'strings'
+  | 'violin'
+  | 'cello'
+  | 'pads'
+  | 'ambient_pad'
+  | 'choir_pad'
+  | 'lead'
+  | 'synth_lead'
+  | 'pluck'
+  | 'fx'
+  | 'riser'
+  | 'impact'
+  | 'noise'
+  | 'drums'
+  | 'synth'
   | 'ambient'
   | 'vocals'
-  | 'fx'
   | 'other';
 
-export type ArrangementSection = 'intro' | 'verse' | 'chorus' | 'bridge' | 'outro';
-
-export type MusicStyle =
-  | 'lofi'
-  | 'hiphop'
-  | 'cinematic'
-  | 'bollywood'
-  | 'edm'
-  | 'jazz'
-  | 'rock'
-  | 'ambient'
-  | 'world';
-
-/** The three core styles that the arrangement/instrumentation engines support natively. */
 export type CoreStyle = 'lofi' | 'hiphop' | 'cinematic';
+export type MusicStyle = CoreStyle | 'bollywood' | 'edm' | 'jazz' | 'rock' | 'ambient' | 'world';
+
+export type ArrangementSection = 'intro' | 'verse' | 'chorus' | 'bridge' | 'outro';
 
 export type ActionType =
   | 'create_song'
@@ -70,7 +78,6 @@ export type JsonPrimitive = string | number | boolean | null;
 export type JsonValue = JsonPrimitive | JsonValue[] | { [key: string]: JsonValue };
 
 export type AudioInstrumentId =
-  // ── Original GM / soundfont IDs ──
   | 'acoustic_grand_piano'
   | 'electric_bass_finger'
   | 'pad_2_warm'
@@ -80,7 +87,6 @@ export type AudioInstrumentId =
   | 'choir_aahs'
   | 'fx_4_atmosphere'
   | 'synth_drum'
-  // ── Fallbacks (synth engine) ──
   | 'fallback_drums'
   | 'fallback_bass'
   | 'fallback_piano'
@@ -93,7 +99,6 @@ export type AudioInstrumentId =
   | 'fallback_vocals'
   | 'fallback_fx'
   | 'fallback_generic'
-  // ── Lo-fi palette ──
   | 'vinylKit'
   | 'dustyDrums'
   | 'lofiBreakbeat'
@@ -111,7 +116,6 @@ export type AudioInstrumentId =
   | 'vinylNoise'
   | 'tapeHiss'
   | 'rainAmbience'
-  // ── Bollywood palette ──
   | 'tabla'
   | 'dholak'
   | 'mridangam'
@@ -127,7 +131,6 @@ export type AudioInstrumentId =
   | 'santoor'
   | 'acousticBollywoodGuitar'
   | 'harmonium'
-  // ── Cinematic palette ──
   | 'cinematicDrums'
   | 'epicTaikos'
   | 'hybridDrums'
@@ -145,7 +148,6 @@ export type AudioInstrumentId =
   | 'impactBoom'
   | 'riser'
   | 'reverseHit'
-  // ── Hip-hop palette ──
   | 'trapKit'
   | 'boomBapKit'
   | '808Drums'
@@ -158,7 +160,6 @@ export type AudioInstrumentId =
   | 'hiphopKeys'
   | 'darkTrapPad'
   | 'vintagePad'
-  // ── EDM palette ──
   | 'edmKick'
   | 'houseKit'
   | 'bigRoomKit'
@@ -170,7 +171,6 @@ export type AudioInstrumentId =
   | 'festivalLead'
   | 'sidechainPad'
   | 'airyPad'
-  // ── Jazz palette ──
   | 'jazzBrushKit'
   | 'swingKit'
   | 'uprightBass'
@@ -181,7 +181,6 @@ export type AudioInstrumentId =
   | 'trumpet'
   | 'trombone'
   | 'organ'
-  // ── Rock palette ──
   | 'rockKit'
   | 'arenaDrums'
   | 'rockBass'
@@ -190,7 +189,6 @@ export type AudioInstrumentId =
   | 'rhythmElectricGuitar'
   | 'rockOrgan'
   | 'synthLead'
-  // ── Ambient palette ──
   | 'ambientPad'
   | 'spacePad'
   | 'shimmerPad'
@@ -199,7 +197,6 @@ export type AudioInstrumentId =
   | 'oceanWaves'
   | 'spaceDrone'
   | 'atmosDrone'
-  // ── World palette ──
   | 'djembe'
   | 'udu'
   | 'cajon'
@@ -220,19 +217,24 @@ export interface MidiNoteEvent {
   velocity: number;
 }
 
-export interface MidiClip {
+export interface Clip {
   id: string;
-  section: ArrangementSection;
+  trackId: string;
+  startBar: number;
+  lengthBars: number;
   barStart: number;
   barLength: number;
+  section: ArrangementSection;
   pattern: string;
   notes: MidiNoteEvent[];
   updatedAt: string;
 }
 
+export type MidiClip = Clip;
+
 export interface TrackMidiData {
-  clips: MidiClip[];
-  template?: MusicStyle;
+  clips: Clip[];
+  template?: 'lofi' | 'hiphop' | 'cinematic';
   noteDensity?: number;
   intensity?: number;
   drumComplexity?: number;
@@ -428,4 +430,4 @@ declare global {
   }
 }
 
-export {};
+export { };

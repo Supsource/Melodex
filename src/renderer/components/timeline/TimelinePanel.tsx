@@ -12,12 +12,14 @@ import { ZoomController } from './ZoomController';
 import {
   LANE_INSET_PX,
   RULER_HEIGHT_PX,
+  snapBar,
   TIMELINE_BASE_PIXELS_PER_BAR,
   TIMELINE_MAX_ZOOM,
   TIMELINE_MIN_ZOOM,
   TRACK_HEADER_WIDTH,
   TRACK_ROW_HEIGHT_PX,
   visibleBarRange,
+  xToBarPosition,
   totalTimelineWidth
 } from './timelineMath';
 
@@ -25,7 +27,7 @@ interface TimelinePanelProps {
   currentPlayhead: number;
   isPlaying: boolean;
   onAddClip: (trackId: string, barStart: number) => Promise<void>;
-  onMoveClip: (trackId: string, clipId: string, barStart: number) => Promise<void>;
+  onMoveClip: (trackId: string, clipId: string, barStart: number, destinationTrackId?: string) => Promise<void>;
   onPasteClip: (trackId: string, barStart: number) => Promise<void>;
   onPlayPause: () => void;
   onRequestClipAction: (
@@ -40,9 +42,12 @@ interface TimelinePanelProps {
     barStart: number,
     barLength: number
   ) => Promise<void>;
+  onSelectClip: (clipId: string | null, trackId?: string | null) => void;
   onSeek: (bar: number) => void;
+  onSplitClip: (trackId: string, clipId: string, splitBar?: number) => Promise<void>;
   onStartFromPrompt: () => void;
   project: MusicProject | null;
+  selectedClipId: string | null;
   toolsRow?: ReactNode;
 }
 
@@ -68,9 +73,11 @@ interface MoveState {
   maxBarStart: number;
   minBarStart: number;
   previewBarStart: number;
+  previewTrackId: string;
   startBarStart: number;
   startX: number;
   trackId: string;
+  startY: number;
 }
 
 interface ContextMenuState {
@@ -109,7 +116,7 @@ function persistZoomLevel(value: number): void {
 }
 
 function trackClips(track: Track): MidiClip[] {
-  return [...(track.midiData?.clips ?? [])].sort((a, b) => a.barStart - b.barStart);
+  return [...(track.midiData?.clips ?? [])].sort((a, b) => a.startBar - b.startBar);
 }
 
 export function TimelinePanel({
@@ -121,9 +128,12 @@ export function TimelinePanel({
   onPlayPause,
   onRequestClipAction,
   onResizeClip,
+  onSelectClip,
   onSeek,
+  onSplitClip,
   onStartFromPrompt,
   project,
+  selectedClipId,
   toolsRow
 }: TimelinePanelProps) {
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
@@ -238,7 +248,10 @@ export function TimelinePanel({
 
     const handleMouseMove = (event: MouseEvent) => {
       const laneBarWidth = resizeState.laneWidth / Math.max(project?.durationBars ?? 16, 1);
-      const deltaBars = Math.round((event.clientX - resizeState.startX) / Math.max(laneBarWidth, 1));
+      const rawBarDelta = (event.clientX - resizeState.startX) / Math.max(laneBarWidth, 1);
+      const deltaBars = project
+        ? snapBar(project, 1 + rawBarDelta, zoomLevel, viewportWidth) - 1
+        : Math.round(rawBarDelta);
       const nextBarStart =
         resizeState.edge === 'start'
           ? Math.max(
@@ -285,7 +298,7 @@ export function TimelinePanel({
       window.removeEventListener('mousemove', handleMouseMove);
       window.removeEventListener('mouseup', handleMouseUp);
     };
-  }, [onResizeClip, project?.durationBars, resizeState]);
+  }, [onResizeClip, project, resizeState, viewportWidth, zoomLevel]);
 
   useEffect(() => {
     if (!moveState) {
@@ -294,24 +307,34 @@ export function TimelinePanel({
 
     const handleMouseMove = (event: MouseEvent) => {
       const laneBarWidth = moveState.laneWidth / Math.max(project?.durationBars ?? 16, 1);
-      const deltaBars = Math.round((event.clientX - moveState.startX) / Math.max(laneBarWidth, 1));
+      const rawBar = moveState.startBarStart + (event.clientX - moveState.startX) / Math.max(laneBarWidth, 1);
+      const snappedBar = project ? snapBar(project, rawBar, zoomLevel, viewportWidth) : Math.round(rawBar);
       const nextBarStart = Math.max(
         moveState.minBarStart,
-        Math.min(moveState.maxBarStart, moveState.startBarStart + deltaBars)
+        Math.min(moveState.maxBarStart, snappedBar)
       );
+      const trackIndex = Math.max(
+        0,
+        Math.min(
+          tracks.length - 1,
+          Math.floor((event.clientY - (gridScrollRef.current?.getBoundingClientRect().top ?? 0) - RULER_HEIGHT_PX) / TRACK_ROW_HEIGHT_PX)
+        )
+      );
+      const previewTrackId = tracks[trackIndex]?.id ?? moveState.previewTrackId;
 
       setMoveState((currentState) =>
         currentState
           ? {
               ...currentState,
-              previewBarStart: nextBarStart
+              previewBarStart: nextBarStart,
+              previewTrackId
             }
           : currentState
       );
     };
 
     const handleMouseUp = () => {
-      void onMoveClip(moveState.trackId, moveState.clipId, moveState.previewBarStart);
+      void onMoveClip(moveState.trackId, moveState.clipId, moveState.previewBarStart, moveState.previewTrackId);
       setMoveState(null);
     };
 
@@ -322,7 +345,7 @@ export function TimelinePanel({
       window.removeEventListener('mousemove', handleMouseMove);
       window.removeEventListener('mouseup', handleMouseUp);
     };
-  }, [moveState, onMoveClip, project?.durationBars]);
+  }, [moveState, onMoveClip, project, tracks, viewportWidth, zoomLevel]);
 
   useEffect(() => {
     const dismissMenu = () => setContextMenu(null);
@@ -447,6 +470,17 @@ export function TimelinePanel({
           <div
             className="relative min-h-full"
             style={{ width: `${timelineWidth + LANE_INSET_PX * 2}px` }}
+            onMouseDown={(event) => {
+              if (!(event.target instanceof HTMLElement) || event.target.closest('[data-clip-block="true"]')) {
+                return;
+              }
+
+              const bounds = event.currentTarget.getBoundingClientRect();
+              const rawBar = xToBarPosition(event.clientX - bounds.left - LANE_INSET_PX, zoomLevel);
+              const nextBar = project ? snapBar(project, rawBar, zoomLevel, viewportWidth) : Math.max(1, rawBar);
+              onSelectClip(null);
+              onSeek(Math.max(0, nextBar - 1));
+            }}
           >
             {project ? (
               <TimelineGrid
@@ -473,34 +507,64 @@ export function TimelinePanel({
             {hasTracks ? (
               <div className="relative">
                 {tracks.map((track) => {
-                  const clips = trackClips(track).map((clip) => {
-                    if (moveState?.trackId === track.id && moveState.clipId === clip.id) {
-                      return { ...clip, barStart: moveState.previewBarStart };
-                    }
+                  const clips = trackClips(track)
+                    .filter((clip) => !(moveState && moveState.trackId === track.id && moveState.clipId === clip.id && moveState.previewTrackId !== track.id))
+                    .map((clip) => {
+                      if (moveState?.clipId === clip.id && moveState.previewTrackId === track.id) {
+                        return {
+                          ...clip,
+                          startBar: moveState.previewBarStart,
+                          lengthBars: moveState.clipLength,
+                          barStart: moveState.previewBarStart,
+                          barLength: moveState.clipLength,
+                          trackId: track.id
+                        };
+                      }
 
-                    if (resizeState?.trackId === track.id && resizeState.clipId === clip.id) {
-                      return {
-                        ...clip,
-                        barStart: resizeState.previewBarStart,
-                        barLength: resizeState.previewBarLength
-                      };
-                    }
+                      if (resizeState?.trackId === track.id && resizeState.clipId === clip.id) {
+                        return {
+                          ...clip,
+                          startBar: resizeState.previewBarStart,
+                          lengthBars: resizeState.previewBarLength,
+                          barStart: resizeState.previewBarStart,
+                          barLength: resizeState.previewBarLength
+                        };
+                      }
 
-                    return clip;
-                  });
+                      return clip;
+                    });
+
+                  const movingClipSource = moveState
+                    ? tracks
+                        .flatMap((candidateTrack) => trackClips(candidateTrack))
+                        .find((clip) => clip.id === moveState.clipId)
+                    : undefined;
+                  const renderedClips =
+                    moveState?.previewTrackId === track.id && movingClipSource && !clips.some((clip) => clip.id === movingClipSource.id)
+                      ? [...clips, {
+                          ...movingClipSource,
+                          trackId: track.id,
+                          startBar: moveState.previewBarStart,
+                          lengthBars: moveState.clipLength,
+                          barStart: moveState.previewBarStart,
+                          barLength: moveState.clipLength
+                        }].sort((a, b) => a.startBar - b.startBar)
+                      : clips;
 
                   return (
                     <TrackLane
                       key={track.id}
                       activeClipId={
-                        moveState?.trackId === track.id
+                        moveState?.previewTrackId === track.id
                           ? moveState.clipId
                           : resizeState?.trackId === track.id
                             ? resizeState.clipId
                             : null
                       }
-                      clips={clips}
+                      selectedClipId={selectedClipId}
+                      clips={renderedClips}
                       onAddClip={onAddClip}
+                      onClipSelect={onSelectClip}
                       onContextMenu={(event, clipId, barStart) => {
                         event.preventDefault();
                         event.stopPropagation();
@@ -521,6 +585,7 @@ export function TimelinePanel({
                           return;
                         }
 
+                        onSelectClip(clip.id, track.id);
                         event.preventDefault();
                         setContextMenu(null);
 
@@ -536,16 +601,18 @@ export function TimelinePanel({
 
                         setMoveState({
                           clipId: clip.id,
-                          clipLength: clip.barLength,
+                          clipLength: clip.lengthBars,
                           laneWidth: lane.getBoundingClientRect().width - LANE_INSET_PX * 2,
                           maxBarStart: Math.max(
-                            previousClip ? previousClip.barStart + previousClip.barLength : 1,
-                            (nextClip ? nextClip.barStart : (project?.durationBars ?? clip.barStart) + 1) - clip.barLength
+                            previousClip ? previousClip.startBar + previousClip.lengthBars : 1,
+                            (nextClip ? nextClip.startBar : (project?.durationBars ?? clip.startBar) + 1) - clip.lengthBars
                           ),
-                          minBarStart: previousClip ? previousClip.barStart + previousClip.barLength : 1,
-                          previewBarStart: clip.barStart,
-                          startBarStart: clip.barStart,
+                          minBarStart: previousClip ? previousClip.startBar + previousClip.lengthBars : 1,
+                          previewBarStart: clip.startBar,
+                          previewTrackId: track.id,
+                          startBarStart: clip.startBar,
                           startX: event.clientX,
+                          startY: event.clientY,
                           trackId: track.id
                         });
                       }}
@@ -562,21 +629,22 @@ export function TimelinePanel({
                         const clipIndex = laneClips.findIndex((entry) => entry.id === clip.id);
                         const previousClip = clipIndex > 0 ? laneClips[clipIndex - 1] : undefined;
                         const nextClip = clipIndex >= 0 ? laneClips[clipIndex + 1] : undefined;
+                        onSelectClip(clip.id, track.id);
                         const maxBarLength = nextClip
-                          ? Math.max(1, nextClip.barStart - clip.barStart)
-                          : Math.max(1, (project?.durationBars ?? clip.barStart) - clip.barStart + 1);
+                          ? Math.max(1, nextClip.startBar - clip.startBar)
+                          : Math.max(1, (project?.durationBars ?? clip.startBar) - clip.startBar + 1);
 
                         setResizeState({
                           edge,
                           clipId: clip.id,
                           laneWidth: lane.getBoundingClientRect().width - LANE_INSET_PX * 2,
                           maxBarLength,
-                          maxBarStart: clip.barStart + clip.barLength - 1,
-                          minBarStart: previousClip ? previousClip.barStart + previousClip.barLength : 1,
-                          previewBarLength: clip.barLength,
-                          previewBarStart: clip.barStart,
-                          startBarLength: clip.barLength,
-                          startBarStart: clip.barStart,
+                          maxBarStart: clip.startBar + clip.lengthBars - 1,
+                          minBarStart: previousClip ? previousClip.startBar + previousClip.lengthBars : 1,
+                          previewBarLength: clip.lengthBars,
+                          previewBarStart: clip.startBar,
+                          startBarLength: clip.lengthBars,
+                          startBarStart: clip.startBar,
                           startX: event.clientX,
                           trackId: track.id
                         });
@@ -634,6 +702,13 @@ export function TimelinePanel({
                   {action}
                 </button>
               ))}
+              <button
+                type="button"
+                className="block w-full rounded-sm px-3 py-2 text-left text-xs uppercase tracking-[0.14em] text-foreground/84 transition hover:bg-white/[0.06]"
+                onClick={() => void onSplitClip(contextMenu.trackId, contextMenu.clipId ?? '', contextMenu.barStart)}
+              >
+                split
+              </button>
             </>
           ) : (
             <>

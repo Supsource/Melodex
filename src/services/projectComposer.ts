@@ -1,7 +1,7 @@
 import { defaultInstrumentForTrackType } from '../common/audio';
 import type { ArrangementSection, JsonValue, MusicAction, MusicProject, MusicStyle, Track, TrackMidiData, TrackType } from '../common/types';
 import { ensureArrangement, generateProjectMidi } from './midiGenerator';
-import { createGenerationToken, pickStyleInstruments, type SelectedInstrument } from '../musicEngine/generationVariation';
+import { coreStyleFor, createGenerationToken, pickStyleInstruments, type SelectedInstrument } from '../musicEngine/generationVariation';
 import { projectHistory } from './projectHistory';
 
 interface DrumPatternRecipe {
@@ -300,10 +300,10 @@ function mergeRecipe(base: GenerationRecipe, patch: GenerationRecipe): Generatio
   const mergedSections =
     base.sections || patch.sections
       ? Object.fromEntries(
-          SECTION_NAMES
-            .map((section) => [section, { ...(base.sections?.[section] ?? {}), ...(patch.sections?.[section] ?? {}) }] as const)
-            .filter(([, value]) => Object.keys(value as object).length > 0)
-        ) as Partial<Record<ArrangementSection, SectionRecipe>>
+        SECTION_NAMES
+          .map((section) => [section, { ...(base.sections?.[section] ?? {}), ...(patch.sections?.[section] ?? {}) }] as const)
+          .filter(([, value]) => Object.keys(value as object).length > 0)
+      ) as Partial<Record<ArrangementSection, SectionRecipe>>
       : undefined;
 
   return {
@@ -365,9 +365,9 @@ function normalizeTrackDirectives(value: unknown): TrackDirective[] {
 }
 
 function createDefaultTrack(type: TrackType = 'other', style: MusicStyle = 'lofi'): Track {
-  const baseTemplate: MusicStyle = style;
+  const baseTemplate = coreStyleFor(style);
 
-  const trackMap: Record<TrackType, Omit<Track, 'id'>> = {
+  const trackMap: Partial<Record<TrackType, Omit<Track, 'id'>>> = {
     drums: {
       name: style === 'cinematic' ? 'Percussion' : 'Drums',
       type: 'drums',
@@ -500,25 +500,29 @@ function createDefaultTrack(type: TrackType = 'other', style: MusicStyle = 'lofi
     }
   };
 
+  const baseTrack = trackMap[type] ?? trackMap.other!;
+
   return {
     id: crypto.randomUUID(),
     instrumentId: defaultInstrumentForTrackType(type),
-    ...trackMap[type]
+    ...baseTrack,
+    type,
+    name: trackMap[type]?.name ?? (type.charAt(0).toUpperCase() + type.slice(1).replace('_', ' '))
   };
 }
 
 /** Default track-type lineup per style. Serves as a fallback when no palette
  * entries match a needed type. Extended styles default to a reasonable set. */
 const DEFAULT_LINEUP: Record<MusicStyle, TrackType[]> = {
-  lofi:      ['drums', 'bass', 'piano', 'pads'],
-  hiphop:    ['drums', 'bass', 'piano', 'lead'],
+  lofi: ['drums', 'bass', 'piano', 'pads'],
+  hiphop: ['drums', 'bass', 'piano', 'lead'],
   cinematic: ['drums', 'bass', 'strings', 'pads', 'lead'],
   bollywood: ['percussion', 'bass', 'strings', 'lead', 'piano'],
-  edm:       ['drums', 'bass', 'lead', 'pads'],
-  jazz:      ['drums', 'bass', 'piano', 'lead'],
-  rock:      ['drums', 'bass', 'guitar', 'lead'],
-  ambient:   ['pads', 'bass', 'fx'],
-  world:     ['percussion', 'bass', 'strings', 'lead'],
+  edm: ['drums', 'bass', 'lead', 'pads'],
+  jazz: ['drums', 'bass', 'piano', 'lead'],
+  rock: ['drums', 'bass', 'guitar', 'lead'],
+  ambient: ['pads', 'bass', 'fx'],
+  world: ['percussion', 'bass', 'strings', 'lead'],
 };
 
 /**
@@ -527,7 +531,7 @@ const DEFAULT_LINEUP: Record<MusicStyle, TrackType[]> = {
  * we fall back to a hardcoded default.
  */
 function pickInstrumentsForSong(style: MusicStyle): TrackType[] {
-  return DEFAULT_LINEUP[style] ?? DEFAULT_LINEUP.lofi;
+  return [...(DEFAULT_LINEUP[style] ?? DEFAULT_LINEUP.lofi)];
 }
 
 function findTrack(project: MusicProject, target: unknown): Track | undefined {
@@ -636,7 +640,7 @@ function applyActionToState(base: GenerationState, parameters: Record<string, un
 function persistStateIntoTrack(track: Track, state: GenerationState): void {
   track.midiData = {
     clips: track.midiData?.clips ?? [],
-    template: state.style,
+    template: coreStyleFor(state.style),
     noteDensity: state.noteDensity,
     intensity: state.intensity,
     drumComplexity: state.drumComplexity,
@@ -725,7 +729,6 @@ export function applyActionsToProject(
   // Generate a fresh entropy token per user action so repeated generations
   // with the same prompt produce a different arrangement every time.
   const generationToken = createGenerationToken();
-
   const targetTrackIds = new Set<string>();
   const targetSections = new Set<ArrangementSection>();
   let regenerateAll = false;
@@ -739,22 +742,16 @@ export function applyActionsToProject(
     switch (action.type) {
       case 'create_song': {
         projectState = applyActionToState(projectState, parameters);
+        const instrumentForType = new Map<TrackType, SelectedInstrument>(
+          pickStyleInstruments(projectState.style, generationToken).map((entry) => [entry.type, entry] as const)
+        );
         nextProject.bpm = typeof parameters.bpm === 'number' ? parameters.bpm : nextProject.bpm;
         nextProject.key = typeof parameters.key === 'string' && parameters.key.length > 0 ? parameters.key : nextProject.key;
         nextProject.durationBars = typeof parameters.lengthBars === 'number' ? Math.max(16, Math.round(parameters.lengthBars)) : nextProject.durationBars;
-        
+
         const instruments = pickInstrumentsForSong(projectState.style);
         nextProject.tracks = nextProject.tracks.filter((track) => instruments.includes(track.type));
 
-        // Deterministically select a specific instrument from the palette
-        // for each track type. The token is generated once per user action
-        // so different prompts yield different instrument combinations.
-        const paletteSelections = pickStyleInstruments(projectState.style, generationToken);
-        const instrumentForType = new Map<TrackType, SelectedInstrument>();
-        for (const sel of paletteSelections) {
-          instrumentForType.set(sel.type, sel);
-        }
-        
         instruments.forEach((instrument) => {
           const track = ensureTrack(nextProject, instrument, projectState.style);
           targetTrackIds.add(track.id);
