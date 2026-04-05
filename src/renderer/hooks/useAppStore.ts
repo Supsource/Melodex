@@ -383,7 +383,12 @@ async function executePrompt(prompt: string): Promise<void> {
       statusLine: 'Applying AI composition plan...'
     });
 
-    const nextProject = applyActionsToProject(project, interpretation.data.actions, {
+    const validated = validateActions(interpretation.data.actions, project, prompt);
+    const rejectionNote = validated.rejectedTypes.length > 0
+      ? `\n\n(Blocked ${validated.rejectedTypes.join(', ')} to preserve existing project structure)`
+      : '';
+
+    const nextProject = applyActionsToProject(project, validated.actions, {
       historyLabel: createHistoryLabelFromPrompt(prompt),
       userPrompt: prompt
     });

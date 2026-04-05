@@ -383,15 +383,17 @@ function isTrackType(value: string): value is TrackType {
 }
 
 function preferredTemplateForTrack(type: TrackType, style: GenerateMidiOptions['style']): NonNullable<TrackMidiData['template']> {
+  const coreStyle = coreStyleFor(style);
+
   if (type === 'strings' || type === 'ambient') {
-    return style === 'cinematic' ? 'cinematic' : 'lofi';
+    return coreStyle === 'cinematic' ? 'cinematic' : 'lofi';
   }
 
   if (type === 'drums' || type === 'percussion' || type === 'lead') {
-    return style === 'cinematic' ? 'cinematic' : 'hiphop';
+    return coreStyle === 'cinematic' ? 'cinematic' : 'hiphop';
   }
 
-  return style;
+  return coreStyle;
 }
 
 function createGeneratedTrack(
@@ -1555,7 +1557,7 @@ export function generateSongStructure(
       ...track,
       midiData: {
         clips: mergeClips(track.midiData?.clips ?? [], generatedClips, resolvedOptions.targetSections),
-        template: generationState.style,
+        template: preferredTemplateForTrack(track.type, generationState.style),
         noteDensity: generationState.noteDensity,
         intensity: generationState.intensity,
         drumComplexity: generationState.drumComplexity,

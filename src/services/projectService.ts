@@ -5,6 +5,7 @@ import { dirname } from 'node:path';
 import JSZip from 'jszip';
 
 import { defaultInstrumentForTrackType, isAudioInstrumentId } from '../common/audio';
+import { coreStyleFor } from '../musicEngine/generationVariation';
 import {
   PROJECT_VERSION,
   type MusicProject,
@@ -18,6 +19,14 @@ import {
 const VALID_STYLES: ReadonlySet<string> = new Set<MusicStyle>([
   'lofi', 'hiphop', 'cinematic', 'bollywood', 'edm', 'jazz', 'rock', 'ambient', 'world'
 ]);
+
+function normalizeTemplateStyle(value: unknown): TrackMidiData['template'] | undefined {
+  if (typeof value !== 'string' || !VALID_STYLES.has(value)) {
+    return undefined;
+  }
+
+  return coreStyleFor(value as MusicStyle);
+}
 
 interface TrackTemplate {
   name: string;
@@ -116,12 +125,11 @@ function validateTrackMidiData(value: unknown): TrackMidiData {
   }
 
   const clips = Array.isArray(value.clips) ? value.clips : [];
+  const template = normalizeTemplateStyle(value.template);
 
   return {
     clips: clips as TrackMidiData['clips'],
-    ...(VALID_STYLES.has(value.template as string)
-      ? { template: value.template as MusicStyle }
-      : {}),
+    ...(template ? { template } : {}),
     ...(typeof value.noteDensity === 'number' ? { noteDensity: clamp(value.noteDensity, 0.1, 1) } : {}),
     ...(typeof value.intensity === 'number' ? { intensity: clamp(value.intensity, 0.1, 1) } : {}),
     ...(typeof value.drumComplexity === 'number' ? { drumComplexity: clamp(value.drumComplexity, 0.1, 1) } : {}),

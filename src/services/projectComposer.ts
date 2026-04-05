@@ -1,7 +1,7 @@
 import { defaultInstrumentForTrackType } from '../common/audio';
 import type { ArrangementSection, JsonValue, MusicAction, MusicProject, MusicStyle, Track, TrackMidiData, TrackType } from '../common/types';
 import { ensureArrangement, generateProjectMidi } from './midiGenerator';
-import { createGenerationToken, pickStyleInstruments, type SelectedInstrument } from '../musicEngine/generationVariation';
+import { coreStyleFor, createGenerationToken, pickStyleInstruments, type SelectedInstrument } from '../musicEngine/generationVariation';
 import { projectHistory } from './projectHistory';
 
 interface DrumPatternRecipe {
@@ -365,7 +365,7 @@ function normalizeTrackDirectives(value: unknown): TrackDirective[] {
 }
 
 function createDefaultTrack(type: TrackType = 'other', style: MusicStyle = 'lofi'): Track {
-  const baseTemplate: MusicStyle = style;
+  const baseTemplate = coreStyleFor(style);
 
   const trackMap: Partial<Record<TrackType, Omit<Track, 'id'>>> = {
     drums: {
@@ -531,7 +531,7 @@ const DEFAULT_LINEUP: Record<MusicStyle, TrackType[]> = {
  * we fall back to a hardcoded default.
  */
 function pickInstrumentsForSong(style: MusicStyle): TrackType[] {
-  return DEFAULT_LINEUP[style] ?? DEFAULT_LINEUP.lofi;
+  return [...(DEFAULT_LINEUP[style] ?? DEFAULT_LINEUP.lofi)];
 }
 
 function findTrack(project: MusicProject, target: unknown): Track | undefined {
@@ -640,7 +640,7 @@ function applyActionToState(base: GenerationState, parameters: Record<string, un
 function persistStateIntoTrack(track: Track, state: GenerationState): void {
   track.midiData = {
     clips: track.midiData?.clips ?? [],
-    template: state.style,
+    template: coreStyleFor(state.style),
     noteDensity: state.noteDensity,
     intensity: state.intensity,
     drumComplexity: state.drumComplexity,
@@ -729,7 +729,6 @@ export function applyActionsToProject(
   // Generate a fresh entropy token per user action so repeated generations
   // with the same prompt produce a different arrangement every time.
   const generationToken = createGenerationToken();
-
   const targetTrackIds = new Set<string>();
   const targetSections = new Set<ArrangementSection>();
   let regenerateAll = false;
@@ -743,6 +742,9 @@ export function applyActionsToProject(
     switch (action.type) {
       case 'create_song': {
         projectState = applyActionToState(projectState, parameters);
+        const instrumentForType = new Map<TrackType, SelectedInstrument>(
+          pickStyleInstruments(projectState.style, generationToken).map((entry) => [entry.type, entry] as const)
+        );
         nextProject.bpm = typeof parameters.bpm === 'number' ? parameters.bpm : nextProject.bpm;
         nextProject.key = typeof parameters.key === 'string' && parameters.key.length > 0 ? parameters.key : nextProject.key;
         nextProject.durationBars = typeof parameters.lengthBars === 'number' ? Math.max(16, Math.round(parameters.lengthBars)) : nextProject.durationBars;
