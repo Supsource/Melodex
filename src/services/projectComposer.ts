@@ -277,10 +277,10 @@ function mergeRecipe(base: GenerationRecipe, patch: GenerationRecipe): Generatio
   const mergedSections =
     base.sections || patch.sections
       ? Object.fromEntries(
-          SECTION_NAMES
-            .map((section) => [section, { ...(base.sections?.[section] ?? {}), ...(patch.sections?.[section] ?? {}) }] as const)
-            .filter(([, value]) => Object.keys(value as object).length > 0)
-        ) as Partial<Record<ArrangementSection, SectionRecipe>>
+        SECTION_NAMES
+          .map((section) => [section, { ...(base.sections?.[section] ?? {}), ...(patch.sections?.[section] ?? {}) }] as const)
+          .filter(([, value]) => Object.keys(value as object).length > 0)
+      ) as Partial<Record<ArrangementSection, SectionRecipe>>
       : undefined;
 
   return {
@@ -344,7 +344,7 @@ function normalizeTrackDirectives(value: unknown): TrackDirective[] {
 function createDefaultTrack(type: TrackType = 'other', style: 'lofi' | 'hiphop' | 'cinematic' = 'lofi'): Track {
   const baseTemplate = style === 'cinematic' ? 'cinematic' : style === 'hiphop' ? 'hiphop' : 'lofi';
 
-  const trackMap: Record<TrackType, Omit<Track, 'id'>> = {
+  const trackMap: Partial<Record<TrackType, Omit<Track, 'id'>>> = {
     drums: {
       name: style === 'cinematic' ? 'Percussion' : 'Drums',
       type: 'drums',
@@ -477,10 +477,14 @@ function createDefaultTrack(type: TrackType = 'other', style: 'lofi' | 'hiphop' 
     }
   };
 
+  const baseTrack = trackMap[type] ?? trackMap.other!;
+
   return {
     id: crypto.randomUUID(),
     instrumentId: defaultInstrumentForTrackType(type),
-    ...trackMap[type]
+    ...baseTrack,
+    type,
+    name: trackMap[type]?.name ?? (type.charAt(0).toUpperCase() + type.slice(1).replace('_', ' '))
   };
 }
 
@@ -705,10 +709,10 @@ export function applyActionsToProject(
         nextProject.bpm = typeof parameters.bpm === 'number' ? parameters.bpm : nextProject.bpm;
         nextProject.key = typeof parameters.key === 'string' && parameters.key.length > 0 ? parameters.key : nextProject.key;
         nextProject.durationBars = typeof parameters.lengthBars === 'number' ? Math.max(16, Math.round(parameters.lengthBars)) : nextProject.durationBars;
-        
+
         const instruments = pickInstrumentsForSong(projectState.style);
         nextProject.tracks = nextProject.tracks.filter((track) => instruments.includes(track.type));
-        
+
         instruments.forEach((instrument) => {
           const track = ensureTrack(nextProject, instrument, projectState.style);
           targetTrackIds.add(track.id);

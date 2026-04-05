@@ -244,7 +244,7 @@ function createTrack(template: TrackTemplate): Track {
 }
 
 export function createDefaultTrack(type: TrackType = 'other'): Track {
-  const trackMap: Record<TrackType, TrackTemplate> = {
+  const trackMap: Partial<Record<TrackType, TrackTemplate>> = {
     drums: { name: 'Drums', type: 'drums', color: '#ff7a59', volume: -3, pan: 0, midiData: createEmptyMidiData('hiphop') },
     percussion: { name: 'Percussion', type: 'percussion', color: '#ff9b71', volume: -8, pan: 0.08, midiData: createEmptyMidiData('hiphop') },
     bass: { name: 'Bass', type: 'bass', color: '#58d5ff', volume: -4, pan: 0, midiData: createEmptyMidiData('lofi') },
@@ -260,7 +260,13 @@ export function createDefaultTrack(type: TrackType = 'other'): Track {
     other: { name: 'Track', type: 'other', color: '#9aa3b2', volume: -6, pan: 0, midiData: createEmptyMidiData('lofi') }
   };
 
-  return createTrack(trackMap[type]);
+  const baseTemplate = trackMap[type] ?? trackMap.other!;
+
+  return createTrack({
+    ...baseTemplate,
+    type,
+    name: trackMap[type]?.name ?? (type.charAt(0).toUpperCase() + type.slice(1).replace('_', ' '))
+  });
 }
 
 export async function createNewProject(
