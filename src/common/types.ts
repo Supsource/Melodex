@@ -28,18 +28,37 @@ export type MenuAction =
 export type ChatRole = 'assistant' | 'user' | 'system';
 
 export type TrackType =
-  | 'drums'
+  | 'kick'
+  | 'snare'
+  | 'hihat'
+  | 'clap'
   | 'percussion'
   | 'bass'
+  | 'sub_bass'
+  | 'synth_bass'
   | 'piano'
-  | 'pads'
-  | 'lead'
+  | 'electric_piano'
+  | 'organ'
   | 'guitar'
-  | 'synth'
+  | 'acoustic_guitar'
+  | 'electric_guitar'
   | 'strings'
+  | 'violin'
+  | 'cello'
+  | 'pads'
+  | 'ambient_pad'
+  | 'choir_pad'
+  | 'lead'
+  | 'synth_lead'
+  | 'pluck'
+  | 'fx'
+  | 'riser'
+  | 'impact'
+  | 'noise'
+  | 'drums'
+  | 'synth'
   | 'ambient'
   | 'vocals'
-  | 'fx'
   | 'other';
 
 export type ArrangementSection = 'intro' | 'verse' | 'chorus' | 'bridge' | 'outro';
@@ -89,18 +108,23 @@ export interface MidiNoteEvent {
   velocity: number;
 }
 
-export interface MidiClip {
+export interface Clip {
   id: string;
-  section: ArrangementSection;
+  trackId: string;
+  startBar: number;
+  lengthBars: number;
   barStart: number;
   barLength: number;
+  section: ArrangementSection;
   pattern: string;
   notes: MidiNoteEvent[];
   updatedAt: string;
 }
 
+export type MidiClip = Clip;
+
 export interface TrackMidiData {
-  clips: MidiClip[];
+  clips: Clip[];
   template?: 'lofi' | 'hiphop' | 'cinematic';
   noteDensity?: number;
   intensity?: number;
@@ -297,4 +321,4 @@ declare global {
   }
 }
 
-export {};
+export { };
