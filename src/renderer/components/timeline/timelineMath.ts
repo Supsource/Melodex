@@ -158,6 +158,11 @@ export interface VisibleBarRange {
   endBar: number;
 }
 
+export interface VisibleTrackRange {
+  startIndex: number;
+  endIndex: number;
+}
+
 export function visibleBarRange(
   scrollLeft: number,
   viewportWidth: number,
@@ -173,4 +178,17 @@ export function visibleBarRange(
   );
 
   return { startBar, endBar };
+}
+
+export function visibleTrackRange(
+  scrollTop: number,
+  viewportHeight: number,
+  trackCount: number
+): VisibleTrackRange {
+  const overscanTracks = 2;
+  const startIndex = Math.max(0, Math.floor(scrollTop / TRACK_ROW_HEIGHT_PX) - overscanTracks);
+  const visibleTrackCount = Math.ceil(viewportHeight / TRACK_ROW_HEIGHT_PX) + overscanTracks * 2;
+  const endIndex = Math.min(trackCount, startIndex + visibleTrackCount);
+
+  return { startIndex, endIndex };
 }
