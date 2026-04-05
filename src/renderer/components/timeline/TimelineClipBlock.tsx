@@ -1,4 +1,4 @@
-import type { MouseEvent } from 'react';
+import { memo, useEffect, useRef, type MouseEvent, type PointerEvent } from 'react';
 
 import type { MidiClip } from '@common/types';
 
@@ -7,12 +7,14 @@ import { barLengthToWidth, barToX } from './timelineMath';
 interface TimelineClipBlockProps {
   clip: MidiClip;
   colorIndex: number;
+  isGhost?: boolean;
   isMoving: boolean;
   isSelected: boolean;
+  onDoubleClick: () => void;
   onContextMenu: (event: MouseEvent<HTMLDivElement>) => void;
   onSelect: () => void;
-  onMoveStart: (event: MouseEvent<HTMLDivElement>) => void;
-  onResizeStart: (edge: 'start' | 'end', event: MouseEvent<HTMLButtonElement>) => void;
+  onMoveStart: (event: PointerEvent<HTMLDivElement>) => void;
+  onResizeStart: (edge: 'start' | 'end', event: PointerEvent<HTMLButtonElement>) => void;
   zoomLevel: number;
 }
 
@@ -36,11 +38,13 @@ function sectionAccent(section: MidiClip['section'], colorIndex: number): string
   }
 }
 
-export function TimelineClipBlock({
+export const TimelineClipBlock = memo(function TimelineClipBlock({
   clip,
   colorIndex,
+  isGhost = false,
   isMoving,
   isSelected,
+  onDoubleClick,
   onContextMenu,
   onSelect,
   onMoveStart,
@@ -49,23 +53,52 @@ export function TimelineClipBlock({
 }: TimelineClipBlockProps) {
   const clipLeft = barToX(clip.startBar, zoomLevel);
   const clipWidth = Math.max(18, barLengthToWidth(clip.lengthBars, zoomLevel));
+  const clickTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (clickTimerRef.current !== null) {
+        window.clearTimeout(clickTimerRef.current);
+      }
+    };
+  }, []);
 
   return (
     <div
       data-clip-block="true"
       onClick={(event) => {
         event.stopPropagation();
-        onSelect();
+
+        if (isGhost || clickTimerRef.current !== null) {
+          return;
+        }
+
+        clickTimerRef.current = window.setTimeout(() => {
+          onSelect();
+          clickTimerRef.current = null;
+        }, 200);
       }}
-      onMouseDown={onMoveStart}
-      onContextMenu={onContextMenu}
+      onDoubleClick={(event) => {
+        event.stopPropagation();
+        if (clickTimerRef.current !== null) {
+          window.clearTimeout(clickTimerRef.current);
+          clickTimerRef.current = null;
+        }
+        onDoubleClick();
+      }}
+      onPointerDown={isGhost ? undefined : onMoveStart}
+      onContextMenu={isGhost ? undefined : onContextMenu}
       className={`absolute top-2 bottom-2 z-10 overflow-hidden rounded-md border border-white/12 shadow-[inset_0_1px_0_rgba(255,255,255,0.04),0_6px_18px_rgba(0,0,0,0.16)] ${
         isMoving || isSelected ? 'opacity-90 ring-2 ring-white/30' : ''
+      } ${
+        isGhost ? 'pointer-events-none' : ''
       }`}
       style={{
         left: `${clipLeft}px`,
         width: `${clipWidth}px`,
-        backgroundImage: sectionAccent(clip.section, colorIndex)
+        backgroundImage: sectionAccent(clip.section, colorIndex),
+        opacity: isGhost ? 0.42 : undefined,
+        borderStyle: isGhost ? 'dashed' : undefined
       }}
     >
       {clip.lengthBars >= 2 ? (
@@ -80,18 +113,36 @@ export function TimelineClipBlock({
           {clip.section.slice(0, 1)}
         </div>
       )}
-      <button
-        type="button"
-        onMouseDown={(event) => onResizeStart('start', event)}
-        className="absolute inset-y-0 left-0 w-2 cursor-ew-resize border-r border-white/10 bg-black/12 transition hover:bg-black/20"
-        aria-label={`Resize ${clip.pattern} from start`}
-      />
-      <button
-        type="button"
-        onMouseDown={(event) => onResizeStart('end', event)}
-        className="absolute inset-y-0 right-0 w-2 cursor-ew-resize border-l border-white/10 bg-black/12 transition hover:bg-black/20"
-        aria-label={`Resize ${clip.pattern} from end`}
-      />
+      {!isGhost ? (
+        <>
+          <button
+            type="button"
+            onPointerDown={(event) => {
+              event.stopPropagation();
+              if (clickTimerRef.current !== null) {
+                window.clearTimeout(clickTimerRef.current);
+                clickTimerRef.current = null;
+              }
+              onResizeStart('start', event);
+            }}
+            className="absolute inset-y-0 left-0 w-2 cursor-ew-resize border-r border-white/10 bg-black/12 transition hover:bg-black/20"
+            aria-label={`Resize ${clip.pattern} from start`}
+          />
+          <button
+            type="button"
+            onPointerDown={(event) => {
+              event.stopPropagation();
+              if (clickTimerRef.current !== null) {
+                window.clearTimeout(clickTimerRef.current);
+                clickTimerRef.current = null;
+              }
+              onResizeStart('end', event);
+            }}
+            className="absolute inset-y-0 right-0 w-2 cursor-ew-resize border-l border-white/10 bg-black/12 transition hover:bg-black/20"
+            aria-label={`Resize ${clip.pattern} from end`}
+          />
+        </>
+      ) : null}
     </div>
   );
-}
+});

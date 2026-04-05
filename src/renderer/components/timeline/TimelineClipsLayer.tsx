@@ -1,0 +1,97 @@
+import { memo, type CSSProperties, type PointerEvent as ReactPointerEvent, type MouseEvent as ReactMouseEvent } from 'react';
+
+import type { MidiClip, Track } from '@common/types';
+
+import { TrackLane } from './TrackLane';
+import { TRACK_ROW_HEIGHT_PX, type VisibleBarRange } from './timelineMath';
+
+interface TimelineClipsLayerProps {
+  activeClipId: string | null;
+  ghostClip: MidiClip | null;
+  ghostTrackId: string | null;
+  selectedClipId: string | null;
+  projectDurationBars: number;
+  tracks: Track[];
+  startIndex: number;
+  visibleBars: VisibleBarRange;
+  zoomLevel: number;
+  onAddClip: (trackId: string, barStart: number) => Promise<void>;
+  onClipSelect: (clipId: string, trackId: string) => void;
+  onClipDoubleClick: (trackId: string, clipId: string) => void;
+  onContextMenu: (event: ReactMouseEvent<HTMLDivElement>, trackId: string, clipId?: string, barStart?: number) => void;
+  onMoveClipStart: (event: ReactPointerEvent<HTMLDivElement>, trackId: string, clip: MidiClip, clips: MidiClip[]) => void;
+  onResizeClipStart: (
+    edge: 'start' | 'end',
+    event: ReactPointerEvent<HTMLButtonElement>,
+    trackId: string,
+    clip: MidiClip,
+    clips: MidiClip[]
+  ) => void;
+  style?: CSSProperties;
+}
+
+function intersectsVisibleRange(clip: MidiClip, visibleBars: VisibleBarRange): boolean {
+  const clipStart = clip.startBar;
+  const clipEnd = clip.startBar + clip.lengthBars;
+
+  return clipStart < visibleBars.endBar + 1 && clipEnd > visibleBars.startBar;
+}
+
+export const TimelineClipsLayer = memo(function TimelineClipsLayer({
+  activeClipId,
+  ghostClip,
+  ghostTrackId,
+  selectedClipId,
+  projectDurationBars,
+  tracks,
+  startIndex,
+  visibleBars,
+  zoomLevel,
+  onAddClip,
+  onClipSelect,
+  onClipDoubleClick,
+  onContextMenu,
+  onMoveClipStart,
+  onResizeClipStart,
+  style
+}: TimelineClipsLayerProps) {
+  return (
+    <div className="absolute left-0 right-0" style={style}>
+      {tracks.map((track, index) => {
+        const clips = [...(track.midiData?.clips ?? [])]
+          .sort((a, b) => a.startBar - b.startBar)
+          .filter((clip) => intersectsVisibleRange(clip, visibleBars));
+        const visibleGhostClip =
+          ghostTrackId === track.id && ghostClip && intersectsVisibleRange(ghostClip, visibleBars)
+            ? ghostClip
+            : null;
+
+        return (
+          <div
+            key={track.id}
+            className="absolute left-0 right-0"
+            style={{ top: `${(startIndex + index) * TRACK_ROW_HEIGHT_PX}px`, height: TRACK_ROW_HEIGHT_PX }}
+          >
+            <TrackLane
+              activeClipId={activeClipId}
+              selectedClipId={selectedClipId}
+              clips={clips}
+              onAddClip={onAddClip}
+              onClipDoubleClick={onClipDoubleClick}
+              onClipSelect={onClipSelect}
+              onContextMenu={(event, clipId, barStart) => onContextMenu(event, track.id, clipId, barStart)}
+              onMoveClipStart={(event, clip, laneClips) => onMoveClipStart(event, track.id, clip, laneClips)}
+              onResizeClipStart={(edge, event, clip, laneClips) =>
+                onResizeClipStart(edge, event, track.id, clip, laneClips)
+              }
+              ghostClip={visibleGhostClip}
+              projectDurationBars={projectDurationBars}
+              track={track}
+              zoomLevel={zoomLevel}
+            />
+          </div>
+        );
+      })}
+    </div>
+  );
+});
