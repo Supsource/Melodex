@@ -5,6 +5,7 @@ import type {
   MusicProject,
   Track
 } from '../common/types';
+import { shiftClipNotes, syncClipFields, trimClipNotes } from '../common/clips';
 
 const NOTE_TO_SEMITONE: Record<string, number> = {
   C: 0,
@@ -244,30 +245,83 @@ export function createManualMidiClip(
   barStart: number,
   barLength: number
 ): MidiClip {
-  return {
+  return syncClipFields({
     id: crypto.randomUUID(),
+    trackId: track.id,
+    startBar: barStart,
+    lengthBars: barLength,
     section: sectionForBar(project, barStart),
-    barStart,
-    barLength,
     pattern: patternForTrack(track),
     notes: buildClipNotes(project, track, barStart, barLength),
     updatedAt: new Date().toISOString()
-  };
+  });
 }
 
 export function resizeMidiClip(
   project: MusicProject,
-  track: Track,
   clip: MidiClip,
   barStart: number,
   barLength: number
 ): MidiClip {
-  return {
+  return syncClipFields({
     ...clip,
+    startBar: barStart,
+    lengthBars: barLength,
     section: sectionForBar(project, barStart),
-    barStart,
-    barLength,
-    notes: buildClipNotes(project, track, barStart, barLength),
+    notes: trimClipNotes(clip.notes, barStart, barLength),
     updatedAt: new Date().toISOString()
-  };
+  });
+}
+
+export function moveMidiClip(
+  project: MusicProject,
+  track: Track,
+  clip: MidiClip,
+  startBar: number
+): MidiClip {
+  const deltaBars = startBar - clip.startBar;
+
+  return syncClipFields({
+    ...clip,
+    trackId: track.id,
+    startBar,
+    lengthBars: clip.lengthBars,
+    section: sectionForBar(project, startBar),
+    notes: shiftClipNotes(clip.notes, deltaBars),
+    updatedAt: new Date().toISOString()
+  });
+}
+
+export function splitMidiClip(
+  project: MusicProject,
+  clip: MidiClip,
+  splitBar: number
+): [MidiClip, MidiClip] | null {
+  const leftLength = splitBar - clip.startBar;
+  const rightLength = clip.startBar + clip.lengthBars - splitBar;
+
+  if (leftLength <= 0 || rightLength <= 0) {
+    return null;
+  }
+
+  const left = syncClipFields({
+    ...clip,
+    id: crypto.randomUUID(),
+    startBar: clip.startBar,
+    lengthBars: leftLength,
+    section: sectionForBar(project, clip.startBar),
+    notes: trimClipNotes(clip.notes, clip.startBar, leftLength),
+    updatedAt: new Date().toISOString()
+  });
+  const right = syncClipFields({
+    ...clip,
+    id: crypto.randomUUID(),
+    startBar: splitBar,
+    lengthBars: rightLength,
+    section: sectionForBar(project, splitBar),
+    notes: trimClipNotes(clip.notes, splitBar, rightLength),
+    updatedAt: new Date().toISOString()
+  });
+
+  return [left, right];
 }
