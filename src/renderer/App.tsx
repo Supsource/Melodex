@@ -23,6 +23,7 @@ import { AppHeader } from '@/components/layout/AppHeader';
 import { PanelHandle } from '@/components/layout/PanelHandle';
 import { PanelSurface } from '@/components/layout/PanelSurface';
 import { ChatPanel } from '@/components/chat/ChatPanel';
+import { ClipEditorPanel } from '@/components/timeline/ClipEditorPanel';
 import { TimelinePanel } from '@/components/timeline/TimelinePanel';
 import { TrackManagerPanel } from '@/components/tracks/TrackManagerPanel';
 import { Button } from '@/components/ui/button';
@@ -139,7 +140,12 @@ export default function App() {
   const redo = useAppStore((state) => state.redo);
   const clipClipboard = useTimelineStore((state) => state.clipboard);
   const selectedClipId = useTimelineStore((state) => state.selectedClipId);
+  const activeClipId = useTimelineStore((state) => state.activeClipId);
+  const activeClipTrackId = useTimelineStore((state) => state.activeClipTrackId);
+  const editorHeight = useTimelineStore((state) => state.editorHeight);
+  const closeClipEditor = useTimelineStore((state) => state.closeClipEditor);
   const setClipboard = useTimelineStore((state) => state.setClipboard);
+  const setEditorHeight = useTimelineStore((state) => state.setEditorHeight);
   const setSelectedClip = useTimelineStore((state) => state.setSelectedClip);
   const layout = readLayout();
   const lastAIResponse = useAppStore((state) => state.lastAIResponse);
@@ -148,6 +154,12 @@ export default function App() {
   const canPlayProject = hasPlayableContent(currentProject);
   const playbackHint = currentProject && !canPlayProject
     ? 'No clips yet. Generate music or add MIDI to hear playback.'
+    : null;
+  const activeClipTrack = activeClipTrackId
+    ? currentProject?.tracks.find((track) => track.id === activeClipTrackId) ?? null
+    : null;
+  const activeClip = activeClipId && activeClipTrack
+    ? activeClipTrack.midiData?.clips.find((clip) => clip.id === activeClipId) ?? null
     : null;
 
   const handleAddClip = async (trackId: string, barStart: number) => {
@@ -342,11 +354,20 @@ export default function App() {
         )
       );
       const movedClip = moveMidiClip(project, targetTrack, clip, safeBarStart);
+      const isSameTrackMove = sourceTrack.id === targetTrack.id;
 
       return {
         ...project,
         tracks: project.tracks.map((track) =>
-          track.id === sourceTrack.id
+          isSameTrackMove && track.id === sourceTrack.id
+            ? {
+                ...track,
+                midiData: {
+                  ...(track.midiData ?? {}),
+                  clips: [...targetClips, movedClip].sort((a, b) => a.startBar - b.startBar)
+                }
+              }
+            : track.id === sourceTrack.id
             ? {
                 ...track,
                 midiData: {
@@ -411,6 +432,34 @@ export default function App() {
     }, {
       historyLabel: 'Split MIDI clip',
       statusLine: 'Split MIDI clip.'
+    });
+  };
+
+  const handleUpdateClipNotes = async (trackId: string, clipId: string, notes: MidiClip['notes']) => {
+    await updateProject((project) => ({
+      ...project,
+      tracks: project.tracks.map((track) =>
+        track.id !== trackId
+          ? track
+          : {
+              ...track,
+              midiData: {
+                ...(track.midiData ?? {}),
+                clips: (track.midiData?.clips ?? []).map((clip) =>
+                  clip.id !== clipId
+                    ? clip
+                    : {
+                        ...clip,
+                        notes,
+                        updatedAt: new Date().toISOString()
+                      }
+                )
+              }
+            }
+      )
+    }), {
+      historyLabel: 'Updated clip notes',
+      statusLine: 'Updated clip notes.'
     });
   };
 
@@ -648,64 +697,78 @@ export default function App() {
                 className="min-w-[560px]"
               >
                 <PanelSurface className="overflow-hidden">
-                  <TimelinePanel
-                    selectedClipId={selectedClipId}
-                    currentPlayhead={audioState.currentPlayhead}
-                    isPlaying={audioState.isPlaying}
-                    onAddClip={handleAddClip}
-                    onPasteClip={handlePasteClip}
-                    onPlayPause={() => void togglePlayback()}
-                    onMoveClip={handleMoveClip}
-                    onRequestClipAction={handleClipAction}
-                    onResizeClip={handleResizeClip}
-                    onSelectClip={setSelectedClip}
-                    onSeek={seekPlayback}
-                    onSplitClip={handleSplitClip}
-                    onStartFromPrompt={() => void sendChatMessage()}
-                    project={currentProject}
-                    toolsRow={
-                      <div className="inline-flex h-5 items-center gap-0.5 rounded-[6px] border border-white/6 bg-black/14 px-1 py-0.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.03)]">
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => void undo()}
-                          disabled={!canUndo || isBusy}
-                          className="h-4 w-4 shrink-0 rounded-[3px] border border-[#7ea7ff]/18 bg-[#7ea7ff]/8 p-0 text-[#9bb8ff] hover:bg-[#7ea7ff]/14 hover:text-[#bfd0ff] disabled:border-white/6 disabled:bg-white/[0.02] disabled:text-muted-foreground"
-                          title="Undo"
-                        >
-                          <Undo2 className="size-2.25" />
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => void redo()}
-                          disabled={!canRedo || isBusy}
-                          className="h-4 w-4 shrink-0 rounded-[3px] border border-[#7ea7ff]/18 bg-[#7ea7ff]/8 p-0 text-[#9bb8ff] hover:bg-[#7ea7ff]/14 hover:text-[#bfd0ff] disabled:border-white/6 disabled:bg-white/[0.02] disabled:text-muted-foreground"
-                          title="Redo"
-                        >
-                          <Redo2 className="size-2.25" />
-                        </Button>
-                        <div className="mx-0.5 h-2.5 w-px shrink-0 bg-white/8" />
-                        {[
-                          { label: 'Cut', icon: Scissors },
-                          { label: 'Copy', icon: Copy },
-                          { label: 'Paste', icon: Clipboard },
-                          { label: 'Duplicate', icon: PlusSquare }
-                        ].map(({ label, icon: Icon }) => (
-                          <Button
-                            key={label}
-                            variant="ghost"
-                            size="sm"
-                            disabled
-                            className="h-4 w-4 shrink-0 rounded-[3px] border border-white/6 bg-white/[0.02] p-0 text-muted-foreground"
-                            title={`${label} coming soon`}
-                          >
-                            <Icon className="size-2.25" />
-                          </Button>
-                        ))}
-                      </div>
-                    }
-                  />
+                  <div className="flex h-full min-h-0 flex-col">
+                    <div className="min-h-0 flex-1">
+                      <TimelinePanel
+                        selectedClipId={selectedClipId}
+                        currentPlayhead={audioState.currentPlayhead}
+                        isPlaying={audioState.isPlaying}
+                        onAddClip={handleAddClip}
+                        onPasteClip={handlePasteClip}
+                        onPlayPause={() => void togglePlayback()}
+                        onMoveClip={handleMoveClip}
+                        onRequestClipAction={handleClipAction}
+                        onResizeClip={handleResizeClip}
+                        onSelectClip={setSelectedClip}
+                        onSeek={seekPlayback}
+                        onSplitClip={handleSplitClip}
+                        onStartFromPrompt={() => void sendChatMessage()}
+                        project={currentProject}
+                        toolsRow={
+                          <div className="inline-flex h-5 items-center gap-0.5 rounded-[6px] border border-white/6 bg-black/14 px-1 py-0.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.03)]">
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => void undo()}
+                              disabled={!canUndo || isBusy}
+                              className="h-4 w-4 shrink-0 rounded-[3px] border border-[#7ea7ff]/18 bg-[#7ea7ff]/8 p-0 text-[#9bb8ff] hover:bg-[#7ea7ff]/14 hover:text-[#bfd0ff] disabled:border-white/6 disabled:bg-white/[0.02] disabled:text-muted-foreground"
+                              title="Undo"
+                            >
+                              <Undo2 className="size-2.25" />
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => void redo()}
+                              disabled={!canRedo || isBusy}
+                              className="h-4 w-4 shrink-0 rounded-[3px] border border-[#7ea7ff]/18 bg-[#7ea7ff]/8 p-0 text-[#9bb8ff] hover:bg-[#7ea7ff]/14 hover:text-[#bfd0ff] disabled:border-white/6 disabled:bg-white/[0.02] disabled:text-muted-foreground"
+                              title="Redo"
+                            >
+                              <Redo2 className="size-2.25" />
+                            </Button>
+                            <div className="mx-0.5 h-2.5 w-px shrink-0 bg-white/8" />
+                            {[
+                              { label: 'Cut', icon: Scissors },
+                              { label: 'Copy', icon: Copy },
+                              { label: 'Paste', icon: Clipboard },
+                              { label: 'Duplicate', icon: PlusSquare }
+                            ].map(({ label, icon: Icon }) => (
+                              <Button
+                                key={label}
+                                variant="ghost"
+                                size="sm"
+                                disabled
+                                className="h-4 w-4 shrink-0 rounded-[3px] border border-white/6 bg-white/[0.02] p-0 text-muted-foreground"
+                                title={`${label} coming soon`}
+                              >
+                                <Icon className="size-2.25" />
+                              </Button>
+                            ))}
+                          </div>
+                        }
+                      />
+                    </div>
+                    {activeClip && activeClipTrack ? (
+                      <ClipEditorPanel
+                        clip={activeClip}
+                        height={editorHeight}
+                        onClose={closeClipEditor}
+                        onResize={setEditorHeight}
+                        onUpdateNotes={(notes) => handleUpdateClipNotes(activeClipTrack.id, activeClip.id, notes)}
+                        track={activeClipTrack}
+                      />
+                    ) : null}
+                  </div>
                 </PanelSurface>
               </Panel>
 
