@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react';
 import { ChevronDown, ChevronUp, Minus, PencilLine, Plus, SlidersHorizontal, Volume2, Waves } from 'lucide-react';
 
+import { shouldDisplayTrack } from '@common/tracks';
 import type { Track, TrackType } from '@common/types';
 import { Button } from '@/components/ui/button';
 import { Separator } from '@/components/ui/separator';
+import { useAppStore } from '@/hooks/useAppStore';
 
 interface TrackManagerPanelProps {
   isDirty: boolean;
@@ -11,10 +13,7 @@ interface TrackManagerPanelProps {
   onMoveTrack: (trackId: string, direction: 'up' | 'down') => void;
   onRemoveTrack: (trackId: string) => void;
   onTrackChange: (trackId: string, updater: (track: Track) => Track) => void;
-  tracks: Track[];
 }
-
-const ADD_TRACK_TYPES: TrackType[] = ['drums', 'percussion', 'bass', 'piano', 'pads', 'lead', 'guitar', 'strings', 'ambient', 'fx'];
 
 function formatPan(pan: number): string {
   if (pan === 0) {
@@ -29,9 +28,10 @@ export function TrackManagerPanel({
   onAddTrack,
   onMoveTrack,
   onRemoveTrack,
-  onTrackChange,
-  tracks
+  onTrackChange
 }: TrackManagerPanelProps) {
+  const currentProject = useAppStore((state) => state.currentProject);
+  const tracks = currentProject?.tracks.filter(shouldDisplayTrack) ?? [];
   const [nameDrafts, setNameDrafts] = useState<Record<string, string>>({});
 
   useEffect(() => {
@@ -72,23 +72,18 @@ export function TrackManagerPanel({
 
       <div className="border-b border-white/6 px-4 py-3">
         <div className="mb-2 flex items-center justify-between text-[10px] uppercase tracking-[0.22em] text-muted-foreground">
-          <span>Quick Add</span>
+          <span>Tracks</span>
           <span>{tracks.length} tracks</span>
         </div>
-        <div className="grid grid-cols-2 gap-2">
-          {ADD_TRACK_TYPES.map((trackType) => (
-            <Button
-              key={trackType}
-              size="sm"
-              variant="secondary"
-              className="justify-start rounded-md px-3"
-              onClick={() => onAddTrack(trackType)}
-            >
-              <Plus className="size-3.5" />
-              {trackType}
-            </Button>
-          ))}
-        </div>
+        <Button
+          size="sm"
+          variant="secondary"
+          className="w-full justify-start rounded-md px-3"
+          onClick={() => onAddTrack()}
+        >
+          <Plus className="size-3.5" />
+          Add Track
+        </Button>
       </div>
 
       <div className="min-h-0 flex-1 overflow-auto px-4 py-3">

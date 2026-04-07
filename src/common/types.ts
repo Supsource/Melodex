@@ -255,12 +255,14 @@ export interface Track {
   id: string;
   name: string;
   type: TrackType;
+  clips: Clip[];
   instrumentId?: AudioInstrumentId;
   color: string;
   volume: number;
   pan: number;
   muted: boolean;
   solo: boolean;
+  userCreated?: boolean;
   midiData?: TrackMidiData;
   stemPath?: string;
 }

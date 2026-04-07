@@ -1,4 +1,5 @@
 import { defaultInstrumentForTrackType } from '../common/audio';
+import { cleanupProjectTracks, getTrackClips, setTrackClips, syncProjectTracks } from '../common/tracks';
 import type { ArrangementSection, JsonValue, MusicAction, MusicProject, MusicStyle, Track, TrackMidiData, TrackType } from '../common/types';
 import { ensureArrangement, generateProjectMidi } from './midiGenerator';
 import { coreStyleFor, createGenerationToken, pickStyleInstruments, type SelectedInstrument } from '../musicEngine/generationVariation';
@@ -50,7 +51,7 @@ interface GenerationState {
   recipe: GenerationRecipe;
 }
 
-interface ApplyActionsOptions {
+export interface ApplyActionsOptions {
   historyLabel?: string;
   recordHistory?: boolean;
   /**
@@ -367,7 +368,7 @@ function normalizeTrackDirectives(value: unknown): TrackDirective[] {
 function createDefaultTrack(type: TrackType = 'other', style: MusicStyle = 'lofi'): Track {
   const baseTemplate = coreStyleFor(style);
 
-  const trackMap: Partial<Record<TrackType, Omit<Track, 'id'>>> = {
+  const trackMap: Partial<Record<TrackType, Omit<Track, 'id' | 'clips' | 'userCreated'>>> = {
     drums: {
       name: style === 'cinematic' ? 'Percussion' : 'Drums',
       type: 'drums',
@@ -504,34 +505,81 @@ function createDefaultTrack(type: TrackType = 'other', style: MusicStyle = 'lofi
 
   return {
     id: crypto.randomUUID(),
+    clips: [],
     instrumentId: defaultInstrumentForTrackType(type),
     ...baseTrack,
     type,
+    userCreated: false,
     name: trackMap[type]?.name ?? (type.charAt(0).toUpperCase() + type.slice(1).replace('_', ' '))
   };
 }
 
-/** Default track-type lineup per style. Serves as a fallback when no palette
- * entries match a needed type. Extended styles default to a reasonable set. */
-const DEFAULT_LINEUP: Record<MusicStyle, TrackType[]> = {
-  lofi: ['drums', 'bass', 'piano', 'pads'],
-  hiphop: ['drums', 'bass', 'piano', 'lead'],
-  cinematic: ['drums', 'bass', 'strings', 'pads', 'lead'],
-  bollywood: ['percussion', 'bass', 'strings', 'lead', 'piano'],
-  edm: ['drums', 'bass', 'lead', 'pads'],
-  jazz: ['drums', 'bass', 'piano', 'lead'],
-  rock: ['drums', 'bass', 'guitar', 'lead'],
-  ambient: ['pads', 'bass', 'fx'],
-  world: ['percussion', 'bass', 'strings', 'lead'],
-};
+function recommendedTrackTypesForStyle(style: MusicStyle): TrackType[] {
+  switch (style) {
+    case 'cinematic':
+      return ['drums', 'strings', 'piano', 'pads'];
+    case 'rock':
+      return ['drums', 'bass', 'guitar', 'lead'];
+    case 'jazz':
+      return ['drums', 'bass', 'piano', 'lead'];
+    case 'ambient':
+      return ['pads', 'bass', 'fx'];
+    case 'world':
+    case 'bollywood':
+      return ['percussion', 'bass', 'strings', 'lead'];
+    case 'edm':
+      return ['drums', 'bass', 'lead', 'pads'];
+    case 'hiphop':
+      return ['drums', 'bass', 'piano', 'lead'];
+    case 'lofi':
+    default:
+      return ['drums', 'bass', 'piano', 'pads'];
+  }
+}
 
-/**
- * Picks the track types for a song based on style. For styles with a palette
- * we derive the lineup from the unique track types in the palette; for others
- * we fall back to a hardcoded default.
- */
-function pickInstrumentsForSong(style: MusicStyle): TrackType[] {
-  return [...(DEFAULT_LINEUP[style] ?? DEFAULT_LINEUP.lofi)];
+function inferCreateSongTrackTypes(
+  project: MusicProject,
+  parameters: Record<string, unknown>
+): TrackType[] {
+  const requestedStyle = normalizeStyle(parameters.genre ?? parameters.style ?? project.metadata.style);
+  const requested = [
+    ...normalizeTrackDirectives(parameters.tracks),
+    ...normalizeTrackDirectives(parameters.instruments)
+  ].map((directive) => directive.trackType);
+
+  if (requested.length > 0) {
+    return [...new Set(requested)];
+  }
+
+  const inferred = new Set<TrackType>();
+
+  if (typeof parameters.drumPattern === 'object' && parameters.drumPattern !== null) {
+    inferred.add('drums');
+  }
+  if (typeof parameters.bassStyle === 'string') {
+    inferred.add('bass');
+  }
+  if (Array.isArray(parameters.progression) || Array.isArray(parameters.chordProgression) || typeof parameters.chordStyle === 'string') {
+    inferred.add('piano');
+  }
+  if (typeof parameters.padStyle === 'string') {
+    inferred.add('pads');
+  }
+  if (typeof parameters.melodyIdea === 'string') {
+    inferred.add('lead');
+  }
+
+  if (inferred.size > 0) {
+    return [...inferred];
+  }
+
+  const existingTrackTypes = [...new Set(project.tracks.map((track) => track.type))];
+
+  if (existingTrackTypes.length > 0) {
+    return existingTrackTypes;
+  }
+
+  return recommendedTrackTypesForStyle(requestedStyle);
 }
 
 function findTrack(project: MusicProject, target: unknown): Track | undefined {
@@ -639,7 +687,7 @@ function applyActionToState(base: GenerationState, parameters: Record<string, un
 
 function persistStateIntoTrack(track: Track, state: GenerationState): void {
   track.midiData = {
-    clips: track.midiData?.clips ?? [],
+    clips: getTrackClips(track),
     template: coreStyleFor(state.style),
     noteDensity: state.noteDensity,
     intensity: state.intensity,
@@ -656,6 +704,7 @@ function persistStateIntoTrack(track: Track, state: GenerationState): void {
     ...(state.recipe.melodyIdea ? { melodyIdea: state.recipe.melodyIdea } : {}),
     ...(state.recipe.sections ? { sections: state.recipe.sections as JsonValue } : {})
   };
+  track.clips = track.midiData.clips;
 }
 
 function stateToMetadata(state: GenerationState): Record<string, JsonValue> {
@@ -693,7 +742,7 @@ function applyTrackDirective(track: Track, projectState: GenerationState, direct
 }
 
 function noteCountForTrack(track?: Track): number {
-  return track?.midiData?.clips.reduce((total, clip) => total + clip.notes.length, 0) ?? 0;
+  return track ? getTrackClips(track).reduce((total, clip) => total + clip.notes.length, 0) : 0;
 }
 
 function clearMidiForTracks(project: MusicProject, trackIds?: Set<string>): void {
@@ -702,13 +751,13 @@ function clearMidiForTracks(project: MusicProject, trackIds?: Set<string>): void
       return track;
     }
 
-    return {
+    return setTrackClips({
       ...track,
       midiData: {
         ...(track.midiData ?? { clips: [] }),
         clips: []
       }
-    };
+    }, []);
   });
 }
 
@@ -749,7 +798,7 @@ export function applyActionsToProject(
         nextProject.key = typeof parameters.key === 'string' && parameters.key.length > 0 ? parameters.key : nextProject.key;
         nextProject.durationBars = typeof parameters.lengthBars === 'number' ? Math.max(16, Math.round(parameters.lengthBars)) : nextProject.durationBars;
 
-        const instruments = pickInstrumentsForSong(projectState.style);
+        const instruments = inferCreateSongTrackTypes(nextProject, parameters);
         nextProject.tracks = nextProject.tracks.filter((track) => instruments.includes(track.type));
 
         instruments.forEach((instrument) => {
@@ -865,7 +914,7 @@ export function applyActionsToProject(
     };
   }
 
-  const generatedProject = generateProjectMidi(nextProject, {
+  const generatedProject = cleanupProjectTracks(syncProjectTracks(generateProjectMidi(nextProject, {
     style: projectState.style,
     mood: projectState.mood,
     harmonicStyle: projectState.harmonicStyle,
@@ -876,7 +925,7 @@ export function applyActionsToProject(
     generationToken,
     ...(regenerateAll ? {} : targetTrackIds.size > 0 ? { targetTrackIds: [...targetTrackIds] } : {}),
     ...(regenerateAll ? {} : targetSections.size > 0 ? { targetSections: [...targetSections] } : {})
-  });
+  })));
 
   const afterDrumTrack = findTrack(generatedProject, 'drums');
   const afterDrumNoteCount = noteCountForTrack(afterDrumTrack);

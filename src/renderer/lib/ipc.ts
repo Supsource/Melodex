@@ -114,11 +114,13 @@ function createTrack(type: TrackType, overrides?: Partial<Track>): Track {
     id: crypto.randomUUID(),
     name: TRACK_LABELS[type],
     type,
+    clips: [],
     color: DEFAULT_TRACK_COLORS[type],
     volume: type === 'drums' ? -3 : type === 'bass' ? -4 : type === 'fx' || type === 'ambient' ? -10 : -6,
     pan: 0,
     muted: false,
     solo: false,
+    userCreated: false,
     midiData: createEmptyMidiData(
       type === 'drums' || type === 'percussion' || type === 'lead'
         ? 'hiphop'
@@ -143,13 +145,7 @@ function createBrowserProject(name = 'Untitled Project'): MusicProject {
     key: 'A Minor',
     timeSignature: '4/4',
     durationBars: 32,
-    tracks: [
-      createTrack('drums', { name: 'Drums', volume: -3 }),
-      createTrack('bass', { name: 'Bass', volume: -4 }),
-      createTrack('piano', { name: 'Piano', volume: -5, pan: -0.12 }),
-      createTrack('pads', { name: 'Pads', volume: -7, pan: 0.15 }),
-      createTrack('fx', { name: 'FX', volume: -10, pan: 0.22 })
-    ],
+    tracks: [],
     metadata: {
       template: 'default',
       style: 'lofi',

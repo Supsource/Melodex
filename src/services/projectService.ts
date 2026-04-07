@@ -5,6 +5,7 @@ import { dirname } from 'node:path';
 import JSZip from 'jszip';
 
 import { defaultInstrumentForTrackType, isAudioInstrumentId } from '../common/audio';
+import { cleanupProjectTracks, syncTrackClips } from '../common/tracks';
 import { coreStyleFor } from '../musicEngine/generationVariation';
 import {
   PROJECT_VERSION,
@@ -51,41 +52,6 @@ function createEmptyMidiData(template: TrackMidiData['template'] = 'lofi'): Trac
     registerHint: 'mid'
   };
 }
-
-const DEFAULT_TEMPLATE: TrackTemplate[] = [
-  { name: 'Drums', type: 'drums', color: '#ff7a59', volume: -3, pan: 0, midiData: createEmptyMidiData('lofi') },
-  { name: 'Bass', type: 'bass', color: '#58d5ff', volume: -4, pan: 0, midiData: createEmptyMidiData('lofi') },
-  { name: 'Piano', type: 'piano', color: '#ffd166', volume: -5, pan: -0.12, midiData: createEmptyMidiData('lofi') },
-  { name: 'Pads', type: 'pads', color: '#b785ff', volume: -7, pan: 0.15, midiData: createEmptyMidiData('lofi') },
-  { name: 'FX', type: 'fx', color: '#45d483', volume: -10, pan: 0.22, midiData: createEmptyMidiData('lofi') }
-];
-
-const CINEMATIC_TEMPLATE: TrackTemplate[] = [
-  {
-    name: 'Low Percussion',
-    type: 'drums',
-    color: '#ff7a59',
-    volume: -6,
-    pan: 0,
-    midiData: createEmptyMidiData('cinematic')
-  },
-  { name: 'Celli', type: 'strings', color: '#58d5ff', volume: -4, pan: -0.1, midiData: createEmptyMidiData('cinematic') },
-  { name: 'Piano', type: 'piano', color: '#ffd166', volume: -6, pan: 0.08, midiData: createEmptyMidiData('cinematic') },
-  {
-    name: 'Brass Swells',
-    type: 'pads',
-    color: '#b785ff',
-    volume: -8,
-    pan: 0.12,
-    midiData: createEmptyMidiData('cinematic')
-  },
-  { name: 'Atmosphere', type: 'fx', color: '#45d483', volume: -12, pan: 0.2, midiData: createEmptyMidiData('cinematic') }
-];
-
-export const PROJECT_TEMPLATES = {
-  default: DEFAULT_TEMPLATE,
-  cinematic: CINEMATIC_TEMPLATE
-} as const;
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), max);
@@ -158,10 +124,14 @@ function validateTrack(value: unknown, index: number): Track {
     throw new Error(`Track ${index + 1} is not a valid object.`);
   }
 
-  return {
+  const midiData = validateTrackMidiData(value.midiData);
+  const clips = Array.isArray(value.clips) ? (value.clips as Track['clips']) : midiData.clips;
+
+  return syncTrackClips({
     id: assertString(value.id, `tracks[${index}].id`),
     name: assertString(value.name, `tracks[${index}].name`),
     type: assertString(value.type, `tracks[${index}].type`) as TrackType,
+    clips,
     ...(isAudioInstrumentId(value.instrumentId)
       ? { instrumentId: value.instrumentId }
       : {}),
@@ -170,11 +140,12 @@ function validateTrack(value: unknown, index: number): Track {
     pan: clamp(assertNumber(value.pan, `tracks[${index}].pan`), -1, 1),
     muted: assertBoolean(value.muted, `tracks[${index}].muted`),
     solo: assertBoolean(value.solo, `tracks[${index}].solo`),
-    midiData: validateTrackMidiData(value.midiData),
+    ...(typeof value.userCreated === 'boolean' ? { userCreated: value.userCreated } : {}),
+    midiData,
     ...(typeof value.stemPath === 'string' && value.stemPath.length > 0
       ? { stemPath: value.stemPath }
       : {})
-  };
+  });
 }
 
 function toManifest(project: MusicProject): ProjectManifest {
@@ -194,7 +165,7 @@ function toManifest(project: MusicProject): ProjectManifest {
 }
 
 function normalizeProject(project: MusicProject): MusicProject {
-  return {
+  return cleanupProjectTracks({
     version: PROJECT_VERSION,
     id: project.id,
     name: project.name.trim() || 'Untitled Project',
@@ -207,7 +178,7 @@ function normalizeProject(project: MusicProject): MusicProject {
     tracks: project.tracks.map((track, index) => validateTrack(track, index)),
     metadata: isPlainObject(project.metadata) ? (project.metadata as MusicProject['metadata']) : {},
     ...(project.filePath ? { filePath: project.filePath } : {})
-  };
+  });
 }
 
 function hydrateManifest(manifest: unknown, filePath?: string): MusicProject {
@@ -242,18 +213,20 @@ function hydrateManifest(manifest: unknown, filePath?: string): MusicProject {
 }
 
 function createTrack(template: TrackTemplate): Track {
-  return {
+  return syncTrackClips({
     id: randomUUID(),
     name: template.name,
     type: template.type,
+    clips: structuredClone(template.midiData.clips),
     instrumentId: defaultInstrumentForTrackType(template.type),
     color: template.color,
     volume: template.volume,
     pan: template.pan,
     muted: false,
     solo: false,
+    userCreated: false,
     midiData: structuredClone(template.midiData)
-  };
+  });
 }
 
 export function createDefaultTrack(type: TrackType = 'other'): Track {
@@ -299,7 +272,7 @@ export async function createNewProject(
     key,
     timeSignature: DEFAULT_TIME_SIGNATURE,
     durationBars: DEFAULT_DURATION_BARS,
-    tracks: PROJECT_TEMPLATES.default.map(createTrack),
+    tracks: [],
     metadata: {
       template: 'default',
       style: 'lofi',

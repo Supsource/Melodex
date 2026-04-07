@@ -1,0 +1,435 @@
+import { defaultInstrumentForTrackType } from '../common/audio';
+import { cleanupProjectTracks, getTrackClips, syncTrackClips } from '../common/tracks';
+import type {
+  ArrangementSection,
+  JsonValue,
+  MidiNoteEvent,
+  MusicAction,
+  MusicProject,
+  MusicStyle,
+  Track,
+  TrackMidiData,
+  TrackType
+} from '../common/types';
+import { applyActionsToProject, type ApplyActionsOptions } from './projectComposer';
+
+export interface AIPlanNote {
+  id?: string;
+  pitch: number | string;
+  midi?: number;
+  time: number;
+  velocity: number;
+  duration: number;
+}
+
+export interface AIPlanClip {
+  id?: string;
+  startBar: number;
+  lengthBars: number;
+  section?: ArrangementSection;
+  pattern?: string;
+  notes: AIPlanNote[];
+}
+
+export interface AIPlanTrack {
+  id?: string;
+  trackType: TrackType;
+  name?: string;
+  clips: AIPlanClip[];
+  instrumentId?: Track['instrumentId'];
+  color?: string;
+  volume?: number;
+  pan?: number;
+  muted?: boolean;
+  solo?: boolean;
+  userCreated?: boolean;
+  midiData?: Partial<TrackMidiData>;
+}
+
+export interface AIProjectPlan {
+  tracks: AIPlanTrack[];
+}
+
+export interface AIPlanExecutionResult {
+  plan: AIProjectPlan;
+  project: MusicProject;
+}
+
+const DEFAULT_BPM = 85;
+const DEFAULT_KEY = 'A Minor';
+const DEFAULT_TIME_SIGNATURE = '4/4';
+const DEFAULT_DURATION_BARS = 32;
+
+const DEFAULT_TRACK_COLORS: Record<TrackType, string> = {
+  drums: '#ff7a59',
+  kick: '#ff7a59',
+  snare: '#ff7a59',
+  hihat: '#ff7a59',
+  clap: '#ff7a59',
+  percussion: '#ff9b71',
+  bass: '#58d5ff',
+  sub_bass: '#58d5ff',
+  synth_bass: '#58d5ff',
+  piano: '#ffd166',
+  electric_piano: '#ffd166',
+  organ: '#ffd166',
+  pads: '#b785ff',
+  ambient_pad: '#b785ff',
+  choir_pad: '#b785ff',
+  lead: '#ff9ecf',
+  synth_lead: '#ff9ecf',
+  pluck: '#ff9ecf',
+  guitar: '#ffcf7d',
+  acoustic_guitar: '#ffcf7d',
+  electric_guitar: '#ffcf7d',
+  synth: '#b785ff',
+  strings: '#7fe7c4',
+  violin: '#7fe7c4',
+  cello: '#7fe7c4',
+  ambient: '#62c8a7',
+  vocals: '#ff9ecf',
+  fx: '#45d483',
+  riser: '#45d483',
+  impact: '#45d483',
+  noise: '#45d483',
+  other: '#9aa3b2'
+};
+
+const TRACK_LABELS: Record<TrackType, string> = {
+  drums: 'Drums',
+  kick: 'Kick',
+  snare: 'Snare',
+  hihat: 'Hi-Hat',
+  clap: 'Clap',
+  percussion: 'Percussion',
+  bass: 'Bass',
+  sub_bass: 'Sub Bass',
+  synth_bass: 'Synth Bass',
+  piano: 'Piano',
+  electric_piano: 'Electric Piano',
+  organ: 'Organ',
+  pads: 'Pads',
+  ambient_pad: 'Ambient Pad',
+  choir_pad: 'Choir Pad',
+  lead: 'Lead',
+  synth_lead: 'Synth Lead',
+  pluck: 'Pluck',
+  guitar: 'Guitar',
+  acoustic_guitar: 'Acoustic Guitar',
+  electric_guitar: 'Electric Guitar',
+  synth: 'Synth',
+  strings: 'Strings',
+  violin: 'Violin',
+  cello: 'Cello',
+  ambient: 'Ambient',
+  vocals: 'Vocals',
+  fx: 'FX',
+  riser: 'Riser',
+  impact: 'Impact',
+  noise: 'Noise',
+  other: 'Track'
+};
+
+function defaultTemplateForTrack(type: TrackType): NonNullable<TrackMidiData['template']> {
+  if (type === 'drums' || type === 'percussion' || type === 'lead') {
+    return 'hiphop';
+  }
+
+  if (type === 'strings' || type === 'ambient') {
+    return 'cinematic';
+  }
+
+  return 'lofi';
+}
+
+function normalizeStyle(value: JsonValue | undefined): MusicStyle | undefined {
+  if (typeof value !== 'string') {
+    return undefined;
+  }
+
+  const normalized = value.toLowerCase();
+  if (normalized.includes('bollywood') || normalized.includes('desi') || normalized.includes('indian')) return 'bollywood';
+  if (normalized.includes('edm') || normalized.includes('house') || normalized.includes('trance') || normalized.includes('electro') || normalized.includes('dubstep')) return 'edm';
+  if (normalized.includes('jazz') || normalized.includes('swing') || normalized.includes('bebop')) return 'jazz';
+  if (normalized.includes('rock') || normalized.includes('metal') || normalized.includes('punk') || normalized.includes('grunge')) return 'rock';
+  if (normalized.includes('ambient') || normalized.includes('drone') || normalized.includes('space')) return 'ambient';
+  if (normalized.includes('world') || normalized.includes('ethnic') || normalized.includes('folk') || normalized.includes('tribal')) return 'world';
+  if (normalized.includes('cinematic') || normalized.includes('orchestra') || normalized.includes('score') || normalized.includes('epic')) return 'cinematic';
+  if (normalized.includes('hip') || normalized.includes('trap') || normalized.includes('boom')) return 'hiphop';
+  return 'lofi';
+}
+
+export function createProject(
+  params: Record<string, JsonValue>,
+  existingProject?: MusicProject
+): MusicProject {
+  const now = new Date().toISOString();
+  const bpm = typeof params.bpm === 'number' ? params.bpm : existingProject?.bpm ?? DEFAULT_BPM;
+  const key = typeof params.key === 'string' && params.key.trim().length > 0 ? params.key : existingProject?.key ?? DEFAULT_KEY;
+  const timeSignature =
+    typeof params.timeSignature === 'string' && params.timeSignature.trim().length > 0
+      ? params.timeSignature
+      : existingProject?.timeSignature ?? DEFAULT_TIME_SIGNATURE;
+  const durationBars =
+    typeof params.lengthBars === 'number'
+      ? Math.max(8, Math.round(params.lengthBars))
+      : existingProject?.durationBars ?? DEFAULT_DURATION_BARS;
+  const style = normalizeStyle(params.genre ?? params.style) ?? existingProject?.metadata.style ?? 'lofi';
+
+  return {
+    version: existingProject?.version ?? '1.0',
+    id: crypto.randomUUID(),
+    name: existingProject?.name ?? 'Untitled Project',
+    createdAt: now,
+    updatedAt: now,
+    bpm,
+    key,
+    timeSignature,
+    durationBars,
+    tracks: [],
+    metadata: {
+      template: 'default',
+      style,
+      sceneLabels: ['intro', 'verse', 'chorus', 'bridge', 'outro']
+    },
+    ...(existingProject?.filePath ? { filePath: existingProject.filePath } : {})
+  };
+}
+
+function midiToPitch(midi: number): string {
+  const noteNames = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+  const note = noteNames[((midi % 12) + 12) % 12] ?? 'C';
+  const octave = Math.floor(midi / 12) - 1;
+  return `${note}${octave}`;
+}
+
+function normalizePlanNote(note: AIPlanNote): MidiNoteEvent {
+  const midi =
+    typeof note.midi === 'number'
+      ? note.midi
+      : typeof note.pitch === 'number'
+        ? note.pitch
+        : 60;
+
+  return {
+    id: note.id ?? crypto.randomUUID(),
+    midi,
+    pitch: typeof note.pitch === 'string' ? note.pitch : midiToPitch(midi),
+    time: note.time,
+    velocity: note.velocity,
+    duration: note.duration
+  };
+}
+
+function normalizePlanTrack(
+  trackPlan: AIPlanTrack,
+  existingTrack?: Track
+): Track {
+  const type = trackPlan.trackType;
+  const midiData: TrackMidiData = {
+    clips: [],
+    template: trackPlan.midiData?.template ?? existingTrack?.midiData?.template ?? defaultTemplateForTrack(type),
+    noteDensity: trackPlan.midiData?.noteDensity ?? existingTrack?.midiData?.noteDensity ?? 0.58,
+    intensity: trackPlan.midiData?.intensity ?? existingTrack?.midiData?.intensity ?? 0.72,
+    registerHint: trackPlan.midiData?.registerHint ?? existingTrack?.midiData?.registerHint ?? 'mid'
+  };
+
+  const drumComplexity = trackPlan.midiData?.drumComplexity ?? existingTrack?.midiData?.drumComplexity;
+  const mood = trackPlan.midiData?.mood ?? existingTrack?.midiData?.mood;
+  const harmonicStyle = trackPlan.midiData?.harmonicStyle ?? existingTrack?.midiData?.harmonicStyle;
+  const chordProgression = trackPlan.midiData?.chordProgression ?? existingTrack?.midiData?.chordProgression;
+  const drumPattern = trackPlan.midiData?.drumPattern ?? existingTrack?.midiData?.drumPattern;
+  const velocityProfile = trackPlan.midiData?.velocityProfile ?? existingTrack?.midiData?.velocityProfile;
+  const sections = trackPlan.midiData?.sections ?? existingTrack?.midiData?.sections;
+  const bassStyle = trackPlan.midiData?.bassStyle ?? existingTrack?.midiData?.bassStyle;
+  const padStyle = trackPlan.midiData?.padStyle ?? existingTrack?.midiData?.padStyle;
+  const chordStyle = trackPlan.midiData?.chordStyle ?? existingTrack?.midiData?.chordStyle;
+  const melodyIdea = trackPlan.midiData?.melodyIdea ?? existingTrack?.midiData?.melodyIdea;
+
+  if (drumComplexity !== undefined) {
+    midiData.drumComplexity = drumComplexity;
+  }
+  if (mood !== undefined) {
+    midiData.mood = mood;
+  }
+  if (harmonicStyle !== undefined) {
+    midiData.harmonicStyle = harmonicStyle;
+  }
+  if (chordProgression !== undefined) {
+    midiData.chordProgression = chordProgression;
+  }
+  if (drumPattern !== undefined) {
+    midiData.drumPattern = drumPattern;
+  }
+  if (velocityProfile !== undefined) {
+    midiData.velocityProfile = velocityProfile;
+  }
+  if (sections !== undefined) {
+    midiData.sections = sections;
+  }
+  if (bassStyle !== undefined) {
+    midiData.bassStyle = bassStyle;
+  }
+  if (padStyle !== undefined) {
+    midiData.padStyle = padStyle;
+  }
+  if (chordStyle !== undefined) {
+    midiData.chordStyle = chordStyle;
+  }
+  if (melodyIdea !== undefined) {
+    midiData.melodyIdea = melodyIdea;
+  }
+
+  return syncTrackClips({
+    id: trackPlan.id ?? existingTrack?.id ?? crypto.randomUUID(),
+    name: trackPlan.name ?? existingTrack?.name ?? TRACK_LABELS[type],
+    type,
+    clips: [],
+    instrumentId: trackPlan.instrumentId ?? existingTrack?.instrumentId ?? defaultInstrumentForTrackType(type),
+    color: trackPlan.color ?? existingTrack?.color ?? DEFAULT_TRACK_COLORS[type],
+    volume: trackPlan.volume ?? existingTrack?.volume ?? (type === 'drums' ? -3 : type === 'bass' ? -4 : -6),
+    pan: trackPlan.pan ?? existingTrack?.pan ?? 0,
+    muted: trackPlan.muted ?? existingTrack?.muted ?? false,
+    solo: trackPlan.solo ?? existingTrack?.solo ?? false,
+    userCreated: trackPlan.userCreated ?? existingTrack?.userCreated ?? false,
+    midiData
+  });
+}
+
+export function buildAIPlan(project: MusicProject): AIProjectPlan {
+  return {
+    tracks: project.tracks
+      .filter((track) => getTrackClips(track).length > 0)
+      .map((track) => {
+        const { clips: _ignoredClips, ...midiData } = track.midiData ?? { clips: [] };
+        void _ignoredClips;
+
+        return {
+          id: track.id,
+          trackType: track.type,
+          name: track.name,
+          ...(track.instrumentId ? { instrumentId: track.instrumentId } : {}),
+          color: track.color,
+          volume: track.volume,
+          pan: track.pan,
+          muted: track.muted,
+          solo: track.solo,
+          ...(typeof track.userCreated === 'boolean' ? { userCreated: track.userCreated } : {}),
+          midiData,
+          clips: getTrackClips(track).map((clip) => ({
+            id: clip.id,
+            startBar: clip.startBar,
+            lengthBars: clip.lengthBars,
+            section: clip.section,
+            pattern: clip.pattern,
+            notes: clip.notes.map((note) => ({
+              id: note.id,
+              pitch: note.pitch,
+              midi: note.midi,
+              time: note.time,
+              velocity: note.velocity,
+              duration: note.duration
+            }))
+          }))
+        };
+      })
+  };
+}
+
+export function applyAIPlan(project: MusicProject, plan: AIProjectPlan): MusicProject {
+  const existingTrackMap = new Map(project.tracks.map((track) => [track.id, track]));
+
+  const plannedTracks = plan.tracks.map((trackPlan) => {
+    const existingTrack = trackPlan.id ? existingTrackMap.get(trackPlan.id) : undefined;
+    const normalizedTrack = normalizePlanTrack(trackPlan, existingTrack);
+    const clips = trackPlan.clips.map((clip) => ({
+      id: clip.id ?? crypto.randomUUID(),
+      trackId: normalizedTrack.id,
+      startBar: Math.max(1, Math.round(clip.startBar)),
+      lengthBars: Math.max(1, Math.round(clip.lengthBars)),
+      barStart: Math.max(1, Math.round(clip.startBar)),
+      barLength: Math.max(1, Math.round(clip.lengthBars)),
+      section: clip.section ?? 'verse',
+      pattern: clip.pattern ?? 'generated',
+      notes: clip.notes.map(normalizePlanNote),
+      updatedAt: new Date().toISOString()
+    }));
+
+    return syncTrackClips({
+      ...normalizedTrack,
+      clips,
+      midiData: {
+        ...(normalizedTrack.midiData ?? {
+          clips: [],
+          template: defaultTemplateForTrack(normalizedTrack.type),
+          noteDensity: 0.58,
+          intensity: 0.72,
+          registerHint: 'mid'
+        }),
+        clips
+      }
+    });
+  });
+
+  const plannedTrackIds = new Set(plannedTracks.map((track) => track.id));
+  const preservedTracks = project.tracks.filter(
+    (track) => track.userCreated && !plannedTrackIds.has(track.id) && getTrackClips(track).length === 0
+  );
+
+  return cleanupProjectTracks({
+    ...project,
+    tracks: [...preservedTracks, ...plannedTracks]
+  });
+}
+
+function materializePlanProject(sourceProject: MusicProject, generatedProject: MusicProject): AIPlanExecutionResult {
+  const plan = buildAIPlan(generatedProject);
+
+  return {
+    plan,
+    project: applyAIPlan({
+      ...generatedProject,
+      tracks: sourceProject.tracks
+    }, plan)
+  };
+}
+
+export function createSong(
+  project: MusicProject,
+  params: Record<string, JsonValue>,
+  additionalActions: MusicAction[] = [],
+  options: ApplyActionsOptions = {}
+): AIPlanExecutionResult {
+  const baseProject = createProject(params, project);
+  const generatedProject = applyActionsToProject(baseProject, [
+    { type: 'create_song', parameters: params },
+    ...additionalActions
+  ], options);
+
+  return materializePlanProject(baseProject, generatedProject);
+}
+
+export function executeAIPlan(
+  project: MusicProject,
+  actions: MusicAction[],
+  options: ApplyActionsOptions = {}
+): AIPlanExecutionResult {
+  const createSongIndex = actions.findIndex((action) => action.type === 'create_song');
+
+  if (createSongIndex >= 0) {
+    const createSongAction = actions[createSongIndex];
+    const remainingActions = actions.filter((_, index) => index !== createSongIndex);
+
+    if (createSongAction) {
+      return createSong(
+        project,
+        createSongAction.parameters,
+        remainingActions,
+        options
+      );
+    }
+  }
+
+  const generatedProject = applyActionsToProject(project, actions, options);
+  return materializePlanProject(project, generatedProject);
+}
