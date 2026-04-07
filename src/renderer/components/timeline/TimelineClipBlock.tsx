@@ -19,24 +19,76 @@ interface TimelineClipBlockProps {
 }
 
 function laneAccent(index: number): string {
-  const green = 124 + (index % 4) * 18;
-  return `linear-gradient(180deg, rgba(${green},${Math.min(green + 24, 220)},86,0.95), rgba(${green - 18},${Math.min(green + 6, 200)},68,0.95))`;
+  const palette = ['#6b8f71', '#7089a8', '#a08a6b', '#7f7596'];
+  return palette[index % palette.length] ?? '#6b8f71';
 }
 
 function sectionAccent(section: MidiClip['section'], colorIndex: number): string {
   switch (section) {
     case 'intro':
-      return 'linear-gradient(180deg, rgba(119, 155, 216, 0.92), rgba(83, 112, 164, 0.94))';
+      return '#5e7697';
     case 'chorus':
-      return 'linear-gradient(180deg, rgba(137, 180, 96, 0.96), rgba(99, 138, 70, 0.95))';
+      return '#6f9460';
     case 'bridge':
-      return 'linear-gradient(180deg, rgba(187, 149, 96, 0.94), rgba(144, 107, 61, 0.95))';
+      return '#9a7a57';
     case 'outro':
-      return 'linear-gradient(180deg, rgba(143, 128, 164, 0.9), rgba(104, 88, 124, 0.94))';
+      return '#736989';
     default:
       return laneAccent(colorIndex);
   }
 }
+
+const ClipMidiPreview = memo(function ClipMidiPreview({
+  lengthBars,
+  notes,
+  startBar
+}: {
+  lengthBars: number;
+  notes: MidiClip['notes'];
+  startBar: number;
+}) {
+  const clipStart = startBar - 1;
+  const notesByBar = Array.from({ length: Math.max(1, Math.ceil(lengthBars)) }, (_, index) => {
+    const barStart = clipStart + index;
+    const hasNotes = notes.some((note) => note.time >= barStart && note.time < barStart + 1);
+
+    return {
+      barIndex: index,
+      hasNotes
+    };
+  });
+
+  if (!notesByBar.some((bar) => bar.hasNotes)) {
+    return (
+      <svg viewBox="0 0 100 3" className="h-full w-full" preserveAspectRatio="none">
+        <path d="M0 1.5 H100" stroke="rgba(255,255,255,0.12)" strokeWidth="1" fill="none" />
+      </svg>
+    );
+  }
+
+  return (
+    <svg viewBox="0 0 100 3" className="h-full w-full" preserveAspectRatio="none">
+      <path d="M0 1.5 H100" stroke="rgba(255,255,255,0.12)" strokeWidth="1" fill="none" />
+      {notesByBar.map((bar) => {
+        if (!bar.hasNotes) {
+          return null;
+        }
+
+        const x = ((bar.barIndex + 0.5) / Math.max(notesByBar.length, 1)) * 100;
+
+        return (
+          <circle
+            key={`${startBar}-${bar.barIndex}`}
+            cx={Math.max(2, Math.min(98, x))}
+            cy={1.5}
+            r={0.9}
+            fill="rgba(255,255,255,0.25)"
+          />
+        );
+      })}
+    </svg>
+  );
+});
 
 export const TimelineClipBlock = memo(function TimelineClipBlock({
   clip,
@@ -88,31 +140,42 @@ export const TimelineClipBlock = memo(function TimelineClipBlock({
       }}
       onPointerDown={isGhost ? undefined : onMoveStart}
       onContextMenu={isGhost ? undefined : onContextMenu}
-      className={`absolute top-2 bottom-2 z-10 overflow-hidden rounded-md border border-white/12 shadow-[inset_0_1px_0_rgba(255,255,255,0.04),0_6px_18px_rgba(0,0,0,0.16)] ${
-        isMoving || isSelected ? 'opacity-90 ring-2 ring-white/30' : ''
+      className={`absolute z-10 overflow-hidden rounded-md border border-white/10 ${
+        isMoving || isSelected ? 'ring-2 ring-white/25' : ''
       } ${
         isGhost ? 'pointer-events-none' : ''
       }`}
       style={{
+        top: '6px',
+        bottom: '6px',
         left: `${clipLeft}px`,
         width: `${clipWidth}px`,
-        backgroundImage: sectionAccent(clip.section, colorIndex),
-        opacity: isGhost ? 0.42 : undefined,
+        backgroundColor: sectionAccent(clip.section, colorIndex),
+        opacity: isGhost ? 0.34 : undefined,
         borderStyle: isGhost ? 'dashed' : undefined
       }}
     >
       {clip.lengthBars >= 2 ? (
         <>
-          <div className="truncate px-3 pt-2 text-[10px] uppercase tracking-[0.16em] text-white/72">
+          <div className="truncate px-[6px] pt-[6px] text-[9px] uppercase tracking-[0.14em] text-white/68">
             {clip.section}
           </div>
-          <div className="mt-1 truncate px-3 text-xs text-white/92">{clip.pattern}</div>
+          <div className="mt-0.5 truncate px-[6px] text-[11px] text-white/84">{clip.pattern}</div>
         </>
       ) : (
         <div className="flex h-full items-center justify-center text-[10px] uppercase tracking-[0.16em] text-white/78">
           {clip.section.slice(0, 1)}
         </div>
       )}
+      {clipWidth >= 44 ? (
+        <div className="pointer-events-none absolute inset-x-[6px] top-1/2 h-[3px] -translate-y-1/2 overflow-hidden">
+          <ClipMidiPreview
+            lengthBars={clip.lengthBars}
+            notes={clip.notes}
+            startBar={clip.startBar}
+          />
+        </div>
+      ) : null}
       {!isGhost ? (
         <>
           <button
