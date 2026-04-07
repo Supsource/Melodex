@@ -17,6 +17,29 @@ import { isEditingPrompt, isExplicitNewSongPrompt } from '../musicEngine/actionV
 const GEMINI_MODEL = 'gemini-2.5-flash';
 const ANTHROPIC_MODEL = 'claude-3-5-haiku-latest';
 
+function recommendedSongTracks(genre: MusicStyle): TrackType[] {
+  switch (genre) {
+    case 'cinematic':
+      return ['drums', 'strings', 'piano', 'pads'];
+    case 'rock':
+      return ['drums', 'bass', 'guitar', 'lead'];
+    case 'jazz':
+      return ['drums', 'bass', 'piano', 'lead'];
+    case 'ambient':
+      return ['pads', 'bass', 'fx'];
+    case 'world':
+    case 'bollywood':
+      return ['percussion', 'bass', 'strings', 'lead'];
+    case 'edm':
+      return ['drums', 'bass', 'lead', 'pads'];
+    case 'hiphop':
+      return ['drums', 'bass', 'piano', 'lead'];
+    case 'lofi':
+    default:
+      return ['drums', 'bass', 'piano', 'pads'];
+  }
+}
+
 const ACTION_SCHEMA = z.object({
   type: z.enum([
     'create_song',
@@ -472,6 +495,7 @@ function fallbackInterpretPrompt(prompt: string, currentProject: MusicProject, w
         drumPattern: buildDrumPattern(genre, mood, prompt),
         bassStyle: lowered.includes('jazzy') ? 'root note with chromatic passing tones' : 'laid-back root and fifth groove',
         padStyle: genre === 'lofi' ? 'slow attack tape pad' : genre === 'hiphop' ? 'warm supporting synth bed' : 'wide sustained texture',
+        tracks: recommendedSongTracks(genre).map((trackType) => ({ trackType })),
         velocityProfile: {
           drums: lowered.includes('punchier') ? [0.92, 0.78, 0.64] : [0.84, 0.7, 0.56],
           chords: [0.62, 0.56, 0.5],
@@ -574,7 +598,8 @@ function fallbackInterpretPrompt(prompt: string, currentProject: MusicProject, w
           key,
           mood,
           lengthBars: currentProject.durationBars,
-          harmonicStyle: lowered.includes('jazzy') ? 'jazzy' : 'standard'
+          harmonicStyle: lowered.includes('jazzy') ? 'jazzy' : 'standard',
+          tracks: recommendedSongTracks(genre).map((trackType) => ({ trackType }))
         }),
         reasoning: 'Defaulting to a full-song command because the prompt describes a musical direction.'
       });
@@ -603,20 +628,6 @@ function fallbackInterpretPrompt(prompt: string, currentProject: MusicProject, w
             intensity: lowered.includes('energy') ? 0.9 : 0.75
           }),
           reasoning: 'Interpreted as a general section intensity modification.'
-        });
-      }
-    }
-  }
-
-  if (actions.some((action) => action.type === 'create_song')) {
-    for (const coreTrack of (genre === 'cinematic'
-      ? ['drums', 'percussion', 'bass', 'piano', 'pads', 'lead', 'strings', 'ambient', 'fx']
-      : ['drums', 'percussion', 'bass', 'piano', 'pads', 'lead', 'guitar', 'ambient', 'fx']) as TrackType[]) {
-      if (!hasTrack(currentProject, coreTrack)) {
-        actions.push({
-          type: 'add_instrument',
-          parameters: toJsonRecord({ trackType: coreTrack }),
-          reasoning: `Ensuring the core ${coreTrack} layer exists for the generated arrangement.`
         });
       }
     }
