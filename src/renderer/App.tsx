@@ -703,6 +703,7 @@ export default function App() {
                         selectedClipId={selectedClipId}
                         currentPlayhead={audioState.currentPlayhead}
                         isPlaying={audioState.isPlaying}
+                        onAddTrack={() => void addTrack()}
                         onAddClip={handleAddClip}
                         onPasteClip={handlePasteClip}
                         onPlayPause={() => void togglePlayback()}
@@ -713,7 +714,6 @@ export default function App() {
                         onSeek={seekPlayback}
                         onSplitClip={handleSplitClip}
                         onStartFromPrompt={() => void sendChatMessage()}
-                        project={currentProject}
                         toolsRow={
                           <div className="inline-flex h-5 items-center gap-0.5 rounded-[6px] border border-white/6 bg-black/14 px-1 py-0.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.03)]">
                             <Button
@@ -789,7 +789,6 @@ export default function App() {
                     onMoveTrack={moveTrack}
                     onRemoveTrack={removeTrack}
                     onTrackChange={updateTrack}
-                    tracks={currentProject?.tracks ?? []}
                   />
                 </PanelSurface>
               </Panel>
