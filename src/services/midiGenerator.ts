@@ -407,12 +407,14 @@ function createGeneratedTrack(
     id: crypto.randomUUID(),
     name: GENERATED_TRACK_BLUEPRINTS[type]?.name ?? (type.charAt(0).toUpperCase() + type.slice(1).replace('_', ' ')),
     type,
+    clips: [],
     instrumentId: defaultInstrumentForTrackType(type),
     color: blueprint.color,
     volume: blueprint.volume,
     pan: blueprint.pan,
     muted: false,
     solo: false,
+    userCreated: false,
     midiData: {
       clips: [],
       template: preferredTemplateForTrack(type, style),
@@ -1553,10 +1555,14 @@ export function generateSongStructure(
     console.log(`Generated chord progression: ${progression.join(' -> ')}`);
     console.log(`Track "${track.name}" section note count ${previousCount} -> ${nextCount}`);
 
+    const clips = mergeClips(track.midiData?.clips ?? [], generatedClips, resolvedOptions.targetSections);
+
     return {
       ...track,
+      clips,
       midiData: {
-        clips: mergeClips(track.midiData?.clips ?? [], generatedClips, resolvedOptions.targetSections),
+        ...track.midiData,
+        clips,
         template: preferredTemplateForTrack(track.type, generationState.style),
         noteDensity: generationState.noteDensity,
         intensity: generationState.intensity,
