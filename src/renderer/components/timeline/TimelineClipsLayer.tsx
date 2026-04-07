@@ -1,5 +1,6 @@
 import { memo, type CSSProperties, type PointerEvent as ReactPointerEvent, type MouseEvent as ReactMouseEvent } from 'react';
 
+import { getTrackClips } from '@common/tracks';
 import type { MidiClip, Track } from '@common/types';
 
 import { TrackLane } from './TrackLane';
@@ -58,7 +59,7 @@ export const TimelineClipsLayer = memo(function TimelineClipsLayer({
   return (
     <div className="absolute left-0 right-0" style={style}>
       {tracks.map((track, index) => {
-        const clips = [...(track.midiData?.clips ?? [])]
+        const clips = [...getTrackClips(track)]
           .sort((a, b) => a.startBar - b.startBar)
           .filter((clip) => intersectsVisibleRange(clip, visibleBars));
         const visibleGhostClip =
