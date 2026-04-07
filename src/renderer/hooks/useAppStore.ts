@@ -4,6 +4,7 @@ import { validateActions } from '../../musicEngine/actionValidator';
 import { defaultInstrumentForTrackType } from '@common/audio';
 import { syncClipFields } from '@common/clips';
 import { hasPlayableContent } from '@common/playback';
+import { cleanupProjectTracks, syncProjectTracks } from '@common/tracks';
 import type {
   AIResponse,
   AppInfo,
@@ -18,7 +19,7 @@ import type {
 } from '@common/types';
 import { getDesktopApi, hasElectronBridge } from '@/lib/ipc';
 import { audioEngine } from '@/services/audioEngine';
-import { applyActionsToProject } from '../../services/projectComposer';
+import { createProject, executeAIPlan } from '../../services/aiPlan';
 import { projectHistory, type ProjectHistoryEntry } from '../../services/projectHistory';
 
 interface SaveOptions {
@@ -175,12 +176,14 @@ function createTrack(type: TrackType = 'other'): Track {
     id: crypto.randomUUID(),
     name: names[type],
     type,
+    clips: [],
     instrumentId: defaultInstrumentForTrackType(type),
     color: DEFAULT_TRACK_COLORS[type],
     volume: type === 'drums' ? -3 : type === 'bass' ? -4 : type === 'fx' || type === 'ambient' ? -10 : -6,
     pan: 0,
     muted: false,
     solo: false,
+    userCreated: true,
     midiData: {
       clips: [],
       template: type === 'drums' || type === 'percussion' || type === 'lead' ? 'hiphop' : type === 'strings' || type === 'ambient' ? 'cinematic' : 'lofi',
@@ -261,12 +264,20 @@ function normalizeProjectClips(project: MusicProject | null): MusicProject | nul
     return null;
   }
 
-  return {
+  return cleanupProjectTracks(syncProjectTracks({
     ...project,
     tracks: project.tracks.map((track) =>
       track.midiData
         ? {
             ...track,
+            clips: (track.midiData.clips ?? []).map((clip) =>
+              syncClipFields({
+                ...clip,
+                trackId: clip.trackId || track.id,
+                startBar: typeof clip.startBar === 'number' ? clip.startBar : clip.barStart,
+                lengthBars: typeof clip.lengthBars === 'number' ? clip.lengthBars : clip.barLength
+              })
+            ),
             midiData: {
               ...track.midiData,
               clips: (track.midiData.clips ?? []).map((clip) =>
@@ -279,9 +290,19 @@ function normalizeProjectClips(project: MusicProject | null): MusicProject | nul
               )
             }
           }
-        : track
+        : {
+            ...track,
+            clips: (track.clips ?? []).map((clip) =>
+              syncClipFields({
+                ...clip,
+                trackId: clip.trackId || track.id,
+                startBar: typeof clip.startBar === 'number' ? clip.startBar : clip.barStart,
+                lengthBars: typeof clip.lengthBars === 'number' ? clip.lengthBars : clip.barLength
+              })
+            )
+          }
     )
-  };
+  }));
 }
 
 function toHistoryEntries(): ProjectHistoryEntry[] {
@@ -383,15 +404,45 @@ async function executePrompt(prompt: string): Promise<void> {
       statusLine: 'Applying AI composition plan...'
     });
 
+    const isEmptyProject = !project.tracks || project.tracks.length === 0;
     const validated = validateActions(interpretation.data.actions, project, prompt);
+    const createSongAction = interpretation.data.actions.find((action) => action.type === 'create_song');
+
+    if (
+      isEmptyProject &&
+      createSongAction &&
+      !validated.actions.find((action) => action.type === 'create_song')
+    ) {
+      validated.actions.unshift(createSongAction);
+    }
+
     const rejectionNote = validated.rejectedTypes.length > 0
       ? `\n\n(Blocked ${validated.rejectedTypes.join(', ')} to preserve existing project structure)`
       : '';
+    const validatedCreateSongAction = validated.actions.find((action) => action.type === 'create_song');
 
-    const nextProject = applyActionsToProject(project, validated.actions, {
+    if (validatedCreateSongAction) {
+      useAppStore.setState({
+        generationStage: 'applying',
+        statusLine: 'Creating project from AI song plan...'
+      });
+
+      const createdProject = createProject(validatedCreateSongAction.parameters, project);
+      console.log('[AI Pipeline] createProject called', createdProject);
+      console.log('[AI Pipeline] createProject track count:', createdProject.tracks.length);
+      await useAppStore.getState().setCurrentProject(createdProject);
+      projectHistory.reset(createdProject, 'AI song project');
+      project = createdProject;
+    }
+
+    const execution = executeAIPlan(project, validated.actions, {
       historyLabel: createHistoryLabelFromPrompt(prompt),
       userPrompt: prompt
     });
+    const nextProject = execution.project;
+    console.log('PROJECT AFTER AI:', nextProject);
+    console.log('TRACK COUNT:', nextProject?.tracks?.length ?? 0);
+    projectHistory.replaceCurrent(nextProject, createHistoryLabelFromPrompt(prompt));
 
     // Update interpretation data internally for the final UI message
     interpretation.data.explanation += rejectionNote;
@@ -626,7 +677,7 @@ export const useAppStore = create<AppState>((set, get) => ({
             ...INITIAL_MESSAGES,
             createMessage(
               'assistant',
-              `Fresh canvas ready. ${result.data.tracks.length} default tracks are loaded at ${result.data.bpm} BPM in ${result.data.key}. Prompt the copilot to generate the first loop.`
+              `Fresh canvas ready. ${result.data.tracks.length} tracks are loaded at ${result.data.bpm} BPM in ${result.data.key}. Prompt the copilot to generate the first arrangement or add a track manually.`
             )
           ],
           draft: ''
@@ -677,6 +728,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
   async setCurrentProject(project) {
     const normalizedProject = normalizeProjectClips(project);
+    console.log('[AppStore] setCurrentProject', normalizedProject);
+    console.log('[AppStore] setCurrentProject track count:', normalizedProject?.tracks?.length ?? 0);
     set({
       currentProject: normalizedProject
     });
@@ -689,8 +742,10 @@ export const useAppStore = create<AppState>((set, get) => ({
       return;
     }
 
-    const updatedProject = updater(project);
-    const projectChanged = JSON.stringify(updatedProject) !== JSON.stringify(project);
+    const baseProject = normalizeProjectClips(project) ?? project;
+    const nextDraft = updater(baseProject);
+    const updatedProject = normalizeProjectClips(nextDraft) ?? nextDraft;
+    const projectChanged = JSON.stringify(updatedProject) !== JSON.stringify(baseProject);
 
     if (!projectChanged) {
       return;
@@ -713,10 +768,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     });
 
     if (
-      project.id === nextProject.id &&
-      project.bpm !== nextProject.bpm &&
-      project.durationBars === nextProject.durationBars &&
-      project.tracks === nextProject.tracks
+      baseProject.id === nextProject.id &&
+      baseProject.bpm !== nextProject.bpm &&
+      baseProject.durationBars === nextProject.durationBars &&
+      baseProject.tracks === nextProject.tracks
     ) {
       audioEngine.setBPM(nextProject.bpm);
     }
