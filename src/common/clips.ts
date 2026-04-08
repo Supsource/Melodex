@@ -10,8 +10,9 @@ function withinClipBounds(note: MidiNoteEvent, startBar: number, lengthBars: num
 export function syncClipFields<T extends Omit<Clip, 'barStart' | 'barLength' | 'lengthBars'>>(
   clip: T
 ): T & Pick<Clip, 'barStart' | 'barLength' | 'lengthBars'> {
-  const startBar = Math.max(1, Math.round(clip.startBar));
-  const length = Math.max(1, Math.round(clip.length ?? 1));
+  const legacyClip = clip as T & Partial<Pick<Clip, 'barStart' | 'barLength' | 'lengthBars'>>;
+  const startBar = Math.max(1, Math.round(clip.startBar ?? legacyClip.barStart ?? 1));
+  const length = Math.max(1, Math.round(clip.length ?? legacyClip.lengthBars ?? legacyClip.barLength ?? 1));
 
   return {
     ...clip,
