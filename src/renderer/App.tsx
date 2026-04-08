@@ -18,6 +18,7 @@ import {
 import { Group, Panel, Separator as ResizeSeparator, type Layout } from 'react-resizable-panels';
 
 import { hasPlayableContent } from '@common/playback';
+import { getProjectLength } from '@common/project';
 import type { MenuAction, MidiClip } from '@common/types';
 import { AppHeader } from '@/components/layout/AppHeader';
 import { PanelHandle } from '@/components/layout/PanelHandle';
@@ -182,7 +183,7 @@ export default function App() {
       const nextClip = clips.find((clip) => clip.startBar > barStart);
       const maxBarLength = nextClip
         ? Math.max(1, nextClip.startBar - barStart)
-        : Math.max(1, project.durationBars - barStart + 1);
+        : Math.max(1, getProjectLength(project) - barStart + 1);
       const nextClipDraft = createManualMidiClip(project, targetTrack, barStart, Math.min(1, maxBarLength));
 
       return {
@@ -221,7 +222,7 @@ export default function App() {
       const nextClip = clips.find((clip) => clip.startBar > barStart);
       const availableLength = nextClip
         ? Math.max(1, nextClip.startBar - barStart)
-        : Math.max(1, project.durationBars - barStart + 1);
+        : Math.max(1, getProjectLength(project) - barStart + 1);
       const baseClip = clipClipboard.clip;
       const pastedClip: MidiClip = {
         ...baseClip,
@@ -289,9 +290,9 @@ export default function App() {
       const nextClip = clips[clipIndex + 1];
       const safeBarStart = Math.max(
         previousClip ? previousClip.startBar + previousClip.lengthBars : 1,
-        Math.min(nextBarStart, nextClip ? nextClip.startBar - 1 : project.durationBars)
+        Math.min(nextBarStart, nextClip ? nextClip.startBar - 1 : getProjectLength(project))
       );
-      const maxBarLength = (nextClip ? nextClip.startBar : project.durationBars + 1) - safeBarStart;
+      const maxBarLength = (nextClip ? nextClip.startBar : getProjectLength(project) + 1) - safeBarStart;
       const resizedClip = resizeMidiClip(
         project,
         clip,
@@ -350,7 +351,7 @@ export default function App() {
         previousClip ? previousClip.startBar + previousClip.lengthBars : 1,
         Math.min(
           nextBarStart,
-          Math.max(1, (nextClip ? nextClip.startBar : project.durationBars + 1) - clip.lengthBars)
+          Math.max(1, (nextClip ? nextClip.startBar : getProjectLength(project) + 1) - clip.lengthBars)
         )
       );
       const movedClip = moveMidiClip(project, targetTrack, clip, safeBarStart);
@@ -497,7 +498,7 @@ export default function App() {
     }
 
     if (action === 'duplicate' && clip) {
-      await handlePasteClip(trackId, Math.min((currentProject?.durationBars ?? clip.startBar) as number, clip.startBar + clip.lengthBars));
+      await handlePasteClip(trackId, Math.min(currentProject ? getProjectLength(currentProject) : clip.startBar, clip.startBar + clip.lengthBars));
       return;
     }
 

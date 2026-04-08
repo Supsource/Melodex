@@ -69,6 +69,10 @@ export type ArrangementSection = 'intro' | 'verse' | 'chorus' | 'bridge' | 'outr
 export type ActionType =
   | 'create_song'
   | 'add_instrument'
+  | 'add_section'
+  | 'duplicate_section'
+  | 'extend_section'
+  | 'delete_section'
   | 'modify_section'
   | 'adjust_track'
   | 'change_tempo'
@@ -220,11 +224,13 @@ export interface MidiNoteEvent {
 export interface Clip {
   id: string;
   trackId: string;
+  sectionId?: string;
   startBar: number;
+  length?: number;
+  section: ArrangementSection;
   lengthBars: number;
   barStart: number;
   barLength: number;
-  section: ArrangementSection;
   pattern: string;
   notes: MidiNoteEvent[];
   updatedAt: string;
@@ -267,6 +273,13 @@ export interface Track {
   stemPath?: string;
 }
 
+export interface Section {
+  id: string;
+  type: ArrangementSection;
+  startBar: number;
+  length: number;
+}
+
 export interface MusicProject {
   version: typeof PROJECT_VERSION;
   id: string;
@@ -276,9 +289,10 @@ export interface MusicProject {
   bpm: number;
   key: string;
   timeSignature: string;
-  durationBars: number;
+  arrangement: Section[];
   tracks: Track[];
   metadata: Record<string, JsonValue>;
+  durationBars?: number;
   filePath?: string;
 }
 
@@ -291,9 +305,10 @@ export interface ProjectManifest {
   bpm: number;
   key: string;
   timeSignature: string;
-  durationBars: number;
+  arrangement: Section[];
   tracks: Track[];
   metadata: Record<string, JsonValue>;
+  durationBars?: number;
 }
 
 export interface MusicAction {

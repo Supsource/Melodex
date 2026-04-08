@@ -1,7 +1,8 @@
 import * as Tone from 'tone';
 
 import { defaultInstrumentForTrackType } from '@common/audio';
-import { barsToSeconds, barsToTransportTime, clamp } from '@common/audioRender';
+import { barsToSeconds, barsToTransportTime } from '@common/audioRender';
+import { getProjectLength } from '@common/project';
 import type { AudioEngineMode, AudioInstrumentId, AudioPlaybackState, MusicProject, Track } from '@common/types';
 import {
   buildVoiceMap,
@@ -97,10 +98,16 @@ class AudioEngine {
 
   private syncPlayhead(project: MusicProject): void {
     this.clearPlayheadInterval();
+    const projectLength = getProjectLength(project);
 
     this.playheadInterval = window.setInterval(() => {
       const currentTimeSeconds = this.transport.seconds;
       const currentPlayhead = currentTimeSeconds / barsToSeconds(1, project.bpm);
+
+      if (currentPlayhead >= projectLength) {
+        this.stop();
+        return;
+      }
 
       this.publish({
         ...this.state,
@@ -159,8 +166,8 @@ class AudioEngine {
 
     this.transport.bpm.value = project.bpm;
     this.transport.position = 0;
-    this.transport.loop = true;
-    this.transport.loopEnd = barsToTransportTime(project.durationBars);
+    this.transport.loop = false;
+    this.transport.loopEnd = barsToTransportTime(getProjectLength(project));
 
     const hasSolo = project.tracks.some((track) => track.solo);
 
@@ -194,7 +201,7 @@ class AudioEngine {
 
     const boundedSeconds = Math.min(
       Math.max(0, resumeSeconds),
-      Math.max(0, barsToSeconds(project.durationBars, project.bpm) - 0.05)
+      Math.max(0, barsToSeconds(getProjectLength(project), project.bpm) - 0.05)
     );
     this.transport.seconds = boundedSeconds;
 
@@ -350,7 +357,7 @@ class AudioEngine {
     this.transport.bpm.rampTo(bpm, 0.08);
 
     if (this.currentProject) {
-      this.transport.loopEnd = barsToTransportTime(this.currentProject.durationBars);
+      this.transport.loopEnd = barsToTransportTime(getProjectLength(this.currentProject));
     }
   }
 
@@ -363,7 +370,7 @@ class AudioEngine {
   }
 
   seek(bar: number): void {
-    const targetBar = Math.max(0, bar);
+    const targetBar = Math.max(0, Math.min(bar, this.currentProject ? getProjectLength(this.currentProject) : bar));
     this.transport.position = `${Math.floor(targetBar)}:0:0`;
     this.publish({
       ...this.state,

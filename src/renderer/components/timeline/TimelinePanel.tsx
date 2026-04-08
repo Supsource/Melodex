@@ -1,6 +1,7 @@
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { Grid2X2, Pause, Play } from 'lucide-react';
 
+import { getProjectLength, normalizeArrangement } from '@common/project';
 import { getTrackClips, shouldDisplayTrack } from '@common/tracks';
 import type { MidiClip, Track } from '@common/types';
 import { Button } from '@/components/ui/button';
@@ -142,6 +143,7 @@ export function TimelinePanel({
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [moveState, setMoveState] = useState<MoveState | null>(null);
   const [resizeState, setResizeState] = useState<ResizeState | null>(null);
+  const [renderedBars, setRenderedBars] = useState(96);
 
   const zoomLevel = useTimelineStore((state) => state.zoomLevel);
   const setZoomLevel = useTimelineStore((state) => state.setZoomLevel);
@@ -173,19 +175,32 @@ export function TimelinePanel({
     [currentProject]
   );
   const hasTracks = tracks.length > 0;
-  const timelineWidth = currentProject ? totalTimelineWidth(currentProject, zoomLevel) : 16 * 112;
+  const projectLength = currentProject ? getProjectLength(currentProject) : 32;
+  const arrangement = useMemo(() => currentProject ? normalizeArrangement(currentProject) : [], [currentProject]);
+  const timelineBarCount = Math.max(renderedBars, projectLength + 64);
+  const timelineWidth = currentProject ? totalTimelineWidth(currentProject, zoomLevel, timelineBarCount) : 16 * 112;
   const trackContentHeight = tracks.length * TRACK_ROW_HEIGHT_PX;
   const visibleBars = useMemo(
     () =>
       currentProject
-        ? visibleBarRange(scrollX, viewportWidth, currentProject, zoomLevel)
+        ? visibleBarRange(scrollX, viewportWidth, timelineBarCount, zoomLevel)
         : { startBar: 1, endBar: 16 },
-    [currentProject, scrollX, viewportWidth, zoomLevel]
+    [currentProject, scrollX, timelineBarCount, viewportWidth, zoomLevel]
   );
   const visibleTracks = useMemo(
     () => visibleTrackRange(scrollY, Math.max(0, viewportHeight - RULER_HEIGHT_PX), tracks.length),
     [scrollY, tracks.length, viewportHeight]
   );
+
+  useEffect(() => {
+    setRenderedBars(projectLength + 64);
+  }, [projectLength, currentProject?.id]);
+
+  useEffect(() => {
+    if (visibleBars.endBar > timelineBarCount - 20) {
+      setRenderedBars((current) => current + 64);
+    }
+  }, [timelineBarCount, visibleBars.endBar]);
 
   const previewTracks = useMemo(() => {
     if (!hasTracks) {
@@ -291,7 +306,7 @@ export function TimelinePanel({
         return;
       }
 
-      const barWidth = timelineWidth / Math.max(currentProject.durationBars, 1);
+      const barWidth = timelineWidth / Math.max(timelineBarCount, 1);
       const rawBar = moveState.startBarStart + deltaX / Math.max(barWidth, 1);
       const snappedBar = Math.max(1, Math.round(rawBar));
       const ghostStartBar = Math.max(moveState.minBarStart, Math.min(moveState.maxBarStart, snappedBar));
@@ -343,7 +358,7 @@ export function TimelinePanel({
     }
 
     const handlePointerMove = (event: PointerEvent) => {
-      const barWidth = timelineWidth / Math.max(currentProject.durationBars, 1);
+      const barWidth = timelineWidth / Math.max(timelineBarCount, 1);
       const rawBarDelta = (event.clientX - resizeState.startPointerX) / Math.max(barWidth, 1);
       const deltaBars = Math.round(rawBarDelta);
       const previewBarStart =
@@ -405,6 +420,19 @@ export function TimelinePanel({
       window.removeEventListener('click', dismissMenu);
     };
   }, []);
+
+  const arrangementMarkers = arrangement.map((section) => (
+    <div
+      key={section.id}
+      className="absolute top-0 h-5 overflow-hidden rounded-sm border border-white/10 bg-black/20 px-2 text-[10px] uppercase tracking-[0.16em] text-foreground/70"
+      style={{
+        left: `${(section.startBar - 1) * (timelineWidth / Math.max(timelineBarCount, 1)) + 6}px`,
+        width: `${Math.max(54, section.length * (timelineWidth / Math.max(timelineBarCount, 1)) - 12)}px`
+      }}
+    >
+      <span className="block truncate leading-5">{section.type}</span>
+    </div>
+  ));
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-[linear-gradient(180deg,#212429,#141518)]">
@@ -561,13 +589,17 @@ export function TimelinePanel({
                 >
                   {currentProject ? (
                     <>
-                      <TimelineGrid project={currentProject} zoomLevel={zoomLevel} />
+                      <TimelineGrid project={currentProject} totalBars={timelineBarCount} zoomLevel={zoomLevel} />
                       <TimeRuler
                         project={currentProject}
+                        totalBars={timelineBarCount}
                         visibleBars={visibleBars}
                         zoomLevel={zoomLevel}
                         onSeek={onSeek}
                       />
+                      <div className="pointer-events-none absolute left-0 right-0 z-10" style={{ top: 6, height: 20 }}>
+                        {arrangementMarkers}
+                      </div>
                       <div
                         className="absolute left-0 right-0"
                         style={{ top: RULER_HEIGHT_PX, height: trackContentHeight }}
@@ -577,7 +609,7 @@ export function TimelinePanel({
                         ghostClip={ghostClip}
                         ghostTrackId={moveState?.isDragging ? moveState.ghostTrackId : null}
                         selectedClipId={selectedClipId}
-                        projectDurationBars={currentProject.durationBars}
+                        projectDurationBars={timelineBarCount}
                         tracks={visibleTrackSlice}
                           startIndex={visibleTracks.startIndex}
                           visibleBars={visibleBars}
@@ -623,7 +655,7 @@ export function TimelinePanel({
                               isDragging: false,
                               maxBarStart: Math.max(
                                 previousClip ? previousClip.startBar + previousClip.lengthBars : 1,
-                                (nextClip ? nextClip.startBar : (currentProject?.durationBars ?? clip.startBar) + 1) - clip.lengthBars
+                                (nextClip ? nextClip.startBar : timelineBarCount + 1) - clip.lengthBars
                               ),
                               minBarStart: previousClip ? previousClip.startBar + previousClip.lengthBars : 1,
                               startBarStart: clip.startBar,
@@ -644,10 +676,10 @@ export function TimelinePanel({
                             const minBarStart = previousClip ? previousClip.startBar + previousClip.lengthBars : 1;
                             const maxBarStart = nextClip
                               ? Math.max(minBarStart, nextClip.startBar - 1)
-                              : currentProject?.durationBars ?? clip.startBar;
+                              : timelineBarCount;
                             const maxBarLength = edge === 'start'
                               ? clip.startBar + clip.lengthBars - minBarStart
-                              : (nextClip ? nextClip.startBar : (currentProject?.durationBars ?? clip.startBar) + 1) - clip.startBar;
+                              : (nextClip ? nextClip.startBar : timelineBarCount + 1) - clip.startBar;
 
                             setResizeState({
                               edge,
@@ -665,6 +697,7 @@ export function TimelinePanel({
                           }}
                         />
                       </div>
+                      <TimelineGrid project={currentProject} totalBars={timelineBarCount} zoomLevel={zoomLevel} />
                       <TimelinePlayhead
                         playheadBars={currentPlayhead}
                         project={currentProject}

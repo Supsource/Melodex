@@ -1,3 +1,4 @@
+import { getClipLength, getClipStartBar } from './project';
 import type { Clip, MidiClip, MidiNoteEvent } from './types';
 
 function withinClipBounds(note: MidiNoteEvent, startBar: number, lengthBars: number): boolean {
@@ -6,13 +7,19 @@ function withinClipBounds(note: MidiNoteEvent, startBar: number, lengthBars: num
   return note.time >= clipStart && note.time < clipEnd;
 }
 
-export function syncClipFields<T extends Omit<Clip, 'barStart' | 'barLength'>>(
+export function syncClipFields<T extends Omit<Clip, 'barStart' | 'barLength' | 'lengthBars'>>(
   clip: T
-): T & Pick<Clip, 'barStart' | 'barLength'> {
+): T & Pick<Clip, 'barStart' | 'barLength' | 'lengthBars'> {
+  const startBar = Math.max(1, Math.round(clip.startBar));
+  const length = Math.max(1, Math.round(clip.length ?? 1));
+
   return {
     ...clip,
-    barStart: clip.startBar,
-    barLength: clip.lengthBars
+    startBar,
+    length,
+    lengthBars: length,
+    barStart: startBar,
+    barLength: length
   };
 }
 
@@ -27,10 +34,10 @@ export function trimClipNotes(notes: MidiNoteEvent[], startBar: number, lengthBa
   return notes.filter((note) => withinClipBounds(note, startBar, lengthBars));
 }
 
-export function withClipPlacement(clip: MidiClip, startBar: number, lengthBars: number): MidiClip {
+export function withClipPlacement(clip: MidiClip, startBar: number, length: number): MidiClip {
   return syncClipFields({
     ...clip,
     startBar,
-    lengthBars
+    length
   });
 }

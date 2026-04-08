@@ -1,3 +1,4 @@
+import { findSectionAtBar } from '../common/project';
 import type {
   ArrangementSection,
   MidiClip,
@@ -26,12 +27,6 @@ const NOTE_TO_SEMITONE: Record<string, number> = {
   Bb: 10,
   B: 11
 };
-
-interface ArrangementBlock {
-  section: ArrangementSection;
-  barStart: number;
-  barLength: number;
-}
 
 function parseKey(key: string): { tonic: string; isMinor: boolean } {
   const normalized = key.trim() || 'A Minor';
@@ -71,41 +66,12 @@ function chordTones(root: number, isMinor: boolean): number[] {
   return [root, root + (isMinor ? 3 : 4), root + 7];
 }
 
-function isArrangementBlock(value: unknown): value is ArrangementBlock {
-  if (typeof value !== 'object' || value === null) {
-    return false;
-  }
-
-  const candidate = value as Record<string, unknown>;
-
-  return (
-    (candidate.section === 'intro' ||
-      candidate.section === 'verse' ||
-      candidate.section === 'chorus' ||
-      candidate.section === 'bridge' ||
-      candidate.section === 'outro') &&
-    typeof candidate.barStart === 'number' &&
-    typeof candidate.barLength === 'number'
-  );
-}
-
-function sectionForBar(project: MusicProject, barStart: number): ArrangementSection {
-  const rawArrangement = project.metadata.arrangement;
-  const arrangement: ArrangementBlock[] = Array.isArray(rawArrangement)
-    ? rawArrangement.reduce<ArrangementBlock[]>((sections, section) => {
-        if (isArrangementBlock(section)) {
-          sections.push(section);
-        }
-
-        return sections;
-      }, [])
-    : [];
-
-  const match = arrangement.find(
-    (section) => barStart >= section.barStart && barStart < section.barStart + section.barLength
-  );
-
-  return match?.section ?? 'verse';
+function sectionForBar(project: MusicProject, barStart: number): { id: string; type: ArrangementSection } {
+  const match = findSectionAtBar(project, barStart);
+  return {
+    id: match?.id ?? 'section-freeform',
+    type: match?.type ?? 'verse'
+  };
 }
 
 function patternForTrack(track: Track): string {
@@ -245,12 +211,15 @@ export function createManualMidiClip(
   barStart: number,
   barLength: number
 ): MidiClip {
+  const section = sectionForBar(project, barStart);
+
   return syncClipFields({
     id: crypto.randomUUID(),
     trackId: track.id,
+    sectionId: section.id,
     startBar: barStart,
-    lengthBars: barLength,
-    section: sectionForBar(project, barStart),
+    length: barLength,
+    section: section.type,
     pattern: patternForTrack(track),
     notes: buildClipNotes(project, track, barStart, barLength),
     updatedAt: new Date().toISOString()
@@ -263,11 +232,14 @@ export function resizeMidiClip(
   barStart: number,
   barLength: number
 ): MidiClip {
+  const section = sectionForBar(project, barStart);
+
   return syncClipFields({
     ...clip,
+    sectionId: section.id,
     startBar: barStart,
-    lengthBars: barLength,
-    section: sectionForBar(project, barStart),
+    length: barLength,
+    section: section.type,
     notes: trimClipNotes(clip.notes, barStart, barLength),
     updatedAt: new Date().toISOString()
   });
@@ -280,13 +252,15 @@ export function moveMidiClip(
   startBar: number
 ): MidiClip {
   const deltaBars = startBar - clip.startBar;
+  const section = sectionForBar(project, startBar);
 
   return syncClipFields({
     ...clip,
     trackId: track.id,
+    sectionId: section.id,
     startBar,
-    lengthBars: clip.lengthBars,
-    section: sectionForBar(project, startBar),
+    length: clip.lengthBars,
+    section: section.type,
     notes: shiftClipNotes(clip.notes, deltaBars),
     updatedAt: new Date().toISOString()
   });
@@ -307,18 +281,20 @@ export function splitMidiClip(
   const left = syncClipFields({
     ...clip,
     id: crypto.randomUUID(),
+    sectionId: sectionForBar(project, clip.startBar).id,
     startBar: clip.startBar,
-    lengthBars: leftLength,
-    section: sectionForBar(project, clip.startBar),
+    length: leftLength,
+    section: sectionForBar(project, clip.startBar).type,
     notes: trimClipNotes(clip.notes, clip.startBar, leftLength),
     updatedAt: new Date().toISOString()
   });
   const right = syncClipFields({
     ...clip,
     id: crypto.randomUUID(),
+    sectionId: sectionForBar(project, splitBar).id,
     startBar: splitBar,
-    lengthBars: rightLength,
-    section: sectionForBar(project, splitBar),
+    length: rightLength,
+    section: sectionForBar(project, splitBar).type,
     notes: trimClipNotes(clip.notes, splitBar, rightLength),
     updatedAt: new Date().toISOString()
   });

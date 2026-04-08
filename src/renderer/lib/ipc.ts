@@ -1,5 +1,6 @@
 import JSZip from 'jszip';
 
+import { ensureProjectArrangement } from '@common/project';
 import type {
   AIResponse,
   AppInfo,
@@ -135,7 +136,7 @@ function createTrack(type: TrackType, overrides?: Partial<Track>): Track {
 function createBrowserProject(name = 'Untitled Project'): MusicProject {
   const now = new Date().toISOString();
 
-  return {
+  return ensureProjectArrangement({
     version: PROJECT_VERSION_VALUE,
     id: crypto.randomUUID(),
     name,
@@ -144,14 +145,20 @@ function createBrowserProject(name = 'Untitled Project'): MusicProject {
     bpm: 85,
     key: 'A Minor',
     timeSignature: '4/4',
-    durationBars: 32,
+    arrangement: [
+      { id: 'section-1-intro', type: 'intro', startBar: 1, length: 4 },
+      { id: 'section-2-verse', type: 'verse', startBar: 5, length: 8 },
+      { id: 'section-3-chorus', type: 'chorus', startBar: 13, length: 8 },
+      { id: 'section-4-outro', type: 'outro', startBar: 21, length: 4 }
+    ],
     tracks: [],
     metadata: {
       template: 'default',
       style: 'lofi',
       sceneLabels: ['intro', 'verse', 'chorus', 'bridge', 'outro']
-    }
-  };
+    },
+    durationBars: 32
+  });
 }
 
 function sanitizeFilename(name: string, extension: string): string {
@@ -232,7 +239,7 @@ async function serializeProject(project: MusicProject): Promise<Blob> {
     bpm: normalizedProject.bpm,
     key: normalizedProject.key,
     timeSignature: normalizedProject.timeSignature,
-    durationBars: normalizedProject.durationBars,
+    arrangement: normalizedProject.arrangement,
     tracks: normalizedProject.tracks,
     metadata: normalizedProject.metadata
   };

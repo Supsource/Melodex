@@ -1,3 +1,4 @@
+import { getProjectLength, normalizeArrangement } from '../common/project';
 import type {
   ArrangementSection,
   JsonValue,
@@ -340,10 +341,18 @@ function getFallbackProgression(
 }
 
 function resolveArrangement(project: MusicProject): ArrangementSectionConfig[] {
+  if (project.arrangement.length > 0) {
+    return normalizeArrangement(project).map((section) => ({
+      section: section.type,
+      barStart: section.startBar,
+      barLength: section.length
+    }));
+  }
+
   const sections = project.metadata.sections && typeof project.metadata.sections === 'object'
     ? project.metadata.sections as Partial<Record<ArrangementSection, SectionRecipe>>
     : {};
-  const defaults = generateSectionLengths(project.durationBars);
+  const defaults = generateSectionLengths(project.durationBars ?? getProjectLength(project));
   let barStart = 1;
   const arrangement: ArrangementSectionConfig[] = [];
 
@@ -360,7 +369,7 @@ function resolveArrangement(project: MusicProject): ArrangementSectionConfig[] {
   }
 
   if (arrangement.length === 0) {
-    arrangement.push({ section: 'verse', barStart: 1, barLength: Math.max(8, project.durationBars) });
+    arrangement.push({ section: 'verse', barStart: 1, barLength: Math.max(8, project.durationBars ?? getProjectLength(project)) });
   }
 
   return arrangement;
@@ -1386,7 +1395,7 @@ export function generateSongStructure(
     generationToken: _genToken
   };
   const existingTrackIds = new Set(project.tracks.map((track) => track.id));
-  const sectionLengths = generateSectionLengths(project.durationBars);
+  const sectionLengths = generateSectionLengths(project.durationBars ?? getProjectLength(project));
   const sectionTimeline = Object.entries(sectionLengths).reduce(
     (state, [section, barLength]) => {
       const typedSection = section as ArrangementSection;
@@ -1406,7 +1415,7 @@ export function generateSongStructure(
     }
   ).map;
   const arrangementPlan: ArrangementPlan = {
-    sections: generateArrangementPlan(style, mood, project.durationBars).sections.map((profile) => ({
+    sections: generateArrangementPlan(style, mood, project.durationBars ?? getProjectLength(project)).sections.map((profile) => ({
       ...profile,
       instrumentation: applySectionInstrumentVariation(
         sectionTimeline.get(profile.section) ?? {

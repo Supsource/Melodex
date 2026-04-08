@@ -1,0 +1,195 @@
+import type { ArrangementSection, Clip, MusicProject, Section, Track } from './types';
+
+const FALLBACK_SECTION_ORDER: ArrangementSection[] = ['intro', 'verse', 'chorus', 'bridge', 'outro'];
+
+interface LegacyArrangementBlock {
+  section: ArrangementSection;
+  barStart: number;
+  barLength: number;
+}
+
+function isArrangementSection(value: unknown): value is ArrangementSection {
+  return value === 'intro' || value === 'verse' || value === 'chorus' || value === 'bridge' || value === 'outro';
+}
+
+function isLegacyArrangementBlock(value: unknown): value is LegacyArrangementBlock {
+  if (typeof value !== 'object' || value === null) {
+    return false;
+  }
+
+  const candidate = value as Record<string, unknown>;
+  return (
+    isArrangementSection(candidate.section) &&
+    typeof candidate.barStart === 'number' &&
+    typeof candidate.barLength === 'number'
+  );
+}
+
+function coerceSectionLength(section: Pick<Section, 'length'> | LegacyArrangementBlock): number {
+  const rawLength = 'barLength' in section ? section.barLength : section.length;
+  return Math.max(1, Math.round(rawLength));
+}
+
+export function getClipLength(clip: Pick<Clip, 'length' | 'lengthBars' | 'barLength'>): number {
+  return Math.max(1, Math.round(clip.length ?? clip.lengthBars ?? clip.barLength ?? 1));
+}
+
+export function getClipStartBar(clip: Pick<Clip, 'startBar' | 'barStart'>): number {
+  return Math.max(1, Math.round(clip.startBar ?? clip.barStart ?? 1));
+}
+
+export function getSectionEndBar(section: Pick<Section, 'startBar' | 'length'>): number {
+  return section.startBar + Math.max(1, section.length);
+}
+
+export function getProjectLength(project: MusicProject): number {
+  const arrangement = normalizeArrangement(project);
+
+  if (arrangement.length === 0) {
+    return Math.max(1, Math.round(project.durationBars ?? 1));
+  }
+
+  return Math.max(...arrangement.map((section) => section.startBar + section.length - 1));
+}
+
+export function sortArrangement(arrangement: Section[]): Section[] {
+  return [...arrangement].sort((left, right) => left.startBar - right.startBar || left.length - right.length);
+}
+
+export function normalizeArrangement(project: Pick<MusicProject, 'arrangement' | 'metadata' | 'durationBars'>): Section[] {
+  if (Array.isArray(project.arrangement) && project.arrangement.length > 0) {
+    return sortArrangement(
+      project.arrangement
+        .filter((section): section is Section => (
+          typeof section?.id === 'string' &&
+          isArrangementSection(section.type) &&
+          typeof section.startBar === 'number' &&
+          typeof section.length === 'number'
+        ))
+        .map((section) => ({
+          ...section,
+          startBar: Math.max(1, Math.round(section.startBar)),
+          length: coerceSectionLength(section)
+        }))
+    );
+  }
+
+  const legacyArrangement: LegacyArrangementBlock[] = Array.isArray(project.metadata?.arrangement)
+    ? project.metadata.arrangement.reduce<LegacyArrangementBlock[]>((sections, entry) => {
+        if (isLegacyArrangementBlock(entry)) {
+          sections.push(entry);
+        }
+        return sections;
+      }, [])
+    : [];
+
+  if (legacyArrangement.length > 0) {
+    return sortArrangement(legacyArrangement.map((section, index) => ({
+      id: `section-${index + 1}-${section.section}`,
+      type: section.section,
+      startBar: Math.max(1, Math.round(section.barStart)),
+      length: coerceSectionLength(section)
+    })));
+  }
+
+  const totalBars = Math.max(8, Math.round(project.durationBars ?? 32));
+  const lengths: Record<ArrangementSection, number> = {
+    intro: 4,
+    verse: Math.max(8, Math.min(12, totalBars - 20)),
+    chorus: 8,
+    bridge: 4,
+    outro: 4
+  };
+
+  const arrangement: Section[] = [];
+  let startBar = 1;
+
+  for (const [index, type] of FALLBACK_SECTION_ORDER.entries()) {
+    const remainingBars = totalBars - startBar + 1;
+    if (remainingBars <= 0) {
+      break;
+    }
+
+    const length = type === 'bridge' && totalBars < 24
+      ? 0
+      : Math.min(lengths[type], remainingBars);
+
+    if (length <= 0) {
+      continue;
+    }
+
+    arrangement.push({
+      id: `section-${index + 1}-${type}`,
+      type,
+      startBar,
+      length
+    });
+    startBar += length;
+  }
+
+  if (arrangement.length === 0) {
+    arrangement.push({
+      id: 'section-1-verse',
+      type: 'verse',
+      startBar: 1,
+      length: totalBars
+    });
+  }
+
+  return arrangement;
+}
+
+export function findSectionById(project: Pick<MusicProject, 'arrangement' | 'metadata' | 'durationBars'>, sectionId: string): Section | undefined {
+  return normalizeArrangement(project).find((section) => section.id === sectionId);
+}
+
+export function findSectionAtBar(project: Pick<MusicProject, 'arrangement' | 'metadata' | 'durationBars'>, bar: number): Section | undefined {
+  return normalizeArrangement(project).find((section) => bar >= section.startBar && bar < section.startBar + section.length);
+}
+
+export function ensureProjectArrangement(project: MusicProject): MusicProject {
+  const arrangement = normalizeArrangement(project);
+
+  return {
+    ...project,
+    arrangement
+  };
+}
+
+export function normalizeClip<T extends Clip>(clip: T, trackId?: string, project?: Pick<MusicProject, 'arrangement' | 'metadata' | 'durationBars'>): T {
+  const startBar = getClipStartBar(clip);
+  const length = getClipLength(clip);
+  const section = project ? findSectionAtBar(project, startBar) : undefined;
+
+  return {
+    ...clip,
+    trackId: clip.trackId || trackId || '',
+    sectionId: clip.sectionId || section?.id || 'section-freeform',
+    startBar,
+    length,
+    lengthBars: length,
+    barStart: startBar,
+    barLength: length,
+    section: section?.type ?? clip.section ?? 'verse'
+  };
+}
+
+export function normalizeTrackClips(track: Track, project?: Pick<MusicProject, 'arrangement' | 'metadata' | 'durationBars'>): Track {
+  const clips = (track.clips ?? []).map((clip) => normalizeClip(clip, track.id, project));
+  const midiClips = (track.midiData?.clips ?? []).map((clip) => normalizeClip(clip, track.id, project));
+  const nextClips = clips.length > 0 ? clips : midiClips;
+
+  return track.midiData
+    ? {
+        ...track,
+        clips: nextClips,
+        midiData: {
+          ...track.midiData,
+          clips: nextClips
+        }
+      }
+    : {
+        ...track,
+        clips: nextClips
+      };
+}

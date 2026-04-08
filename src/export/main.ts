@@ -6,6 +6,7 @@ import * as Tone from 'tone';
 
 import { defaultInstrumentForTrackType } from '@common/audio';
 import { barsToSeconds, barsToTransportTime, getAudibleTracks, sanitizeExportName } from '@common/audioRender';
+import { getProjectLength } from '@common/project';
 import type {
   ExportProjectResult,
   ExportRendererRequest,
@@ -137,7 +138,7 @@ async function encodeMasterMp3(
 }
 
 async function renderOfflineBuffer(project: MusicProject, tracks: Track[]): Promise<AudioBuffer> {
-  const renderDuration = barsToSeconds(project.durationBars, project.bpm) + EXPORT_TAIL_SECONDS;
+  const renderDuration = barsToSeconds(getProjectLength(project), project.bpm) + EXPORT_TAIL_SECONDS;
 
   const rendered = await Tone.Offline(async () => {
     const transport = Tone.getTransport();

@@ -44,6 +44,10 @@ const ACTION_SCHEMA = z.object({
   type: z.enum([
     'create_song',
     'add_instrument',
+    'add_section',
+    'duplicate_section',
+    'extend_section',
+    'delete_section',
     'modify_section',
     'adjust_track',
     'change_tempo',
@@ -70,6 +74,7 @@ Required response shape:
   "actions": [
     {
       "type": "create_song | add_instrument | modify_section | adjust_track | change_tempo | change_key",
+      "type": "create_song | add_instrument | add_section | duplicate_section | extend_section | delete_section | modify_section | adjust_track | change_tempo | change_key",
       "parameters": { "..." : "..." },
       "reasoning": "one short sentence explaining the musical intent"
     }
@@ -91,6 +96,10 @@ Action rules:
 - Do not use Ambient, Pads or Lead, until and unless user asked to use it,
 - Use create_song when the prompt asks to create, build, generate, sketch, start, or make a beat/song/track.
 - Use add_instrument when a new instrument/layer/texture is requested.
+- Use add_section when the user wants a new structural block like "add a bridge" or "add a second chorus".
+- Use duplicate_section when the user wants a repeat like "repeat the verse" or "double the intro".
+- Use extend_section when the user wants a section to be longer.
+- Use delete_section when the user explicitly removes a section.
 - Use modify_section when the user wants a section bigger, softer, emptier, wider, more emotional, more energetic, etc.
 - Use adjust_track when changing the character of an existing part, such as punchier drums, warmer chords, deeper bass, or brighter pads.
 - Use change_tempo only when the user explicitly changes BPM or tempo.
@@ -414,6 +423,7 @@ function buildPromptContext(prompt: string, currentProject: MusicProject): strin
       key: currentProject.key,
       timeSignature: currentProject.timeSignature,
       durationBars: currentProject.durationBars,
+      arrangement: currentProject.arrangement,
       style: currentProject.metadata.style,
       mood: currentProject.metadata.mood,
       tracks: currentProject.tracks.map((track) => ({
@@ -506,6 +516,59 @@ function fallbackInterpretPrompt(prompt: string, currentProject: MusicProject, w
           : 'minimal motif that leaves space for the groove'
       }),
       reasoning: 'The prompt asks for a fresh arrangement plan.'
+    });
+  }
+
+  if (!asksForCreation && (lowered.includes('add a bridge') || lowered.includes('add bridge'))) {
+    actions.push({
+      type: 'add_section',
+      parameters: toJsonRecord({
+        sectionType: 'bridge',
+        length: 8,
+        after: 'chorus'
+      }),
+      reasoning: 'The prompt adds a new arrangement section.'
+    });
+  }
+
+  if (!asksForCreation && (lowered.includes('second chorus') || lowered.includes('add another chorus'))) {
+    actions.push({
+      type: 'add_section',
+      parameters: toJsonRecord({
+        sectionType: 'chorus',
+        length: 8,
+        after: 'chorus'
+      }),
+      reasoning: 'The prompt requests another chorus section.'
+    });
+  }
+
+  if (!asksForCreation && (lowered.includes('repeat the verse') || lowered.includes('double the intro') || lowered.includes('repeat verse'))) {
+    actions.push({
+      type: 'duplicate_section',
+      parameters: toJsonRecord({
+        section: lowered.includes('intro') ? 'intro' : 'verse'
+      }),
+      reasoning: 'The prompt requests a repeated section.'
+    });
+  }
+
+  if (!asksForCreation && (lowered.includes('extend the song') || lowered.includes('longer chorus') || lowered.includes('extend chorus'))) {
+    actions.push({
+      type: lowered.includes('song') ? 'add_section' : 'extend_section',
+      parameters: toJsonRecord(
+        lowered.includes('song')
+          ? {
+              sectionType: 'chorus',
+              length: 8,
+              after: 'chorus'
+            }
+          : {
+              section: 'chorus',
+              length: 4
+            }
+      ),
+      reasoning: 'The prompt asks for a longer arrangement structure.'
     });
   }
 
