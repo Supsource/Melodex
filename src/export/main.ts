@@ -14,7 +14,7 @@ import type {
   Track
 } from '@common/types';
 import { hasPlayableContent } from '@common/playback';
-import { buildVoiceMap, triggerVoice } from '@/services/audioGraph';
+import { buildVoiceMap, triggerVoiceAttack, triggerVoiceRelease } from '@/services/audioGraph';
 
 const SAMPLE_RATE = 44_100;
 const EXPORT_TAIL_SECONDS = 1.5;
@@ -163,8 +163,12 @@ async function renderOfflineBuffer(project: MusicProject, tracks: Track[]): Prom
       for (const clip of track.midiData?.clips ?? []) {
         for (const noteEvent of clip.notes) {
           transport.schedule((time) => {
-            triggerVoice(voice, noteEvent, project.bpm, time);
+            triggerVoiceAttack(voice, noteEvent, project.bpm, time);
           }, barsToTransportTime(noteEvent.time));
+
+          transport.schedule((time) => {
+            triggerVoiceRelease(voice, noteEvent, time);
+          }, barsToTransportTime(noteEvent.time + noteEvent.duration));
         }
       }
     }

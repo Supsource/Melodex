@@ -1,4 +1,8 @@
 import { contextBridge, ipcRenderer } from 'electron';
+import { existsSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import {
   type ExportProjectOptions,
@@ -14,9 +18,41 @@ import {
   type MusicProject
 } from '../src/common/types';
 
+const PRELOAD_DIR = dirname(fileURLToPath(import.meta.url));
+
+function resolveAssetPath(relativePath: string): string {
+  const normalizedPath = relativePath.replace(/^\/+/, '');
+  const candidates = [
+    resolve(PRELOAD_DIR, '../renderer', normalizedPath),
+    resolve(PRELOAD_DIR, '../../assets', normalizedPath),
+    resolve(process.cwd(), 'dist/renderer', normalizedPath),
+    resolve(process.cwd(), 'assets', normalizedPath)
+  ];
+
+  const resolvedPath = candidates.find((candidate) => existsSync(candidate));
+
+  if (!resolvedPath) {
+    throw new Error(`Unable to resolve asset file: ${relativePath}`);
+  }
+
+  return resolvedPath;
+}
+
 const bridge: ElectronBridge = {
   app: {
-    getInfo: () => ipcRenderer.invoke(IPC_CHANNELS.appGetInfo)
+    getInfo: () => ipcRenderer.invoke(IPC_CHANNELS.appGetInfo),
+    readAssetFile: async (relativePath: string) => {
+      const resolvedPath = resolveAssetPath(relativePath);
+      const file = await readFile(resolvedPath);
+
+      console.info('[Preload] Read asset file', {
+        relativePath,
+        resolvedPath,
+        bytes: file.byteLength
+      });
+
+      return new Uint8Array(file);
+    }
   },
   ai: {
     interpretPrompt: (prompt: string, project?: MusicProject) =>

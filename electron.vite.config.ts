@@ -32,7 +32,7 @@ export default defineConfig({
   },
   renderer: mergeConfig(rendererConfig, {
     root: resolve(__dirname),
-    publicDir: false,
+    publicDir: resolve(__dirname, 'assets'),
     build: {
       outDir: 'dist/renderer',
       rollupOptions: {

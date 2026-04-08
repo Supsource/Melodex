@@ -4,37 +4,22 @@ import { defaultInstrumentForTrackType } from '@common/audio';
 import { barsToSeconds, barsToTransportTime } from '@common/audioRender';
 import { getProjectLength } from '@common/project';
 import type { AudioEngineMode, AudioInstrumentId, AudioPlaybackState, MusicProject, Track } from '@common/types';
+import { getToneTransport, resumeNativeAudioContext } from '../../audio/engine/audioContext';
+import { instrumentManager } from '../../audio/engine/instrumentManager';
 import {
   buildVoiceMap,
-  createFallbackVoice,
   disposeVoice,
-  triggerVoice,
+  prepareVoiceInstrument,
+  triggerVoiceAttack,
+  triggerVoiceRelease,
   type TrackVoice
 } from './audioGraph';
 
 const PLAYHEAD_POLL_INTERVAL_MS = 50;
 
 function voiceMode(voices: Iterable<TrackVoice>): AudioEngineMode {
-  let hasSoundfont = false;
-  let hasFallback = false;
-
-  for (const voice of voices) {
-    if (voice.kind === 'soundfont') {
-      hasSoundfont = true;
-    } else {
-      hasFallback = true;
-    }
-  }
-
-  if (hasSoundfont && hasFallback) {
-    return 'mixed';
-  }
-
-  if (hasSoundfont) {
-    return 'soundfont';
-  }
-
-  return 'synth';
+  void voices;
+  return 'soundfont';
 }
 
 class AudioEngine {
@@ -51,14 +36,14 @@ class AudioEngine {
     isPlaying: false,
     isInitializing: false,
     isLoadingVoices: false,
-    engineMode: 'synth',
+    engineMode: 'soundfont',
     currentPlayhead: 0,
     currentTimeSeconds: 0
   };
 
   private subscribers = new Set<(state: AudioPlaybackState) => void>();
 
-  private readonly transport = Tone.getTransport();
+  private readonly transport = getToneTransport();
 
   private currentProject: MusicProject | null = null;
 
@@ -79,14 +64,13 @@ class AudioEngine {
     );
   }
 
-  private async buildPreferredVoices(project: MusicProject): Promise<Map<string, TrackVoice>> {
-    const transportDestination = (Tone.getContext().rawContext as AudioContext).destination;
+  private async buildTrackVoices(project: MusicProject): Promise<Map<string, TrackVoice>> {
     const tracks = project.tracks.map((track) => ({
       ...track,
       instrumentId: this.resolveTrackInstrument(track)
     }));
 
-    return buildVoiceMap(project, tracks, transportDestination, true);
+    return buildVoiceMap(project, tracks);
   }
 
   private clearPlayheadInterval(): void {
@@ -143,6 +127,7 @@ class AudioEngine {
     this.transport.stop();
     this.cancelScheduledEvents();
     this.disposeVoices();
+    void instrumentManager.stopAll(true);
     this.clearPlayheadInterval();
 
     this.publish({
@@ -152,17 +137,18 @@ class AudioEngine {
       isLoadingVoices: false,
       currentPlayhead: 0,
       currentTimeSeconds: 0,
-      engineMode: 'synth'
+      engineMode: 'soundfont'
     });
   }
 
-  private scheduleProject(project: MusicProject, preferredVoices?: Map<string, TrackVoice>): void {
+  private scheduleProject(project: MusicProject, voices: Map<string, TrackVoice>): void {
     const resumePlayback = this.transport.state === 'started';
     const resumeSeconds = this.transport.seconds;
 
     this.transport.stop();
     this.cancelScheduledEvents();
     this.disposeVoices();
+    void instrumentManager.stopAll(true);
 
     this.transport.bpm.value = project.bpm;
     this.transport.position = 0;
@@ -176,25 +162,25 @@ class AudioEngine {
         continue;
       }
 
-      const voice = preferredVoices?.get(track.id)
-        ?? createFallbackVoice(
-          {
-            ...track,
-            instrumentId: this.resolveTrackInstrument(track)
-          },
-          Tone.getContext().rawContext as AudioContext,
-          (Tone.getContext().rawContext as AudioContext).destination
-        );
+      const voice = voices.get(track.id);
+
+      if (!voice) {
+        continue;
+      }
 
       this.voices.set(track.id, voice);
 
       for (const clip of track.midiData?.clips ?? []) {
         for (const noteEvent of clip.notes) {
-          const eventId = this.transport.schedule((time) => {
-            triggerVoice(voice, noteEvent, project.bpm, time);
+          const attackEventId = this.transport.schedule((time) => {
+            triggerVoiceAttack(voice, noteEvent, project.bpm, time);
           }, barsToTransportTime(noteEvent.time));
 
-          this.scheduledEventIds.push(eventId);
+          const releaseEventId = this.transport.schedule((time) => {
+            triggerVoiceRelease(voice, noteEvent, time);
+          }, barsToTransportTime(noteEvent.time + noteEvent.duration));
+
+          this.scheduledEventIds.push(attackEventId, releaseEventId);
         }
       }
     }
@@ -214,6 +200,7 @@ class AudioEngine {
       ...this.clearErrorState(),
       isReady: true,
       isPlaying: resumePlayback,
+      isLoadingVoices: false,
       currentPlayhead: boundedSeconds / barsToSeconds(1, project.bpm),
       currentTimeSeconds: boundedSeconds,
       lastLoadedProjectId: project.id,
@@ -275,6 +262,12 @@ class AudioEngine {
 
     try {
       await Tone.start();
+      const context = await resumeNativeAudioContext();
+
+      console.info('[AudioEngine] Audio context initialized', {
+        contextState: context.state
+      });
+
       this.initialized = true;
       this.publish({
         ...this.clearErrorState(),
@@ -313,26 +306,76 @@ class AudioEngine {
       lastLoadedProjectId: project.id,
     });
 
-    this.scheduleProject(project);
-    console.log('[AudioEngine] Scheduled note counts', trackClipCounts);
+    try {
+      const voices = await this.buildTrackVoices(project);
 
-    // Soundfonts are treated as an enhancement layer. Playback is already armed
-    // with Tone synths while the higher-quality voices load in parallel.
-    void this.promoteSoundfonts(project, token);
+      if (token !== this.loadToken) {
+        voices.forEach((voice) => disposeVoice(voice));
+        return;
+      }
+
+      this.scheduleProject(project, voices);
+      console.log('[AudioEngine] Scheduled note counts', trackClipCounts);
+    } catch (error) {
+      this.publish({
+        ...this.state,
+        isLoadingVoices: false,
+        engineMode: 'soundfont',
+        error: error instanceof Error ? error.message : 'Unable to load project instruments.'
+      });
+      throw error;
+    }
   }
 
   async play(): Promise<void> {
-    await this.init();
+    try {
+      await this.init();
 
-    if (this.transport.state === 'started') {
-      return;
+      if (this.transport.state === 'started') {
+        return;
+      }
+
+      console.info('[AudioEngine] Preparing voices for playback', {
+        voiceCount: this.voices.size,
+        currentPlayhead: this.getPlayheadBars()
+      });
+
+      this.publish({
+        ...this.clearErrorState(),
+        isLoadingVoices: true
+      });
+
+      await Promise.all(
+        [...this.voices.values()].map(async (voice) => {
+          await prepareVoiceInstrument(voice);
+        })
+      );
+
+      const context = await resumeNativeAudioContext();
+
+      console.info('[AudioEngine] Starting transport', {
+        contextState: context.state,
+        transportSeconds: this.transport.seconds
+      });
+
+      this.transport.start();
+      this.publish({
+        ...this.clearErrorState(),
+        isPlaying: true,
+        isLoadingVoices: false
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Unable to start playback.';
+
+      console.error('[AudioEngine] Playback failed to start', error);
+      this.publish({
+        ...this.state,
+        isPlaying: false,
+        isLoadingVoices: false,
+        error: message
+      });
+      throw error;
     }
-
-    this.transport.start();
-    this.publish({
-      ...this.clearErrorState(),
-      isPlaying: true
-    });
   }
 
   pause(): void {
@@ -341,6 +384,7 @@ class AudioEngine {
     }
 
     this.transport.pause();
+    void instrumentManager.stopAll(true);
     this.publish({
       ...this.state,
       isPlaying: false
@@ -349,6 +393,7 @@ class AudioEngine {
 
   stop(): void {
     this.transport.stop();
+    void instrumentManager.stopAll(true);
     this.publish({
       ...this.state,
       isPlaying: false,
@@ -394,6 +439,7 @@ class AudioEngine {
     this.transport.stop();
     this.cancelScheduledEvents();
     this.disposeVoices();
+    void instrumentManager.stopAll(true);
     this.clearPlayheadInterval();
 
     this.publish({
@@ -401,15 +447,15 @@ class AudioEngine {
       isPlaying: false,
       isInitializing: false,
       isLoadingVoices: false,
-      engineMode: 'synth',
+      engineMode: 'soundfont',
       currentPlayhead: 0,
       currentTimeSeconds: 0
     });
   }
+
+  async resumeContext(): Promise<void> {
+    await resumeNativeAudioContext();
+  }
 }
 
-// When we move from CDN-hosted soundfonts to bundled assets or custom sample packs,
-// keep this class as the transport/scheduling layer and swap the per-track voice
-// factories. Tone.Sampler or a custom sample rack can slot into the same TrackVoice
-// model without changing MusicProject, MIDI clips, or store integration.
 export const audioEngine = new AudioEngine();

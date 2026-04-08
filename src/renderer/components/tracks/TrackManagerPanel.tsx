@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { ChevronDown, ChevronUp, Minus, PencilLine, Plus, SlidersHorizontal, Volume2, Waves } from 'lucide-react';
 
 import { shouldDisplayTrack } from '@common/tracks';
@@ -30,24 +30,17 @@ export function TrackManagerPanel({
   onRemoveTrack,
   onTrackChange
 }: TrackManagerPanelProps) {
-  const currentProject = useAppStore((state) => state.currentProject);
-  const tracks = currentProject?.tracks.filter(shouldDisplayTrack) ?? [];
+  const projectTracks = useAppStore((state) => state.currentProject?.tracks);
+  const tracks = useMemo(() => (projectTracks ?? []).filter(shouldDisplayTrack), [projectTracks]);
   const [nameDrafts, setNameDrafts] = useState<Record<string, string>>({});
-
-  useEffect(() => {
-    setNameDrafts((currentDrafts) => {
-      const nextDrafts: Record<string, string> = {};
-
-      tracks.forEach((track) => {
-        nextDrafts[track.id] = currentDrafts[track.id] ?? track.name;
-      });
-
-      return nextDrafts;
-    });
-  }, [tracks]);
 
   const commitTrackName = (trackId: string, fallbackName: string) => {
     const nextName = (nameDrafts[trackId] ?? fallbackName).trim() || fallbackName;
+
+    setNameDrafts((currentDrafts) => {
+      const { [trackId]: _removed, ...remainingDrafts } = currentDrafts;
+      return remainingDrafts;
+    });
 
     onTrackChange(trackId, (currentTrack) => ({
       ...currentTrack,

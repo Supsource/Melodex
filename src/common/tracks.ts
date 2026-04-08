@@ -2,7 +2,14 @@ import { ensureProjectArrangement, normalizeTrackClips } from './project';
 import type { Clip, MusicProject, Track } from './types';
 
 export function getTrackClips(track: Pick<Track, 'clips' | 'midiData'>): Clip[] {
-  return track.clips ?? track.midiData?.clips ?? [];
+  const topLevelClips = track.clips ?? [];
+  const midiClips = track.midiData?.clips ?? [];
+
+  if (topLevelClips.length === 0 && midiClips.length > 0) {
+    return midiClips;
+  }
+
+  return topLevelClips.length > 0 ? topLevelClips : midiClips;
 }
 
 export function setTrackClips(track: Track, clips: Clip[]): Track {
