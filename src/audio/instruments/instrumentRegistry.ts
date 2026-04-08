@@ -276,11 +276,76 @@ const instrumentDefinitions = INSTRUMENT_GROUPS.flatMap((group) =>
   group.names.map((name, index) => createDefinition(group, name, index))
 );
 
-export const instrumentRegistry: Record<string, InstrumentDefinition> = Object.fromEntries(
+const generatedInstrumentRegistry: Record<string, InstrumentDefinition> = Object.fromEntries(
   instrumentDefinitions.map((definition) => [definition.id, definition])
 );
 
-const registryIds = new Set(Object.keys(instrumentRegistry));
+const LEGACY_INSTRUMENT_DEFINITIONS: Partial<Record<LegacyInstrumentId, InstrumentDefinition>> = {
+  rhodes: { id: 'rhodes', name: 'Rhodes', type: 'soundfont', category: 'piano', programNumber: 4 },
+  detunedPiano: { id: 'detunedPiano', name: 'Detuned Piano', type: 'soundfont', category: 'piano', programNumber: 1 },
+  feltPiano: { id: 'feltPiano', name: 'Felt Piano', type: 'soundfont', category: 'piano', programNumber: 0 },
+  grandPiano: { id: 'grandPiano', name: 'Grand Piano', type: 'soundfont', category: 'piano', programNumber: 0 },
+  jazzPiano: { id: 'jazzPiano', name: 'Jazz Piano', type: 'soundfont', category: 'piano', programNumber: 2 },
+  harmonium: { id: 'harmonium', name: 'Harmonium', type: 'soundfont', category: 'piano', programNumber: 19 },
+  organ: { id: 'organ', name: 'Organ', type: 'soundfont', category: 'piano', programNumber: 16 },
+  rockOrgan: { id: 'rockOrgan', name: 'Rock Organ', type: 'soundfont', category: 'piano', programNumber: 17 },
+  hiphopKeys: { id: 'hiphopKeys', name: 'Hip Hop Keys', type: 'soundfont', category: 'piano', programNumber: 5 },
+  uprightBass: { id: 'uprightBass', name: 'Upright Bass', type: 'soundfont', category: 'bass', programNumber: 32 },
+  lofiSubBass: { id: 'lofiSubBass', name: 'Lo-Fi Sub Bass', type: 'soundfont', category: 'bass', programNumber: 38 },
+  warmTapeBass: { id: 'warmTapeBass', name: 'Warm Tape Bass', type: 'soundfont', category: 'bass', programNumber: 33 },
+  '808Bass': { id: '808Bass', name: '808 Bass', type: 'soundfont', category: 'bass', programNumber: 38 },
+  distortedSub: { id: 'distortedSub', name: 'Distorted Sub', type: 'soundfont', category: 'bass', programNumber: 39 },
+  slideBass: { id: 'slideBass', name: 'Slide Bass', type: 'soundfont', category: 'bass', programNumber: 38 },
+  futureBass: { id: 'futureBass', name: 'Future Bass', type: 'soundfont', category: 'bass', programNumber: 39 },
+  sawBass: { id: 'sawBass', name: 'Saw Bass', type: 'soundfont', category: 'bass', programNumber: 38 },
+  reeseBass: { id: 'reeseBass', name: 'Reese Bass', type: 'soundfont', category: 'bass', programNumber: 39 },
+  indianViolin: { id: 'indianViolin', name: 'Indian Violin', type: 'soundfont', category: 'strings', programNumber: 40 },
+  stringEnsemble: { id: 'stringEnsemble', name: 'String Ensemble', type: 'soundfont', category: 'strings', programNumber: 48 },
+  lowStrings: { id: 'lowStrings', name: 'Low Strings', type: 'soundfont', category: 'strings', programNumber: 42 },
+  highStrings: { id: 'highStrings', name: 'High Strings', type: 'soundfont', category: 'strings', programNumber: 40 },
+  stringStaccato: { id: 'stringStaccato', name: 'String Staccato', type: 'soundfont', category: 'strings', programNumber: 45 },
+  cinematicBrass: { id: 'cinematicBrass', name: 'Cinematic Brass', type: 'soundfont', category: 'brass', programNumber: 61 },
+  hornEnsemble: { id: 'hornEnsemble', name: 'Horn Ensemble', type: 'soundfont', category: 'brass', programNumber: 60 },
+  trumpet: { id: 'trumpet', name: 'Trumpet', type: 'soundfont', category: 'brass', programNumber: 56 },
+  trombone: { id: 'trombone', name: 'Trombone', type: 'soundfont', category: 'brass', programNumber: 57 },
+  saxophone: { id: 'saxophone', name: 'Saxophone', type: 'soundfont', category: 'leads', programNumber: 64 },
+  maleChoir: { id: 'maleChoir', name: 'Male Choir', type: 'soundfont', category: 'pads', programNumber: 91 },
+  femaleChoir: { id: 'femaleChoir', name: 'Female Choir', type: 'soundfont', category: 'pads', programNumber: 92 },
+  bansuriFlute: { id: 'bansuriFlute', name: 'Bansuri Flute', type: 'soundfont', category: 'leads', programNumber: 73 },
+  panFlute: { id: 'panFlute', name: 'Pan Flute', type: 'soundfont', category: 'leads', programNumber: 75 },
+  shehnai: { id: 'shehnai', name: 'Shehnai', type: 'soundfont', category: 'leads', programNumber: 111 },
+  trapLead: { id: 'trapLead', name: 'Trap Lead', type: 'soundfont', category: 'leads', programNumber: 81 },
+  bellLead: { id: 'bellLead', name: 'Bell Lead', type: 'soundfont', category: 'leads', programNumber: 98 },
+  squareLead: { id: 'squareLead', name: 'Square Lead', type: 'soundfont', category: 'leads', programNumber: 80 },
+  supersawLead: { id: 'supersawLead', name: 'Supersaw Lead', type: 'soundfont', category: 'leads', programNumber: 81 },
+  pluckyLead: { id: 'pluckyLead', name: 'Plucky Lead', type: 'soundfont', category: 'plucks', programNumber: 10 },
+  festivalLead: { id: 'festivalLead', name: 'Festival Lead', type: 'soundfont', category: 'leads', programNumber: 82 },
+  ambientPad: { id: 'ambientPad', name: 'Ambient Pad', type: 'soundfont', category: 'pads', programNumber: 88 },
+  darkPad: { id: 'darkPad', name: 'Dark Pad', type: 'soundfont', category: 'pads', programNumber: 89 },
+  atmosPad: { id: 'atmosPad', name: 'Atmos Pad', type: 'soundfont', category: 'pads', programNumber: 90 },
+  evolvingPad: { id: 'evolvingPad', name: 'Evolving Pad', type: 'soundfont', category: 'pads', programNumber: 95 },
+  spacePad: { id: 'spacePad', name: 'Space Pad', type: 'soundfont', category: 'pads', programNumber: 92 },
+  shimmerPad: { id: 'shimmerPad', name: 'Shimmer Pad', type: 'soundfont', category: 'pads', programNumber: 94 },
+  granularPad: { id: 'granularPad', name: 'Granular Pad', type: 'soundfont', category: 'pads', programNumber: 95 },
+  sidechainPad: { id: 'sidechainPad', name: 'Sidechain Pad', type: 'soundfont', category: 'pads', programNumber: 89 },
+  airyPad: { id: 'airyPad', name: 'Airy Pad', type: 'soundfont', category: 'pads', programNumber: 93 },
+  impactBoom: { id: 'impactBoom', name: 'Impact Boom', type: 'soundfont', category: 'fx', programNumber: 116 },
+  riser: { id: 'riser', name: 'Riser', type: 'soundfont', category: 'fx', programNumber: 99 },
+  reverseHit: { id: 'reverseHit', name: 'Reverse Hit', type: 'soundfont', category: 'fx', programNumber: 103 },
+  windTexture: { id: 'windTexture', name: 'Wind Texture', type: 'soundfont', category: 'ambient', programNumber: 97 },
+  oceanWaves: { id: 'oceanWaves', name: 'Ocean Waves', type: 'soundfont', category: 'ambient', programNumber: 122 },
+  spaceDrone: { id: 'spaceDrone', name: 'Space Drone', type: 'soundfont', category: 'ambient', programNumber: 99 },
+  atmosDrone: { id: 'atmosDrone', name: 'Atmos Drone', type: 'soundfont', category: 'ambient', programNumber: 98 }
+};
+
+export const instrumentRegistry: Record<string, InstrumentDefinition> = {
+  ...generatedInstrumentRegistry,
+  ...Object.fromEntries(
+    Object.entries(LEGACY_INSTRUMENT_DEFINITIONS).filter((entry): entry is [string, InstrumentDefinition] => Boolean(entry[1]))
+  )
+};
+
+const registryIds = new Set(Object.keys(generatedInstrumentRegistry));
 const legacyIds = new Set<string>(LEGACY_INSTRUMENT_IDS);
 
 export function isInstrumentCategory(value: string): value is InstrumentCategory {
