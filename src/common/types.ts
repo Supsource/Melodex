@@ -1,3 +1,5 @@
+import type { InstrumentId as RegistryInstrumentId } from '../audio/instruments/instrumentRegistry';
+
 export const PROJECT_VERSION = '1.0' as const;
 
 export const IPC_CHANNELS = {
@@ -66,6 +68,8 @@ export type MusicStyle = CoreStyle | 'bollywood' | 'edm' | 'jazz' | 'rock' | 'am
 
 export type ArrangementSection = 'intro' | 'verse' | 'chorus' | 'bridge' | 'outro';
 
+export type AudioInstrumentId = RegistryInstrumentId;
+
 export type ActionType =
   | 'create_song'
   | 'add_instrument'
@@ -80,135 +84,6 @@ export type ActionType =
 
 export type JsonPrimitive = string | number | boolean | null;
 export type JsonValue = JsonPrimitive | JsonValue[] | { [key: string]: JsonValue };
-
-export type AudioInstrumentId =
-  | 'acoustic_grand_piano'
-  | 'electric_bass_finger'
-  | 'pad_2_warm'
-  | 'string_ensemble_1'
-  | 'acoustic_guitar_nylon'
-  | 'electric_guitar_clean'
-  | 'choir_aahs'
-  | 'fx_4_atmosphere'
-  | 'synth_drum'
-  | 'fallback_drums'
-  | 'fallback_bass'
-  | 'fallback_piano'
-  | 'fallback_pad'
-  | 'fallback_lead'
-  | 'fallback_percussion'
-  | 'fallback_strings'
-  | 'fallback_guitar'
-  | 'fallback_ambient'
-  | 'fallback_vocals'
-  | 'fallback_fx'
-  | 'fallback_generic'
-  | 'vinylKit'
-  | 'dustyDrums'
-  | 'lofiBreakbeat'
-  | 'lofiSubBass'
-  | 'warmTapeBass'
-  | 'rhodes'
-  | 'detunedPiano'
-  | 'feltPiano'
-  | 'warmPad'
-  | 'analogPad'
-  | 'tapePad'
-  | 'jazzGuitar'
-  | 'lofiBell'
-  | 'softLead'
-  | 'vinylNoise'
-  | 'tapeHiss'
-  | 'rainAmbience'
-  | 'tabla'
-  | 'dholak'
-  | 'mridangam'
-  | 'ghatam'
-  | 'kanjira'
-  | 'bollywoodStrings'
-  | 'indianViolin'
-  | 'sarangi'
-  | 'tanpura'
-  | 'bansuriFlute'
-  | 'shehnai'
-  | 'sitar'
-  | 'santoor'
-  | 'acousticBollywoodGuitar'
-  | 'harmonium'
-  | 'cinematicDrums'
-  | 'epicTaikos'
-  | 'hybridDrums'
-  | 'lowStrings'
-  | 'highStrings'
-  | 'stringEnsemble'
-  | 'stringStaccato'
-  | 'cinematicBrass'
-  | 'hornEnsemble'
-  | 'maleChoir'
-  | 'femaleChoir'
-  | 'darkPad'
-  | 'atmosPad'
-  | 'evolvingPad'
-  | 'impactBoom'
-  | 'riser'
-  | 'reverseHit'
-  | 'trapKit'
-  | 'boomBapKit'
-  | '808Drums'
-  | '808Bass'
-  | 'distortedSub'
-  | 'slideBass'
-  | 'trapLead'
-  | 'bellLead'
-  | 'squareLead'
-  | 'hiphopKeys'
-  | 'darkTrapPad'
-  | 'vintagePad'
-  | 'edmKick'
-  | 'houseKit'
-  | 'bigRoomKit'
-  | 'futureBass'
-  | 'sawBass'
-  | 'reeseBass'
-  | 'supersawLead'
-  | 'pluckyLead'
-  | 'festivalLead'
-  | 'sidechainPad'
-  | 'airyPad'
-  | 'jazzBrushKit'
-  | 'swingKit'
-  | 'uprightBass'
-  | 'grandPiano'
-  | 'jazzPiano'
-  | 'hollowBodyGuitar'
-  | 'saxophone'
-  | 'trumpet'
-  | 'trombone'
-  | 'organ'
-  | 'rockKit'
-  | 'arenaDrums'
-  | 'rockBass'
-  | 'distortedGuitar'
-  | 'leadElectricGuitar'
-  | 'rhythmElectricGuitar'
-  | 'rockOrgan'
-  | 'synthLead'
-  | 'ambientPad'
-  | 'spacePad'
-  | 'shimmerPad'
-  | 'granularPad'
-  | 'windTexture'
-  | 'oceanWaves'
-  | 'spaceDrone'
-  | 'atmosDrone'
-  | 'djembe'
-  | 'udu'
-  | 'cajon'
-  | 'koto'
-  | 'erhu'
-  | 'oud'
-  | 'balalaika'
-  | 'panFlute';
 
 export type AudioEngineMode = 'soundfont' | 'synth' | 'mixed';
 
@@ -412,6 +287,7 @@ export interface ExportWriteFileRequest {
 export interface DesktopBridge {
   app: {
     getInfo: () => Promise<AppInfo>;
+    readAssetFile?: (relativePath: string) => Promise<Uint8Array>;
   };
   project: {
     newProject: () => Promise<IpcResult<MusicProject | null>>;

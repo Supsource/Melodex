@@ -325,6 +325,9 @@ const fallbackBridge: DesktopBridge = {
         version: 'dev',
         platform: 'darwin'
       };
+    },
+    async readAssetFile(_relativePath: string): Promise<Uint8Array> {
+      throw new Error('Asset file access is unavailable in browser mode.');
     }
   },
   project: {
