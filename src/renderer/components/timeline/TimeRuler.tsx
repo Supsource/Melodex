@@ -3,7 +3,6 @@ import type { MusicProject } from '@common/types';
 import {
   LANE_INSET_PX,
   type VisibleBarRange,
-  parseTimeSignature,
   pixelsPerBar
 } from './timelineMath';
 
@@ -20,9 +19,10 @@ export function TimeRuler({
   zoomLevel,
   onSeek
 }: TimeRulerProps) {
-  const signature = parseTimeSignature(project.timeSignature);
   const barWidth = pixelsPerBar(zoomLevel);
   const totalWidth = project.durationBars * barWidth;
+  const beatWidth = barWidth / 4;
+  const showBeatLines = beatWidth >= 18;
 
   const visibleBarNumbers = Array.from(
     { length: Math.max(0, visibleBars.endBar - visibleBars.startBar + 1) },
@@ -30,7 +30,7 @@ export function TimeRuler({
   );
 
   return (
-    <div className="sticky top-0 z-20 h-11 border-b border-white/6 bg-[linear-gradient(180deg,#1d2024,#17191d)]">
+    <div className="sticky top-0 z-20 h-11 border-b border-white/6 bg-[linear-gradient(180deg,#1a1d21,#14171a)]">
       <div
         className="absolute inset-y-0"
         style={{
@@ -49,15 +49,19 @@ export function TimeRuler({
               width: `${barWidth}px`
             }}
           >
-            <div className="absolute inset-y-0 left-0 w-px bg-white/8 transition group-hover:bg-white/18" />
-            <div className="pointer-events-none absolute left-0 top-1/2 flex -translate-y-1/2 flex-col">
-              <span className="text-[11px] font-medium text-foreground/84 transition group-hover:text-foreground">
-                {String(barNumber).padStart(2, '0')}
-              </span>
-              <span className="text-[8px] uppercase tracking-[0.2em] text-muted-foreground">
-                {signature.beatsPerBar}/{signature.beatUnit}
-              </span>
-            </div>
+            <div className="absolute inset-y-0 left-0 w-px bg-white/[0.35] transition group-hover:bg-white/[0.5]" />
+            {showBeatLines
+              ? [1, 2, 3].map((beat) => (
+                  <div
+                    key={`ruler-beat-${barNumber}-${beat}`}
+                    className="absolute top-4 bottom-0 w-px bg-white/[0.08]"
+                    style={{ left: `${beat * beatWidth}px` }}
+                  />
+                ))
+              : null}
+            <span className="pointer-events-none absolute left-2 top-1.5 text-[11px] font-medium text-foreground/88 transition group-hover:text-foreground">
+              {barNumber}
+            </span>
           </button>
         ))}
       </div>
