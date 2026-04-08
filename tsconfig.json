@@ -25,16 +25,15 @@
       "node",
       "vite/client"
     ],
-    "baseUrl": ".",
     "paths": {
       "@/*": [
-        "src/renderer/*"
+        "./src/renderer/*"
       ],
       "@common/*": [
-        "src/common/*"
+        "./src/common/*"
       ],
       "@services/*": [
-        "src/services/*"
+        "./src/services/*"
       ]
     }
   },
