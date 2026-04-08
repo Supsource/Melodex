@@ -241,13 +241,17 @@ class AudioEngine {
     }
 
     this.scheduleProject(project, soundfontVoices);
+    const baseState = soundfontVoices.size < audibleTrackCount
+      ? {
+          ...this.state,
+          error: 'Loaded partial soundfonts — blended with synth fallback.'
+        }
+      : this.clearErrorState();
+
     this.publish({
-      ...this.state,
+      ...baseState,
       isLoadingVoices: false,
-      engineMode: voiceMode(this.voices.values()),
-      ...(soundfontVoices.size < audibleTrackCount
-        ? { error: 'Loaded partial soundfonts — blended with synth fallback.' }
-        : this.clearErrorState())
+      engineMode: voiceMode(this.voices.values())
     });
   }
 
