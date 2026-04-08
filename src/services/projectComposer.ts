@@ -1,5 +1,6 @@
 import { defaultInstrumentForTrackType } from '../common/audio';
 import { shiftClipNotes, syncClipFields } from '../common/clips';
+import { arrangementFromUnknown, ensureProjectArrangement } from '../common/project';
 import { cleanupProjectTracks, getTrackClips, setTrackClips, syncProjectTracks } from '../common/tracks';
 import type { ArrangementSection, JsonValue, MusicAction, MusicProject, MusicStyle, Section, Track, TrackMidiData, TrackType } from '../common/types';
 import { ensureArrangement, generateProjectMidi } from './midiGenerator';
@@ -588,23 +589,23 @@ function createDefaultTrack(type: TrackType = 'other', style: MusicStyle = 'lofi
 function recommendedTrackTypesForStyle(style: MusicStyle): TrackType[] {
   switch (style) {
     case 'cinematic':
-      return ['drums', 'strings', 'piano', 'pads'];
+      return ['percussion', 'strings', 'piano', 'vocals', 'pads', 'fx'];
     case 'rock':
-      return ['drums', 'bass', 'guitar', 'lead'];
+      return ['drums', 'bass', 'guitar', 'lead', 'piano'];
     case 'jazz':
-      return ['drums', 'bass', 'piano', 'lead'];
+      return ['drums', 'bass', 'piano', 'guitar', 'lead'];
     case 'ambient':
-      return ['pads', 'bass', 'fx'];
+      return ['pads', 'strings', 'lead', 'ambient', 'fx'];
     case 'world':
     case 'bollywood':
-      return ['percussion', 'bass', 'strings', 'lead'];
+      return ['percussion', 'bass', 'strings', 'lead', 'piano'];
     case 'edm':
-      return ['drums', 'bass', 'lead', 'pads'];
+      return ['drums', 'bass', 'lead', 'pads', 'fx'];
     case 'hiphop':
-      return ['drums', 'bass', 'piano', 'lead'];
+      return ['drums', 'bass', 'piano', 'lead', 'pads', 'percussion'];
     case 'lofi':
     default:
-      return ['drums', 'bass', 'piano', 'pads'];
+      return ['drums', 'bass', 'piano', 'pads', 'guitar', 'ambient'];
   }
 }
 
@@ -870,6 +871,10 @@ export function applyActionsToProject(
         if (typeof parameters.lengthBars === 'number') {
           nextProject.durationBars = Math.max(16, Math.round(parameters.lengthBars));
         }
+        const requestedArrangement = arrangementFromUnknown(parameters.arrangement);
+        if (requestedArrangement.length > 0) {
+          nextProject.arrangement = requestedArrangement;
+        }
 
         const instruments = inferCreateSongTrackTypes(nextProject, parameters);
         nextProject.tracks = nextProject.tracks.filter((track) => instruments.includes(track.type));
@@ -1017,16 +1022,17 @@ export function applyActionsToProject(
     ...nextProject.metadata,
     ...stateToMetadata(projectState)
   };
+  const normalizedProject = ensureProjectArrangement(nextProject);
 
   const regenerationTimestamp = new Date().toISOString();
   const affectedTrackIds = regenerateAll
-    ? new Set(nextProject.tracks.map((track) => track.id))
+    ? new Set(normalizedProject.tracks.map((track) => track.id))
     : targetTrackIds.size > 0
       ? new Set(targetTrackIds)
       : undefined;
 
   if (affectedTrackIds) {
-    clearMidiForTracks(nextProject, affectedTrackIds);
+    clearMidiForTracks(normalizedProject, affectedTrackIds);
   }
 
   // Only honour an AI-suggested chord progression when the user explicitly named
@@ -1050,13 +1056,13 @@ export function applyActionsToProject(
     };
     // Re-apply clean state to project metadata so the stripped progression
     // is not persisted and re-injected on the next generation.
-    nextProject.metadata = {
-      ...nextProject.metadata,
+    normalizedProject.metadata = {
+      ...normalizedProject.metadata,
       ...stateToMetadata(projectState)
     };
   }
 
-  const generatedProject = cleanupProjectTracks(syncProjectTracks(generateProjectMidi(nextProject, {
+  const generatedProject = cleanupProjectTracks(syncProjectTracks(generateProjectMidi(normalizedProject, {
     style: projectState.style,
     mood: projectState.mood,
     harmonicStyle: projectState.harmonicStyle,

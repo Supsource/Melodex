@@ -1,4 +1,5 @@
 import { getProjectLength, normalizeArrangement } from '../common/project';
+import { getTrackClips } from '../common/tracks';
 import type {
   ArrangementSection,
   JsonValue,
@@ -18,23 +19,18 @@ import {
   createGenerationToken,
   coreStyleFor,
   pickVariation,
-  pickArrangementTemplate,
   pickEnergyCurve,
   MELODY_RHYTHM_SHAPES,
   CHORD_RHYTHM_PATTERNS,
   ENERGY_CURVE_SECTIONS
 } from '../musicEngine/generationVariation';
 import {
-  chordProgressions,
   drumPatterns,
   bassGrooves,
-  melodyMotifs,
-  sectionArrangement,
-  optionalSectionArrangement
+  melodyMotifs
 } from '../musicTheory';
 import { generateSectionInstrumentation } from '../musicEngine/sectionInstrumentation';
-import { generateTrackMidi } from '../music/midiGenerators';
-import { chordSymbolsFromProgression, getChordProgression } from '../music/musicTheory';
+import { pickChordProgression } from '../musicEngine/generationVariation';
 
 /**
  * Module-level song state — set once at the top of generateSongStructure().
@@ -52,6 +48,7 @@ let _energyCurve: number[] = [0.72, 0.86, 1.00, 0.84, 0.62];
 let _preChorusSections = new Set<ArrangementSection>();
 
 interface ArrangementSectionConfig {
+  id: string;
   section: ArrangementSection;
   barStart: number;
   barLength: number;
@@ -334,15 +331,37 @@ function parseChordSymbol(symbol: string, key: ReturnType<typeof parseKey>, octa
 function getFallbackProgression(
   key: ReturnType<typeof parseKey>,
   harmonicStyle: 'standard' | 'jazzy',
-  style: MusicStyle = 'lofi'
+  style: MusicStyle = 'lofi',
+  mood: TrackGenerationState['mood'] = 'chill'
 ): string[] {
-  const stylePool = (chordProgressions as any)[style] ?? chordProgressions.lofi;
-  return pickVariation(stylePool, _genToken, `prog:${style}:${key.tonic}`);
+  const progression = pickChordProgression(
+    key.tonic,
+    key.isMinor,
+    `${_genToken}:${style}:${mood}:${harmonicStyle}`,
+    style
+  );
+
+  if (harmonicStyle !== 'jazzy') {
+    return progression;
+  }
+
+  return progression.map((symbol, index) => {
+    if (/\d/.test(symbol)) {
+      return symbol;
+    }
+
+    if (index % 2 === 0) {
+      return symbol.endsWith('m') ? `${symbol}9` : `${symbol}maj7`;
+    }
+
+    return symbol.endsWith('m') ? `${symbol}7` : `${symbol}9`;
+  });
 }
 
 function resolveArrangement(project: MusicProject): ArrangementSectionConfig[] {
   if (project.arrangement.length > 0) {
     return normalizeArrangement(project).map((section) => ({
+      id: section.id,
       section: section.type,
       barStart: section.startBar,
       barLength: section.length
@@ -364,12 +383,12 @@ function resolveArrangement(project: MusicProject): ArrangementSectionConfig[] {
       continue;
     }
 
-    arrangement.push({ section, barStart, barLength });
+    arrangement.push({ id: `section-${arrangement.length + 1}-${section}`, section, barStart, barLength });
     barStart += barLength;
   }
 
   if (arrangement.length === 0) {
-    arrangement.push({ section: 'verse', barStart: 1, barLength: Math.max(8, project.durationBars ?? getProjectLength(project)) });
+    arrangement.push({ id: 'section-1-verse', section: 'verse', barStart: 1, barLength: Math.max(8, project.durationBars ?? getProjectLength(project)) });
   }
 
   return arrangement;
@@ -603,6 +622,7 @@ function createClip(section: ArrangementSectionConfig, pattern: string, notes: M
   return syncClipFields({
     id: crypto.randomUUID(),
     trackId: '',
+    sectionId: section.id,
     startBar: section.barStart,
     lengthBars: section.barLength,
     section: section.section,
@@ -610,15 +630,6 @@ function createClip(section: ArrangementSectionConfig, pattern: string, notes: M
     notes,
     updatedAt: new Date().toISOString()
   });
-}
-
-function ruleNoteToMidiEvent(section: ArrangementSectionConfig, noteEvent: { time: number; pitch: number; duration: number; velocity: number }): MidiNoteEvent {
-  return note(
-    noteEvent.pitch,
-    section.barStart - 1 + noteEvent.time,
-    noteEvent.duration,
-    noteEvent.velocity
-  );
 }
 
 function noteCount(clips: MidiClip[]): number {
@@ -1315,6 +1326,10 @@ function clipPatternName(track: Track, section: ArrangementSectionConfig, state:
   return `ai-${section.section}-${track.type}`;
 }
 
+function isSyntheticEmptyClip(clip: MidiClip): boolean {
+  return clip.notes.length === 0 && clip.pattern.startsWith('empty-');
+}
+
 function buildSectionClip(
   track: Track,
   section: ArrangementSectionConfig,
@@ -1322,27 +1337,37 @@ function buildSectionClip(
   key: ReturnType<typeof parseKey>,
   progression: string[],
   plan: ArrangementPlan
-): MidiClip {
+): MidiClip | null {
   const profile = arrangementProfile(plan, section.section);
+
+  if (!trackIsActive(track, profile)) {
+    return null;
+  }
+
   const state = sectionState(baseState, section.section, profile);
   const pattern = clipPatternName(track, section, state, profile);
-  const ruleNotes = generateTrackMidi(
-    track.type,
-    section.section,
-    `${key.tonic} ${key.isMinor ? 'minor' : 'major'}`,
-    state.style,
-    section.barLength,
-    {
-      seed: `${_genToken}:${track.id}:${section.section}:${section.barStart}`,
-      progression,
-      intensity: state.intensity,
-      noteDensity: state.noteDensity,
-      drumComplexity: state.drumComplexity
-    }
-  );
+  const rawNotes =
+    track.type === 'drums' || track.type === 'kick' || track.type === 'snare' || track.type === 'hihat' || track.type === 'clap'
+      ? generateDrumNotes(section, state)
+      : track.type === 'percussion'
+        ? generatePercussionNotes(section, state)
+        : track.type === 'bass' || track.type === 'sub_bass' || track.type === 'synth_bass'
+          ? generateBassNotes(section, state, key, progression)
+          : track.type === 'piano' || track.type === 'electric_piano' || track.type === 'organ'
+            ? generateChordNotes(section, state, key, progression)
+            : track.type === 'guitar' || track.type === 'acoustic_guitar' || track.type === 'electric_guitar'
+              ? generateGuitarNotes(section, state, key, progression)
+              : track.type === 'lead' || track.type === 'synth_lead' || track.type === 'pluck' || track.type === 'vocals'
+                ? generateLeadNotes(section, state, key, progression)
+                : track.type === 'strings' || track.type === 'violin' || track.type === 'cello' || track.type === 'pads' || track.type === 'ambient_pad' || track.type === 'choir_pad' || track.type === 'synth'
+                  ? generateTextureNotes(track, section, state, key, progression)
+                  : track.type === 'ambient'
+                    ? generateAmbientNotes(section, state, key, progression)
+                    : generateFxNotes(section, state, key);
+  const notes = humanizeClipNotes(track, section, state, rawNotes);
 
   return syncClipFields({
-    ...createClip(section, pattern, ruleNotes.map((noteEvent) => ruleNoteToMidiEvent(section, noteEvent))),
+    ...createClip(section, pattern, notes),
     trackId: track.id
   });
 }
@@ -1356,8 +1381,34 @@ function mergeClips(existing: MidiClip[], incoming: MidiClip[], targetSections?:
   return [...keep, ...incoming].sort((a, b) => a.barStart - b.barStart);
 }
 
+function stripSyntheticEmptyClips(project: MusicProject): MusicProject {
+  return {
+    ...project,
+    tracks: project.tracks.map((track) => {
+      const clips = getTrackClips(track)
+        .filter((clip) => !isSyntheticEmptyClip(clip))
+        .sort((a, b) => a.startBar - b.startBar);
+
+      return {
+        ...track,
+        clips,
+        midiData: {
+          ...(track.midiData ?? {}),
+          clips
+        }
+      };
+    })
+  };
+}
+
 export function ensureArrangement(project: MusicProject): ArrangementSectionConfig[] {
   const arrangement = resolveArrangement(project);
+  project.arrangement = arrangement.map((section) => ({
+    id: section.id,
+    type: section.section,
+    startBar: section.barStart,
+    length: section.barLength
+  }));
   project.metadata.arrangement = arrangement.map((section) => ({
     section: section.section,
     barStart: section.barStart,
@@ -1400,6 +1451,7 @@ export function generateSongStructure(
     (state, [section, barLength]) => {
       const typedSection = section as ArrangementSection;
       state.map.set(typedSection, {
+        id: `profile-${typedSection}`,
         section: typedSection,
         barStart: state.barStart,
         barLength
@@ -1419,6 +1471,7 @@ export function generateSongStructure(
       ...profile,
       instrumentation: applySectionInstrumentVariation(
         sectionTimeline.get(profile.section) ?? {
+          id: `profile-${profile.section}`,
           section: profile.section,
           barStart: 1,
           barLength: sectionLengths[profile.section]
@@ -1437,11 +1490,7 @@ export function generateSongStructure(
   const arrangement = ensureArrangement(workingProject);
   const key = parseKey(project.key);
 
-  // Pick an arrangement template so every generation call has a distinct song structure
-  const templateSections = pickArrangementTemplate(_genToken);
-  const arrangedByTemplate = arrangement.filter((s) => templateSections.includes(s.section));
-  // Fall back to full arrangement if template filtering would leave nothing
-  const arrangedSections = arrangedByTemplate.length > 0 ? arrangedByTemplate : arrangement;
+  const arrangedSections = arrangement;
 
   // Identify which sections immediately precede a chorus so drums can add a fill
   _preChorusSections = new Set<ArrangementSection>();
@@ -1507,7 +1556,7 @@ export function generateSongStructure(
         progression = generationState.recipe.progression;
       } else {
         console.log('[MidiGenerator] Using generated chord progression instead of AI suggestion');
-        progression = getFallbackProgression(key, generationState.harmonicStyle, style);
+        progression = getFallbackProgression(key, generationState.harmonicStyle, style, generationState.mood);
       }
 
       trackStates.set(trackType, generationState);
@@ -1518,22 +1567,19 @@ export function generateSongStructure(
   };
 
   sections.forEach((section) => {
-    const requiredTypes = [...(sectionArrangement[section.section] || [])] as TrackType[];
-    const optionalTypes = (optionalSectionArrangement[section.section] || []) as TrackType[];
-
-    optionalTypes.forEach((opt) => {
-      // Add 30% probability to include optional instruments
-      if (deterministicUnit(`${_genToken}:${section.section}:${opt}`) < 0.3) {
-        requiredTypes.push(opt);
-      }
-    });
-
-    const uniqueTypes = [...new Set(requiredTypes)];
+    const profile = arrangementProfile(arrangementPlan, section.section);
+    const uniqueTypes = [...new Set(
+      (profile?.instrumentation ?? generateSectionInstrumentation(section.section, style, mood, `${_genToken}:${section.section}`))
+        .filter(isTrackType)
+    )];
 
     uniqueTypes.forEach((trackType) => {
       const { track, generationState, progression } = getTrackData(trackType);
 
       const clip = buildSectionClip(track, section, generationState, key, progression, arrangementPlan);
+      if (!clip) {
+        return;
+      }
 
       if (!generatedClipsByTrack.has(trackType)) {
         generatedClipsByTrack.set(trackType, []);
@@ -1595,7 +1641,7 @@ export function generateSongStructure(
   // current generation token — never copy the stale project metadata value.
   const resolvedProgression = options.recipe?.progression?.length
     ? options.recipe.progression
-    : getFallbackProgression(key, resolvedOptions.harmonicStyle ?? 'standard');
+    : getFallbackProgression(key, resolvedOptions.harmonicStyle ?? 'standard', style, mood);
 
   console.log('Per-track note counts: ' + JSON.stringify(
     tracks.map((track) => ({
@@ -1605,7 +1651,7 @@ export function generateSongStructure(
     }))
   ));
 
-  return {
+  return stripSyntheticEmptyClips({
     ...workingProject,
     tracks,
     metadata: {
@@ -1630,7 +1676,7 @@ export function generateSongStructure(
       ...(typeof (options.recipe?.padStyle ?? project.metadata.padStyle) === 'string' ? { padStyle: (options.recipe?.padStyle ?? project.metadata.padStyle) as string } : {}),
       ...(typeof (options.recipe?.melodyIdea ?? project.metadata.melodyIdea) === 'string' ? { melodyIdea: (options.recipe?.melodyIdea ?? project.metadata.melodyIdea) as string } : {})
     }
-  };
+  });
 }
 
 export function generateProjectMidi(project: MusicProject, options: GenerateMidiOptions): MusicProject {

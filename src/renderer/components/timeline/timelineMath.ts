@@ -128,7 +128,7 @@ export function getAdaptiveGridResolution(
   return resolution;
 }
 
-export function totalTimelineWidth(project: MusicProject, zoomLevel: number, totalBars = getProjectLength(project) + 64): number {
+export function totalTimelineWidth(project: MusicProject, zoomLevel: number, totalBars = getProjectLength(project) + 32): number {
   return totalBars * pixelsPerBar(zoomLevel);
 }
 

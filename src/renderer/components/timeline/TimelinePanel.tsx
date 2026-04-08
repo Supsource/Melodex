@@ -119,7 +119,9 @@ function persistZoomLevel(value: number): void {
 }
 
 function trackClips(track: Track): MidiClip[] {
-  return [...getTrackClips(track)].sort((a, b) => a.startBar - b.startBar);
+  return getTrackClips(track)
+    .filter((clip) => !(clip.notes.length === 0 && clip.pattern.startsWith('empty-')))
+    .sort((a, b) => a.startBar - b.startBar);
 }
 
 export function TimelinePanel({
@@ -177,7 +179,7 @@ export function TimelinePanel({
   const hasTracks = tracks.length > 0;
   const projectLength = currentProject ? getProjectLength(currentProject) : 32;
   const arrangement = useMemo(() => currentProject ? normalizeArrangement(currentProject) : [], [currentProject]);
-  const timelineBarCount = Math.max(renderedBars, projectLength + 64);
+  const timelineBarCount = Math.max(renderedBars, projectLength + 32);
   const timelineWidth = currentProject ? totalTimelineWidth(currentProject, zoomLevel, timelineBarCount) : 16 * 112;
   const trackContentHeight = tracks.length * TRACK_ROW_HEIGHT_PX;
   const visibleBars = useMemo(
@@ -193,12 +195,12 @@ export function TimelinePanel({
   );
 
   useEffect(() => {
-    setRenderedBars(projectLength + 64);
+    setRenderedBars(projectLength + 32);
   }, [projectLength, currentProject?.id]);
 
   useEffect(() => {
     if (visibleBars.endBar > timelineBarCount - 20) {
-      setRenderedBars((current) => current + 64);
+      setRenderedBars((current) => current + 32);
     }
   }, [timelineBarCount, visibleBars.endBar]);
 

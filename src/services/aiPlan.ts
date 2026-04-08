@@ -1,5 +1,5 @@
 import { defaultInstrumentForTrackType } from '../common/audio';
-import { ensureProjectArrangement } from '../common/project';
+import { arrangementFromUnknown, ensureProjectArrangement } from '../common/project';
 import { cleanupProjectTracks, getTrackClips, syncTrackClips } from '../common/tracks';
 import type {
   ArrangementSection,
@@ -188,12 +188,14 @@ export function createProject(
     bpm,
     key,
     timeSignature,
-    arrangement: existingProject?.arrangement ?? [
-      { id: 'section-1-intro', type: 'intro', startBar: 1, length: 4 },
-      { id: 'section-2-verse', type: 'verse', startBar: 5, length: 8 },
-      { id: 'section-3-chorus', type: 'chorus', startBar: 13, length: 8 },
-      { id: 'section-4-outro', type: 'outro', startBar: 21, length: 4 }
-    ],
+    arrangement: arrangementFromUnknown(params.arrangement).length > 0
+      ? arrangementFromUnknown(params.arrangement)
+      : existingProject?.arrangement ?? [
+        { id: 'section-1-intro', type: 'intro', startBar: 1, length: 4 },
+        { id: 'section-2-verse', type: 'verse', startBar: 5, length: 8 },
+        { id: 'section-3-chorus', type: 'chorus', startBar: 13, length: 8 },
+        { id: 'section-4-outro', type: 'outro', startBar: 21, length: 4 }
+      ],
     tracks: [],
     metadata: {
       template: 'default',
