@@ -1,6 +1,7 @@
 import type { ArrangementSection, Clip, MusicProject, Section, Track } from './types';
 
 const FALLBACK_SECTION_ORDER: ArrangementSection[] = ['intro', 'verse', 'chorus', 'bridge', 'outro'];
+const MIN_SECTION_LENGTH = 6;
 
 interface LegacyArrangementBlock {
   section: ArrangementSection;
@@ -27,7 +28,23 @@ function isLegacyArrangementBlock(value: unknown): value is LegacyArrangementBlo
 
 function coerceSectionLength(section: Pick<Section, 'length'> | LegacyArrangementBlock): number {
   const rawLength = 'barLength' in section ? section.barLength : section.length;
-  return Math.max(1, Math.round(rawLength));
+  return Math.max(MIN_SECTION_LENGTH, Math.round(rawLength));
+}
+
+function normalizeArrangementSequence(arrangement: Section[]): Section[] {
+  let currentBar = 1;
+
+  return arrangement.map((section, index) => {
+    const normalizedSection: Section = {
+      id: section.id || `section-${index + 1}-${section.type}`,
+      type: section.type,
+      startBar: currentBar,
+      length: Math.max(MIN_SECTION_LENGTH, Math.round(section.length))
+    };
+
+    currentBar += normalizedSection.length;
+    return normalizedSection;
+  });
 }
 
 export function getClipLength(clip: Pick<Clip, 'length' | 'lengthBars' | 'barLength'>): number {
@@ -49,26 +66,55 @@ export function getProjectLength(project: MusicProject): number {
     return Math.max(1, Math.round(project.durationBars ?? 1));
   }
 
-  return Math.max(...arrangement.map((section) => section.startBar + section.length - 1));
+  return Math.max(...arrangement.map((section) => section.startBar + section.length));
 }
 
 export function sortArrangement(arrangement: Section[]): Section[] {
   return [...arrangement].sort((left, right) => left.startBar - right.startBar || left.length - right.length);
 }
 
+export function arrangementFromUnknown(value: unknown): Section[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+
+  return normalizeArrangementSequence(
+    value.reduce<Section[]>((sections, entry, index) => {
+      if (typeof entry !== 'object' || entry === null) {
+        return sections;
+      }
+
+      const candidate = entry as Record<string, unknown>;
+      if (!isArrangementSection(candidate.type)) {
+        return sections;
+      }
+
+      sections.push({
+        id: typeof candidate.id === 'string' && candidate.id.trim().length > 0
+          ? candidate.id
+          : `section-${index + 1}-${candidate.type}`,
+        type: candidate.type,
+        startBar: 1,
+        length: typeof candidate.length === 'number'
+          ? Math.max(MIN_SECTION_LENGTH, Math.round(candidate.length))
+          : MIN_SECTION_LENGTH
+      });
+      return sections;
+    }, [])
+  );
+}
+
 export function normalizeArrangement(project: Pick<MusicProject, 'arrangement' | 'metadata' | 'durationBars'>): Section[] {
   if (Array.isArray(project.arrangement) && project.arrangement.length > 0) {
-    return sortArrangement(
+    return normalizeArrangementSequence(
       project.arrangement
         .filter((section): section is Section => (
           typeof section?.id === 'string' &&
           isArrangementSection(section.type) &&
-          typeof section.startBar === 'number' &&
           typeof section.length === 'number'
         ))
         .map((section) => ({
           ...section,
-          startBar: Math.max(1, Math.round(section.startBar)),
           length: coerceSectionLength(section)
         }))
     );
@@ -76,18 +122,18 @@ export function normalizeArrangement(project: Pick<MusicProject, 'arrangement' |
 
   const legacyArrangement: LegacyArrangementBlock[] = Array.isArray(project.metadata?.arrangement)
     ? project.metadata.arrangement.reduce<LegacyArrangementBlock[]>((sections, entry) => {
-        if (isLegacyArrangementBlock(entry)) {
-          sections.push(entry);
-        }
-        return sections;
-      }, [])
+      if (isLegacyArrangementBlock(entry)) {
+        sections.push(entry);
+      }
+      return sections;
+    }, [])
     : [];
 
   if (legacyArrangement.length > 0) {
-    return sortArrangement(legacyArrangement.map((section, index) => ({
+    return normalizeArrangementSequence(legacyArrangement.map((section, index) => ({
       id: `section-${index + 1}-${section.section}`,
       type: section.section,
-      startBar: Math.max(1, Math.round(section.barStart)),
+      startBar: 1,
       length: coerceSectionLength(section)
     })));
   }
@@ -136,7 +182,7 @@ export function normalizeArrangement(project: Pick<MusicProject, 'arrangement' |
     });
   }
 
-  return arrangement;
+  return normalizeArrangementSequence(arrangement);
 }
 
 export function findSectionById(project: Pick<MusicProject, 'arrangement' | 'metadata' | 'durationBars'>, sectionId: string): Section | undefined {
@@ -181,15 +227,15 @@ export function normalizeTrackClips(track: Track, project?: Pick<MusicProject, '
 
   return track.midiData
     ? {
-        ...track,
-        clips: nextClips,
-        midiData: {
-          ...track.midiData,
-          clips: nextClips
-        }
-      }
-    : {
-        ...track,
+      ...track,
+      clips: nextClips,
+      midiData: {
+        ...track.midiData,
         clips: nextClips
-      };
+      }
+    }
+    : {
+      ...track,
+      clips: nextClips
+    };
 }
