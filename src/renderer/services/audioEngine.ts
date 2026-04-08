@@ -73,6 +73,10 @@ class AudioEngine {
     return buildVoiceMap(project, tracks);
   }
 
+  private async buildPreferredVoices(project: MusicProject): Promise<Map<string, TrackVoice>> {
+    return this.buildTrackVoices(project);
+  }
+
   private clearPlayheadInterval(): void {
     if (this.playheadInterval !== null) {
       window.clearInterval(this.playheadInterval);
