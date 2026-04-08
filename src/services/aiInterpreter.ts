@@ -20,23 +20,23 @@ const ANTHROPIC_MODEL = 'claude-3-5-haiku-latest';
 function recommendedSongTracks(genre: MusicStyle): TrackType[] {
   switch (genre) {
     case 'cinematic':
-      return ['drums', 'strings', 'piano', 'pads'];
+      return ['percussion', 'strings', 'piano', 'vocals', 'pads', 'fx'];
     case 'rock':
-      return ['drums', 'bass', 'guitar', 'lead'];
+      return ['drums', 'bass', 'guitar', 'lead', 'piano'];
     case 'jazz':
-      return ['drums', 'bass', 'piano', 'lead'];
+      return ['drums', 'bass', 'piano', 'guitar', 'lead'];
     case 'ambient':
-      return ['pads', 'bass', 'fx'];
+      return ['pads', 'strings', 'lead', 'ambient', 'fx'];
     case 'world':
     case 'bollywood':
-      return ['percussion', 'bass', 'strings', 'lead'];
+      return ['percussion', 'bass', 'strings', 'lead', 'piano'];
     case 'edm':
-      return ['drums', 'bass', 'lead', 'pads'];
+      return ['drums', 'bass', 'lead', 'pads', 'fx'];
     case 'hiphop':
-      return ['drums', 'bass', 'piano', 'lead'];
+      return ['drums', 'bass', 'piano', 'lead', 'pads', 'percussion'];
     case 'lofi':
     default:
-      return ['drums', 'bass', 'piano', 'pads'];
+      return ['drums', 'bass', 'piano', 'pads', 'guitar', 'ambient'];
   }
 }
 
@@ -73,7 +73,6 @@ Required response shape:
 {
   "actions": [
     {
-      "type": "create_song | add_instrument | modify_section | adjust_track | change_tempo | change_key",
       "type": "create_song | add_instrument | add_section | duplicate_section | extend_section | delete_section | modify_section | adjust_track | change_tempo | change_key",
       "parameters": { "..." : "..." },
       "reasoning": "one short sentence explaining the musical intent"
