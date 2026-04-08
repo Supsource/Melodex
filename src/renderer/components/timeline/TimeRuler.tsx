@@ -8,6 +8,7 @@ import {
 
 interface TimeRulerProps {
   project: MusicProject;
+  totalBars: number;
   visibleBars: VisibleBarRange;
   zoomLevel: number;
   onSeek: (bar: number) => void;
@@ -15,12 +16,13 @@ interface TimeRulerProps {
 
 export function TimeRuler({
   project,
+  totalBars,
   visibleBars,
   zoomLevel,
   onSeek
 }: TimeRulerProps) {
   const barWidth = pixelsPerBar(zoomLevel);
-  const totalWidth = project.durationBars * barWidth;
+  const totalWidth = totalBars * barWidth;
   const beatWidth = barWidth / 4;
   const showBeatLines = beatWidth >= 18;
 

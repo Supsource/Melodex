@@ -4,6 +4,7 @@ import { validateActions } from '../../musicEngine/actionValidator';
 import { defaultInstrumentForTrackType } from '@common/audio';
 import { syncClipFields } from '@common/clips';
 import { hasPlayableContent } from '@common/playback';
+import { getProjectLength, normalizeClip } from '@common/project';
 import { cleanupProjectTracks, syncProjectTracks } from '@common/tracks';
 import type {
   AIResponse,
@@ -271,34 +272,34 @@ function normalizeProjectClips(project: MusicProject | null): MusicProject | nul
         ? {
             ...track,
             clips: (track.midiData.clips ?? []).map((clip) =>
-              syncClipFields({
+              normalizeClip(syncClipFields({
                 ...clip,
                 trackId: clip.trackId || track.id,
                 startBar: typeof clip.startBar === 'number' ? clip.startBar : clip.barStart,
-                lengthBars: typeof clip.lengthBars === 'number' ? clip.lengthBars : clip.barLength
-              })
+                length: typeof clip.length === 'number' ? clip.length : clip.lengthBars ?? clip.barLength
+              }), track.id, project)
             ),
             midiData: {
               ...track.midiData,
               clips: (track.midiData.clips ?? []).map((clip) =>
-                syncClipFields({
+                normalizeClip(syncClipFields({
                   ...clip,
                   trackId: clip.trackId || track.id,
                   startBar: typeof clip.startBar === 'number' ? clip.startBar : clip.barStart,
-                  lengthBars: typeof clip.lengthBars === 'number' ? clip.lengthBars : clip.barLength
-                })
+                  length: typeof clip.length === 'number' ? clip.length : clip.lengthBars ?? clip.barLength
+                }), track.id, project)
               )
             }
           }
         : {
             ...track,
             clips: (track.clips ?? []).map((clip) =>
-              syncClipFields({
+              normalizeClip(syncClipFields({
                 ...clip,
                 trackId: clip.trackId || track.id,
                 startBar: typeof clip.startBar === 'number' ? clip.startBar : clip.barStart,
-                lengthBars: typeof clip.lengthBars === 'number' ? clip.lengthBars : clip.barLength
-              })
+                length: typeof clip.length === 'number' ? clip.length : clip.lengthBars ?? clip.barLength
+              }), track.id, project)
             )
           }
     )
@@ -770,7 +771,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (
       baseProject.id === nextProject.id &&
       baseProject.bpm !== nextProject.bpm &&
-      baseProject.durationBars === nextProject.durationBars &&
+      getProjectLength(baseProject) === getProjectLength(nextProject) &&
       baseProject.tracks === nextProject.tracks
     ) {
       audioEngine.setBPM(nextProject.bpm);

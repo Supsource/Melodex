@@ -1,6 +1,7 @@
 import { defaultInstrumentForTrackType } from '../common/audio';
+import { shiftClipNotes, syncClipFields } from '../common/clips';
 import { cleanupProjectTracks, getTrackClips, setTrackClips, syncProjectTracks } from '../common/tracks';
-import type { ArrangementSection, JsonValue, MusicAction, MusicProject, MusicStyle, Track, TrackMidiData, TrackType } from '../common/types';
+import type { ArrangementSection, JsonValue, MusicAction, MusicProject, MusicStyle, Section, Track, TrackMidiData, TrackType } from '../common/types';
 import { ensureArrangement, generateProjectMidi } from './midiGenerator';
 import { coreStyleFor, createGenerationToken, pickStyleInstruments, type SelectedInstrument } from '../musicEngine/generationVariation';
 import { projectHistory } from './projectHistory';
@@ -134,6 +135,76 @@ function normalizeSection(value: unknown): ArrangementSection | undefined {
   if (lowered.includes('bridge')) return 'bridge';
   if (lowered.includes('outro')) return 'outro';
   return undefined;
+}
+
+function findArrangementSection(project: MusicProject, reference: unknown): Section | undefined {
+  if (typeof reference !== 'string' || reference.trim().length === 0) {
+    return undefined;
+  }
+
+  return project.arrangement.find((section) => section.id === reference)
+    ?? project.arrangement.find((section) => section.type === normalizeSection(reference));
+}
+
+function shiftArrangementFrom(project: MusicProject, startIndex: number, deltaBars: number): void {
+  if (deltaBars === 0) {
+    return;
+  }
+
+  const startBarThreshold = project.arrangement[startIndex]?.startBar ?? Number.POSITIVE_INFINITY;
+
+  for (let index = startIndex; index < project.arrangement.length; index += 1) {
+    const section = project.arrangement[index];
+    if (!section) {
+      continue;
+    }
+    section.startBar += deltaBars;
+  }
+
+  project.tracks = project.tracks.map((track) => setTrackClips(track, getTrackClips(track).map((clip) => {
+    if (clip.startBar < startBarThreshold) {
+      return clip;
+    }
+
+    return syncClipFields({
+      ...clip,
+      startBar: clip.startBar + deltaBars,
+      notes: shiftClipNotes(clip.notes, deltaBars)
+    });
+  })));
+}
+
+function insertSectionAfter(project: MusicProject, sourceSection: Section, nextSection: Section): void {
+  const sourceIndex = project.arrangement.findIndex((section) => section.id === sourceSection.id);
+  if (sourceIndex === -1) {
+    return;
+  }
+
+  nextSection.startBar = sourceSection.startBar + sourceSection.length;
+  shiftArrangementFrom(project, sourceIndex + 1, nextSection.length);
+  project.arrangement.splice(sourceIndex + 1, 0, nextSection);
+}
+
+function duplicateSectionContent(project: MusicProject, sourceSection: Section, duplicateSection: Section): void {
+  const deltaBars = duplicateSection.startBar - sourceSection.startBar;
+
+  project.tracks = project.tracks.map((track) => {
+    const duplicatedClips = getTrackClips(track)
+      .filter((clip) => clip.sectionId === sourceSection.id)
+      .map((clip) => syncClipFields({
+        ...clip,
+        id: crypto.randomUUID(),
+        sectionId: duplicateSection.id,
+        section: duplicateSection.type,
+        startBar: clip.startBar + deltaBars,
+        notes: shiftClipNotes(clip.notes, deltaBars),
+        updatedAt: new Date().toISOString()
+      }));
+
+    return duplicatedClips.length > 0
+      ? setTrackClips(track, [...getTrackClips(track), ...duplicatedClips].sort((a, b) => a.startBar - b.startBar))
+      : track;
+  });
 }
 
 function normalizeTrackType(value: unknown): TrackType {
@@ -796,7 +867,9 @@ export function applyActionsToProject(
         );
         nextProject.bpm = typeof parameters.bpm === 'number' ? parameters.bpm : nextProject.bpm;
         nextProject.key = typeof parameters.key === 'string' && parameters.key.length > 0 ? parameters.key : nextProject.key;
-        nextProject.durationBars = typeof parameters.lengthBars === 'number' ? Math.max(16, Math.round(parameters.lengthBars)) : nextProject.durationBars;
+        if (typeof parameters.lengthBars === 'number') {
+          nextProject.durationBars = Math.max(16, Math.round(parameters.lengthBars));
+        }
 
         const instruments = inferCreateSongTrackTypes(nextProject, parameters);
         nextProject.tracks = nextProject.tracks.filter((track) => instruments.includes(track.type));
@@ -822,6 +895,75 @@ export function applyActionsToProject(
           targetTrackIds.add(track.id);
         }
 
+        break;
+      }
+      case 'add_section': {
+        const afterSection = findArrangementSection(nextProject, parameters.after) ?? nextProject.arrangement.at(-1);
+        const sectionType = normalizeSection(parameters.sectionType ?? parameters.section) ?? 'verse';
+        const length = typeof parameters.length === 'number'
+          ? Math.max(1, Math.round(parameters.length))
+          : typeof parameters.lengthBars === 'number'
+            ? Math.max(1, Math.round(parameters.lengthBars))
+            : 8;
+
+        if (afterSection) {
+          insertSectionAfter(nextProject, afterSection, {
+            id: crypto.randomUUID(),
+            type: sectionType,
+            startBar: afterSection.startBar + afterSection.length,
+            length
+          });
+          regenerateAll = true;
+        }
+        break;
+      }
+      case 'duplicate_section': {
+        const sourceSection = findArrangementSection(nextProject, parameters.sectionId ?? parameters.section ?? parameters.target);
+        if (sourceSection) {
+          const duplicate = {
+            ...sourceSection,
+            id: crypto.randomUUID(),
+            startBar: sourceSection.startBar + sourceSection.length
+          };
+          insertSectionAfter(nextProject, sourceSection, duplicate);
+          duplicateSectionContent(nextProject, sourceSection, duplicate);
+          regenerateAll = true;
+        }
+        break;
+      }
+      case 'extend_section': {
+        const section = findArrangementSection(nextProject, parameters.sectionId ?? parameters.section ?? parameters.target);
+        const delta = typeof parameters.length === 'number'
+          ? Math.max(1, Math.round(parameters.length))
+          : typeof parameters.lengthBars === 'number'
+            ? Math.max(1, Math.round(parameters.lengthBars))
+            : typeof parameters.amount === 'number'
+              ? Math.max(1, Math.round(parameters.amount))
+              : 4;
+
+        if (section) {
+          section.length += delta;
+          const sectionIndex = nextProject.arrangement.findIndex((entry) => entry.id === section.id);
+          if (sectionIndex >= 0) {
+            shiftArrangementFrom(nextProject, sectionIndex + 1, delta);
+          }
+          regenerateAll = true;
+        }
+        break;
+      }
+      case 'delete_section': {
+        const section = findArrangementSection(nextProject, parameters.sectionId ?? parameters.section ?? parameters.target);
+        if (section) {
+          const sectionIndex = nextProject.arrangement.findIndex((entry) => entry.id === section.id);
+          nextProject.arrangement = nextProject.arrangement.filter((entry) => entry.id !== section.id);
+          nextProject.tracks = nextProject.tracks.map((track) =>
+            setTrackClips(track, getTrackClips(track).filter((clip) => clip.sectionId !== section.id))
+          );
+          if (sectionIndex >= 0) {
+            shiftArrangementFrom(nextProject, sectionIndex, -section.length);
+          }
+          regenerateAll = true;
+        }
         break;
       }
       case 'add_instrument': {

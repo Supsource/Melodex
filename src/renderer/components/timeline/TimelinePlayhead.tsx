@@ -1,5 +1,6 @@
 import { memo, useEffect, useRef } from 'react';
 
+import { getProjectLength } from '@common/project';
 import type { MusicProject } from '@common/types';
 
 import { audioEngine } from '@/services/audioEngine';
@@ -28,7 +29,7 @@ export const TimelinePlayhead = memo(function TimelinePlayhead({
       return;
     }
 
-    const maxPosition = project.durationBars * pixelsPerBar(zoomLevel);
+    const maxPosition = getProjectLength(project) * pixelsPerBar(zoomLevel);
 
     const renderPosition = (bars: number) => {
       const left = Math.max(
@@ -57,7 +58,7 @@ export const TimelinePlayhead = memo(function TimelinePlayhead({
     return () => {
       window.cancelAnimationFrame(frameId);
     };
-  }, [isPlaying, playheadBars, project.durationBars, zoomLevel]);
+  }, [isPlaying, playheadBars, project, zoomLevel]);
 
   return (
     <div

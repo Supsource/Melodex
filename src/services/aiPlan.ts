@@ -1,4 +1,5 @@
 import { defaultInstrumentForTrackType } from '../common/audio';
+import { ensureProjectArrangement } from '../common/project';
 import { cleanupProjectTracks, getTrackClips, syncTrackClips } from '../common/tracks';
 import type {
   ArrangementSection,
@@ -25,8 +26,10 @@ export interface AIPlanNote {
 export interface AIPlanClip {
   id?: string;
   startBar: number;
-  lengthBars: number;
+  length: number;
+  lengthBars?: number;
   section?: ArrangementSection;
+  sectionId?: string;
   pattern?: string;
   notes: AIPlanNote[];
 }
@@ -185,13 +188,19 @@ export function createProject(
     bpm,
     key,
     timeSignature,
-    durationBars,
+    arrangement: existingProject?.arrangement ?? [
+      { id: 'section-1-intro', type: 'intro', startBar: 1, length: 4 },
+      { id: 'section-2-verse', type: 'verse', startBar: 5, length: 8 },
+      { id: 'section-3-chorus', type: 'chorus', startBar: 13, length: 8 },
+      { id: 'section-4-outro', type: 'outro', startBar: 21, length: 4 }
+    ],
     tracks: [],
     metadata: {
       template: 'default',
       style,
       sceneLabels: ['intro', 'verse', 'chorus', 'bridge', 'outro']
     },
+    durationBars,
     ...(existingProject?.filePath ? { filePath: existingProject.filePath } : {})
   };
 }
@@ -319,7 +328,9 @@ export function buildAIPlan(project: MusicProject): AIProjectPlan {
           clips: getTrackClips(track).map((clip) => ({
             id: clip.id,
             startBar: clip.startBar,
+            length: clip.length ?? clip.lengthBars,
             lengthBars: clip.lengthBars,
+            ...(clip.sectionId ? { sectionId: clip.sectionId } : {}),
             section: clip.section,
             pattern: clip.pattern,
             notes: clip.notes.map((note) => ({
@@ -345,10 +356,12 @@ export function applyAIPlan(project: MusicProject, plan: AIProjectPlan): MusicPr
     const clips = trackPlan.clips.map((clip) => ({
       id: clip.id ?? crypto.randomUUID(),
       trackId: normalizedTrack.id,
+      ...(clip.sectionId ? { sectionId: clip.sectionId } : {}),
       startBar: Math.max(1, Math.round(clip.startBar)),
-      lengthBars: Math.max(1, Math.round(clip.lengthBars)),
+      length: Math.max(1, Math.round(clip.length ?? clip.lengthBars ?? 1)),
+      lengthBars: Math.max(1, Math.round(clip.length ?? clip.lengthBars ?? 1)),
       barStart: Math.max(1, Math.round(clip.startBar)),
-      barLength: Math.max(1, Math.round(clip.lengthBars)),
+      barLength: Math.max(1, Math.round(clip.length ?? clip.lengthBars ?? 1)),
       section: clip.section ?? 'verse',
       pattern: clip.pattern ?? 'generated',
       notes: clip.notes.map(normalizePlanNote),

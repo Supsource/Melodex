@@ -1,3 +1,4 @@
+import { getProjectLength } from '@common/project';
 import type { MusicProject } from '@common/types';
 
 export const TIMELINE_BASE_PIXELS_PER_BAR = 112;
@@ -127,8 +128,8 @@ export function getAdaptiveGridResolution(
   return resolution;
 }
 
-export function totalTimelineWidth(project: MusicProject, zoomLevel: number): number {
-  return project.durationBars * pixelsPerBar(zoomLevel);
+export function totalTimelineWidth(project: MusicProject, zoomLevel: number, totalBars = getProjectLength(project) + 64): number {
+  return totalBars * pixelsPerBar(zoomLevel);
 }
 
 export function barToX(barStart: number, zoomLevel: number): number {
@@ -166,14 +167,14 @@ export interface VisibleTrackRange {
 export function visibleBarRange(
   scrollLeft: number,
   viewportWidth: number,
-  project: MusicProject,
+  totalBars: number,
   zoomLevel: number
 ): VisibleBarRange {
   const barWidth = pixelsPerBar(zoomLevel);
   const overscanBars = 2;
   const startBar = Math.max(1, Math.floor(scrollLeft / barWidth) + 1 - overscanBars);
   const endBar = Math.min(
-    project.durationBars,
+    totalBars,
     Math.ceil((scrollLeft + viewportWidth) / barWidth) + overscanBars
   );
 

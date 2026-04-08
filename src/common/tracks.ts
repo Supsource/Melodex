@@ -1,3 +1,4 @@
+import { ensureProjectArrangement, normalizeTrackClips } from './project';
 import type { Clip, MusicProject, Track } from './types';
 
 export function getTrackClips(track: Pick<Track, 'clips' | 'midiData'>): Clip[] {
@@ -23,13 +24,15 @@ export function setTrackClips(track: Track, clips: Clip[]): Track {
 }
 
 export function syncTrackClips(track: Track): Track {
-  return setTrackClips(track, getTrackClips(track));
+  return normalizeTrackClips(setTrackClips(track, getTrackClips(track)));
 }
 
 export function syncProjectTracks(project: MusicProject): MusicProject {
+  const arrangedProject = ensureProjectArrangement(project);
+
   return {
-    ...project,
-    tracks: project.tracks.map(syncTrackClips)
+    ...arrangedProject,
+    tracks: arrangedProject.tracks.map((track) => normalizeTrackClips(syncTrackClips(track), arrangedProject))
   };
 }
 

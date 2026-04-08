@@ -5,6 +5,7 @@ import { dirname } from 'node:path';
 import JSZip from 'jszip';
 
 import { defaultInstrumentForTrackType, isAudioInstrumentId } from '../common/audio';
+import { ensureProjectArrangement } from '../common/project';
 import { cleanupProjectTracks, syncTrackClips } from '../common/tracks';
 import { coreStyleFor } from '../musicEngine/generationVariation';
 import {
@@ -149,23 +150,25 @@ function validateTrack(value: unknown, index: number): Track {
 }
 
 function toManifest(project: MusicProject): ProjectManifest {
+  const normalizedProject = ensureProjectArrangement(project);
+
   return {
     version: PROJECT_VERSION,
-    id: project.id,
-    name: project.name,
-    createdAt: project.createdAt,
-    updatedAt: project.updatedAt,
-    bpm: project.bpm,
-    key: project.key,
-    timeSignature: project.timeSignature,
-    durationBars: project.durationBars,
-    tracks: project.tracks,
-    metadata: project.metadata
+    id: normalizedProject.id,
+    name: normalizedProject.name,
+    createdAt: normalizedProject.createdAt,
+    updatedAt: normalizedProject.updatedAt,
+    bpm: normalizedProject.bpm,
+    key: normalizedProject.key,
+    timeSignature: normalizedProject.timeSignature,
+    arrangement: normalizedProject.arrangement,
+    tracks: normalizedProject.tracks,
+    metadata: normalizedProject.metadata
   };
 }
 
 function normalizeProject(project: MusicProject): MusicProject {
-  return cleanupProjectTracks({
+  return cleanupProjectTracks(ensureProjectArrangement({
     version: PROJECT_VERSION,
     id: project.id,
     name: project.name.trim() || 'Untitled Project',
@@ -174,11 +177,12 @@ function normalizeProject(project: MusicProject): MusicProject {
     bpm: clamp(project.bpm, 40, 240),
     key: project.key.trim() || DEFAULT_KEY,
     timeSignature: project.timeSignature.trim() || DEFAULT_TIME_SIGNATURE,
-    durationBars: Math.max(8, Math.round(project.durationBars)),
+    arrangement: project.arrangement ?? [],
     tracks: project.tracks.map((track, index) => validateTrack(track, index)),
     metadata: isPlainObject(project.metadata) ? (project.metadata as MusicProject['metadata']) : {},
+    ...(typeof project.durationBars === 'number' ? { durationBars: Math.max(8, Math.round(project.durationBars)) } : {}),
     ...(project.filePath ? { filePath: project.filePath } : {})
-  });
+  }));
 }
 
 function hydrateManifest(manifest: unknown, filePath?: string): MusicProject {
@@ -205,9 +209,10 @@ function hydrateManifest(manifest: unknown, filePath?: string): MusicProject {
     bpm: assertNumber(manifest.bpm, 'bpm'),
     key: assertString(manifest.key, 'key'),
     timeSignature: assertString(manifest.timeSignature, 'timeSignature'),
-    durationBars: assertNumber(manifest.durationBars, 'durationBars'),
+    arrangement: Array.isArray(manifest.arrangement) ? manifest.arrangement : [],
     tracks: manifest.tracks.map((track, index) => validateTrack(track, index)),
     metadata: isPlainObject(manifest.metadata) ? (manifest.metadata as MusicProject['metadata']) : {},
+    ...(typeof manifest.durationBars === 'number' ? { durationBars: manifest.durationBars } : {}),
     ...(filePath ? { filePath } : {})
   });
 }
@@ -271,13 +276,19 @@ export async function createNewProject(
     bpm,
     key,
     timeSignature: DEFAULT_TIME_SIGNATURE,
-    durationBars: DEFAULT_DURATION_BARS,
+    arrangement: [
+      { id: 'section-1-intro', type: 'intro', startBar: 1, length: 4 },
+      { id: 'section-2-verse', type: 'verse', startBar: 5, length: 8 },
+      { id: 'section-3-chorus', type: 'chorus', startBar: 13, length: 8 },
+      { id: 'section-4-outro', type: 'outro', startBar: 21, length: 4 }
+    ],
     tracks: [],
     metadata: {
       template: 'default',
       style: 'lofi',
       sceneLabels: ['intro', 'verse', 'chorus', 'bridge', 'outro']
-    }
+    },
+    durationBars: DEFAULT_DURATION_BARS
   });
 }
 

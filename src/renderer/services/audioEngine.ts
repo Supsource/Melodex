@@ -2,6 +2,7 @@ import * as Tone from 'tone';
 
 import { defaultInstrumentForTrackType } from '@common/audio';
 import { barsToSeconds, barsToTransportTime } from '@common/audioRender';
+import { getProjectLength } from '@common/project';
 import type { AudioEngineMode, AudioInstrumentId, AudioPlaybackState, MusicProject, Track } from '@common/types';
 import { getToneTransport, resumeNativeAudioContext } from '../../audio/engine/audioContext';
 import { instrumentManager } from '../../audio/engine/instrumentManager';
@@ -81,10 +82,16 @@ class AudioEngine {
 
   private syncPlayhead(project: MusicProject): void {
     this.clearPlayheadInterval();
+    const projectLength = getProjectLength(project);
 
     this.playheadInterval = window.setInterval(() => {
       const currentTimeSeconds = this.transport.seconds;
       const currentPlayhead = currentTimeSeconds / barsToSeconds(1, project.bpm);
+
+      if (currentPlayhead >= projectLength) {
+        this.stop();
+        return;
+      }
 
       this.publish({
         ...this.state,
@@ -145,8 +152,8 @@ class AudioEngine {
 
     this.transport.bpm.value = project.bpm;
     this.transport.position = 0;
-    this.transport.loop = true;
-    this.transport.loopEnd = barsToTransportTime(project.durationBars);
+    this.transport.loop = false;
+    this.transport.loopEnd = barsToTransportTime(getProjectLength(project));
 
     const hasSolo = project.tracks.some((track) => track.solo);
 
@@ -180,7 +187,7 @@ class AudioEngine {
 
     const boundedSeconds = Math.min(
       Math.max(0, resumeSeconds),
-      Math.max(0, barsToSeconds(project.durationBars, project.bpm) - 0.05)
+      Math.max(0, barsToSeconds(getProjectLength(project), project.bpm) - 0.05)
     );
     this.transport.seconds = boundedSeconds;
 
@@ -197,6 +204,40 @@ class AudioEngine {
       currentPlayhead: boundedSeconds / barsToSeconds(1, project.bpm),
       currentTimeSeconds: boundedSeconds,
       lastLoadedProjectId: project.id,
+      engineMode: voiceMode(this.voices.values())
+    });
+  }
+
+  private async promoteSoundfonts(project: MusicProject, token: number): Promise<void> {
+    const soundfontVoices = await this.buildPreferredVoices(project);
+    const audibleTrackCount = project.tracks.filter((track) => !track.muted).length;
+
+    if (token !== this.loadToken) {
+      soundfontVoices.forEach((voice) => disposeVoice(voice));
+      return;
+    }
+
+    if (soundfontVoices.size === 0) {
+      this.publish({
+        ...this.state,
+        isLoadingVoices: false,
+        engineMode: 'synth',
+        error: 'Failed to load soundfonts — falling back to synths.'
+      });
+      return;
+    }
+
+    this.scheduleProject(project, soundfontVoices);
+    const baseState = soundfontVoices.size < audibleTrackCount
+      ? {
+          ...this.state,
+          error: 'Loaded partial soundfonts — blended with synth fallback.'
+        }
+      : this.clearErrorState();
+
+    this.publish({
+      ...baseState,
+      isLoadingVoices: false,
       engineMode: voiceMode(this.voices.values())
     });
   }
@@ -365,7 +406,7 @@ class AudioEngine {
     this.transport.bpm.rampTo(bpm, 0.08);
 
     if (this.currentProject) {
-      this.transport.loopEnd = barsToTransportTime(this.currentProject.durationBars);
+      this.transport.loopEnd = barsToTransportTime(getProjectLength(this.currentProject));
     }
   }
 
@@ -378,7 +419,7 @@ class AudioEngine {
   }
 
   seek(bar: number): void {
-    const targetBar = Math.max(0, bar);
+    const targetBar = Math.max(0, Math.min(bar, this.currentProject ? getProjectLength(this.currentProject) : bar));
     this.transport.position = `${Math.floor(targetBar)}:0:0`;
     this.publish({
       ...this.state,
