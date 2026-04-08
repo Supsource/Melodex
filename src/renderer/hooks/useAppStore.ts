@@ -497,7 +497,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     isPlaying: false,
     isInitializing: false,
     isLoadingVoices: false,
-    engineMode: 'synth',
+    engineMode: 'soundfont',
     currentPlayhead: 0,
     currentTimeSeconds: 0
   },
@@ -895,28 +895,36 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
   async togglePlayback() {
-    await audioEngine.init();
-    const currentProject = get().currentProject;
+    try {
+      await audioEngine.init();
+      const currentProject = get().currentProject;
 
-    if (!get().audioState.isReady && currentProject) {
-      await reloadAudio(currentProject);
-    }
+      if (!get().audioState.isReady && currentProject) {
+        await reloadAudio(currentProject);
+      }
 
-    if (get().audioState.isPlaying) {
-      audioEngine.pause();
-      set({ statusLine: 'Playback paused.' });
-      return;
-    }
+      if (get().audioState.isPlaying) {
+        audioEngine.pause();
+        set({ statusLine: 'Playback paused.' });
+        return;
+      }
 
-    if (!hasPlayableContent(currentProject)) {
+      if (!hasPlayableContent(currentProject)) {
+        set({
+          statusLine: 'No clips to play yet. Generate music from the prompt or add MIDI content first.'
+        });
+        return;
+      }
+
+      set({ statusLine: 'Preparing playback...' });
+      await audioEngine.resumeContext();
+      await audioEngine.play();
+      set({ statusLine: 'Playback started.' });
+    } catch (error) {
       set({
-        statusLine: 'No clips to play yet. Generate music from the prompt or add MIDI content first.'
+        statusLine: error instanceof Error ? error.message : 'Unable to start playback.'
       });
-      return;
     }
-
-    await audioEngine.play();
-    set({ statusLine: 'Playback started.' });
   },
   stopPlayback() {
     audioEngine.stop();
