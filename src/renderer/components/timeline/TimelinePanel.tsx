@@ -561,7 +561,7 @@ export function TimelinePanel({
                 >
                   {currentProject ? (
                     <>
-                      <TimelineGrid project={currentProject} viewportWidth={viewportWidth} zoomLevel={zoomLevel} />
+                      <TimelineGrid project={currentProject} zoomLevel={zoomLevel} />
                       <TimeRuler
                         project={currentProject}
                         visibleBars={visibleBars}
