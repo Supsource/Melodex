@@ -62,7 +62,7 @@ async function handleOpenProject(browserWindow: BrowserWindow): Promise<IpcResul
       title: 'Open Project',
       filters: [
         {
-          name: 'AI Music OS Project',
+          name: 'Melodex Studio Project',
           extensions: ['musicproj']
         }
       ],
@@ -101,7 +101,7 @@ async function resolveSavePath(
     defaultPath: join(app.getPath('documents'), defaultName),
     filters: [
       {
-        name: 'AI Music OS Project',
+        name: 'Melodex Studio Project',
         extensions: ['musicproj']
       }
     ]
