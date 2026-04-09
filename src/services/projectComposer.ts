@@ -3,7 +3,7 @@ import { shiftClipNotes, syncClipFields } from '../common/clips';
 import { arrangementFromUnknown, ensureProjectArrangement } from '../common/project';
 import { cleanupProjectTracks, getTrackClips, setTrackClips, syncProjectTracks } from '../common/tracks';
 import type { ArrangementSection, JsonValue, MusicAction, MusicProject, MusicStyle, Section, Track, TrackMidiData, TrackType } from '../common/types';
-import { ensureArrangement, generateProjectMidi } from './midiGenerator';
+import { applyMidiPatchWithStats, ensureArrangement, generateMidiPatch, generateProjectMidi } from './midiGenerator';
 import { coreStyleFor, createGenerationToken, pickStyleInstruments, type SelectedInstrument } from '../musicEngine/generationVariation';
 import { projectHistory } from './projectHistory';
 
@@ -51,6 +51,11 @@ interface GenerationState {
   drumComplexity: number;
   registerHint: 'low' | 'mid' | 'high';
   recipe: GenerationRecipe;
+}
+
+interface PendingEditAction {
+  type: 'add_instrument' | 'modify_section' | 'adjust_track';
+  parameters: Record<string, unknown>;
 }
 
 export interface ApplyActionsOptions {
@@ -833,6 +838,211 @@ function clearMidiForTracks(project: MusicProject, trackIds?: Set<string>): void
   });
 }
 
+function actionRequiresRegeneration(actionType: MusicAction['type']): boolean {
+  return (
+    actionType === 'create_song' ||
+    actionType === 'add_section' ||
+    actionType === 'duplicate_section' ||
+    actionType === 'extend_section' ||
+    actionType === 'delete_section' ||
+    actionType === 'change_tempo' ||
+    actionType === 'change_key'
+  );
+}
+
+function resolveEditSections(project: MusicProject, parameters: Record<string, unknown>): Section[] {
+  if (typeof parameters.sectionId === 'string' && parameters.sectionId.trim().length > 0) {
+    const byId = project.arrangement.find((section) => section.id === parameters.sectionId);
+    return byId ? [byId] : [];
+  }
+
+  const sectionType = normalizeSection(parameters.section ?? parameters.target);
+  if (sectionType) {
+    return project.arrangement.filter((section) => section.type === sectionType);
+  }
+
+  return [...project.arrangement];
+}
+
+function resolveDropAction(parameters: Record<string, unknown>): boolean {
+  if (parameters.drop === true) {
+    return true;
+  }
+
+  if (typeof parameters.changes === 'object' && parameters.changes !== null) {
+    const nested = parameters.changes as Record<string, unknown>;
+    return nested.drop === true;
+  }
+
+  return false;
+}
+
+function shouldCreateClipForEdit(actionType: PendingEditAction['type'], parameters: Record<string, unknown>): boolean {
+  return actionType === 'add_instrument' || resolveDropAction(parameters);
+}
+
+function resolveTrackProgression(track: Track, project: MusicProject, projectState: GenerationState): string[] {
+  if (Array.isArray(track.midiData?.chordProgression) && track.midiData.chordProgression.length > 0) {
+    return track.midiData.chordProgression;
+  }
+
+  if (Array.isArray(project.metadata.chordProgression) && project.metadata.chordProgression.length > 0) {
+    return project.metadata.chordProgression as string[];
+  }
+
+  return projectState.recipe.progression ?? [];
+}
+
+function resolveEditTracks(
+  project: MusicProject,
+  edit: PendingEditAction,
+  projectState: GenerationState
+): Track[] {
+  const parameters = edit.parameters;
+  const trackRef = parameters.trackType ?? parameters.trackName ?? parameters.instrument;
+
+  if (resolveDropAction(parameters)) {
+    return project.tracks.filter((track) => (
+      track.type === 'drums' ||
+      track.type === 'percussion' ||
+      track.type === 'bass' ||
+      track.type === 'sub_bass' ||
+      track.type === 'synth_bass'
+    ));
+  }
+
+  if (trackRef !== undefined) {
+    if (edit.type === 'add_instrument' || edit.type === 'adjust_track') {
+      return [ensureTrack(project, trackRef, projectState.style)];
+    }
+
+    const track = findTrack(project, trackRef);
+    return track ? [track] : [];
+  }
+
+  const targetSections = resolveEditSections(project, parameters);
+  if (targetSections.length === 0) {
+    return [];
+  }
+
+  const targetSectionIds = new Set(targetSections.map((section) => section.id));
+  return project.tracks.filter((track) =>
+    getTrackClips(track).some((clip) => !clip.sectionId || targetSectionIds.has(clip.sectionId))
+  );
+}
+
+function findClipForSection(track: Track, section: Section) {
+  return getTrackClips(track).find((clip) => (
+    clip.sectionId === section.id ||
+    (clip.section === section.type && clip.startBar === section.startBar)
+  ));
+}
+
+function applyPendingEdits(
+  project: MusicProject,
+  pendingEdits: PendingEditAction[],
+  projectState: GenerationState
+): MusicProject {
+  if (pendingEdits.length === 0) {
+    return project;
+  }
+
+  const nextProject = cloneProject(project);
+
+  pendingEdits.forEach((edit) => {
+    const targetSections = resolveEditSections(nextProject, edit.parameters);
+    const targetTracks = resolveEditTracks(nextProject, edit, projectState);
+
+    targetTracks.forEach((track) => {
+      let nextClips = [...getTrackClips(track)];
+
+      targetSections.forEach((section) => {
+        const existingClip = nextClips.find((clip) => (
+          clip.sectionId === section.id ||
+          (clip.section === section.type && clip.startBar === section.startBar)
+        ));
+
+        if (!existingClip && !shouldCreateClipForEdit(edit.type, edit.parameters)) {
+          return;
+        }
+
+        const patchInput = {
+          ...edit.parameters,
+          addInstrument: edit.type === 'add_instrument',
+          key: nextProject.key,
+          progression: resolveTrackProgression(track, nextProject, projectState)
+        };
+
+        const patch = generateMidiPatch({
+          track,
+          section: {
+            id: section.id,
+            section: section.type,
+            barStart: section.startBar,
+            barLength: section.length
+          },
+          existingNotes: existingClip?.notes ?? [],
+          changes: patchInput
+        });
+
+        if (patch.operations.length === 0) {
+          return;
+        }
+
+        const { notes, stats } = applyMidiPatchWithStats(existingClip?.notes ?? [], patch.operations, {
+          startBar: section.startBar,
+          lengthBars: section.length
+        });
+
+        if (!existingClip && notes.length === 0) {
+          return;
+        }
+
+        const patchedClip = syncClipFields({
+          ...(existingClip ?? {
+            id: crypto.randomUUID(),
+            trackId: track.id,
+            sectionId: section.id,
+            startBar: section.startBar,
+            section: section.type,
+            pattern: `patched-${section.type}-${track.type}`,
+            notes: [],
+            updatedAt: new Date().toISOString()
+          }),
+          trackId: track.id,
+          sectionId: section.id,
+          startBar: section.startBar,
+          section: section.type,
+          length: section.length,
+          pattern: existingClip?.pattern ?? `patched-${section.type}-${track.type}`,
+          notes,
+          updatedAt: new Date().toISOString()
+        });
+
+        nextClips = nextClips
+          .filter((clip) => clip.id !== existingClip?.id)
+          .concat(patchedClip)
+          .sort((left, right) => left.startBar - right.startBar);
+
+        console.log('[EditEngine]', {
+          target_section: section.type,
+          operation: patch.operation,
+          bars_modified: patch.barsModified,
+          track: track.type,
+          notes_added: stats.notesAdded,
+          notes_removed: stats.notesRemoved,
+          velocity_changes: stats.velocityChanges
+        });
+      });
+
+      const updatedTrack = setTrackClips(track, nextClips);
+      nextProject.tracks = nextProject.tracks.map((candidate) => candidate.id === updatedTrack.id ? updatedTrack : candidate);
+    });
+  });
+
+  return nextProject;
+}
+
 export function applyActionsToProject(
   project: MusicProject,
   actions: MusicAction[],
@@ -852,6 +1062,7 @@ export function applyActionsToProject(
   const generationToken = createGenerationToken();
   const targetTrackIds = new Set<string>();
   const targetSections = new Set<ArrangementSection>();
+  const pendingEdits: PendingEditAction[] = [];
   let regenerateAll = false;
   let projectState = stateFromProject(nextProject);
   const beforeDrumTrack = findTrack(project, 'drums');
@@ -975,30 +1186,32 @@ export function applyActionsToProject(
         const track = ensureTrack(nextProject, parameters.trackType ?? parameters.instrument, projectState.style);
         const trackState = applyActionToState(stateFromTrack(track, projectState), parameters, track.type);
         persistStateIntoTrack(track, trackState);
-        targetTrackIds.add(track.id);
-        const section = normalizeSection(parameters.section);
-        if (section) targetSections.add(section);
+        pendingEdits.push({
+          type: 'add_instrument',
+          parameters
+        });
         break;
       }
       case 'modify_section': {
-        projectState = applyActionToState(projectState, parameters);
-        const section = normalizeSection(parameters.section);
-        if (section) targetSections.add(section);
         const track = parameters.trackType || parameters.trackName ? findTrack(nextProject, parameters.trackType ?? parameters.trackName) : undefined;
         if (track) {
           const trackState = applyActionToState(stateFromTrack(track, projectState), parameters, track.type);
           persistStateIntoTrack(track, trackState);
-          targetTrackIds.add(track.id);
         }
+        pendingEdits.push({
+          type: 'modify_section',
+          parameters
+        });
         break;
       }
       case 'adjust_track': {
         const track = ensureTrack(nextProject, parameters.trackType ?? parameters.trackName, projectState.style);
         const trackState = applyActionToState(stateFromTrack(track, projectState), parameters, track.type);
         persistStateIntoTrack(track, trackState);
-        targetTrackIds.add(track.id);
-        const section = normalizeSection(parameters.section);
-        if (section) targetSections.add(section);
+        pendingEdits.push({
+          type: 'adjust_track',
+          parameters
+        });
         break;
       }
       case 'change_tempo': {
@@ -1025,13 +1238,16 @@ export function applyActionsToProject(
   const normalizedProject = ensureProjectArrangement(nextProject);
 
   const regenerationTimestamp = new Date().toISOString();
-  const affectedTrackIds = regenerateAll
-    ? new Set(normalizedProject.tracks.map((track) => track.id))
-    : targetTrackIds.size > 0
-      ? new Set(targetTrackIds)
-      : undefined;
+  const shouldGenerateMidi = actions.some((action) => actionRequiresRegeneration(action.type));
+  const affectedTrackIds = shouldGenerateMidi
+    ? regenerateAll
+      ? new Set(normalizedProject.tracks.map((track) => track.id))
+      : targetTrackIds.size > 0
+        ? new Set(targetTrackIds)
+        : undefined
+    : undefined;
 
-  if (affectedTrackIds) {
+  if (shouldGenerateMidi && affectedTrackIds) {
     clearMidiForTracks(normalizedProject, affectedTrackIds);
   }
 
@@ -1062,25 +1278,32 @@ export function applyActionsToProject(
     };
   }
 
-  const generatedProject = cleanupProjectTracks(syncProjectTracks(generateProjectMidi(normalizedProject, {
-    style: projectState.style,
-    mood: projectState.mood,
-    harmonicStyle: projectState.harmonicStyle,
-    intensity: projectState.intensity,
-    noteDensity: projectState.noteDensity,
-    drumComplexity: projectState.drumComplexity,
-    recipe: projectState.recipe,
-    generationToken,
-    ...(regenerateAll ? {} : targetTrackIds.size > 0 ? { targetTrackIds: [...targetTrackIds] } : {}),
-    ...(regenerateAll ? {} : targetSections.size > 0 ? { targetSections: [...targetSections] } : {})
-  })));
+  const baseProject = shouldGenerateMidi
+    ? generateProjectMidi(normalizedProject, {
+      style: projectState.style,
+      mood: projectState.mood,
+      harmonicStyle: projectState.harmonicStyle,
+      intensity: projectState.intensity,
+      noteDensity: projectState.noteDensity,
+      drumComplexity: projectState.drumComplexity,
+      recipe: projectState.recipe,
+      generationToken,
+      ...(regenerateAll ? {} : targetTrackIds.size > 0 ? { targetTrackIds: [...targetTrackIds] } : {}),
+      ...(regenerateAll ? {} : targetSections.size > 0 ? { targetSections: [...targetSections] } : {})
+    })
+    : normalizedProject;
+
+  const editedProject = applyPendingEdits(baseProject, pendingEdits, projectState);
+  const generatedProject = cleanupProjectTracks(syncProjectTracks(editedProject));
 
   const afterDrumTrack = findTrack(generatedProject, 'drums');
   const afterDrumNoteCount = noteCountForTrack(afterDrumTrack);
 
-  console.log('=== NEW MIDI GENERATED ===', {
+  console.log('=== PROJECT MIDI/APPLY COMPLETE ===', {
     trackCount: generatedProject.tracks.length,
-    actions
+    actions,
+    usedPatchEditing: pendingEdits.length > 0,
+    fullRegeneration: shouldGenerateMidi
   });
   console.log('Applied actions from Gemini: ' + JSON.stringify(actions, null, 2));
   console.log('Resolved project generation config: ' + JSON.stringify({
@@ -1095,7 +1318,8 @@ export function applyActionsToProject(
   }, null, 2));
   console.log('Targeted tracks/sections: ' + JSON.stringify({
     targetTrackIds: regenerateAll ? generatedProject.tracks.map((track) => track.id) : [...targetTrackIds],
-    targetSections: regenerateAll ? SECTION_NAMES : [...targetSections]
+    targetSections: regenerateAll ? SECTION_NAMES : [...targetSections],
+    pendingEdits
   }, null, 2));
   console.log(`Drum note count increased from ${beforeDrumNoteCount} to ${afterDrumNoteCount}`);
 
