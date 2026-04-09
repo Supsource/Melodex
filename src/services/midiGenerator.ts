@@ -103,6 +103,78 @@ interface GenerateMidiOptions {
   generationToken?: string;
 }
 
+interface PatchSectionConfig {
+  id: string;
+  section: ArrangementSection;
+  barStart: number;
+  barLength: number;
+}
+
+interface MidiPatchRange {
+  startBar?: number;
+  lengthBars?: number;
+  endBar?: number;
+  midi?: number[];
+}
+
+interface MidiPatchOperationRemoveNotes {
+  type: 'remove_notes';
+  range: MidiPatchRange;
+}
+
+interface MidiPatchOperationAddNotes {
+  type: 'add_notes';
+  notes: MidiNoteEvent[];
+}
+
+interface MidiPatchOperationChangeVelocity {
+  type: 'change_velocity';
+  range?: MidiPatchRange;
+  delta: number;
+}
+
+interface MidiPatchOperationChangeDensity {
+  type: 'change_density';
+  range?: MidiPatchRange;
+  percent: number;
+}
+
+interface MidiPatchOperationMuteRange {
+  type: 'mute_range';
+  range: MidiPatchRange;
+}
+
+export type MidiPatchOperation =
+  | MidiPatchOperationRemoveNotes
+  | MidiPatchOperationAddNotes
+  | MidiPatchOperationChangeVelocity
+  | MidiPatchOperationChangeDensity
+  | MidiPatchOperationMuteRange;
+
+export interface GenerateMidiPatchInput {
+  track: Track;
+  section: PatchSectionConfig;
+  existingNotes: MidiNoteEvent[];
+  changes: Record<string, unknown>;
+}
+
+export interface GenerateMidiPatchResult {
+  operations: MidiPatchOperation[];
+  operation: string;
+  barsModified: number;
+}
+
+interface MidiPatchBounds {
+  startBar: number;
+  lengthBars: number;
+}
+
+interface MidiPatchApplicationStats {
+  notesAdded: number;
+  notesRemoved: number;
+  velocityChanges: number;
+}
+
 interface TrackGenerationState {
   style: MusicStyle;
   mood: 'chill' | 'focused' | 'emotional' | 'energetic';
@@ -194,6 +266,66 @@ function normalizeNumberArray(value: unknown): number[] | undefined {
   return values.length > 0 ? values : undefined;
 }
 
+function normalizePatchPercent(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    return 0;
+  }
+
+  return Math.abs(value) > 1 ? value / 100 : value;
+}
+
+function normalizePatchRange(range: unknown): MidiPatchRange | undefined {
+  if (typeof range !== 'object' || range === null) {
+    return undefined;
+  }
+
+  const nextRange = range as Record<string, unknown>;
+  const midi = normalizeNumberArray(nextRange.midi);
+
+  return {
+    ...(typeof nextRange.startBar === 'number' ? { startBar: nextRange.startBar } : {}),
+    ...(typeof nextRange.lengthBars === 'number' ? { lengthBars: nextRange.lengthBars } : {}),
+    ...(typeof nextRange.endBar === 'number' ? { endBar: nextRange.endBar } : {}),
+    ...(midi ? { midi } : {})
+  };
+}
+
+function normalizePatchVelocityDelta(changes: Record<string, unknown>, track: Track): number {
+  if (typeof changes.velocityDelta === 'number' && Number.isFinite(changes.velocityDelta)) {
+    return changes.velocityDelta;
+  }
+
+  if (track.type === 'drums' || track.type === 'percussion') {
+    if (changes.punchier === true || changes.operation === 'punchier') {
+      return 0.14;
+    }
+
+    if (typeof changes.intensity === 'number' && Number.isFinite(changes.intensity)) {
+      const currentIntensity = normalizeNumber(track.midiData?.intensity, 0.72);
+      return (changes.intensity - currentIntensity) * 0.24;
+    }
+  }
+
+  return 0;
+}
+
+function normalizePatchDensityDelta(changes: Record<string, unknown>, track: Track): number {
+  if (typeof changes.densityDelta === 'number' && Number.isFinite(changes.densityDelta)) {
+    return normalizePatchPercent(changes.densityDelta);
+  }
+
+  if (typeof changes.noteDensity === 'number' && Number.isFinite(changes.noteDensity)) {
+    const currentDensity = normalizeNumber(track.midiData?.noteDensity, 0.58);
+    return changes.noteDensity - currentDensity;
+  }
+
+  if ((track.type === 'drums' || track.type === 'percussion') && (changes.punchier === true || changes.operation === 'punchier')) {
+    return 0.14;
+  }
+
+  return 0;
+}
+
 function jsonEqual(left: unknown, right: unknown): boolean {
   return JSON.stringify(left ?? null) === JSON.stringify(right ?? null);
 }
@@ -243,6 +375,25 @@ function recipeFromMidiData(midiData: TrackMidiData | undefined, trackType: Trac
       ? { velocityProfile: midiData.velocityProfile as VelocityProfileRecipe }
       : {}),
     ...(midiData?.sections && typeof midiData.sections === 'object' ? { sections: midiData.sections as Partial<Record<ArrangementSection, SectionRecipe>> } : {})
+  };
+}
+
+function recipePatchFromChanges(changes: Record<string, unknown>, trackType: Track['type']): GenerationRecipe {
+  const progression = normalizeStringArray(changes.progression) ?? normalizeStringArray(changes.chordProgression);
+  const velocityArray = normalizeNumberArray(changes.velocityProfile);
+  const velocityProfile = velocityArray ? velocityProfileFromArray(velocityArray, trackType) : undefined;
+  const drumPattern = typeof changes.drumPattern === 'object' && changes.drumPattern !== null
+    ? changes.drumPattern as DrumPatternRecipe
+    : undefined;
+
+  return {
+    ...(progression ? { progression } : {}),
+    ...(typeof changes.chordStyle === 'string' ? { chordStyle: changes.chordStyle } : {}),
+    ...(typeof changes.bassStyle === 'string' ? { bassStyle: changes.bassStyle } : {}),
+    ...(typeof changes.padStyle === 'string' ? { padStyle: changes.padStyle } : {}),
+    ...(typeof changes.melodyIdea === 'string' ? { melodyIdea: changes.melodyIdea } : {}),
+    ...(drumPattern ? { drumPattern } : {}),
+    ...(velocityProfile ? { velocityProfile } : {})
   };
 }
 
@@ -507,6 +658,34 @@ function trackGenerationState(track: Track, project: MusicProject, options: Gene
     intensity: normalizeNumber(track.midiData?.intensity, options.intensity ?? 0.72),
     noteDensity: normalizeNumber(track.midiData?.noteDensity, options.noteDensity ?? 0.58),
     drumComplexity: normalizeNumber(track.midiData?.drumComplexity, options.drumComplexity ?? 0.56),
+    registerHint: track.midiData?.registerHint === 'low' || track.midiData?.registerHint === 'mid' || track.midiData?.registerHint === 'high'
+      ? track.midiData.registerHint
+      : 'mid',
+    recipe: trackRecipe
+  };
+}
+
+function patchGenerationState(track: Track, changes: Record<string, unknown>): TrackGenerationState {
+  const trackRecipe = mergeRecipe(
+    recipeFromMidiData(track.midiData, track.type),
+    recipePatchFromChanges(changes, track.type)
+  );
+
+  return {
+    style: (track.midiData?.template ?? 'lofi') as MusicStyle,
+    mood: (typeof changes.mood === 'string'
+      ? changes.mood
+      : track.midiData?.mood ?? 'chill') as TrackGenerationState['mood'],
+    harmonicStyle: changes.harmonicStyle === 'jazzy'
+      ? 'jazzy'
+      : changes.harmonicStyle === 'standard'
+        ? 'standard'
+        : track.midiData?.harmonicStyle === 'jazzy'
+          ? 'jazzy'
+          : 'standard',
+    intensity: normalizeNumber(changes.intensity, track.midiData?.intensity ?? 0.72),
+    noteDensity: normalizeNumber(changes.noteDensity, track.midiData?.noteDensity ?? 0.58),
+    drumComplexity: normalizeNumber(changes.drumComplexity, track.midiData?.drumComplexity ?? 0.56),
     registerHint: track.midiData?.registerHint === 'low' || track.midiData?.registerHint === 'mid' || track.midiData?.registerHint === 'high'
       ? track.midiData.registerHint
       : 'mid',
@@ -1370,6 +1549,376 @@ function buildSectionClip(
     ...createClip(section, pattern, notes),
     trackId: track.id
   });
+}
+
+function createPatchToken(track: Track, section: PatchSectionConfig, operation: string): string {
+  return `patch:${track.id}:${section.id}:${section.section}:${operation}`;
+}
+
+function generatePatchNotesForTrack(
+  track: Track,
+  section: PatchSectionConfig,
+  changes: Record<string, unknown>
+): MidiNoteEvent[] {
+  const previousToken = _genToken;
+  const previousTheme = [..._themeMotif];
+  const previousEnergy = [..._energyCurve];
+
+  try {
+    _genToken = createPatchToken(track, section, String(changes.operation ?? changes.trackType ?? track.type));
+    _themeMotif = pickVariation(melodyMotifs, _genToken, 'song-theme');
+    _energyCurve = pickEnergyCurve(_genToken);
+
+    const key = parseKey(typeof changes.key === 'string' ? changes.key : 'A Minor');
+    const baseState = patchGenerationState(track, changes);
+    const state = sectionState(baseState, section.section);
+    const progression =
+      normalizeStringArray(changes.progression)
+      ?? normalizeStringArray(changes.chordProgression)
+      ?? track.midiData?.chordProgression
+      ?? [];
+
+    const rawNotes =
+      track.type === 'drums' || track.type === 'kick' || track.type === 'snare' || track.type === 'hihat' || track.type === 'clap'
+        ? generateDrumNotes(section, state)
+        : track.type === 'percussion'
+          ? generatePercussionNotes(section, state)
+          : track.type === 'bass' || track.type === 'sub_bass' || track.type === 'synth_bass'
+            ? generateBassNotes(section, state, key, progression)
+            : track.type === 'piano' || track.type === 'electric_piano' || track.type === 'organ'
+              ? generateChordNotes(section, state, key, progression)
+              : track.type === 'guitar' || track.type === 'acoustic_guitar' || track.type === 'electric_guitar'
+                ? generateGuitarNotes(section, state, key, progression)
+                : track.type === 'lead' || track.type === 'synth_lead' || track.type === 'pluck' || track.type === 'vocals'
+                  ? generateLeadNotes(section, state, key, progression)
+                  : track.type === 'strings' || track.type === 'violin' || track.type === 'cello' || track.type === 'pads' || track.type === 'ambient_pad' || track.type === 'choir_pad' || track.type === 'synth'
+                    ? generateTextureNotes(track, section, state, key, progression)
+                    : track.type === 'ambient'
+                      ? generateAmbientNotes(section, state, key, progression)
+                      : generateFxNotes(section, state, key);
+
+    return humanizeClipNotes(track, section, state, rawNotes);
+  } finally {
+    _genToken = previousToken;
+    _themeMotif = previousTheme;
+    _energyCurve = previousEnergy;
+  }
+}
+
+function noteExists(notes: MidiNoteEvent[], candidate: MidiNoteEvent): boolean {
+  return notes.some((note) =>
+    note.midi === candidate.midi &&
+    Math.abs(note.time - candidate.time) < 0.001 &&
+    Math.abs(note.duration - candidate.duration) < 0.001
+  );
+}
+
+function noteInPatchRange(note: MidiNoteEvent, range: MidiPatchRange | undefined, bounds: MidiPatchBounds): boolean {
+  if (!range) {
+    return true;
+  }
+
+  const startBar = range.startBar ?? bounds.startBar;
+  const endBar =
+    range.endBar
+    ?? (range.lengthBars !== undefined
+      ? startBar + range.lengthBars
+      : bounds.startBar + bounds.lengthBars);
+  const startTime = startBar - 1;
+  const endTime = endBar - 1;
+
+  if (note.time < startTime || note.time >= endTime) {
+    return false;
+  }
+
+  if (range.midi?.length) {
+    return range.midi.includes(note.midi);
+  }
+
+  return true;
+}
+
+function sortPatchedNotes(notes: MidiNoteEvent[]): MidiNoteEvent[] {
+  return [...notes].sort((left, right) => left.time - right.time || left.midi - right.midi || left.velocity - right.velocity);
+}
+
+function applyMidiPatchDetailed(
+  existingNotes: MidiNoteEvent[],
+  patch: MidiPatchOperation[],
+  bounds: MidiPatchBounds
+): { notes: MidiNoteEvent[]; stats: MidiPatchApplicationStats } {
+  let notes = [...existingNotes];
+  let notesAdded = 0;
+  let notesRemoved = 0;
+  let velocityChanges = 0;
+
+  for (const operation of patch) {
+    switch (operation.type) {
+      case 'remove_notes':
+      case 'mute_range': {
+        const before = notes.length;
+        notes = notes.filter((note) => !noteInPatchRange(note, operation.range, bounds));
+        notesRemoved += before - notes.length;
+        break;
+      }
+      case 'change_velocity': {
+        notes = notes.map((note) => {
+          if (!noteInPatchRange(note, operation.range, bounds)) {
+            return note;
+          }
+
+          velocityChanges += 1;
+          return {
+            ...note,
+            velocity: clamp(note.velocity + operation.delta, 0.12, 1)
+          };
+        });
+        break;
+      }
+      case 'change_density': {
+        const percent = normalizePatchPercent(operation.percent);
+        if (Math.abs(percent) < 0.001) {
+          break;
+        }
+
+        const rangedNotes = sortPatchedNotes(notes.filter((note) => noteInPatchRange(note, operation.range, bounds)));
+
+        if (rangedNotes.length === 0) {
+          break;
+        }
+
+        if (percent < 0) {
+          const removalCount = Math.min(rangedNotes.length, Math.max(1, Math.round(rangedNotes.length * Math.abs(percent))));
+          const keysToRemove = new Set(
+            rangedNotes
+              .filter((_, index) => index % Math.max(1, Math.floor(rangedNotes.length / removalCount)) === 0)
+              .slice(0, removalCount)
+              .map((note) => note.id)
+          );
+          const before = notes.length;
+          notes = notes.filter((note) => !keysToRemove.has(note.id));
+          notesRemoved += before - notes.length;
+          break;
+        }
+
+        const addCount = Math.max(1, Math.round(rangedNotes.length * percent));
+        const additions: MidiNoteEvent[] = [];
+
+        for (let index = 0; index < addCount; index += 1) {
+          const source = rangedNotes[index % rangedNotes.length];
+          if (!source) {
+            continue;
+          }
+
+          const offset = index % 2 === 0 ? 0.25 : 0.5;
+          const candidate: MidiNoteEvent = {
+            ...source,
+            id: crypto.randomUUID(),
+            time: Number((source.time + offset).toFixed(3)),
+            duration: clamp(source.duration * 0.75, 0.05, source.duration),
+            velocity: clamp(source.velocity * 0.92, 0.12, 1)
+          };
+
+          if (!noteInPatchRange(candidate, operation.range, bounds) || noteExists(notes, candidate) || noteExists(additions, candidate)) {
+            continue;
+          }
+
+          additions.push(candidate);
+        }
+
+        notesAdded += additions.length;
+        notes = [...notes, ...additions];
+        break;
+      }
+      case 'add_notes': {
+        const additions = operation.notes
+          .map((note) => ({
+            ...note,
+            id: note.id || crypto.randomUUID(),
+            velocity: clamp(note.velocity, 0.12, 1)
+          }))
+          .filter((note) => !noteExists(notes, note));
+        notesAdded += additions.length;
+        notes = [...notes, ...additions];
+        break;
+      }
+    }
+  }
+
+  return {
+    notes: sortPatchedNotes(notes),
+    stats: {
+      notesAdded,
+      notesRemoved,
+      velocityChanges
+    }
+  };
+}
+
+export function applyMidiPatch(existingNotes: MidiNoteEvent[], patch: MidiPatchOperation[]): MidiNoteEvent[] {
+  return applyMidiPatchDetailed(existingNotes, patch, { startBar: 1, lengthBars: 10_000 }).notes;
+}
+
+export function applyMidiPatchWithStats(
+  existingNotes: MidiNoteEvent[],
+  patch: MidiPatchOperation[],
+  bounds: MidiPatchBounds
+): { notes: MidiNoteEvent[]; stats: MidiPatchApplicationStats } {
+  return applyMidiPatchDetailed(existingNotes, patch, bounds);
+}
+
+function resolveDropEnabled(changes: Record<string, unknown>): boolean {
+  if (changes.drop === true) {
+    return true;
+  }
+
+  if (typeof changes.changes === 'object' && changes.changes !== null) {
+    const nestedChanges = changes.changes as Record<string, unknown>;
+    return nestedChanges.drop === true;
+  }
+
+  return false;
+}
+
+function buildDropPatch(track: Track, section: PatchSectionConfig, changes: Record<string, unknown>): GenerateMidiPatchResult {
+  const dropBars = Math.min(2, section.barLength);
+  const dropStartBar = section.barStart;
+  const dropImpactBar = section.barStart + dropBars;
+  const operations: MidiPatchOperation[] = [];
+
+  if (track.type === 'drums' || track.type === 'percussion') {
+    operations.push({
+      type: 'mute_range',
+      range: {
+        startBar: dropStartBar,
+        lengthBars: dropBars
+      }
+    });
+    operations.push({
+      type: 'add_notes',
+      notes: [
+        note(49, dropImpactBar - 1, 0.4, 0.92),
+        note(36, dropImpactBar - 1, 0.12, 0.94),
+        note(36, dropImpactBar - 1 + 0.375, 0.12, 0.88),
+        note(36, dropImpactBar - 1 + 0.688, 0.12, 0.86),
+        note(36, dropImpactBar - 1 + 0.813, 0.12, 0.84)
+      ]
+    });
+    operations.push({
+      type: 'change_velocity',
+      range: {
+        startBar: dropImpactBar,
+        endBar: section.barStart + section.barLength
+      },
+      delta: 0.14
+    });
+    operations.push({
+      type: 'change_density',
+      range: {
+        startBar: dropImpactBar,
+        endBar: Math.min(section.barStart + section.barLength, dropImpactBar + 2)
+      },
+      percent: 0.18
+    });
+  } else if (track.type === 'bass' || track.type === 'sub_bass' || track.type === 'synth_bass') {
+    operations.push({
+      type: 'mute_range',
+      range: {
+        startBar: dropStartBar,
+        lengthBars: dropBars
+      }
+    });
+    operations.push({
+      type: 'change_velocity',
+      range: {
+        startBar: dropImpactBar,
+        endBar: section.barStart + section.barLength
+      },
+      delta: 0.08
+    });
+  }
+
+  if (operations.length === 0 && changes.addInstrument === true) {
+    const generatedNotes = generatePatchNotesForTrack(track, section, changes);
+    if (generatedNotes.length > 0) {
+      operations.push({
+        type: 'add_notes',
+        notes: generatedNotes
+      });
+    }
+  }
+
+  return {
+    operations,
+    operation: 'drop',
+    barsModified: dropBars
+  };
+}
+
+export function generateMidiPatch({
+  track,
+  section,
+  existingNotes,
+  changes
+}: GenerateMidiPatchInput): GenerateMidiPatchResult {
+  if (resolveDropEnabled(changes)) {
+    return buildDropPatch(track, section, changes);
+  }
+
+  const operations: MidiPatchOperation[] = [];
+  const velocityDelta = normalizePatchVelocityDelta(changes, track);
+  const densityDelta = normalizePatchDensityDelta(changes, track);
+  const explicitRemoveRange = normalizePatchRange(changes.removeRange);
+  const explicitMuteRange = normalizePatchRange(changes.muteRange);
+
+  if (explicitRemoveRange) {
+    operations.push({
+      type: 'remove_notes',
+      range: explicitRemoveRange
+    });
+  }
+
+  if (explicitMuteRange) {
+    operations.push({
+      type: 'mute_range',
+      range: explicitMuteRange
+    });
+  }
+
+  if (Math.abs(velocityDelta) >= 0.001) {
+    operations.push({
+      type: 'change_velocity',
+      delta: velocityDelta
+    });
+  }
+
+  if (Math.abs(densityDelta) >= 0.001) {
+    operations.push({
+      type: 'change_density',
+      percent: densityDelta
+    });
+  }
+
+  const shouldGenerateNotes = existingNotes.length === 0;
+  if (shouldGenerateNotes) {
+    const generatedNotes = generatePatchNotesForTrack(track, section, changes);
+    if (generatedNotes.length > 0) {
+      operations.push({
+        type: 'add_notes',
+        notes: generatedNotes
+      });
+    }
+  }
+
+  return {
+    operations,
+    operation: shouldGenerateNotes
+      ? 'add_notes'
+      : Math.abs(velocityDelta) >= Math.abs(densityDelta)
+        ? 'change_velocity'
+        : 'change_density',
+    barsModified: section.barLength
+  };
 }
 
 function mergeClips(existing: MidiClip[], incoming: MidiClip[], targetSections?: ArrangementSection[]): MidiClip[] {
