@@ -119,7 +119,9 @@ Action rules:
   - velocityProfile: { drums: [0.88, 0.72, 0.58], chords: [0.62, 0.56, 0.5], bass: [0.74, 0.6] }
   - melodyIdea: "short descending motif with warm syncopation"
 - For follow-up edits, target existing sections and tracks with specific musical changes, not generic statements.
+- For follow-up edits on an existing project, preserve the current BPM, key, chord progression, and arrangement unless the user explicitly asks to change them.
 - For prompts like "add more drums", increase drumComplexity, noteDensity, intensity, kick variation, hat subdivision, and ghost notes instead of returning a vague instruction.
+- For prompts like "add a beat drop in the chorus", prefer modify_section with section=chorus and drop=true.
 - For prompts like "less jazzy", explicitly lower harmonicStyle and simplify chordProgression/chordStyle.
 - If you know the exact chord progression, include it directly instead of relying on the generator to invent one.
 
@@ -405,6 +407,11 @@ function toJsonRecord(value: Record<string, unknown>): Record<string, JsonValue>
   return value as Record<string, JsonValue>;
 }
 
+function hasDropKeywords(prompt: string): boolean {
+  const lowered = prompt.toLowerCase();
+  return lowered.includes('beat drop') || lowered.includes('build and drop') || lowered.includes(' drop');
+}
+
 function hasTrack(project: MusicProject, type: TrackType): boolean {
   return project.tracks.some((track) => (
     track.type === type ||
@@ -476,7 +483,8 @@ function fallbackInterpretPrompt(prompt: string, currentProject: MusicProject, w
   const mood = detectMood(prompt);
   const bpm = detectBpm(prompt, currentProject.bpm);
   const key = detectKey(prompt, currentProject.key);
-  const asksForCreation = isExplicitNewSongPrompt(prompt) || (!isEditingPrompt(prompt) && (
+  const safeEditMode = currentProject.tracks.length > 0;
+  const asksForCreation = !safeEditMode && (isExplicitNewSongPrompt(prompt) || (!isEditingPrompt(prompt) && (
     lowered.includes('create') ||
     lowered.includes('make a') ||
     lowered.includes('build ') ||
@@ -485,7 +493,7 @@ function fallbackInterpretPrompt(prompt: string, currentProject: MusicProject, w
     lowered.includes('beat') ||
     lowered.includes('song') ||
     lowered.includes('track')
-  ));
+  )));
 
   if (asksForCreation) {
     const progression = buildRichLofiProgression(prompt, key);
@@ -571,7 +579,7 @@ function fallbackInterpretPrompt(prompt: string, currentProject: MusicProject, w
     });
   }
 
-  if (!asksForCreation && (lowered.includes('tempo') || lowered.includes('bpm')) && bpm !== currentProject.bpm) {
+  if (!safeEditMode && !asksForCreation && (lowered.includes('tempo') || lowered.includes('bpm')) && bpm !== currentProject.bpm) {
     actions.push({
       type: 'change_tempo',
       parameters: toJsonRecord({ bpm }),
@@ -579,7 +587,7 @@ function fallbackInterpretPrompt(prompt: string, currentProject: MusicProject, w
     });
   }
 
-  if (!asksForCreation && (lowered.includes('key') || lowered.includes('minor') || lowered.includes('major')) && key !== currentProject.key) {
+  if (!safeEditMode && !asksForCreation && (lowered.includes('key') || lowered.includes('minor') || lowered.includes('major')) && key !== currentProject.key) {
     actions.push({
       type: 'change_key',
       parameters: toJsonRecord({ key }),
@@ -596,8 +604,7 @@ function fallbackInterpretPrompt(prompt: string, currentProject: MusicProject, w
         ...(section ? { section } : {}),
         mood,
         texture: lowered.includes('emotional') ? 'expressive' : lowered.includes('texture') ? 'atmospheric' : 'supportive',
-        padStyle: requestedTrack === 'strings' ? 'bowed emotional lift' : requestedTrack === 'pads' ? 'slow attack tape pad' : undefined,
-        progression: requestedTrack === 'strings' && section === 'chorus' ? buildRichLofiProgression(prompt, key) : undefined
+        padStyle: requestedTrack === 'strings' ? 'bowed emotional lift' : requestedTrack === 'pads' ? 'slow attack tape pad' : undefined
       }),
       reasoning: 'The prompt asks for a new arrangement layer.'
     });
@@ -615,7 +622,7 @@ function fallbackInterpretPrompt(prompt: string, currentProject: MusicProject, w
       (lowered.includes('punchier') ? 'drums' : lowered.includes('jazzy') ? 'piano' : lowered.includes('emotional') ? 'strings' : 'pads');
 
     actions.push({
-      type: 'adjust_track',
+      type: safeEditMode ? 'modify_section' : 'adjust_track',
       parameters: toJsonRecord({
         trackType: requestedTrack,
         ...(section ? { section } : {}),
@@ -623,16 +630,33 @@ function fallbackInterpretPrompt(prompt: string, currentProject: MusicProject, w
         noteDensity: lowered.includes('punchier') ? 0.88 : lowered.includes('jazzy') ? 0.68 : 0.56,
         harmonicStyle: lowered.includes('jazzy') ? 'jazzy' : 'standard',
         register: lowered.includes('emotional') ? 'high' : requestedTrack === 'bass' ? 'low' : 'mid',
-        progression: requestedTrack === 'piano' || requestedTrack === 'bass' ? buildRichLofiProgression(prompt, key) : undefined,
         drumPattern: requestedTrack === 'drums' ? buildDrumPattern(genre, lowered.includes('punchier') ? 'energetic' : mood, prompt) : undefined,
         velocityProfile: requestedTrack === 'drums'
           ? { drums: lowered.includes('punchier') ? [0.96, 0.8, 0.66] : [0.82, 0.68, 0.52] }
           : requestedTrack === 'piano'
             ? { chords: [0.66, 0.58, 0.52] }
             : undefined,
-        bassStyle: requestedTrack === 'bass' ? 'support root with passing motion' : undefined
+        bassStyle: requestedTrack === 'bass' ? 'support root with passing motion' : undefined,
+        ...(safeEditMode && requestedTrack === 'drums'
+          ? {
+              velocityDelta: lowered.includes('punchier') ? 0.14 : 0.08,
+              densityDelta: lowered.includes('punchier') ? 0.14 : 0.08,
+              punchier: true
+            }
+          : {})
       }),
       reasoning: 'The prompt requests a character change in an existing part.'
+    });
+  }
+
+  if (safeEditMode && hasDropKeywords(prompt)) {
+    actions.push({
+      type: 'modify_section',
+      parameters: toJsonRecord({
+        section: section ?? 'chorus',
+        drop: true
+      }),
+      reasoning: 'The prompt requests a beat-drop style sectional edit.'
     });
   }
 
@@ -644,14 +668,20 @@ function fallbackInterpretPrompt(prompt: string, currentProject: MusicProject, w
         ...(trackType ? { trackType } : {}),
         intensity: lowered.includes('lift') || lowered.includes('bigger') ? 0.9 : mood === 'energetic' ? 0.84 : 0.72,
         noteDensity: lowered.includes('less busy') ? 0.38 : lowered.includes('punchier') ? 0.72 : 0.6,
-        mood
+        mood,
+        ...(safeEditMode && trackType === 'drums'
+          ? {
+              velocityDelta: lowered.includes('punchier') ? 0.14 : 0.08,
+              densityDelta: lowered.includes('punchier') ? 0.12 : 0.06
+            }
+          : {})
       }),
       reasoning: 'The prompt targets a specific arrangement section.'
     });
   }
 
   if (actions.length === 0) {
-    if (currentProject.tracks.length === 0 || asksForCreation) {
+    if (!safeEditMode && (currentProject.tracks.length === 0 || asksForCreation)) {
       actions.push({
         type: 'create_song',
         parameters: toJsonRecord({
@@ -666,15 +696,17 @@ function fallbackInterpretPrompt(prompt: string, currentProject: MusicProject, w
         reasoning: 'Defaulting to a full-song command because the prompt describes a musical direction.'
       });
     } else {
-      // Editing fallback
-      const targetTracks: TrackType[] = lowered.includes('drum') ? ['drums', 'bass'] : ['piano', 'pads'];
+      const targetTracks: TrackType[] = lowered.includes('drum') ? ['drums'] : ['piano'];
       for (const t of targetTracks) {
         if (hasTrack(currentProject, t)) {
           actions.push({
-            type: 'adjust_track',
+            type: 'modify_section',
             parameters: toJsonRecord({
               trackType: t,
+              ...(section ? { section } : {}),
               intensity: lowered.includes('punchier') || lowered.includes('energy') ? 0.9 : 0.75,
+              velocityDelta: lowered.includes('punchier') ? 0.12 : 0.06,
+              densityDelta: lowered.includes('punchier') ? 0.1 : 0.04
             }),
             reasoning: `Adjusting ${t} to match editing intent without destroying the project.`
           });
@@ -686,8 +718,12 @@ function fallbackInterpretPrompt(prompt: string, currentProject: MusicProject, w
         actions.push({
           type: 'modify_section',
           parameters: toJsonRecord({
-            section: section ?? 'verse',
-            intensity: lowered.includes('energy') ? 0.9 : 0.75
+            ...(section ? { section } : {}),
+            ...(trackType ? { trackType } : {}),
+            intensity: lowered.includes('energy') ? 0.9 : 0.75,
+            velocityDelta: lowered.includes('punchier') ? 0.1 : undefined,
+            densityDelta: lowered.includes('punchier') ? 0.08 : undefined,
+            ...(hasDropKeywords(prompt) ? { drop: true, section: section ?? 'chorus' } : {})
           }),
           reasoning: 'Interpreted as a general section intensity modification.'
         });
