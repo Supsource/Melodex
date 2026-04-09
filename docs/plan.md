@@ -1,5 +1,5 @@
-# AI Music OS - Development Plan
-**Project:** AI Music OS (Cursor-like AI environment for music production)  
+# Melodex Studio - Development Plan
+**Project:** Melodex Studio (Cursor-like AI environment for music production)  
 **Developer:** Solo Engineer  
 **Goal:** Build a functional MVP in 6–8 weeks using Cursor  
 **MVP Definition:** A desktop app where users can type natural language prompts to generate and semantically edit multitrack MIDI-based music projects with real-time preview and export.
@@ -9,7 +9,7 @@ Last Updated: March 28, 2026
 ## 1. Project Vision & Philosophy
 
 **Core Idea**  
-AI Music OS is a desktop "Music Operating System" where the primary interface is natural language, not manual DAW controls.  
+Melodex Studio is a desktop "Music Operating System" where the primary interface is natural language, not manual DAW controls.  
 Users work at the level of musical ideas ("chill lo-fi beat at 85 BPM", "make the chorus more emotional") while the AI handles composition, arrangement, and editing across the entire project — exactly like Cursor does for code.
 
 **Key Principles**
@@ -117,7 +117,7 @@ Users work at the level of musical ideas ("chill lo-fi beat at 85 BPM", "make th
 - **Export:** FFmpeg.wasm for audio rendering
 
 ## 5. Folder Structure (Target)
-ai-music-os/
+melodex-studio/
 ├── src/
 │   ├── main/                 # Electron main process
 │   ├── renderer/             # React UI
@@ -173,4 +173,4 @@ Once the project is initialized, update this file with actual completion dates a
 Let's build this.
 
 ---
-*AI Music OS — Making music creation as natural as thought.*
+*Melodex Studio — Making music creation as natural as thought.*

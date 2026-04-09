@@ -294,7 +294,7 @@ async function exportBrowserStemBundle(project: MusicProject): Promise<void> {
   zip.file(
     'README.txt',
     [
-      'AI Music OS browser export preview',
+      'Melodex Studio browser export preview',
       '',
       'Browser mode cannot render offline audio.',
       'This preview bundle lists the tracks and export structure that the desktop app will write as real stems and a master file.'
@@ -321,7 +321,7 @@ const fallbackBridge: DesktopBridge = {
   app: {
     async getInfo(): Promise<AppInfo> {
       return {
-        name: 'AI Music OS',
+        name: 'Melodex Studio',
         version: 'dev',
         platform: 'darwin'
       };

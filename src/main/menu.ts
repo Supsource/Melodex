@@ -14,7 +14,7 @@ export function createAppMenu(getWindow: () => BrowserWindow | null): void {
     ...(isMac
       ? [
           {
-            label: 'AI Music OS',
+            label: 'Melodex Studio',
             submenu: [aboutItem, { type: 'separator' }, { role: 'quit' }]
           } satisfies MenuItemConstructorOptions
         ]

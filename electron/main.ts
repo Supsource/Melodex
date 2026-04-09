@@ -13,7 +13,7 @@ let mainWindow: BrowserWindow | null = null;
 
 function createMainWindow(): BrowserWindow {
   const window = new BrowserWindow({
-    title: 'AI Music OS',
+    title: 'Melodex Studio',
     width: 1400,
     height: 900,
     minWidth: 1280,
@@ -49,7 +49,7 @@ function createMainWindow(): BrowserWindow {
 }
 
 async function bootstrap(): Promise<void> {
-  app.setName('AI Music OS');
+  app.setName('Melodex Studio');
 
   await app.whenReady();
   configureExportService({

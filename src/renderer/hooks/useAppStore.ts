@@ -118,7 +118,7 @@ const INITIAL_MESSAGES: ChatMessage[] = [
     id: 'assistant-welcome',
     role: 'assistant',
     content:
-      'Welcome to AI Music OS\nDescribe the music you want to create...\n\nThe prompt loop can now turn ideas into structured actions, generated clips, and playable audio.',
+      'Welcome to Melodex Studio\nDescribe the music you want to create...\n\nThe prompt loop can now turn ideas into structured actions, generated clips, and playable audio.',
     createdAt: new Date().toISOString()
   }
 ];

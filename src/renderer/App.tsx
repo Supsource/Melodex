@@ -58,7 +58,7 @@ const DEFAULT_LAYOUT: DockedLayoutState = {
     chatDock: 26
   }
 };
-const LAYOUT_STORAGE_KEY = 'ai-music-os.layout.v2';
+const LAYOUT_STORAGE_KEY = 'melodex-studio.layout.v2';
 
 function isValidLayout(layout: unknown, keys: string[]): layout is Layout {
   return (

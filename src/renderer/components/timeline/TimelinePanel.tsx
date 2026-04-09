@@ -90,7 +90,7 @@ interface ContextMenuState {
   barStart?: number;
 }
 
-const TIMELINE_ZOOM_STORAGE_KEY = 'ai-music-os.timeline.zoom.v2';
+const TIMELINE_ZOOM_STORAGE_KEY = 'melodex-studio.timeline.zoom.v2';
 const CLIP_DRAG_THRESHOLD_PX = 4;
 
 function clampZoomLevel(value: number): number {

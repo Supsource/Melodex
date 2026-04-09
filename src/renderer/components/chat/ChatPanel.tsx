@@ -146,7 +146,7 @@ export function ChatPanel({
                       ) : (
                         <CornerDownLeft className="size-3.5 text-foreground/60" />
                       )}
-                      {isAssistant ? 'AI Music OS' : 'You'}
+                      {isAssistant ? 'Melodex Studio' : 'You'}
                     </div>
                     <span className="font-mono text-[10px] text-muted-foreground">
                       {formatTimestamp(message.createdAt)}
