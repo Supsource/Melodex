@@ -44,6 +44,9 @@ let _themeMotif: number[] = [0, 2, 4, 7];
 /** Per-section energy multipliers [intro, verse, chorus, bridge, outro]. */
 let _energyCurve: number[] = [0.72, 0.86, 1.00, 0.84, 0.62];
 
+/** Random melody seed per generation so melodic phrasing diverges across prompts. */
+let _melodySeed = 0;
+
 /** Sections that immediately precede a chorus — receive a drum fill. */
 let _preChorusSections = new Set<ArrangementSection>();
 
@@ -209,6 +212,9 @@ const NOTE_TO_SEMITONE: Record<string, number> = {
   Bb: 10,
   B: 11
 };
+
+const MAJOR_SCALE_INTERVALS = [0, 2, 4, 5, 7, 9, 11] as const;
+const MINOR_SCALE_INTERVALS = [0, 2, 3, 5, 7, 8, 10] as const;
 
 interface GeneratedTrackBlueprint {
   name: string;
@@ -427,6 +433,71 @@ function midiToPitch(midi: number): string {
 
 function note(midi: number, time: number, duration: number, velocity: number): MidiNoteEvent {
   return { id: crypto.randomUUID(), midi, pitch: midiToPitch(midi), time, duration, velocity: clamp(velocity, 0.12, 1) };
+}
+
+function randomMelodySeed(): number {
+  return Math.floor(Math.random() * 1_000_000_000);
+}
+
+function melodySeedKey(...parts: Array<string | number>): string {
+  return `${_genToken}:melody:${_melodySeed}:${parts.join(':')}`;
+}
+
+function pitchClass(midi: number): number {
+  return ((midi % 12) + 12) % 12;
+}
+
+function scalePitchClasses(key: ReturnType<typeof parseKey>): number[] {
+  const root = NOTE_TO_SEMITONE[key.tonic] ?? 9;
+  const intervals = key.isMinor ? MINOR_SCALE_INTERVALS : MAJOR_SCALE_INTERVALS;
+  return intervals.map((interval) => (root + interval) % 12);
+}
+
+function candidatePitchesFromPitchClasses(pitchClasses: number[], minMidi: number, maxMidi: number): number[] {
+  const candidates: number[] = [];
+
+  for (let midi = minMidi; midi <= maxMidi; midi += 1) {
+    if (pitchClasses.includes(pitchClass(midi))) {
+      candidates.push(midi);
+    }
+  }
+
+  return candidates;
+}
+
+function chooseNearestPitch(candidates: number[], reference: number, seed: string): number {
+  if (candidates.length === 0) {
+    return clamp(reference, 48, 96);
+  }
+
+  return [...candidates].sort((left, right) => {
+    const distanceDelta = Math.abs(left - reference) - Math.abs(right - reference);
+    if (Math.abs(distanceDelta) > 0.001) {
+      return distanceDelta;
+    }
+
+    return deterministicUnit(`${seed}:${left}:${right}`) > 0.5 ? 1 : -1;
+  })[0] ?? candidates[0]!;
+}
+
+function phraseSignature(notes: MidiNoteEvent[], phraseStart: number): string[] {
+  return notes
+    .slice()
+    .sort((left, right) => left.time - right.time || left.midi - right.midi)
+    .map((entry) => `${Math.round((entry.time - phraseStart) * 16)}:${pitchClass(entry.midi)}:${Math.round(entry.duration * 16)}`);
+}
+
+function phraseSimilarity(left: string[], right: string[]): number {
+  const maxLength = Math.max(left.length, right.length, 1);
+  let matches = 0;
+
+  for (let index = 0; index < Math.min(left.length, right.length); index += 1) {
+    if (left[index] === right[index]) {
+      matches += 1;
+    }
+  }
+
+  return matches / maxLength;
 }
 
 function getRootMidi(tonic: string, octave: number): number {
@@ -1020,6 +1091,198 @@ function generateMelodicMotif(
   return notes;
 }
 
+interface MelodySectionProfile {
+  baseOctave: number;
+  chordToneRatio: number;
+  densityGate: number;
+  energyLift: number;
+  syncopationChance: number;
+}
+
+interface MelodyPhraseBuildResult {
+  notes: MidiNoteEvent[];
+  signature: string[];
+  variationKinds: string[];
+}
+
+function melodySectionProfile(section: ArrangementSection, state: TrackGenerationState): MelodySectionProfile {
+  switch (section) {
+    case 'chorus':
+      return {
+        baseOctave: 6,
+        chordToneRatio: 0.62,
+        densityGate: clamp(0.9 + state.noteDensity * 0.08, 0.82, 0.98),
+        energyLift: 0.12,
+        syncopationChance: 0.62
+      };
+    case 'outro':
+      return {
+        baseOctave: 5,
+        chordToneRatio: 0.68,
+        densityGate: clamp(0.42 + state.noteDensity * 0.12, 0.34, 0.58),
+        energyLift: -0.08,
+        syncopationChance: 0.22
+      };
+    case 'verse':
+      return {
+        baseOctave: 5,
+        chordToneRatio: 0.68,
+        densityGate: clamp(0.62 + state.noteDensity * 0.16, 0.56, 0.82),
+        energyLift: 0,
+        syncopationChance: 0.34
+      };
+    case 'bridge':
+      return {
+        baseOctave: 5,
+        chordToneRatio: 0.66,
+        densityGate: clamp(0.56 + state.noteDensity * 0.14, 0.48, 0.72),
+        energyLift: -0.02,
+        syncopationChance: 0.28
+      };
+    case 'intro':
+    default:
+      return {
+        baseOctave: 5,
+        chordToneRatio: 0.7,
+        densityGate: clamp(0.34 + state.noteDensity * 0.1, 0.28, 0.46),
+        energyLift: -0.06,
+        syncopationChance: 0.18
+      };
+  }
+}
+
+function buildPhraseDegrees(section: ArrangementSection, phraseIndex: number, attempt: number): number[] {
+  const sectionMotif = getSectionMotif(section);
+  const variationMotif = pickVariation(
+    melodyMotifs,
+    `${_genToken}:${_melodySeed}`,
+    `lead-phrase:${section}:${phraseIndex}:${attempt}`
+  );
+  const length = Math.max(4, Math.min(6, Math.max(sectionMotif.length, variationMotif.length, 4)));
+
+  return Array.from({ length }, (_, index) => (
+    (Math.abs(sectionMotif[index % Math.max(sectionMotif.length, 1)] ?? 0) +
+      Math.abs(variationMotif[index % Math.max(variationMotif.length, 1)] ?? 0))
+    % 7
+  ));
+}
+
+function pickPassingPitch(
+  scaleClasses: number[],
+  chordClasses: number[],
+  reference: number,
+  octaveCenter: number,
+  seed: string
+): number {
+  const passingClasses = scaleClasses.filter((entry) => !chordClasses.includes(entry));
+  const fallbackClasses = passingClasses.length > 0 ? passingClasses : scaleClasses;
+  const candidates = candidatePitchesFromPitchClasses(fallbackClasses, octaveCenter - 7, octaveCenter + 9);
+  return chooseNearestPitch(candidates, reference + (deterministicUnit(`${seed}:direction`) > 0.5 ? 2 : -2), seed);
+}
+
+function buildLeadPhrase(
+  section: ArrangementSectionConfig,
+  state: TrackGenerationState,
+  key: ReturnType<typeof parseKey>,
+  progression: string[],
+  phraseStartBar: number,
+  phraseLength: number,
+  attempt: number
+): MelodyPhraseBuildResult {
+  const notes: MidiNoteEvent[] = [];
+  const profile = melodySectionProfile(section.section, state);
+  const phraseDegrees = buildPhraseDegrees(section.section, Math.floor(phraseStartBar / 4), attempt);
+  const motifRhythm = pickVariation(
+    MELODY_RHYTHM_SHAPES,
+    `${_genToken}:${_melodySeed}`,
+    `lead-rhythm:${section.section}:${phraseStartBar}:${attempt}:motif`
+  );
+  const alternateRhythm = pickVariation(
+    MELODY_RHYTHM_SHAPES,
+    `${_genToken}:${_melodySeed}`,
+    `lead-rhythm:${section.section}:${phraseStartBar}:${attempt}:variation`
+  );
+  const useRhythmVariation = phraseLength > 2 && deterministicUnit(melodySeedKey(section.section, phraseStartBar, attempt, 'rhythm')) > 0.38;
+  const usePitchVariation = phraseLength > 2 && deterministicUnit(melodySeedKey(section.section, phraseStartBar, attempt, 'pitch')) > 0.34;
+  const useOctaveShift = deterministicUnit(melodySeedKey(section.section, phraseStartBar, attempt, 'octave')) > 0.55;
+  const useSyncopation = deterministicUnit(melodySeedKey(section.section, phraseStartBar, attempt, 'syncopation')) < profile.syncopationChance;
+  const variationKinds = [
+    ...(usePitchVariation ? ['pitch'] : []),
+    ...(useRhythmVariation ? ['rhythm'] : []),
+    ...(useOctaveShift ? ['octave'] : []),
+    ...(useSyncopation ? ['syncopation'] : [])
+  ];
+  const scaleClasses = scalePitchClasses(key);
+  let previousPitch = getRootMidi(key.tonic, profile.baseOctave);
+
+  for (let localBar = 0; localBar < phraseLength; localBar += 1) {
+    const absoluteBar = phraseStartBar + localBar;
+    const actualStart = section.barStart - 1 + absoluteBar;
+    const symbol = progression[absoluteBar % progression.length] ?? progression[0] ?? `${key.tonic}m7`;
+    const chord = parseChordSymbol(symbol, key, profile.baseOctave);
+    const voicedChord = voiceChord(
+      chord,
+      clamp(state.intensity + profile.energyLift, 0.1, 1),
+      melodySeedKey(section.section, phraseStartBar, localBar, attempt, 'voice'),
+      state.harmonicStyle
+    );
+    const chordClasses = [...new Set(voicedChord.map((entry) => pitchClass(entry)))];
+    const chordCandidates = candidatePitchesFromPitchClasses(chordClasses, profile.baseOctave * 12 - 4, profile.baseOctave * 12 + 18);
+    const isVariationBar = localBar >= 2;
+    const rhythmShape = isVariationBar && useRhythmVariation ? alternateRhythm : motifRhythm;
+    const shiftedShape = rhythmShape
+      .map((offset, index) => {
+        let nextOffset = offset % 2;
+        if (isVariationBar && useSyncopation && index > 0) {
+          nextOffset = clamp(nextOffset + (deterministicUnit(melodySeedKey(section.section, phraseStartBar, localBar, attempt, 'sync', index)) > 0.5 ? 0.125 : -0.125), 0, 1.875);
+        }
+        return nextOffset;
+      })
+      .filter((offset, index, source) => offset < 2 && source.indexOf(offset) === index)
+      .sort((left, right) => left - right);
+
+    shiftedShape.forEach((offset, index) => {
+      if (deterministicUnit(melodySeedKey(section.section, phraseStartBar, localBar, attempt, 'density', index)) > profile.densityGate) {
+        return;
+      }
+
+      const degreeIndex = (localBar * 2 + index) % phraseDegrees.length;
+      const targetDegree = phraseDegrees[degreeIndex] ?? 0;
+      const chordReference = voicedChord[targetDegree % Math.max(voicedChord.length, 1)] ?? voicedChord[0] ?? previousPitch;
+      const useChordTone = deterministicUnit(melodySeedKey(section.section, phraseStartBar, localBar, attempt, 'tone', index)) <= profile.chordToneRatio;
+      let midi = useChordTone
+        ? chooseNearestPitch(chordCandidates, chordReference, melodySeedKey(section.section, phraseStartBar, localBar, attempt, 'chord-pick', index))
+        : pickPassingPitch(scaleClasses, chordClasses, chordReference, profile.baseOctave * 12 + 12, melodySeedKey(section.section, phraseStartBar, localBar, attempt, 'passing', index));
+
+      if (isVariationBar && usePitchVariation) {
+        midi = clamp(
+          midi + (deterministicUnit(melodySeedKey(section.section, phraseStartBar, localBar, attempt, 'pitch-shift', index)) > 0.5 ? 2 : -2),
+          52,
+          96
+        );
+      }
+
+      if (useOctaveShift && isVariationBar && deterministicUnit(melodySeedKey(section.section, phraseStartBar, localBar, attempt, 'octave-shift', index)) > 0.55) {
+        midi = clamp(midi + (section.section === 'chorus' ? 12 : -12), 52, 96);
+      }
+
+      const nextOffset = shiftedShape[index + 1];
+      const duration = clamp(((typeof nextOffset === 'number' ? nextOffset - offset : 0.5) * 0.8), 0.12, 0.48);
+      const velocity = clamp(0.5 + state.intensity * 0.16 + profile.energyLift - (useChordTone ? 0 : 0.04), 0.24, 0.92);
+      const noteTime = actualStart + offset;
+
+      notes.push(note(midi, noteTime, duration, velocity));
+      previousPitch = midi;
+    });
+  }
+
+  return {
+    notes,
+    signature: phraseSignature(notes, section.barStart - 1 + phraseStartBar),
+    variationKinds
+  };
+}
+
 function removeOneStep(steps: number[], seed: string): number[] {
   if (steps.length <= 1) {
     return steps;
@@ -1297,27 +1560,56 @@ function generateLeadNotes(
   key: ReturnType<typeof parseKey>,
   progression: string[]
 ): MidiNoteEvent[] {
-  const notes = generateMelodicMotif(section, state, key, progression, 'lead');
+  const notes: MidiNoteEvent[] = [];
+  const previousPhraseSignatures: string[][] = [];
 
-  for (let phraseBar = 0; phraseBar < section.barLength; phraseBar += 2) {
-    if (section.section === 'intro' || section.section === 'outro') {
-      continue;
-    }
+  for (let phraseBar = 0; phraseBar < section.barLength; phraseBar += 4) {
+    const phraseLength = Math.min(4, section.barLength - phraseBar);
+    let attempt = 0;
+    let builtPhrase: MelodyPhraseBuildResult = {
+      notes: [],
+      signature: [],
+      variationKinds: []
+    };
 
-    if ((phraseBar + 2) % 4 === 0 && deterministicUnit(`${section.section}:${phraseBar}:lead-tail`) > 0.4) {
-      const symbol = progression[Math.floor(phraseBar / 2) % progression.length] ?? progression[0] ?? `${key.tonic}m7`;
+    do {
+      builtPhrase = buildLeadPhrase(section, state, key, progression, phraseBar, phraseLength, attempt);
+      attempt += 1;
+    } while (
+      previousPhraseSignatures.some((signature) => phraseSimilarity(signature, builtPhrase.signature) > 0.8) &&
+      attempt < 5
+    );
+
+    console.log(
+      `[MelodyEngine] seed: ${_melodySeed} variation: ${builtPhrase.variationKinds.join(' + ') || 'motif'} phrase_length: ${phraseLength} bars`
+    );
+
+    previousPhraseSignatures.push(builtPhrase.signature);
+    notes.push(...builtPhrase.notes);
+
+    if (section.section !== 'intro' && section.section !== 'outro' && phraseLength >= 4) {
+      const symbol = progression[Math.floor((phraseBar + 2) / 2) % progression.length] ?? progression[0] ?? `${key.tonic}m7`;
       const topTone = voiceChord(
         parseChordSymbol(symbol, key, 5),
-        clamp(state.intensity + 0.16, 0.1, 1),
-        `lead:${section.section}:${phraseBar}:tail`,
+        clamp(state.intensity + 0.18, 0.1, 1),
+        melodySeedKey(section.section, phraseBar, 'tail'),
         state.harmonicStyle
       ).slice(-1)[0] ?? getRootMidi(key.tonic, 5);
 
-      notes.push(note(topTone + 12, section.barStart - 1 + phraseBar + 1.5, 0.3, clamp(0.52 + state.intensity * 0.18, 0.3, 0.9)));
+      if (deterministicUnit(melodySeedKey(section.section, phraseBar, 'tail-enabled')) > 0.46) {
+        notes.push(
+          note(
+            clamp(topTone + (section.section === 'chorus' ? 12 : 0), 52, 96),
+            section.barStart - 1 + phraseBar + phraseLength - 0.5,
+            0.24,
+            clamp(0.54 + state.intensity * 0.18, 0.3, 0.92)
+          )
+        );
+      }
     }
   }
 
-  return notes;
+  return notes.sort((left, right) => left.time - right.time || left.midi - right.midi);
 }
 
 function generatePercussionNotes(section: ArrangementSectionConfig, state: TrackGenerationState): MidiNoteEvent[] {
@@ -1563,9 +1855,11 @@ function generatePatchNotesForTrack(
   const previousToken = _genToken;
   const previousTheme = [..._themeMotif];
   const previousEnergy = [..._energyCurve];
+  const previousMelodySeed = _melodySeed;
 
   try {
     _genToken = createPatchToken(track, section, String(changes.operation ?? changes.trackType ?? track.type));
+    _melodySeed = randomMelodySeed();
     _themeMotif = pickVariation(melodyMotifs, _genToken, 'song-theme');
     _energyCurve = pickEnergyCurve(_genToken);
 
@@ -1602,6 +1896,7 @@ function generatePatchNotesForTrack(
     _genToken = previousToken;
     _themeMotif = previousTheme;
     _energyCurve = previousEnergy;
+    _melodySeed = previousMelodySeed;
   }
 }
 
@@ -1975,7 +2270,9 @@ export function generateSongStructure(
   // Fresh token per call — all seed strings get prefixed with this
   // so identical project params produce a different arrangement each time.
   _genToken = options.generationToken ?? createGenerationToken();
+  _melodySeed = randomMelodySeed();
   console.log(`[GenerationVariation] Token=${_genToken.slice(0, 8)}...`);
+  console.log(`[MelodyEngine] seed: ${_melodySeed}`);
 
   // Derive per-song constants from the token — these give every song its unique musical identity.
   _themeMotif = pickVariation(melodyMotifs, _genToken, 'song-theme');
@@ -2223,7 +2520,8 @@ export function generateSongStructure(
       ...(typeof (options.recipe?.bassStyle ?? project.metadata.bassStyle) === 'string' ? { bassStyle: (options.recipe?.bassStyle ?? project.metadata.bassStyle) as string } : {}),
       ...(typeof (options.recipe?.chordStyle ?? project.metadata.chordStyle) === 'string' ? { chordStyle: (options.recipe?.chordStyle ?? project.metadata.chordStyle) as string } : {}),
       ...(typeof (options.recipe?.padStyle ?? project.metadata.padStyle) === 'string' ? { padStyle: (options.recipe?.padStyle ?? project.metadata.padStyle) as string } : {}),
-      ...(typeof (options.recipe?.melodyIdea ?? project.metadata.melodyIdea) === 'string' ? { melodyIdea: (options.recipe?.melodyIdea ?? project.metadata.melodyIdea) as string } : {})
+      ...(typeof (options.recipe?.melodyIdea ?? project.metadata.melodyIdea) === 'string' ? { melodyIdea: (options.recipe?.melodyIdea ?? project.metadata.melodyIdea) as string } : {}),
+      melodySeed: _melodySeed
     }
   });
 }
