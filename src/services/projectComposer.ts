@@ -1166,7 +1166,7 @@ export function applyActionsToProject(
       case 'create_song': {
         projectState = applyActionToState(projectState, parameters);
         const instrumentForType = new Map<TrackType, SelectedInstrument>(
-          pickStyleInstruments(projectState.style, generationToken).map((entry) => [entry.type, entry] as const)
+          pickStyleInstruments(projectState.style, generationToken, options.userPrompt ?? '').map((entry) => [entry.type, entry] as const)
         );
         nextProject.bpm = typeof parameters.bpm === 'number' ? parameters.bpm : nextProject.bpm;
         nextProject.key = typeof parameters.key === 'string' && parameters.key.length > 0 ? parameters.key : nextProject.key;
@@ -1188,6 +1188,20 @@ export function applyActionsToProject(
           const paletteMatch = instrumentForType.get(track.type);
           if (paletteMatch) {
             track.instrumentId = paletteMatch.instrument;
+            if (track.midiData) {
+              const densityTarget = paletteMatch.profile.rhythmDensity === 'sparse'
+                ? 0.38
+                : paletteMatch.profile.rhythmDensity === 'dense'
+                  ? 0.76
+                  : 0.58;
+              track.midiData.registerHint = paletteMatch.profile.registerRange;
+              track.midiData.noteDensity = clamp(
+                ((track.midiData.noteDensity ?? densityTarget) + densityTarget) / 2,
+                0.1,
+                1
+              );
+            }
+            console.log(`[InstrumentSelector] assigned ${track.name} -> ${paletteMatch.profile.name}`);
           }
         });
 
