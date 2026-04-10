@@ -1,15 +1,16 @@
 import { useMemo, useState } from 'react';
-import { ChevronDown, ChevronUp, Minus, PencilLine, Plus, SlidersHorizontal, Volume2, Waves } from 'lucide-react';
+import { ChevronDown, ChevronUp, Minus, PencilLine, SlidersHorizontal, Volume2, Waves } from 'lucide-react';
 
 import { shouldDisplayTrack } from '@common/tracks';
-import type { Track, TrackType } from '@common/types';
+import type { AddTrackRequest, Track, TrackType } from '@common/types';
 import { Button } from '@/components/ui/button';
 import { Separator } from '@/components/ui/separator';
 import { useAppStore } from '@/hooks/useAppStore';
+import { InstrumentPicker } from './InstrumentPicker';
 
 interface TrackManagerPanelProps {
   isDirty: boolean;
-  onAddTrack: (type?: TrackType) => void;
+  onAddTrack: (request?: TrackType | AddTrackRequest) => void;
   onMoveTrack: (trackId: string, direction: 'up' | 'down') => void;
   onRemoveTrack: (trackId: string) => void;
   onTrackChange: (trackId: string, updater: (track: Track) => Track) => void;
@@ -68,15 +69,7 @@ export function TrackManagerPanel({
           <span>Tracks</span>
           <span>{tracks.length} tracks</span>
         </div>
-        <Button
-          size="sm"
-          variant="secondary"
-          className="w-full justify-start rounded-md px-3"
-          onClick={() => onAddTrack()}
-        >
-          <Plus className="size-3.5" />
-          Add Track
-        </Button>
+        <InstrumentPicker onSelect={(request) => onAddTrack(request)} />
       </div>
 
       <div className="min-h-0 flex-1 overflow-auto px-4 py-3">
