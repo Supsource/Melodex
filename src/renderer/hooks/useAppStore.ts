@@ -7,6 +7,7 @@ import { hasPlayableContent } from '@common/playback';
 import { getProjectLength, normalizeClip } from '@common/project';
 import { cleanupProjectTracks, syncProjectTracks } from '@common/tracks';
 import type {
+  AddTrackRequest,
   AIResponse,
   AppInfo,
   AudioPlaybackState,
@@ -63,7 +64,7 @@ interface AppState {
   setStatusLine: (value: string) => void;
   setCurrentProject: (project: MusicProject | null) => Promise<void>;
   updateProject: (updater: (project: MusicProject) => MusicProject, options?: UpdateProjectOptions) => Promise<void>;
-  addTrack: (type?: TrackType) => Promise<void>;
+  addTrack: (request?: TrackType | AddTrackRequest) => Promise<void>;
   removeTrack: (trackId: string) => Promise<void>;
   moveTrack: (trackId: string, direction: 'up' | 'down') => Promise<void>;
   updateTrack: (trackId: string, updater: (track: Track) => Track) => Promise<void>;
@@ -137,7 +138,9 @@ function createMessage(role: ChatMessage['role'], content: string): ChatMessage 
   };
 }
 
-function createTrack(type: TrackType = 'other'): Track {
+function createTrack(request: TrackType | AddTrackRequest = 'other'): Track {
+  const config: AddTrackRequest = typeof request === 'string' ? { type: request } : request;
+  const type = config.type ?? 'other';
   const names: Record<TrackType, string> = {
     drums: 'Drums',
     kick: 'Kick',
@@ -175,10 +178,10 @@ function createTrack(type: TrackType = 'other'): Track {
 
   return {
     id: crypto.randomUUID(),
-    name: names[type],
+    name: config.name?.trim() || names[type],
     type,
     clips: [],
-    instrumentId: defaultInstrumentForTrackType(type),
+    instrumentId: config.instrumentId ?? defaultInstrumentForTrackType(type),
     color: DEFAULT_TRACK_COLORS[type],
     volume: type === 'drums' ? -3 : type === 'bass' ? -4 : type === 'fx' || type === 'ambient' ? -10 : -6,
     pan: 0,
@@ -779,13 +782,34 @@ export const useAppStore = create<AppState>((set, get) => ({
 
     await reloadAudio(nextProject);
   },
-  async addTrack(type = 'other') {
+  async addTrack(request = 'other') {
+    const config: AddTrackRequest = typeof request === 'string' ? { type: request } : request;
+    const type = config.type ?? 'other';
+    const nextTrack = createTrack(config);
+
+    if (!get().currentProject) {
+      const project = createProject({ name: 'Untitled Project' });
+      const nextProject = {
+        ...project,
+        tracks: [nextTrack]
+      };
+
+      set({
+        currentProject: nextProject,
+        isDirty: true,
+        statusLine: `Added ${nextTrack.name}.`
+      });
+      projectHistory.replaceCurrent(nextProject, `Added ${nextTrack.name}`);
+      await reloadAudio(nextProject);
+      return;
+    }
+
     await get().updateProject((project) => ({
       ...project,
-      tracks: [...project.tracks, createTrack(type)]
+      tracks: [...project.tracks, nextTrack]
     }), {
-      historyLabel: `Added ${type} track`,
-      statusLine: `Added ${type} track.`
+      historyLabel: `Added ${nextTrack.name}`,
+      statusLine: `Added ${nextTrack.name}.`
     });
   },
   async removeTrack(trackId) {
