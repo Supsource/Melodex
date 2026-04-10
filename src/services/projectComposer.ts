@@ -219,9 +219,16 @@ function normalizeTrackType(value: unknown): TrackType {
   }
 
   const lowered = value.toLowerCase();
+  if (lowered.includes('electric guitar')) return 'electric_guitar';
+  if (lowered.includes('acoustic guitar')) return 'acoustic_guitar';
+  if (lowered.includes('bass guitar')) return 'bass';
   if (lowered.includes('drum') || lowered.includes('beat')) return 'drums';
   if (lowered.includes('perc') || lowered.includes('shaker') || lowered.includes('rim') || lowered.includes('tamb')) return 'percussion';
   if (lowered.includes('bass')) return 'bass';
+  if (lowered.includes('violin')) return 'violin';
+  if (lowered.includes('cello')) return 'cello';
+  if (lowered.includes('organ')) return 'organ';
+  if (lowered.includes('pluck')) return 'pluck';
   if (lowered.includes('piano') || lowered.includes('key') || lowered.includes('chord')) return 'piano';
   if (lowered.includes('pad')) return 'pads';
   if (lowered.includes('lead') || lowered.includes('melody') || lowered.includes('hook')) return 'lead';
@@ -230,7 +237,8 @@ function normalizeTrackType(value: unknown): TrackType {
   if (lowered.includes('ambient') || lowered.includes('atmos') || lowered.includes('drone')) return 'ambient';
   if (lowered.includes('vocal')) return 'vocals';
   if (lowered.includes('fx') || lowered.includes('texture')) return 'fx';
-  if (lowered.includes('synth')) return 'pads';
+  if (lowered.includes('synth')) return 'synth';
+  if (lowered.includes('flute') || lowered.includes('sax') || lowered.includes('brass')) return 'lead';
   return 'other';
 }
 
@@ -516,6 +524,26 @@ function createDefaultTrack(type: TrackType = 'other', style: MusicStyle = 'lofi
       solo: false,
       midiData: { clips: [], template: baseTemplate, noteDensity: 0.52, intensity: 0.68, registerHint: 'mid', mood: 'focused', harmonicStyle: 'standard' }
     },
+    acoustic_guitar: {
+      name: 'Acoustic Guitar',
+      type: 'acoustic_guitar',
+      color: '#ffcf7d',
+      volume: -7,
+      pan: -0.14,
+      muted: false,
+      solo: false,
+      midiData: { clips: [], template: baseTemplate, noteDensity: 0.52, intensity: 0.7, registerHint: 'mid', mood: 'focused', harmonicStyle: 'standard' }
+    },
+    electric_guitar: {
+      name: 'Electric Guitar',
+      type: 'electric_guitar',
+      color: '#ffcf7d',
+      volume: -7,
+      pan: -0.14,
+      muted: false,
+      solo: false,
+      midiData: { clips: [], template: baseTemplate, noteDensity: 0.56, intensity: 0.72, registerHint: 'mid', mood: 'energetic', harmonicStyle: 'standard' }
+    },
     synth: {
       name: style === 'lofi' ? 'Pads' : 'Synth',
       type: 'synth',
@@ -535,6 +563,46 @@ function createDefaultTrack(type: TrackType = 'other', style: MusicStyle = 'lofi
       muted: false,
       solo: false,
       midiData: { clips: [], template: 'cinematic', noteDensity: 0.46, intensity: 0.76, registerHint: 'high', mood: 'emotional', harmonicStyle: 'standard' }
+    },
+    violin: {
+      name: 'Violin',
+      type: 'violin',
+      color: '#7fe7c4',
+      volume: -6,
+      pan: 0.08,
+      muted: false,
+      solo: false,
+      midiData: { clips: [], template: 'cinematic', noteDensity: 0.52, intensity: 0.82, registerHint: 'high', mood: 'emotional', harmonicStyle: 'standard' }
+    },
+    cello: {
+      name: 'Cello',
+      type: 'cello',
+      color: '#7fe7c4',
+      volume: -6,
+      pan: -0.06,
+      muted: false,
+      solo: false,
+      midiData: { clips: [], template: 'cinematic', noteDensity: 0.48, intensity: 0.8, registerHint: 'mid', mood: 'emotional', harmonicStyle: 'standard' }
+    },
+    organ: {
+      name: 'Organ',
+      type: 'organ',
+      color: '#ffd166',
+      volume: -5,
+      pan: 0,
+      muted: false,
+      solo: false,
+      midiData: { clips: [], template: baseTemplate, noteDensity: 0.58, intensity: 0.74, registerHint: 'mid', mood: 'focused', harmonicStyle: 'standard' }
+    },
+    pluck: {
+      name: 'Pluck',
+      type: 'pluck',
+      color: '#ff9ecf',
+      volume: -7,
+      pan: 0.06,
+      muted: false,
+      solo: false,
+      midiData: { clips: [], template: baseTemplate, noteDensity: 0.6, intensity: 0.8, registerHint: 'high', mood: 'focused', harmonicStyle: 'standard' }
     },
     ambient: {
       name: 'Ambient',
@@ -660,6 +728,18 @@ function inferCreateSongTrackTypes(
 }
 
 function findTrack(project: MusicProject, target: unknown): Track | undefined {
+  if (typeof target === 'string') {
+    const targetName = target.toLowerCase();
+    const exactNameMatch = project.tracks.find((track) => track.name.toLowerCase() === targetName);
+    if (exactNameMatch) {
+      return exactNameMatch;
+    }
+
+    if (['flute', 'brass', 'sax', 'saxophone'].includes(targetName)) {
+      return undefined;
+    }
+  }
+
   const type = normalizeTrackType(target);
   return project.tracks.find((track) => trackMatchesType(track.type, type) || track.name.toLowerCase() === String(target).toLowerCase());
 }
@@ -854,6 +934,17 @@ function resolveEditSections(project: MusicProject, parameters: Record<string, u
   if (typeof parameters.sectionId === 'string' && parameters.sectionId.trim().length > 0) {
     const byId = project.arrangement.find((section) => section.id === parameters.sectionId);
     return byId ? [byId] : [];
+  }
+
+  if (Array.isArray(parameters.sections)) {
+    const sectionTypes = parameters.sections
+      .map((section) => normalizeSection(section))
+      .filter((section): section is ArrangementSection => Boolean(section));
+
+    if (sectionTypes.length > 0) {
+      const matched = project.arrangement.filter((section) => sectionTypes.includes(section.type));
+      return matched.length > 0 ? matched : [...project.arrangement];
+    }
   }
 
   const sectionType = normalizeSection(parameters.section ?? parameters.target);
@@ -1184,6 +1275,9 @@ export function applyActionsToProject(
       }
       case 'add_instrument': {
         const track = ensureTrack(nextProject, parameters.trackType ?? parameters.instrument, projectState.style);
+        if (typeof parameters.trackName === 'string' && parameters.trackName.trim().length > 0) {
+          track.name = parameters.trackName;
+        }
         const trackState = applyActionToState(stateFromTrack(track, projectState), parameters, track.type);
         persistStateIntoTrack(track, trackState);
         pendingEdits.push({
