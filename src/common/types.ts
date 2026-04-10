@@ -148,6 +148,12 @@ export interface Track {
   stemPath?: string;
 }
 
+export interface AddTrackRequest {
+  type?: TrackType;
+  instrumentId?: AudioInstrumentId;
+  name?: string;
+}
+
 export interface Section {
   id: string;
   type: ArrangementSection;
