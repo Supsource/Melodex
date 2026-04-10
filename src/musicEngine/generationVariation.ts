@@ -314,6 +314,16 @@ export interface PaletteEntry {
   instrument: AudioInstrumentId;
 }
 
+export interface InstrumentProfile {
+  name: string;
+  instrument: AudioInstrumentId;
+  instrumentType: TrackType;
+  registerRange: 'low' | 'mid' | 'high';
+  velocityRange: [number, number];
+  articulation: 'muted' | 'clean' | 'warm' | 'sustained' | 'staccato' | 'soft' | 'bright' | 'percussive' | 'textural';
+  rhythmDensity: 'sparse' | 'medium' | 'dense';
+}
+
 export const styleInstrumentMap: Record<MusicStyle, PaletteEntry[]> = {
   lofi: [
     { type: 'drums', instrument: 'drum_lofi' },
@@ -448,6 +458,257 @@ export const styleInstrumentMap: Record<MusicStyle, PaletteEntry[]> = {
 export interface SelectedInstrument {
   type: TrackType;
   instrument: AudioInstrumentId;
+  profile: InstrumentProfile;
+}
+
+const INSTRUMENT_PROFILES: InstrumentProfile[] = [
+  {
+    name: 'lofi_guitar',
+    instrument: 'guitar_muted',
+    instrumentType: 'guitar',
+    registerRange: 'mid',
+    velocityRange: [0.34, 0.68],
+    articulation: 'muted',
+    rhythmDensity: 'medium'
+  },
+  {
+    name: 'electric_guitar_clean',
+    instrument: 'guitar_clean',
+    instrumentType: 'electric_guitar',
+    registerRange: 'mid',
+    velocityRange: [0.42, 0.78],
+    articulation: 'clean',
+    rhythmDensity: 'medium'
+  },
+  {
+    name: 'jazz_guitar',
+    instrument: 'guitar_jazz',
+    instrumentType: 'guitar',
+    registerRange: 'mid',
+    velocityRange: [0.32, 0.62],
+    articulation: 'warm',
+    rhythmDensity: 'medium'
+  },
+  {
+    name: 'rhodes_piano',
+    instrument: 'rhodes',
+    instrumentType: 'piano',
+    registerRange: 'mid',
+    velocityRange: [0.38, 0.72],
+    articulation: 'warm',
+    rhythmDensity: 'medium'
+  },
+  {
+    name: 'warm_pad',
+    instrument: 'pad_warm',
+    instrumentType: 'pads',
+    registerRange: 'mid',
+    velocityRange: [0.22, 0.48],
+    articulation: 'sustained',
+    rhythmDensity: 'sparse'
+  },
+  {
+    name: 'analog_pad',
+    instrument: 'pad_analog',
+    instrumentType: 'pads',
+    registerRange: 'mid',
+    velocityRange: [0.24, 0.52],
+    articulation: 'sustained',
+    rhythmDensity: 'medium'
+  },
+  {
+    name: 'string_ensemble',
+    instrument: 'stringEnsemble',
+    instrumentType: 'strings',
+    registerRange: 'high',
+    velocityRange: [0.26, 0.56],
+    articulation: 'sustained',
+    rhythmDensity: 'sparse'
+  },
+  {
+    name: 'pluck_synth',
+    instrument: 'pluck_soft',
+    instrumentType: 'pluck',
+    registerRange: 'high',
+    velocityRange: [0.4, 0.78],
+    articulation: 'percussive',
+    rhythmDensity: 'dense'
+  },
+  {
+    name: 'soft_lead',
+    instrument: 'softLead',
+    instrumentType: 'lead',
+    registerRange: 'high',
+    velocityRange: [0.36, 0.72],
+    articulation: 'soft',
+    rhythmDensity: 'medium'
+  },
+  {
+    name: 'bell',
+    instrument: 'bellLead',
+    instrumentType: 'lead',
+    registerRange: 'high',
+    velocityRange: [0.42, 0.82],
+    articulation: 'bright',
+    rhythmDensity: 'medium'
+  },
+  {
+    name: 'deep_sub',
+    instrument: 'bass_sub',
+    instrumentType: 'bass',
+    registerRange: 'low',
+    velocityRange: [0.46, 0.82],
+    articulation: 'warm',
+    rhythmDensity: 'medium'
+  },
+  {
+    name: 'tape_bass',
+    instrument: 'warmTapeBass',
+    instrumentType: 'bass',
+    registerRange: 'low',
+    velocityRange: [0.42, 0.76],
+    articulation: 'soft',
+    rhythmDensity: 'medium'
+  },
+  {
+    name: 'boom_bap_drums',
+    instrument: 'boomBapKit',
+    instrumentType: 'drums',
+    registerRange: 'mid',
+    velocityRange: [0.52, 0.9],
+    articulation: 'percussive',
+    rhythmDensity: 'dense'
+  },
+  {
+    name: 'dusty_drums',
+    instrument: 'dustyDrums',
+    instrumentType: 'drums',
+    registerRange: 'mid',
+    velocityRange: [0.44, 0.84],
+    articulation: 'soft',
+    rhythmDensity: 'medium'
+  },
+  {
+    name: 'ambient_texture',
+    instrument: 'ambient_haze',
+    instrumentType: 'ambient',
+    registerRange: 'high',
+    velocityRange: [0.18, 0.42],
+    articulation: 'textural',
+    rhythmDensity: 'sparse'
+  },
+  {
+    name: 'cinematic_strings',
+    instrument: 'strings_cinematic',
+    instrumentType: 'strings',
+    registerRange: 'high',
+    velocityRange: [0.28, 0.62],
+    articulation: 'staccato',
+    rhythmDensity: 'medium'
+  },
+  {
+    name: 'glass_pad',
+    instrument: 'pad_glass',
+    instrumentType: 'pads',
+    registerRange: 'high',
+    velocityRange: [0.24, 0.46],
+    articulation: 'bright',
+    rhythmDensity: 'sparse'
+  },
+  {
+    name: 'fusion_lead',
+    instrument: 'lead_fusion',
+    instrumentType: 'lead',
+    registerRange: 'high',
+    velocityRange: [0.4, 0.8],
+    articulation: 'clean',
+    rhythmDensity: 'dense'
+  },
+  {
+    name: 'neo_piano',
+    instrument: 'piano_neo',
+    instrumentType: 'piano',
+    registerRange: 'mid',
+    velocityRange: [0.34, 0.66],
+    articulation: 'clean',
+    rhythmDensity: 'medium'
+  }
+];
+
+const STYLE_PROFILE_NAMES: Record<MusicStyle, string[]> = {
+  lofi: ['dusty_drums', 'tape_bass', 'rhodes_piano', 'warm_pad', 'lofi_guitar', 'soft_lead', 'ambient_texture'],
+  hiphop: ['boom_bap_drums', 'deep_sub', 'neo_piano', 'analog_pad', 'electric_guitar_clean', 'bell', 'pluck_synth'],
+  cinematic: ['dusty_drums', 'string_ensemble', 'cinematic_strings', 'warm_pad', 'glass_pad', 'soft_lead', 'ambient_texture'],
+  bollywood: ['dusty_drums', 'tape_bass', 'string_ensemble', 'neo_piano', 'electric_guitar_clean', 'fusion_lead'],
+  edm: ['boom_bap_drums', 'deep_sub', 'analog_pad', 'pluck_synth', 'fusion_lead', 'glass_pad'],
+  jazz: ['dusty_drums', 'tape_bass', 'rhodes_piano', 'jazz_guitar', 'soft_lead'],
+  rock: ['boom_bap_drums', 'deep_sub', 'electric_guitar_clean', 'neo_piano', 'fusion_lead'],
+  ambient: ['warm_pad', 'analog_pad', 'glass_pad', 'string_ensemble', 'ambient_texture', 'soft_lead'],
+  world: ['dusty_drums', 'tape_bass', 'string_ensemble', 'jazz_guitar', 'soft_lead']
+};
+
+const PROFILE_BY_NAME = new Map(INSTRUMENT_PROFILES.map((profile) => [profile.name, profile] as const));
+
+function profilesForStyle(style: MusicStyle): InstrumentProfile[] {
+  return (STYLE_PROFILE_NAMES[style] ?? [])
+    .map((name) => PROFILE_BY_NAME.get(name))
+    .filter((profile): profile is InstrumentProfile => Boolean(profile));
+}
+
+function instrumentTypeMatches(trackType: TrackType, profileType: TrackType): boolean {
+  return trackType === profileType ||
+    (trackType === 'guitar' && profileType === 'electric_guitar') ||
+    (trackType === 'lead' && profileType === 'pluck') ||
+    (trackType === 'pads' && profileType === 'ambient') ||
+    (trackType === 'electric_guitar' && profileType === 'guitar');
+}
+
+function inferPromptPreferredProfiles(prompt: string): string[] {
+  const lowered = prompt.toLowerCase();
+  const preferred = new Set<string>();
+
+  if (lowered.includes('guitar beat')) {
+    preferred.add('lofi_guitar');
+    preferred.add('electric_guitar_clean');
+  }
+  if (lowered.includes('ambient track') || lowered.includes('ambient')) {
+    preferred.add('warm_pad');
+    preferred.add('string_ensemble');
+    preferred.add('ambient_texture');
+  }
+  if (lowered.includes('lofi')) {
+    preferred.add('rhodes_piano');
+    preferred.add('lofi_guitar');
+    preferred.add('warm_pad');
+  }
+  if (lowered.includes('jazz')) {
+    preferred.add('jazz_guitar');
+    preferred.add('rhodes_piano');
+  }
+  if (lowered.includes('pad')) {
+    preferred.add('warm_pad');
+    preferred.add('analog_pad');
+  }
+  if (lowered.includes('pluck')) {
+    preferred.add('pluck_synth');
+  }
+  if (lowered.includes('bell')) {
+    preferred.add('bell');
+  }
+
+  return [...preferred];
+}
+
+function fallbackProfileForEntry(entry: PaletteEntry): InstrumentProfile {
+  return {
+    name: `${entry.type}_${entry.instrument}`,
+    instrument: entry.instrument,
+    instrumentType: entry.type,
+    registerRange: entry.type === 'bass' ? 'low' : entry.type === 'lead' || entry.type === 'strings' || entry.type === 'ambient' || entry.type === 'fx' ? 'high' : 'mid',
+    velocityRange: entry.type === 'pads' || entry.type === 'ambient' ? [0.2, 0.46] : [0.32, 0.78],
+    articulation: entry.type === 'pads' || entry.type === 'strings' || entry.type === 'ambient' ? 'sustained' : entry.type === 'drums' || entry.type === 'percussion' ? 'percussive' : 'clean',
+    rhythmDensity: entry.type === 'drums' || entry.type === 'percussion' || entry.type === 'pluck' ? 'dense' : entry.type === 'pads' || entry.type === 'ambient' ? 'sparse' : 'medium'
+  };
 }
 
 /**
@@ -457,25 +718,57 @@ export interface SelectedInstrument {
  */
 export function pickStyleInstruments(
   style: MusicStyle,
-  token: string
+  token: string,
+  prompt = ''
 ): SelectedInstrument[] {
   const palette = styleInstrumentMap[style];
-  const typeGroups = new Map<TrackType, PaletteEntry[]>();
+  const styleProfiles = profilesForStyle(style);
+  const preferredProfileNames = inferPromptPreferredProfiles(prompt);
+  const typeGroups = new Map<TrackType, InstrumentProfile[]>();
 
   for (const entry of palette) {
-    const group = typeGroups.get(entry.type);
-    if (group) {
-      group.push(entry);
-    } else {
-      typeGroups.set(entry.type, [entry]);
-    }
+    const profileMatches = styleProfiles.filter((profile) =>
+      instrumentTypeMatches(entry.type, profile.instrumentType) && profile.instrument === entry.instrument
+    );
+
+    const candidates = profileMatches.length > 0
+      ? profileMatches
+      : styleProfiles.filter((profile) => instrumentTypeMatches(entry.type, profile.instrumentType));
+    const resolvedCandidates = candidates.length > 0 ? candidates : [fallbackProfileForEntry(entry)];
+
+    const group = typeGroups.get(entry.type) ?? [];
+    resolvedCandidates.forEach((candidate) => {
+      if (!group.some((existing) => existing.name === candidate.name)) {
+        group.push(candidate);
+      }
+    });
+    typeGroups.set(entry.type, group);
   }
 
   const selected: SelectedInstrument[] = [];
+  const occupiedTimbres = new Set<string>();
 
   for (const [trackType, candidates] of typeGroups) {
-    const picked = pickVariation(candidates, token, `instr:${style}:${trackType}`);
-    selected.push({ type: trackType, instrument: picked.instrument });
+    if (candidates.length === 0) {
+      continue;
+    }
+
+    const prioritized = [...candidates].sort((left, right) => {
+      const leftPreferred = preferredProfileNames.includes(left.name) ? 1 : 0;
+      const rightPreferred = preferredProfileNames.includes(right.name) ? 1 : 0;
+      if (leftPreferred !== rightPreferred) {
+        return rightPreferred - leftPreferred;
+      }
+
+      return left.name.localeCompare(right.name);
+    });
+
+    const timbreSafe = prioritized.filter((candidate) => !occupiedTimbres.has(`${candidate.registerRange}:${candidate.articulation}`));
+    const resolvedPool = timbreSafe.length > 0 ? timbreSafe : prioritized;
+    const picked = pickVariation(resolvedPool, token, `instr:${style}:${trackType}:${prompt.toLowerCase()}`);
+    occupiedTimbres.add(`${picked.registerRange}:${picked.articulation}`);
+    selected.push({ type: trackType, instrument: picked.instrument, profile: picked });
+    console.log(`[InstrumentSelector] profile: ${picked.name} register: ${picked.registerRange} density: ${picked.rhythmDensity}`);
   }
 
   console.log(`[GenerationVariation] Selected instruments for style: ${style}`, selected);

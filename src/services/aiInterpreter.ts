@@ -145,6 +145,43 @@ interface ProviderDefinition {
   run: (prompt: string, currentProject: MusicProject) => Promise<ProviderResult>;
 }
 
+interface InstrumentIntent {
+  dominant: boolean;
+  instrument: string;
+  role: 'rhythm' | 'harmony' | 'melody';
+  sections: ArrangementSection[];
+  style: string;
+  trackName?: string;
+  trackType: TrackType;
+}
+
+interface InstrumentSpec {
+  aliases: RegExp[];
+  instrument: string;
+  role: InstrumentIntent['role'];
+  trackName?: string;
+  trackType: TrackType;
+}
+
+const INSTRUMENT_SPECS: InstrumentSpec[] = [
+  { instrument: 'electric guitar', trackType: 'electric_guitar', trackName: 'Electric Guitar', role: 'rhythm', aliases: [/\belectric guitar\b/i] },
+  { instrument: 'acoustic guitar', trackType: 'acoustic_guitar', trackName: 'Acoustic Guitar', role: 'rhythm', aliases: [/\bacoustic guitar\b/i] },
+  { instrument: 'bass guitar', trackType: 'bass', trackName: 'Bass Guitar', role: 'rhythm', aliases: [/\bbass guitar\b/i] },
+  { instrument: 'guitar', trackType: 'guitar', trackName: 'Guitar', role: 'rhythm', aliases: [/\bguitar\b/i] },
+  { instrument: 'piano', trackType: 'piano', trackName: 'Piano', role: 'harmony', aliases: [/\bpiano\b/i] },
+  { instrument: 'synth', trackType: 'synth', trackName: 'Synth', role: 'harmony', aliases: [/\bsynth(?:esizer)?\b/i] },
+  { instrument: 'pad', trackType: 'pads', trackName: 'Pads', role: 'harmony', aliases: [/\bpads?\b/i] },
+  { instrument: 'strings', trackType: 'strings', trackName: 'Strings', role: 'harmony', aliases: [/\bstrings?\b/i] },
+  { instrument: 'violin', trackType: 'violin', trackName: 'Violin', role: 'melody', aliases: [/\bviolin\b/i] },
+  { instrument: 'cello', trackType: 'cello', trackName: 'Cello', role: 'melody', aliases: [/\bcello\b/i] },
+  { instrument: 'flute', trackType: 'lead', trackName: 'Flute', role: 'melody', aliases: [/\bflute\b/i] },
+  { instrument: 'brass', trackType: 'lead', trackName: 'Brass', role: 'harmony', aliases: [/\bbrass\b/i] },
+  { instrument: 'sax', trackType: 'lead', trackName: 'Sax', role: 'melody', aliases: [/\bsax(?:ophone)?\b/i] },
+  { instrument: 'lead', trackType: 'lead', trackName: 'Lead', role: 'melody', aliases: [/\blead\b/i] },
+  { instrument: 'pluck', trackType: 'pluck', trackName: 'Pluck', role: 'melody', aliases: [/\bpluck(?:ed)?\b/i] },
+  { instrument: 'organ', trackType: 'organ', trackName: 'Organ', role: 'harmony', aliases: [/\borgan\b/i] }
+];
+
 const envCache = new Map<string, string>();
 
 function readEnvFileValue(key: string): string | undefined {
@@ -195,6 +232,79 @@ export function createHistoryLabelFromPrompt(prompt: string): string {
   return normalized.length > 52
     ? `AI: ${normalized.slice(0, 49).trimEnd()}...`
     : `AI: ${normalized}`;
+}
+
+function overlapsClaimedRange(start: number, end: number, claimed: Array<{ start: number; end: number }>): boolean {
+  return claimed.some((range) => !(end <= range.start || start >= range.end));
+}
+
+function inferInstrumentStyle(prompt: string, instrument: string, role: InstrumentIntent['role']): string {
+  const lowered = prompt.toLowerCase();
+
+  if (instrument.includes('guitar')) {
+    if (lowered.includes('ambient') || lowered.includes('reverb') || lowered.includes('wash')) return 'reverb guitar pad';
+    if (lowered.includes('lofi') || lowered.includes('lo-fi')) return 'muted jazz guitar';
+    if (lowered.includes('electric')) return 'rhythmic electric guitar';
+    if (lowered.includes('acoustic')) return 'warm acoustic strumming';
+    return 'rhythmic strumming';
+  }
+
+  if (instrument === 'piano') return lowered.includes('lofi') ? 'dusty piano chords' : 'warm piano chords';
+  if (instrument === 'synth') return role === 'melody' ? 'hooky synth lead' : 'supportive synth harmony';
+  if (instrument === 'pad') return lowered.includes('ambient') ? 'wide atmospheric pad' : 'soft harmonic pad';
+  if (instrument === 'strings') return 'cinematic string layer';
+  if (instrument === 'violin') return 'expressive violin lead';
+  if (instrument === 'cello') return 'warm cello counterline';
+  if (instrument === 'flute') return 'airy flute melody';
+  if (instrument === 'brass') return 'punchy brass stabs';
+  if (instrument === 'sax') return 'smoky sax melody';
+  if (instrument === 'lead') return 'dominant lead melody';
+  if (instrument === 'pluck') return 'plucked melodic motif';
+  if (instrument === 'organ') return 'warm organ chords';
+  if (instrument === 'bass guitar') return 'supportive bass guitar groove';
+  return `${instrument} layer`;
+}
+
+function extractInstrumentIntent(prompt: string): InstrumentIntent[] {
+  const explicitSection = detectSection(prompt);
+  const claimedRanges: Array<{ start: number; end: number }> = [];
+  const detected: InstrumentIntent[] = [];
+
+  for (const spec of INSTRUMENT_SPECS) {
+    let didMatch = false;
+
+    for (const alias of spec.aliases) {
+      const match = alias.exec(prompt);
+      if (!match || match.index === undefined) {
+        continue;
+      }
+
+      const start = match.index;
+      const end = match.index + match[0].length;
+      if (overlapsClaimedRange(start, end, claimedRanges)) {
+        continue;
+      }
+
+      claimedRanges.push({ start, end });
+      detected.push({
+        dominant: true,
+        instrument: spec.instrument,
+        role: spec.role,
+        sections: explicitSection ? [explicitSection] : ['verse', 'chorus'],
+        style: inferInstrumentStyle(prompt, spec.instrument, spec.role),
+        ...(spec.trackName ? { trackName: spec.trackName } : {}),
+        trackType: spec.trackType
+      });
+      didMatch = true;
+      break;
+    }
+
+    if (didMatch) {
+      continue;
+    }
+  }
+
+  return detected;
 }
 
 function cleanJsonResponse(raw: string): string {
@@ -295,13 +405,19 @@ function detectTrackType(prompt: string): TrackType | undefined {
   const lowered = prompt.toLowerCase();
   if (lowered.includes('drum') || lowered.includes('beat') || lowered.includes('kick') || lowered.includes('snare')) return 'drums';
   if (lowered.includes('perc') || lowered.includes('shaker') || lowered.includes('rim') || lowered.includes('tamb')) return 'percussion';
-  if (lowered.includes('bass')) return 'bass';
+  if (lowered.includes('bass guitar') || lowered.includes('bass')) return 'bass';
+  if (lowered.includes('electric guitar')) return 'electric_guitar';
+  if (lowered.includes('acoustic guitar')) return 'acoustic_guitar';
+  if (lowered.includes('violin')) return 'violin';
+  if (lowered.includes('cello')) return 'cello';
+  if (lowered.includes('organ')) return 'organ';
+  if (lowered.includes('pluck')) return 'pluck';
   if (lowered.includes('piano') || lowered.includes('keys') || lowered.includes('chord')) return 'piano';
   if (lowered.includes('pad')) return 'pads';
   if (lowered.includes('lead') || lowered.includes('melody') || lowered.includes('hook')) return 'lead';
   if (lowered.includes('guitar') || lowered.includes('strum') || lowered.includes('pluck')) return 'guitar';
   if (lowered.includes('ambient') || lowered.includes('atmos') || lowered.includes('drone')) return 'ambient';
-  if (lowered.includes('synth')) return 'pads';
+  if (lowered.includes('synth')) return 'synth';
   if (lowered.includes('string')) return 'strings';
   if (lowered.includes('vocal')) return 'vocals';
   if (lowered.includes('fx') || lowered.includes('texture')) return 'fx';
@@ -420,9 +536,173 @@ function hasTrack(project: MusicProject, type: TrackType): boolean {
   ));
 }
 
+function instrumentExists(project: MusicProject, intent: InstrumentIntent): boolean {
+  const targetName = intent.trackName?.toLowerCase();
+
+  return project.tracks.some((track) => {
+    if (track.type === intent.trackType) {
+      if (intent.trackType === 'lead' && targetName && ['flute', 'brass', 'sax'].includes(targetName)) {
+        return track.name.toLowerCase() === targetName;
+      }
+
+      return true;
+    }
+
+    if (targetName && track.name.toLowerCase() === targetName) {
+      return true;
+    }
+
+    return false;
+  });
+}
+
+function actionAddsInstrument(action: MusicAction, intent: InstrumentIntent): boolean {
+  if (action.type !== 'add_instrument') {
+    return false;
+  }
+
+  const parameters = action.parameters as Record<string, unknown>;
+  const actionTrackType = typeof parameters.trackType === 'string' ? detectTrackType(parameters.trackType) ?? parameters.trackType : parameters.trackType;
+  const actionTrackName = typeof parameters.trackName === 'string' ? parameters.trackName.toLowerCase() : undefined;
+  const actionInstrument = typeof parameters.instrument === 'string' ? parameters.instrument.toLowerCase() : undefined;
+
+  return actionTrackType === intent.trackType ||
+    actionTrackName === intent.trackName?.toLowerCase() ||
+    actionInstrument === intent.instrument.toLowerCase();
+}
+
+function buildCoreTrackPlan(intents: InstrumentIntent[], prompt: string): Array<Record<string, JsonValue>> {
+  const directives: Array<Record<string, JsonValue>> = [];
+  const addedTypes = new Set<TrackType>();
+  const lowered = prompt.toLowerCase();
+  const shouldBuildBeat = (
+    lowered.includes('beat') ||
+    lowered.includes('song') ||
+    lowered.includes('track') ||
+    lowered.includes('create') ||
+    lowered.includes('make') ||
+    lowered.includes('build') ||
+    lowered.includes('generate')
+  );
+
+  const pushDirective = (intent: { trackType: TrackType; trackName?: string }) => {
+    if (addedTypes.has(intent.trackType) && !intent.trackName) {
+      return;
+    }
+
+    directives.push({
+      trackType: intent.trackType,
+      ...(intent.trackName ? { trackName: intent.trackName } : {})
+    });
+    addedTypes.add(intent.trackType);
+  };
+
+  if (shouldBuildBeat) {
+    pushDirective({ trackType: 'drums' });
+    if (!intents.some((intent) => intent.trackType === 'bass')) {
+      pushDirective({ trackType: 'bass' });
+    }
+  }
+
+  intents.forEach((intent) => pushDirective(intent));
+  return directives;
+}
+
+function instrumentRecipeParameters(intent: InstrumentIntent): Record<string, JsonValue> {
+  const intensity = intent.role === 'melody' ? 0.9 : 0.82;
+  const noteDensity = intent.role === 'rhythm' ? 0.72 : intent.role === 'harmony' ? 0.62 : 0.68;
+  const registerHint = intent.role === 'melody' ? 'high' : intent.trackType === 'bass' ? 'low' : 'mid';
+
+  return {
+    trackType: intent.trackType,
+    instrument: intent.instrument,
+    role: intent.role,
+    dominant: true,
+    intensity,
+    noteDensity,
+    registerHint,
+    sections: intent.sections,
+    texture: 'primary',
+    instrumentStyle: intent.style,
+    ...(intent.trackName ? { trackName: intent.trackName } : {}),
+    ...(intent.role === 'melody'
+      ? { melodyIdea: `${intent.style} with ${intent.instrument} as the primary melodic voice` }
+      : intent.trackType === 'bass'
+        ? { bassStyle: intent.style }
+        : { chordStyle: `${intent.style} with ${intent.instrument} leading the harmony` })
+  };
+}
+
+function enforceInstrumentIntent(prompt: string, currentProject: MusicProject, response: AIResponse): AIResponse {
+  const instrumentIntent = extractInstrumentIntent(prompt);
+
+  if (instrumentIntent.length === 0) {
+    return response;
+  }
+
+  const actions = [...response.actions];
+  const createSongIndex = actions.findIndex((action) => action.type === 'create_song');
+  const createSongAction = createSongIndex >= 0 ? actions[createSongIndex] : undefined;
+
+  instrumentIntent.forEach((intent) => {
+    console.log(`[InstrumentInterpreter] Detected instrument: ${intent.instrument}`);
+    console.log(`[InstrumentInterpreter] Style: ${intent.style}`);
+  });
+
+  if (createSongAction) {
+    const coreTracks = buildCoreTrackPlan(instrumentIntent, prompt);
+    createSongAction.parameters = {
+      ...createSongAction.parameters,
+      tracks: coreTracks,
+      ...(instrumentIntent.find((intent) => intent.role === 'melody')
+        ? { melodyIdea: `${instrumentIntent.find((intent) => intent.role === 'melody')!.style}` }
+        : {}),
+      ...(instrumentIntent.find((intent) => intent.role !== 'melody')
+        ? { chordStyle: `${instrumentIntent.find((intent) => intent.role !== 'melody')!.style}` }
+        : {})
+    };
+  }
+
+  instrumentIntent.forEach((intent) => {
+    if (instrumentExists(currentProject, intent) || actions.some((action) => actionAddsInstrument(action, intent))) {
+      return;
+    }
+
+    const createIndex = actions.findIndex((action) => action.type === 'create_song');
+    const nextAction: MusicAction = {
+      type: 'add_instrument',
+      parameters: instrumentRecipeParameters(intent),
+      reasoning: `Explicit ${intent.instrument} request must be present in the arrangement.`
+    };
+
+    console.log(`[InstrumentInterpreter] Added track: ${intent.trackName ?? intent.instrument}`);
+
+    if (createIndex >= 0) {
+      actions.splice(createIndex + 1, 0, nextAction);
+    } else {
+      actions.unshift(nextAction);
+    }
+  });
+
+  return {
+    ...response,
+    actions,
+    explanation: `${response.explanation}\n\nInstrument intent: ${instrumentIntent.map((intent) => intent.instrument).join(', ')}.`
+  };
+}
+
 function buildPromptContext(prompt: string, currentProject: MusicProject): string {
+  const instrumentIntent = extractInstrumentIntent(prompt);
   return JSON.stringify({
     prompt,
+    instrumentIntent: instrumentIntent.map((intent) => ({
+      instrument: intent.instrument,
+      role: intent.role,
+      style: intent.style,
+      trackName: intent.trackName,
+      trackType: intent.trackType,
+      sections: intent.sections
+    })),
     project: {
       name: currentProject.name,
       bpm: currentProject.bpm,
@@ -896,7 +1176,7 @@ export async function interpretPrompt(prompt: string, currentProject: MusicProje
 
     try {
       const { response } = await provider.run(prompt, currentProject);
-      return response;
+      return enforceInstrumentIntent(prompt, currentProject, response);
     } catch (error) {
       errors.push(`${provider.name} failed: ${error instanceof Error ? error.message : 'Unknown error.'}`);
     }
@@ -908,8 +1188,8 @@ export async function interpretPrompt(prompt: string, currentProject: MusicProje
 
   if (availableProviderCount > 0) {
     console.warn('[AI Interpreter] Falling back to rule-based planning', errors);
-    return fallbackInterpretPrompt(prompt, currentProject, errors);
+    return enforceInstrumentIntent(prompt, currentProject, fallbackInterpretPrompt(prompt, currentProject, errors));
   }
 
-  return fallbackInterpretPrompt(prompt, currentProject, errors);
+  return enforceInstrumentIntent(prompt, currentProject, fallbackInterpretPrompt(prompt, currentProject, errors));
 }
