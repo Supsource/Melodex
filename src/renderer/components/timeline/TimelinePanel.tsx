@@ -3,10 +3,11 @@ import { Grid2X2, Pause, Play } from 'lucide-react';
 
 import { getProjectLength, normalizeArrangement } from '@common/project';
 import { getTrackClips, shouldDisplayTrack } from '@common/tracks';
-import type { MidiClip, Track } from '@common/types';
+import type { AddTrackRequest, MidiClip, Track, TrackType } from '@common/types';
 import { Button } from '@/components/ui/button';
 import { useAppStore } from '@/hooks/useAppStore';
 import { useTimelineStore } from '@/hooks/useTimelineStore';
+import { InstrumentPicker } from '../tracks/InstrumentPicker';
 import { TimeRuler } from './TimeRuler';
 import { TimelineClipsLayer } from './TimelineClipsLayer';
 import { TimelineGrid } from './TimelineGrid';
@@ -27,8 +28,9 @@ import {
 } from './timelineMath';
 
 interface TimelinePanelProps {
-  onAddTrack?: () => void;
+  onAddTrack?: (request?: TrackType | AddTrackRequest) => void;
   currentPlayhead: number;
+  headerAction?: ReactNode;
   isPlaying: boolean;
   onAddClip: (trackId: string, barStart: number) => Promise<void>;
   onMoveClip: (trackId: string, clipId: string, barStart: number, destinationTrackId?: string) => Promise<void>;
@@ -127,6 +129,7 @@ function trackClips(track: Track): MidiClip[] {
 export function TimelinePanel({
   onAddTrack,
   currentPlayhead,
+  headerAction,
   isPlaying,
   onAddClip,
   onMoveClip,
@@ -474,6 +477,7 @@ export function TimelinePanel({
             {isPlaying ? <Pause className="size-3.5" /> : <Play className="size-3.5" />}
             {isPlaying ? 'Pause' : 'Play'}
           </Button>
+          {headerAction}
         </div>
       </div>
 
@@ -501,14 +505,7 @@ export function TimelinePanel({
                   </div>
                 </div>
                 <div className="border-t border-white/6 p-2">
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    className="w-full justify-center rounded-md"
-                    onClick={() => onAddTrack?.()}
-                  >
-                    + Add Track
-                  </Button>
+                  <InstrumentPicker onSelect={(request) => onAddTrack?.(request)} />
                 </div>
               </div>
             ) : (
@@ -516,14 +513,7 @@ export function TimelinePanel({
                 <div className="flex flex-1 items-center justify-center text-center text-xs leading-5 text-muted-foreground">
                   Tracks will appear here once a project is created.
                 </div>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  className="w-full justify-center rounded-md"
-                  onClick={() => onAddTrack?.()}
-                >
-                  + Add Track
-                </Button>
+                <InstrumentPicker onSelect={(request) => onAddTrack?.(request)} />
               </div>
             )}
           </div>
@@ -550,14 +540,9 @@ export function TimelinePanel({
                     >
                       Generate Music
                     </Button>
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      className="rounded-md px-4"
-                      onClick={() => onAddTrack?.()}
-                    >
-                      Add Track
-                    </Button>
+                    <div className="w-[180px]">
+                      <InstrumentPicker onSelect={(request) => onAddTrack?.(request)} />
+                    </div>
                   </div>
                 </div>
               </div>
@@ -778,19 +763,6 @@ export function TimelinePanel({
               </button>
             </>
           )}
-        </div>
-      ) : null}
-
-      {!currentProject ? (
-        <div className="border-t border-white/6 px-4 py-3 text-sm text-muted-foreground">
-          No project loaded yet. Start with a prompt to generate a song structure and clips.
-          <button
-            type="button"
-            className="ml-2 text-foreground underline decoration-white/30 underline-offset-4"
-            onClick={onStartFromPrompt}
-          >
-            Open prompt
-          </button>
         </div>
       ) : null}
     </div>
