@@ -1,10 +1,11 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Clipboard,
   Circle,
   Copy,
   Download,
   FolderOpen,
+  MessageSquarePlus,
   Pause,
   Scissors,
   Play,
@@ -26,7 +27,6 @@ import { PanelSurface } from '@/components/layout/PanelSurface';
 import { ChatPanel } from '@/components/chat/ChatPanel';
 import { ClipEditorPanel } from '@/components/timeline/ClipEditorPanel';
 import { TimelinePanel } from '@/components/timeline/TimelinePanel';
-import { TrackManagerPanel } from '@/components/tracks/TrackManagerPanel';
 import { Button } from '@/components/ui/button';
 import { useAppStore } from '@/hooks/useAppStore';
 import { useTimelineStore } from '@/hooks/useTimelineStore';
@@ -43,22 +43,18 @@ const QUICK_ACTIONS: Array<{
   { action: 'project:export', label: 'Export', icon: Download }
 ];
 
-interface DockedLayoutState {
+interface WorkspaceLayoutState {
   horizontal: Layout;
-  vertical: Layout;
 }
 
-const DEFAULT_LAYOUT: DockedLayoutState = {
+const DEFAULT_LAYOUT: WorkspaceLayoutState = {
   horizontal: {
-    timeline: 78,
-    tracks: 22
-  },
-  vertical: {
-    workspace: 74,
-    chatDock: 26
+    timeline: 74,
+    copilot: 26
   }
 };
 const LAYOUT_STORAGE_KEY = 'melodex-studio.layout.v2';
+const COPILOT_VISIBILITY_STORAGE_KEY = 'melodex-studio.copilot.open.v1';
 
 function isValidLayout(layout: unknown, keys: string[]): layout is Layout {
   return (
@@ -68,7 +64,7 @@ function isValidLayout(layout: unknown, keys: string[]): layout is Layout {
   );
 }
 
-function readLayout(): DockedLayoutState {
+function readLayout(): WorkspaceLayoutState {
   if (typeof window === 'undefined') {
     return { ...DEFAULT_LAYOUT };
   }
@@ -85,10 +81,9 @@ function readLayout(): DockedLayoutState {
     if (
       typeof parsedValue === 'object' &&
       parsedValue !== null &&
-      isValidLayout((parsedValue as DockedLayoutState).horizontal, ['timeline', 'tracks']) &&
-      isValidLayout((parsedValue as DockedLayoutState).vertical, ['workspace', 'chatDock'])
+      isValidLayout((parsedValue as WorkspaceLayoutState).horizontal, ['timeline', 'copilot'])
     ) {
-      return parsedValue as DockedLayoutState;
+      return parsedValue as WorkspaceLayoutState;
     }
   } catch {
     return { ...DEFAULT_LAYOUT };
@@ -97,11 +92,24 @@ function readLayout(): DockedLayoutState {
   return { ...DEFAULT_LAYOUT };
 }
 
-function persistLayout(layout: DockedLayoutState): void {
+function persistLayout(layout: WorkspaceLayoutState): void {
   try {
     window.localStorage.setItem(LAYOUT_STORAGE_KEY, JSON.stringify(layout));
   } catch {
     // Layout persistence is best-effort only.
+  }
+}
+
+function readCopilotVisibility(): boolean {
+  if (typeof window === 'undefined') {
+    return true;
+  }
+
+  try {
+    const rawValue = window.localStorage.getItem(COPILOT_VISIBILITY_STORAGE_KEY);
+    return rawValue === null ? true : rawValue === 'true';
+  } catch {
+    return true;
   }
 }
 
@@ -122,7 +130,6 @@ export default function App() {
   const isLoading = useAppStore((state) => state.isLoading);
   const isSaving = useAppStore((state) => state.isSaving);
   const messages = useAppStore((state) => state.messages);
-  const removeTrack = useAppStore((state) => state.removeTrack);
   const regenerateLastPrompt = useAppStore((state) => state.regenerateLastPrompt);
   const runProjectAction = useAppStore((state) => state.runProjectAction);
   const saveCurrentProject = useAppStore((state) => state.saveCurrentProject);
@@ -135,9 +142,7 @@ export default function App() {
   const subscribeToMenu = useAppStore((state) => state.subscribeToMenu);
   const togglePlayback = useAppStore((state) => state.togglePlayback);
   const undo = useAppStore((state) => state.undo);
-  const moveTrack = useAppStore((state) => state.moveTrack);
   const updateProject = useAppStore((state) => state.updateProject);
-  const updateTrack = useAppStore((state) => state.updateTrack);
   const redo = useAppStore((state) => state.redo);
   const clipClipboard = useTimelineStore((state) => state.clipboard);
   const selectedClipId = useTimelineStore((state) => state.selectedClipId);
@@ -150,6 +155,17 @@ export default function App() {
   const setSelectedClip = useTimelineStore((state) => state.setSelectedClip);
   const layout = readLayout();
   const lastAIResponse = useAppStore((state) => state.lastAIResponse);
+  const [isCopilotOpen, setIsCopilotOpen] = useState(readCopilotVisibility);
+
+  const setCopilotOpen = (nextValue: boolean) => {
+    setIsCopilotOpen(nextValue);
+
+    try {
+      window.localStorage.setItem(COPILOT_VISIBILITY_STORAGE_KEY, String(nextValue));
+    } catch {
+      // Copilot visibility persistence is best-effort only.
+    }
+  };
 
   const isBusy = isInitializing || isLoading || isSaving || isExporting || isGenerating;
   const canPlayProject = hasPlayableContent(currentProject);
@@ -665,160 +681,145 @@ export default function App() {
       <div className="relative flex min-h-0 flex-1 px-2 pb-2 pt-1">
         <div className="absolute inset-x-2 top-0 h-px bg-gradient-to-r from-transparent via-white/8 to-transparent" />
         <Group
-          orientation="vertical"
-          defaultLayout={layout.vertical}
-          onLayoutChanged={(vertical) =>
+          orientation="horizontal"
+          defaultLayout={isCopilotOpen ? layout.horizontal : { timeline: 100 }}
+          onLayoutChanged={(horizontal) => {
+            if (!isCopilotOpen) {
+              return;
+            }
+
             persistLayout({
-              horizontal: readLayout().horizontal,
-              vertical
-            })
-          }
+              horizontal
+            });
+          }}
           className="relative min-h-0 min-w-0 flex-1"
         >
           <Panel
-            id="workspace"
-            defaultSize={74}
-            minSize={46}
+            id="timeline"
+            defaultSize={isCopilotOpen ? 74 : 100}
+            minSize={52}
+            className="min-w-[760px]"
           >
-            <Group
-              orientation="horizontal"
-              defaultLayout={layout.horizontal}
-              onLayoutChanged={(horizontal) =>
-                persistLayout({
-                  horizontal,
-                  vertical: readLayout().vertical
-                })
-              }
-              className="min-h-0 min-w-0 flex-1"
-            >
-              <Panel
-                id="timeline"
-                defaultSize={78}
-                minSize={52}
-                className="min-w-[560px]"
-              >
-                <PanelSurface className="overflow-hidden">
-                  <div className="flex h-full min-h-0 flex-col">
-                    <div className="min-h-0 flex-1">
-                      <TimelinePanel
-                        selectedClipId={selectedClipId}
-                        currentPlayhead={audioState.currentPlayhead}
-                        isPlaying={audioState.isPlaying}
-                        onAddTrack={() => void addTrack()}
-                        onAddClip={handleAddClip}
-                        onPasteClip={handlePasteClip}
-                        onPlayPause={() => void togglePlayback()}
-                        onMoveClip={handleMoveClip}
-                        onRequestClipAction={handleClipAction}
-                        onResizeClip={handleResizeClip}
-                        onSelectClip={setSelectedClip}
-                        onSeek={seekPlayback}
-                        onSplitClip={handleSplitClip}
-                        onStartFromPrompt={() => void sendChatMessage()}
-                        toolsRow={
-                          <div className="inline-flex h-5 items-center gap-0.5 rounded-[6px] border border-white/6 bg-black/14 px-1 py-0.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.03)]">
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              onClick={() => void undo()}
-                              disabled={!canUndo || isBusy}
-                              className="h-4 w-4 shrink-0 rounded-[3px] border border-[#7ea7ff]/18 bg-[#7ea7ff]/8 p-0 text-[#9bb8ff] hover:bg-[#7ea7ff]/14 hover:text-[#bfd0ff] disabled:border-white/6 disabled:bg-white/[0.02] disabled:text-muted-foreground"
-                              title="Undo"
-                            >
-                              <Undo2 className="size-2.25" />
-                            </Button>
-                            <Button
-                              variant="ghost"
-                              size="sm"
-                              onClick={() => void redo()}
-                              disabled={!canRedo || isBusy}
-                              className="h-4 w-4 shrink-0 rounded-[3px] border border-[#7ea7ff]/18 bg-[#7ea7ff]/8 p-0 text-[#9bb8ff] hover:bg-[#7ea7ff]/14 hover:text-[#bfd0ff] disabled:border-white/6 disabled:bg-white/[0.02] disabled:text-muted-foreground"
-                              title="Redo"
-                            >
-                              <Redo2 className="size-2.25" />
-                            </Button>
-                            <div className="mx-0.5 h-2.5 w-px shrink-0 bg-white/8" />
-                            {[
-                              { label: 'Cut', icon: Scissors },
-                              { label: 'Copy', icon: Copy },
-                              { label: 'Paste', icon: Clipboard },
-                              { label: 'Duplicate', icon: PlusSquare }
-                            ].map(({ label, icon: Icon }) => (
-                              <Button
-                                key={label}
-                                variant="ghost"
-                                size="sm"
-                                disabled
-                                className="h-4 w-4 shrink-0 rounded-[3px] border border-white/6 bg-white/[0.02] p-0 text-muted-foreground"
-                                title={`${label} coming soon`}
-                              >
-                                <Icon className="size-2.25" />
-                              </Button>
-                            ))}
-                          </div>
-                        }
-                      />
-                    </div>
-                    {activeClip && activeClipTrack ? (
-                      <ClipEditorPanel
-                        clip={activeClip}
-                        height={editorHeight}
-                        onClose={closeClipEditor}
-                        onResize={setEditorHeight}
-                        onUpdateNotes={(notes) => handleUpdateClipNotes(activeClipTrack.id, activeClip.id, notes)}
-                        track={activeClipTrack}
-                      />
+            <PanelSurface className="overflow-hidden">
+              <div className="flex h-full min-h-0 flex-col">
+                <div className="min-h-0 flex-1">
+                  <TimelinePanel
+                    selectedClipId={selectedClipId}
+                    currentPlayhead={audioState.currentPlayhead}
+                    headerAction={!isCopilotOpen ? (
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => setCopilotOpen(true)}
+                        className="h-8 rounded-[6px] border-white/8 bg-black/12 px-3 text-[10px] uppercase tracking-[0.18em] text-foreground/88"
+                      >
+                        <MessageSquarePlus className="size-3.5 text-[#9ccf74]" />
+                        Prompt
+                      </Button>
                     ) : null}
-                  </div>
-                </PanelSurface>
-              </Panel>
-
-              <ResizeSeparator className="group mx-1 flex w-2 items-center justify-center bg-transparent outline-none">
-                <PanelHandle />
-              </ResizeSeparator>
-
-              <Panel
-                id="tracks"
-                defaultSize={22}
-                minSize={18}
-                className="min-w-[300px]"
-              >
-                <PanelSurface>
-                  <TrackManagerPanel
-                    isDirty={isDirty}
-                    onAddTrack={addTrack}
-                    onMoveTrack={moveTrack}
-                    onRemoveTrack={removeTrack}
-                    onTrackChange={updateTrack}
+                    isPlaying={audioState.isPlaying}
+                    onAddTrack={(request) => void addTrack(request)}
+                    onAddClip={handleAddClip}
+                    onPasteClip={handlePasteClip}
+                    onPlayPause={() => void togglePlayback()}
+                    onMoveClip={handleMoveClip}
+                    onRequestClipAction={handleClipAction}
+                    onResizeClip={handleResizeClip}
+                    onSelectClip={setSelectedClip}
+                    onSeek={seekPlayback}
+                    onSplitClip={handleSplitClip}
+                    onStartFromPrompt={() => {
+                      setCopilotOpen(true);
+                      setStatusLine('Describe the project you want to generate in the prompt panel.');
+                    }}
+                    toolsRow={
+                      <div className="inline-flex h-5 items-center gap-0.5 rounded-[6px] border border-white/6 bg-black/14 px-1 py-0.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.03)]">
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => void undo()}
+                          disabled={!canUndo || isBusy}
+                          className="h-4 w-4 shrink-0 rounded-[3px] border border-[#7ea7ff]/18 bg-[#7ea7ff]/8 p-0 text-[#9bb8ff] hover:bg-[#7ea7ff]/14 hover:text-[#bfd0ff] disabled:border-white/6 disabled:bg-white/[0.02] disabled:text-muted-foreground"
+                          title="Undo"
+                        >
+                          <Undo2 className="size-2.25" />
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => void redo()}
+                          disabled={!canRedo || isBusy}
+                          className="h-4 w-4 shrink-0 rounded-[3px] border border-[#7ea7ff]/18 bg-[#7ea7ff]/8 p-0 text-[#9bb8ff] hover:bg-[#7ea7ff]/14 hover:text-[#bfd0ff] disabled:border-white/6 disabled:bg-white/[0.02] disabled:text-muted-foreground"
+                          title="Redo"
+                        >
+                          <Redo2 className="size-2.25" />
+                        </Button>
+                        <div className="mx-0.5 h-2.5 w-px shrink-0 bg-white/8" />
+                        {[
+                          { label: 'Cut', icon: Scissors },
+                          { label: 'Copy', icon: Copy },
+                          { label: 'Paste', icon: Clipboard },
+                          { label: 'Duplicate', icon: PlusSquare }
+                        ].map(({ label, icon: Icon }) => (
+                          <Button
+                            key={label}
+                            variant="ghost"
+                            size="sm"
+                            disabled
+                            className="h-4 w-4 shrink-0 rounded-[3px] border border-white/6 bg-white/[0.02] p-0 text-muted-foreground"
+                            title={`${label} coming soon`}
+                          >
+                            <Icon className="size-2.25" />
+                          </Button>
+                        ))}
+                      </div>
+                    }
                   />
-                </PanelSurface>
-              </Panel>
-            </Group>
+                </div>
+                {activeClip && activeClipTrack ? (
+                  <ClipEditorPanel
+                    clip={activeClip}
+                    height={editorHeight}
+                    onClose={closeClipEditor}
+                    onResize={setEditorHeight}
+                    onUpdateNotes={(notes) => handleUpdateClipNotes(activeClipTrack.id, activeClip.id, notes)}
+                    track={activeClipTrack}
+                  />
+                ) : null}
+              </div>
+            </PanelSurface>
           </Panel>
 
-          <ResizeSeparator className="group my-1 flex h-2 items-center justify-center bg-transparent outline-none">
-            <PanelHandle orientation="vertical" />
-          </ResizeSeparator>
+          {isCopilotOpen ? (
+            <ResizeSeparator className="group mx-1 flex w-2 items-center justify-center bg-transparent outline-none">
+              <PanelHandle />
+            </ResizeSeparator>
+          ) : null}
 
-          <Panel
-            id="chatDock"
-            defaultSize={26}
-            minSize={18}
-          >
-            <PanelSurface tone="dock" className="overflow-hidden">
-              <ChatPanel
-                draft={draft}
+          {isCopilotOpen ? (
+            <Panel
+              id="copilot"
+              defaultSize={26}
+              minSize={18}
+              className="min-w-[300px] max-w-[380px]"
+            >
+              <PanelSurface className="overflow-hidden">
+                <ChatPanel
+                  draft={draft}
                   generationStage={generationStage}
                   isBusy={isBusy}
                   lastAIResponse={lastAIResponse}
                   messages={messages}
-                onDraftChange={setDraft}
-                onRegenerate={regenerateLastPrompt}
-                onSend={sendChatMessage}
-                {...(currentProject?.name ? { projectName: currentProject.name } : {})}
-              />
-            </PanelSurface>
-          </Panel>
+                  onClose={() => setCopilotOpen(false)}
+                  onDraftChange={setDraft}
+                  onRegenerate={regenerateLastPrompt}
+                  onSend={sendChatMessage}
+                  {...(currentProject?.name ? { projectName: currentProject.name } : {})}
+                />
+              </PanelSurface>
+            </Panel>
+          ) : null}
         </Group>
       </div>
 
