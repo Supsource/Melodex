@@ -12,6 +12,7 @@
  */
 
 import type { ArrangementSection, AudioInstrumentId, CoreStyle, MusicStyle, TrackType } from '../common/types';
+import { createInstrumentPlan, getInstrumentById, type InstrumentEntry } from './instrumentPlanner';
 
 export type GenerationStyle = MusicStyle;
 
@@ -721,57 +722,95 @@ export function pickStyleInstruments(
   token: string,
   prompt = ''
 ): SelectedInstrument[] {
-  const palette = styleInstrumentMap[style];
-  const styleProfiles = profilesForStyle(style);
-  const preferredProfileNames = inferPromptPreferredProfiles(prompt);
-  const typeGroups = new Map<TrackType, InstrumentProfile[]>();
-
-  for (const entry of palette) {
-    const profileMatches = styleProfiles.filter((profile) =>
-      instrumentTypeMatches(entry.type, profile.instrumentType) && profile.instrument === entry.instrument
-    );
-
-    const candidates = profileMatches.length > 0
-      ? profileMatches
-      : styleProfiles.filter((profile) => instrumentTypeMatches(entry.type, profile.instrumentType));
-    const resolvedCandidates = candidates.length > 0 ? candidates : [fallbackProfileForEntry(entry)];
-
-    const group = typeGroups.get(entry.type) ?? [];
-    resolvedCandidates.forEach((candidate) => {
-      if (!group.some((existing) => existing.name === candidate.name)) {
-        group.push(candidate);
-      }
-    });
-    typeGroups.set(entry.type, group);
-  }
-
+  const plan = createInstrumentPlan(style, prompt, ['chorus'], new Set(), token);
   const selected: SelectedInstrument[] = [];
   const occupiedTimbres = new Set<string>();
+  const usedTrackTypes = new Set<TrackType>();
 
-  for (const [trackType, candidates] of typeGroups) {
-    if (candidates.length === 0) {
+  for (const planned of plan.plannedInstruments) {
+    if (usedTrackTypes.has(planned.trackType)) {
       continue;
     }
 
-    const prioritized = [...candidates].sort((left, right) => {
-      const leftPreferred = preferredProfileNames.includes(left.name) ? 1 : 0;
-      const rightPreferred = preferredProfileNames.includes(right.name) ? 1 : 0;
-      if (leftPreferred !== rightPreferred) {
-        return rightPreferred - leftPreferred;
-      }
+    const instrumentEntry = planned.instrument;
+    const profileName = `${instrumentEntry.id}_${instrumentEntry.trackType}`;
+    let profile = PROFILE_BY_NAME.get(profileName);
 
-      return left.name.localeCompare(right.name);
+    if (!profile) {
+      profile = fallbackProfileForEntry({
+        type: instrumentEntry.trackType,
+        instrument: instrumentEntry.instrumentId
+      });
+      profile.name = profileName;
+    }
+
+    const timbreKey = `${profile.registerRange}:${profile.articulation}`;
+    if (occupiedTimbres.has(timbreKey)) {
+      continue;
+    }
+
+    occupiedTimbres.add(timbreKey);
+    usedTrackTypes.add(planned.trackType);
+
+    selected.push({
+      type: planned.trackType,
+      instrument: instrumentEntry.instrumentId,
+      profile
     });
 
-    const timbreSafe = prioritized.filter((candidate) => !occupiedTimbres.has(`${candidate.registerRange}:${candidate.articulation}`));
-    const resolvedPool = timbreSafe.length > 0 ? timbreSafe : prioritized;
-    const picked = pickVariation(resolvedPool, token, `instr:${style}:${trackType}:${prompt.toLowerCase()}`);
-    occupiedTimbres.add(`${picked.registerRange}:${picked.articulation}`);
-    selected.push({ type: trackType, instrument: picked.instrument, profile: picked });
-    console.log(`[InstrumentSelector] profile: ${picked.name} register: ${picked.registerRange} density: ${picked.rhythmDensity}`);
+    console.log(`[InstrumentPlanner] profile: ${profile.name} register: ${profile.registerRange} density: ${profile.rhythmDensity}`);
   }
 
-  console.log(`[GenerationVariation] Selected instruments for style: ${style}`, selected);
+  if (selected.length === 0) {
+    const palette = styleInstrumentMap[style];
+    const styleProfiles = profilesForStyle(style);
+    const preferredProfileNames = inferPromptPreferredProfiles(prompt);
+    const typeGroups = new Map<TrackType, InstrumentProfile[]>();
+
+    for (const entry of palette) {
+      const profileMatches = styleProfiles.filter((profile) =>
+        instrumentTypeMatches(entry.type, profile.instrumentType) && profile.instrument === entry.instrument
+      );
+
+      const candidates = profileMatches.length > 0
+        ? profileMatches
+        : styleProfiles.filter((profile) => instrumentTypeMatches(entry.type, profile.instrumentType));
+      const resolvedCandidates = candidates.length > 0 ? candidates : [fallbackProfileForEntry(entry)];
+
+      const group = typeGroups.get(entry.type) ?? [];
+      resolvedCandidates.forEach((candidate) => {
+        if (!group.some((existing) => existing.name === candidate.name)) {
+          group.push(candidate);
+        }
+      });
+      typeGroups.set(entry.type, group);
+    }
+
+    for (const [trackType, candidates] of typeGroups) {
+      if (candidates.length === 0) {
+        continue;
+      }
+
+      const prioritized = [...candidates].sort((left, right) => {
+        const leftPreferred = preferredProfileNames.includes(left.name) ? 1 : 0;
+        const rightPreferred = preferredProfileNames.includes(right.name) ? 1 : 0;
+        if (leftPreferred !== rightPreferred) {
+          return rightPreferred - leftPreferred;
+        }
+
+        return left.name.localeCompare(right.name);
+      });
+
+      const timbreSafe = prioritized.filter((candidate) => !occupiedTimbres.has(`${candidate.registerRange}:${candidate.articulation}`));
+      const resolvedPool = timbreSafe.length > 0 ? timbreSafe : prioritized;
+      const picked = pickVariation(resolvedPool, token, `instr:${style}:${trackType}:${prompt.toLowerCase()}`);
+      occupiedTimbres.add(`${picked.registerRange}:${picked.articulation}`);
+      selected.push({ type: trackType, instrument: picked.instrument, profile: picked });
+      console.log(`[InstrumentSelector] profile: ${picked.name} register: ${picked.registerRange} density: ${picked.rhythmDensity}`);
+    }
+  }
+
+  console.log(`[InstrumentPlanner] Selected instruments for style: ${style}`, selected);
 
   return selected;
 }
