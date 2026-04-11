@@ -1,6 +1,7 @@
 import type { ArrangementSection, CoreStyle, MusicStyle, TrackType } from '../common/types';
 import { applyDensityLimits, pickOne, pickRandom, LAYER_LIMITS } from './instrumentDensity';
 import { coreStyleFor } from './generationVariation';
+import { createInstrumentPlan, detectInstrumentsFromPrompt, type PlannedInstrument } from './instrumentPlanner';
 
 type GeneratorStyle = MusicStyle;
 type GeneratorMood = 'chill' | 'focused' | 'emotional' | 'energetic';
@@ -201,4 +202,28 @@ export function generateSectionInstrumentation(
   });
 
   return result;
+}
+
+/**
+ * Generate section instrumentation using the dynamic instrument planner.
+ * This provides genre-aware, varied instrument selection instead of static pools.
+ */
+export function generateDynamicSectionInstrumentation(
+  section: ArrangementSection,
+  style: GeneratorStyle,
+  prompt: string = '',
+  seed: string = `${style}:${section}`
+): TrackType[] {
+  const plan = createInstrumentPlan(style, prompt, [section], new Set(), seed);
+  const trackTypes = plan.plannedInstruments.map((p) => p.trackType);
+  const uniqueTrackTypes = [...new Set(trackTypes)];
+  const limited = uniqueTrackTypes.slice(0, sectionInstrumentLimits[section]);
+  const densityFiltered = applyDensityLimits(limited, seed);
+
+  console.log(`[SectionInstrumentation-Dynamic] Section="${section}" style=${style}`, {
+    planned: uniqueTrackTypes,
+    afterDensityFilter: densityFiltered
+  });
+
+  return densityFiltered;
 }
