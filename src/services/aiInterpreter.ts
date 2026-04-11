@@ -13,31 +13,111 @@ import type {
   TrackType
 } from '../common/types';
 import { isEditingPrompt, isExplicitNewSongPrompt } from '../musicEngine/actionValidator';
+import { getInstrumentsByGenre, type InstrumentEntry } from '../musicEngine/instrumentPlanner';
 
 const GEMINI_MODEL = 'gemini-2.5-flash';
 const ANTHROPIC_MODEL = 'claude-3-5-haiku-latest';
 
-function recommendedSongTracks(genre: MusicStyle): TrackType[] {
-  switch (genre) {
-    case 'cinematic':
-      return ['percussion', 'strings', 'piano', 'vocals', 'pads', 'fx'];
-    case 'rock':
-      return ['drums', 'bass', 'guitar', 'lead', 'piano'];
-    case 'jazz':
-      return ['drums', 'bass', 'piano', 'guitar', 'lead'];
-    case 'ambient':
-      return ['pads', 'strings', 'lead', 'ambient', 'fx'];
-    case 'world':
-    case 'bollywood':
-      return ['percussion', 'bass', 'strings', 'lead', 'piano'];
-    case 'edm':
-      return ['drums', 'bass', 'lead', 'pads', 'fx'];
-    case 'hiphop':
-      return ['drums', 'bass', 'piano', 'lead', 'pads', 'percussion'];
-    case 'lofi':
-    default:
-      return ['drums', 'bass', 'piano', 'pads', 'guitar', 'ambient'];
+const FALLBACK_INSTRUMENTS: Record<MusicStyle, string[]> = {
+  lofi: ['lofi_drums', 'warm_bass', 'rhodes', 'warm_pad', 'lofi_guitar', 'ambient_haze'],
+  hiphop: ['boom_bap_drums', 'sub_bass', 'rhodes', 'motion_pad', 'trap_lead'],
+  cinematic: ['cinematic_drums', 'upright_bass', 'grand_piano', 'cinematic_strings', 'male_choir', 'dark_pad'],
+  bollywood: ['tabla', 'harmonium', 'sitar', 'bansuri', 'velvet_strings', 'tanpura'],
+  edm: ['house_drums', 'future_bass', 'supersaw', 'sidechain_pad', 'riser'],
+  jazz: ['jazz_drums', 'upright_bass', 'grand_piano', 'jazz_guitar', 'jazz_saxophone'],
+  rock: ['rock_drums', 'electric_guitar', 'grand_piano', 'cinematic_brass'],
+  ambient: ['warm_bass', 'glass_pad', 'bansuri', 'evolving_pad', 'space_drone'],
+  world: ['dholak', 'upright_bass', 'acoustic_guitar', 'velvet_strings', 'bansuri', 'ocean_waves']
+};
+
+function recommendedSongTracks(genre: MusicStyle): string[] {
+  const fallback = FALLBACK_INSTRUMENTS[genre] ?? FALLBACK_INSTRUMENTS.lofi;
+  return [...fallback];
+}
+
+function formatTrackFromInstrument(instrument: string, index: number): { instrument: string; role: string } {
+  const allInstruments = [
+    ...getInstrumentsByGenre('bollywood'),
+    ...getInstrumentsByGenre('lofi'),
+    ...getInstrumentsByGenre('hiphop'),
+    ...getInstrumentsByGenre('edm'),
+    ...getInstrumentsByGenre('cinematic'),
+    ...getInstrumentsByGenre('jazz'),
+    ...getInstrumentsByGenre('rock'),
+    ...getInstrumentsByGenre('ambient'),
+    ...getInstrumentsByGenre('world')
+  ];
+  const uniqueInstruments = allInstruments.filter((inst, idx, arr) =>
+    arr.findIndex(i => i.id === inst.id) === idx
+  );
+
+  const instrumentEntry = uniqueInstruments.find(i =>
+    i.id === instrument || i.aliases.some(a => instrument.toLowerCase().includes(a.toLowerCase()))
+  );
+
+  if (instrumentEntry && instrumentEntry.roles.length > 0 && instrumentEntry.roles[0]) {
+    console.log(`[AI Interpreter] formatTrackFromInstrument: "${instrument}" -> role: "${instrumentEntry.roles[0]}"`);
+    return { instrument, role: instrumentEntry.roles[0] };
   }
+
+  const roleMap: Record<string, string> = {
+    drums: 'rhythm',
+    lofi_drums: 'rhythm',
+    boom_bap_drums: 'rhythm',
+    trap_drums: 'rhythm',
+    house_drums: 'rhythm',
+    cinematic_drums: 'rhythm',
+    rock_drums: 'rhythm',
+    jazz_drums: 'rhythm',
+    percussion: 'rhythm',
+    tabla: 'rhythm',
+    dholak: 'rhythm',
+    bass: 'bass',
+    sub_bass: 'bass',
+    warm_bass: 'bass',
+    upright_bass: 'bass',
+    future_bass: 'bass',
+    piano: 'harmony',
+    rhodes: 'harmony',
+    grand_piano: 'harmony',
+    neo_piano: 'harmony',
+    guitar: 'harmony',
+    acoustic_guitar: 'harmony',
+    electric_guitar: 'harmony',
+    jazz_guitar: 'harmony',
+    lofi_guitar: 'harmony',
+    strings: 'harmony',
+    string_ensemble: 'harmony',
+    cinematic_strings: 'harmony',
+    velvet_strings: 'harmony',
+    pads: 'harmony',
+    warm_pad: 'harmony',
+    motion_pad: 'harmony',
+    sidechain_pad: 'harmony',
+    ambient_pad: 'atmosphere',
+    dark_pad: 'atmosphere',
+    glass_pad: 'atmosphere',
+    evolving_pad: 'atmosphere',
+    ambient_haze: 'atmosphere',
+    lead: 'melody',
+    supersaw: 'melody',
+    trap_lead: 'melody',
+    bell_lead: 'melody',
+    sitar: 'melody',
+    bansuri: 'melody',
+    shehnai: 'melody',
+    jazz_saxophone: 'melody',
+    jazz_trumpet: 'melody',
+    male_choir: 'atmosphere',
+    female_choir: 'atmosphere',
+    tanpura: 'atmosphere',
+    riser: 'atmosphere',
+    space_drone: 'atmosphere',
+    ocean_waves: 'atmosphere',
+    fx: 'atmosphere'
+  };
+
+  return { instrument, role: roleMap[instrument] ?? 'harmony' };
 }
 
 const ACTION_SCHEMA = z.object({
@@ -96,6 +176,32 @@ Music understanding rules:
 - Supported style values: lofi, hiphop, cinematic.
 - Supported moods: chill, focused, emotional, energetic.
 - Rich parameters are encouraged inside action.parameters when they help generation quality.
+
+WARNING: TRACK SPECIFICATION - READ CAREFULLY
+- When using create_song, you MUST include a "tracks" array in the parameters.
+- NEVER use "trackType" in the tracks array. Always use "instrument" and "role".
+- The "instrument" field must contain SPECIFIC instrument names like "tabla", "sitar", "rhodes", NOT generic names like "drums", "piano", "bass".
+- Each track MUST be: { "instrument": "<specific_instrument_name>", "role": "<role>" }
+- NEVER create tracks with empty instrument field or generic names.
+
+CORRECT EXAMPLES (use these exact formats):
+Bollywood: [{ "instrument": "tabla", "role": "rhythm" }, { "instrument": "harmonium", "role": "harmony" }, { "instrument": "sitar", "role": "melody" }]
+Lo-fi: [{ "instrument": "lofi_drums", "role": "rhythm" }, { "instrument": "warm_bass", "role": "bass" }, { "instrument": "rhodes", "role": "harmony" }]
+Hip-hop: [{ "instrument": "boom_bap_drums", "role": "rhythm" }, { "instrument": "sub_bass", "role": "bass" }, { "instrument": "motion_pad", "role": "harmony" }]
+
+INCORRECT (DO NOT USE):
+[{ "trackType": "drums" }] - WRONG! Use "instrument" not "trackType"
+[{ "instrument": "drums" }] - WRONG! "drums" is generic, use specific like "lofi_drums"
+[{ "instrument": "Piano" }] - WRONG! "Piano" is generic, use "rhodes" or "grand_piano"
+
+Supported specific instrument names:
+- For percussion/rhythm: tabla, dholak, lofi_drums, boom_bap_drums, trap_drums, house_drums, cinematic_drums, jazz_drums, rock_drums
+- For bass: bass, sub_bass, warm_bass, upright_bass, future_bass
+- For harmony: rhodes, grand_piano, neo_piano, harmonium, acoustic_guitar, electric_guitar, jazz_guitar, lofi_guitar, strings, string_ensemble, cinematic_strings, velvet_strings
+- For melody: sitar, bansuri, shehnai, supersaw, trap_lead, bell_lead, jazz_saxophone, jazz_trumpet
+- For atmosphere: tanpura, ambient_pad, dark_pad, glass_pad, evolving_pad, ambient_haze, male_choir, female_choir, riser, space_drone, ocean_waves
+
+Supported role values: rhythm, percussion, bass, harmony, melody, atmosphere
 
 Action rules:
 - Do not use Ambient, Pads or Lead, until and unless user asked to use it,
@@ -645,65 +751,103 @@ function instrumentRecipeParameters(intent: InstrumentIntent): Record<string, Js
 
 function enforceInstrumentIntent(prompt: string, currentProject: MusicProject, response: AIResponse): AIResponse {
   const instrumentIntent = extractInstrumentIntent(prompt);
+  const genre = detectGenre(prompt);
 
-  if (instrumentIntent.length === 0) {
-    return response;
-  }
+  console.log('[InstrumentInterpreter] enforceInstrumentIntent START');
+  console.log('  prompt:', prompt);
+  console.log('  genre detected:', genre);
+  console.log('  instrumentIntent count:', instrumentIntent.length);
+  console.log('  response actions:', response.actions.length);
 
-  const actions = [...response.actions];
+  let actions = [...response.actions];
   const createSongIndex = actions.findIndex((action) => action.type === 'create_song');
-  const createSongAction = createSongIndex >= 0 ? actions[createSongIndex] : undefined;
-
-  instrumentIntent.forEach((intent) => {
-    console.log(`[InstrumentInterpreter] Detected instrument: ${intent.instrument}`);
-    console.log(`[InstrumentInterpreter] Style: ${intent.style}`);
-  });
+  let createSongAction = createSongIndex >= 0 ? actions[createSongIndex] : undefined;
 
   if (createSongAction) {
-    const coreTracks = buildCoreTrackPlan(instrumentIntent, prompt);
-    createSongAction.parameters = {
-      ...createSongAction.parameters,
-      tracks: coreTracks,
-      ...(instrumentIntent.find((intent) => intent.role === 'melody')
-        ? { melodyIdea: `${instrumentIntent.find((intent) => intent.role === 'melody')!.style}` }
-        : {}),
-      ...(instrumentIntent.find((intent) => intent.role !== 'melody')
-        ? { chordStyle: `${instrumentIntent.find((intent) => intent.role !== 'melody')!.style}` }
-        : {})
-    };
+    console.log('  create_song action found');
+    console.log('    parameters:', JSON.stringify(createSongAction.parameters));
+
+    const existingTracks = createSongAction.parameters.tracks;
+    const hasExplicitTracks = Array.isArray(existingTracks) && existingTracks.length > 0;
+    console.log('    existingTracks:', JSON.stringify(existingTracks));
+    console.log('    hasExplicitTracks:', hasExplicitTracks);
+
+    if (!hasExplicitTracks) {
+      console.log('[InstrumentInterpreter] No tracks in create_song, adding default tracks for genre:', genre);
+      const defaultTracks = recommendedSongTracks(genre).map((instrument, index) =>
+        formatTrackFromInstrument(instrument, index)
+      );
+      createSongAction.parameters = {
+        ...createSongAction.parameters,
+        tracks: defaultTracks
+      };
+      console.log('[InstrumentInterpreter] Added default tracks:', JSON.stringify(defaultTracks));
+    } else {
+      const coreTracks = buildCoreTrackPlan(instrumentIntent, prompt);
+      createSongAction.parameters = {
+        ...createSongAction.parameters,
+        tracks: coreTracks,
+        ...(instrumentIntent.find((intent) => intent.role === 'melody')
+          ? { melodyIdea: `${instrumentIntent.find((intent) => intent.role === 'melody')!.style}` }
+          : {}),
+        ...(instrumentIntent.find((intent) => intent.role !== 'melody')
+          ? { chordStyle: `${instrumentIntent.find((intent) => intent.role !== 'melody')!.style}` }
+          : {})
+      };
+    }
+  } else {
+    console.log('  NO create_song action found!');
   }
 
-  instrumentIntent.forEach((intent) => {
-    if (instrumentExists(currentProject, intent) || actions.some((action) => actionAddsInstrument(action, intent))) {
-      return;
-    }
+  if (instrumentIntent.length > 0) {
+    instrumentIntent.forEach((intent) => {
+      console.log(`[InstrumentInterpreter] Detected instrument: ${intent.instrument}`);
+      console.log(`[InstrumentInterpreter] Style: ${intent.style}`);
+    });
+  }
 
-    const createIndex = actions.findIndex((action) => action.type === 'create_song');
-    const nextAction: MusicAction = {
-      type: 'add_instrument',
-      parameters: instrumentRecipeParameters(intent),
-      reasoning: `Explicit ${intent.instrument} request must be present in the arrangement.`
+  if (instrumentIntent.length > 0) {
+    instrumentIntent.forEach((intent) => {
+      if (instrumentExists(currentProject, intent) || actions.some((action) => actionAddsInstrument(action, intent))) {
+        return;
+      }
+
+      const createIndex = actions.findIndex((action) => action.type === 'create_song');
+      const nextAction: MusicAction = {
+        type: 'add_instrument',
+        parameters: instrumentRecipeParameters(intent),
+        reasoning: `Explicit ${intent.instrument} request must be present in the arrangement.`
+      };
+
+      console.log(`[InstrumentInterpreter] Added track: ${intent.trackName ?? intent.instrument}`);
+
+      if (createIndex >= 0) {
+        actions.splice(createIndex + 1, 0, nextAction);
+      } else {
+        actions.unshift(nextAction);
+      }
+    });
+
+    return {
+      ...response,
+      actions,
+      affectedBars: response.affectedBars.length > 0 ? response.affectedBars : inferAffectedBars(actions, currentProject),
+      affectedTracks: uniqueStrings([
+        ...response.affectedTracks,
+        ...instrumentIntent.map((intent) => intent.trackName ?? humanizeLabel(intent.trackType))
+      ]),
+      changes: response.changes.length > 0 ? response.changes : inferChanges(actions),
+      explanation: `${response.explanation}\n\nInstrument intent: ${instrumentIntent.map((intent) => intent.instrument).join(', ')}.`
     };
-
-    console.log(`[InstrumentInterpreter] Added track: ${intent.trackName ?? intent.instrument}`);
-
-    if (createIndex >= 0) {
-      actions.splice(createIndex + 1, 0, nextAction);
-    } else {
-      actions.unshift(nextAction);
-    }
-  });
+  }
 
   return {
     ...response,
     actions,
     affectedBars: response.affectedBars.length > 0 ? response.affectedBars : inferAffectedBars(actions, currentProject),
-    affectedTracks: uniqueStrings([
-      ...response.affectedTracks,
-      ...instrumentIntent.map((intent) => intent.trackName ?? humanizeLabel(intent.trackType))
-    ]),
+    affectedTracks: response.affectedTracks,
     changes: response.changes.length > 0 ? response.changes : inferChanges(actions),
-    explanation: `${response.explanation}\n\nInstrument intent: ${instrumentIntent.map((intent) => intent.instrument).join(', ')}.`
+    explanation: response.explanation
   };
 }
 
@@ -965,7 +1109,7 @@ function fallbackInterpretPrompt(prompt: string, currentProject: MusicProject, w
         drumPattern: buildDrumPattern(genre, mood, prompt),
         bassStyle: lowered.includes('jazzy') ? 'root note with chromatic passing tones' : 'laid-back root and fifth groove',
         padStyle: genre === 'lofi' ? 'slow attack tape pad' : genre === 'hiphop' ? 'warm supporting synth bed' : 'wide sustained texture',
-        tracks: recommendedSongTracks(genre).map((trackType) => ({ trackType })),
+        tracks: recommendedSongTracks(genre).map((instrument, index) => formatTrackFromInstrument(instrument, index)),
         velocityProfile: {
           drums: lowered.includes('punchier') ? [0.92, 0.78, 0.64] : [0.84, 0.7, 0.56],
           chords: [0.62, 0.56, 0.5],
@@ -1019,14 +1163,14 @@ function fallbackInterpretPrompt(prompt: string, currentProject: MusicProject, w
       parameters: toJsonRecord(
         lowered.includes('song')
           ? {
-              sectionType: 'chorus',
-              length: 8,
-              after: 'chorus'
-            }
+            sectionType: 'chorus',
+            length: 8,
+            after: 'chorus'
+          }
           : {
-              section: 'chorus',
-              length: 4
-            }
+            section: 'chorus',
+            length: 4
+          }
       ),
       reasoning: 'The prompt asks for a longer arrangement structure.'
     });
@@ -1092,10 +1236,10 @@ function fallbackInterpretPrompt(prompt: string, currentProject: MusicProject, w
         bassStyle: requestedTrack === 'bass' ? 'support root with passing motion' : undefined,
         ...(safeEditMode && requestedTrack === 'drums'
           ? {
-              velocityDelta: lowered.includes('punchier') ? 0.14 : 0.08,
-              densityDelta: lowered.includes('punchier') ? 0.14 : 0.08,
-              punchier: true
-            }
+            velocityDelta: lowered.includes('punchier') ? 0.14 : 0.08,
+            densityDelta: lowered.includes('punchier') ? 0.14 : 0.08,
+            punchier: true
+          }
           : {})
       }),
       reasoning: 'The prompt requests a character change in an existing part.'
@@ -1124,9 +1268,9 @@ function fallbackInterpretPrompt(prompt: string, currentProject: MusicProject, w
         mood,
         ...(safeEditMode && trackType === 'drums'
           ? {
-              velocityDelta: lowered.includes('punchier') ? 0.14 : 0.08,
-              densityDelta: lowered.includes('punchier') ? 0.12 : 0.06
-            }
+            velocityDelta: lowered.includes('punchier') ? 0.14 : 0.08,
+            densityDelta: lowered.includes('punchier') ? 0.12 : 0.06
+          }
           : {})
       }),
       reasoning: 'The prompt targets a specific arrangement section.'
@@ -1144,7 +1288,7 @@ function fallbackInterpretPrompt(prompt: string, currentProject: MusicProject, w
           mood,
           lengthBars: currentProject.durationBars,
           harmonicStyle: lowered.includes('jazzy') ? 'jazzy' : 'standard',
-          tracks: recommendedSongTracks(genre).map((trackType) => ({ trackType }))
+          tracks: recommendedSongTracks(genre).map((instrument, index) => formatTrackFromInstrument(instrument, index))
         }),
         reasoning: 'Defaulting to a full-song command because the prompt describes a musical direction.'
       });
