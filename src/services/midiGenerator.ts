@@ -652,10 +652,13 @@ function createGeneratedTrack(
   mood: TrackGenerationState['mood']
 ): Track {
   const blueprint = GENERATED_TRACK_BLUEPRINTS[type] ?? GENERATED_TRACK_BLUEPRINTS.other!;
+  const trackName = GENERATED_TRACK_BLUEPRINTS[type]?.name ?? (type.charAt(0).toUpperCase() + type.slice(1).replace('_', ' '));
+
+  console.log(`[MidiGenerator] Creating fallback track: "${trackName}" (type: ${type})`);
 
   return {
     id: crypto.randomUUID(),
-    name: GENERATED_TRACK_BLUEPRINTS[type]?.name ?? (type.charAt(0).toUpperCase() + type.slice(1).replace('_', ' ')),
+    name: trackName,
     type,
     clips: [],
     instrumentId: defaultInstrumentForTrackType(type),
@@ -700,10 +703,21 @@ function materializeArrangementTracks(
   mood: TrackGenerationState['mood'],
   arrangementPlan: ArrangementPlan
 ): Track[] {
+  const existingTracks = project.tracks;
+  
   const requiredTrackTypes = AUTO_TRACK_ORDER.filter((type) =>
     arrangementPlan.sections.some((profile) => profile.instrumentation.includes(type))
   );
-  const nextTracks = [...project.tracks];
+  
+  if (existingTracks.length > 0) {
+    console.log('[MidiGenerator] Project already has tracks, preserving existing names:');
+    for (const track of existingTracks) {
+      console.log(`  - ${track.name} (${track.type})`);
+    }
+    return existingTracks;
+  }
+
+  const nextTracks: Track[] = [];
 
   requiredTrackTypes.forEach((type) => {
     if (!nextTracks.some((track) => satisfiesRequiredTrack(track.type, type))) {
@@ -2359,11 +2373,20 @@ export function generateSongStructure(
   const trackStates = new Map<TrackType, TrackGenerationState>();
   const trackProgressions = new Map<TrackType, string[]>();
 
+  const projectHasExplicitTracks = workingProject.tracks.length > 0;
+
   const getTrackData = (trackType: TrackType) => {
     let track = activeTracksMap.get(trackType);
     if (!track) {
+      if (projectHasExplicitTracks) {
+        console.log(`[MidiGenerator] Skipping fallback track for type: ${trackType} - project has explicit tracks`);
+        return null;
+      }
       track = createGeneratedTrack(trackType, style, mood);
       activeTracksMap.set(trackType, track);
+      console.log(`[MidiGenerator] Created fallback track: ${track.name} for type: ${trackType}`);
+    } else {
+      console.log(`[MidiGenerator] Using existing track: ${track.name} for type: ${trackType}`);
     }
 
     if (!trackStates.has(trackType)) {
@@ -2420,7 +2443,11 @@ export function generateSongStructure(
     )];
 
     uniqueTypes.forEach((trackType) => {
-      const { track, generationState, progression } = getTrackData(trackType);
+      const trackData = getTrackData(trackType);
+      if (!trackData) {
+        return;
+      }
+      const { track, generationState, progression } = trackData;
 
       const clip = buildSectionClip(track, section, generationState, key, progression, arrangementPlan);
       if (!clip) {
