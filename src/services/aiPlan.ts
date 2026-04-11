@@ -12,7 +12,7 @@ import type {
   TrackMidiData,
   TrackType
 } from '../common/types';
-import { applyActionsToProject, type ApplyActionsOptions } from './projectComposer';
+import { applyActionsToProject, humanizeLabel, type ApplyActionsOptions } from './projectComposer';
 
 export interface AIPlanNote {
   id?: string;
@@ -293,7 +293,7 @@ function normalizePlanTrack(
 
   return syncTrackClips({
     id: trackPlan.id ?? existingTrack?.id ?? crypto.randomUUID(),
-    name: trackPlan.name ?? existingTrack?.name ?? TRACK_LABELS[type],
+    name: trackPlan.name ?? existingTrack?.name ?? TRACK_LABELS[type] ?? humanizeLabel(type),
     type,
     clips: [],
     instrumentId: trackPlan.instrumentId ?? existingTrack?.instrumentId ?? defaultInstrumentForTrackType(type),
