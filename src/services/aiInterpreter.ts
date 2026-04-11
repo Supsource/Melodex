@@ -59,7 +59,10 @@ const ACTION_SCHEMA = z.object({
 
 const AI_RESPONSE_SCHEMA = z.object({
   actions: z.array(ACTION_SCHEMA).min(1).max(6),
-  explanation: z.string().min(1)
+  explanation: z.string().min(1),
+  changes: z.array(z.string().min(1)).min(1).max(8).optional(),
+  affectedTracks: z.array(z.string().min(1)).max(16).optional(),
+  affectedBars: z.array(z.number().int().positive()).max(256).optional()
 });
 
 const SYSTEM_PROMPT = `
@@ -78,7 +81,10 @@ Required response shape:
       "reasoning": "one short sentence explaining the musical intent"
     }
   ],
-  "explanation": "brief user-facing production summary"
+  "explanation": "brief user-facing production summary",
+  "changes": ["short bullet describing each musical change"],
+  "affectedTracks": ["track names or track roles impacted by the plan"],
+  "affectedBars": [1, 2, 3]
 }
 
 Music understanding rules:
@@ -105,6 +111,10 @@ Action rules:
 - Use change_key only when the user explicitly changes musical key.
 - Prefer 1-4 actions. Never exceed 6.
 - Parameters should stay compact and concrete. Avoid nested structures unless necessary.
+- explanation must be a complete sentence and explain the musical outcome in plain language.
+- changes must contain 1-5 short bullet-friendly strings that summarize the audible edits.
+- affectedTracks must list the tracks or instruments that will change.
+- affectedBars must be a concrete list of bar numbers when they are knowable from the current arrangement. Use an empty array only if the exact bars are genuinely unclear.
 - Prefer expressive generation parameters such as:
   - progression: ["Am9", "Dm9", "G13", "Cmaj7"]
   - chordProgression: ["Am9", "Dm9", "G13", "Cmaj7"]
@@ -687,6 +697,12 @@ function enforceInstrumentIntent(prompt: string, currentProject: MusicProject, r
   return {
     ...response,
     actions,
+    affectedBars: response.affectedBars.length > 0 ? response.affectedBars : inferAffectedBars(actions, currentProject),
+    affectedTracks: uniqueStrings([
+      ...response.affectedTracks,
+      ...instrumentIntent.map((intent) => intent.trackName ?? humanizeLabel(intent.trackType))
+    ]),
+    changes: response.changes.length > 0 ? response.changes : inferChanges(actions),
     explanation: `${response.explanation}\n\nInstrument intent: ${instrumentIntent.map((intent) => intent.instrument).join(', ')}.`
   };
 }
@@ -727,22 +743,179 @@ function buildPromptContext(prompt: string, currentProject: MusicProject): strin
   });
 }
 
-function normalizeParsedResponse(parsed: z.infer<typeof AI_RESPONSE_SCHEMA>, provider: AIResponse['provider'], model: string): AIResponse {
+function humanizeLabel(value: string): string {
+  return value
+    .replace(/[_-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/\b\w/g, (char) => char.toUpperCase());
+}
+
+function uniqueStrings(values: Array<string | undefined>): string[] {
+  return [...new Set(values.map((value) => value?.trim()).filter((value): value is string => Boolean(value)))];
+}
+
+function uniqueNumbers(values: number[]): number[] {
+  return [...new Set(values.filter((value) => Number.isInteger(value) && value > 0))].sort((left, right) => left - right);
+}
+
+function normalizeSectionName(value: unknown): ArrangementSection | undefined {
+  return typeof value === 'string' && SECTION_NAMES.includes(value as ArrangementSection)
+    ? value as ArrangementSection
+    : undefined;
+}
+
+function barsForSection(project: MusicProject, section: ArrangementSection): number[] {
+  return project.arrangement
+    .filter((entry) => entry.type === section)
+    .flatMap((entry) => Array.from({ length: entry.length }, (_, index) => entry.startBar + index));
+}
+
+function trackLabelFromParameters(parameters: Record<string, JsonValue>): string | undefined {
+  if (typeof parameters.trackName === 'string' && parameters.trackName.trim().length > 0) {
+    return parameters.trackName.trim();
+  }
+
+  if (typeof parameters.trackType === 'string' && parameters.trackType.trim().length > 0) {
+    return humanizeLabel(parameters.trackType);
+  }
+
+  return undefined;
+}
+
+function inferAffectedTracks(actions: MusicAction[], currentProject: MusicProject): string[] {
+  const inferred = actions.flatMap((action) => {
+    const parameters = action.parameters as Record<string, JsonValue>;
+
+    if (action.type === 'create_song') {
+      const requestedTracks = Array.isArray(parameters.tracks)
+        ? parameters.tracks
+          .map((track) => {
+            if (typeof track === 'string') {
+              return humanizeLabel(track);
+            }
+
+            if (typeof track === 'object' && track !== null) {
+              const candidate = track as Record<string, unknown>;
+              return typeof candidate.trackName === 'string'
+                ? candidate.trackName
+                : typeof candidate.trackType === 'string'
+                  ? humanizeLabel(candidate.trackType)
+                  : undefined;
+            }
+
+            return undefined;
+          })
+        : [];
+
+      return requestedTracks.length > 0
+        ? requestedTracks
+        : currentProject.tracks.map((track) => track.name);
+    }
+
+    return [trackLabelFromParameters(parameters)];
+  });
+
+  return uniqueStrings(inferred);
+}
+
+function inferAffectedBars(actions: MusicAction[], currentProject: MusicProject): number[] {
+  for (const action of actions) {
+    if (action.type === 'create_song') {
+      const totalBars = Math.max(currentProject.durationBars ?? 0, currentProject.arrangement.reduce(
+        (max, section) => Math.max(max, section.startBar + section.length - 1),
+        0
+      ));
+      return uniqueNumbers(Array.from({ length: totalBars }, (_, index) => index + 1));
+    }
+  }
+
+  const inferred = actions.flatMap((action) => {
+    const parameters = action.parameters as Record<string, JsonValue>;
+    const section = normalizeSectionName(parameters.section ?? parameters.sectionType);
+
+    return section ? barsForSection(currentProject, section) : [];
+  });
+
+  return uniqueNumbers(inferred);
+}
+
+function describeActionChange(action: MusicAction): string {
+  const parameters = action.parameters as Record<string, JsonValue>;
+  const section = normalizeSectionName(parameters.section);
+  const sectionLabel = section ? ` in the ${section}` : '';
+  const trackLabel = trackLabelFromParameters(parameters);
+  const targetLabel = trackLabel ? ` on ${trackLabel}` : '';
+
+  switch (action.type) {
+    case 'create_song':
+      return 'Built a fresh arrangement blueprint and generated new musical parts.';
+    case 'add_instrument':
+      return `Added ${trackLabel ?? 'a new layer'}${sectionLabel} to expand the arrangement.`;
+    case 'add_section':
+      return `Inserted a ${typeof parameters.sectionType === 'string' ? parameters.sectionType : 'new'} section to extend the song structure.`;
+    case 'duplicate_section':
+      return `Repeated the ${typeof parameters.section === 'string' ? parameters.section : 'target'} section to reinforce the arrangement.`;
+    case 'extend_section':
+      return `Extended the ${typeof parameters.section === 'string' ? parameters.section : 'target'} section for a longer musical payoff.`;
+    case 'delete_section':
+      return `Removed the ${typeof parameters.section === 'string' ? parameters.section : 'target'} section to tighten the structure.`;
+    case 'modify_section':
+      if (parameters.drop === true) {
+        return `Built a drop${sectionLabel} to create more contrast before the groove returns.`;
+      }
+      return `Reshaped the section${sectionLabel}${trackLabel ? ` with ${trackLabel}` : ''} to better match the prompt.`;
+    case 'adjust_track':
+      return `Adjusted ${trackLabel ?? 'the part'}${sectionLabel} to refine the groove and tone.`;
+    case 'change_tempo':
+      return `Changed the tempo to ${typeof parameters.bpm === 'number' ? parameters.bpm : 'the requested'} BPM.`;
+    case 'change_key':
+      return `Moved the song into ${typeof parameters.key === 'string' ? parameters.key : 'the requested key'}.`;
+    default:
+      return `Applied ${action.type}${sectionLabel}${targetLabel}.`;
+  }
+}
+
+function inferChanges(actions: MusicAction[]): string[] {
+  return uniqueStrings(actions.map((action) => describeActionChange(action))).slice(0, 5);
+}
+
+function inferExplanation(actions: MusicAction[]): string {
+  const primaryAction = actions[0];
+
+  if (!primaryAction) {
+    return 'I updated the arrangement to reflect your prompt.';
+  }
+
+  const summary = describeActionChange(primaryAction).replace(/\.$/, '');
+  return `I ${summary.charAt(0).toLowerCase()}${summary.slice(1)}.`;
+}
+
+function normalizeParsedResponse(
+  parsed: z.infer<typeof AI_RESPONSE_SCHEMA>,
+  provider: AIResponse['provider'],
+  model: string,
+  currentProject: MusicProject
+): AIResponse {
+  const actions = parsed.actions.map((action) => ({
+    type: action.type,
+    parameters: {
+      ...(action.parameters as Record<string, JsonValue>),
+      ...(!Array.isArray(action.parameters.chordProgression) && Array.isArray(action.parameters.progression)
+        ? { chordProgression: action.parameters.progression as JsonValue[] }
+        : {}),
+      ...(!Array.isArray(action.parameters.progression) && Array.isArray(action.parameters.chordProgression)
+        ? { progression: action.parameters.chordProgression as JsonValue[] }
+        : {})
+    },
+    ...(action.reasoning ? { reasoning: action.reasoning } : {})
+  }));
   const response: AIResponse = {
-    actions: parsed.actions.map((action) => ({
-      type: action.type,
-      parameters: {
-        ...(action.parameters as Record<string, JsonValue>),
-        ...(!Array.isArray(action.parameters.chordProgression) && Array.isArray(action.parameters.progression)
-          ? { chordProgression: action.parameters.progression as JsonValue[] }
-          : {}),
-        ...(!Array.isArray(action.parameters.progression) && Array.isArray(action.parameters.chordProgression)
-          ? { progression: action.parameters.chordProgression as JsonValue[] }
-          : {})
-      },
-      ...(action.reasoning ? { reasoning: action.reasoning } : {})
-    })),
-    explanation: parsed.explanation,
+    actions,
+    affectedBars: uniqueNumbers(parsed.affectedBars ?? inferAffectedBars(actions, currentProject)),
+    affectedTracks: uniqueStrings(parsed.affectedTracks ?? inferAffectedTracks(actions, currentProject)),
+    changes: uniqueStrings(parsed.changes ?? inferChanges(actions)),
+    explanation: parsed.explanation.trim() || inferExplanation(actions),
     provider,
     model
   };
@@ -1018,10 +1191,13 @@ function fallbackInterpretPrompt(prompt: string, currentProject: MusicProject, w
     model: 'rule-based',
     warnings,
     actions,
+    changes: inferChanges(actions),
+    affectedTracks: inferAffectedTracks(actions, currentProject),
+    affectedBars: inferAffectedBars(actions, currentProject),
     explanation:
-      (actions.length > 1
+      ((actions.length > 1
         ? `Generated a ${genre} arrangement plan with ${actions.length} focused steps, including ${buildRichLofiProgression(prompt, key).join(' - ')} and a more musical groove blueprint.`
-        : `Generated a focused ${genre} plan built around ${buildRichLofiProgression(prompt, key).join(' - ')}.`) + warningSummary
+        : `Generated a focused ${genre} plan built around ${buildRichLofiProgression(prompt, key).join(' - ')}.`) || inferExplanation(actions)) + warningSummary
   };
 }
 
@@ -1048,7 +1224,7 @@ async function tryAnthropic(prompt: string, currentProject: MusicProject): Promi
   const parsed = parseStructuredResponse(text, 'anthropic');
 
   return {
-    response: normalizeParsedResponse(parsed, 'anthropic', ANTHROPIC_MODEL)
+    response: normalizeParsedResponse(parsed, 'anthropic', ANTHROPIC_MODEL, currentProject)
   };
 }
 
@@ -1146,7 +1322,7 @@ async function tryGemini(prompt: string, currentProject: MusicProject): Promise<
   const parsed = parseStructuredResponse(text, 'gemini');
 
   return {
-    response: normalizeParsedResponse(parsed, 'gemini', GEMINI_MODEL)
+    response: normalizeParsedResponse(parsed, 'gemini', GEMINI_MODEL, currentProject)
   };
 }
 
