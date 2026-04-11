@@ -587,6 +587,14 @@ async function executePrompt(prompt: string): Promise<void> {
     const validated = validateActions(interpretation.data.actions, project, prompt);
     const createSongAction = interpretation.data.actions.find((action) => action.type === 'create_song');
 
+    console.log('[TRACE:useAppStore] interpretation.data.actions:');
+    for (const action of interpretation.data.actions) {
+      console.log('  action.type:', action.type);
+      if (action.type === 'create_song') {
+        console.log('    parameters.tracks:', JSON.stringify(action.parameters.tracks));
+      }
+    }
+
     if (
       isEmptyProject &&
       createSongAction &&
@@ -601,6 +609,7 @@ async function executePrompt(prompt: string): Promise<void> {
     const validatedCreateSongAction = validated.actions.find((action) => action.type === 'create_song');
 
     if (validatedCreateSongAction) {
+      console.log('[TRACE:useAppStore] validatedCreateSongAction.parameters.tracks:', JSON.stringify(validatedCreateSongAction.parameters.tracks));
       useAppStore.setState({
         generationStage: 'applying',
         statusLine: 'Creating project from AI song plan...'
@@ -619,8 +628,12 @@ async function executePrompt(prompt: string): Promise<void> {
       userPrompt: prompt
     });
     const nextProject = execution.project;
-    console.log('PROJECT AFTER AI:', nextProject);
-    console.log('TRACK COUNT:', nextProject?.tracks?.length ?? 0);
+    console.log('[AppStore] executeAIPlan result:');
+    console.log('  PROJECT AFTER AI:', nextProject.name);
+    console.log('  TRACK COUNT:', nextProject?.tracks?.length ?? 0);
+    for (const track of (nextProject?.tracks ?? [])) {
+      console.log(`    - ${track.name} (${track.type})`);
+    }
     projectHistory.replaceCurrent(nextProject, createHistoryLabelFromPrompt(prompt));
 
     useAppStore.setState({
@@ -901,11 +914,17 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
   async setCurrentProject(project) {
     const normalizedProject = normalizeProjectClips(project);
-    console.log('[AppStore] setCurrentProject', normalizedProject);
-    console.log('[AppStore] setCurrentProject track count:', normalizedProject?.tracks?.length ?? 0);
+    console.log('[AppStore] setCurrentProject START');
+    console.log('[AppStore] Input project track count:', project?.tracks?.length ?? 0);
+    console.log('[AppStore] Normalized project track count:', normalizedProject?.tracks?.length ?? 0);
+    console.log('[ProjectState] Loaded tracks:');
+    for (const track of (normalizedProject?.tracks ?? [])) {
+      console.log(`  - ${track.name} (${track.type}) userCreated=${track.userCreated} clips=${track.midiData?.clips?.length ?? 0}`);
+    }
     set({
       currentProject: normalizedProject
     });
+    console.log('[AppStore] setCurrentProject END - state updated');
     await reloadAudio(normalizedProject);
   },
   async updateProject(updater, options) {
