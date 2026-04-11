@@ -88,6 +88,7 @@ interface TrackDirective {
   harmonicStyle?: 'standard' | 'jazzy';
   registerHint?: 'low' | 'mid' | 'high';
   recipe: GenerationRecipe;
+  originalName?: string;
 }
 
 const SECTION_NAMES: ArrangementSection[] = ['intro', 'verse', 'chorus', 'bridge', 'outro'];
@@ -98,6 +99,65 @@ function clamp(value: number, min: number, max: number): number {
 
 function cloneProject(project: MusicProject): MusicProject {
   return structuredClone(project);
+}
+
+const INSTRUMENT_NAME_MAP: Record<string, { trackType: TrackType; name: string }> = {
+  tabla: { trackType: 'percussion', name: 'Tabla' },
+  dholak: { trackType: 'percussion', name: 'Dholak' },
+  sitar: { trackType: 'lead', name: 'Sitar' },
+  sarangi: { trackType: 'strings', name: 'Sarangi' },
+  bansuri: { trackType: 'lead', name: 'Bansuri' },
+  tanpura: { trackType: 'ambient', name: 'Tanpura' },
+  harmonium: { trackType: 'piano', name: 'Harmonium' },
+  shehnai: { trackType: 'lead', name: 'Shehnai' },
+  guitar: { trackType: 'guitar', name: 'Guitar' },
+  acoustic_guitar: { trackType: 'acoustic_guitar', name: 'Acoustic Guitar' },
+  electric_guitar: { trackType: 'electric_guitar', name: 'Electric Guitar' },
+  piano: { trackType: 'piano', name: 'Piano' },
+  rhodes: { trackType: 'piano', name: 'Rhodes' },
+  synth: { trackType: 'synth', name: 'Synth' },
+  pad: { trackType: 'pads', name: 'Pads' },
+  pads: { trackType: 'pads', name: 'Pads' },
+  strings: { trackType: 'strings', name: 'Strings' },
+  violin: { trackType: 'violin', name: 'Violin' },
+  cello: { trackType: 'cello', name: 'Cello' },
+  flute: { trackType: 'lead', name: 'Flute' },
+  brass: { trackType: 'lead', name: 'Brass' },
+  sax: { trackType: 'lead', name: 'Saxophone' },
+  saxophone: { trackType: 'lead', name: 'Saxophone' },
+  lead: { trackType: 'lead', name: 'Lead' },
+  pluck: { trackType: 'pluck', name: 'Pluck' },
+  organ: { trackType: 'organ', name: 'Organ' },
+  bass: { trackType: 'bass', name: 'Bass' },
+  drums: { trackType: 'drums', name: 'Drums' },
+  percussion: { trackType: 'percussion', name: 'Percussion' },
+  ambient: { trackType: 'ambient', name: 'Ambient' },
+  fx: { trackType: 'fx', name: 'FX' },
+  vocals: { trackType: 'vocals', name: 'Vocals' }
+};
+
+export function inferTrackRole(instrument: string): { trackType: TrackType; name: string } {
+  const lowered = instrument.toLowerCase().replace(/[_-]/g, ' ');
+  const exactMatch = INSTRUMENT_NAME_MAP[lowered.replace(/\s+/g, '_')];
+  if (exactMatch) {
+    return exactMatch;
+  }
+
+  for (const [key, value] of Object.entries(INSTRUMENT_NAME_MAP)) {
+    if (lowered.includes(key.replace(/_/g, ' '))) {
+      return value;
+    }
+  }
+
+  return { trackType: normalizeTrackType(instrument), name: humanizeLabel(instrument) };
+}
+
+export function humanizeLabel(value: string): string {
+  return value
+    .replace(/[_-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/\b\w/g, (char) => char.toUpperCase());
 }
 
 function normalizeStyle(value: unknown): MusicStyle {
@@ -429,12 +489,23 @@ function normalizeTrackDirectives(value: unknown): TrackDirective[] {
   }
 
   return value.flatMap((entry) => {
+    if (typeof entry === 'string') {
+      const originalName = entry.trim();
+      return [{
+        trackType: normalizeTrackType(entry),
+        registerHint: 'mid' as const,
+        recipe: {},
+        originalName
+      }];
+    }
+
     if (typeof entry !== 'object' || entry === null) {
       return [];
     }
 
     const directive = entry as Record<string, unknown>;
     const trackType = normalizeTrackType(directive.type ?? directive.trackType ?? directive.instrument);
+    const originalName = typeof directive.name === 'string' ? directive.name : typeof directive.instrument === 'string' ? directive.instrument : undefined;
 
     return [{
       trackType,
@@ -445,7 +516,8 @@ function normalizeTrackDirectives(value: unknown): TrackDirective[] {
         ? { harmonicStyle: directive.harmonicStyle }
         : {}),
       registerHint: normalizeRegister(directive.register ?? directive.registerHint, 'mid'),
-      recipe: normalizeRecipePatch(directive, trackType)
+      recipe: normalizeRecipePatch(directive, trackType),
+      ...(originalName ? { originalName } : {})
     }];
   });
 }
@@ -659,6 +731,39 @@ function createDefaultTrack(type: TrackType = 'other', style: MusicStyle = 'lofi
   };
 }
 
+function createTrackWithName(
+  project: MusicProject,
+  type: TrackType,
+  name: string,
+  style: MusicStyle
+): Track {
+  const existingTrack = project.tracks.find((t) => t.name === name || t.type === type);
+  if (existingTrack) {
+    return existingTrack;
+  }
+
+  const baseTrack = createDefaultTrack(type, style);
+  const inferred = inferTrackRole(name);
+  const newTrack: Track = {
+    ...baseTrack,
+    id: crypto.randomUUID(),
+    name: name,
+    type: type,
+    clips: [],
+    userCreated: false
+  };
+
+  project.tracks = [...project.tracks, newTrack];
+  
+  console.log('[TrackBuilder] Created track:', {
+    name: newTrack.name,
+    type: newTrack.type,
+    inferredType: inferred.trackType
+  });
+
+  return newTrack;
+}
+
 function recommendedTrackTypesForStyle(style: MusicStyle): TrackType[] {
   switch (style) {
     case 'cinematic':
@@ -682,49 +787,102 @@ function recommendedTrackTypesForStyle(style: MusicStyle): TrackType[] {
   }
 }
 
+interface InferredTrack {
+  trackType: TrackType;
+  instrumentName: string;
+}
+
 function inferCreateSongTrackTypes(
   project: MusicProject,
   parameters: Record<string, unknown>
-): TrackType[] {
+): InferredTrack[] {
   const requestedStyle = normalizeStyle(parameters.genre ?? parameters.style ?? project.metadata.style);
-  const requested = [
+
+  const stringTracks = extractStringTracks(parameters.tracks);
+  const stringInstruments = extractStringTracks(parameters.instruments);
+  const objectTracks = [
     ...normalizeTrackDirectives(parameters.tracks),
     ...normalizeTrackDirectives(parameters.instruments)
-  ].map((directive) => directive.trackType);
+  ];
 
-  if (requested.length > 0) {
-    return [...new Set(requested)];
+  const inferred: InferredTrack[] = [];
+
+  for (const track of stringTracks) {
+    const { trackType, name } = inferTrackRole(track);
+    inferred.push({ trackType, instrumentName: name });
   }
 
-  const inferred = new Set<TrackType>();
+  for (const track of stringInstruments) {
+    const { trackType, name } = inferTrackRole(track);
+    if (!inferred.some(t => t.trackType === trackType && t.instrumentName === name)) {
+      inferred.push({ trackType, instrumentName: name });
+    }
+  }
+
+  for (const directive of objectTracks) {
+    const directiveObj = directive as unknown as Record<string, unknown>;
+    const instrumentStr = typeof directiveObj.instrument === 'string' 
+      ? directiveObj.instrument 
+      : typeof directiveObj.name === 'string' 
+        ? directiveObj.name 
+        : undefined;
+    if (instrumentStr) {
+      const { trackType, name } = inferTrackRole(instrumentStr);
+      if (!inferred.some(t => t.trackType === trackType && t.instrumentName === name)) {
+        inferred.push({ trackType, instrumentName: name });
+      }
+    } else if (!inferred.some(t => t.trackType === directive.trackType)) {
+      inferred.push({ trackType: directive.trackType, instrumentName: humanizeLabel(directive.trackType) });
+    }
+  }
+
+  if (inferred.length > 0) {
+    console.log('[TrackBuilder] Creating tracks:');
+    for (const track of inferred) {
+      console.log(`  - ${track.instrumentName} (${track.trackType})`);
+    }
+    return inferred;
+  }
+
+  const impliedInferred = new Set<TrackType>();
 
   if (typeof parameters.drumPattern === 'object' && parameters.drumPattern !== null) {
-    inferred.add('drums');
+    impliedInferred.add('drums');
   }
   if (typeof parameters.bassStyle === 'string') {
-    inferred.add('bass');
+    impliedInferred.add('bass');
   }
   if (Array.isArray(parameters.progression) || Array.isArray(parameters.chordProgression) || typeof parameters.chordStyle === 'string') {
-    inferred.add('piano');
+    impliedInferred.add('piano');
   }
   if (typeof parameters.padStyle === 'string') {
-    inferred.add('pads');
+    impliedInferred.add('pads');
   }
   if (typeof parameters.melodyIdea === 'string') {
-    inferred.add('lead');
+    impliedInferred.add('lead');
   }
 
-  if (inferred.size > 0) {
-    return [...inferred];
+  if (impliedInferred.size > 0) {
+    return [...impliedInferred].map(t => ({ trackType: t, instrumentName: humanizeLabel(t) }));
   }
 
   const existingTrackTypes = [...new Set(project.tracks.map((track) => track.type))];
 
   if (existingTrackTypes.length > 0) {
-    return existingTrackTypes;
+    return existingTrackTypes.map(t => ({ trackType: t, instrumentName: humanizeLabel(t) }));
   }
 
-  return recommendedTrackTypesForStyle(requestedStyle);
+  return recommendedTrackTypesForStyle(requestedStyle).map(t => ({ trackType: t, instrumentName: humanizeLabel(t) }));
+}
+
+function extractStringTracks(value: unknown): string[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+
+  return value
+    .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+    .map(item => item.trim());
 }
 
 function findTrack(project: MusicProject, target: unknown): Track | undefined {
@@ -741,18 +899,35 @@ function findTrack(project: MusicProject, target: unknown): Track | undefined {
   }
 
   const type = normalizeTrackType(target);
-  return project.tracks.find((track) => trackMatchesType(track.type, type) || track.name.toLowerCase() === String(target).toLowerCase());
+  const stringTarget = String(target).toLowerCase();
+  return project.tracks.find((track) => 
+    track.name.toLowerCase() === stringTarget || 
+    trackMatchesType(track.type, type)
+  );
 }
 
-function ensureTrack(project: MusicProject, target: unknown, style: MusicStyle): Track {
+function ensureTrack(
+  project: MusicProject, 
+  target: unknown, 
+  style: MusicStyle,
+  instrumentName?: string
+): Track {
   const existing = findTrack(project, target);
 
   if (existing) {
     return existing;
   }
 
-  const nextTrack = createDefaultTrack(normalizeTrackType(target), style);
-  project.tracks = [...project.tracks, nextTrack];
+  const type = normalizeTrackType(target);
+  
+  if (instrumentName) {
+    const byName = project.tracks.find(t => t.name.toLowerCase() === instrumentName.toLowerCase());
+    if (byName) {
+      return byName;
+    }
+  }
+
+  const nextTrack = createTrackWithName(project, type, instrumentName ?? humanizeLabel(String(target)), style);
   return nextTrack;
 }
 
@@ -1179,10 +1354,11 @@ export function applyActionsToProject(
         }
 
         const instruments = inferCreateSongTrackTypes(nextProject, parameters);
-        nextProject.tracks = nextProject.tracks.filter((track) => instruments.includes(track.type));
+        const instrumentTrackTypes = instruments.map(i => i.trackType);
+        nextProject.tracks = nextProject.tracks.filter((track) => instrumentTrackTypes.includes(track.type));
 
-        instruments.forEach((instrument) => {
-          const track = ensureTrack(nextProject, instrument, projectState.style);
+        instruments.forEach((inferred) => {
+          const track = createTrackWithName(nextProject, inferred.trackType, inferred.instrumentName, projectState.style);
           targetTrackIds.add(track.id);
           persistStateIntoTrack(track, stateFromTrack(track, projectState));
           const paletteMatch = instrumentForType.get(track.type);
@@ -1211,7 +1387,10 @@ export function applyActionsToProject(
         ];
 
         for (const directive of trackDirectives) {
-          const track = ensureTrack(nextProject, directive.trackType, projectState.style);
+          const instrumentName = directive.originalName 
+            ? humanizeLabel(directive.originalName) 
+            : undefined;
+          const track = ensureTrack(nextProject, directive.trackType, projectState.style, instrumentName);
           applyTrackDirective(track, projectState, directive);
           targetTrackIds.add(track.id);
         }
