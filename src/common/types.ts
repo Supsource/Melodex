@@ -200,6 +200,9 @@ export interface MusicAction {
 
 export interface AIResponse {
   actions: MusicAction[];
+  affectedBars: number[];
+  affectedTracks: string[];
+  changes: string[];
   explanation: string;
   provider: 'anthropic' | 'gemini' | 'fallback';
   model?: string;
@@ -240,6 +243,11 @@ export interface ChatMessage {
   role: ChatRole;
   content: string;
   createdAt: string;
+  actions?: MusicAction[];
+  affectedBars?: number[];
+  affectedTracks?: string[];
+  changes?: string[];
+  explanation?: string;
 }
 
 export interface AppInfo {
