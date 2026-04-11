@@ -10,11 +10,13 @@ import type {
   AddTrackRequest,
   AIResponse,
   AppInfo,
+  ArrangementSection,
   AudioPlaybackState,
   ChatMessage,
   ExportProjectResult,
   GenerationStage,
   MenuAction,
+  MusicAction,
   MusicProject,
   Track,
   TrackType
@@ -136,6 +138,179 @@ function createMessage(role: ChatMessage['role'], content: string): ChatMessage 
     content,
     createdAt: new Date().toISOString()
   };
+}
+
+function uniqueStrings(values: Array<string | undefined>): string[] {
+  return [...new Set(values.map((value) => value?.trim()).filter((value): value is string => Boolean(value)))];
+}
+
+function uniqueNumbers(values: number[]): number[] {
+  return [...new Set(values.filter((value) => Number.isInteger(value) && value > 0))].sort((left, right) => left - right);
+}
+
+function humanizeLabel(value: string): string {
+  return value
+    .replace(/[_-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/\b\w/g, (char) => char.toUpperCase());
+}
+
+function normalizeSectionName(value: unknown): ArrangementSection | undefined {
+  const normalized = typeof value === 'string' ? value : undefined;
+  return normalized && ['intro', 'verse', 'chorus', 'bridge', 'outro'].includes(normalized)
+    ? normalized as ArrangementSection
+    : undefined;
+}
+
+function barsForSection(project: MusicProject, section: ArrangementSection): number[] {
+  return project.arrangement
+    .filter((entry) => entry.type === section)
+    .flatMap((entry) => Array.from({ length: entry.length }, (_, index) => entry.startBar + index));
+}
+
+function trackLabelFromAction(action: MusicAction): string | undefined {
+  const parameters = action.parameters as Record<string, unknown>;
+
+  if (typeof parameters.trackName === 'string' && parameters.trackName.trim().length > 0) {
+    return parameters.trackName.trim();
+  }
+
+  if (typeof parameters.trackType === 'string' && parameters.trackType.trim().length > 0) {
+    return humanizeLabel(parameters.trackType);
+  }
+
+  return undefined;
+}
+
+function describeActionChange(action: MusicAction): string {
+  const parameters = action.parameters as Record<string, unknown>;
+  const section = normalizeSectionName(parameters.section);
+  const trackLabel = trackLabelFromAction(action);
+  const sectionLabel = section ? ` in the ${section}` : '';
+
+  switch (action.type) {
+    case 'create_song':
+      return 'Built a fresh arrangement blueprint and generated new musical parts.';
+    case 'add_instrument':
+      return `Added ${trackLabel ?? 'a new layer'}${sectionLabel} to expand the arrangement.`;
+    case 'add_section':
+      return `Inserted a ${typeof parameters.sectionType === 'string' ? parameters.sectionType : 'new'} section to extend the structure.`;
+    case 'duplicate_section':
+      return `Repeated the ${typeof parameters.section === 'string' ? parameters.section : 'target'} section for more momentum.`;
+    case 'extend_section':
+      return `Extended the ${typeof parameters.section === 'string' ? parameters.section : 'target'} section for a longer payoff.`;
+    case 'delete_section':
+      return `Removed the ${typeof parameters.section === 'string' ? parameters.section : 'target'} section to tighten the arrangement.`;
+    case 'modify_section':
+      if (parameters.drop === true) {
+        return `Built a drop${sectionLabel} to create more contrast before the groove returns.`;
+      }
+      return `Reshaped the section${sectionLabel}${trackLabel ? ` with ${trackLabel}` : ''} to better match the prompt.`;
+    case 'adjust_track':
+      return `Adjusted ${trackLabel ?? 'the part'}${sectionLabel} to refine the groove and tone.`;
+    case 'change_tempo':
+      return `Changed the tempo to ${typeof parameters.bpm === 'number' ? parameters.bpm : 'the requested'} BPM.`;
+    case 'change_key':
+      return `Moved the song into ${typeof parameters.key === 'string' ? parameters.key : 'the requested key'}.`;
+    default:
+      return `Applied ${action.type}.`;
+  }
+}
+
+function buildFallbackExplanation(actions: MusicAction[]): string {
+  const lead = actions[0];
+
+  if (!lead) {
+    return 'I updated the arrangement to match your prompt.';
+  }
+
+  const summary = describeActionChange(lead).replace(/\.$/, '');
+  return `I ${summary.charAt(0).toLowerCase()}${summary.slice(1)}.`;
+}
+
+function inferAffectedBarsFromActions(actions: MusicAction[], project: MusicProject): number[] {
+  for (const action of actions) {
+    if (action.type === 'create_song') {
+      const totalBars = Math.max(project.durationBars ?? 0, project.arrangement.reduce(
+        (max, section) => Math.max(max, section.startBar + section.length - 1),
+        0
+      ));
+      return uniqueNumbers(Array.from({ length: totalBars }, (_, index) => index + 1));
+    }
+  }
+
+  return uniqueNumbers(actions.flatMap((action) => {
+    const parameters = action.parameters as Record<string, unknown>;
+    const section = normalizeSectionName(parameters.section ?? parameters.sectionType);
+    return section ? barsForSection(project, section) : [];
+  }));
+}
+
+function inferAffectedTracksFromActions(actions: MusicAction[], project: MusicProject): string[] {
+  return uniqueStrings(actions.flatMap((action) => {
+    if (action.type === 'create_song') {
+      return project.tracks.map((track) => track.name);
+    }
+
+    return [trackLabelFromAction(action)];
+  }));
+}
+
+function finalizeAIResponse(
+  response: AIResponse,
+  project: MusicProject,
+  rejectionNote = ''
+): AIResponse {
+  const debugSummary = project.metadata.aiDebugSummary as
+    | {
+      regeneratedTracks?: string[];
+    }
+    | undefined;
+  const explanation = `${response.explanation?.trim() || buildFallbackExplanation(response.actions)}${rejectionNote}`;
+  const changes = uniqueStrings(
+    response.changes.length > 0 ? response.changes : response.actions.map((action) => describeActionChange(action))
+  );
+  const affectedTracks = uniqueStrings([
+    ...response.affectedTracks,
+    ...(Array.isArray(debugSummary?.regeneratedTracks) ? debugSummary.regeneratedTracks : []),
+    ...inferAffectedTracksFromActions(response.actions, project)
+  ]);
+  const affectedBars = uniqueNumbers(
+    response.affectedBars.length > 0 ? response.affectedBars : inferAffectedBarsFromActions(response.actions, project)
+  );
+
+  return {
+    ...response,
+    explanation,
+    changes: changes.length > 0 ? changes : [buildFallbackExplanation(response.actions)],
+    affectedTracks,
+    affectedBars
+  };
+}
+
+function createAssistantMessage(response: AIResponse): ChatMessage {
+  return {
+    id: crypto.randomUUID(),
+    role: 'assistant',
+    content: response.explanation,
+    createdAt: new Date().toISOString(),
+    actions: response.actions,
+    affectedBars: response.affectedBars,
+    affectedTracks: response.affectedTracks,
+    changes: response.changes,
+    explanation: response.explanation
+  };
+}
+
+function pushAssistantMessage(response: AIResponse): void {
+  console.log('[ChatSystem] assistant message added');
+  console.log(`[ChatSystem] actions: ${response.actions.length}`);
+  console.log(`[ChatSystem] tracks: ${response.affectedTracks.join(', ') || 'none'}`);
+
+  useAppStore.setState((state) => ({
+    messages: [...state.messages, createAssistantMessage(response)]
+  }));
 }
 
 function createTrack(request: TrackType | AddTrackRequest = 'other'): Track {
@@ -448,9 +623,6 @@ async function executePrompt(prompt: string): Promise<void> {
     console.log('TRACK COUNT:', nextProject?.tracks?.length ?? 0);
     projectHistory.replaceCurrent(nextProject, createHistoryLabelFromPrompt(prompt));
 
-    // Update interpretation data internally for the final UI message
-    interpretation.data.explanation += rejectionNote;
-
     useAppStore.setState({
       generationStage: 'generating',
       statusLine: 'Generating MIDI arrangement...'
@@ -465,16 +637,13 @@ async function executePrompt(prompt: string): Promise<void> {
 
     await useAppStore.getState().setCurrentProject(project);
 
+    const finalizedResponse = finalizeAIResponse(interpretation.data, project, rejectionNote);
+    pushAssistantMessage(finalizedResponse);
+
     useAppStore.setState({
       isDirty: true,
       generationStage: 'ready',
-      messages: [
-        ...nextMessages,
-        createMessage(
-          'assistant',
-          [describeActions(interpretation.data), describeGenerationDebug(project)].filter(Boolean).join('\n\n')
-        )
-      ],
+      lastAIResponse: finalizedResponse,
       statusLine: 'Playback ready. AI arrangement committed.'
     });
   } catch (error) {
