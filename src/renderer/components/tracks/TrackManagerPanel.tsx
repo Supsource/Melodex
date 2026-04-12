@@ -33,6 +33,8 @@ export function TrackManagerPanel({
 }: TrackManagerPanelProps) {
   const projectTracks = useAppStore((state) => state.currentProject?.tracks);
   const tracks = useMemo(() => (projectTracks ?? []).filter(shouldDisplayTrack), [projectTracks]);
+  const toggleTrackMute = useAppStore((state) => state.toggleTrackMute);
+  const toggleTrackSolo = useAppStore((state) => state.toggleTrackSolo);
   const [nameDrafts, setNameDrafts] = useState<Record<string, string>>({});
 
   const commitTrackName = (trackId: string, fallbackName: string) => {
@@ -164,12 +166,7 @@ export function TrackManagerPanel({
                     size="sm"
                     variant={track.muted ? 'default' : 'secondary'}
                     className="rounded-sm"
-                    onClick={() =>
-                      onTrackChange(track.id, (currentTrack) => ({
-                        ...currentTrack,
-                        muted: !currentTrack.muted
-                      }))
-                    }
+                    onClick={() => void toggleTrackMute(track.id)}
                   >
                     Mute
                   </Button>
@@ -177,12 +174,7 @@ export function TrackManagerPanel({
                     size="sm"
                     variant={track.solo ? 'default' : 'secondary'}
                     className="rounded-sm"
-                    onClick={() =>
-                      onTrackChange(track.id, (currentTrack) => ({
-                        ...currentTrack,
-                        solo: !currentTrack.solo
-                      }))
-                    }
+                    onClick={() => void toggleTrackSolo(track.id)}
                   >
                     Solo
                   </Button>
