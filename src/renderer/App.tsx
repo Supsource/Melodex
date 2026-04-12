@@ -879,12 +879,6 @@ export default function App() {
         </div>
       </div>
 
-      {playbackHint ? (
-        <div className="pointer-events-none absolute bottom-11 left-1/2 max-w-[min(88vw,36rem)] -translate-x-1/2 rounded-md border border-amber-200/12 bg-amber-400/10 px-3 py-1.5 text-center text-[10px] uppercase tracking-[0.16em] text-amber-100/82 backdrop-blur-xl">
-          {playbackHint}
-        </div>
-      ) : null}
-
       {isProjectBrowserOpen && (
         <ProjectBrowserModal
           onClose={() => setProjectBrowserOpen(false)}
