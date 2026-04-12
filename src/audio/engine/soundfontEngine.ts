@@ -298,7 +298,7 @@ function runtimeForContext(context: WorkletCapableContext): Promise<SoundfontRun
 
     const node = createWorkletNode(context);
     const masterGain = context.createGain();
-    masterGain.gain.value = 1.5;
+    masterGain.gain.value = 1.8;
     node.connect(masterGain);
     masterGain.connect(context.destination);
     console.info('[SoundfontEngine] Connected worklet node to destination via gain');
@@ -415,7 +415,7 @@ class SoundfontEngine {
     time: number
   ): Promise<void> {
     const runtime = await this.getRuntime();
-    const boostedVelocity = Math.max(0.6, velocity);
+    const boostedVelocity = Math.max(0.3, velocity);
     const velocityValue = midiVelocity(boostedVelocity);
     const eventTime = scheduledTime(runtime.context, time);
 
