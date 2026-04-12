@@ -1,5 +1,11 @@
 import type { ArrangementSection, TrackType } from '../common/types';
 import { deterministicRange } from '../musicEngine/grooveHumanizer';
+import { pickVariation } from '../musicEngine/generationVariation';
+import {
+  drumPatterns,
+  tablaPatterns,
+  worldPercPatterns
+} from '../musicTheory/drumPatterns';
 import {
   chordSymbolsFromProgression,
   generateBassline as buildBassline,
@@ -127,11 +133,19 @@ function generateKickPattern(
   const notes: RuleNote[] = [];
 
   for (let bar = 0; bar < bars; bar += 1) {
-    notes.push(createNote(bar, MIDI_PITCHES.kick, 0.86 * intensity, 0.12));
-    notes.push(createNote(bar + 0.5, MIDI_PITCHES.kick, 0.8 * intensity, 0.12));
+    const kickPattern = pickVariation(drumPatterns.kick, seed, `kick:${section}:${bar}`);
+    
+    kickPattern.forEach((step, index) => {
+      const velocity = index === 0 ? 0.86 * intensity : 0.8 * intensity;
+      const duration = index === 0 ? 0.12 : 0.1;
+      notes.push(createNote(bar + step / 4, MIDI_PITCHES.kick, velocity, duration));
+    });
 
     if (section === 'chorus' && drumComplexity > 0.55) {
-      notes.push(createNote(bar + 0.75, MIDI_PITCHES.kick, 0.58 * intensity, 0.08));
+      const extraKick = pickVariation(drumPatterns.kick, seed, `kick-extra:${section}:${bar}`);
+      if (extraKick.length > 0) {
+        notes.push(createNote(bar + 0.75, MIDI_PITCHES.kick, 0.58 * intensity, 0.08));
+      }
     }
 
     if ((section === 'verse' || section === 'chorus') && drumComplexity > 0.68 && deterministicRange(`${seed}:ghost:${bar}`, 0, 1) > 0.5) {
@@ -142,7 +156,7 @@ function generateKickPattern(
   return notes;
 }
 
-function generateSnarePattern(section: ArrangementSection, bars: number, intensity: number): RuleNote[] {
+function generateSnarePattern(section: ArrangementSection, bars: number, seed: string, intensity: number): RuleNote[] {
   const notes: RuleNote[] = [];
 
   for (let bar = 0; bar < bars; bar += 1) {
@@ -150,32 +164,41 @@ function generateSnarePattern(section: ArrangementSection, bars: number, intensi
       continue;
     }
 
-    notes.push(createNote(bar + 0.25, MIDI_PITCHES.snare, 0.74 * intensity, 0.1));
-    notes.push(createNote(bar + 0.75, MIDI_PITCHES.snare, 0.8 * intensity, 0.1));
+    const snarePattern = pickVariation(drumPatterns.snare, seed, `snare:${section}:${bar}`);
+    
+    snarePattern.forEach((step, index) => {
+      const velocity = index === 0 ? 0.74 * intensity : 0.8 * intensity;
+      const duration = index === 0 ? 0.1 : 0.1;
+      notes.push(createNote(bar + step / 4, MIDI_PITCHES.snare, velocity, duration));
+    });
   }
 
   return notes;
 }
 
-function generateHiHatPattern(section: ArrangementSection, genre: string, bars: number, density: number): RuleNote[] {
+function generateHiHatPattern(section: ArrangementSection, genre: string, bars: number, seed: string, density: number): RuleNote[] {
   const notes: RuleNote[] = [];
   const sixteenth = normalizeGenre(genre) === 'hiphop' || density > 0.72 || section === 'chorus';
-  const beatStep = sixteenth ? 0.25 : 0.5;
 
   for (let bar = 0; bar < bars; bar += 1) {
     if (section === 'bridge' && density < 0.5) {
       continue;
     }
 
-    for (let beat = 0; beat < 4; beat += beatStep) {
-      const openHat = section === 'chorus' && beat >= 3.5 && sixteenth;
+    const hatPattern = pickVariation(drumPatterns.hats, seed, `hat:${section}:${bar}`);
+    
+    hatPattern.forEach((step, index) => {
+      const beatValue = step % 4;
+      const openHat = section === 'chorus' && beatValue >= 3.5;
+      const velocity = (beatValue % 1 === 0 ? 0.58 : 0.48) + density * 0.18;
+      const duration = openHat ? 0.12 : 0.06;
       notes.push(createNote(
-        bar + beatToBars(beat),
+        bar + beatToBars(beatValue),
         openHat ? MIDI_PITCHES.openHat : MIDI_PITCHES.hihat,
-        (beat % 1 === 0 ? 0.58 : 0.48) + density * 0.18,
-        openHat ? 0.12 : 0.06
+        velocity,
+        duration
       ));
-    }
+    });
   }
 
   return notes;
@@ -189,8 +212,8 @@ function generateDrums(section: ArrangementSection, genre: string, bars: number,
 
   return [
     ...generateKickPattern(section, bars, seed, intensity, complexity),
-    ...generateSnarePattern(section, bars, intensity),
-    ...generateHiHatPattern(section, genre, bars, density)
+    ...generateSnarePattern(section, bars, seed, intensity),
+    ...generateHiHatPattern(section, genre, bars, seed, density)
   ];
 }
 
@@ -327,16 +350,71 @@ function generateStrings(section: ArrangementSection, genre: string, bars: numbe
   ];
 }
 
-function generatePercussion(section: ArrangementSection, bars: number, density: number): RuleNote[] {
+function generatePercussion(section: ArrangementSection, bars: number, seed: string, density: number): RuleNote[] {
   const notes: RuleNote[] = [];
-
-  for (let bar = 0; bar < bars; bar += 1) {
-    if (section === 'intro' || section === 'outro') {
-      continue;
+  
+  const isBollywood = seed.includes('bollywood') || seed.includes('world');
+  
+  if (isBollywood) {
+    const patternType = pickVariation(['dha', 'keherwa', 'dadra', 'rupak'] as const, seed, `tabla-pattern:${section}`);
+    const patternPool = tablaPatterns[patternType] ?? tablaPatterns.dha;
+    
+    for (let bar = 0; bar < bars; bar += 1) {
+      if (section === 'intro' || section === 'outro') {
+        continue;
+      }
+      
+      const barPattern = pickVariation(patternPool, seed, `tabla:${section}:${bar}`);
+      
+      barPattern.forEach((step, index) => {
+        const soundIndex = index % 4;
+        let midiPitch: number;
+        let duration: number;
+        let velocity: number;
+        
+        switch (soundIndex) {
+          case 0:
+            midiPitch = MIDI_PITCHES.snare;
+            duration = 0.08;
+            velocity = 0.72 + density * 0.18;
+            break;
+          case 1:
+            midiPitch = MIDI_PITCHES.openHat;
+            duration = 0.04;
+            velocity = 0.58 + density * 0.2;
+            break;
+          case 2:
+            midiPitch = MIDI_PITCHES.clap;
+            duration = 0.12;
+            velocity = 0.62 + density * 0.15;
+            break;
+          default:
+            midiPitch = MIDI_PITCHES.hihat;
+            duration = 0.03;
+            velocity = 0.52 + density * 0.18;
+        }
+        
+        notes.push(createNote(bar + step / 4, midiPitch, clamp(velocity, 0.38, 0.88), duration));
+      });
     }
-
-    for (let beat = 0.5; beat < 4; beat += density > 0.7 ? 0.5 : 1) {
-      notes.push(createNote(bar + beatToBars(beat), MIDI_PITCHES.shaker, 0.34 + density * 0.12, 0.04));
+  } else {
+    const percType = pickVariation(['shaker', 'conga', 'djembe'] as const, seed, `world-perc:${section}`);
+    const patternPool = worldPercPatterns[percType] ?? worldPercPatterns.shaker;
+    
+    for (let bar = 0; bar < bars; bar += 1) {
+      if (section === 'intro' || section === 'outro') {
+        continue;
+      }
+      
+      const barPattern = pickVariation(patternPool, seed, `world:${section}:${bar}`);
+      
+      barPattern.forEach((step) => {
+        const useConga = deterministicRange(`${seed}:conga:${bar}`, 0, 1) > 0.5;
+        const midiPitch = useConga ? MIDI_PITCHES.snare : MIDI_PITCHES.shaker;
+        const velocity = 0.28 + density * 0.18 + (useConga ? 0.1 : 0);
+        
+        notes.push(createNote(bar + (step % 4) / 4, midiPitch, clamp(velocity, 0.18, 0.72), useConga ? 0.06 : 0.04));
+      });
     }
   }
 
@@ -383,16 +461,16 @@ export function generateTrackMidi(
     normalizedTrack === 'kick'
       ? generateKickPattern(section, bars, seed, intensity, options.drumComplexity ?? 0.58)
       : normalizedTrack === 'snare' || normalizedTrack === 'clap'
-        ? generateSnarePattern(section, bars, intensity).map((note) => ({
+        ? generateSnarePattern(section, bars, seed, intensity).map((note) => ({
           ...note,
           pitch: normalizedTrack === 'clap' ? MIDI_PITCHES.clap : note.pitch
         }))
         : normalizedTrack === 'hihat'
-          ? generateHiHatPattern(section, genre, bars, density)
+          ? generateHiHatPattern(section, genre, bars, seed, density)
           : normalizedTrack === 'drums'
             ? generateDrums(section, genre, bars, generatorOptions)
             : normalizedTrack === 'percussion'
-              ? generatePercussion(section, bars, density)
+              ? generatePercussion(section, bars, seed, density)
               : normalizedTrack === 'bass'
                 ? generateBass(section, genre, bars, key, { ...generatorOptions, progression: progressionSymbols })
                 : normalizedTrack === 'piano'
