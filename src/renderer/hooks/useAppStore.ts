@@ -70,6 +70,8 @@ interface AppState {
   removeTrack: (trackId: string) => Promise<void>;
   moveTrack: (trackId: string, direction: 'up' | 'down') => Promise<void>;
   updateTrack: (trackId: string, updater: (track: Track) => Track) => Promise<void>;
+  toggleTrackMute: (trackId: string) => Promise<void>;
+  toggleTrackSolo: (trackId: string) => Promise<void>;
   markProjectDirty: () => void;
   clearDirty: () => void;
   saveCurrentProject: (options?: SaveOptions) => Promise<boolean>;
@@ -1069,6 +1071,38 @@ export const useAppStore = create<AppState>((set, get) => ({
     }), {
       historyLabel: `Updated ${trackName}`,
       statusLine: `Updated ${trackName}.`
+    });
+  },
+  async toggleTrackMute(trackId) {
+    const track = get().currentProject?.tracks.find((t) => t.id === trackId);
+    if (!track) {
+      return;
+    }
+
+    await audioEngine.toggleTrackMute(trackId);
+
+    await get().updateProject((project) => ({
+      ...project,
+      tracks: project.tracks.map((t) => (t.id === trackId ? { ...t, muted: !t.muted } : t))
+    }), {
+      historyLabel: `${track.muted ? 'Unmuted' : 'Muted'} ${track.name}`,
+      statusLine: `${track.muted ? 'Unmuted' : 'Muted'} ${track.name}.`
+    });
+  },
+  async toggleTrackSolo(trackId) {
+    const track = get().currentProject?.tracks.find((t) => t.id === trackId);
+    if (!track) {
+      return;
+    }
+
+    await audioEngine.toggleTrackSolo(trackId);
+
+    await get().updateProject((project) => ({
+      ...project,
+      tracks: project.tracks.map((t) => (t.id === trackId ? { ...t, solo: !t.solo } : t))
+    }), {
+      historyLabel: `${track.solo ? 'Unsoloed' : 'Soloed'} ${track.name}`,
+      statusLine: `${track.solo ? 'Unsoloed' : 'Soloed'} ${track.name}.`
     });
   },
   markProjectDirty() {

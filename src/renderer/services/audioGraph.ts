@@ -62,9 +62,15 @@ export function triggerVoiceAttack(
   voice: TrackVoice,
   noteEvent: MidiNoteEvent,
   _bpm: number,
-  time: number
+  time: number,
+  trackGain: number = 1
 ): void {
-  const velocity = clamp(noteEvent.velocity * voice.velocityScale, 0.02, 1);
+  if (trackGain <= 0) {
+    return;
+  }
+
+  const scaledVelocity = noteEvent.velocity * voice.velocityScale * trackGain;
+  const velocity = clamp(scaledVelocity, 0.02, 1);
 
   void ensureVoiceInstrument(voice)
     .then((instrument) => instrumentManager.noteOn(instrument, noteEvent.midi, velocity, time))

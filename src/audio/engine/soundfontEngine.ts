@@ -35,7 +35,7 @@ interface WorkletResponse {
 interface SoundfontRuntime {
   context: WorkletCapableContext;
   node: AudioWorkletNode;
-  gainNode: GainNode;
+  masterGain: GainNode;
   configuredChannels: Map<number, SoundfontEngineInstrument>;
   pendingRequests: Map<string, PendingRequest>;
   readyPromise: Promise<void>;
@@ -297,10 +297,10 @@ function runtimeForContext(context: WorkletCapableContext): Promise<SoundfontRun
     await ensureWorkletModule(context);
 
     const node = createWorkletNode(context);
-    const gainNode = context.createGain();
-    gainNode.gain.value = 1.5;
-    node.connect(gainNode);
-    gainNode.connect(context.destination);
+    const masterGain = context.createGain();
+    masterGain.gain.value = 1.5;
+    node.connect(masterGain);
+    masterGain.connect(context.destination);
     console.info('[SoundfontEngine] Connected worklet node to destination via gain');
 
     let resolveReady = () => {};
@@ -313,7 +313,7 @@ function runtimeForContext(context: WorkletCapableContext): Promise<SoundfontRun
     const runtime: SoundfontRuntime = {
       context,
       node,
-      gainNode,
+      masterGain,
       configuredChannels: new Map<number, SoundfontEngineInstrument>(),
       pendingRequests: new Map<string, PendingRequest>(),
       readyPromise,

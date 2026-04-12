@@ -27,6 +27,8 @@ class AudioEngine {
 
   private trackInstrumentOverrides = new Map<string, AudioInstrumentId>();
 
+  private trackGainMap = new Map<string, number>();
+
   private scheduledEventIds: number[] = [];
 
   private playheadInterval: number | null = null;
@@ -62,6 +64,19 @@ class AudioEngine {
       track.instrumentId ??
       defaultInstrumentForTrackType(track.type)
     );
+  }
+
+  private calculateTrackGain(track: Track, project: MusicProject): number {
+    if (track.muted) {
+      return 0;
+    }
+
+    const hasSolo = project.tracks.some((t) => t.solo);
+    if (hasSolo && !track.solo) {
+      return 0;
+    }
+
+    return 1;
   }
 
   private async buildTrackVoices(project: MusicProject): Promise<Map<string, TrackVoice>> {
@@ -145,39 +160,44 @@ class AudioEngine {
     });
   }
 
-  private scheduleProject(project: MusicProject, voices: Map<string, TrackVoice>): void {
+  private scheduleProject(project: MusicProject, voices: Map<string, TrackVoice>, disposeAndResetVoices: boolean = true): void {
     const resumePlayback = this.transport.state === 'started';
     const resumeSeconds = this.transport.seconds;
 
     this.transport.stop();
     this.cancelScheduledEvents();
-    this.disposeVoices();
-    void instrumentManager.stopAll(true);
+    
+    if (disposeAndResetVoices) {
+      this.disposeVoices();
+      void instrumentManager.stopAll(true);
+    }
 
     this.transport.bpm.value = project.bpm;
     this.transport.position = 0;
     this.transport.loop = false;
     this.transport.loopEnd = barsToTransportTime(getProjectLength(project));
 
-    const hasSolo = project.tracks.some((track) => track.solo);
+    this.trackGainMap.clear();
 
     for (const track of project.tracks) {
-      if (track.muted || (hasSolo && !track.solo)) {
-        continue;
-      }
-
       const voice = voices.get(track.id);
 
       if (!voice) {
         continue;
       }
 
+      const trackGain = this.calculateTrackGain(track, project);
+      this.trackGainMap.set(track.id, trackGain);
       this.voices.set(track.id, voice);
+
+      if (trackGain === 0) {
+        continue;
+      }
 
       for (const clip of track.midiData?.clips ?? []) {
         for (const noteEvent of clip.notes) {
           const attackEventId = this.transport.schedule((time) => {
-            triggerVoiceAttack(voice, noteEvent, project.bpm, time);
+            triggerVoiceAttack(voice, noteEvent, project.bpm, time, trackGain);
           }, barsToTransportTime(noteEvent.time));
 
           const releaseEventId = this.transport.schedule((time) => {
@@ -421,6 +441,36 @@ class AudioEngine {
 
     if (this.currentProject) {
       await this.loadProject(this.currentProject);
+    }
+  }
+
+  async toggleTrackMute(_trackId: string): Promise<void> {
+    await this.rescheduleWithCurrentState();
+  }
+
+  async toggleTrackSolo(_trackId: string): Promise<void> {
+    await this.rescheduleWithCurrentState();
+  }
+
+  private async rescheduleWithCurrentState(): Promise<void> {
+    if (!this.currentProject) {
+      return;
+    }
+
+    const wasPlaying = this.transport.state === 'started';
+    const currentSeconds = this.transport.seconds;
+
+    this.scheduleProject(this.currentProject, this.voices, false);
+
+    await Promise.all(
+      [...this.voices.values()].map(async (voice) => {
+        await prepareVoiceInstrument(voice);
+      })
+    );
+
+    if (wasPlaying && this.transport.state !== 'started') {
+      this.transport.seconds = currentSeconds;
+      this.transport.start();
     }
   }
 
