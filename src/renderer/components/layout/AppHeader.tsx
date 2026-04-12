@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { LaptopMinimal, Music4 } from 'lucide-react';
+import { LaptopMinimal } from 'lucide-react';
 
 import type { AppInfo, MusicProject } from '@common/types';
 
@@ -17,22 +17,15 @@ export function AppHeader({
   statusLine
 }: AppHeaderProps) {
   return (
-    <header className="relative z-10 flex items-center justify-between gap-3 border-b border-white/6 bg-[linear-gradient(180deg,#303338,#1c1e21)] px-4 py-2 shadow-[inset_0_1px_0_rgba(255,255,255,0.05),inset_0_-1px_0_rgba(0,0,0,0.45)]">
-      <div className="flex min-w-0 items-center gap-3">
-        <div className="flex size-9 shrink-0 items-center justify-center rounded-[8px] border border-white/10 bg-[linear-gradient(180deg,#3a3d42,#23262a)] shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]">
-          <Music4 className="size-4 text-foreground/85" />
-        </div>
-
-        <div className="min-w-0">
-          <div className="flex min-w-0 items-center gap-2">
-            <h1 className="truncate font-display text-[1.15rem] font-medium text-foreground">
-              {project?.name ?? 'New Session'}
-            </h1>
-          </div>
-        </div>
+    <header className="relative z-10 flex h-[48px] items-center justify-between gap-3 border-b border-white/[0.06] bg-[rgba(14,16,20,0.9)] px-4"
+      style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}>
+      <div className="flex min-w-0 flex-1 items-center gap-3">
+        <h1 className="truncate font-display text-[13px] font-medium text-white/90">
+          {project?.name ?? 'Untitled Project'}
+        </h1>
       </div>
 
-      <div className="hidden min-w-0 flex-1 items-center justify-end gap-1 whitespace-nowrap xl:flex">
+      <div className="hidden min-w-0 flex-1 items-center justify-end gap-1 whitespace-nowrap xl:flex" style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
         <div className="rounded-[5px] border border-white/6 bg-black/10 px-2 py-[4px] text-[9px] uppercase tracking-[0.18em] text-muted-foreground/90">
           {project?.bpm ?? 120} BPM
         </div>
@@ -48,7 +41,7 @@ export function AppHeader({
         </div>
       </div>
 
-      <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap">
+      <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap" style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
         {quickActions}
         <div className="hidden items-center gap-1.5 rounded-[5px] border border-white/6 bg-black/10 px-2 py-[4px] text-[8px] uppercase tracking-[0.18em] text-muted-foreground/85 lg:flex">
           <LaptopMinimal className="size-3 text-foreground/55" />
