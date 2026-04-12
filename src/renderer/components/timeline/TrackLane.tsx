@@ -10,6 +10,7 @@ interface TrackLaneProps {
   selectedClipId?: string | null;
   clips: MidiClip[];
   ghostClip?: MidiClip | null;
+  laneIndex: number;
   onAddClip: (trackId: string, barStart: number) => Promise<void>;
   onClipDoubleClick: (trackId: string, clipId: string) => void;
   onClipSelect: (clipId: string, trackId: string) => void;
@@ -31,6 +32,7 @@ export const TrackLane = memo(function TrackLane({
   selectedClipId,
   clips,
   ghostClip,
+  laneIndex,
   onAddClip,
   onClipDoubleClick,
   onClipSelect,
@@ -64,11 +66,16 @@ export const TrackLane = memo(function TrackLane({
     void onAddClip(track.id, barStart);
   };
 
+  const isEven = laneIndex % 2 === 0;
+  const laneBackground = isEven 
+    ? 'bg-[rgba(255,255,255,0.012)]' 
+    : 'bg-[rgba(0,0,0,0.08)]';
+
   return (
     <div
       data-track-lane="true"
       data-track-id={track.id}
-      className="relative border-b border-white/6 bg-[linear-gradient(180deg,rgba(255,255,255,0.015),transparent)]"
+      className={`relative border-b border-white/[0.04] ${laneBackground}`}
       style={{ height: TRACK_ROW_HEIGHT_PX }}
       onPointerDown={handleLanePointerDown}
       onDoubleClick={(event) => {
