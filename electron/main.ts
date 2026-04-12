@@ -1,5 +1,19 @@
+import dotenv from 'dotenv';
+import path from 'node:path';
 import { app, BrowserWindow, shell } from 'electron';
 import { fileURLToPath } from 'node:url';
+
+const envPath = app.isPackaged
+  ? path.join(process.resourcesPath, '.env')
+  : path.join(process.cwd(), '.env');
+
+dotenv.config({ path: envPath });
+
+console.log('Gemini key loaded:', !!process.env.GEMINI_API_KEY);
+
+if (!process.env.GEMINI_API_KEY) {
+  console.warn('Gemini API key missing. Using fallback interpreter.');
+}
 
 import { registerIpcHandlers } from '../src/main/ipcHandlers';
 import { createAppMenu } from '../src/main/menu';

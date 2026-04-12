@@ -32,7 +32,12 @@ export default defineConfig({
   },
   renderer: mergeConfig(rendererConfig, {
     root: resolve(__dirname),
+    base: "./",
     publicDir: resolve(__dirname, 'assets'),
+    assetsInclude: ['**/*.sf2', '**/*.sf3'],
+    optimizeDeps: {
+      include: ['spessasynth_core']
+    },
     build: {
       outDir: 'dist/renderer',
       rollupOptions: {

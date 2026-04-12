@@ -384,6 +384,9 @@ class AudioEngine {
         transportSeconds: this.transport.seconds
       });
 
+      await Tone.start();
+      console.info('[AudioEngine] Tone context state:', Tone.context.state);
+
       this.transport.start();
       this.publish({
         ...this.clearErrorState(),

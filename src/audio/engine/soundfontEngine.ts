@@ -6,11 +6,28 @@ import {
   type WorkletCapableContext
 } from './audioContext';
 
+// @ts-ignore - Virtual module provided by plugin
+import bundledWorkletCode from 'bundled-worklet.js';
+
 const DEFAULT_SOUNDFONT_PATH = 'soundfonts/MuseScore_General.sf3';
 const DEFAULT_SOUNDBANK_ID = 'melodex-general-midi';
 const MIN_SCHEDULE_AHEAD_SECONDS = 0.001;
 const SOUNDFONT_LOAD_TIMEOUT_MS = 15_000;
 const WORKLET_PROCESSOR_NAME = 'melodex-soundfont-processor';
+
+let workletBlobUrl: string | null = null;
+
+function getWorkletBlobUrl(): string {
+  if (workletBlobUrl) {
+    return workletBlobUrl;
+  }
+  // bundledWorkletCode is the bundled string of the worklet
+  // @ts-ignore - Virtual module returns string
+  const code: string = bundledWorkletCode;
+  const blob = new Blob([code], { type: 'text/javascript' });
+  workletBlobUrl = URL.createObjectURL(blob);
+  return workletBlobUrl;
+}
 
 export interface SoundfontEngineInstrument {
   channel: number;
@@ -114,12 +131,11 @@ async function ensureWorkletModule(context: WorkletCapableContext): Promise<void
     return;
   }
 
-  const workletUrl = new URL('../../assets/worklets/spessasynth-worklet.js', import.meta.url);
-
-  await context.audioWorklet.addModule(workletUrl);
+  const blobUrl = getWorkletBlobUrl();
+  await context.audioWorklet.addModule(blobUrl);
   loadedWorkletModules.add(context);
   console.info('[SoundfontEngine] Audio worklet module loaded', {
-    processorUrl: workletUrl.toString(),
+    processorUrl: blobUrl,
     contextState: context.state
   });
 }
