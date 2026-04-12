@@ -24,6 +24,30 @@ const PIANO_BEAT_WIDTH = 28;
 const PIANO_SNAP_BEATS = 0.25;
 const DEFAULT_MELODIC_DURATION_BEATS = 0.5;
 
+let previewSynth: Tone.PolySynth | null = null;
+
+function getPreviewSynth(): Tone.PolySynth {
+  if (!previewSynth) {
+    previewSynth = new Tone.PolySynth(Tone.Synth, {
+      oscillator: { type: 'triangle' },
+      envelope: {
+        attack: 0.005,
+        decay: 0.1,
+        sustain: 0.3,
+        release: 0.8
+      }
+    }).toDestination();
+    previewSynth.volume.value = -8;
+  }
+  return previewSynth;
+}
+
+function playNotePreview(midi: number, duration: number = 0.3): void {
+  const synth = getPreviewSynth();
+  const note = Tone.Frequency(midi, 'midi').toNote();
+  synth.triggerAttackRelease(note, duration);
+}
+
 interface ClipEditorPanelProps {
   clip: MidiClip;
   height: number;
@@ -98,6 +122,11 @@ const StepSequencer = memo(function StepSequencer({
   const toggleStep = (midi: number, stepIndex: number) => {
     const time = Number((clipStartTime(clip) + stepIndex * STEP_DURATION_BARS).toFixed(4));
     const existing = visibleNotes.find((note) => note.midi === midi && Math.abs(note.time - time) < 0.001);
+    
+    if (!existing) {
+      playNotePreview(midi, STEP_DURATION_BARS * 4);
+    }
+    
     const nextNotes = existing
       ? clip.notes.filter((note) => note.id !== existing.id)
       : [...clip.notes, buildDrumNote(midi, time)];
@@ -205,12 +234,18 @@ const PianoRoll = memo(function PianoRoll({
     const startBeat = noteLocalBeat(clip, note);
     const startMidi = note.midi;
     let currentNotes = clip.notes;
+    let lastPreviewMidi = startMidi;
 
     const handlePointerMove = (moveEvent: PointerEvent) => {
       const deltaBeat = quantizeBeat((moveEvent.clientX - startX) / PIANO_BEAT_WIDTH);
       const deltaPitch = Math.round((moveEvent.clientY - startY) / PIANO_ROW_HEIGHT);
       const nextBeat = Math.max(0, Math.min(totalBeats - PIANO_SNAP_BEATS, startBeat + deltaBeat));
       const nextMidi = clampMidi(startMidi - deltaPitch);
+
+      if (nextMidi !== lastPreviewMidi) {
+        playNotePreview(nextMidi, note.duration);
+        lastPreviewMidi = nextMidi;
+      }
 
       currentNotes = clip.notes.map((candidate) =>
         candidate.id === note.id
@@ -324,6 +359,7 @@ const PianoRoll = memo(function PianoRoll({
 
             const nextNote = buildMelodicNote(clip, beat, midi);
             setSelectedNoteId(nextNote.id);
+            playNotePreview(midi, DEFAULT_MELODIC_DURATION_BEATS / 4);
             void onUpdateNotes([...clip.notes, nextNote]);
           }}
         >
