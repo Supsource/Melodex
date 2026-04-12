@@ -36,7 +36,7 @@ export function TimelineGrid({ project, totalBars, zoomLevel }: TimelineGridProp
       className="pointer-events-none absolute inset-y-0 overflow-hidden" 
       style={{ left: `${LANE_INSET_PX}px`, width: `${totalWidth}px`, zIndex: 0 }}
     >
-      <div className="absolute inset-y-0 left-0 w-px bg-white/[0.35]" />
+      <div className="absolute inset-y-0 left-0 w-px bg-white/[0.12]" />
 
       {arrangement.map((section) => (
         <div
@@ -62,7 +62,7 @@ export function TimelineGrid({ project, totalBars, zoomLevel }: TimelineGridProp
               style={{
                 left: `${barStart}px`,
                 width: '1px',
-                backgroundColor: 'rgba(255,255,255,0.35)'
+                backgroundColor: 'rgba(255,255,255,0.12)'
               }}
             />
             {showBeatLines
@@ -73,7 +73,7 @@ export function TimelineGrid({ project, totalBars, zoomLevel }: TimelineGridProp
                     style={{
                       left: `${barStart + beat * beatWidth}px`,
                       width: '1px',
-                      backgroundColor: 'rgba(255,255,255,0.12)'
+                      backgroundColor: 'rgba(255,255,255,0.06)'
                     }}
                   />
                 ))
@@ -86,7 +86,7 @@ export function TimelineGrid({ project, totalBars, zoomLevel }: TimelineGridProp
                     style={{
                       left: `${barStart + fraction * barWidth}px`,
                       width: '1px',
-                      backgroundColor: 'rgba(255,255,255,0.04)'
+                      backgroundColor: 'rgba(255,255,255,0.02)'
                     }}
                   />
                 ))
