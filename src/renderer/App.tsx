@@ -712,6 +712,17 @@ export default function App() {
               >
                 <Square className="size-3" />
               </Button>
+              <div className="mx-0.5 h-4 w-px bg-white/10" />
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => useLibraryStore.getState().toggleLibrary()}
+                title={isLibraryOpen ? 'Close Library' : 'Open Library'}
+                aria-label={isLibraryOpen ? 'Close Library' : 'Open Library'}
+                className={`size-8 rounded-[8px] border-white/8 px-0 text-foreground/88 hover:bg-white/[0.08] ${isLibraryOpen ? 'bg-white/[0.08]' : 'bg-black/10'}`}
+              >
+                <Library className={`size-3 ${isLibraryOpen ? 'text-accent' : ''}`} />
+              </Button>
             </div>
             <div className="flex items-center gap-1 rounded-[10px] border border-white/6 bg-black/12 px-1.5 py-1 shadow-[inset_0_1px_0_rgba(255,255,255,0.02)]">
               {QUICK_ACTIONS.map(({ action, icon: Icon, label }) => (
@@ -744,18 +755,8 @@ export default function App() {
                   void addTrack(type);
                 }}
               />
-              <div className="h-full w-px bg-white/[0.06]" />
+              <div className="h-full w-px bg-[var(--panel-divider)]" />
             </>
-          )}
-
-          {!isLibraryOpen && (
-            <button
-              onClick={() => useLibraryStore.getState().toggleLibrary()}
-              className="absolute left-2 top-1/2 z-10 flex size-8 -translate-y-1/2 items-center justify-center rounded-[10px] border border-white/8 bg-black/20 text-muted-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.03)] backdrop-blur-sm transition-colors hover:bg-white/[0.06] hover:text-foreground"
-              title="Open Library"
-            >
-              <Library className="size-4" />
-            </button>
           )}
 
           <div className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -857,10 +858,10 @@ export default function App() {
             ) : null}
           </div>
 
-          <div className="h-full w-px bg-white/[0.06]" />
+          <div className="h-full w-px bg-[var(--panel-divider)]" />
 
-          <div className="flex h-full w-[360px] shrink-0 flex-col">
-            <PanelSurface className="flex h-full flex-col overflow-hidden rounded-lg border border-white/8 bg-[rgba(15,15,18,0.8)] backdrop-blur-xl">
+          {isCopilotOpen && (
+            <div className="flex h-full w-[360px] shrink-0 flex-col">
               <ChatPanel
                 draft={draft}
                 generationStage={generationStage}
@@ -873,8 +874,8 @@ export default function App() {
                 onSend={sendChatMessage}
                 {...(currentProject?.name ? { projectName: currentProject.name } : {})}
               />
-            </PanelSurface>
-          </div>
+            </div>
+          )}
         </div>
       </div>
 
