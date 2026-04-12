@@ -268,8 +268,10 @@ class AudioEngine {
       await Tone.start();
       const context = await resumeNativeAudioContext();
 
+      Tone.Destination.volume.value = 0;
       console.info('[AudioEngine] Audio context initialized', {
-        contextState: context.state
+        contextState: context.state,
+        destinationVolume: Tone.Destination.volume.value
       });
 
       this.initialized = true;
