@@ -673,6 +673,7 @@ export default function App() {
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-background text-foreground">
       <div className="pointer-events-none absolute inset-0 bg-[linear-gradient(180deg,rgba(255,255,255,0.02),transparent_14%)]" />
+      {typeof navigator !== 'undefined' && /Mac/.test(navigator.platform) && <div className="h-8 shrink-0" style={{ WebkitAppRegion: 'drag' } as React.CSSProperties} />}
       <AppHeader
         appInfo={appInfo}
         project={currentProject}
