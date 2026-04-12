@@ -310,7 +310,6 @@ function normalizePlanTrack(
 export function buildAIPlan(project: MusicProject): AIProjectPlan {
   return {
     tracks: project.tracks
-      .filter((track) => getTrackClips(track).length > 0)
       .map((track) => {
         const { clips: _ignoredClips, ...midiData } = track.midiData ?? { clips: [] };
         void _ignoredClips;
@@ -370,26 +369,45 @@ export function applyAIPlan(project: MusicProject, plan: AIProjectPlan): MusicPr
       updatedAt: new Date().toISOString()
     }));
 
+    const existingClipsForTrack: import('@common/types').Clip[] = existingTrack ? getTrackClips(existingTrack) : [];
+    
+    const seenClipIds = new Set<string>();
+    const allClips: import('@common/types').Clip[] = [...clips, ...existingClipsForTrack];
+    const uniqueClips: import('@common/types').Clip[] = [];
+    
+    for (const clip of allClips) {
+      if (clip.id && !seenClipIds.has(clip.id)) {
+        seenClipIds.add(clip.id);
+        uniqueClips.push(clip);
+      }
+    }
+    
+    uniqueClips.sort((a, b) => a.startBar - b.startBar);
+
     return syncTrackClips({
       ...normalizedTrack,
-      clips,
+      clips: uniqueClips,
       midiData: {
         ...(normalizedTrack.midiData ?? {
           clips: [],
-          template: defaultTemplateForTrack(normalizedTrack.type),
+          template: 'lofi' as const,
           noteDensity: 0.58,
           intensity: 0.72,
-          registerHint: 'mid'
+          registerHint: 'mid' as const
         }),
-        clips
+        clips: uniqueClips
       }
     });
   });
 
   const plannedTrackIds = new Set(plannedTracks.map((track) => track.id));
-  const preservedTracks = project.tracks.filter(
-    (track) => track.userCreated && !plannedTrackIds.has(track.id) && getTrackClips(track).length === 0
-  );
+  
+  const preservedTracks = project.tracks.filter((track) => {
+    if (!plannedTrackIds.has(track.id)) {
+      return true;
+    }
+    return false;
+  });
 
   return cleanupProjectTracks({
     ...project,
@@ -413,13 +431,11 @@ function materializePlanProject(sourceProject: MusicProject, generatedProject: M
   
   console.log('[TrackSystem] sourceProject tracks:', sourceProject.tracks.length);
 
-  const finalProject = generatedProject.tracks.length > 0
-    ? generatedProject
-    : applyAIPlan(generatedProject, plan);
+  const finalProject = applyAIPlan(sourceProject, plan);
 
   console.log('[TrackSystem] final project tracks:', finalProject.tracks.length);
   for (const track of finalProject.tracks) {
-    console.log(`  - ${track.name} (${track.type})`);
+    console.log(`  - ${track.name} (${track.type}) clips=${track.midiData?.clips?.length ?? 0}`);
   }
 
   return {

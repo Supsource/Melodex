@@ -104,58 +104,53 @@ export function validateActions(
     const promptSection = detectPromptSection(prompt);
 
     if (!projectExists) {
-        // No guardrails needed for an empty canvas
         return { actions, rejectedTypes };
     }
 
     const isEditing = isEditingPrompt(prompt);
     const isExplicitNew = isExplicitNewSongPrompt(prompt);
 
-    const filteredActions = actions.filter((action) => {
-        // Guardrail 1: Block create_song conditionally
+    const transformedActions: MusicAction[] = [];
+
+    for (const action of actions) {
         if (action.type === 'create_song') {
             if (!isExplicitNew) {
-                console.warn(`[ActionValidator] Blocked create_song. Project exists and prompt is not an explicit new song request: "${prompt}"`);
-                rejectedTypes.push(action.type);
-                return false;
+                console.log(`[ActionValidator] Transforming create_song into extend_project actions for prompt: "${prompt}"`);
+                const expandedActions = transformCreateSongToExtendActions(action, project!);
+                transformedActions.push(...expandedActions);
+            } else {
+                transformedActions.push(action);
             }
+            continue;
         }
 
         if (action.type === 'change_tempo' && !promptExplicitlyChangesTempo(prompt)) {
             console.warn(`[ActionValidator] Blocked change_tempo without an explicit tempo request: "${prompt}"`);
             rejectedTypes.push(action.type);
-            return false;
+            continue;
         }
 
         if (action.type === 'change_key' && !promptExplicitlyChangesKey(prompt)) {
             console.warn(`[ActionValidator] Blocked change_key without an explicit key request: "${prompt}"`);
             rejectedTypes.push(action.type);
-            return false;
+            continue;
         }
 
-        return true;
-    }).map((action) => {
-        // Guardrail 2: Strip progression edits from non-create actions on existing projects
-        if (action.type !== 'create_song' && action.type !== 'change_key' && action.type !== 'change_tempo') {
-            const nextParams = sanitizeEditParameters(action.parameters as Record<string, unknown>, promptSection, action.type);
+        const nextParams = sanitizeEditParameters(action.parameters as Record<string, unknown>, promptSection, action.type);
+        transformedActions.push({
+            ...action,
+            parameters: nextParams
+        });
+    }
 
-            return {
-                ...action,
-                parameters: nextParams
-            };
-        }
-
-        return action;
-    });
-
-    if (isEditing && hasDropIntent(prompt) && !filteredActions.some((action) => (
+    if (isEditing && hasDropIntent(prompt) && !transformedActions.some((action) => (
         action.type === 'modify_section' &&
         (
             (action.parameters as Record<string, unknown>).drop === true ||
             (((action.parameters as Record<string, unknown>).changes as Record<string, unknown> | undefined)?.drop === true)
         )
     ))) {
-        filteredActions.push({
+        transformedActions.push({
             type: 'modify_section',
             parameters: {
                 section: promptSection ?? 'chorus',
@@ -164,8 +159,58 @@ export function validateActions(
         });
     }
 
+    console.log(`[ActionValidator] Final actions (${transformedActions.length}):`, transformedActions.map(a => a.type));
+
     return {
-        actions: filteredActions,
+        actions: transformedActions,
         rejectedTypes
     };
+}
+
+function transformCreateSongToExtendActions(action: MusicAction, project: MusicProject): MusicAction[] {
+    const params = action.parameters as Record<string, unknown>;
+    const newActions: MusicAction[] = [];
+    const existingTrackTypes = new Set(project.tracks.map(t => t.type));
+
+    const tracks = params.tracks as Array<{ trackType?: string; instrument?: string }> | undefined;
+    const instruments = params.instruments as Array<{ trackType?: string; instrument?: string }> | undefined;
+
+    const trackList = [...(tracks ?? []), ...(instruments ?? [])];
+
+    for (const track of trackList) {
+        const trackType = track.trackType as string | undefined;
+        if (trackType && !existingTrackTypes.has(trackType as Parameters<typeof existingTrackTypes.has>[0])) {
+            newActions.push({
+                type: 'add_instrument',
+                parameters: { trackType }
+            });
+        }
+    }
+
+    const arrangement = params.arrangement as Array<{ section?: string; startBar?: number; length?: number }> | undefined;
+    if (arrangement && arrangement.length > 0) {
+        for (const section of arrangement) {
+            if (section.section) {
+                newActions.push({
+                    type: 'add_section',
+                    parameters: {
+                        sectionType: section.section,
+                        length: section.length ?? 8
+                    }
+                });
+            }
+        }
+    }
+
+    if (newActions.length === 0) {
+        newActions.push({
+            type: 'add_section',
+            parameters: {
+                sectionType: 'verse',
+                length: 8
+            }
+        });
+    }
+
+    return newActions;
 }
