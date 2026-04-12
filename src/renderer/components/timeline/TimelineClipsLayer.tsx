@@ -77,6 +77,7 @@ export const TimelineClipsLayer = memo(function TimelineClipsLayer({
               activeClipId={activeClipId}
               selectedClipId={selectedClipId}
               clips={clips}
+              laneIndex={startIndex + index}
               onAddClip={onAddClip}
               onClipDoubleClick={onClipDoubleClick}
               onClipSelect={onClipSelect}
