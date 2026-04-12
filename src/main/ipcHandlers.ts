@@ -9,10 +9,15 @@ import {
   type ExportProjectOptions,
   type ExportProjectResult,
   type IpcResult,
-  type MusicProject
+  type MusicProject,
+  type ProjectMeta
 } from '../common/types';
 import { interpretPrompt } from '../services/aiInterpreter';
 import { exportProject as runExportProject } from '../services/exportService';
+import {
+  addRecentProject,
+  loadRecentProjects
+} from './recentProjects';
 import {
   createNewProject,
   loadProject,
@@ -50,6 +55,18 @@ function failure<T>(data: T, error: unknown, message: string): IpcResult<T> {
 async function handleNewProject(): Promise<IpcResult<MusicProject | null>> {
   try {
     currentProject = await createNewProject('Untitled Project');
+    if (currentProject) {
+      const projectMeta: ProjectMeta = {
+        id: currentProject.id,
+        name: currentProject.name,
+        bpm: currentProject.bpm,
+        key: currentProject.key,
+        durationBars: currentProject.durationBars ?? 16,
+        lastOpenedAt: new Date().toISOString(),
+        filePath: currentProject.filePath
+      };
+      await addRecentProject(projectMeta);
+    }
     return ok(currentProject, 'Started a new project with the default writing template.');
   } catch (error) {
     return failure(null, error, 'Unable to create a new project.');
@@ -80,6 +97,19 @@ async function handleOpenProject(browserWindow: BrowserWindow): Promise<IpcResul
     }
 
     currentProject = await loadProject(selectedPath);
+
+    if (currentProject) {
+      const projectMeta: ProjectMeta = {
+        id: currentProject.id,
+        name: currentProject.name,
+        bpm: currentProject.bpm,
+        key: currentProject.key,
+        durationBars: currentProject.durationBars ?? 16,
+        lastOpenedAt: new Date().toISOString(),
+        filePath: currentProject.filePath
+      };
+      await addRecentProject(projectMeta);
+    }
 
     return ok(currentProject, `Opened ${currentProject.name}.`);
   } catch (error) {
@@ -228,12 +258,22 @@ async function handleInterpretPrompt(
   }
 }
 
+async function handleListRecent(): Promise<IpcResult<ProjectMeta[]>> {
+  try {
+    const recent = await loadRecentProjects();
+    return ok(recent, `Found ${recent.length} recent projects.`);
+  } catch (error) {
+    return failure([], error, 'Unable to load recent projects.');
+  }
+}
+
 export function registerIpcHandlers(browserWindow: BrowserWindow): void {
   ipcMain.removeHandler(IPC_CHANNELS.appGetInfo);
   ipcMain.removeHandler(IPC_CHANNELS.projectNew);
   ipcMain.removeHandler(IPC_CHANNELS.projectOpen);
   ipcMain.removeHandler(IPC_CHANNELS.projectSave);
   ipcMain.removeHandler(IPC_CHANNELS.projectExport);
+  ipcMain.removeHandler(IPC_CHANNELS.projectListRecent);
   ipcMain.removeHandler(IPC_CHANNELS.aiInterpretPrompt);
 
   ipcMain.handle(IPC_CHANNELS.appGetInfo, async () => ({
@@ -252,6 +292,7 @@ export function registerIpcHandlers(browserWindow: BrowserWindow): void {
     async (_event, project: MusicProject | null, options?: Partial<ExportProjectOptions>) =>
       handleExportStems(browserWindow, project, options)
   );
+  ipcMain.handle(IPC_CHANNELS.projectListRecent, async () => handleListRecent());
   ipcMain.handle(IPC_CHANNELS.aiInterpretPrompt, async (_event, prompt: string, project: MusicProject | null) =>
     handleInterpretPrompt(prompt, project)
   );

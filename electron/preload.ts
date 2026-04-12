@@ -15,7 +15,8 @@ import {
   type ElectronBridge,
   type ExportJobProgress,
   type MenuAction,
-  type MusicProject
+  type MusicProject,
+  type ProjectMeta
 } from '../src/common/types';
 
 const PRELOAD_DIR = dirname(fileURLToPath(import.meta.url));
@@ -64,6 +65,7 @@ const bridge: ElectronBridge = {
     saveProject: (project: MusicProject) => ipcRenderer.invoke(IPC_CHANNELS.projectSave, project),
     exportProject: (project: MusicProject, options?: Partial<ExportProjectOptions>) =>
       ipcRenderer.invoke(IPC_CHANNELS.projectExport, project, options),
+    listRecent: () => ipcRenderer.invoke(IPC_CHANNELS.projectListRecent),
     onExportProgress: (listener: (progress: ExportJobProgress) => void) => {
       const handler = (_event: Electron.IpcRendererEvent, progress: ExportJobProgress) => {
         listener(progress);
