@@ -9,6 +9,7 @@ export const IPC_CHANNELS = {
   projectSave: 'project:save',
   projectExport: 'project:export',
   projectListRecent: 'project:list-recent',
+  projectOpenPath: 'project:open-path',
   aiInterpretPrompt: 'ai:interpret-prompt',
   menuAction: 'menu:action',
   exportProgress: 'export:progress',
@@ -360,6 +361,7 @@ export interface DesktopBridge {
       options?: Partial<ExportProjectOptions>
     ) => Promise<IpcResult<ExportProjectResult | null>>;
     listRecent: () => Promise<IpcResult<ProjectMeta[]>>;
+    openProjectPath: (filePath: string) => Promise<IpcResult<MusicProject | null>>;
     onExportProgress: (listener: (progress: ExportJobProgress) => void) => () => void;
   };
   ai: {
