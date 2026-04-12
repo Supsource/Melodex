@@ -117,6 +117,35 @@ async function handleOpenProject(browserWindow: BrowserWindow): Promise<IpcResul
   }
 }
 
+async function handleOpenProjectPath(filePath: string): Promise<IpcResult<MusicProject | null>> {
+  if (!filePath) {
+    return cancelled(currentProject, 'No file path provided.');
+  }
+
+  try {
+    currentProject = await loadProject(filePath);
+
+    if (!currentProject) {
+      return cancelled(currentProject, 'Unable to load project from path.');
+    }
+
+    const projectMeta: ProjectMeta = {
+      id: currentProject.id,
+      name: currentProject.name,
+      bpm: currentProject.bpm,
+      key: currentProject.key,
+      durationBars: currentProject.durationBars ?? 16,
+      lastOpenedAt: new Date().toISOString(),
+      filePath: currentProject.filePath
+    };
+    await addRecentProject(projectMeta);
+
+    return ok(currentProject, `Opened ${currentProject.name}.`);
+  } catch (error) {
+    return failure(currentProject, error, 'Unable to open the project from path.');
+  }
+}
+
 async function resolveSavePath(
   browserWindow: BrowserWindow,
   project: MusicProject
@@ -157,8 +186,21 @@ async function handleSaveProject(
       return cancelled(projectToSave, 'Save project was cancelled.');
     }
 
-    await saveProject(projectToSave, targetPath);
+    const fileName = basename(targetPath, '.musicproj');
+    const projectWithName = { ...projectToSave, name: fileName, filePath: targetPath };
+    await saveProject(projectWithName, targetPath);
     currentProject = await loadProject(targetPath);
+
+    const projectMeta: ProjectMeta = {
+      id: currentProject.id,
+      name: currentProject.name,
+      bpm: currentProject.bpm,
+      key: currentProject.key,
+      durationBars: currentProject.durationBars ?? 16,
+      lastOpenedAt: new Date().toISOString(),
+      filePath: currentProject.filePath
+    };
+    await addRecentProject(projectMeta);
 
     return ok(currentProject, `Saved ${currentProject.name}.`);
   } catch (error) {
@@ -274,6 +316,7 @@ export function registerIpcHandlers(browserWindow: BrowserWindow): void {
   ipcMain.removeHandler(IPC_CHANNELS.projectSave);
   ipcMain.removeHandler(IPC_CHANNELS.projectExport);
   ipcMain.removeHandler(IPC_CHANNELS.projectListRecent);
+  ipcMain.removeHandler(IPC_CHANNELS.projectOpenPath);
   ipcMain.removeHandler(IPC_CHANNELS.aiInterpretPrompt);
 
   ipcMain.handle(IPC_CHANNELS.appGetInfo, async () => ({
@@ -293,6 +336,9 @@ export function registerIpcHandlers(browserWindow: BrowserWindow): void {
       handleExportStems(browserWindow, project, options)
   );
   ipcMain.handle(IPC_CHANNELS.projectListRecent, async () => handleListRecent());
+  ipcMain.handle(IPC_CHANNELS.projectOpenPath, async (_event, filePath: string) =>
+    handleOpenProjectPath(filePath)
+  );
   ipcMain.handle(IPC_CHANNELS.aiInterpretPrompt, async (_event, prompt: string, project: MusicProject | null) =>
     handleInterpretPrompt(prompt, project)
   );

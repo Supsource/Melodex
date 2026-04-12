@@ -431,6 +431,12 @@ const fallbackBridge: DesktopBridge = {
         };
       }
     },
+    async openProjectPath(_filePath: string): Promise<IpcResult<MusicProject | null>> {
+      return createFallbackResult(
+        'Opening project by path is only available in the Electron shell.',
+        null
+      );
+    },
     onExportProgress(_listener: (progress: ExportJobProgress) => void) {
       return () => undefined;
     }

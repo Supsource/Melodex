@@ -1,9 +1,22 @@
 import { useEffect } from 'react';
 import { FolderOpen, Plus, X } from 'lucide-react';
 
+import { getDesktopApi } from '@/lib/ipc';
 import { useAppStore } from '@/hooks/useAppStore';
 import { useLibraryStore } from '@/hooks/useLibraryStore';
 import { Button } from '@/components/ui/button';
+
+function getDisplayName(name: string, filePath?: string): string {
+  if (name && name !== 'Untitled Project') {
+    return name;
+  }
+  if (filePath) {
+    const parts = filePath.split('/');
+    const fileName = parts[parts.length - 1] ?? '';
+    return fileName.replace('.musicproj', '');
+  }
+  return name;
+}
 
 function formatDate(isoString: string): string {
   const date = new Date(isoString);
@@ -31,25 +44,27 @@ function formatDate(isoString: string): string {
 interface ProjectCardProps {
   id: string;
   name: string;
+  filePath?: string;
   bpm: number;
-  key: string;
+  musicalKey: string;
   durationBars: number;
   lastOpenedAt: string;
-  onSelect: (id: string) => void;
+  onSelect: (filePath: string | undefined) => void;
 }
 
-function ProjectCard({ name, bpm, key, durationBars, lastOpenedAt, onSelect }: ProjectCardProps) {
+function ProjectCard({ name, filePath, bpm, musicalKey, durationBars, lastOpenedAt, onSelect }: ProjectCardProps) {
+  const displayName = getDisplayName(name, filePath);
   return (
     <button
-      onClick={() => onSelect(name)}
+      onClick={() => onSelect(filePath)}
       className="group flex w-full items-center justify-between rounded-[10px] border border-white/8 bg-white/[0.03] px-4 py-3 text-left transition-all hover:border-white/16 hover:bg-white/[0.06]"
     >
-      <div className="flex min-w-0 flex-col gap-1">
-        <span className="truncate text-sm font-medium text-foreground">{name}</span>
+        <div className="flex min-w-0 flex-col gap-1">
+        <span className="truncate text-sm font-medium text-foreground">{displayName}</span>
         <div className="flex items-center gap-2 text-xs text-muted-foreground">
           <span>{bpm} BPM</span>
           <span className="text-white/20">·</span>
-          <span>{key}</span>
+          <span>{musicalKey}</span>
           <span className="text-white/20">·</span>
           <span>{durationBars} bars</span>
         </div>
@@ -72,16 +87,26 @@ export function ProjectBrowserModal({ onClose, onNewProject, onOpenProject }: Pr
   const isLoadingRecent = useLibraryStore((s) => s.isLoadingRecent);
   const loadRecentProjects = useLibraryStore((s) => s.loadRecentProjects);
   const currentProject = useAppStore((s) => s.currentProject);
+  const setCurrentProject = useAppStore((s) => s.setCurrentProject);
 
   useEffect(() => {
     void loadRecentProjects();
   }, [loadRecentProjects]);
 
-  const handleSelectRecent = async (projectName: string) => {
-    const found = recentProjects.find((p) => p.name === projectName);
-    if (found?.filePath) {
-      onClose();
+  const handleSelectRecent = async (filePath: string | undefined) => {
+    if (!filePath) {
+      console.log('[ProjectBrowser] No filePath for this project');
+      return;
     }
+    
+    console.log('[ProjectBrowser] Opening project at:', filePath);
+    const api = getDesktopApi();
+    const result = await api.project.openProjectPath(filePath);
+    console.log('[ProjectBrowser] openProjectPath result:', result);
+    if (result.success && result.data) {
+      await setCurrentProject(result.data);
+    }
+    onClose();
   };
 
   return (
@@ -151,9 +176,11 @@ export function ProjectBrowserModal({ onClose, onNewProject, onOpenProject }: Pr
                   id={project.id}
                   name={project.name}
                   bpm={project.bpm}
+                  musicalKey={project.key}
                   durationBars={project.durationBars}
                   lastOpenedAt={project.lastOpenedAt}
                   onSelect={handleSelectRecent}
+                  {...(project.filePath ? { filePath: project.filePath } : {})}
                 />
               ))}
             </div>

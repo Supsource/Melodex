@@ -66,6 +66,7 @@ const bridge: ElectronBridge = {
     exportProject: (project: MusicProject, options?: Partial<ExportProjectOptions>) =>
       ipcRenderer.invoke(IPC_CHANNELS.projectExport, project, options),
     listRecent: () => ipcRenderer.invoke(IPC_CHANNELS.projectListRecent),
+    openProjectPath: (filePath: string) => ipcRenderer.invoke(IPC_CHANNELS.projectOpenPath, filePath),
     onExportProgress: (listener: (progress: ExportJobProgress) => void) => {
       const handler = (_event: Electron.IpcRendererEvent, progress: ExportJobProgress) => {
         listener(progress);
