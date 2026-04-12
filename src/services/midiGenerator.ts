@@ -919,7 +919,7 @@ function noteCount(clips: MidiClip[]): number {
   return clips.reduce((total, clip) => total + clip.notes.length, 0);
 }
 
-function humanizeVelocity(base: number, lane: number, spread = 0.05): number {
+function humanizeVelocity(base: number, lane: number, spread = 0.08): number {
   const offset = ((lane % 3) - 1) * spread;
   return clamp(base + offset, 0.18, 1);
 }
@@ -1363,26 +1363,43 @@ function drumPatternForBar(
   const phraseIndex = Math.floor(bar / 4);
 
   // Randomly drop a hi-hat step
-  if (bar > 0 && deterministicUnit(`${_genToken}:${sec}:${bar}:drop-hit`) > 0.66) {
+  if (bar > 0 && deterministicUnit(`${_genToken}:${sec}:${bar}:drop-hit`) > 0.58) {
     hat = removeOneStep(hat, `${_genToken}:${sec}:${bar}:drop-target`);
   }
 
+  // Randomly omit a kick hit for groove
+  if (bar > 0 && kick.length > 1 && deterministicUnit(`${_genToken}:${sec}:${bar}:omit-kick`) > 0.72) {
+    kick = removeOneStep(kick, `${_genToken}:${sec}:${bar}:omit-kick-target`);
+  }
+
+  // Randomly add syncopation to snare
+  if (bar > 0 && snare.length > 0 && deterministicUnit(`${_genToken}:${sec}:${bar}:snare-sync`) > 0.68) {
+    snare = [...snare, 2.5];
+  }
+
   // Every 4 bars: add a ghost snare
-  if (bar > 0 && bar % 4 === 0 && deterministicUnit(`${_genToken}:${sec}:${phraseIndex}:ghost`) > 0.45) {
+  if (bar > 0 && bar % 4 === 0 && deterministicUnit(`${_genToken}:${sec}:${phraseIndex}:ghost`) > 0.40) {
     ghostSnare = [...ghostSnare, 2.875];
   }
 
   // Every 4 bars: add extra kick hit in chorus
   if ((bar + 1) % 4 === 0 && sec === 'chorus') {
     snare = [...snare, 3.25, 3.5, 3.75];
-    if (deterministicUnit(`${_genToken}:${sec}:${phraseIndex}:extra-kick`) > 0.5) {
+    if (deterministicUnit(`${_genToken}:${sec}:${phraseIndex}:extra-kick`) > 0.45) {
       kick = [...kick, 3];
     }
   }
 
   // Bridge half-time feel
-  if ((bar + 1) % 4 === 0 && sec === 'bridge' && deterministicUnit(`${_genToken}:${sec}:${phraseIndex}:half-time`) > 0.45) {
+  if ((bar + 1) % 4 === 0 && sec === 'bridge' && deterministicUnit(`${_genToken}:${sec}:${phraseIndex}:half-time`) > 0.40) {
     kick = [0, 2];
+  }
+
+  // Add accent variations for more groove
+  if (sec === 'verse' || sec === 'chorus') {
+    if (deterministicUnit(`${_genToken}:${sec}:${bar}:accent`) > 0.65) {
+      hat = [...hat, 1.5];
+    }
   }
 
   console.log(`[DrumVariation] Section=${sec} bar=${bar} token=${_genToken.slice(0, 6)}`, { kick, snare, hat });
@@ -1497,14 +1514,19 @@ function generateBassNotes(
     const kickForBar = pickVariation(drumPatterns.kick, _genToken, `kick:${section.section}:${bar % 4}`);
 
     bassPattern.forEach((step, index) => {
+      // Randomly omit bass notes for groove
+      if (index > 0 && deterministicUnit(`${_genToken}:bass-omit:${section.section}:${bar}:${step}`) > 0.78) {
+        return;
+      }
+
       // When kick hits at this step, prefer root; otherwise allow passing tones
       const kickHitsHere = kickForBar.some((k) => Math.abs(k - step) < 0.15);
       const toneSelector = deterministicUnit(`${_genToken}:bass-tone:${section.section}:${bar}:${index}`);
 
       let bassNote: number;
-      if (kickHitsHere || toneSelector < 0.7) {
+      if (kickHitsHere || toneSelector < 0.65) {
         bassNote = root;
-      } else if (toneSelector < 0.9) {
+      } else if (toneSelector < 0.88) {
         bassNote = fifth;
       } else {
         bassNote = passingTone;
@@ -1534,6 +1556,11 @@ function generateChordNotes(
   const velocities = state.recipe.velocityProfile?.chords ?? [0.68, 0.58, 0.52, 0.46, 0.42];
   const sustain = section.section === 'intro' || section.section === 'outro';
 
+  // Pick different chord voicings for variety
+  const chordStyle = deterministicUnit(`${_genToken}:chord-style:${section.section}`) > 0.6 ? 'spread' : 'block';
+  const useArpeggio = deterministicUnit(`${_genToken}:arpeggio:${section.section}`) > 0.55;
+  const arpeggioDirection = deterministicUnit(`${_genToken}:arp-dir:${section.section}`) > 0.5 ? 1 : -1;
+
   // Chord rhythm pattern: each value is bars held per chord symbol
   const chordRhythm = pickVariation(CHORD_RHYTHM_PATTERNS, _genToken, `chord-rhythm:${section.section}`);
   let bar = 0;
@@ -1550,17 +1577,58 @@ function generateChordNotes(
     const time = section.barStart - 1 + bar;
     const noteDuration = sustain ? Math.max(0.5, actualDuration - 0.08) : stepDuration <= 1 ? 0.86 : 1.5;
 
-    voiced.forEach((midi, index) => {
-      notes.push(note(
-        midi,
-        time,
-        noteDuration,
-        clamp((velocities[index] ?? velocities[velocities.length - 1] ?? 0.42) * state.intensity, 0.22, 0.96)
-      ));
-    });
+    // Randomly drop a chord note for voicings
+    const dropNote = deterministicUnit(`${_genToken}:chord-drop:${section.section}:${bar}`) > 0.35;
+    const voicedNotes = dropNote && voiced.length > 2 ? voiced.slice(0, -1) : voiced;
 
+    // Add octave spread variation
+    const spreadAmount = deterministicRange(`${_genToken}:chord-spread:${section.section}:${bar}`, 0, 12);
+
+    if (useArpeggio && state.noteDensity > 0.5) {
+      // Arpeggiated pattern
+      const chordArpPattern = [0, 0.25, 0.5, 0.75, 1, 0.75, 0.5, 0.25];
+      const arpNotes = chordStyle === 'spread' ? [...voicedNotes].sort((a, b) => a - b) : voicedNotes;
+      
+      for (let i = 0; i < 4; i++) {
+        const noteIdx = (arpeggioDirection > 0 ? i : 3 - i) % arpNotes.length;
+        const patternStart = (chordArpPattern[i * 2] ?? 0);
+        const patternEnd = (chordArpPattern[i * 2 + 1] ?? 0.25);
+        const noteTime = time + patternStart + patternEnd * 0.25;
+        const velocity = clamp((velocities[noteIdx] ?? 0.52) * state.intensity * (0.85 + i * 0.05), 0.22, 0.96);
+        
+        notes.push(note(
+          (arpNotes[noteIdx] ?? 60) + spreadAmount,
+          noteTime,
+          0.3,
+          velocity
+        ));
+      }
+    } else if (chordStyle === 'spread') {
+      // Block chord with spread
+      voicedNotes.forEach((midi, index) => {
+        const spread = (index - voicedNotes.length / 2) * 3 + spreadAmount * 0.5;
+        notes.push(note(
+          midi + Math.round(spread),
+          time + index * 0.02,
+          noteDuration,
+          clamp((velocities[index] ?? velocities[velocities.length - 1] ?? 0.42) * state.intensity, 0.22, 0.96)
+        ));
+      });
+    } else {
+      // Block chord
+      voicedNotes.forEach((midi, index) => {
+        notes.push(note(
+          midi,
+          time,
+          noteDuration,
+          clamp((velocities[index] ?? velocities[velocities.length - 1] ?? 0.42) * state.intensity, 0.22, 0.96)
+        ));
+      });
+    }
+
+    // Add chord extensions in chorus
     if (section.section === 'chorus' && state.noteDensity > 0.76) {
-      voiced.slice(-3).forEach((midi, index) => {
+      voicedNotes.slice(-3).forEach((midi, index) => {
         notes.push(note(
           midi + 12,
           time + 0.5,
@@ -1590,6 +1658,15 @@ function generateLeadNotes(
   const notes: MidiNoteEvent[] = [];
   const previousPhraseSignatures: string[][] = [];
 
+  // Add lead style variations
+  const leadStyle = pickVariation(
+    ['melodic', 'riff', 'harmony', 'call-response'] as const,
+    _genToken,
+    `lead-style:${section.section}`
+  );
+  const leadOctaveShift = deterministicRange(`${_genToken}:lead-octave:${section.section}`, -12, 12);
+  const useGraceNotes = deterministicUnit(`${_genToken}:grace-notes:${section.section}`) > 0.55;
+
   for (let phraseBar = 0; phraseBar < section.barLength; phraseBar += 4) {
     const phraseLength = Math.min(4, section.barLength - phraseBar);
     let attempt = 0;
@@ -1612,7 +1689,49 @@ function generateLeadNotes(
     );
 
     previousPhraseSignatures.push(builtPhrase.signature);
-    notes.push(...builtPhrase.notes);
+
+    // Apply lead style modifications
+    if (leadStyle === 'riff') {
+      // Add octave doubled riff underneath
+      builtPhrase.notes.forEach((n) => {
+        notes.push(note(n.midi, n.time, n.duration * 0.8, clamp(n.velocity * 0.6, 0.2, 0.72)));
+        notes.push(note(n.midi - 12, n.time, n.duration, clamp(n.velocity * 0.4, 0.12, 0.52)));
+      });
+    } else if (leadStyle === 'harmony') {
+      // Add third above harmony
+      builtPhrase.notes.forEach((n) => {
+        notes.push(n);
+        notes.push(note(n.midi + 4, n.time + 0.02, n.duration * 0.7, clamp(n.velocity * 0.5, 0.16, 0.62)));
+      });
+    } else if (leadStyle === 'call-response') {
+      // Alternate between full phrase and shortened response
+      const isCall = Math.floor(phraseBar / 4) % 2 === 0;
+      if (isCall) {
+        builtPhrase.notes.forEach((n) => {
+          notes.push(n);
+        });
+      } else {
+        // Response: fewer notes, shorter
+        builtPhrase.notes.slice(0, Math.ceil(builtPhrase.notes.length / 2)).forEach((n) => {
+          notes.push(note(n.midi, n.time, n.duration * 0.7, clamp(n.velocity * 0.85, 0.2, 0.85)));
+        });
+      }
+    } else {
+      // Default melodic style with octave shift
+      builtPhrase.notes.forEach((n) => {
+        notes.push(note(n.midi + Math.round(leadOctaveShift * 0.3), n.time, n.duration, n.velocity));
+      });
+    }
+
+    // Add grace notes for extra expressiveness
+    if (useGraceNotes && section.section !== 'intro' && section.section !== 'outro') {
+      builtPhrase.notes.slice(0, 3).forEach((n, idx) => {
+        if (deterministicUnit(`${_genToken}:grace:${section.section}:${phraseBar}:${idx}`) > 0.6) {
+          const graceNote = n.midi + (deterministicUnit(`${_genToken}:grace-dir:${section.section}:${phraseBar}:${idx}`) > 0.5 ? 2 : -2);
+          notes.push(note(clamp(graceNote, 48, 96), n.time - 0.08, 0.04, clamp(n.velocity * 0.5, 0.18, 0.6)));
+        }
+      });
+    }
 
     if (section.section !== 'intro' && section.section !== 'outro' && phraseLength >= 4) {
       const symbol = progression[Math.floor((phraseBar + 2) / 2) % progression.length] ?? progression[0] ?? `${key.tonic}m7`;
@@ -1792,6 +1911,15 @@ function generateGuitarNotes(
   const strumSpan = section.section === 'chorus' ? 1 : 2;
   const pickingEnabled = state.noteDensity > 0.52;
 
+  // Add guitar style variations
+  const guitarStyle = pickVariation(
+    ['strum', 'fingerpick', 'arpeggio', 'muted-strum'] as const,
+    _genToken,
+    `guitar-style:${section.section}`
+  );
+  const strumVelocity = deterministicRange(`${_genToken}:strum-vel:${section.section}`, 0.42, 0.58);
+  const strumSpread = deterministicRange(`${_genToken}:strum-spread:${section.section}`, 0.015, 0.035);
+
   for (let bar = 0; bar < section.barLength; bar += strumSpan) {
     const phraseLength = Math.min(strumSpan, section.barLength - bar);
     const symbol = progression[Math.floor(bar / 2) % progression.length] ?? progression[0] ?? `${key.tonic}m7`;
@@ -1803,15 +1931,42 @@ function generateGuitarNotes(
     ).slice(-4);
     const time = section.barStart - 1 + bar;
 
-    voiced.forEach((midi, index) => {
-      notes.push(note(midi, time + index * 0.02, Math.max(0.24, phraseLength - 0.12), clamp(0.48 - index * 0.04 + state.intensity * 0.1, 0.24, 0.78)));
-    });
+    if (guitarStyle === 'muted-strum') {
+      // Muted chord hits
+      voiced.forEach((midi, index) => {
+        notes.push(note(midi, time + index * 0.03, 0.08, clamp(strumVelocity * 0.6, 0.18, 0.5)));
+      });
+    } else if (guitarStyle === 'arpeggio') {
+      // Fingerpicking arpeggio
+      const arpPattern = [0, 0.15, 0.3, 0.45, 0.6, 0.75];
+      
+      for (let i = 0; i < Math.min(voiced.length, 6); i++) {
+        const noteIdx = i % voiced.length;
+        const patternTime = arpPattern[i] ?? (i * 0.15);
+        if (noteIdx < voiced.length) {
+          const velocity = clamp(strumVelocity * (1 - noteIdx * 0.08), 0.22, 0.72);
+          notes.push(note(voiced[voiced.length - 1 - noteIdx] ?? 60, time + patternTime, Math.max(0.2, phraseLength - 0.15), velocity));
+        }
+      }
+    } else {
+      // Strum pattern
+      voiced.forEach((midi, index) => {
+        const spread = guitarStyle === 'strum' ? index * strumSpread : index * 0.02;
+        notes.push(note(midi, time + spread, Math.max(0.24, phraseLength - 0.12), clamp(strumVelocity - index * 0.04 + state.intensity * 0.1, 0.24, 0.78)));
+      });
+    }
 
-    if (pickingEnabled) {
+    // Add pick harmonics in higher density sections
+    if (pickingEnabled && (section.section === 'chorus' || state.noteDensity > 0.72)) {
       const pickNotes = voiced.slice(-2);
       pickNotes.forEach((midi, index) => {
         notes.push(note(midi + 12, time + 0.5 + index * 0.2, 0.16, clamp(0.34 + state.noteDensity * 0.16, 0.2, 0.72)));
       });
+    }
+
+    // Randomly add a bass note one octave below for fullness
+    if (deterministicUnit(`${_genToken}:guitar-bass:${section.section}:${bar}`) > 0.65 && voiced.length > 0) {
+      notes.push(note((voiced[0] ?? 60) - 12, time, phraseLength, clamp(strumVelocity * 0.7, 0.2, 0.6)));
     }
   }
 
@@ -1832,26 +1987,89 @@ function generateTextureNotes(
   const phraseSpan = track.type === 'strings' || section.section === 'intro' || section.section === 'outro' ? 2 : 1;
   const isPadFamily = track.type === 'pads' || track.type === 'synth';
 
+  // Add texture style variations
+  const textureStyle = pickVariation(
+    ['block', 'swells', 'tremolo', 'staccato'] as const,
+    _genToken,
+    `texture-style:${track.type}:${section.section}`
+  );
+  const swellIntensity = deterministicRange(`${_genToken}:swell:${track.type}:${section.section}`, 0.3, 0.6);
+
   for (let bar = 0; bar < section.barLength; bar += phraseSpan) {
     const phraseLength = Math.min(phraseSpan, section.barLength - bar);
     const chord = parseChordSymbol(progression[Math.floor(bar / 2) % progression.length] ?? progression[0] ?? `${key.tonic}m7`, key, octave);
     const voiced = voiceChord(chord, clamp(state.intensity + 0.08, 0.1, 1), `${track.type}:${section.section}:${bar}:texture`, state.harmonicStyle);
     const time = section.barStart - 1 + bar;
     const duration = padStyle.includes('slow attack') ? Math.max(1.6, phraseLength + 0.45) : Math.max(1.2, phraseLength + 0.18);
-    const textureNotes = track.type === 'strings' ? voiced.slice(-4) : voiced.slice(1, 4);
+    let textureNotes = track.type === 'strings' ? voiced.slice(-4) : voiced.slice(1, 4);
 
-    textureNotes.forEach((midi, index) => {
-      notes.push(note(
-        isPadFamily ? midi + 12 : midi,
-        time,
-        duration,
-        clamp((velocities[index] ?? velocities[velocities.length - 1] ?? 0.26) * (track.type === 'strings' ? 1.08 : 1), 0.18, 0.88)
-      ));
-    });
+    // Randomly drop texture notes for variety
+    if (deterministicUnit(`${_genToken}:tex-drop:${track.type}:${section.section}:${bar}`) > 0.4) {
+      textureNotes = textureNotes.slice(0, -1);
+    }
+
+    if (textureStyle === 'swells') {
+      // Volume swells - notes spread over time
+      const swellDuration = duration * swellIntensity;
+      textureNotes.forEach((midi, index) => {
+        const swellDelay = index * 0.08;
+        notes.push(note(
+          isPadFamily ? midi + 12 : midi,
+          time + swellDelay,
+          swellDuration - swellDelay,
+          clamp((velocities[index] ?? velocities[velocities.length - 1] ?? 0.26) * 0.7, 0.12, 0.72)
+        ));
+      });
+    } else if (textureStyle === 'tremolo') {
+      // Tremolo pattern - rapid repeats
+      const tremoloRate = 8;
+      for (let t = 0; t < duration; t += 1 / tremoloRate) {
+        textureNotes.forEach((midi, index) => {
+          notes.push(note(
+            isPadFamily ? midi + 12 : midi,
+            time + t,
+            1 / tremoloRate * 0.8,
+            clamp((velocities[index] ?? velocities[velocities.length - 1] ?? 0.26) * (1 - t * 0.2), 0.18, 0.88)
+          ));
+        });
+      }
+    } else if (textureStyle === 'staccato') {
+      // Short, detached notes
+      textureNotes.forEach((midi, index) => {
+        notes.push(note(
+          isPadFamily ? midi + 12 : midi,
+          time + index * 0.12,
+          0.12,
+          clamp((velocities[index] ?? velocities[velocities.length - 1] ?? 0.26) * 1.2, 0.22, 0.92)
+        ));
+      });
+    } else {
+      // Block chords (default)
+      textureNotes.forEach((midi, index) => {
+        notes.push(note(
+          isPadFamily ? midi + 12 : midi,
+          time,
+          duration,
+          clamp((velocities[index] ?? velocities[velocities.length - 1] ?? 0.26) * (track.type === 'strings' ? 1.08 : 1), 0.18, 0.88)
+        ));
+      });
+    }
 
     if (track.type === 'strings' && section.section === 'chorus') {
       voiced.slice(-2).forEach((midi, index) => {
         notes.push(note(midi + 12, time + Math.max(0.25, phraseLength - 0.4), 0.28, clamp((velocities[index] ?? 0.32) + 0.08, 0.2, 0.82)));
+      });
+    }
+
+    // Add octave doubling for richness
+    if (deterministicUnit(`${_genToken}:tex-octave:${track.type}:${section.section}:${bar}`) > 0.55) {
+      textureNotes.slice(0, 2).forEach((midi, index) => {
+        notes.push(note(
+          midi + 12,
+          time + index * 0.05,
+          duration,
+          clamp((velocities[index] ?? 0.3) * 0.5, 0.12, 0.6)
+        ));
       });
     }
   }
@@ -1867,6 +2085,14 @@ function generateAmbientNotes(
 ): MidiNoteEvent[] {
   const notes: MidiNoteEvent[] = [];
 
+  // Add ambient style variations
+  const ambientStyle = pickVariation(
+    ['pad', 'drone', 'bell', 'wind'] as const,
+    _genToken,
+    `ambient-style:${section.section}`
+  );
+  const ambientDensity = deterministicRange(`${_genToken}:ambient-density:${section.section}`, 0.3, 0.7);
+
   for (let bar = 0; bar < section.barLength; bar += 2) {
     const phraseLength = Math.min(2, section.barLength - bar);
     const symbol = progression[Math.floor(bar / 2) % progression.length] ?? progression[0] ?? `${key.tonic}m7`;
@@ -1878,9 +2104,35 @@ function generateAmbientNotes(
     );
     const time = section.barStart - 1 + bar;
 
-    [voiced[0], voiced[2], voiced[voiced.length - 1]].filter((midi): midi is number => typeof midi === 'number').forEach((midi, index) => {
-      notes.push(note(midi + (index === 2 ? 12 : 0), time, Math.max(1.6, phraseLength + 0.6), clamp(0.2 + state.noteDensity * 0.08 - index * 0.02, 0.16, 0.42)));
-    });
+    if (ambientStyle === 'bell') {
+      // Bell-like pattern with decay
+      [voiced[0], voiced[2], voiced[voiced.length - 1]].filter((midi): midi is number => typeof midi === 'number').forEach((midi, index) => {
+        const bellTime = time + (index === 2 ? 0.25 : index * 0.15);
+        notes.push(note(midi + (index === 2 ? 12 : 0), bellTime, Math.max(0.5, phraseLength * 0.7), clamp(0.28 + state.noteDensity * 0.12, 0.18, 0.52)));
+      });
+    } else if (ambientStyle === 'wind') {
+      // Wind-like random high notes
+      if (deterministicUnit(`${_genToken}:wind:${section.section}:${bar}`) > ambientDensity && voiced[0] !== undefined) {
+        const windMidi = (voiced[0] ?? 60) + 24 + Math.floor(deterministicUnit(`${_genToken}:wind-note:${section.section}:${bar}`) * 12);
+        notes.push(note(clamp(windMidi, 72, 96), time, Math.max(1.0, phraseLength), clamp(0.12 + state.noteDensity * 0.06, 0.08, 0.28)));
+      }
+      // Basic pad underneath
+      [voiced[0], voiced[voiced.length - 1]].filter((midi): midi is number => typeof midi === 'number').forEach((midi) => {
+        notes.push(note(midi, time, Math.max(1.6, phraseLength + 0.6), clamp(0.18 + state.noteDensity * 0.08, 0.12, 0.38)));
+      });
+    } else if (ambientStyle === 'drone') {
+      // Sustained drone with slight pitch movement
+      [voiced[0]].filter((midi): midi is number => typeof midi === 'number').forEach((midi) => {
+        notes.push(note(midi, time, Math.max(1.8, phraseLength + 0.8), clamp(0.22 + state.noteDensity * 0.1, 0.14, 0.44)));
+        // Add subtle octave above
+        notes.push(note(midi + 12, time + 0.3, Math.max(1.4, phraseLength + 0.4), clamp(0.14 + state.noteDensity * 0.06, 0.1, 0.32)));
+      });
+    } else {
+      // Default pad style
+      [voiced[0], voiced[2], voiced[voiced.length - 1]].filter((midi): midi is number => typeof midi === 'number').forEach((midi, index) => {
+        notes.push(note(midi + (index === 2 ? 12 : 0), time, Math.max(1.6, phraseLength + 0.6), clamp(0.2 + state.noteDensity * 0.08 - index * 0.02, 0.16, 0.42)));
+      });
+    }
   }
 
   return notes;
@@ -1905,12 +2157,12 @@ function generateFxNotes(section: ArrangementSectionConfig, state: TrackGenerati
 function humanizeClipNotes(track: Track, section: ArrangementSectionConfig, state: TrackGenerationState, notes: MidiNoteEvent[]): MidiNoteEvent[] {
   const swing = state.recipe.drumPattern?.swing ?? sectionSwing(section.section, state.intensity, state.noteDensity);
   const rhythmTrack = track.type === 'drums' || track.type === 'percussion';
-  const velocityVariation = rhythmTrack ? 0.055 : track.type === 'bass' ? 0.042 : track.type === 'lead' ? 0.04 : 0.035;
-  const timingVariation = rhythmTrack ? 0.01 : track.type === 'bass' ? 0.008 : track.type === 'ambient' ? 0.004 : 0.006;
+  const velocityVariation = rhythmTrack ? 0.12 : track.type === 'bass' ? 0.10 : track.type === 'lead' ? 0.08 : 0.08;
+  const timingVariation = rhythmTrack ? 0.022 : track.type === 'bass' ? 0.018 : track.type === 'ambient' ? 0.008 : 0.015;
 
   return applyGrooveHumanization(notes, {
     seed: `${track.id}:${section.section}:${section.barStart}`,
-    swing: rhythmTrack ? swing : swing * 0.55,
+    swing: rhythmTrack ? swing : swing * 0.85,
     velocityVariation,
     timingVariation
   });
