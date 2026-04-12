@@ -1,16 +1,15 @@
 import { useState } from 'react';
 import {
-  ChevronLeft,
   Disc3,
   FileMusic,
   Music,
-  Waves
+  Waves,
+  X
 } from 'lucide-react';
 
 import { useLibraryStore } from '@/hooks/useLibraryStore';
 import type { TrackType } from '@common/types';
 import { cn } from '@/lib/utils';
-import { PanelSurface } from '@/components/layout/PanelSurface';
 import { InstrumentList } from './InstrumentList';
 import { SampleList } from './SampleList';
 import { MidiClipList } from './MidiClipList';
@@ -31,39 +30,26 @@ interface LibraryPanelProps {
 }
 
 export function LibraryPanel({ onAddTrack, onDropMidiClip }: LibraryPanelProps) {
-  const isLibraryOpen = useLibraryStore((s) => s.isLibraryOpen);
   const toggleLibrary = useLibraryStore((s) => s.toggleLibrary);
   const [activeTab, setActiveTab] = useState<LibraryTab>('instruments');
 
-  if (!isLibraryOpen) {
-    return (
-      <button
-        onClick={toggleLibrary}
-        className="absolute left-2 top-1/2 z-10 flex size-8 -translate-y-1/2 items-center justify-center rounded-[10px] border border-white/8 bg-black/20 text-muted-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.03)] backdrop-blur-sm transition-colors hover:bg-white/[0.06] hover:text-foreground"
-        title="Open Library"
-      >
-        <ChevronLeft className="size-4 rotate-180" />
-      </button>
-    );
-  }
-
   return (
-    <div className="flex h-full w-[280px] shrink-0 flex-col">
-      <PanelSurface className="flex flex-1 flex-col overflow-hidden rounded-lg border border-white/8 bg-[rgba(15,15,18,0.8)] backdrop-blur-xl">
-        <div className="flex items-center justify-between border-b border-white/8 px-3 py-2.5">
+    <div className="flex h-full w-[280px] shrink-0 flex-col bg-[#111317]">
+      <div className="flex flex-1 flex-col overflow-hidden">
+        <div className="flex items-center justify-between border-b border-white/[0.06] px-3 py-2.5">
           <h2 className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
             Library
           </h2>
           <button
             onClick={toggleLibrary}
-            className="flex size-5 items-center justify-center rounded-[4px] text-muted-foreground/60 transition-colors hover:bg-white/[0.06] hover:text-foreground"
-            title="Collapse Library"
+            className="flex size-7 items-center justify-center rounded-md border border-white/[0.08] bg-black/20 text-muted-foreground/70 transition-colors hover:bg-white/[0.06] hover:text-foreground"
+            title="Close Library"
           >
-            <ChevronLeft className="size-3" />
+            <X className="size-3.5" />
           </button>
         </div>
 
-        <div className="flex border-b border-white/8">
+        <div className="flex border-b border-white/[0.06]">
           {TABS.map(({ id, label, icon: Icon }) => (
             <button
               key={id}
@@ -103,7 +89,7 @@ export function LibraryPanel({ onAddTrack, onDropMidiClip }: LibraryPanelProps) 
             }} />
           )}
         </div>
-      </PanelSurface>
+      </div>
     </div>
   );
 }
