@@ -78,25 +78,34 @@ function chooseRhythm(
   mood: GeneratorMood,
   seed: string
 ): TrackType[] {
+  // Bollywood and world styles always include percussion as a core element
+  const isRhythmicStyle = style === 'bollywood' || style === 'world';
+  
+  // For intro/outro in rhythmic styles, include sparse percussion
   if (section === 'intro' || section === 'outro') {
+    if (isRhythmicStyle) {
+      return ['percussion'];
+    }
     return [];
   }
 
   if (section === 'bridge') {
     // Bridges are sparse — no drums in cinematic emotional contexts
     if (style === 'cinematic' && mood === 'emotional') {
-      return [];
+      return isRhythmicStyle ? ['percussion'] : [];
     }
-    return [];   // Bridges default to no drums; callers can override
+    // Bollywood/world always have percussion in bridge for rhythmic continuity
+    if (isRhythmicStyle) {
+      return ['percussion'];
+    }
+    return [];
   }
 
   const rhythm: TrackType[] = ['drums'];
 
-  // Add optional percussion in chorus / energetic moods only
-  if (
-    section === 'chorus' &&
-    (mood === 'energetic' || (hashSeed(`${seed}:perc`) % 100) > 60)
-  ) {
+  // Bollywood/World styles always include percussion
+  // Other styles add optional percussion in chorus / energetic moods
+  if (isRhythmicStyle || (section === 'chorus' && (mood === 'energetic' || (hashSeed(`${seed}:perc`) % 100) > 60))) {
     rhythm.push('percussion');
   }
 

@@ -398,14 +398,33 @@ export function applyAIPlan(project: MusicProject, plan: AIProjectPlan): MusicPr
 }
 
 function materializePlanProject(sourceProject: MusicProject, generatedProject: MusicProject): AIPlanExecutionResult {
+  console.log('[TrackSystem] materializePlanProject START');
+  console.log('  generatedProject tracks BEFORE buildAIPlan:', generatedProject.tracks.length);
+  for (const track of generatedProject.tracks) {
+    console.log(`    - ${track.name} (${track.type}) clips=${track.midiData?.clips?.length ?? 0}`);
+  }
+  
   const plan = buildAIPlan(generatedProject);
+  
+  console.log('[TrackSystem] plan.tracks after buildAIPlan:', plan.tracks.length);
+  for (const track of plan.tracks) {
+    console.log(`    - ${track.name} (${track.trackType})`);
+  }
+  
+  console.log('[TrackSystem] sourceProject tracks:', sourceProject.tracks.length);
+
+  const finalProject = generatedProject.tracks.length > 0
+    ? generatedProject
+    : applyAIPlan(generatedProject, plan);
+
+  console.log('[TrackSystem] final project tracks:', finalProject.tracks.length);
+  for (const track of finalProject.tracks) {
+    console.log(`  - ${track.name} (${track.type})`);
+  }
 
   return {
     plan,
-    project: applyAIPlan({
-      ...generatedProject,
-      tracks: sourceProject.tracks
-    }, plan)
+    project: finalProject
   };
 }
 
@@ -415,13 +434,33 @@ export function createSong(
   additionalActions: MusicAction[] = [],
   options: ApplyActionsOptions = {}
 ): AIPlanExecutionResult {
+  console.log('[TRACE:aiPlan.createSong] START');
+  console.log('[TRACE:aiPlan.createSong] params.tracks:', JSON.stringify(params.tracks));
+  console.log('[TRACE:aiPlan.createSong] params.instruments:', JSON.stringify(params.instruments));
+  
   const baseProject = createProject(params, project);
+  console.log('[TRACE:aiPlan.createSong] baseProject created, tracks:', baseProject.tracks.length);
+  
   const generatedProject = applyActionsToProject(baseProject, [
     { type: 'create_song', parameters: params },
     ...additionalActions
   ], options);
+  
+  console.log('[TRACE:aiPlan.createSong] after applyActionsToProject:');
+  console.log('  tracks count:', generatedProject.tracks.length);
+  for (const track of generatedProject.tracks) {
+    console.log(`  - "${track.name}" (type=${track.type})`);
+  }
 
-  return materializePlanProject(baseProject, generatedProject);
+  const result = materializePlanProject(baseProject, generatedProject);
+  
+  console.log('[TRACE:aiPlan.createSong] final result project tracks:', result.project.tracks.length);
+  for (const track of result.project.tracks) {
+    console.log(`  - "${track.name}" (type=${track.type})`);
+  }
+  console.log('[TRACE:aiPlan.createSong] END');
+
+  return result;
 }
 
 export function executeAIPlan(

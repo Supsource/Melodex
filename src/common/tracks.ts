@@ -37,7 +37,11 @@ export function syncProjectTracks(project: MusicProject): MusicProject {
 }
 
 export function shouldDisplayTrack(track: Track): boolean {
-  return Boolean(track.userCreated) || getTrackClips(track).length > 0;
+  const hasClips = getTrackClips(track).length > 0;
+  const isUserCreated = Boolean(track.userCreated);
+  const hasMidiData = Boolean(track.midiData);
+  
+  return isUserCreated || hasClips || hasMidiData;
 }
 
 export function cleanupProjectTracks(project: MusicProject): MusicProject {

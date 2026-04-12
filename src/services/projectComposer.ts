@@ -101,6 +101,145 @@ function cloneProject(project: MusicProject): MusicProject {
   return structuredClone(project);
 }
 
+const TRACK_TYPE_TO_INSTRUMENTS: Record<MusicStyle, Record<string, string[]>> = {
+  bollywood: {
+    drums: ['tabla'],
+    percussion: ['dholak'],
+    bass: ['harmonium'],
+    piano: ['harmonium'],
+    lead: ['sitar', 'bansuri'],
+    strings: ['velvet_strings'],
+    ambient: ['tanpura'],
+    pads: ['ambient_pad'],
+    guitar: ['acoustic_guitar'],
+    fx: [],
+    vocals: [],
+    other: ['tabla']
+  },
+  lofi: {
+    drums: ['lofi_drums'],
+    percussion: ['lofi_drums'],
+    bass: ['warm_bass'],
+    piano: ['rhodes'],
+    lead: ['bell_lead'],
+    strings: [],
+    ambient: ['ambient_haze'],
+    pads: ['warm_pad'],
+    guitar: ['lofi_guitar'],
+    fx: [],
+    vocals: [],
+    other: ['lofi_drums']
+  },
+  hiphop: {
+    drums: ['boom_bap_drums'],
+    percussion: ['trap_drums'],
+    bass: ['sub_bass'],
+    piano: ['rhodes'],
+    lead: ['trap_lead', 'bell_lead'],
+    strings: [],
+    ambient: ['motion_pad'],
+    pads: ['motion_pad'],
+    guitar: ['electric_guitar'],
+    fx: [],
+    vocals: [],
+    other: ['boom_bap_drums']
+  },
+  edm: {
+    drums: ['house_drums'],
+    percussion: ['trap_drums'],
+    bass: ['future_bass'],
+    piano: ['analog_synth'],
+    lead: ['supersaw', 'trap_lead'],
+    strings: [],
+    ambient: ['riser'],
+    pads: ['sidechain_pad'],
+    guitar: [],
+    fx: ['riser'],
+    vocals: [],
+    other: ['house_drums']
+  },
+  cinematic: {
+    drums: ['cinematic_drums'],
+    percussion: ['cinematic_drums'],
+    bass: ['upright_bass'],
+    piano: ['grand_piano'],
+    lead: ['cinematic_brass'],
+    strings: ['cinematic_strings'],
+    ambient: ['dark_pad'],
+    pads: ['dark_pad'],
+    guitar: ['electric_guitar'],
+    fx: [],
+    vocals: ['male_choir'],
+    other: ['cinematic_drums']
+  },
+  jazz: {
+    drums: ['jazz_drums'],
+    percussion: ['jazz_drums'],
+    bass: ['upright_bass'],
+    piano: ['grand_piano'],
+    lead: ['jazz_saxophone'],
+    strings: ['chamber_strings'],
+    ambient: ['ambient_haze'],
+    pads: [],
+    guitar: ['jazz_guitar'],
+    fx: [],
+    vocals: [],
+    other: ['jazz_drums']
+  },
+  rock: {
+    drums: ['rock_drums'],
+    percussion: ['rock_drums'],
+    bass: ['electric_guitar'],
+    piano: ['grand_piano'],
+    lead: ['electric_guitar'],
+    strings: ['cinematic_brass'],
+    ambient: [],
+    pads: [],
+    guitar: ['electric_guitar'],
+    fx: [],
+    vocals: [],
+    other: ['rock_drums']
+  },
+  ambient: {
+    drums: [],
+    percussion: [],
+    bass: ['warm_bass'],
+    piano: ['grand_piano'],
+    lead: ['bansuri'],
+    strings: ['cinematic_strings'],
+    ambient: ['evolving_pad'],
+    pads: ['glass_pad'],
+    guitar: ['acoustic_guitar'],
+    fx: ['space_drone'],
+    vocals: [],
+    other: ['glass_pad']
+  },
+  world: {
+    drums: ['dholak'],
+    percussion: ['dholak'],
+    bass: ['upright_bass'],
+    piano: ['harmonium'],
+    lead: ['bansuri'],
+    strings: ['velvet_strings'],
+    ambient: ['ocean_waves'],
+    pads: ['ambient_pad'],
+    guitar: ['acoustic_guitar'],
+    fx: [],
+    vocals: [],
+    other: ['dholak']
+  }
+};
+
+function convertTrackTypeToInstrument(trackType: string, style: MusicStyle): { instrument: string; name: string } {
+  const styleInstruments = TRACK_TYPE_TO_INSTRUMENTS[style] ?? TRACK_TYPE_TO_INSTRUMENTS.lofi;
+  const instrumentList = styleInstruments[trackType] ?? styleInstruments.other ?? ['lofi_drums'];
+  const instrument = instrumentList[0] ?? 'lofi_drums';
+  return {
+    instrument,
+    name: humanizeLabel(instrument.replace(/_/g, ' '))
+  };
+}
+
 const INSTRUMENT_NAME_MAP: Record<string, { trackType: TrackType; name: string }> = {
   tabla: { trackType: 'percussion', name: 'Tabla' },
   dholak: { trackType: 'percussion', name: 'Dholak' },
@@ -284,17 +423,20 @@ function normalizeTrackType(value: unknown): TrackType {
   if (lowered.includes('bass guitar')) return 'bass';
   if (lowered.includes('drum') || lowered.includes('beat')) return 'drums';
   if (lowered.includes('perc') || lowered.includes('shaker') || lowered.includes('rim') || lowered.includes('tamb')) return 'percussion';
+  if (lowered.includes('tabla') || lowered.includes('dholak') || lowered.includes('dhol')) return 'percussion';
   if (lowered.includes('bass')) return 'bass';
   if (lowered.includes('violin')) return 'violin';
   if (lowered.includes('cello')) return 'cello';
   if (lowered.includes('organ')) return 'organ';
+  if (lowered.includes('harmonium')) return 'piano';
   if (lowered.includes('pluck')) return 'pluck';
-  if (lowered.includes('piano') || lowered.includes('key') || lowered.includes('chord')) return 'piano';
+  if (lowered.includes('piano') || lowered.includes('key') || lowered.includes('chord') || lowered.includes('rhodes') || lowered.includes('wurlitzer')) return 'piano';
   if (lowered.includes('pad')) return 'pads';
   if (lowered.includes('lead') || lowered.includes('melody') || lowered.includes('hook')) return 'lead';
   if (lowered.includes('guitar') || lowered.includes('strum') || lowered.includes('pluck')) return 'guitar';
+  if (lowered.includes('sitar') || lowered.includes('bansuri') || lowered.includes('shehnai') || lowered.includes('sarangi')) return 'lead';
   if (lowered.includes('string')) return 'strings';
-  if (lowered.includes('ambient') || lowered.includes('atmos') || lowered.includes('drone')) return 'ambient';
+  if (lowered.includes('ambient') || lowered.includes('atmos') || lowered.includes('drone') || lowered.includes('tanpura')) return 'ambient';
   if (lowered.includes('vocal')) return 'vocals';
   if (lowered.includes('fx') || lowered.includes('texture')) return 'fx';
   if (lowered.includes('synth')) return 'synth';
@@ -743,7 +885,8 @@ function createTrackWithName(
   }
 
   const baseTrack = createDefaultTrack(type, style);
-  const inferred = inferTrackRole(name);
+  console.log('[TRACE:createTrackWithName] baseTrack.name:', baseTrack.name);
+  
   const newTrack: Track = {
     ...baseTrack,
     id: crypto.randomUUID(),
@@ -755,10 +898,9 @@ function createTrackWithName(
 
   project.tracks = [...project.tracks, newTrack];
   
-  console.log('[TrackBuilder] Created track:', {
+  console.log('[TRACE:createTrackWithName] Created track:', {
     name: newTrack.name,
-    type: newTrack.type,
-    inferredType: inferred.trackType
+    type: newTrack.type
   });
 
   return newTrack;
@@ -796,7 +938,13 @@ function inferCreateSongTrackTypes(
   project: MusicProject,
   parameters: Record<string, unknown>
 ): InferredTrack[] {
+  console.log('[TRACE:inferCreateSongTrackTypes] START');
+  console.log('[TRACE:inferCreateSongTrackTypes] parameters.tracks:', JSON.stringify(parameters.tracks));
+  console.log('[TRACE:inferCreateSongTrackTypes] parameters.instruments:', JSON.stringify(parameters.instruments));
+  
   const requestedStyle = normalizeStyle(parameters.genre ?? parameters.style ?? project.metadata.style);
+
+  console.log('[TRACE:inferCreateSongTrackTypes] genre:', requestedStyle);
 
   const stringTracks = extractStringTracks(parameters.tracks);
   const stringInstruments = extractStringTracks(parameters.instruments);
@@ -805,15 +953,24 @@ function inferCreateSongTrackTypes(
     ...normalizeTrackDirectives(parameters.instruments)
   ];
 
+  console.log('[TRACE:inferCreateSongTrackTypes] stringTracks:', stringTracks);
+  console.log('[TRACE:inferCreateSongTrackTypes] stringInstruments:', stringInstruments);
+  console.log('[TRACE:inferCreateSongTrackTypes] objectTracks:', objectTracks.length);
+  for (const obj of objectTracks) {
+    console.log('  object directive:', JSON.stringify(obj));
+  }
+
   const inferred: InferredTrack[] = [];
 
   for (const track of stringTracks) {
     const { trackType, name } = inferTrackRole(track);
+    console.log(`[TRACE:inferCreateSongTrackTypes] string track "${track}" -> type: ${trackType}, name: ${name}`);
     inferred.push({ trackType, instrumentName: name });
   }
 
   for (const track of stringInstruments) {
     const { trackType, name } = inferTrackRole(track);
+    console.log(`[TRACE:inferCreateSongTrackTypes] string instrument "${track}" -> type: ${trackType}, name: ${name}`);
     if (!inferred.some(t => t.trackType === trackType && t.instrumentName === name)) {
       inferred.push({ trackType, instrumentName: name });
     }
@@ -828,21 +985,30 @@ function inferCreateSongTrackTypes(
         : undefined;
     if (instrumentStr) {
       const { trackType, name } = inferTrackRole(instrumentStr);
+      console.log(`[TRACE:inferCreateSongTrackTypes] Object directive instrument "${instrumentStr}" -> type: ${trackType}, name: ${name}`);
       if (!inferred.some(t => t.trackType === trackType && t.instrumentName === name)) {
         inferred.push({ trackType, instrumentName: name });
       }
     } else if (!inferred.some(t => t.trackType === directive.trackType)) {
-      inferred.push({ trackType: directive.trackType, instrumentName: humanizeLabel(directive.trackType) });
+      const converted = convertTrackTypeToInstrument(directive.trackType, requestedStyle);
+      console.log(`[TRACE:inferCreateSongTrackTypes] Converting trackType "${directive.trackType}" to instrument "${converted.instrument}" for style "${requestedStyle}"`);
+      const { trackType } = inferTrackRole(converted.instrument);
+      if (!inferred.some(t => t.instrumentName === converted.name)) {
+        inferred.push({ trackType, instrumentName: converted.name });
+      }
     }
   }
 
+  console.log('[TRACE:inferCreateSongTrackTypes] Final inferred:', inferred.length, 'tracks');
   if (inferred.length > 0) {
-    console.log('[TrackBuilder] Creating tracks:');
     for (const track of inferred) {
-      console.log(`  - ${track.instrumentName} (${track.trackType})`);
+      console.log(`  - "${track.instrumentName}" (type=${track.trackType})`);
     }
+    console.log('[TRACE:inferCreateSongTrackTypes] END - returning inferred tracks');
     return inferred;
   }
+
+  console.log('[TRACE:inferCreateSongTrackTypes] No explicit tracks, falling back to implicit tracks');
 
   const impliedInferred = new Set<TrackType>();
 
@@ -1339,6 +1505,10 @@ export function applyActionsToProject(
 
     switch (action.type) {
       case 'create_song': {
+        console.log('[TRACE:applyActionsToProject] create_song case START');
+        console.log('[TRACE:applyActionsToProject] parameters.tracks:', JSON.stringify(parameters.tracks));
+        console.log('[TRACE:applyActionsToProject] parameters.instruments:', JSON.stringify(parameters.instruments));
+        
         projectState = applyActionToState(projectState, parameters);
         const instrumentForType = new Map<TrackType, SelectedInstrument>(
           pickStyleInstruments(projectState.style, generationToken, options.userPrompt ?? '').map((entry) => [entry.type, entry] as const)
@@ -1354,11 +1524,17 @@ export function applyActionsToProject(
         }
 
         const instruments = inferCreateSongTrackTypes(nextProject, parameters);
+        console.log('[TRACE:applyActionsToProject] inferCreateSongTrackTypes returned:', instruments.length, 'tracks');
+        for (const inf of instruments) {
+          console.log(`  - "${inf.instrumentName}" (type=${inf.trackType})`);
+        }
+        
         const instrumentTrackTypes = instruments.map(i => i.trackType);
         nextProject.tracks = nextProject.tracks.filter((track) => instrumentTrackTypes.includes(track.type));
 
         instruments.forEach((inferred) => {
           const track = createTrackWithName(nextProject, inferred.trackType, inferred.instrumentName, projectState.style);
+          console.log('[TRACE:applyActionsToProject] created track:', track.name, '(type=', track.type, ')');
           targetTrackIds.add(track.id);
           persistStateIntoTrack(track, stateFromTrack(track, projectState));
           const paletteMatch = instrumentForType.get(track.type);
