@@ -51,17 +51,17 @@ export function TimeRuler({
               width: `${barWidth}px`
             }}
           >
-            <div className="absolute inset-y-0 left-0 w-px bg-white/[0.35] transition group-hover:bg-white/[0.5]" />
+            <div className="absolute inset-y-0 left-0 w-px bg-white/[0.25] transition group-hover:bg-white/[0.4]" />
             {showBeatLines
               ? [1, 2, 3].map((beat) => (
                   <div
                     key={`ruler-beat-${barNumber}-${beat}`}
-                    className="absolute top-4 bottom-0 w-px bg-white/[0.08]"
+                    className="absolute top-4 bottom-0 w-px bg-white/[0.05]"
                     style={{ left: `${beat * beatWidth}px` }}
                   />
                 ))
               : null}
-            <span className="pointer-events-none absolute left-2 top-1.5 text-[11px] font-medium text-foreground/88 transition group-hover:text-foreground">
+            <span className="pointer-events-none absolute left-2 top-1.5 text-[12px] font-medium text-foreground/90 transition group-hover:text-foreground">
               {barNumber}
             </span>
           </button>
