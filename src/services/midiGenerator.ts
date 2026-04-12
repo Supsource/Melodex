@@ -27,7 +27,9 @@ import {
 import {
   drumPatterns,
   bassGrooves,
-  melodyMotifs
+  melodyMotifs,
+  tablaPatterns,
+  worldPercPatterns
 } from '../musicTheory';
 import { generateSectionInstrumentation } from '../musicEngine/sectionInstrumentation';
 import { pickChordProgression } from '../musicEngine/generationVariation';
@@ -40,6 +42,24 @@ let _genToken = 'init';
 
 /** Core melodic motif for the current song — all sections derive from this. */
 let _themeMotif: number[] = [0, 2, 4, 7];
+
+/** Per-section motifs — different motifs for different sections for more variation. */
+let _sectionMotifs: Record<ArrangementSection, number[]> = {
+  intro: [0, 2, 4],
+  verse: [0, 2, 4, 7],
+  chorus: [0, 3, 5, 7],
+  bridge: [0, 2, 1, 4],
+  outro: [0, 2, 4]
+};
+
+/** Octave offsets per section for more melodic variety. */
+let _sectionOctaveOffsets: Record<ArrangementSection, number> = {
+  intro: 0,
+  verse: 0,
+  chorus: 1,
+  bridge: -1,
+  outro: 0
+};
 
 /** Per-section energy multipliers [intro, verse, chorus, bridge, outro]. */
 let _energyCurve: number[] = [0.72, 0.86, 1.00, 0.84, 0.62];
@@ -1002,28 +1022,13 @@ function motifShapes(): number[][] {
 }
 
 /**
- * Derive the section's melodic motif from the song's theme motif.
- * Each section transforms the theme differently to create musical development
- * while keeping all sections sonically related.
+ * Get melodic motif for a section with per-section variation and octave offsets.
+ * Each section uses its own motif from _sectionMotifs and may be transposed by octave.
  */
 function getSectionMotif(section: ArrangementSection): number[] {
-  switch (section) {
-    case 'chorus':
-      // Transpose up: higher chord-degree indices create a brighter, lifted feel
-      return _themeMotif.map((d) => d + 2);
-    case 'bridge':
-      // Reverse: creates a contrasting, reflective character
-      return [..._themeMotif].reverse();
-    case 'outro':
-      // Shorten: sparse callback to the opening theme
-      return _themeMotif.slice(0, Math.max(2, Math.ceil(_themeMotif.length / 2)));
-    case 'intro':
-      // Just the first two notes: a hint of the theme, not the full statement
-      return _themeMotif.slice(0, Math.min(2, _themeMotif.length));
-    default:
-      // Verse: theme as-is — the foundational statement
-      return [..._themeMotif];
-  }
+  const motif = _sectionMotifs[section] ?? _themeMotif;
+  const octaveOffset = _sectionOctaveOffsets[section] ?? 0;
+  return motif.map((d) => d + (octaveOffset * 12));
 }
 
 /** Per-section note density gates (0–1) to prevent melody overcrowding. */
@@ -1077,6 +1082,9 @@ function generateMelodicMotif(
 
     // ── Rhythm shape (per phrase, not per note) ──────────────────────────
     const rhythmShape = pickVariation(MELODY_RHYTHM_SHAPES, _genToken, `rhythm:${trackFlavor}:${section.section}:${phraseBar}`);
+    
+    // Get octave offset for this section to add melodic variety
+    const sectionOctaveOffset = (_sectionOctaveOffsets[section.section] ?? 0) * 12;
 
     motif.forEach((degree, index) => {
       const beatOffset = rhythmShape[index % rhythmShape.length] ?? index * 0.5;
@@ -1089,6 +1097,12 @@ function generateMelodicMotif(
 
       let midi = source[degree % source.length] ?? source[0] ?? 60;
       if (trackFlavor === 'lead') midi += 12;
+      // Apply section-specific octave offset for variation
+      midi += sectionOctaveOffset;
+      // Add phrase-level octave variation for additional variety
+      if (phraseIndex > 0 && deterministicUnit(`${_genToken}:phrase-octave:${section.section}:${phraseIndex}`) > 0.7) {
+        midi += 12;
+      }
 
       const noteTime = section.barStart - 1 + phraseBar + beatOffset;
       const noteVel = clamp(baseVelocity + state.intensity * 0.1 - index * 0.02, 0.24, 0.86);
@@ -1628,35 +1642,142 @@ function generateLeadNotes(
 
 function generatePercussionNotes(section: ArrangementSectionConfig, state: TrackGenerationState): MidiNoteEvent[] {
   const notes: MidiNoteEvent[] = [];
-  const shakerStep = state.noteDensity > 0.7 ? 0.25 : 0.5;
-  const includeTambourine = section.section === 'chorus' || (section.section === 'verse' && state.intensity > 0.78);
-
-  for (let bar = 0; bar < section.barLength; bar += 1) {
-    const barTime = section.barStart - 1 + bar;
-
-    for (let step = 0; step < 4; step += shakerStep) {
-      notes.push(note(54, barTime + beatStepToBars(swingTime(step, 0.04)), 0.04, clamp(0.28 + state.noteDensity * 0.18, 0.18, 0.64)));
-    }
-
-    if (section.section !== 'intro' && section.section !== 'outro') {
-      notes.push(note(37, barTime + beatStepToBars(1.5), 0.04, clamp(0.24 + state.intensity * 0.1, 0.18, 0.58)));
-    }
-
-    if (includeTambourine && bar % 2 === 1) {
-      notes.push(note(56, barTime + beatStepToBars(3.5), 0.08, clamp(0.3 + state.intensity * 0.12, 0.22, 0.68)));
-    }
-
-    const isFillBar = (bar + 1) % 8 === 0;
-    if (isFillBar && deterministicUnit(`${section.section}:${bar}:perc-fill`) > 0.32) {
-      [3.25, 3.5, 3.75].forEach((step, index) => {
-        notes.push(note(
-          index === 2 ? 56 : 37,
-          barTime + beatStepToBars(swingTime(step, 0.04)),
-          0.05,
-          clamp(0.26 + state.drumComplexity * 0.16 - index * 0.02, 0.18, 0.66)
-        ));
+  const style = state.style;
+  const isBollywood = style === 'bollywood' || style === 'world';
+  
+  // Tabla-specific MIDI pitches (using GM percussion map equivalents)
+  // 38 = Dayan (tabla right head) - bass-like
+  // 45 = Bayan (tabla left head) - bass resonance
+  // 47 = High Timbale (tabla high)
+  // 56 = Cowbell (tabla chaati/slide)
+  const TABLA_DAYAN = 38;
+  const TABLA_BAYAN = 45;
+  const TABLA_HIGH = 47;
+  const TABLA_CHAATI = 56;
+  
+  // Generic world percussion pitches
+  const SHAKER = 54;
+  const LOW_CONGA = 37;
+  const HI_AGOGO = 56;
+  
+  if (isBollywood) {
+    // Bollywood/Tabla patterns
+    // Select pattern based on section and density
+    const patternType = pickVariation(
+      ['dha', 'keherwa', 'dadra', 'rupak'] as const,
+      _genToken,
+      `tabla-pattern:${section.section}:${state.intensity}`
+    );
+    const patternPool = tablaPatterns[patternType] ?? tablaPatterns.dha;
+    
+    const density = state.noteDensity;
+    const complexity = state.drumComplexity;
+    
+    for (let bar = 0; bar < section.barLength; bar += 1) {
+      const barTime = section.barStart - 1 + bar;
+      const barPattern = pickVariation(patternPool, _genToken, `tabla:${section.section}:${style}:${bar}`);
+      
+      // Map pattern steps to tabla strikes
+      barPattern.forEach((step, index) => {
+        const swingOffset = 0.04;
+        const swungStep = swingTime(step, swingOffset);
+        const time = barTime + beatStepToBars(swungStep);
+        
+        // Alternate between different tabla sounds for variation
+        const soundIndex = index % 4;
+        let midiPitch: number;
+        let duration: number;
+        let velocity: number;
+        
+        switch (soundIndex) {
+          case 0:
+            // Dha: strong bass strike (Dayan)
+            midiPitch = TABLA_DAYAN;
+            duration = 0.08;
+            velocity = clamp(0.72 + state.intensity * 0.18, 0.5, 0.95);
+            break;
+          case 1:
+            // Tin: treble strike (Dayan with fingers)
+            midiPitch = TABLA_HIGH;
+            duration = 0.04;
+            velocity = clamp(0.58 + density * 0.2, 0.4, 0.85);
+            break;
+          case 2:
+            // Na: resonance strike (Bayan bass)
+            midiPitch = TABLA_BAYAN;
+            duration = 0.12;
+            velocity = clamp(0.62 + complexity * 0.15, 0.45, 0.88);
+            break;
+          default:
+            // Ka: slap (Bayan with palm)
+            midiPitch = TABLA_HIGH;
+            duration = 0.03;
+            velocity = clamp(0.52 + density * 0.18, 0.38, 0.78);
+        }
+        
+        notes.push(note(midiPitch, time, duration, velocity));
+        
+        // Add chaati (metallic slide) occasionally on strong beats
+        if (step % 1 === 0 && deterministicUnit(`${section.section}:${bar}:chaati`) > 0.75) {
+          notes.push(note(TABLA_CHAATI, time + 0.02, 0.06, clamp(0.42 + density * 0.12, 0.3, 0.65)));
+        }
       });
+      
+      // Add tabla fill at end of 4-bar phrases for chorus/verse
+      const isFillBar = (bar + 1) % 4 === 0;
+      if (isFillBar && (section.section === 'chorus' || section.section === 'verse') && complexity > 0.5) {
+        const fillStart = barTime + 3.5;
+        // Triplet fill: Dha-Dha-Dhin
+        notes.push(note(TABLA_DAYAN, fillStart, 0.06, clamp(0.68 + state.intensity * 0.15, 0.5, 0.9)));
+        notes.push(note(TABLA_BAYAN, fillStart + 0.15, 0.08, clamp(0.72 + state.intensity * 0.12, 0.55, 0.92)));
+        notes.push(note(TABLA_HIGH, fillStart + 0.35, 0.04, clamp(0.65 + complexity * 0.15, 0.5, 0.85)));
+      }
     }
+    
+    console.log(`[TablaPercussion] Generated ${notes.length} notes with pattern: ${patternType}`);
+  } else {
+    // Generic world percussion for other styles
+    const shakerStep = state.noteDensity > 0.7 ? 0.25 : 0.5;
+    const includeTambourine = section.section === 'chorus' || (section.section === 'verse' && state.intensity > 0.78);
+    
+    // Select world percussion pattern
+    const percType = pickVariation(['shaker', 'conga', 'djembe'] as const, _genToken, `world-perc:${section.section}`);
+    
+    for (let bar = 0; bar < section.barLength; bar += 1) {
+      const barTime = section.barStart - 1 + bar;
+      const barPattern = pickVariation(worldPercPatterns[percType], _genToken, `world:${section.section}:${bar}`);
+      
+      barPattern.forEach((step, index) => {
+        const swingOffset = 0.04;
+        const swungStep = swingTime(step % 4, swingOffset);
+        const time = barTime + beatStepToBars(swungStep);
+        
+        // Vary between shaker and conga sounds
+        const useConga = deterministicUnit(`${section.section}:${bar}:conga`) > 0.5;
+        const midiPitch = useConga ? LOW_CONGA : SHAKER;
+        const velocity = clamp(0.28 + state.noteDensity * 0.18 + (useConga ? 0.1 : 0), 0.18, 0.72);
+        
+        notes.push(note(midiPitch, time, useConga ? 0.06 : 0.04, velocity));
+      });
+
+      if (includeTambourine && bar % 2 === 1) {
+        notes.push(note(HI_AGOGO, barTime + beatStepToBars(3.5), 0.08, clamp(0.3 + state.intensity * 0.12, 0.22, 0.68)));
+      }
+
+      const isFillBar = (bar + 1) % 8 === 0;
+      if (isFillBar && deterministicUnit(`${section.section}:${bar}:perc-fill`) > 0.32) {
+        [3.25, 3.5, 3.75].forEach((step, index) => {
+          notes.push(note(
+            index === 2 ? HI_AGOGO : LOW_CONGA,
+            barTime + beatStepToBars(swingTime(step, 0.04)),
+            0.05,
+            clamp(0.26 + state.drumComplexity * 0.16 - index * 0.02, 0.18, 0.66)
+          ));
+        });
+      }
+    }
+    
+    console.log(`[WorldPercussion] Generated ${notes.length} notes with pattern: ${percType}`);
   }
 
   return notes;
@@ -2291,7 +2412,17 @@ export function generateSongStructure(
   // Derive per-song constants from the token — these give every song its unique musical identity.
   _themeMotif = pickVariation(melodyMotifs, _genToken, 'song-theme');
   _energyCurve = pickEnergyCurve(_genToken);
+  
+  // Initialize per-section motifs for more melodic variation
+  const sectionTypes: ArrangementSection[] = ['intro', 'verse', 'chorus', 'bridge', 'outro'];
+  sectionTypes.forEach((sectionKey) => {
+    _sectionMotifs[sectionKey] = pickVariation(melodyMotifs, _genToken, `section-motif:${sectionKey}`);
+    _sectionOctaveOffsets[sectionKey] = Math.floor(deterministicRange(`${_genToken}:octave:${sectionKey}`, -1, 2.999)) - 1;
+  });
+  
   console.log(`[GenerationVariation] ThemeMotif=[${_themeMotif.join(',')}] EnergyCurve=[${_energyCurve.map((v) => v.toFixed(2)).join(',')}]`);
+  console.log(`[MelodyVariation] SectionMotifs:`, _sectionMotifs);
+  console.log(`[MelodyVariation] OctaveOffsets:`, _sectionOctaveOffsets);
 
   const resolvedOptions: GenerateMidiOptions = {
     style,
@@ -2375,7 +2506,7 @@ export function generateSongStructure(
 
   const projectHasExplicitTracks = workingProject.tracks.length > 0;
 
-  const getTrackData = (trackType: TrackType) => {
+  const getTrackData = (trackType: TrackType): { track: Track; generationState: TrackGenerationState; progression: string[] } | null => {
     let track = activeTracksMap.get(trackType);
     if (!track) {
       if (projectHasExplicitTracks) {
@@ -2435,10 +2566,10 @@ export function generateSongStructure(
     return { track, generationState: trackStates.get(trackType)!, progression: trackProgressions.get(trackType)! };
   };
 
-  sections.forEach((section) => {
-    const profile = arrangementProfile(arrangementPlan, section.section);
+  sections.forEach((secConfig) => {
+    const profile = arrangementProfile(arrangementPlan, secConfig.section);
     const uniqueTypes = [...new Set(
-      (profile?.instrumentation ?? generateSectionInstrumentation(section.section, style, mood, `${_genToken}:${section.section}`))
+      (profile?.instrumentation ?? generateSectionInstrumentation(secConfig.section, style, mood, `${_genToken}:${secConfig.section}`))
         .filter(isTrackType)
     )];
 
@@ -2449,7 +2580,7 @@ export function generateSongStructure(
       }
       const { track, generationState, progression } = trackData;
 
-      const clip = buildSectionClip(track, section, generationState, key, progression, arrangementPlan);
+      const clip = buildSectionClip(track, secConfig, generationState, key, progression, arrangementPlan);
       if (!clip) {
         return;
       }
@@ -2466,7 +2597,13 @@ export function generateSongStructure(
       return track;
     }
 
-    const { generationState, progression } = getTrackData(track.type);
+    const trackData = getTrackData(track.type);
+    if (!trackData) {
+      console.log(`[MidiGenerator] Skipping MIDI generation for track: ${track.name} (no explicit definition)`);
+      return track;
+    }
+    
+    const { generationState, progression } = trackData;
     const generatedClips = generatedClipsByTrack.get(track.type) || [];
 
     const previousCount = noteCount(track.midiData?.clips ?? []);
