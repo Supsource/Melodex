@@ -1,8 +1,8 @@
+import { useEffect, useRef } from 'react';
 import { RotateCcw, Sparkles, Wand2, X } from 'lucide-react';
 
 import type { AIResponse, ChatMessage, GenerationStage } from '@common/types';
 import { Button } from '@/components/ui/button';
-import { Textarea } from '@/components/ui/textarea';
 
 interface ChatPanelProps {
   draft: string;
@@ -125,131 +125,135 @@ export function ChatPanel({
   onSend,
   projectName
 }: ChatPanelProps) {
+  const historyRef = useRef<HTMLDivElement>(null);
   const providerLabel = lastAIResponse?.provider?.toUpperCase() ?? 'AUTO';
-  const commandHistory = buildCommandHistory(messages);
+  const commandHistory = buildCommandHistory(messages).slice().reverse();
+
+  useEffect(() => {
+    if (historyRef.current) {
+      historyRef.current.scrollTop = 0;
+    }
+  }, [messages.length]);
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-[linear-gradient(180deg,#1c2025,#111317)]">
-      <div className="border-b border-white/6 px-4 py-3">
-        <div className="flex items-center justify-between gap-3">
-          <div className="min-w-0">
-            <div className="flex items-center gap-2 text-[10px] uppercase tracking-[0.24em] text-muted-foreground">
-              <Sparkles className="size-3 text-[#9ccf74]" />
-              Melodex
-            </div>
-            <div className="mt-1 truncate text-sm text-foreground/88">
-              {projectName ?? 'New session'}
-            </div>
+    <div className="flex h-full min-h-0 flex-col bg-[#111317]">
+      <div className="flex items-center justify-between border-b border-white/[0.06] px-4 py-3">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2 text-[10px] uppercase tracking-[0.24em] text-muted-foreground/70">
+            <Sparkles className="size-3 text-[#9ccf74]" />
+            Melodex
           </div>
-          <div className="flex items-center gap-2">
-            <div className="rounded-md border border-white/8 bg-black/18 px-2 py-1 text-[10px] uppercase tracking-[0.18em] text-muted-foreground">
-              {providerLabel}
-            </div>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              className="size-8 rounded-lg border border-white/8 bg-black/14 px-0 text-muted-foreground hover:bg-white/[0.06]"
-              onClick={onClose}
-              aria-label="Close prompt panel"
-            >
-              <X className="size-4" />
-            </Button>
+          <div className="mt-1 truncate text-sm text-foreground/88">
+            {projectName ?? 'New session'}
           </div>
+        </div>
+        <div className="flex items-center gap-2">
+          <div className="rounded border border-white/[0.08] bg-black/20 px-2 py-1 text-[10px] uppercase tracking-[0.18em] text-muted-foreground/70">
+            {providerLabel}
+          </div>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="size-8 rounded-lg border border-white/[0.08] bg-black/20 px-0 text-muted-foreground/70 hover:bg-white/[0.06]"
+            onClick={onClose}
+            aria-label="Close prompt panel"
+          >
+            <X className="size-4" />
+          </Button>
         </div>
       </div>
 
-      <div className="flex flex-1 min-h-0 flex-col px-4 py-4">
-        <div className="rounded-2xl border border-white/8 bg-[#0e1115] p-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.03)]">
-          <div className="mb-3 text-[10px] uppercase tracking-[0.18em] text-muted-foreground">
-            Command
+      <div 
+        ref={historyRef}
+        className="min-h-0 flex-1 space-y-5 overflow-y-auto px-4 py-4"
+      >
+        {commandHistory.map((entry) => (
+          <div key={entry.id} className="space-y-3">
+            {entry.prompt ? (
+              <div className="space-y-1">
+                <div className="text-[10px] uppercase tracking-[0.18em] text-muted-foreground/50">
+                  Prompt
+                </div>
+                <p className="whitespace-pre-wrap text-[13px] font-medium leading-relaxed text-white/85">
+                  {entry.prompt.content}
+                </p>
+              </div>
+            ) : null}
+
+            {entry.result ? (
+              <div className="space-y-3">
+                <div className="h-px bg-white/[0.08]" />
+                <div className="text-[10px] uppercase tracking-[0.22em] text-[#9ccf74]/80">
+                  Melodex
+                </div>
+                <p className="whitespace-pre-wrap text-[13px] leading-relaxed text-white/65">
+                  {entry.result.explanation ?? entry.result.content}
+                </p>
+                {entry.result.changes && entry.result.changes.length > 0 && (
+                  <div className="space-y-1.5 pt-1">
+                    <div className="text-[11px] font-medium uppercase tracking-[0.14em] text-muted-foreground/60">
+                      Changes
+                    </div>
+                    <div className="space-y-0.5 text-[12px] leading-relaxed text-white/60">
+                      {entry.result.changes.map((change, index) => (
+                        <div key={`${entry.result?.id}-change-${index}`}>• {change}</div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+                <div className="space-y-0.5 text-[11px] leading-relaxed text-muted-foreground/50">
+                  <div>Applied actions: {entry.result.actions?.length ?? 0}</div>
+                  <div>Tracks: {formatTracks(entry.result.affectedTracks)}</div>
+                  <div>Bars: {formatBars(entry.result.affectedBars)}</div>
+                </div>
+              </div>
+            ) : null}
           </div>
-          <Textarea
+        ))}
+      </div>
+
+      <div className="border-t border-white/[0.06] px-4 py-3">
+        <div className="flex flex-col gap-3">
+          <textarea
             value={draft}
             onChange={(event) => onDraftChange(event.target.value)}
-            placeholder="Type a music command to create or edit the arrangement..."
-            className="min-h-[180px] resize-none border-0 bg-transparent px-0 py-0 text-sm leading-6 text-foreground placeholder:text-muted-foreground/70 focus-visible:ring-0"
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' && !event.shiftKey && draft.trim().length > 0 && !isBusy) {
+                event.preventDefault();
+                void onSend();
+              }
+            }}
+            placeholder="Type a music command..."
+            className="min-h-[80px] w-full resize-none rounded-md border border-white/[0.08] bg-black/35 px-3 py-2.5 text-[13px] leading-relaxed text-white/85 placeholder:text-white/30 focus:border-white/[0.15] focus:outline-none focus:ring-0"
           />
-        </div>
-
-        <div className="mt-3 flex items-center justify-between gap-3">
-          <div className="min-w-0 text-[11px] text-muted-foreground">
-            {statusLabel(generationStage, isBusy)}
-          </div>
-          <div className="flex shrink-0 items-center gap-2">
-            <Button
-              type="button"
-              variant="secondary"
-              disabled={isBusy}
-              onClick={() => void onRegenerate()}
-              className="h-9 rounded-xl px-3"
-            >
-              <RotateCcw className="size-3.5" />
-              Run Again
-            </Button>
-            <Button
-              type="button"
-              disabled={isBusy || draft.trim().length === 0}
-              onClick={() => void onSend()}
-              className="h-9 rounded-xl px-3"
-            >
-              <Wand2 className="size-3.5" />
-              {isBusy ? 'Running…' : 'Run'}
-            </Button>
-          </div>
-        </div>
-
-        <div className="mt-4 min-h-0 flex-1 overflow-y-auto pr-1">
-          <div className="space-y-3 pb-2">
-            {commandHistory.map((entry) => (
-              <div
-                key={entry.id}
-                className="rounded-2xl border border-white/8 bg-[#0d1116] px-4 py-4 shadow-[inset_0_1px_0_rgba(255,255,255,0.03)]"
+          
+          <div className="flex items-center justify-between gap-3">
+            <div className="min-w-0 text-[11px] text-muted-foreground/60">
+              {statusLabel(generationStage, isBusy)}
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                disabled={isBusy}
+                onClick={() => void onRegenerate()}
+                className="h-8 rounded-md border border-white/[0.08] bg-black/20 px-3 text-[11px] text-muted-foreground/70 hover:bg-white/[0.06]"
               >
-                {entry.prompt ? (
-                  <div>
-                    <div className="text-[10px] uppercase tracking-[0.18em] text-muted-foreground">
-                      Prompt
-                    </div>
-                    <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-foreground/92">
-                      {entry.prompt.content}
-                    </p>
-                  </div>
-                ) : null}
-
-                {entry.prompt && entry.result ? (
-                  <div className="my-4 border-t border-dashed border-white/10" />
-                ) : null}
-
-                {entry.result ? (
-                  <div>
-                    <div className="text-[10px] uppercase tracking-[0.22em] text-[#9ccf74]">
-                      Melodex
-                    </div>
-                    <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-foreground/92">
-                      {entry.result.explanation ?? entry.result.content}
-                    </p>
-                    {entry.result.changes && entry.result.changes.length > 0 ? (
-                      <div className="mt-4">
-                        <div className="text-[11px] font-medium uppercase tracking-[0.14em] text-muted-foreground">
-                          Changes
-                        </div>
-                        <div className="mt-2 space-y-1 text-sm leading-5 text-foreground/80">
-                          {entry.result.changes.map((change, index) => (
-                            <div key={`${entry.result?.id}-change-${index}`}>• {change}</div>
-                          ))}
-                        </div>
-                      </div>
-                    ) : null}
-                    <div className="mt-4 space-y-1 text-[11px] leading-5 text-muted-foreground">
-                      <div>Applied actions: {entry.result.actions?.length ?? 0}</div>
-                      <div>Tracks modified: {formatTracks(entry.result.affectedTracks)}</div>
-                      <div>Bars affected: {formatBars(entry.result.affectedBars)}</div>
-                    </div>
-                  </div>
-                ) : null}
-              </div>
-            ))}
+                <RotateCcw className="mr-1.5 size-3" />
+                Again
+              </Button>
+              <Button
+                type="button"
+                disabled={isBusy || draft.trim().length === 0}
+                onClick={() => void onSend()}
+                className="h-8 rounded-md bg-[#22c55e] px-4 text-[11px] font-medium text-black hover:bg-[#16a34a]"
+              >
+                <Wand2 className="mr-1.5 size-3" />
+                Run
+              </Button>
+            </div>
           </div>
         </div>
       </div>
