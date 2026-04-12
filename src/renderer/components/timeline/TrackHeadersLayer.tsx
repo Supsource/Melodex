@@ -1,7 +1,8 @@
 import { memo } from 'react';
 
 import type { Track } from '@common/types';
-
+import { useAppStore } from '@/hooks/useAppStore';
+import { Button } from '@/components/ui/button';
 import { TRACK_ROW_HEIGHT_PX } from './timelineMath';
 
 interface TrackHeadersLayerProps {
@@ -15,6 +16,9 @@ export const TrackHeadersLayer = memo(function TrackHeadersLayer({
   startIndex,
   scrollY
 }: TrackHeadersLayerProps) {
+  const toggleTrackMute = useAppStore((state) => state.toggleTrackMute);
+  const toggleTrackSolo = useAppStore((state) => state.toggleTrackSolo);
+
   return (
     <>
       {tracks.map((track, index) => (
@@ -33,12 +37,30 @@ export const TrackHeadersLayer = memo(function TrackHeadersLayer({
             </div>
           </div>
           <div className="flex gap-1">
-            <div className="rounded-sm border border-white/8 bg-black/18 px-1.5 py-0.5 text-[10px] text-muted-foreground">
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => void toggleTrackMute(track.id)}
+              className={`h-6 rounded-sm border px-1.5 py-0 text-[10px] ${
+                track.muted
+                  ? 'border-white/20 bg-white/10 text-foreground'
+                  : 'border-white/8 bg-black/18 text-muted-foreground hover:bg-white/5'
+              }`}
+            >
               M
-            </div>
-            <div className="rounded-sm border border-white/8 bg-black/18 px-1.5 py-0.5 text-[10px] text-muted-foreground">
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => void toggleTrackSolo(track.id)}
+              className={`h-6 rounded-sm border px-1.5 py-0 text-[10px] ${
+                track.solo
+                  ? 'border-[#f0c040]/40 bg-[#f0c040]/15 text-[#f0c040]'
+                  : 'border-white/8 bg-black/18 text-muted-foreground hover:bg-white/5'
+              }`}
+            >
               S
-            </div>
+            </Button>
           </div>
         </div>
       ))}
