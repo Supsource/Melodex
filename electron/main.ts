@@ -20,7 +20,7 @@ function createMainWindow(): BrowserWindow {
     minHeight: 860,
     show: false,
     backgroundColor: '#0a0a0a',
-    titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
+    titleBarStyle: process.platform === 'darwin' ? 'hidden' : 'default',
     webPreferences: {
       preload: PRELOAD_PATH,
       contextIsolation: true,
