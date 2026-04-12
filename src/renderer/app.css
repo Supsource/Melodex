@@ -213,3 +213,11 @@ body {
 .timeline-scroll {
   overflow: auto;
 }
+
+.scrollbar-none::-webkit-scrollbar {
+  display: none;
+}
+
+.scrollbar-none {
+  scrollbar-width: none;
+}
