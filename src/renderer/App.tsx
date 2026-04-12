@@ -17,13 +17,11 @@ import {
   Square,
   Undo2
 } from 'lucide-react';
-import { Group, Panel, Separator as ResizeSeparator, type Layout } from 'react-resizable-panels';
 
 import { hasPlayableContent } from '@common/playback';
 import { getProjectLength } from '@common/project';
 import type { MenuAction, MidiClip, TrackType } from '@common/types';
 import { AppHeader } from '@/components/layout/AppHeader';
-import { PanelHandle } from '@/components/layout/PanelHandle';
 import { PanelSurface } from '@/components/layout/PanelSurface';
 import { ChatPanel } from '@/components/chat/ChatPanel';
 import { ClipEditorPanel } from '@/components/timeline/ClipEditorPanel';
@@ -50,62 +48,7 @@ const QUICK_ACTIONS: Array<{
   { action: 'project:export', label: 'Export', icon: Download }
 ];
 
-interface WorkspaceLayoutState {
-  horizontal: Layout;
-}
-
-const DEFAULT_LAYOUT: WorkspaceLayoutState = {
-  horizontal: {
-    timeline: 74,
-    copilot: 26
-  }
-};
-const LAYOUT_STORAGE_KEY = 'melodex-studio.layout.v2';
 const COPILOT_VISIBILITY_STORAGE_KEY = 'melodex-studio.copilot.open.v1';
-
-function isValidLayout(layout: unknown, keys: string[]): layout is Layout {
-  return (
-    typeof layout === 'object' &&
-    layout !== null &&
-    keys.every((key) => typeof (layout as Record<string, unknown>)[key] === 'number')
-  );
-}
-
-function readLayout(): WorkspaceLayoutState {
-  if (typeof window === 'undefined') {
-    return { ...DEFAULT_LAYOUT };
-  }
-
-  try {
-    const rawValue = window.localStorage.getItem(LAYOUT_STORAGE_KEY);
-
-    if (!rawValue) {
-      return { ...DEFAULT_LAYOUT };
-    }
-
-    const parsedValue = JSON.parse(rawValue);
-
-    if (
-      typeof parsedValue === 'object' &&
-      parsedValue !== null &&
-      isValidLayout((parsedValue as WorkspaceLayoutState).horizontal, ['timeline', 'copilot'])
-    ) {
-      return parsedValue as WorkspaceLayoutState;
-    }
-  } catch {
-    return { ...DEFAULT_LAYOUT };
-  }
-
-  return { ...DEFAULT_LAYOUT };
-}
-
-function persistLayout(layout: WorkspaceLayoutState): void {
-  try {
-    window.localStorage.setItem(LAYOUT_STORAGE_KEY, JSON.stringify(layout));
-  } catch {
-    // Layout persistence is best-effort only.
-  }
-}
 
 function readCopilotVisibility(): boolean {
   if (typeof window === 'undefined') {
@@ -160,7 +103,6 @@ export default function App() {
   const setClipboard = useTimelineStore((state) => state.setClipboard);
   const setEditorHeight = useTimelineStore((state) => state.setEditorHeight);
   const setSelectedClip = useTimelineStore((state) => state.setSelectedClip);
-  const layout = readLayout();
   const lastAIResponse = useAppStore((state) => state.lastAIResponse);
   const [isCopilotOpen, setIsCopilotOpen] = useState(readCopilotVisibility);
   const isLibraryOpen = useLibraryStore((s) => s.isLibraryOpen);
@@ -770,6 +712,17 @@ export default function App() {
               >
                 <Square className="size-3" />
               </Button>
+              <div className="mx-0.5 h-4 w-px bg-white/10" />
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => useLibraryStore.getState().toggleLibrary()}
+                title={isLibraryOpen ? 'Close Library' : 'Open Library'}
+                aria-label={isLibraryOpen ? 'Close Library' : 'Open Library'}
+                className={`size-8 rounded-[8px] border-white/8 px-0 text-foreground/88 hover:bg-white/[0.08] ${isLibraryOpen ? 'bg-white/[0.08]' : 'bg-black/10'}`}
+              >
+                <Library className={`size-3 ${isLibraryOpen ? 'text-accent' : ''}`} />
+              </Button>
             </div>
             <div className="flex items-center gap-1 rounded-[10px] border border-white/6 bg-black/12 px-1.5 py-1 shadow-[inset_0_1px_0_rgba(255,255,255,0.02)]">
               {QUICK_ACTIONS.map(({ action, icon: Icon, label }) => (
@@ -794,51 +747,26 @@ export default function App() {
       <div className="relative flex min-h-0 flex-1 px-2 pb-2 pt-1">
         <div className="absolute inset-x-2 top-0 h-px bg-gradient-to-r from-transparent via-white/8 to-transparent" />
         
-        {isLibraryOpen && (
-          <LibraryPanel
-            onAddTrack={(type) => {
-              void addTrack(type);
-            }}
-          />
-        )}
+        <div className="flex h-full w-full gap-0">
+          {isLibraryOpen && (
+            <>
+              <LibraryPanel
+                onAddTrack={(type) => {
+                  void addTrack(type);
+                }}
+              />
+              <div className="h-full w-px bg-[var(--panel-divider)]" />
+            </>
+          )}
 
-        {!isLibraryOpen && (
-          <button
-            onClick={() => useLibraryStore.getState().toggleLibrary()}
-            className="absolute left-2 top-1/2 z-10 flex size-8 -translate-y-1/2 items-center justify-center rounded-[10px] border border-white/8 bg-black/20 text-muted-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.03)] backdrop-blur-sm transition-colors hover:bg-white/[0.06] hover:text-foreground"
-            title="Open Library"
-          >
-            <Library className="size-4" />
-          </button>
-        )}
-
-        <Group
-          orientation="horizontal"
-          defaultLayout={isCopilotOpen ? layout.horizontal : { timeline: 100 }}
-          onLayoutChanged={(horizontal) => {
-            if (!isCopilotOpen) {
-              return;
-            }
-
-            persistLayout({
-              horizontal
-            });
-          }}
-          className="relative min-h-0 min-w-0 flex-1"
-        >
-          <Panel
-            id="timeline"
-            defaultSize={isCopilotOpen ? 74 : 100}
-            minSize={52}
-            className="min-w-[760px]"
-          >
-            <PanelSurface className="overflow-hidden">
-              <div className="flex h-full min-h-0 flex-col">
-                <div className="min-h-0 flex-1">
-                  <TimelinePanel
-                    selectedClipId={selectedClipId}
-                    currentPlayhead={audioState.currentPlayhead}
-                    headerAction={!isCopilotOpen ? (
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+            <div className="flex min-h-0 flex-1 flex-col">
+              <TimelinePanel
+                selectedClipId={selectedClipId}
+                currentPlayhead={audioState.currentPlayhead}
+                headerAction={
+                  <div className="flex items-center gap-2">
+                    {!isCopilotOpen && (
                       <Button
                         type="button"
                         variant="secondary"
@@ -849,120 +777,107 @@ export default function App() {
                         <MessageSquarePlus className="size-3.5 text-[#9ccf74]" />
                         Prompt
                       </Button>
-                    ) : null}
-                    isPlaying={audioState.isPlaying}
-                    onAddTrack={(request) => void addTrack(request)}
-                    onAddClip={handleAddClip}
-                    onDropMidiClip={handleDropMidiClip}
-                    onPasteClip={handlePasteClip}
-                    onPlayPause={() => void togglePlayback()}
-                    onMoveClip={handleMoveClip}
-                    onRequestClipAction={handleClipAction}
-                    onResizeClip={handleResizeClip}
-                    onSelectClip={setSelectedClip}
-                    onSeek={seekPlayback}
-                    onSplitClip={handleSplitClip}
-                    onStartFromPrompt={() => {
-                      setCopilotOpen(true);
-                      setStatusLine('Describe the project you want to generate in the prompt panel.');
-                    }}
-                    toolsRow={
-                      <div className="inline-flex h-5 items-center gap-0.5 rounded-[6px] border border-white/6 bg-black/14 px-1 py-0.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.03)]">
-                        <GridSizeSelector />
-                        <div className="mx-0.5 h-2.5 w-px shrink-0 bg-white/8" />
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => void undo()}
-                          disabled={!canUndo || isBusy}
-                          className="h-4 w-4 shrink-0 rounded-[3px] border border-[#7ea7ff]/18 bg-[#7ea7ff]/8 p-0 text-[#9bb8ff] hover:bg-[#7ea7ff]/14 hover:text-[#bfd0ff] disabled:border-white/6 disabled:bg-white/[0.02] disabled:text-muted-foreground"
-                          title="Undo"
-                        >
-                          <Undo2 className="size-2.25" />
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          onClick={() => void redo()}
-                          disabled={!canRedo || isBusy}
-                          className="h-4 w-4 shrink-0 rounded-[3px] border border-[#7ea7ff]/18 bg-[#7ea7ff]/8 p-0 text-[#9bb8ff] hover:bg-[#7ea7ff]/14 hover:text-[#bfd0ff] disabled:border-white/6 disabled:bg-white/[0.02] disabled:text-muted-foreground"
-                          title="Redo"
-                        >
-                          <Redo2 className="size-2.25" />
-                        </Button>
-                        <div className="mx-0.5 h-2.5 w-px shrink-0 bg-white/8" />
-                        {[
-                          { label: 'Cut', icon: Scissors },
-                          { label: 'Copy', icon: Copy },
-                          { label: 'Paste', icon: Clipboard },
-                          { label: 'Duplicate', icon: PlusSquare }
-                        ].map(({ label, icon: Icon }) => (
-                          <Button
-                            key={label}
-                            variant="ghost"
-                            size="sm"
-                            disabled
-                            className="h-4 w-4 shrink-0 rounded-[3px] border border-white/6 bg-white/[0.02] p-0 text-muted-foreground"
-                            title={`${label} coming soon`}
-                          >
-                            <Icon className="size-2.25" />
-                          </Button>
-                        ))}
-                      </div>
-                    }
-                  />
-                </div>
-                {activeClip && activeClipTrack ? (
-                  <ClipEditorPanel
-                    clip={activeClip}
-                    height={editorHeight}
-                    onClose={closeClipEditor}
-                    onResize={setEditorHeight}
-                    onUpdateNotes={(notes) => handleUpdateClipNotes(activeClipTrack.id, activeClip.id, notes)}
-                    track={activeClipTrack}
-                  />
-                ) : null}
-              </div>
-            </PanelSurface>
-          </Panel>
+                    )}
+                  </div>
+                }
+                isPlaying={audioState.isPlaying}
+                onAddTrack={(request) => void addTrack(request)}
+                onAddClip={handleAddClip}
+                onDropMidiClip={handleDropMidiClip}
+                onPasteClip={handlePasteClip}
+                onPlayPause={() => void togglePlayback()}
+                onMoveClip={handleMoveClip}
+                onRequestClipAction={handleClipAction}
+                onResizeClip={handleResizeClip}
+                onSelectClip={setSelectedClip}
+                onSeek={seekPlayback}
+                onSplitClip={handleSplitClip}
+                onStartFromPrompt={() => {
+                  setCopilotOpen(true);
+                  setStatusLine('Describe the project you want to generate in the prompt panel.');
+                }}
+                toolsRow={
+                  <div className="inline-flex h-5 items-center gap-0.5 rounded-[6px] border border-white/6 bg-black/14 px-1 py-0.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.03)]">
+                    <GridSizeSelector />
+                    <div className="mx-0.5 h-2.5 w-px shrink-0 bg-white/8" />
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => void undo()}
+                      disabled={!canUndo || isBusy}
+                      className="h-4 w-4 shrink-0 rounded-[3px] border border-[#7ea7ff]/18 bg-[#7ea7ff]/8 p-0 text-[#9bb8ff] hover:bg-[#7ea7ff]/14 hover:text-[#bfd0ff] disabled:border-white/6 disabled:bg-white/[0.02] disabled:text-muted-foreground"
+                      title="Undo"
+                    >
+                      <Undo2 className="size-2.25" />
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => void redo()}
+                      disabled={!canRedo || isBusy}
+                      className="h-4 w-4 shrink-0 rounded-[3px] border border-[#7ea7ff]/18 bg-[#7ea7ff]/8 p-0 text-[#9bb8ff] hover:bg-[#7ea7ff]/14 hover:text-[#bfd0ff] disabled:border-white/6 disabled:bg-white/[0.02] disabled:text-muted-foreground"
+                      title="Redo"
+                    >
+                      <Redo2 className="size-2.25" />
+                    </Button>
+                    <div className="mx-0.5 h-2.5 w-px shrink-0 bg-white/8" />
+                    {[
+                      { label: 'Cut', icon: Scissors },
+                      { label: 'Copy', icon: Copy },
+                      { label: 'Paste', icon: Clipboard },
+                      { label: 'Duplicate', icon: PlusSquare }
+                    ].map(({ label, icon: Icon }) => (
+                      <Button
+                        key={label}
+                        variant="ghost"
+                        size="sm"
+                        disabled
+                        className="h-4 w-4 shrink-0 rounded-[3px] border border-white/6 bg-white/[0.02] p-0 text-muted-foreground"
+                        title={`${label} coming soon`}
+                      >
+                        <Icon className="size-2.25" />
+                      </Button>
+                    ))}
+                  </div>
+                }
+              />
+            </div>
 
-          {isCopilotOpen ? (
-            <ResizeSeparator className="group mx-1 flex w-2 items-center justify-center bg-transparent outline-none">
-              <PanelHandle />
-            </ResizeSeparator>
-          ) : null}
-
-          {isCopilotOpen ? (
-            <Panel
-              id="copilot"
-              defaultSize={26}
-              minSize={18}
-              className="min-w-[300px] max-w-[380px]"
-            >
-              <PanelSurface className="overflow-hidden">
-                <ChatPanel
-                  draft={draft}
-                  generationStage={generationStage}
-                  isBusy={isBusy}
-                  lastAIResponse={lastAIResponse}
-                  messages={messages}
-                  onClose={() => setCopilotOpen(false)}
-                  onDraftChange={setDraft}
-                  onRegenerate={regenerateLastPrompt}
-                  onSend={sendChatMessage}
-                  {...(currentProject?.name ? { projectName: currentProject.name } : {})}
+            {activeClip && activeClipTrack ? (
+              <div className="flex h-full flex-col">
+                <div className="h-2 cursor-row-resize bg-transparent hover:bg-white/[0.03]" />
+                <ClipEditorPanel
+                  clip={activeClip}
+                  height={editorHeight}
+                  onClose={closeClipEditor}
+                  onResize={setEditorHeight}
+                  onUpdateNotes={(notes) => handleUpdateClipNotes(activeClipTrack.id, activeClip.id, notes)}
+                  track={activeClipTrack}
                 />
-              </PanelSurface>
-            </Panel>
-          ) : null}
-        </Group>
-      </div>
+              </div>
+            ) : null}
+          </div>
 
-      {playbackHint ? (
-        <div className="pointer-events-none absolute bottom-11 left-1/2 max-w-[min(88vw,36rem)] -translate-x-1/2 rounded-md border border-amber-200/12 bg-amber-400/10 px-3 py-1.5 text-center text-[10px] uppercase tracking-[0.16em] text-amber-100/82 backdrop-blur-xl">
-          {playbackHint}
+          <div className="h-full w-px bg-[var(--panel-divider)]" />
+
+          {isCopilotOpen && (
+            <div className="flex h-full w-[360px] shrink-0 flex-col">
+              <ChatPanel
+                draft={draft}
+                generationStage={generationStage}
+                isBusy={isBusy}
+                lastAIResponse={lastAIResponse}
+                messages={messages}
+                onClose={() => setCopilotOpen(false)}
+                onDraftChange={setDraft}
+                onRegenerate={regenerateLastPrompt}
+                onSend={sendChatMessage}
+                {...(currentProject?.name ? { projectName: currentProject.name } : {})}
+              />
+            </div>
+          )}
         </div>
-      ) : null}
+      </div>
 
       {isProjectBrowserOpen && (
         <ProjectBrowserModal

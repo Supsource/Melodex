@@ -1,16 +1,15 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import {
-  ChevronLeft,
   Disc3,
   FileMusic,
   Music,
-  Waves
+  Waves,
+  X
 } from 'lucide-react';
 
 import { useLibraryStore } from '@/hooks/useLibraryStore';
 import type { TrackType } from '@common/types';
 import { cn } from '@/lib/utils';
-import { PanelSurface } from '@/components/layout/PanelSurface';
 import { InstrumentList } from './InstrumentList';
 import { SampleList } from './SampleList';
 import { MidiClipList } from './MidiClipList';
@@ -31,52 +30,90 @@ interface LibraryPanelProps {
 }
 
 export function LibraryPanel({ onAddTrack, onDropMidiClip }: LibraryPanelProps) {
-  const isLibraryOpen = useLibraryStore((s) => s.isLibraryOpen);
   const toggleLibrary = useLibraryStore((s) => s.toggleLibrary);
   const [activeTab, setActiveTab] = useState<LibraryTab>('instruments');
+  const tabContainerRef = useRef<HTMLDivElement>(null);
+  const isDragging = useRef(false);
+  const startX = useRef(0);
+  const scrollLeft = useRef(0);
 
-  if (!isLibraryOpen) {
-    return (
-      <button
-        onClick={toggleLibrary}
-        className="absolute left-2 top-1/2 z-10 flex size-8 -translate-y-1/2 items-center justify-center rounded-[10px] border border-white/8 bg-black/20 text-muted-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.03)] backdrop-blur-sm transition-colors hover:bg-white/[0.06] hover:text-foreground"
-        title="Open Library"
-      >
-        <ChevronLeft className="size-4 rotate-180" />
-      </button>
-    );
-  }
+  const handleWheel = (e: React.WheelEvent) => {
+    const container = tabContainerRef.current;
+    if (container) {
+      container.scrollLeft += e.deltaY;
+    }
+  };
+
+  const handlePointerDown = (e: React.PointerEvent) => {
+    const container = tabContainerRef.current;
+    if (!container) return;
+    isDragging.current = true;
+    startX.current = e.pageX - container.offsetLeft;
+    scrollLeft.current = container.scrollLeft;
+    container.style.cursor = 'grabbing';
+    container.setPointerCapture(e.pointerId);
+  };
+
+  const handlePointerMove = (e: React.PointerEvent) => {
+    if (!isDragging.current) return;
+    const container = tabContainerRef.current;
+    if (!container) return;
+    e.preventDefault();
+    const x = e.pageX - container.offsetLeft;
+    const walk = (x - startX.current) * 1.5;
+    container.scrollLeft = scrollLeft.current - walk;
+  };
+
+  const handlePointerUp = () => {
+    const container = tabContainerRef.current;
+    if (container) {
+      container.style.cursor = 'grab';
+    }
+    isDragging.current = false;
+  };
 
   return (
-    <div className="flex h-full min-w-[240px] max-w-[240px] flex-col">
-      <PanelSurface className="flex flex-1 flex-col overflow-hidden">
-        <div className="flex items-center justify-between border-b border-white/8 px-3 py-2.5">
+    <div className="flex h-full w-[280px] shrink-0 flex-col bg-[#111317]">
+      <div className="flex flex-1 flex-col overflow-hidden">
+        <div className="flex items-center justify-between border-b border-white/[0.06] px-3 py-2.5">
           <h2 className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
             Library
           </h2>
           <button
             onClick={toggleLibrary}
-            className="flex size-5 items-center justify-center rounded-[4px] text-muted-foreground/60 transition-colors hover:bg-white/[0.06] hover:text-foreground"
-            title="Collapse Library"
+            className="flex size-7 items-center justify-center rounded-md border border-white/[0.08] bg-black/20 text-muted-foreground/70 transition-colors hover:bg-white/[0.06] hover:text-foreground"
+            title="Close Library"
           >
-            <ChevronLeft className="size-3" />
+            <X className="size-3.5" />
           </button>
         </div>
 
-        <div className="flex border-b border-white/8">
-          {TABS.map(({ id, label, icon: Icon }) => (
+        <div
+          ref={tabContainerRef}
+          onWheel={handleWheel}
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerUp}
+          onPointerLeave={handlePointerUp}
+          className="flex cursor-grab items-center gap-5 overflow-x-auto border-b border-white/[0.05] px-3.5 py-2.5 scrollbar-none select-none"
+        >
+          {TABS.map(({ id, label }) => (
             <button
               key={id}
               onClick={() => setActiveTab(id)}
               className={cn(
-                'flex flex-1 flex-col items-center gap-0.5 border-b-2 py-2 transition-colors',
+                'shrink-0 text-[11px] font-medium uppercase tracking-[0.1em] transition-colors duration-150',
                 activeTab === id
-                  ? 'border-accent text-accent'
-                  : 'border-transparent text-muted-foreground/60 hover:text-foreground'
+                  ? 'text-white/90'
+                  : 'text-white/40 hover:text-white/90'
               )}
             >
-              <Icon className="size-3.5" />
-              <span className="text-[8px] font-medium uppercase tracking-wide">{label}</span>
+              <span className="relative inline-block pb-1.5">
+                {label}
+                {activeTab === id && (
+                  <span className="absolute bottom-0 left-0 right-0 h-0.5 rounded-full bg-[#22c55e]" />
+                )}
+              </span>
             </button>
           ))}
         </div>
@@ -103,7 +140,7 @@ export function LibraryPanel({ onAddTrack, onDropMidiClip }: LibraryPanelProps) 
             }} />
           )}
         </div>
-      </PanelSurface>
+      </div>
     </div>
   );
 }

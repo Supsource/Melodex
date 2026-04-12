@@ -558,9 +558,9 @@ export function TimelinePanel({
             )}
           </div>
 
-          <div className="min-w-0 flex-1 bg-[linear-gradient(180deg,#1e2124,#101114)]">
+          <div className="relative min-w-0 flex-1 bg-[linear-gradient(180deg,#1e2124,#101114)]">
             {currentProject && !hasTracks ? (
-              <div className="flex h-full items-center justify-center p-6">
+              <div className="absolute inset-0 flex items-center justify-center">
                 <div className="w-full max-w-md rounded-2xl border border-white/8 bg-white/[0.03] p-8 text-center shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]">
                   <div className="text-[10px] uppercase tracking-[0.28em] text-muted-foreground">
                     Empty Arrangement
