@@ -159,14 +159,18 @@ export const TimelineClipBlock = memo(function TimelineClipBlock({
     >
       {clip.lengthBars >= 2 ? (
         <>
-          <div className="truncate px-[6px] pt-[6px] text-[9px] uppercase tracking-[0.14em] text-white/68">
-            {clip.section}
+          <div className="flex items-center gap-1 px-[6px] pt-[6px]">
+            <span className="rounded bg-black/25 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-[0.14em] text-white/90">
+              {clip.section}
+            </span>
           </div>
-          <div className="mt-0.5 truncate px-[6px] text-[11px] text-white/84">{clip.pattern}</div>
+          <div className="truncate px-[6px] pt-0.5 text-[11px] text-white/84">{clip.pattern}</div>
         </>
       ) : (
-        <div className="flex h-full items-center justify-center text-[10px] uppercase tracking-[0.16em] text-white/78">
-          {clip.section.slice(0, 1)}
+        <div className="flex h-full items-center justify-center">
+          <span className="rounded bg-black/25 px-1 py-0.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-white/90">
+            {clip.section.slice(0, 1)}
+          </span>
         </div>
       )}
       {clipWidth >= 44 ? (
