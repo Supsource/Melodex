@@ -140,14 +140,16 @@ export const TimelineClipBlock = memo(function TimelineClipBlock({
       }}
       onPointerDown={isGhost ? undefined : onMoveStart}
       onContextMenu={isGhost ? undefined : onContextMenu}
-      className={`absolute z-10 overflow-hidden rounded-md border border-white/10 ${
-        isMoving || isSelected ? 'ring-2 ring-white/25' : ''
+      className={`absolute z-10 overflow-hidden rounded-[6px] border border-white/15 ${
+        isMoving || isSelected 
+          ? 'ring-2 ring-white/30 shadow-lg' 
+          : 'shadow-[0_1px_3px_rgba(0,0,0,0.35),0_2px_6px_rgba(0,0,0,0.2)]'
       } ${
         isGhost ? 'pointer-events-none' : ''
       }`}
       style={{
-        top: '6px',
-        bottom: '6px',
+        top: '5px',
+        bottom: '5px',
         left: `${clipLeft}px`,
         width: `${clipWidth}px`,
         backgroundColor: sectionAccent(clip.section, colorIndex),
