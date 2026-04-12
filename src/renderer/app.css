@@ -181,3 +181,35 @@ textarea {
 .ai-progress-bar {
   animation: ai-progress-pulse 1.6s ease-in-out infinite;
 }
+
+:root {
+  --panel-bg: rgba(17, 19, 23, 0.95);
+  --panel-divider: rgba(255, 255, 255, 0.06);
+}
+
+html,
+body {
+  scrollbar-color: rgba(255, 255, 255, 0.18) rgba(0, 0, 0, 0.35);
+}
+
+::-webkit-scrollbar {
+  height: 8px;
+  width: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: rgba(0, 0, 0, 0.35);
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.18);
+  border-radius: 6px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.28);
+}
+
+.timeline-scroll {
+  overflow: auto;
+}
