@@ -48,8 +48,8 @@ export function LibraryPanel({ onAddTrack, onDropMidiClip }: LibraryPanelProps) 
   }
 
   return (
-    <div className="flex h-full min-w-[240px] max-w-[240px] flex-col">
-      <PanelSurface className="flex flex-1 flex-col overflow-hidden">
+    <div className="flex h-full w-[280px] shrink-0 flex-col">
+      <PanelSurface className="flex flex-1 flex-col overflow-hidden rounded-lg border border-white/8 bg-[rgba(15,15,18,0.8)] backdrop-blur-xl">
         <div className="flex items-center justify-between border-b border-white/8 px-3 py-2.5">
           <h2 className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
             Library
