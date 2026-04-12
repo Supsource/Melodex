@@ -41,19 +41,45 @@ export const TrackLane = memo(function TrackLane({
   track,
   zoomLevel
 }: TrackLaneProps) {
+  const handleLanePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+    const target = event.target as HTMLElement;
+    
+    console.log('[TrackLane] Pointer down on track:', track.id, 'target:', target.tagName, 'class:', target.className);
+    
+    if (target.closest('[data-clip-block="true"]')) {
+      console.log('[TrackLane] Clicked on clip block, ignoring');
+      return;
+    }
+
+    if (event.button !== 0) {
+      console.log('[TrackLane] Not left click, ignoring');
+      return;
+    }
+
+    const bounds = event.currentTarget.getBoundingClientRect();
+    console.log('[TrackLane] bounds:', bounds.left, bounds.top, 'clientX:', event.clientX);
+    const barStart = Math.max(1, Math.min(projectDurationBars, xToBar(event.clientX - bounds.left - LANE_INSET_PX, zoomLevel)));
+    console.log('[TrackLane] Calculated barStart:', barStart, 'clips:', clips.length);
+    
+    void onAddClip(track.id, barStart);
+  };
+
   return (
     <div
       data-track-lane="true"
+      data-track-id={track.id}
       className="relative border-b border-white/6 bg-[linear-gradient(180deg,rgba(255,255,255,0.015),transparent)]"
       style={{ height: TRACK_ROW_HEIGHT_PX }}
+      onPointerDown={handleLanePointerDown}
       onDoubleClick={(event) => {
         if (event.target instanceof HTMLElement && event.target.closest('[data-clip-block="true"]')) {
+          const clipBlock = event.target.closest('[data-clip-block="true"]') as HTMLElement;
+          const clipId = clipBlock.dataset.clipId;
+          if (clipId) {
+            onClipDoubleClick(track.id, clipId);
+          }
           return;
         }
-
-        const bounds = event.currentTarget.getBoundingClientRect();
-        const barStart = Math.max(1, Math.min(projectDurationBars, xToBar(event.clientX - bounds.left - LANE_INSET_PX, zoomLevel)));
-        void onAddClip(track.id, barStart);
       }}
       onContextMenu={(event) => {
         const bounds = event.currentTarget.getBoundingClientRect();
@@ -63,7 +89,7 @@ export const TrackLane = memo(function TrackLane({
     >
       {clips.map((clip, index) => (
         <TimelineClipBlock
-          key={clip.id}
+          key={`${track.id}-${clip.id}`}
           clip={clip}
           colorIndex={index}
           isMoving={activeClipId === clip.id}

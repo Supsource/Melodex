@@ -443,44 +443,43 @@ function normalizeProjectClips(project: MusicProject | null): MusicProject | nul
     return null;
   }
 
-  return cleanupProjectTracks(syncProjectTracks({
-    ...project,
-    tracks: project.tracks.map((track) =>
-      track.midiData
+  const normalizedTracks = project.tracks.map((track) => {
+    const sourceClips = (track.midiData?.clips ?? []).length > 0
+      ? track.midiData!.clips
+      : (track.clips ?? []);
+
+    const normalizedClips = sourceClips.map((clip) =>
+      normalizeClip(syncClipFields({
+        ...clip,
+        trackId: clip.trackId || track.id,
+        startBar: typeof clip.startBar === 'number' ? clip.startBar : clip.barStart,
+        length: typeof clip.length === 'number' ? clip.length : clip.lengthBars ?? clip.barLength
+      }), track.id, project)
+    );
+
+    const updatedTrack: Track = {
+      ...track,
+      clips: normalizedClips,
+      midiData: track.midiData
         ? {
-            ...track,
-            clips: (track.midiData.clips ?? []).map((clip) =>
-              normalizeClip(syncClipFields({
-                ...clip,
-                trackId: clip.trackId || track.id,
-                startBar: typeof clip.startBar === 'number' ? clip.startBar : clip.barStart,
-                length: typeof clip.length === 'number' ? clip.length : clip.lengthBars ?? clip.barLength
-              }), track.id, project)
-            ),
-            midiData: {
-              ...track.midiData,
-              clips: (track.midiData.clips ?? []).map((clip) =>
-                normalizeClip(syncClipFields({
-                  ...clip,
-                  trackId: clip.trackId || track.id,
-                  startBar: typeof clip.startBar === 'number' ? clip.startBar : clip.barStart,
-                  length: typeof clip.length === 'number' ? clip.length : clip.lengthBars ?? clip.barLength
-                }), track.id, project)
-              )
-            }
+            ...track.midiData,
+            clips: normalizedClips
           }
         : {
-            ...track,
-            clips: (track.clips ?? []).map((clip) =>
-              normalizeClip(syncClipFields({
-                ...clip,
-                trackId: clip.trackId || track.id,
-                startBar: typeof clip.startBar === 'number' ? clip.startBar : clip.barStart,
-                length: typeof clip.length === 'number' ? clip.length : clip.lengthBars ?? clip.barLength
-              }), track.id, project)
-            )
+            clips: normalizedClips,
+            template: 'lofi',
+            noteDensity: 0.58,
+            intensity: 0.72,
+            registerHint: 'mid'
           }
-    )
+    };
+
+    return updatedTrack;
+  });
+
+  return cleanupProjectTracks(syncProjectTracks({
+    ...project,
+    tracks: normalizedTracks
   }));
 }
 
@@ -919,11 +918,26 @@ export const useAppStore = create<AppState>((set, get) => ({
     console.log('[AppStore] Normalized project track count:', normalizedProject?.tracks?.length ?? 0);
     console.log('[ProjectState] Loaded tracks:');
     for (const track of (normalizedProject?.tracks ?? [])) {
-      console.log(`  - ${track.name} (${track.type}) userCreated=${track.userCreated} clips=${track.midiData?.clips?.length ?? 0}`);
+      const clipCount = track.midiData?.clips?.length ?? 0;
+      const topLevelClips = track.clips?.length ?? 0;
+      console.log(`  - ${track.name} (${track.type}) userCreated=${track.userCreated} midiData.clips=${clipCount} topLevelClips=${topLevelClips} hasMidiData=${!!track.midiData}`);
+      if (track.midiData && track.midiData.clips && track.midiData.clips.length > 0) {
+        for (const clip of track.midiData.clips.slice(0, 3)) {
+          console.log(`      clip: ${clip.pattern} bars ${clip.startBar}-${clip.startBar + clip.lengthBars} notes=${clip.notes?.length ?? 0}`);
+        }
+      }
     }
     set({
       currentProject: normalizedProject
     });
+    
+    console.log('[AppStore] Final state verification:');
+    for (const track of (normalizedProject?.tracks ?? [])) {
+      const clips = track.clips ?? [];
+      const midiClips = track.midiData?.clips ?? [];
+      console.log(`  ${track.name}: clips=${clips.length}, midiData.clips=${midiClips.length}`);
+    }
+    
     console.log('[AppStore] setCurrentProject END - state updated');
     await reloadAudio(normalizedProject);
   },

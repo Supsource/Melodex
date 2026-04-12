@@ -5,6 +5,7 @@ import {
   Copy,
   Download,
   FolderOpen,
+  Library,
   MessageSquarePlus,
   Pause,
   Scissors,
@@ -20,17 +21,23 @@ import { Group, Panel, Separator as ResizeSeparator, type Layout } from 'react-r
 
 import { hasPlayableContent } from '@common/playback';
 import { getProjectLength } from '@common/project';
-import type { MenuAction, MidiClip } from '@common/types';
+import type { MenuAction, MidiClip, TrackType } from '@common/types';
 import { AppHeader } from '@/components/layout/AppHeader';
 import { PanelHandle } from '@/components/layout/PanelHandle';
 import { PanelSurface } from '@/components/layout/PanelSurface';
 import { ChatPanel } from '@/components/chat/ChatPanel';
 import { ClipEditorPanel } from '@/components/timeline/ClipEditorPanel';
+import { GridSizeSelector } from '@/components/timeline/GridSizeSelector';
 import { TimelinePanel } from '@/components/timeline/TimelinePanel';
 import { Button } from '@/components/ui/button';
+import { LibraryPanel } from '@/components/LibraryPanel';
+import { ProjectBrowserModal } from '@/components/ProjectBrowser';
 import { useAppStore } from '@/hooks/useAppStore';
 import { useTimelineStore } from '@/hooks/useTimelineStore';
+import { useLibraryStore } from '@/hooks/useLibraryStore';
 import { createManualMidiClip, moveMidiClip, resizeMidiClip, splitMidiClip } from '../services/clipEditor';
+import { getPatternById, createMidiNotesFromPattern } from '../music/midiPatterns';
+import type { ArrangementSection } from '@common/types';
 
 const QUICK_ACTIONS: Array<{
   action: MenuAction;
@@ -156,6 +163,10 @@ export default function App() {
   const layout = readLayout();
   const lastAIResponse = useAppStore((state) => state.lastAIResponse);
   const [isCopilotOpen, setIsCopilotOpen] = useState(readCopilotVisibility);
+  const isLibraryOpen = useLibraryStore((s) => s.isLibraryOpen);
+  const setProjectBrowserOpen = useLibraryStore((s) => s.setProjectBrowserOpen);
+  const isProjectBrowserOpen = useLibraryStore((s) => s.isProjectBrowserOpen);
+  const loadRecentProjects = useLibraryStore((s) => s.loadRecentProjects);
 
   const setCopilotOpen = (nextValue: boolean) => {
     setIsCopilotOpen(nextValue);
@@ -180,6 +191,65 @@ export default function App() {
     : null;
 
   const handleAddClip = async (trackId: string, barStart: number) => {
+    console.log('[handleAddClip] Creating clip at track:', trackId, 'bar:', barStart);
+    
+    await updateProject((project) => {
+      const targetTrack = project.tracks.find((track) => track.id === trackId);
+
+      if (!targetTrack) {
+        console.log('[handleAddClip] Track not found:', trackId);
+        return project;
+      }
+
+      const clips = [...(targetTrack.midiData?.clips ?? [])].sort((a, b) => a.startBar - b.startBar);
+      console.log('[handleAddClip] Existing clips:', clips.length);
+
+      const overlapsExistingClip = clips.some(
+        (clip) => barStart >= clip.startBar && barStart < clip.startBar + clip.lengthBars
+      );
+
+      if (overlapsExistingClip) {
+        console.log('[handleAddClip] Overlaps existing clip, skipping');
+        return project;
+      }
+
+      const nextClip = clips.find((clip) => clip.startBar > barStart);
+      const maxBarLength = nextClip
+        ? Math.max(1, nextClip.startBar - barStart)
+        : Math.max(1, getProjectLength(project) - barStart + 1);
+      
+      const clipLength = Math.min(4, maxBarLength);
+      console.log('[handleAddClip] Creating clip with length:', clipLength, 'bars');
+      
+      const nextClipDraft = createManualMidiClip(project, targetTrack, barStart, clipLength);
+
+      const updatedProject = {
+        ...project,
+        tracks: project.tracks.map((track) =>
+          track.id !== trackId
+            ? track
+            : {
+                ...track,
+                midiData: {
+                  ...(track.midiData ?? {}),
+                  clips: [...clips, nextClipDraft].sort((a, b) => a.startBar - b.startBar)
+                }
+              }
+        )
+      };
+      
+      console.log('[handleAddClip] Clip created:', nextClipDraft.id);
+      return updatedProject;
+    }, {
+      historyLabel: 'Added MIDI clip',
+      statusLine: 'Added MIDI clip.'
+    });
+  };
+
+  const handleDropMidiClip = async (patternId: string, trackId: string, barStart: number) => {
+    const pattern = getPatternById(patternId);
+    if (!pattern) return;
+
     await updateProject((project) => {
       const targetTrack = project.tracks.find((track) => track.id === trackId);
 
@@ -200,7 +270,20 @@ export default function App() {
       const maxBarLength = nextClip
         ? Math.max(1, nextClip.startBar - barStart)
         : Math.max(1, getProjectLength(project) - barStart + 1);
-      const nextClipDraft = createManualMidiClip(project, targetTrack, barStart, Math.min(1, maxBarLength));
+      const clipLength = Math.min(pattern.durationBars, maxBarLength);
+
+      const newClip: MidiClip = {
+        id: crypto.randomUUID(),
+        trackId,
+        startBar: barStart,
+        section: 'verse' as ArrangementSection,
+        lengthBars: clipLength,
+        barStart: barStart,
+        barLength: clipLength,
+        pattern: patternId,
+        notes: createMidiNotesFromPattern(pattern, barStart),
+        updatedAt: new Date().toISOString()
+      };
 
       return {
         ...project,
@@ -211,14 +294,14 @@ export default function App() {
                 ...track,
                 midiData: {
                   ...(track.midiData ?? {}),
-                  clips: [...clips, nextClipDraft].sort((a, b) => a.startBar - b.startBar)
+                  clips: [...clips, newClip].sort((a, b) => a.startBar - b.startBar)
                 }
               }
         )
       };
     }, {
-      historyLabel: 'Added MIDI clip',
-      statusLine: 'Added MIDI clip.'
+      historyLabel: `Added ${pattern.name}`,
+      statusLine: `Added ${pattern.name} to timeline.`
     });
   };
 
@@ -545,6 +628,12 @@ export default function App() {
     void initializeApp();
   }, [initializeApp]);
 
+  useEffect(() => {
+    if (!isInitializing && !currentProject) {
+      setProjectBrowserOpen(true);
+    }
+  }, [isInitializing, currentProject, setProjectBrowserOpen]);
+
   useEffect(() => subscribeToMenu(), [subscribeToMenu]);
 
   useEffect(() => {
@@ -597,6 +686,30 @@ export default function App() {
         }
       }
 
+      if (event.key === 's' && !isEditingTarget && !event.metaKey && !event.ctrlKey && selectedClipId && currentProject) {
+        const owningTrack = currentProject.tracks.find((track) =>
+          (track.midiData?.clips ?? []).some((clip) => clip.id === selectedClipId)
+        );
+
+        if (owningTrack) {
+          event.preventDefault();
+          void handleSplitClip(owningTrack.id, selectedClipId);
+          return;
+        }
+      }
+
+      if (event.key === 'd' && !isEditingTarget && !event.metaKey && !event.ctrlKey && selectedClipId && currentProject) {
+        const owningTrack = currentProject.tracks.find((track) =>
+          (track.midiData?.clips ?? []).some((clip) => clip.id === selectedClipId)
+        );
+
+        if (owningTrack) {
+          event.preventDefault();
+          void handleClipAction('duplicate', owningTrack.id, selectedClipId);
+          return;
+        }
+      }
+
       if (event.code !== 'Space') {
         return;
       }
@@ -613,7 +726,7 @@ export default function App() {
     return () => {
       window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [currentProject, redo, selectedClipId, togglePlayback, undo]);
+  }, [currentProject, handleSplitClip, redo, selectedClipId, togglePlayback, undo]);
 
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-background text-foreground">
@@ -680,6 +793,25 @@ export default function App() {
 
       <div className="relative flex min-h-0 flex-1 px-2 pb-2 pt-1">
         <div className="absolute inset-x-2 top-0 h-px bg-gradient-to-r from-transparent via-white/8 to-transparent" />
+        
+        {isLibraryOpen && (
+          <LibraryPanel
+            onAddTrack={(type) => {
+              void addTrack(type);
+            }}
+          />
+        )}
+
+        {!isLibraryOpen && (
+          <button
+            onClick={() => useLibraryStore.getState().toggleLibrary()}
+            className="absolute left-2 top-1/2 z-10 flex size-8 -translate-y-1/2 items-center justify-center rounded-[10px] border border-white/8 bg-black/20 text-muted-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.03)] backdrop-blur-sm transition-colors hover:bg-white/[0.06] hover:text-foreground"
+            title="Open Library"
+          >
+            <Library className="size-4" />
+          </button>
+        )}
+
         <Group
           orientation="horizontal"
           defaultLayout={isCopilotOpen ? layout.horizontal : { timeline: 100 }}
@@ -721,6 +853,7 @@ export default function App() {
                     isPlaying={audioState.isPlaying}
                     onAddTrack={(request) => void addTrack(request)}
                     onAddClip={handleAddClip}
+                    onDropMidiClip={handleDropMidiClip}
                     onPasteClip={handlePasteClip}
                     onPlayPause={() => void togglePlayback()}
                     onMoveClip={handleMoveClip}
@@ -735,6 +868,8 @@ export default function App() {
                     }}
                     toolsRow={
                       <div className="inline-flex h-5 items-center gap-0.5 rounded-[6px] border border-white/6 bg-black/14 px-1 py-0.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.03)]">
+                        <GridSizeSelector />
+                        <div className="mx-0.5 h-2.5 w-px shrink-0 bg-white/8" />
                         <Button
                           variant="ghost"
                           size="sm"
@@ -828,6 +963,14 @@ export default function App() {
           {playbackHint}
         </div>
       ) : null}
+
+      {isProjectBrowserOpen && (
+        <ProjectBrowserModal
+          onClose={() => setProjectBrowserOpen(false)}
+          onNewProject={() => void runProjectAction('project:new')}
+          onOpenProject={() => void runProjectAction('project:open')}
+        />
+      )}
     </div>
   );
 }

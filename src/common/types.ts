@@ -8,6 +8,7 @@ export const IPC_CHANNELS = {
   projectOpen: 'project:open',
   projectSave: 'project:save',
   projectExport: 'project:export',
+  projectListRecent: 'project:list-recent',
   aiInterpretPrompt: 'ai:interpret-prompt',
   menuAction: 'menu:action',
   exportProgress: 'export:progress',
@@ -192,6 +193,53 @@ export interface ProjectManifest {
   durationBars?: number;
 }
 
+export interface ProjectMeta {
+  id: string;
+  name: string;
+  bpm: number;
+  key: string;
+  durationBars: number;
+  lastOpenedAt: string;
+  filePath?: string | undefined;
+}
+
+export interface LibraryInstrument {
+  id: string;
+  name: string;
+  type: TrackType;
+  description: string;
+  icon: string;
+  defaultBpm?: number;
+  color: string;
+}
+
+export interface LibrarySample {
+  id: string;
+  name: string;
+  category: string;
+  duration: number;
+  filePath?: string;
+  waveformData?: number[];
+}
+
+export interface LibraryMidiClip {
+  id: string;
+  name: string;
+  category: string;
+  tags: string[];
+  clipData?: MidiClip;
+}
+
+export interface LibraryTemplate {
+  id: string;
+  name: string;
+  genre: MusicStyle;
+  description: string;
+  bpm: number;
+  key: string;
+  tracks: TrackType[];
+}
+
 export interface MusicAction {
   type: ActionType;
   parameters: Record<string, JsonValue>;
@@ -311,6 +359,7 @@ export interface DesktopBridge {
       project: MusicProject,
       options?: Partial<ExportProjectOptions>
     ) => Promise<IpcResult<ExportProjectResult | null>>;
+    listRecent: () => Promise<IpcResult<ProjectMeta[]>>;
     onExportProgress: (listener: (progress: ExportJobProgress) => void) => () => void;
   };
   ai: {

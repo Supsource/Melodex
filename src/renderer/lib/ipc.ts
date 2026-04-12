@@ -13,6 +13,7 @@ import type {
   MenuAction,
   MusicProject,
   ProjectManifest,
+  ProjectMeta,
   Track,
   TrackMidiData,
   TrackType
@@ -410,6 +411,23 @@ const fallbackBridge: DesktopBridge = {
           success: false,
           data: null,
           message: error instanceof Error ? error.message : 'Unable to export stems in browser mode.'
+        };
+      }
+    },
+    async listRecent(): Promise<IpcResult<ProjectMeta[]>> {
+      try {
+        const stored = localStorage.getItem('melodex-studio.recent-projects');
+        const recent = stored ? (JSON.parse(stored) as ProjectMeta[]) : [];
+        return {
+          success: true,
+          data: recent,
+          message: `Found ${recent.length} recent projects.`
+        };
+      } catch {
+        return {
+          success: true,
+          data: [],
+          message: 'Found 0 recent projects.'
         };
       }
     },

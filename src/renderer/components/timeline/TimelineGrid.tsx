@@ -21,8 +21,10 @@ const SECTION_HIGHLIGHT_COLORS: Record<ArrangementSection, string> = {
 export function TimelineGrid({ project, totalBars, zoomLevel }: TimelineGridProps) {
   const barWidth = pixelsPerBar(zoomLevel);
   const beatWidth = barWidth / 4;
+  const subWidth = beatWidth / 4;
   const totalWidth = totalBars * barWidth;
-  const showBeatLines = beatWidth >= 18;
+  const showBeatLines = beatWidth >= 12;
+  const showSubdivisions = subWidth >= 6;
   const bars = useMemo(
     () => Array.from({ length: totalBars }, (_, index) => index + 1),
     [totalBars]
@@ -30,7 +32,10 @@ export function TimelineGrid({ project, totalBars, zoomLevel }: TimelineGridProp
   const arrangement = useMemo(() => normalizeArrangement(project), [project]);
 
   return (
-    <div className="absolute inset-y-0 overflow-hidden" style={{ left: `${LANE_INSET_PX}px`, width: `${totalWidth}px`, zIndex: 0 }}>
+    <div 
+      className="pointer-events-none absolute inset-y-0 overflow-hidden" 
+      style={{ left: `${LANE_INSET_PX}px`, width: `${totalWidth}px`, zIndex: 0 }}
+    >
       <div className="absolute inset-y-0 left-0 w-px bg-white/[0.35]" />
 
       {arrangement.map((section) => (
@@ -68,7 +73,20 @@ export function TimelineGrid({ project, totalBars, zoomLevel }: TimelineGridProp
                     style={{
                       left: `${barStart + beat * beatWidth}px`,
                       width: '1px',
-                      backgroundColor: 'rgba(255,255,255,0.08)'
+                      backgroundColor: 'rgba(255,255,255,0.12)'
+                    }}
+                  />
+                ))
+              : null}
+            {showSubdivisions && showBeatLines
+              ? [0.25, 0.5, 0.75].map((fraction) => (
+                  <div
+                    key={`sub-${bar}-${fraction}`}
+                    className="absolute inset-y-0"
+                    style={{
+                      left: `${barStart + fraction * barWidth}px`,
+                      width: '1px',
+                      backgroundColor: 'rgba(255,255,255,0.04)'
                     }}
                   />
                 ))

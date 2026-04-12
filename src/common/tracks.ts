@@ -5,11 +5,24 @@ export function getTrackClips(track: Pick<Track, 'clips' | 'midiData'>): Clip[] 
   const topLevelClips = track.clips ?? [];
   const midiClips = track.midiData?.clips ?? [];
 
-  if (topLevelClips.length === 0 && midiClips.length > 0) {
-    return midiClips;
+  const seen = new Set<string>();
+  const unique: Clip[] = [];
+
+  for (const clip of topLevelClips) {
+    if (clip.id && !seen.has(clip.id)) {
+      seen.add(clip.id);
+      unique.push(clip);
+    }
   }
 
-  return topLevelClips.length > 0 ? topLevelClips : midiClips;
+  for (const clip of midiClips) {
+    if (clip.id && !seen.has(clip.id)) {
+      seen.add(clip.id);
+      unique.push(clip);
+    }
+  }
+
+  return unique;
 }
 
 export function setTrackClips(track: Track, clips: Clip[]): Track {
@@ -24,7 +37,18 @@ export function setTrackClips(track: Track, clips: Clip[]): Track {
 }
 
 export function syncTrackClips(track: Track): Track {
-  return normalizeTrackClips(setTrackClips(track, getTrackClips(track)));
+  const clips = getTrackClips(track);
+  
+  const seen = new Set<string>();
+  const unique: Clip[] = [];
+  for (const clip of clips) {
+    if (clip.id && !seen.has(clip.id)) {
+      seen.add(clip.id);
+      unique.push(clip);
+    }
+  }
+  
+  return normalizeTrackClips(setTrackClips(track, unique));
 }
 
 export function syncProjectTracks(project: MusicProject): MusicProject {

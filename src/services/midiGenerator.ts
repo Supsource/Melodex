@@ -729,21 +729,20 @@ function materializeArrangementTracks(
     arrangementPlan.sections.some((profile) => profile.instrumentation.includes(type))
   );
   
-  if (existingTracks.length > 0) {
-    console.log('[MidiGenerator] Project already has tracks, preserving existing names:');
-    for (const track of existingTracks) {
-      console.log(`  - ${track.name} (${track.type})`);
-    }
-    return existingTracks;
-  }
-
-  const nextTracks: Track[] = [];
+  const existingTrackTypes = new Set(existingTracks.map(t => t.type));
+  
+  const nextTracks: Track[] = [...existingTracks];
 
   requiredTrackTypes.forEach((type) => {
     if (!nextTracks.some((track) => satisfiesRequiredTrack(track.type, type))) {
       nextTracks.push(createGeneratedTrack(type, style, mood));
     }
   });
+
+  console.log('[MidiGenerator] Tracks after materializeArrangementTracks:', nextTracks.length);
+  for (const track of nextTracks) {
+    console.log(`  - ${track.name} (${track.type})`);
+  }
 
   return nextTracks;
 }
