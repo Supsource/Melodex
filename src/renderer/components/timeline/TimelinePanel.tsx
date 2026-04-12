@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button';
 import { useAppStore } from '@/hooks/useAppStore';
 import { useTimelineStore } from '@/hooks/useTimelineStore';
 import { InstrumentPicker } from '../tracks/InstrumentPicker';
+import { LoopRegion } from './LoopRegion';
 import { TimeRuler } from './TimeRuler';
 import { TimelineClipsLayer } from './TimelineClipsLayer';
 import { TimelineGrid } from './TimelineGrid';
@@ -52,6 +53,7 @@ interface TimelinePanelProps {
   onSeek: (bar: number) => void;
   onSplitClip: (trackId: string, clipId: string, splitBar?: number) => Promise<void>;
   onStartFromPrompt: () => void;
+  onDropMidiClip?: (patternId: string, trackId: string, barStart: number) => Promise<void>;
   selectedClipId: string | null;
   toolsRow?: ReactNode;
 }
@@ -101,14 +103,14 @@ function clampZoomLevel(value: number): number {
 
 function readZoomLevel(): number {
   if (typeof window === 'undefined') {
-    return 1;
+    return 1.5;
   }
 
   try {
     const value = Number(window.localStorage.getItem(TIMELINE_ZOOM_STORAGE_KEY));
-    return Number.isFinite(value) ? clampZoomLevel(value) : 1;
+    return Number.isFinite(value) ? clampZoomLevel(value) : 1.5;
   } catch {
-    return 1;
+    return 1.5;
   }
 }
 
@@ -141,6 +143,7 @@ export function TimelinePanel({
   onSeek,
   onSplitClip,
   onStartFromPrompt,
+  onDropMidiClip,
   selectedClipId,
   toolsRow
 }: TimelinePanelProps) {
@@ -295,6 +298,43 @@ export function TimelinePanel({
       window.removeEventListener('resize', updateViewportMetrics);
     };
   }, [setViewport]);
+
+  useEffect(() => {
+    if (!isPlaying || !scrollRef.current) {
+      return;
+    }
+
+    let animationFrameId: number;
+
+    const checkPlayheadVisibility = () => {
+      const scrollEl = scrollRef.current;
+      if (!scrollEl || !currentProject) return;
+
+      const playheadX = (currentPlayhead - 1) * (timelineWidth / timelineBarCount);
+      const visibleStart = scrollEl.scrollLeft;
+      const visibleEnd = visibleStart + viewportWidth;
+      const margin = 50;
+
+      if (playheadX > visibleEnd - margin) {
+        scrollEl.scrollLeft = Math.min(
+          playheadX - margin,
+          timelineWidth - viewportWidth
+        );
+      } else if (playheadX < visibleStart + margin) {
+        scrollEl.scrollLeft = Math.max(0, playheadX - margin);
+      }
+
+      if (isPlaying) {
+        animationFrameId = requestAnimationFrame(checkPlayheadVisibility);
+      }
+    };
+
+    animationFrameId = requestAnimationFrame(checkPlayheadVisibility);
+
+    return () => {
+      cancelAnimationFrame(animationFrameId);
+    };
+  }, [isPlaying, currentPlayhead, currentProject, timelineWidth, timelineBarCount, viewportWidth]);
 
   useEffect(() => {
     if (!moveState || !currentProject) {
@@ -558,22 +598,70 @@ export function TimelinePanel({
                   event.preventDefault();
                   applyZoom(zoomLevel + (event.deltaY < 0 ? 0.25 : -0.25));
                 }}
-              >
-                <div
-                  className="relative"
-                  style={{ width: timelineWidth, height: RULER_HEIGHT_PX + trackContentHeight }}
-                  onPointerDown={(event) => {
-                    if (!(event.target instanceof HTMLElement) || event.target.closest('[data-clip-block="true"]')) {
-                      return;
-                    }
-
+                onDragOver={(event) => {
+                  if (!onDropMidiClip) return;
+                  event.preventDefault();
+                  event.dataTransfer.dropEffect = 'copy';
+                }}
+                onDrop={(event) => {
+                  if (!onDropMidiClip) return;
+                  event.preventDefault();
+                  
+                  try {
+                    const raw = event.dataTransfer.getData('application/json');
+                    if (!raw) return;
+                    
+                    const data = JSON.parse(raw);
+                    if (data.type !== 'midiclip') return;
+                    
                     const bounds = event.currentTarget.getBoundingClientRect();
                     const rawBar = xToBarPosition(event.clientX - bounds.left, zoomLevel);
-                    const nextBar = currentProject ? snapBar(currentProject, rawBar, zoomLevel, viewportWidth) : Math.max(1, rawBar);
-                    onSelectClip(null);
-                    onSeek(Math.max(0, nextBar - 1));
-                  }}
-                >
+                    const barStart = currentProject 
+                      ? Math.max(1, snapBar(currentProject, rawBar, zoomLevel, viewportWidth))
+                      : Math.max(1, Math.round(rawBar));
+                    
+                    const viewportTop = event.currentTarget.getBoundingClientRect().top;
+                    const trackIndex = Math.max(
+                      0,
+                      Math.min(
+                        tracks.length - 1,
+                        Math.floor((event.clientY - viewportTop + scrollY - RULER_HEIGHT_PX) / TRACK_ROW_HEIGHT_PX)
+                      )
+                    );
+                    
+                    const targetTrack = tracks[trackIndex];
+                    if (targetTrack) {
+                      void onDropMidiClip(data.id, targetTrack.id, barStart);
+                    }
+                  } catch {
+                    // Invalid drop data
+                  }
+                }}
+              >
+                  <div
+                    className="relative"
+                    style={{ width: timelineWidth, height: RULER_HEIGHT_PX + trackContentHeight }}
+                    onPointerDown={(event) => {
+                      const target = event.target as HTMLElement;
+                      console.log('[TimelinePanel] Parent div pointer down, target:', target?.tagName, 'closest track lane:', !!target?.closest('[data-track-lane="true"]'));
+                      
+                      if (!(target instanceof HTMLElement)) {
+                        return;
+                      }
+                      
+                      if (target.closest('[data-clip-block="true"]') || target.closest('[data-track-lane="true"]')) {
+                        console.log('[TimelinePanel] Click on track lane, not handling');
+                        return;
+                      }
+
+                      console.log('[TimelinePanel] Handling click as seek');
+                      const bounds = event.currentTarget.getBoundingClientRect();
+                      const rawBar = xToBarPosition(event.clientX - bounds.left, zoomLevel);
+                      const nextBar = currentProject ? snapBar(currentProject, rawBar, zoomLevel, viewportWidth) : Math.max(1, rawBar);
+                      onSelectClip(null);
+                      onSeek(Math.max(0, nextBar - 1));
+                    }}
+                  >
                   {currentProject ? (
                     <>
                       <TimelineGrid project={currentProject} totalBars={timelineBarCount} zoomLevel={zoomLevel} />
@@ -584,12 +672,13 @@ export function TimelinePanel({
                         zoomLevel={zoomLevel}
                         onSeek={onSeek}
                       />
+                      <LoopRegion zoomLevel={zoomLevel} scrollX={scrollX} />
                       <div className="pointer-events-none absolute left-0 right-0 z-10" style={{ top: 6, height: 20 }}>
                         {arrangementMarkers}
                       </div>
                       <div
                         className="absolute left-0 right-0"
-                        style={{ top: RULER_HEIGHT_PX, height: trackContentHeight }}
+                        style={{ top: RULER_HEIGHT_PX, height: trackContentHeight, zIndex: 1 }}
                       >
                         <TimelineClipsLayer
                         activeClipId={draggedClipId}

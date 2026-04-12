@@ -193,3 +193,11 @@ export function visibleTrackRange(
 
   return { startIndex, endIndex };
 }
+
+export function snapToGrid(position: number, gridSizeBars: number): number {
+  return Math.round(position / gridSizeBars) * gridSizeBars;
+}
+
+export function snapBarToGrid(bar: number, gridSizeBars: number): number {
+  return Math.max(1, snapToGrid(bar, gridSizeBars));
+}
