@@ -16,7 +16,9 @@ import {
   type ExportJobProgress,
   type MenuAction,
   type MusicProject,
-  type ProjectMeta
+  type ProjectMeta,
+  type RemixProgressEvent,
+  type AudioImportResult
 } from '../src/common/types';
 
 const PRELOAD_DIR = dirname(fileURLToPath(import.meta.url));
@@ -119,6 +121,37 @@ const bridge: ElectronBridge = {
     },
     writeFile: (request: ExportWriteFileRequest) =>
       ipcRenderer.invoke(IPC_CHANNELS.exportWriteFile, request) as Promise<string>
+  },
+  audio: {
+    importFile: () => ipcRenderer.invoke(IPC_CHANNELS.audioImportFile),
+    startRemixAnalysis: (result: AudioImportResult) =>
+      ipcRenderer.invoke(IPC_CHANNELS.audioStartRemixAnalysis, result),
+    onRemixProgress: (listener: (event: RemixProgressEvent) => void) => {
+      const handler = (_event: Electron.IpcRendererEvent, progressEvent: RemixProgressEvent) => {
+        listener(progressEvent);
+      };
+
+      ipcRenderer.on(IPC_CHANNELS.audioRemixProgress, handler);
+
+      return () => {
+        ipcRenderer.removeListener(IPC_CHANNELS.audioRemixProgress, handler);
+      };
+    },
+    onRemixComplete: (listener: (project: MusicProject) => void) => {
+      const handler = (_event: Electron.IpcRendererEvent, project: MusicProject) => {
+        listener(project);
+      };
+
+      ipcRenderer.on(IPC_CHANNELS.audioRemixComplete, handler);
+
+      return () => {
+        ipcRenderer.removeListener(IPC_CHANNELS.audioRemixComplete, handler);
+      };
+    },
+    resolveAudioPath: (relativePath: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.audioResolvePath, relativePath),
+    readAudioFile: (relativePath: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.audioReadFile, relativePath)
   }
 };
 
