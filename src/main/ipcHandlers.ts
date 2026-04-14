@@ -1,5 +1,6 @@
 import { app, dialog, ipcMain, type BrowserWindow } from 'electron';
 import { basename, dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { copyFile, mkdir } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 
@@ -441,67 +442,28 @@ export function registerIpcHandlers(browserWindow: BrowserWindow): void {
 
   ipcMain.handle(IPC_CHANNELS.audioReadFile, async (_event, pathInput: string) => {
     try {
-      const { readFile, access } = await import('node:fs/promises');
+      const { readFile } = await import('node:fs/promises');
       const documentsPath = app.getPath('documents');
       const cwdPath = process.cwd();
-      
-      let fullPath: string | null = null;
-      
-      if (pathInput.startsWith('file://')) {
-        let strippedPath = pathInput.replace('file://', '');
-        if (process.platform === 'win32' && strippedPath.startsWith('/')) {
-          strippedPath = strippedPath.substring(1);
-        }
-        const decodedPath = decodeURIComponent(strippedPath);
-        
-        console.log('[IPC] audioReadFile: checking file:// path:', {
-          original: pathInput,
-          stripped: strippedPath,
-          decoded: decodedPath
-        });
-        
-        const pathExists = existsSync(decodedPath);
-        console.log('[IPC] audioReadFile: file exists:', pathExists);
-        
-        if (pathExists) {
-          fullPath = decodedPath;
-          console.log('[IPC] audioReadFile: found file:// path:', decodedPath);
-        } else {
-          console.log('[IPC] audioReadFile: file:// path not found:', decodedPath);
+
+      const normalized = pathInput.startsWith('file://')
+        ? fileURLToPath(pathInput)
+        : decodeURIComponent(pathInput);
+
+      const pathsToTry = [
+        normalized,
+        join(cwdPath, normalized),
+        join(documentsPath, 'Melodex', normalized)
+      ];
+
+      for (const path of pathsToTry) {
+        if (existsSync(path)) {
+          return await readFile(path);
         }
       }
-      
-      if (!fullPath) {
-        const cleanPath = pathInput.startsWith('file://') 
-          ? decodeURIComponent(pathInput.replace('file://', ''))
-          : pathInput;
-        
-        const pathsToTry = [
-          cleanPath,
-          join(cwdPath, cleanPath),
-          join(documentsPath, 'Melodex', cleanPath)
-        ];
-        
-        console.log('[IPC] audioReadFile: trying fallback paths:', pathsToTry);
-        
-        for (const path of pathsToTry) {
-          if (existsSync(path)) {
-            fullPath = path;
-            console.log('[IPC] audioReadFile: found at:', path);
-            break;
-          }
-        }
-      }
-      
-      if (!fullPath) {
-        console.error('[IPC] audioReadFile: file not found after checking all paths:', { pathInput });
-        return null;
-      }
-      
-      console.log('[IPC] audioReadFile:', { pathInput, fullPath });
-      const buffer = await readFile(fullPath);
-      console.log('[IPC] audioReadFile success:', { bytes: buffer.byteLength });
-      return buffer;
+
+      console.error('[IPC] audioReadFile: file not found:', pathInput);
+      return null;
     } catch (error) {
       console.error('[IPC] audioReadFile error:', error);
       return null;
