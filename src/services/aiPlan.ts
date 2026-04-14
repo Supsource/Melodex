@@ -95,7 +95,8 @@ const DEFAULT_TRACK_COLORS: Record<TrackType, string> = {
   riser: '#45d483',
   impact: '#45d483',
   noise: '#45d483',
-  other: '#9aa3b2'
+  other: '#9aa3b2',
+  audio: '#8b5cf6'
 };
 
 const TRACK_LABELS: Record<TrackType, string> = {
@@ -130,7 +131,8 @@ const TRACK_LABELS: Record<TrackType, string> = {
   riser: 'Riser',
   impact: 'Impact',
   noise: 'Noise',
-  other: 'Track'
+  other: 'Track',
+  audio: 'Audio'
 };
 
 function defaultTemplateForTrack(type: TrackType): NonNullable<TrackMidiData['template']> {
