@@ -5,6 +5,14 @@ function trackHasNotes(track: Track): boolean {
   return getTrackClips(track).some((clip) => clip.notes.length > 0);
 }
 
+function trackHasAudio(track: Track): boolean {
+  return Boolean(track.source);
+}
+
+function trackIsPlayable(track: Track): boolean {
+  return trackHasNotes(track) || trackHasAudio(track);
+}
+
 export function hasPlayableContent(project: MusicProject | null): boolean {
   if (!project) {
     return false;
@@ -17,6 +25,6 @@ export function hasPlayableContent(project: MusicProject | null): boolean {
       return false;
     }
 
-    return trackHasNotes(track);
+    return trackIsPlayable(track);
   });
 }
