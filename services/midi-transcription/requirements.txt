@@ -1,0 +1,16 @@
+# Melodex MIDI Transcription Dependencies
+#
+# Install with: pip3 install -r requirements.txt
+#
+# Note: basic-pitch requires ffmpeg to be installed on the system.
+# On macOS: brew install ffmpeg
+# On Ubuntu/Debian: sudo apt install ffmpeg
+
+# Core transcription
+basic-pitch>=0.4.0
+pretty-midi>=0.2.10
+
+# Audio analysis (for drum detection fallback)
+librosa>=0.10.0
+numpy>=1.24.0
+scipy>=1.10.0
