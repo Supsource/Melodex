@@ -105,13 +105,18 @@ function isWorkletCapableContext(context: BaseAudioContext): context is WorkletC
   return 'audioWorklet' in context;
 }
 
+let audioContextLogged = false;
+
 function getAudioContext(): WorkletCapableContext {
   const context = getWorkletAudioContext();
 
-  console.info('[SoundfontEngine] AudioContext created', {
-    contextState: context.state,
-    sampleRate: context.sampleRate
-  });
+  if (!audioContextLogged) {
+    console.info('[SoundfontEngine] AudioContext ready', {
+      contextState: context.state,
+      sampleRate: context.sampleRate
+    });
+    audioContextLogged = true;
+  }
 
   return context;
 }
