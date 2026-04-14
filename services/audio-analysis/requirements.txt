@@ -1,0 +1,11 @@
+# Melodex Audio Analysis Dependencies
+#
+# Install with: pip3 install -r requirements.txt
+#
+# Note: librosa requires ffmpeg to be installed on the system.
+# On macOS: brew install ffmpeg
+# On Ubuntu/Debian: sudo apt install ffmpeg
+# On Windows: Download from https://ffmpeg.org/download.html
+
+librosa>=0.10.0
+numpy>=1.24.0
