@@ -18,7 +18,13 @@ export const IPC_CHANNELS = {
   exportRendererProgress: 'export-renderer:progress',
   exportRendererComplete: 'export-renderer:complete',
   exportRendererError: 'export-renderer:error',
-  exportWriteFile: 'export:write-file'
+  exportWriteFile: 'export:write-file',
+  audioImportFile: 'audio:import-file',
+  audioStartRemixAnalysis: 'audio:start-remix-analysis',
+  audioRemixProgress: 'audio:remix-progress',
+  audioRemixComplete: 'audio:remix-complete',
+  audioResolvePath: 'audio:resolve-path',
+  audioReadFile: 'audio:read-file'
 } as const;
 
 export type MenuAction =
@@ -26,6 +32,7 @@ export type MenuAction =
   | 'project:open'
   | 'project:save'
   | 'project:export'
+  | 'audio:import'
   | 'edit:undo'
   | 'edit:redo';
 
@@ -63,7 +70,8 @@ export type TrackType =
   | 'synth'
   | 'ambient'
   | 'vocals'
-  | 'other';
+  | 'other'
+  | 'audio';
 
 export type CoreStyle = 'lofi' | 'hiphop' | 'cinematic';
 export type MusicStyle = CoreStyle | 'bollywood' | 'edm' | 'jazz' | 'rock' | 'ambient' | 'world';
@@ -111,6 +119,7 @@ export interface Clip {
   pattern: string;
   notes: MidiNoteEvent[];
   updatedAt: string;
+  waveformData?: number[];
 }
 
 export type MidiClip = Clip;
@@ -148,6 +157,7 @@ export interface Track {
   userCreated?: boolean;
   midiData?: TrackMidiData;
   stemPath?: string;
+  source?: string;
 }
 
 export interface AddTrackRequest {
@@ -347,6 +357,20 @@ export interface ExportWriteFileRequest {
   data: Uint8Array;
 }
 
+export interface AudioImportResult {
+  filePath: string;
+  duration: number;
+  sampleRate: number;
+}
+
+export type RemixAnalysisStage = 'analysis' | 'separation' | 'transcription' | 'project_build';
+
+export interface RemixProgressEvent {
+  stage: RemixAnalysisStage;
+  message: string;
+  progress?: number;
+}
+
 export interface DesktopBridge {
   app: {
     getInfo: () => Promise<AppInfo>;
@@ -378,7 +402,15 @@ export interface DesktopBridge {
     sendError: (jobId: string, message: string) => void;
     writeFile: (request: ExportWriteFileRequest) => Promise<string>;
   };
-}
+  audio: {
+    importFile: () => Promise<IpcResult<AudioImportResult | null>>;
+    startRemixAnalysis: (result: AudioImportResult) => Promise<MusicProject | null>;
+    onRemixProgress: (listener: (event: RemixProgressEvent) => void) => () => void;
+    onRemixComplete: (listener: (project: MusicProject) => void) => () => void;
+    resolveAudioPath: (relativePath: string) => Promise<string | null>;
+    readAudioFile: (relativePath: string) => Promise<Uint8Array | null>;
+  };
+};
 
 export type ElectronBridge = DesktopBridge;
 

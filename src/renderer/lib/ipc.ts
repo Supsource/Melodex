@@ -60,7 +60,8 @@ const DEFAULT_TRACK_COLORS: Record<TrackType, string> = {
   riser: '#45d483',
   impact: '#45d483',
   noise: '#45d483',
-  other: '#9aa3b2'
+  other: '#9aa3b2',
+  audio: '#8b5cf6'
 };
 
 const TRACK_LABELS: Record<TrackType, string> = {
@@ -95,7 +96,8 @@ const TRACK_LABELS: Record<TrackType, string> = {
   riser: 'Riser',
   impact: 'Impact',
   noise: 'Noise',
-  other: 'Track'
+  other: 'Track',
+  audio: 'Audio'
 };
 
 const MIME_MUSIC_PROJECT = 'application/octet-stream';
@@ -473,6 +475,26 @@ const fallbackBridge: DesktopBridge = {
     async writeFile() {
       throw new Error('Export renderer is unavailable in browser mode.');
     }
+  },
+  audio: {
+    async importFile(): Promise<IpcResult<null>> {
+      return createFallbackResult('Audio import is only available in the Electron shell.', null);
+    },
+    async startRemixAnalysis(): Promise<MusicProject | null> {
+      return null;
+    },
+    onRemixProgress(_listener): () => void {
+      return () => undefined;
+    },
+    onRemixComplete(_listener): () => void {
+      return () => undefined;
+    },
+    async resolveAudioPath(): Promise<string | null> {
+      return null;
+    },
+    async readAudioFile(): Promise<Uint8Array | null> {
+      return null;
+    }
   }
 };
 
@@ -486,7 +508,8 @@ function adaptElectronBridge(bridge: ElectronBridge): DesktopBridge {
       onExportProgress: bridge.project.onExportProgress
     },
     menu: bridge.menu,
-    exporter: bridge.exporter
+    exporter: bridge.exporter,
+    audio: bridge.audio
   };
 }
 

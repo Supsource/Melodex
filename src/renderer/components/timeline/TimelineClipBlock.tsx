@@ -2,7 +2,12 @@ import { memo, useEffect, useRef, type MouseEvent, type PointerEvent } from 'rea
 
 import type { MidiClip } from '@common/types';
 
+import { useAppStore } from '@/hooks/useAppStore';
 import { barLengthToWidth, barToX } from './timelineMath';
+
+const useWaveformData = (trackId: string | undefined): number[] | undefined => {
+  return useAppStore((state) => trackId ? state.waveformCache[trackId] : undefined);
+};
 
 interface TimelineClipBlockProps {
   clip: MidiClip;
@@ -36,6 +41,11 @@ function sectionAccent(section: MidiClip['section'], colorIndex: number): string
     default:
       return laneAccent(colorIndex);
   }
+}
+
+function audioAccent(colorIndex: number): string {
+  const palette = ['#8b5cf6', '#a78bfa', '#7c3aed', '#6d28d9'];
+  return palette[colorIndex % palette.length] ?? '#8b5cf6';
 }
 
 const ClipMidiPreview = memo(function ClipMidiPreview({
@@ -87,6 +97,66 @@ const ClipMidiPreview = memo(function ClipMidiPreview({
         );
       })}
     </svg>
+  );
+});
+
+const AudioWaveformPreview = memo(function AudioWaveformPreview({
+  lengthBars,
+  colorIndex,
+  waveformData
+}: {
+  lengthBars: number;
+  colorIndex: number;
+  waveformData: number[] | undefined;
+}) {
+  const accent = audioAccent(colorIndex);
+  const data = waveformData && waveformData.length > 0 
+    ? waveformData 
+    : Array.from({ length: Math.max(1, Math.ceil(lengthBars)) * 4 }, (_, i) => 0.3 + Math.sin(i * 0.7 + colorIndex) * 0.3 + 0.2);
+  
+  return (
+    <svg viewBox="0 0 100 3" className="h-full w-full" preserveAspectRatio="none">
+      <path d="M0 1.5 H100" stroke="rgba(255,255,255,0.3)" strokeWidth="1" fill="none" />
+      {data.map((peak, i) => {
+        const x = (i / data.length) * 100;
+        const height = Math.max(0.15, peak * 1.2);
+        const y1 = 1.5 - height;
+        const y2 = 1.5 + height;
+        return (
+          <line
+            key={i}
+            x1={x}
+            y1={y1}
+            x2={x}
+            y2={y2}
+            stroke={accent}
+            strokeWidth="0.8"
+            strokeOpacity="0.7"
+          />
+        );
+      })}
+    </svg>
+  );
+});
+
+const AudioWaveformPreviewWithData = memo(function AudioWaveformPreviewWithData({
+  lengthBars,
+  colorIndex,
+  trackId,
+  clipWaveformData
+}: {
+  lengthBars: number;
+  colorIndex: number;
+  trackId: string;
+  clipWaveformData: number[] | undefined;
+}) {
+  const cachedWaveformData = useWaveformData(trackId);
+  return (
+    <AudioWaveformPreview
+      lengthBars={lengthBars}
+      colorIndex={colorIndex}
+      waveformData={clipWaveformData ?? cachedWaveformData}
+    />
   );
 });
 
@@ -152,7 +222,7 @@ export const TimelineClipBlock = memo(function TimelineClipBlock({
         bottom: '5px',
         left: `${clipLeft}px`,
         width: `${clipWidth}px`,
-        backgroundColor: sectionAccent(clip.section, colorIndex),
+        backgroundColor: clip.pattern === 'audio' ? audioAccent(colorIndex) : sectionAccent(clip.section, colorIndex),
         opacity: isGhost ? 0.34 : undefined,
         borderStyle: isGhost ? 'dashed' : undefined
       }}
@@ -160,8 +230,10 @@ export const TimelineClipBlock = memo(function TimelineClipBlock({
       {clip.lengthBars >= 2 ? (
         <>
           <div className="flex items-center gap-1 px-[6px] pt-[6px]">
-            <span className="rounded bg-black/25 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-[0.14em] text-white/90">
-              {clip.section}
+            <span className={`rounded px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-[0.14em] ${
+              clip.pattern === 'audio' ? 'bg-black/30 text-white/95' : 'bg-black/25 text-white/90'
+            }`}>
+              {clip.pattern === 'audio' ? '🎵' : clip.section}
             </span>
           </div>
           <div className="truncate px-[6px] pt-0.5 text-[11px] text-white/84">{clip.pattern}</div>
@@ -169,17 +241,26 @@ export const TimelineClipBlock = memo(function TimelineClipBlock({
       ) : (
         <div className="flex h-full items-center justify-center">
           <span className="rounded bg-black/25 px-1 py-0.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-white/90">
-            {clip.section.slice(0, 1)}
+            {clip.pattern === 'audio' ? '🎵' : clip.section.slice(0, 1)}
           </span>
         </div>
       )}
       {clipWidth >= 44 ? (
         <div className="pointer-events-none absolute inset-x-[6px] top-1/2 h-[3px] -translate-y-1/2 overflow-hidden">
-          <ClipMidiPreview
-            lengthBars={clip.lengthBars}
-            notes={clip.notes}
-            startBar={clip.startBar}
-          />
+          {clip.pattern === 'audio' ? (
+            <AudioWaveformPreviewWithData 
+              lengthBars={clip.lengthBars} 
+              colorIndex={colorIndex} 
+              trackId={clip.trackId}
+              clipWaveformData={clip.waveformData}
+            />
+          ) : (
+            <ClipMidiPreview
+              lengthBars={clip.lengthBars}
+              notes={clip.notes}
+              startBar={clip.startBar}
+            />
+          )}
         </div>
       ) : null}
       {!isGhost ? (

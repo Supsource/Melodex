@@ -164,8 +164,19 @@ export function TimelinePanel({
   const currentProject = useAppStore((state) => state.currentProject);
 
   useEffect(() => {
-    console.log('[TimelinePanel] currentProject', currentProject);
-    console.log('[TimelinePanel] track count:', currentProject?.tracks?.length ?? 0);
+    if (currentProject) {
+      const projLength = getProjectLength(currentProject);
+      const duration = currentProject.durationBars ?? 0;
+      const initialBars = Math.max(96, duration, projLength + 32);
+      console.log('[TimelinePanel] currentProject:', currentProject.name, 'id:', currentProject.id);
+      console.log('[TimelinePanel] track count:', currentProject.tracks?.length ?? 0);
+      console.log('[TimelinePanel] durationBars:', duration);
+      console.log('[TimelinePanel] projectLength:', projLength);
+      console.log('[TimelinePanel] initialBars:', initialBars);
+      if (currentProject.arrangement) {
+        console.log('[TimelinePanel] arrangement:', currentProject.arrangement.map(s => `${s.type}(bar ${s.startBar}-${s.startBar + s.length - 1}, len ${s.length})`).join(', '));
+      }
+    }
   }, [currentProject]);
 
   useEffect(() => {
@@ -185,7 +196,10 @@ export function TimelinePanel({
   const hasTracks = tracks.length > 0;
   const projectLength = currentProject ? getProjectLength(currentProject) : 32;
   const arrangement = useMemo(() => currentProject ? normalizeArrangement(currentProject) : [], [currentProject]);
-  const timelineBarCount = Math.max(renderedBars, projectLength + 32);
+  
+  const durationBars = currentProject?.durationBars ?? 0;
+  const initialBars = Math.max(96, durationBars, projectLength + 32);
+  const timelineBarCount = Math.max(renderedBars, initialBars);
   const timelineWidth = currentProject ? totalTimelineWidth(currentProject, zoomLevel, timelineBarCount) : 16 * 112;
   const trackContentHeight = tracks.length * TRACK_ROW_HEIGHT_PX;
   const visibleBars = useMemo(
@@ -201,8 +215,10 @@ export function TimelinePanel({
   );
 
   useEffect(() => {
-    setRenderedBars(projectLength + 32);
-  }, [projectLength, currentProject?.id]);
+    const durationBars = currentProject?.durationBars ?? 0;
+    const targetBars = Math.max(96, durationBars, projectLength + 32);
+    setRenderedBars(targetBars);
+  }, [projectLength, currentProject?.id, currentProject?.durationBars]);
 
   useEffect(() => {
     if (visibleBars.endBar > timelineBarCount - 20) {

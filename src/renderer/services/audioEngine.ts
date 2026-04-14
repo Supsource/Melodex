@@ -14,6 +14,7 @@ import {
   triggerVoiceRelease,
   type TrackVoice
 } from './audioGraph';
+import { getDesktopApi } from '../lib/ipc';
 
 const PLAYHEAD_POLL_INTERVAL_MS = 50;
 
@@ -24,6 +25,10 @@ function voiceMode(voices: Iterable<TrackVoice>): AudioEngineMode {
 
 class AudioEngine {
   private voices = new Map<string, TrackVoice>();
+
+  private audioPlayers = new Map<string, Tone.Player>();
+
+  private audioBufferCache = new Map<string, AudioBuffer>();
 
   private trackInstrumentOverrides = new Map<string, AudioInstrumentId>();
 
@@ -133,6 +138,92 @@ class AudioEngine {
     this.voices.clear();
   }
 
+  private disposeAudioPlayers(): void {
+    this.audioPlayers.forEach((player) => {
+      player.dispose();
+    });
+    this.audioPlayers.clear();
+  }
+
+  private async getAudioBuffer(path: string): Promise<AudioBuffer | null> {
+    if (this.audioBufferCache.has(path)) {
+      console.log('[AudioEngine] Using cached audio buffer:', path);
+      return this.audioBufferCache.get(path)!;
+    }
+
+    const api = getDesktopApi();
+    const audioData = await api.audio.readAudioFile(path);
+    if (!audioData) {
+      console.error('[AudioEngine] Failed to read audio file:', path);
+      return null;
+    }
+
+    const audioContext = Tone.context.rawContext as AudioContext;
+    const arrayBuffer = audioData.buffer.slice(
+      audioData.byteOffset,
+      audioData.byteOffset + audioData.byteLength
+    ) as ArrayBuffer;
+
+    const buffer = await audioContext.decodeAudioData(arrayBuffer);
+    this.audioBufferCache.set(path, buffer);
+    console.log('[AudioEngine] Cached audio buffer:', path, { bytes: buffer.length });
+    return buffer;
+  }
+
+  private async loadAudioTrack(track: Track, project: MusicProject): Promise<void> {
+    if (!track.source) {
+      return;
+    }
+
+    console.log('[AudioEngine] Loading audio track:', {
+      name: track.name,
+      source: track.source,
+      clips: track.clips?.length
+    });
+
+    const buffer = await this.getAudioBuffer(track.source);
+    if (!buffer) {
+      console.error('[AudioEngine] Failed to load audio buffer:', track.name, track.source);
+      return;
+    }
+
+    const toneBuffer = new Tone.ToneAudioBuffer(buffer);
+    const player = new Tone.Player(toneBuffer);
+
+    const trackGain = this.calculateTrackGain(track, project);
+    const finalGain = trackGain * track.volume;
+    console.log('[AudioEngine] Audio track gain:', {
+      name: track.name,
+      trackVolume: track.volume,
+      trackGain,
+      finalGain,
+      muted: track.muted
+    });
+    const gainNode = new Tone.Gain(finalGain);
+    player.connect(gainNode);
+    gainNode.toDestination();
+
+    const clip = track.clips?.[0] ?? track.midiData?.clips?.[0];
+    if (clip) {
+      const startSeconds = barsToSeconds(clip.startBar - 1, project.bpm);
+      const durationSeconds = barsToSeconds(clip.lengthBars, project.bpm);
+
+      console.log(`[AudioEngine] loadAudioTrack scheduling: ${track.name}, startBar=${clip.startBar}, startSeconds=${startSeconds}, duration=${durationSeconds}s`);
+      
+      const startEventId = this.transport.schedule((time) => {
+        console.log(`[AudioEngine] loadAudioTrack event fired: ${track.name} at time ${time}`);
+        player.start(time, startSeconds, durationSeconds);
+      }, barsToTransportTime(clip.startBar));
+
+      this.scheduledEventIds.push(startEventId);
+    } else {
+      console.log(`[AudioEngine] loadAudioTrack: no clip found for ${track.name}`);
+    }
+
+    this.audioPlayers.set(track.id, player);
+    console.log('[AudioEngine] Audio track loaded:', track.name);
+  }
+
   private cancelScheduledEvents(): void {
     for (const eventId of this.scheduledEventIds) {
       this.transport.clear(eventId);
@@ -146,6 +237,8 @@ class AudioEngine {
     this.transport.stop();
     this.cancelScheduledEvents();
     this.disposeVoices();
+    this.disposeAudioPlayers();
+    this.audioBufferCache.clear();
     void instrumentManager.stopAll(true);
     this.clearPlayheadInterval();
 
@@ -160,7 +253,13 @@ class AudioEngine {
     });
   }
 
-  private scheduleProject(project: MusicProject, voices: Map<string, TrackVoice>, disposeAndResetVoices: boolean = true): void {
+  private async scheduleProject(project: MusicProject, voices: Map<string, TrackVoice>, disposeAndResetVoices: boolean = true): Promise<void> {
+    console.log('[AudioEngine] Scheduling notes for project:', project.name, {
+      id: project.id,
+      tracks: project.tracks.length,
+      bpm: project.bpm
+    });
+    
     const resumePlayback = this.transport.state === 'started';
     const resumeSeconds = this.transport.seconds;
 
@@ -178,8 +277,38 @@ class AudioEngine {
     this.transport.loopEnd = barsToTransportTime(getProjectLength(project));
 
     this.trackGainMap.clear();
+    
+    let totalNotesScheduled = 0;
+    const trackNoteCounts: Record<string, number> = {};
+
+    const audioTracks = project.tracks.filter(
+      (track) => track.source && track.clips && track.clips.length > 0
+    );
+
+    let audioTracksScheduled = 0;
+    for (const track of audioTracks) {
+      console.log('[AudioEngine] Scheduling audio track:', {
+        name: track.name,
+        source: track.source,
+        clips: track.clips?.length,
+        muted: track.muted,
+        volume: track.volume
+      });
+      
+      if (this.audioPlayers.has(track.id)) {
+        const oldPlayer = this.audioPlayers.get(track.id);
+        oldPlayer?.dispose();
+      }
+      
+      await this.loadAudioTrack(track, project);
+      audioTracksScheduled++;
+    }
 
     for (const track of project.tracks) {
+      if (track.source && track.clips && track.clips.length > 0) {
+        continue;
+      }
+
       const voice = voices.get(track.id);
 
       if (!voice) {
@@ -194,6 +323,7 @@ class AudioEngine {
         continue;
       }
 
+      let trackNoteCount = 0;
       for (const clip of track.midiData?.clips ?? []) {
         for (const noteEvent of clip.notes) {
           const attackEventId = this.transport.schedule((time) => {
@@ -205,9 +335,21 @@ class AudioEngine {
           }, barsToTransportTime(noteEvent.time + noteEvent.duration));
 
           this.scheduledEventIds.push(attackEventId, releaseEventId);
+          totalNotesScheduled++;
+          trackNoteCount++;
         }
       }
+      
+      if (trackNoteCount > 0) {
+        trackNoteCounts[track.name] = trackNoteCount;
+      }
     }
+
+    console.log('[AudioEngine] Scheduling summary:', {
+      audioTracksScheduled,
+      totalNotesScheduled,
+      trackNoteCounts
+    });
 
     const boundedSeconds = Math.min(
       Math.max(0, resumeSeconds),
@@ -251,7 +393,7 @@ class AudioEngine {
       return;
     }
 
-    this.scheduleProject(project, soundfontVoices);
+    await this.scheduleProject(project, soundfontVoices);
     const baseState = soundfontVoices.size < audibleTrackCount
       ? {
           ...this.state,
@@ -340,7 +482,7 @@ class AudioEngine {
         return;
       }
 
-      this.scheduleProject(project, voices);
+      await this.scheduleProject(project, voices);
       console.log('[AudioEngine] Scheduled note counts', trackClipCounts);
     } catch (error) {
       this.publish({
@@ -358,6 +500,40 @@ class AudioEngine {
       await this.init();
 
       if (this.transport.state === 'started') {
+        return;
+      }
+
+      this.transport.stop();
+      console.log('[AudioEngine] Stopped transport before play, previous state:', this.transport.state);
+
+      if (!this.currentProject) {
+        console.warn('[AudioEngine] No project loaded');
+        return;
+      }
+
+      const hasMidi = this.voices.size > 0;
+      const hasAudio = this.currentProject.tracks.some(
+        (t) => t.source && t.clips && t.clips.length > 0
+      );
+      const audioTracksCount = this.currentProject.tracks.filter(
+        (t) => t.source && t.clips && t.clips.length > 0
+      ).length;
+
+      console.log('[AudioEngine] Playback check:', { hasMidi, hasAudio, audioTracksCount });
+      
+      console.log('[AudioEngine] Track details:');
+      for (const track of this.currentProject.tracks) {
+        console.log(`  - ${track.name}: source=${!!track.source}, clips=${track.clips?.length ?? 0}, midiClips=${track.midiData?.clips?.length ?? 0}, muted=${track.muted}, solo=${track.solo}, volume=${track.volume}`);
+        if (track.clips?.[0]) {
+          console.log(`    clip[0]: startBar=${track.clips[0].startBar}, lengthBars=${track.clips[0].lengthBars}`);
+        }
+      }
+      
+      console.log('[AudioEngine] Existing audio players:', [...this.audioPlayers.keys()]);
+      console.log('[AudioEngine] Cached audio buffers:', [...this.audioBufferCache.keys()]);
+
+      if (!hasMidi && !hasAudio) {
+        console.warn('[AudioEngine] No clips or notes to play');
         return;
       }
 
@@ -379,9 +555,74 @@ class AudioEngine {
 
       const context = await resumeNativeAudioContext();
 
+      if (audioTracksCount > 0 && this.currentProject) {
+        this.cancelScheduledEvents();
+        this.transport.bpm.value = this.currentProject.bpm;
+        this.transport.position = 0;
+        console.log('[AudioEngine] Set transport BPM to:', this.currentProject.bpm);
+        console.log('[AudioEngine] Reset transport position to 0, current position:', this.transport.position);
+        console.log('[AudioEngine] Re-scheduling audio tracks for resume');
+        
+        for (const track of this.currentProject.tracks) {
+          if (track.source && track.clips && track.clips.length > 0) {
+            console.log(`[AudioEngine] Processing audio track: ${track.name}, source: ${track.source}`);
+            
+            if (this.audioPlayers.has(track.id)) {
+              const oldPlayer = this.audioPlayers.get(track.id);
+              oldPlayer?.dispose();
+              console.log(`[AudioEngine] Disposed old player for: ${track.name}`);
+            }
+            
+            const clip = track.clips?.[0] ?? track.midiData?.clips?.[0];
+            if (clip) {
+              console.log(`[AudioEngine] Getting audio buffer for: ${track.name}, source: ${track.source}`);
+              const buffer = await this.getAudioBuffer(track.source);
+              if (buffer) {
+                console.log(`[AudioEngine] Buffer loaded for: ${track.name}, duration: ${buffer.duration}s`);
+                const toneBuffer = new Tone.ToneAudioBuffer(buffer);
+                const player = new Tone.Player(toneBuffer);
+                
+                console.log(`[AudioEngine] ToneAudioBuffer loaded: ${toneBuffer.loaded}, player loaded: ${player.loaded}`);
+                
+                const trackGain = this.calculateTrackGain(track, this.currentProject);
+                const finalGain = trackGain * track.volume;
+                console.log(`[AudioEngine] Gain calculation: trackGain=${trackGain}, trackVolume=${track.volume}, finalGain=${finalGain}`);
+                const gainNode = new Tone.Gain(finalGain);
+                player.connect(gainNode);
+                gainNode.toDestination();
+
+                const startSeconds = barsToSeconds(clip.startBar - 1, this.currentProject.bpm);
+                const durationSeconds = barsToSeconds(clip.lengthBars, this.currentProject.bpm);
+                const transportTime = barsToTransportTime(clip.startBar);
+                
+                console.log(`[AudioEngine] Scheduling: startSeconds=${startSeconds}, durationSeconds=${durationSeconds}, transportTime=${transportTime}`);
+
+                const startEventId = this.transport.schedule((time) => {
+                  console.log(`[AudioEngine] Scheduled event fired for: ${track.name}, time: ${time}`);
+                  player.start(time, startSeconds, durationSeconds);
+                }, transportTime);
+
+                this.scheduledEventIds.push(startEventId);
+                this.audioPlayers.set(track.id, player);
+                console.log('[AudioEngine] Re-scheduled audio track:', track.name);
+              } else {
+                console.error(`[AudioEngine] Failed to load buffer for: ${track.name}`);
+              }
+            } else {
+              console.error(`[AudioEngine] No clip found for: ${track.name}`);
+            }
+          }
+        }
+      } else {
+        console.log('[AudioEngine] No audio tracks to reschedule, audioTracksCount:', audioTracksCount);
+      }
+
       console.info('[AudioEngine] Starting transport', {
         contextState: context.state,
-        transportSeconds: this.transport.seconds
+        transportSeconds: this.transport.seconds,
+        transportPosition: this.transport.position,
+        transportBpm: this.transport.bpm.value,
+        audioTracks: audioTracksCount
       });
 
       await Tone.start();
@@ -408,11 +649,24 @@ class AudioEngine {
   }
 
   pause(): void {
+    console.log('[AudioEngine] Pause called, transport state:', this.transport.state);
+    
     if (this.transport.state !== 'started') {
+      console.log('[AudioEngine] Transport not started, skipping pause');
       return;
     }
 
+    for (const player of this.audioPlayers.values()) {
+      try {
+        player.stop();
+        console.log('[AudioEngine] Stopped audio player');
+      } catch (e) {
+        console.warn('[AudioEngine] Error stopping player:', e);
+      }
+    }
+
     this.transport.pause();
+    console.log('[AudioEngine] Transport paused, new state:', this.transport.state);
     void instrumentManager.stopAll(true);
     this.publish({
       ...this.state,
@@ -463,7 +717,7 @@ class AudioEngine {
     const wasPlaying = this.transport.state === 'started';
     const currentSeconds = this.transport.seconds;
 
-    this.scheduleProject(this.currentProject, this.voices, false);
+    await this.scheduleProject(this.currentProject, this.voices, false);
 
     await Promise.all(
       [...this.voices.values()].map(async (voice) => {
@@ -498,6 +752,8 @@ class AudioEngine {
     this.transport.stop();
     this.cancelScheduledEvents();
     this.disposeVoices();
+    this.disposeAudioPlayers();
+    this.audioBufferCache.clear();
     void instrumentManager.stopAll(true);
     this.clearPlayheadInterval();
 

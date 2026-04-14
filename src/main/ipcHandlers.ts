@@ -1,10 +1,14 @@
 import { app, dialog, ipcMain, type BrowserWindow } from 'electron';
 import { basename, dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { copyFile, mkdir } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 
 import { hasPlayableContent } from '../common/playback';
 import {
   IPC_CHANNELS,
   type AIResponse,
+  type AudioImportResult,
   type ExportMasterFormat,
   type ExportProjectOptions,
   type ExportProjectResult,
@@ -12,6 +16,7 @@ import {
   type MusicProject,
   type ProjectMeta
 } from '../common/types';
+import * as mm from 'music-metadata';
 import { interpretPrompt } from '../services/aiInterpreter';
 import { exportProject as runExportProject } from '../services/exportService';
 import {
@@ -23,6 +28,7 @@ import {
   loadProject,
   saveProject
 } from '../services/projectService';
+import { runRemixPipeline } from './remixPipeline';
 
 let currentProject: MusicProject | null = null;
 
@@ -53,8 +59,10 @@ function failure<T>(data: T, error: unknown, message: string): IpcResult<T> {
 }
 
 async function handleNewProject(): Promise<IpcResult<MusicProject | null>> {
+  console.log('[IPC] handleNewProject called');
   try {
     currentProject = await createNewProject('Untitled Project');
+    console.log('[IPC] handleNewProject created project:', { id: currentProject?.id, name: currentProject?.name, tracks: currentProject?.tracks?.length ?? 0 });
     if (currentProject) {
       const projectMeta: ProjectMeta = {
         id: currentProject.id,
@@ -309,6 +317,70 @@ async function handleListRecent(): Promise<IpcResult<ProjectMeta[]>> {
   }
 }
 
+async function handleAudioImport(browserWindow: BrowserWindow): Promise<IpcResult<AudioImportResult | null>> {
+  try {
+    const result = await dialog.showOpenDialog(browserWindow, {
+      title: 'Import Audio File',
+      filters: [
+        {
+          name: 'Audio Files',
+          extensions: ['mp3', 'wav', 'flac', 'm4a']
+        }
+      ],
+      properties: ['openFile']
+    });
+
+    if (result.canceled || result.filePaths.length === 0) {
+      return cancelled(null, 'Import audio was cancelled.');
+    }
+
+    const [sourcePath] = result.filePaths;
+
+    if (!sourcePath) {
+      return cancelled(null, 'No file selected.');
+    }
+
+    let targetDir: string;
+    if (currentProject?.filePath) {
+      targetDir = join(dirname(currentProject.filePath), 'assets', 'audio');
+    } else {
+      targetDir = join(app.getPath('documents'), 'Melodex', 'assets', 'audio');
+    }
+
+    await mkdir(targetDir, { recursive: true });
+
+    const originalFileName = basename(sourcePath);
+    let targetPath = join(targetDir, originalFileName);
+    let counter = 1;
+
+    while (existsSync(targetPath)) {
+      const ext = originalFileName.includes('.') ? originalFileName.slice(originalFileName.lastIndexOf('.')) : '';
+      const nameWithoutExt = ext ? originalFileName.slice(0, originalFileName.lastIndexOf('.')) : originalFileName;
+      targetPath = join(targetDir, `${nameWithoutExt}_${counter}${ext}`);
+      counter++;
+    }
+
+    await copyFile(sourcePath, targetPath);
+
+    const metadata = await mm.parseFile(targetPath);
+    const audioData = metadata.format;
+
+    const relativePath = targetPath.includes('Melodex')
+      ? targetPath.slice(targetPath.indexOf('Melodex') + 'Melodex'.length + 1)
+      : targetPath;
+
+    const importResult: AudioImportResult = {
+      filePath: relativePath,
+      duration: audioData.duration ?? 0,
+      sampleRate: audioData.sampleRate ?? 44100
+    };
+
+    return ok(importResult, `Imported ${originalFileName} (${Math.round(importResult.duration)}s).`);
+  } catch (error) {
+    return failure(null, error, 'Unable to import audio file.');
+  }
+}
+
 export function registerIpcHandlers(browserWindow: BrowserWindow): void {
   ipcMain.removeHandler(IPC_CHANNELS.appGetInfo);
   ipcMain.removeHandler(IPC_CHANNELS.projectNew);
@@ -318,6 +390,10 @@ export function registerIpcHandlers(browserWindow: BrowserWindow): void {
   ipcMain.removeHandler(IPC_CHANNELS.projectListRecent);
   ipcMain.removeHandler(IPC_CHANNELS.projectOpenPath);
   ipcMain.removeHandler(IPC_CHANNELS.aiInterpretPrompt);
+  ipcMain.removeHandler(IPC_CHANNELS.audioImportFile);
+  ipcMain.removeHandler(IPC_CHANNELS.audioStartRemixAnalysis);
+  ipcMain.removeHandler(IPC_CHANNELS.audioResolvePath);
+  ipcMain.removeHandler(IPC_CHANNELS.audioReadFile);
 
   ipcMain.handle(IPC_CHANNELS.appGetInfo, async () => ({
     name: app.getName(),
@@ -342,4 +418,55 @@ export function registerIpcHandlers(browserWindow: BrowserWindow): void {
   ipcMain.handle(IPC_CHANNELS.aiInterpretPrompt, async (_event, prompt: string, project: MusicProject | null) =>
     handleInterpretPrompt(prompt, project)
   );
+  ipcMain.handle(IPC_CHANNELS.audioImportFile, async () => handleAudioImport(browserWindow));
+  ipcMain.handle(IPC_CHANNELS.audioStartRemixAnalysis, async (_event, result: AudioImportResult) => {
+    console.log(`[${Date.now()}] [IPC] startRemixAnalysis called with:`, result.filePath);
+    try {
+      const project = await runRemixPipeline(result, browserWindow);
+      console.log(`[${Date.now()}] [IPC] runRemixPipeline returned project with tracks:`, { tracks: project?.tracks?.length ?? 0, id: project?.id });
+      if (project) {
+        browserWindow.webContents.send(IPC_CHANNELS.audioRemixComplete, project);
+      }
+      return project;
+    } catch (error) {
+      console.error(`[${Date.now()}] [IPC] runRemixPipeline error:`, error);
+      return null;
+    }
+  });
+
+  ipcMain.handle(IPC_CHANNELS.audioResolvePath, async (_event, relativePath: string) => {
+    const documentsPath = app.getPath('documents');
+    const fullPath = join(documentsPath, 'Melodex', relativePath);
+    return fullPath;
+  });
+
+  ipcMain.handle(IPC_CHANNELS.audioReadFile, async (_event, pathInput: string) => {
+    try {
+      const { readFile } = await import('node:fs/promises');
+      const documentsPath = app.getPath('documents');
+      const cwdPath = process.cwd();
+
+      const normalized = pathInput.startsWith('file://')
+        ? fileURLToPath(pathInput)
+        : decodeURIComponent(pathInput);
+
+      const pathsToTry = [
+        normalized,
+        join(cwdPath, normalized),
+        join(documentsPath, 'Melodex', normalized)
+      ];
+
+      for (const path of pathsToTry) {
+        if (existsSync(path)) {
+          return await readFile(path);
+        }
+      }
+
+      console.error('[IPC] audioReadFile: file not found:', pathInput);
+      return null;
+    } catch (error) {
+      console.error('[IPC] audioReadFile error:', error);
+      return null;
+    }
+  });
 }

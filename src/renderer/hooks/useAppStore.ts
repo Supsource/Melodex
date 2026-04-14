@@ -25,6 +25,8 @@ import { getDesktopApi, hasElectronBridge } from '@/lib/ipc';
 import { audioEngine } from '@/services/audioEngine';
 import { createProject, executeAIPlan } from '../../services/aiPlan';
 import { projectHistory, type ProjectHistoryEntry } from '../../services/projectHistory';
+import { useAudioImportStore } from '@/features/audioImport/useAudioImport';
+import { generateWaveformData } from '@/lib/utils';
 
 interface SaveOptions {
   silent?: boolean;
@@ -57,6 +59,7 @@ interface AppState {
   lastPrompt: string | null;
   messages: ChatMessage[];
   statusLine: string;
+  waveformCache: Record<string, number[]>;
   initializeApp: () => Promise<void>;
   runProjectAction: (action: MenuAction) => Promise<void>;
   sendChatMessage: () => Promise<void>;
@@ -81,6 +84,7 @@ interface AppState {
   undo: () => Promise<void>;
   redo: () => Promise<void>;
   subscribeToMenu: () => () => void;
+  getWaveformForTrack: (trackId: string) => number[] | undefined;
 }
 
 const DEFAULT_TRACK_COLORS: Record<TrackType, string> = {
@@ -115,7 +119,8 @@ const DEFAULT_TRACK_COLORS: Record<TrackType, string> = {
   riser: '#45d483',
   impact: '#45d483',
   noise: '#45d483',
-  other: '#9aa3b2'
+  other: '#9aa3b2',
+  audio: '#8b5cf6'
 };
 
 const INITIAL_MESSAGES: ChatMessage[] = [
@@ -350,7 +355,8 @@ function createTrack(request: TrackType | AddTrackRequest = 'other'): Track {
     riser: 'Riser',
     impact: 'Impact',
     noise: 'Noise',
-    other: 'Track'
+    other: 'Track',
+    audio: 'Audio'
   };
 
   return {
@@ -540,7 +546,9 @@ async function ensureProject(): Promise<MusicProject> {
     return currentProject;
   }
 
+  console.log('[AppStore] ensureProject: no current project, creating new one');
   const newProjectResult = await getDesktopApi().project.newProject();
+  console.log('[AppStore] ensureProject: new project created:', { success: newProjectResult.success, id: newProjectResult.data?.id, tracks: newProjectResult.data?.tracks?.length ?? 0 });
 
   if (!newProjectResult.success || newProjectResult.data === null) {
     throw new Error(newProjectResult.message);
@@ -706,6 +714,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   lastPrompt: null,
   messages: INITIAL_MESSAGES,
   statusLine: 'Ready for the first prompt.',
+  waveformCache: {},
   async initializeApp() {
     set({ isInitializing: true });
 
@@ -825,6 +834,23 @@ export const useAppStore = create<AppState>((set, get) => ({
         return;
       }
 
+      if (action === 'audio:import') {
+        const importResult = await useAudioImportStore.getState().importAudio();
+
+        if (importResult) {
+          set({
+            statusLine: `[${useAudioImportStore.getState().remixStage ?? 'analysis'}] Analyzing audio...`
+          });
+        } else {
+          const error = useAudioImportStore.getState().importError;
+          set({
+            statusLine: error ?? 'Import cancelled.'
+          });
+        }
+
+        return;
+      }
+
       const result = action === 'project:new'
         ? await api.project.newProject()
         : action === 'project:open'
@@ -914,15 +940,21 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ statusLine: value });
   },
   async setCurrentProject(project) {
+    const stack = new Error().stack;
+    console.log(`[${Date.now()}] [AppStore] setCurrentProject START`, { projectId: project?.id, name: project?.name, tracks: project?.tracks?.length ?? 0 });
+    console.log('[AppStore] Stack:', stack?.split('\n').slice(1, 5).join('\n'));
+    
     const normalizedProject = normalizeProjectClips(project);
-    console.log('[AppStore] setCurrentProject START');
-    console.log('[AppStore] Input project track count:', project?.tracks?.length ?? 0);
     console.log('[AppStore] Normalized project track count:', normalizedProject?.tracks?.length ?? 0);
     console.log('[ProjectState] Loaded tracks:');
     for (const track of (normalizedProject?.tracks ?? [])) {
       const clipCount = track.midiData?.clips?.length ?? 0;
       const topLevelClips = track.clips?.length ?? 0;
-      console.log(`  - ${track.name} (${track.type}) userCreated=${track.userCreated} midiData.clips=${clipCount} topLevelClips=${topLevelClips} hasMidiData=${!!track.midiData}`);
+      const hasMidiData = !!track.midiData;
+      const hasClips = (track.midiData?.clips?.length ?? 0) > 0 || (track.clips?.length ?? 0) > 0;
+      const isUserCreated = track.userCreated ?? false;
+      console.log(`  - ${track.name} (${track.type}) userCreated=${isUserCreated} hasClips=${hasClips} hasMidiData=${hasMidiData} shouldDisplay=${isUserCreated || hasClips || hasMidiData}`);
+      console.log(`      clips=${clipCount}, topLevelClips=${topLevelClips}`);
       if (track.midiData && track.midiData.clips && track.midiData.clips.length > 0) {
         for (const clip of track.midiData.clips.slice(0, 3)) {
           console.log(`      clip: ${clip.pattern} bars ${clip.startBar}-${clip.startBar + clip.lengthBars} notes=${clip.notes?.length ?? 0}`);
@@ -938,6 +970,27 @@ export const useAppStore = create<AppState>((set, get) => ({
       const clips = track.clips ?? [];
       const midiClips = track.midiData?.clips ?? [];
       console.log(`  ${track.name}: clips=${clips.length}, midiData.clips=${midiClips.length}`);
+    }
+    
+    const waveformCache: Record<string, number[]> = {};
+    for (const track of (normalizedProject?.tracks ?? [])) {
+      if (track.type === 'audio' && track.source) {
+        try {
+          const api = getDesktopApi();
+          const audioData = await api.audio.readAudioFile(track.source);
+          if (audioData) {
+            console.log('[AppStore] Generating waveform for audio track:', track.name, { bytes: audioData.byteLength });
+            const waveformData = await generateWaveformData(audioData, 200);
+            waveformCache[track.id] = waveformData;
+            console.log('[AppStore] Waveform generated:', track.name, `${waveformData.length} samples`);
+          }
+        } catch (error) {
+          console.warn('[AppStore] Failed to generate waveform for track:', track.name, error);
+        }
+      }
+    }
+    if (Object.keys(waveformCache).length > 0) {
+      set({ waveformCache: { ...get().waveformCache, ...waveformCache } });
     }
     
     console.log('[AppStore] setCurrentProject END - state updated');
@@ -1079,15 +1132,18 @@ export const useAppStore = create<AppState>((set, get) => ({
       return;
     }
 
-    await audioEngine.toggleTrackMute(trackId);
+    const newMuted = !track.muted;
+    const willMute = !newMuted;
 
     await get().updateProject((project) => ({
       ...project,
-      tracks: project.tracks.map((t) => (t.id === trackId ? { ...t, muted: !t.muted } : t))
+      tracks: project.tracks.map((t) => (t.id === trackId ? { ...t, muted: newMuted } : t))
     }), {
-      historyLabel: `${track.muted ? 'Unmuted' : 'Muted'} ${track.name}`,
-      statusLine: `${track.muted ? 'Unmuted' : 'Muted'} ${track.name}.`
+      historyLabel: `${willMute ? 'Muted' : 'Unmuted'} ${track.name}`,
+      statusLine: `${willMute ? 'Muted' : 'Unmuted'} ${track.name}.`
     });
+
+    await audioEngine.toggleTrackMute(trackId);
   },
   async toggleTrackSolo(trackId) {
     const track = get().currentProject?.tracks.find((t) => t.id === trackId);
@@ -1095,15 +1151,17 @@ export const useAppStore = create<AppState>((set, get) => ({
       return;
     }
 
-    await audioEngine.toggleTrackSolo(trackId);
+    const newSolo = !track.solo;
 
     await get().updateProject((project) => ({
       ...project,
-      tracks: project.tracks.map((t) => (t.id === trackId ? { ...t, solo: !t.solo } : t))
+      tracks: project.tracks.map((t) => (t.id === trackId ? { ...t, solo: newSolo } : t))
     }), {
-      historyLabel: `${track.solo ? 'Unsoloed' : 'Soloed'} ${track.name}`,
-      statusLine: `${track.solo ? 'Unsoloed' : 'Soloed'} ${track.name}.`
+      historyLabel: `${newSolo ? 'Soloed' : 'Unsoloed'} ${track.name}`,
+      statusLine: `${newSolo ? 'Soloed' : 'Unsoloed'} ${track.name}.`
     });
+
+    await audioEngine.toggleTrackSolo(trackId);
   },
   markProjectDirty() {
     set({ isDirty: true });
@@ -1171,9 +1229,11 @@ export const useAppStore = create<AppState>((set, get) => ({
       }
 
       if (!hasPlayableContent(currentProject)) {
-        set({
-          statusLine: 'No clips to play yet. Generate music from the prompt or add MIDI content first.'
-        });
+        const hasAudioTracks = currentProject?.tracks.some((track) => Boolean(track.source)) ?? false;
+        const message = hasAudioTracks
+          ? 'No playable content found. Please check audio tracks.'
+          : 'No clips to play yet. Generate music from the prompt or add MIDI content first.';
+        set({ statusLine: message });
         return;
       }
 
@@ -1236,5 +1296,8 @@ export const useAppStore = create<AppState>((set, get) => ({
 
       void get().runProjectAction(action);
     });
+  },
+  getWaveformForTrack(trackId) {
+    return get().waveformCache[trackId];
   }
 }));
