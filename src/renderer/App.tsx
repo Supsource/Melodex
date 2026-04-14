@@ -15,7 +15,8 @@ import {
   Save,
   Sparkles,
   Square,
-  Undo2
+  Undo2,
+  Upload
 } from 'lucide-react';
 
 import { hasPlayableContent } from '@common/playback';
@@ -45,7 +46,8 @@ const QUICK_ACTIONS: Array<{
   { action: 'project:new', label: 'New', icon: Sparkles },
   { action: 'project:open', label: 'Open', icon: FolderOpen },
   { action: 'project:save', label: 'Save', icon: Save },
-  { action: 'project:export', label: 'Export', icon: Download }
+  { action: 'project:export', label: 'Export', icon: Download },
+  { action: 'audio:import', label: 'Import Audio', icon: Upload }
 ];
 
 const COPILOT_VISIBILITY_STORAGE_KEY = 'melodex-studio.copilot.open.v1';
