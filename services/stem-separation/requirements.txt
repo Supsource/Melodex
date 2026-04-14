@@ -1,0 +1,9 @@
+# Melodex Stem Separation Dependencies
+#
+# Install with: pip3 install -r requirements.txt
+#
+# Note: Demucs requires torch and ffmpeg to be installed on the system.
+# On macOS: brew install ffmpeg
+# On Ubuntu/Debian: sudo apt install ffmpeg
+
+demucs>=4.0.0
