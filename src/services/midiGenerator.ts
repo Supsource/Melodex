@@ -33,6 +33,76 @@ import {
 } from '../musicTheory';
 import { generateSectionInstrumentation } from '../musicEngine/sectionInstrumentation';
 import { pickChordProgression } from '../musicEngine/generationVariation';
+import {
+  selectMelodyPattern,
+  selectRhythmPattern,
+  selectBassPattern,
+  selectAmbientPattern
+} from '../music/generators/patternLibrary';
+
+/**
+ * Role mapping for track types to generator categories.
+ * Allows TrackOrchestrator to use expressive instrument names (sitar, violin, flute)
+ * while MIDI generator knows which generator to use.
+ */
+type GeneratorRole = 'drum' | 'percussion' | 'bass' | 'harmony' | 'melody' | 'ambient' | 'fx';
+
+function getGeneratorRole(type: TrackType): GeneratorRole {
+  switch (type) {
+    // Rhythm tracks
+    case 'drums':
+    case 'kick':
+    case 'snare':
+    case 'hihat':
+    case 'clap':
+      return 'drum';
+    
+    // Percussion tracks
+    case 'percussion':
+      return 'percussion';
+    
+    // Bass tracks
+    case 'bass':
+    case 'sub_bass':
+    case 'synth_bass':
+      return 'bass';
+    
+    // Harmony tracks (chord instruments)
+    case 'piano':
+    case 'electric_piano':
+    case 'organ':
+    case 'guitar':
+    case 'acoustic_guitar':
+    case 'electric_guitar':
+    case 'strings':
+    case 'pads':
+    case 'choir_pad':
+    case 'synth':
+      return 'harmony';
+    
+    // Melody tracks (single-line instruments)
+    case 'lead':
+    case 'synth_lead':
+    case 'pluck':
+    case 'vocals':
+    case 'violin':
+    case 'cello':
+      return 'melody';
+    
+    // Ambient tracks
+    case 'ambient':
+    case 'ambient_pad':
+      return 'ambient';
+    
+    // FX tracks
+    case 'fx':
+    case 'riser':
+    case 'impact':
+    case 'noise':
+    default:
+      return 'fx';
+  }
+}
 
 /**
  * Module-level song state — set once at the top of generateSongStructure().
@@ -721,23 +791,28 @@ function materializeArrangementTracks(
   project: MusicProject,
   style: GenerateMidiOptions['style'],
   mood: TrackGenerationState['mood'],
-  arrangementPlan: ArrangementPlan
+  arrangementPlan: ArrangementPlan,
+  allowFallback: boolean = false
 ): Track[] {
   const existingTracks = project.tracks;
+  
+  if (!allowFallback && existingTracks.length === 0) {
+    console.warn('[MidiGenerator] No tracks in project - orchestrator should have created tracks!');
+  }
   
   const requiredTrackTypes = AUTO_TRACK_ORDER.filter((type) =>
     arrangementPlan.sections.some((profile) => profile.instrumentation.includes(type))
   );
   
-  const existingTrackTypes = new Set(existingTracks.map(t => t.type));
-  
   const nextTracks: Track[] = [...existingTracks];
 
-  requiredTrackTypes.forEach((type) => {
-    if (!nextTracks.some((track) => satisfiesRequiredTrack(track.type, type))) {
-      nextTracks.push(createGeneratedTrack(type, style, mood));
-    }
-  });
+  if (allowFallback) {
+    requiredTrackTypes.forEach((type) => {
+      if (!nextTracks.some((track) => satisfiesRequiredTrack(track.type, type))) {
+        nextTracks.push(createGeneratedTrack(type, style, mood));
+      }
+    });
+  }
 
   console.log('[MidiGenerator] Tracks after materializeArrangementTracks:', nextTracks.length);
   for (const track of nextTracks) {
@@ -939,14 +1014,16 @@ function trackAliases(type: Track['type']): string[] {
   if (type === 'drums') return ['drums'];
   if (type === 'percussion') return ['percussion'];
   if (type === 'bass') return ['bass'];
-  if (type === 'piano') return ['piano'];
-  if (type === 'pads' || type === 'synth') return ['pads'];
-  if (type === 'lead' || type === 'vocals') return ['lead'];
-  if (type === 'guitar') return ['guitar'];
-  if (type === 'strings') return ['strings'];
-  if (type === 'ambient') return ['ambient'];
-  if (type === 'fx') return ['fx'];
-  return ['texture'];
+  if (type === 'sub_bass' || type === 'synth_bass') return ['bass'];
+  if (type === 'piano' || type === 'electric_piano' || type === 'organ') return ['piano'];
+  if (type === 'pads' || type === 'synth' || type === 'choir_pad') return ['pads'];
+  if (type === 'lead' || type === 'vocals' || type === 'synth_lead' || type === 'pluck') return ['lead'];
+  if (type === 'guitar' || type === 'acoustic_guitar' || type === 'electric_guitar') return ['guitar'];
+  if (type === 'strings' || type === 'violin' || type === 'cello') return ['strings'];
+  if (type === 'ambient' || type === 'ambient_pad') return ['ambient'];
+  if (type === 'fx' || type === 'riser' || type === 'impact' || type === 'noise') return ['fx'];
+  if (type === 'kick' || type === 'snare' || type === 'hihat' || type === 'clap') return ['drums'];
+  return [type];
 }
 
 function trackIsActive(track: Track, profile?: ArrangementProfile): boolean {
@@ -1486,6 +1563,156 @@ function generateDrumNotes(section: ArrangementSectionConfig, state: TrackGenera
   return notes;
 }
 
+function generateKickNotes(section: ArrangementSectionConfig, state: TrackGenerationState): MidiNoteEvent[] {
+  const notes: MidiNoteEvent[] = [];
+  const velocities = state.recipe.velocityProfile?.drums ?? [0.85, 0.7, 0.55];
+  
+  for (let bar = 0; bar < section.barLength; bar += 1) {
+    const barTime = section.barStart - 1 + bar;
+    const generatedPattern = drumPatternForBar(section, bar, state);
+    const pattern = { ...generatedPattern, ...(state.recipe.drumPattern ?? {}), swing: generatedPattern.swing };
+    const kick = normalizePatternSteps(pattern.kick);
+    const swing = typeof pattern.swing === 'number' ? pattern.swing : 0.08;
+
+    kick.forEach((step, index) => {
+      notes.push(note(
+        36,
+        barTime + beatStepToBars(swingTime(step, swing)),
+        0.12,
+        humanizeVelocity((velocities[0] ?? 0.85) * clamp(state.intensity + 0.1, 0.1, 1), index)
+      ));
+    });
+
+    if (_preChorusSections.has(section.section) && bar === section.barLength - 1) {
+      notes.push(note(36, barTime + beatStepToBars(3.0), 0.1, clamp((velocities[0] ?? 0.85) * state.intensity, 0.52, 1.0)));
+    }
+  }
+
+  return notes;
+}
+
+function generateSnareNotes(section: ArrangementSectionConfig, state: TrackGenerationState): MidiNoteEvent[] {
+  const notes: MidiNoteEvent[] = [];
+  const velocities = state.recipe.velocityProfile?.drums ?? [0.7, 0.55];
+  
+  for (let bar = 0; bar < section.barLength; bar += 1) {
+    const barTime = section.barStart - 1 + bar;
+    const generatedPattern = drumPatternForBar(section, bar, state);
+    const pattern = { ...generatedPattern, ...(state.recipe.drumPattern ?? {}), swing: generatedPattern.swing };
+    const snare = normalizePatternSteps(pattern.snare);
+    const ghostSnare = normalizePatternSteps(pattern.ghostSnare);
+    const swing = typeof pattern.swing === 'number' ? pattern.swing : 0.08;
+
+    snare.forEach((step, index) => {
+      const pitch = step >= 3.25 ? 39 : 38;
+      notes.push(note(
+        pitch,
+        barTime + beatStepToBars(swingTime(step, swing)),
+        pitch === 39 ? 0.08 : 0.1,
+        humanizeVelocity((velocities[0] ?? 0.7) * clamp(state.intensity + 0.05, 0.1, 1), index, 0.04)
+      ));
+    });
+
+    ghostSnare.forEach((step, index) => {
+      notes.push(note(
+        37,
+        barTime + beatStepToBars(swingTime(step, swing)),
+        0.06,
+        humanizeVelocity((velocities[1] ?? 0.55) * clamp(state.intensity - 0.2, 0.12, 0.65), index, 0.03)
+      ));
+    });
+
+    if (_preChorusSections.has(section.section) && bar === section.barLength - 1) {
+      const fillSteps = [3.0, 3.25, 3.5, 3.75] as const;
+      const baseSnareVel = (velocities[0] ?? 0.7) * clamp(state.intensity + 0.15, 0.1, 1);
+      fillSteps.forEach((step, fillIdx) => {
+        const escalation = fillIdx * 0.1;
+        notes.push(note(38, barTime + beatStepToBars(step), 0.07, clamp(baseSnareVel + escalation, 0.5, 1.0)));
+      });
+    }
+  }
+
+  return notes;
+}
+
+function generateHihatNotes(section: ArrangementSectionConfig, state: TrackGenerationState): MidiNoteEvent[] {
+  const notes: MidiNoteEvent[] = [];
+  const velocities = state.recipe.velocityProfile?.drums ?? [0.6, 0.5];
+  
+  for (let bar = 0; bar < section.barLength; bar += 1) {
+    const barTime = section.barStart - 1 + bar;
+    const generatedPattern = drumPatternForBar(section, bar, state);
+    const pattern = { ...generatedPattern, ...(state.recipe.drumPattern ?? {}), swing: generatedPattern.swing };
+    const hat = normalizePatternSteps(pattern.hat);
+    const swing = typeof pattern.swing === 'number' ? pattern.swing : 0.08;
+
+    hat.forEach((step, index) => {
+      const openHat = section.section === 'chorus' && step >= 3.5;
+      const pitch = openHat ? 46 : 42;
+      const velocity = clamp((velocities[0] ?? 0.6) + (index % 2 === 0 ? 0.1 : -0.02) + state.drumComplexity * 0.1, 0.2, 0.95);
+      notes.push(note(
+        pitch,
+        barTime + beatStepToBars(swingTime(step, swing)),
+        openHat ? 0.14 : 0.05,
+        velocity
+      ));
+    });
+  }
+
+  return notes;
+}
+
+function generateTablaNotes(section: ArrangementSectionConfig, state: TrackGenerationState): MidiNoteEvent[] {
+  const notes: MidiNoteEvent[] = [];
+  
+  const tablaPatterns = [
+    { name: 'teental', pattern: [0, 0.5, 1.5, 2, 2.5, 3, 3.5, 4, 4.5, 5.5, 6, 6.5, 7, 7.5] },
+    { name: 'keharwa', pattern: [0, 1, 2, 3.5, 4, 5, 6, 7.5] },
+    { name: 'dadra', pattern: [0, 1.5, 2.5, 4, 5.5, 6.5] },
+  ];
+  
+  const tablaPatternIndex = Math.floor(deterministicUnit(`${_genToken}:tabla-pattern:${section.section}`) * tablaPatterns.length);
+  const tablaPattern = normalizePatternSteps(tablaPatterns[tablaPatternIndex]?.pattern ?? [0, 1, 2, 3]);
+
+  const tablaPitches: number[] = [38, 45, 47, 56];
+  
+  for (let bar = 0; bar < section.barLength; bar += 1) {
+    const barTime = section.barStart - 1 + bar;
+    
+    tablaPattern.forEach((step, index) => {
+      const pitch = tablaPitches[index % tablaPitches.length] ?? 38;
+      const velocity = clamp(0.55 + state.drumComplexity * 0.2 + (index % 2 === 0 ? 0.1 : -0.05), 0.3, 0.9);
+      const duration = pitch === 38 ? 0.15 : 0.08;
+      
+      notes.push(note(pitch, barTime + beatStepToBars(step), duration, velocity));
+    });
+  }
+
+  return notes;
+}
+
+function generateDholakNotes(section: ArrangementSectionConfig, state: TrackGenerationState): MidiNoteEvent[] {
+  const notes: MidiNoteEvent[] = [];
+  
+  const dholakPattern = [0, 0.75, 1.5, 2.25, 3, 3.75, 4.5, 5.25, 6, 6.75, 7.5];
+  const dholakNormalized = normalizePatternSteps(dholakPattern);
+
+  const dholakPitches: number[] = [40, 45, 50, 55];
+  
+  for (let bar = 0; bar < section.barLength; bar += 1) {
+    const barTime = section.barStart - 1 + bar;
+    
+    dholakNormalized.forEach((step, index) => {
+      const pitch = dholakPitches[index % dholakPitches.length] ?? 45;
+      const velocity = clamp(0.5 + state.drumComplexity * 0.15 + (index % 3 === 0 ? 0.08 : -0.03), 0.28, 0.85);
+      
+      notes.push(note(pitch, barTime + beatStepToBars(step), 0.06, velocity));
+    });
+  }
+
+  return notes;
+}
+
 function generateBassNotes(
   section: ArrangementSectionConfig,
   state: TrackGenerationState,
@@ -1756,6 +1983,50 @@ function generateLeadNotes(
   }
 
   return notes.sort((left, right) => left.time - right.time || left.midi - right.midi);
+}
+
+function generateFallbackMotif(
+  section: ArrangementSectionConfig,
+  state: TrackGenerationState,
+  key: ReturnType<typeof parseKey>,
+  progression: string[]
+): MidiNoteEvent[] {
+  const notes: MidiNoteEvent[] = [];
+  
+  const motif = [0, 2, 4, 7];
+  const octaveOffset = _sectionOctaveOffsets[section.section] ?? 0;
+  
+  const noteCount = Math.max(4, Math.floor(state.noteDensity * 8));
+  const minNotes = 4;
+  const actualNoteCount = Math.max(minNotes, noteCount);
+  
+  for (let bar = 0; bar < section.barLength; bar += 2) {
+    const phraseLength = Math.min(2, section.barLength - bar);
+    const symbol = progression[Math.floor(bar / 2) % progression.length] ?? progression[0] ?? `${key.tonic}m7`;
+    const chord = parseChordSymbol(symbol, key, 5 + octaveOffset);
+    const root = chord[0] ?? getRootMidi(key.tonic, 5 + octaveOffset);
+    const time = section.barStart - 1 + bar;
+    
+    for (let i = 0; i < 4; i++) {
+      const motifIndex = i % motif.length;
+      const motifNote = motif[motifIndex] ?? 0;
+      const midi = (root ?? 60) + motifNote;
+      const noteTime = time + (i * 0.5);
+      const duration = 0.4 + (state.intensity * 0.3);
+      
+      if (noteTime < time + phraseLength) {
+        notes.push(note(
+          clamp(midi, 48, 96),
+          noteTime,
+          duration,
+          clamp(0.55 + state.noteDensity * 0.2, 0.4, 0.85)
+        ));
+      }
+    }
+  }
+  
+  console.log(`[MelodyFallback] Generated ${notes.length} notes for ${section.section}`);
+  return notes;
 }
 
 function generatePercussionNotes(section: ArrangementSectionConfig, state: TrackGenerationState): MidiNoteEvent[] {
@@ -2154,6 +2425,165 @@ function generateFxNotes(section: ArrangementSectionConfig, state: TrackGenerati
   return notes;
 }
 
+// ============================================================================
+// FALLBACK GENERATORS
+// These ensure every track produces notes when the primary generator fails
+// ============================================================================
+
+function generateFallbackMelody(
+  section: ArrangementSectionConfig,
+  state: TrackGenerationState,
+  key: ReturnType<typeof parseKey>,
+  progression: string[],
+  instrumentType: TrackType
+): MidiNoteEvent[] {
+  const notes: MidiNoteEvent[] = [];
+  
+  const octave = instrumentType === 'violin' ? 4 
+    : instrumentType === 'cello' ? 3
+    : 5;
+  
+  const motif = [0, 2, 4, 7];
+  
+  for (let bar = 0; bar < section.barLength; bar += 2) {
+    const symbol = progression[Math.floor(bar / 2) % progression.length] ?? `${key.tonic}m`;
+    const chord = parseChordSymbol(symbol, key, octave);
+    const root = chord[0] ?? getRootMidi(key.tonic, octave);
+    
+    motif.forEach((interval, i) => {
+      const pitch = (root ?? 60) + interval;
+      notes.push(note(
+        pitch,
+        section.barStart - 1 + bar + i * 0.5,
+        0.4,
+        clamp(0.55 + state.intensity * 0.2, 0.4, 0.85)
+      ));
+    });
+  }
+  
+  console.log(`[FallbackMelody] Generated ${notes.length} notes for ${instrumentType}`);
+  return notes;
+}
+
+function generateFallbackAmbient(
+  section: ArrangementSectionConfig,
+  state: TrackGenerationState,
+  key: ReturnType<typeof parseKey>,
+  progression: string[]
+): MidiNoteEvent[] {
+  const notes: MidiNoteEvent[] = [];
+  const root = getRootMidi(key.tonic, 4);
+  
+  notes.push(note(root, section.barStart - 1, section.barLength * 4, clamp(0.3 + state.noteDensity * 0.1, 0.2, 0.5)));
+  notes.push(note(root + 7, section.barStart - 1, section.barLength * 4, clamp(0.2 + state.noteDensity * 0.08, 0.12, 0.35)));
+  
+  if (state.intensity > 0.5) {
+    notes.push(note(root + 12, section.barStart, section.barLength * 4 - 1, clamp(0.15 + state.noteDensity * 0.05, 0.1, 0.25)));
+  }
+  
+  console.log(`[FallbackAmbient] Generated ${notes.length} notes`);
+  return notes;
+}
+
+function generateFallbackHarmony(
+  section: ArrangementSectionConfig,
+  state: TrackGenerationState,
+  key: ReturnType<typeof parseKey>,
+  progression: string[]
+): MidiNoteEvent[] {
+  const notes: MidiNoteEvent[] = [];
+  const octave = 4;
+  
+  for (let bar = 0; bar < section.barLength; bar += 2) {
+    const symbol = progression[Math.floor(bar / 2) % progression.length] ?? `${key.tonic}m`;
+    const chord = parseChordSymbol(symbol, key, octave);
+    const time = section.barStart - 1 + bar;
+    
+    chord.forEach((pitch) => {
+      if (pitch !== undefined) {
+        notes.push(note(pitch, time, 1.8, clamp(0.5 + state.intensity * 0.15, 0.4, 0.75)));
+      }
+    });
+  }
+  
+  console.log(`[FallbackHarmony] Generated ${notes.length} notes`);
+  return notes;
+}
+
+function generateFallbackRhythm(
+  section: ArrangementSectionConfig,
+  state: TrackGenerationState,
+  instrumentType: TrackType
+): MidiNoteEvent[] {
+  const notes: MidiNoteEvent[] = [];
+  
+  const pitch = instrumentType === 'kick' ? 36 
+    : instrumentType === 'snare' ? 38 
+    : instrumentType === 'hihat' ? 42 
+    : 38;
+  
+  for (let bar = 0; bar < section.barLength; bar++) {
+    for (let beat = 0; beat < 4; beat++) {
+      const time = section.barStart - 1 + bar + beat;
+      const velocity = beat === 0 || beat === 2 
+        ? clamp(0.7 + state.intensity * 0.2, 0.5, 0.95)
+        : clamp(0.5 + state.intensity * 0.15, 0.3, 0.7);
+      
+      notes.push(note(pitch, time, 0.08, velocity));
+    }
+  }
+  
+  console.log(`[FallbackRhythm] Generated ${notes.length} notes for ${instrumentType}`);
+  return notes;
+}
+
+function generateFallbackBass(
+  section: ArrangementSectionConfig,
+  state: TrackGenerationState,
+  key: ReturnType<typeof parseKey>,
+  progression: string[]
+): MidiNoteEvent[] {
+  const notes: MidiNoteEvent[] = [];
+  const octave = 1;
+  
+  for (let bar = 0; bar < section.barLength; bar++) {
+    const symbol = progression[bar % progression.length] ?? progression[0] ?? `${key.tonic}m`;
+    const chord = parseChordSymbol(symbol, key, octave);
+    const root = chord[0] ?? getRootMidi(key.tonic, octave);
+    const time = section.barStart - 1 + bar;
+    
+    notes.push(note(root, time, 0.5, clamp(0.7 + state.intensity * 0.15, 0.55, 0.95)));
+    notes.push(note(root + 12, time + 0.5, 0.4, clamp(0.4 + state.intensity * 0.1, 0.3, 0.6)));
+  }
+  
+  console.log(`[FallbackBass] Generated ${notes.length} notes`);
+  return notes;
+}
+
+function generateFallbackPercussion(
+  section: ArrangementSectionConfig,
+  state: TrackGenerationState
+): MidiNoteEvent[] {
+  const notes: MidiNoteEvent[] = [];
+  
+  const pitches = [38, 45, 50, 55];
+  
+  for (let bar = 0; bar < section.barLength; bar++) {
+    for (let beat = 0; beat < 4; beat++) {
+      const time = section.barStart - 1 + bar + beat;
+      const pitch = pitches[Math.floor(beat * pitches.length / 4) % pitches.length];
+      const velocity = beat === 0 || beat === 2 
+        ? clamp(0.6 + state.drumComplexity * 0.2, 0.4, 0.85)
+        : clamp(0.4 + state.drumComplexity * 0.15, 0.25, 0.65);
+      
+      notes.push(note(pitch ?? 38, time, 0.06, velocity));
+    }
+  }
+  
+  console.log(`[FallbackPercussion] Generated ${notes.length} notes`);
+  return notes;
+}
+
 function humanizeClipNotes(track: Track, section: ArrangementSectionConfig, state: TrackGenerationState, notes: MidiNoteEvent[]): MidiNoteEvent[] {
   const swing = state.recipe.drumPattern?.swing ?? sectionSwing(section.section, state.intensity, state.noteDensity);
   const rhythmTrack = track.type === 'drums' || track.type === 'percussion';
@@ -2196,6 +2626,9 @@ function buildSectionClip(
   plan: ArrangementPlan
 ): MidiClip | null {
   const profile = arrangementProfile(plan, section.section);
+  const aliases = trackAliases(track.type);
+
+  console.log(`[buildSectionClip] track="${track.name}" type="${track.type}" aliases=${JSON.stringify(aliases)} section=${section.section} profile.instrumentation=${JSON.stringify(profile?.instrumentation)} trackIsActive=${trackIsActive(track, profile)}`);
 
   if (!trackIsActive(track, profile)) {
     return null;
@@ -2203,25 +2636,72 @@ function buildSectionClip(
 
   const state = sectionState(baseState, section.section, profile);
   const pattern = clipPatternName(track, section, state, profile);
-  const rawNotes =
-    track.type === 'drums' || track.type === 'kick' || track.type === 'snare' || track.type === 'hihat' || track.type === 'clap'
-      ? generateDrumNotes(section, state)
-      : track.type === 'percussion'
-        ? generatePercussionNotes(section, state)
-        : track.type === 'bass' || track.type === 'sub_bass' || track.type === 'synth_bass'
-          ? generateBassNotes(section, state, key, progression)
-          : track.type === 'piano' || track.type === 'electric_piano' || track.type === 'organ'
-            ? generateChordNotes(section, state, key, progression)
-            : track.type === 'guitar' || track.type === 'acoustic_guitar' || track.type === 'electric_guitar'
-              ? generateGuitarNotes(section, state, key, progression)
-              : track.type === 'lead' || track.type === 'synth_lead' || track.type === 'pluck' || track.type === 'vocals'
-                ? generateLeadNotes(section, state, key, progression)
-                : track.type === 'strings' || track.type === 'violin' || track.type === 'cello' || track.type === 'pads' || track.type === 'ambient_pad' || track.type === 'choir_pad' || track.type === 'synth'
-                  ? generateTextureNotes(track, section, state, key, progression)
-                  : track.type === 'ambient'
-                    ? generateAmbientNotes(section, state, key, progression)
-                    : generateFxNotes(section, state, key);
+  let rawNotes: MidiNoteEvent[];
+  
+  if (track.type === 'drums') {
+    rawNotes = generateDrumNotes(section, state);
+  } else if (track.type === 'kick') {
+    rawNotes = generateKickNotes(section, state);
+  } else if (track.type === 'snare') {
+    rawNotes = generateSnareNotes(section, state);
+  } else if (track.type === 'hihat') {
+    rawNotes = generateHihatNotes(section, state);
+  } else if (track.type === 'percussion') {
+    if (track.name.toLowerCase().includes('tabla')) {
+      rawNotes = generateTablaNotes(section, state);
+    } else if (track.name.toLowerCase().includes('dholak')) {
+      rawNotes = generateDholakNotes(section, state);
+    } else {
+      rawNotes = generatePercussionNotes(section, state);
+    }
+  } else if (track.type === 'bass' || track.type === 'sub_bass' || track.type === 'synth_bass') {
+    rawNotes = generateBassNotes(section, state, key, progression);
+  } else if (track.type === 'piano' || track.type === 'electric_piano' || track.type === 'organ') {
+    rawNotes = generateChordNotes(section, state, key, progression);
+  } else if (track.type === 'guitar' || track.type === 'acoustic_guitar' || track.type === 'electric_guitar') {
+    rawNotes = generateGuitarNotes(section, state, key, progression);
+  } else if (track.type === 'lead' || track.type === 'synth_lead' || track.type === 'pluck' || track.type === 'vocals' || track.type === 'violin' || track.type === 'cello') {
+    rawNotes = generateLeadNotes(section, state, key, progression);
+  } else if (track.type === 'strings' || track.type === 'pads' || track.type === 'choir_pad' || track.type === 'synth') {
+    rawNotes = generateTextureNotes(track, section, state, key, progression);
+  } else if (track.type === 'ambient' || track.type === 'ambient_pad') {
+    // Use ambient generator for ambient and ambient_pad tracks
+    rawNotes = generateAmbientNotes(section, state, key, progression);
+  } else {
+    rawNotes = generateFxNotes(section, state, key);
+  }
+  
+  // SAFETY FALLBACK: If track is active but generated 0 notes, use fallback generator
+  if (rawNotes.length === 0) {
+    const role = getGeneratorRole(track.type);
+    
+    if (role === 'melody') {
+      console.warn(`[MidiGenerator] Fallback: "${track.name}" (${track.type}) generated 0 notes, using melody fallback`);
+      rawNotes = generateFallbackMelody(section, state, key, progression, track.type);
+    } else if (role === 'ambient') {
+      console.warn(`[MidiGenerator] Fallback: "${track.name}" (${track.type}) generated 0 notes, using ambient fallback`);
+      rawNotes = generateFallbackAmbient(section, state, key, progression);
+    } else if (role === 'harmony') {
+      console.warn(`[MidiGenerator] Fallback: "${track.name}" (${track.type}) generated 0 notes, using harmony fallback`);
+      rawNotes = generateFallbackHarmony(section, state, key, progression);
+    } else if (role === 'bass') {
+      console.warn(`[MidiGenerator] Fallback: "${track.name}" (${track.type}) generated 0 notes, using bass fallback`);
+      rawNotes = generateFallbackBass(section, state, key, progression);
+    } else if (role === 'percussion') {
+      console.warn(`[MidiGenerator] Fallback: "${track.name}" (${track.type}) generated 0 notes, using percussion fallback`);
+      rawNotes = generateFallbackPercussion(section, state);
+    } else if (role === 'drum') {
+      console.warn(`[MidiGenerator] Fallback: "${track.name}" (${track.type}) generated 0 notes, using rhythm fallback`);
+      rawNotes = generateFallbackRhythm(section, state, track.type);
+    } else {
+      console.warn(`[MidiGenerator] Fallback: "${track.name}" (${track.type}) generated 0 notes, using FX fallback`);
+      rawNotes = generateFxNotes(section, state, key);
+    }
+  }
+
   const notes = humanizeClipNotes(track, section, state, rawNotes);
+
+  console.log(`[MidiGenerator] Generated ${notes.length} notes for "${track.name}" (${track.type}) in ${section.section}`);
 
   return syncClipFields({
     ...createClip(section, pattern, notes),
@@ -2259,25 +2739,57 @@ function generatePatchNotesForTrack(
       ?? [];
 
     const rawNotes =
-      track.type === 'drums' || track.type === 'kick' || track.type === 'snare' || track.type === 'hihat' || track.type === 'clap'
+      track.type === 'drums'
         ? generateDrumNotes(section, state)
-        : track.type === 'percussion'
-          ? generatePercussionNotes(section, state)
-          : track.type === 'bass' || track.type === 'sub_bass' || track.type === 'synth_bass'
-            ? generateBassNotes(section, state, key, progression)
-            : track.type === 'piano' || track.type === 'electric_piano' || track.type === 'organ'
-              ? generateChordNotes(section, state, key, progression)
-              : track.type === 'guitar' || track.type === 'acoustic_guitar' || track.type === 'electric_guitar'
-                ? generateGuitarNotes(section, state, key, progression)
-                : track.type === 'lead' || track.type === 'synth_lead' || track.type === 'pluck' || track.type === 'vocals'
-                  ? generateLeadNotes(section, state, key, progression)
-                  : track.type === 'strings' || track.type === 'violin' || track.type === 'cello' || track.type === 'pads' || track.type === 'ambient_pad' || track.type === 'choir_pad' || track.type === 'synth'
-                    ? generateTextureNotes(track, section, state, key, progression)
-                    : track.type === 'ambient'
-                      ? generateAmbientNotes(section, state, key, progression)
-                      : generateFxNotes(section, state, key);
+        : track.type === 'kick'
+          ? generateKickNotes(section, state)
+          : track.type === 'snare'
+            ? generateSnareNotes(section, state)
+            : track.type === 'hihat'
+              ? generateHihatNotes(section, state)
+              : track.type === 'percussion'
+                ? generatePercussionNotes(section, state)
+                : track.type === 'bass' || track.type === 'sub_bass' || track.type === 'synth_bass'
+                  ? generateBassNotes(section, state, key, progression)
+                  : track.type === 'piano' || track.type === 'electric_piano' || track.type === 'organ'
+                    ? generateChordNotes(section, state, key, progression)
+                    : track.type === 'guitar' || track.type === 'acoustic_guitar' || track.type === 'electric_guitar'
+                      ? generateGuitarNotes(section, state, key, progression)
+                      : track.type === 'lead' || track.type === 'synth_lead' || track.type === 'pluck' || track.type === 'vocals' || track.type === 'violin' || track.type === 'cello'
+                        ? generateLeadNotes(section, state, key, progression)
+                        : track.type === 'strings' || track.type === 'pads' || track.type === 'choir_pad' || track.type === 'synth'
+                          ? generateTextureNotes(track, section, state, key, progression)
+                          : track.type === 'ambient' || track.type === 'ambient_pad'
+                            ? generateAmbientNotes(section, state, key, progression)
+                            : generateFxNotes(section, state, key);
 
-    return humanizeClipNotes(track, section, state, rawNotes);
+    // SAFETY FALLBACK: If track generated 0 notes, use fallback generator
+    let finalNotes = rawNotes;
+    if (rawNotes.length === 0) {
+      const role = getGeneratorRole(track.type);
+      
+      if (role === 'melody') {
+        finalNotes = generateFallbackMelody(section, state, key, progression, track.type);
+      } else if (role === 'ambient') {
+        finalNotes = generateFallbackAmbient(section, state, key, progression);
+      } else if (role === 'harmony') {
+        finalNotes = generateFallbackHarmony(section, state, key, progression);
+      } else if (role === 'bass') {
+        finalNotes = generateFallbackBass(section, state, key, progression);
+      } else if (role === 'percussion') {
+        finalNotes = generateFallbackPercussion(section, state);
+      } else if (role === 'drum') {
+        finalNotes = generateFallbackRhythm(section, state, track.type);
+      } else {
+        finalNotes = generateFxNotes(section, state, key);
+      }
+    }
+
+    const finalNotesAfterHumanize = humanizeClipNotes(track, section, state, finalNotes);
+
+    console.log(`[MidiGenerator:Patch] Generated ${finalNotesAfterHumanize.length} notes for "${track.name}" (${track.type}) in ${section.section}`);
+
+    return finalNotesAfterHumanize;
   } finally {
     _genToken = previousToken;
     _themeMotif = previousTheme;
@@ -2727,7 +3239,7 @@ export function generateSongStructure(
   };
   const workingProject: MusicProject = {
     ...project,
-    tracks: materializeArrangementTracks(project, style, mood, arrangementPlan)
+    tracks: materializeArrangementTracks(project, style, mood, arrangementPlan, false)
   };
   const arrangement = ensureArrangement(workingProject);
   const key = parseKey(project.key);
@@ -2819,10 +3331,20 @@ export function generateSongStructure(
 
   sections.forEach((secConfig) => {
     const profile = arrangementProfile(arrangementPlan, secConfig.section);
-    const uniqueTypes = [...new Set(
-      (profile?.instrumentation ?? generateSectionInstrumentation(secConfig.section, style, mood, `${_genToken}:${secConfig.section}`))
-        .filter(isTrackType)
+    const profileInstrumentation = profile?.instrumentation ?? generateSectionInstrumentation(secConfig.section, style, mood, `${_genToken}:${secConfig.section}`);
+
+    // Get track types from profile instrumentation
+    const profileTypes = [...new Set(profileInstrumentation.filter(isTrackType))];
+
+    // Get track types from explicit project tracks that should be active in this section
+    const projectTrackTypes = [...new Set(
+      workingProject.tracks
+        .filter((t) => trackIsActive(t, profile))
+        .map((t) => t.type)
     )];
+
+    // Combine both - profile types AND explicit project track types
+    const uniqueTypes = [...new Set([...profileTypes, ...projectTrackTypes])];
 
     uniqueTypes.forEach((trackType) => {
       const trackData = getTrackData(trackType);
@@ -2830,6 +3352,11 @@ export function generateSongStructure(
         return;
       }
       const { track, generationState, progression } = trackData;
+
+      // Skip if track is not active for this section
+      if (!trackIsActive(track, profile)) {
+        return;
+      }
 
       const clip = buildSectionClip(track, secConfig, generationState, key, progression, arrangementPlan);
       if (!clip) {
