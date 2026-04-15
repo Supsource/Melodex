@@ -1,4 +1,4 @@
-import { instrumentManager } from '../../audio/engine/instrumentManager';
+import { instrumentManager, type SynthesizedVoice } from '../../audio/engine/instrumentManager';
 import { clamp, dbToGain } from '@common/audioRender';
 import type {
   AudioInstrumentId,
@@ -12,7 +12,7 @@ const DRUM_CHANNEL = 9;
 const MELODIC_CHANNELS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15] as const;
 
 export interface TrackVoice {
-  kind: 'soundfont';
+  kind: 'soundfont' | 'synthesized';
   instrumentId: AudioInstrumentId;
   trackType: TrackType;
   channel: number;
@@ -75,7 +75,7 @@ export function triggerVoiceAttack(
   void ensureVoiceInstrument(voice)
     .then((instrument) => instrumentManager.noteOn(instrument, noteEvent.midi, velocity, time))
     .catch((error) => {
-      console.error('[AudioGraph] Unable to trigger SoundFont note on', {
+      console.error(`[AudioGraph] Unable to trigger note on for ${voice.kind}`, {
         instrumentId: voice.instrumentId,
         midi: noteEvent.midi,
         error
@@ -87,7 +87,7 @@ export function triggerVoiceRelease(voice: TrackVoice, noteEvent: MidiNoteEvent,
   void ensureVoiceInstrument(voice)
     .then((instrument) => instrumentManager.noteOff(instrument, noteEvent.midi, time))
     .catch((error) => {
-      console.error('[AudioGraph] Unable to trigger SoundFont note off', {
+      console.error(`[AudioGraph] Unable to trigger note off for ${voice.kind}`, {
         instrumentId: voice.instrumentId,
         midi: noteEvent.midi,
         error
