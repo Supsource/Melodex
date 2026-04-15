@@ -299,11 +299,17 @@ const LEGACY_INSTRUMENT_DEFINITIONS: Partial<Record<LegacyInstrumentId, Instrume
   futureBass: { id: 'futureBass', name: 'Future Bass', type: 'soundfont', category: 'bass', programNumber: 39 },
   sawBass: { id: 'sawBass', name: 'Saw Bass', type: 'soundfont', category: 'bass', programNumber: 38 },
   reeseBass: { id: 'reeseBass', name: 'Reese Bass', type: 'soundfont', category: 'bass', programNumber: 39 },
+  tabla: { id: 'tabla', name: 'Tabla', type: 'soundfont', category: 'percussion', programNumber: 0, isPercussion: true },
+  dholak: { id: 'dholak', name: 'Dholak', type: 'soundfont', category: 'percussion', programNumber: 0, isPercussion: true },
+  mridangam: { id: 'mridangam', name: 'Mrídangam', type: 'soundfont', category: 'percussion', programNumber: 0, isPercussion: true },
+  ghatam: { id: 'ghatam', name: 'Ghatam', type: 'soundfont', category: 'percussion', programNumber: 0, isPercussion: true },
+  kanjira: { id: 'kanjira', name: 'Kanjira', type: 'soundfont', category: 'percussion', programNumber: 0, isPercussion: true },
   indianViolin: { id: 'indianViolin', name: 'Indian Violin', type: 'soundfont', category: 'strings', programNumber: 40 },
   stringEnsemble: { id: 'stringEnsemble', name: 'String Ensemble', type: 'soundfont', category: 'strings', programNumber: 48 },
   lowStrings: { id: 'lowStrings', name: 'Low Strings', type: 'soundfont', category: 'strings', programNumber: 42 },
   highStrings: { id: 'highStrings', name: 'High Strings', type: 'soundfont', category: 'strings', programNumber: 40 },
   stringStaccato: { id: 'stringStaccato', name: 'String Staccato', type: 'soundfont', category: 'strings', programNumber: 45 },
+  bollywoodStrings: { id: 'bollywoodStrings', name: 'Bollywood Strings', type: 'soundfont', category: 'strings', programNumber: 48 },
   cinematicBrass: { id: 'cinematicBrass', name: 'Cinematic Brass', type: 'soundfont', category: 'brass', programNumber: 61 },
   hornEnsemble: { id: 'hornEnsemble', name: 'Horn Ensemble', type: 'soundfont', category: 'brass', programNumber: 60 },
   trumpet: { id: 'trumpet', name: 'Trumpet', type: 'soundfont', category: 'brass', programNumber: 56 },
@@ -314,6 +320,10 @@ const LEGACY_INSTRUMENT_DEFINITIONS: Partial<Record<LegacyInstrumentId, Instrume
   bansuriFlute: { id: 'bansuriFlute', name: 'Bansuri Flute', type: 'soundfont', category: 'leads', programNumber: 73 },
   panFlute: { id: 'panFlute', name: 'Pan Flute', type: 'soundfont', category: 'leads', programNumber: 75 },
   shehnai: { id: 'shehnai', name: 'Shehnai', type: 'soundfont', category: 'leads', programNumber: 111 },
+  sitar: { id: 'sitar', name: 'Sitar', type: 'soundfont', category: 'leads', programNumber: 104 },
+  santoor: { id: 'santoor', name: 'Santoor', type: 'soundfont', category: 'plucks', programNumber: 9 },
+  sarangi: { id: 'sarangi', name: 'Sarangi', type: 'soundfont', category: 'strings', programNumber: 110 },
+  acousticBollywoodGuitar: { id: 'acousticBollywoodGuitar', name: 'Bollywood Guitar', type: 'soundfont', category: 'guitar', programNumber: 24 },
   trapLead: { id: 'trapLead', name: 'Trap Lead', type: 'soundfont', category: 'leads', programNumber: 81 },
   bellLead: { id: 'bellLead', name: 'Bell Lead', type: 'soundfont', category: 'leads', programNumber: 98 },
   squareLead: { id: 'squareLead', name: 'Square Lead', type: 'soundfont', category: 'leads', programNumber: 80 },
@@ -335,7 +345,8 @@ const LEGACY_INSTRUMENT_DEFINITIONS: Partial<Record<LegacyInstrumentId, Instrume
   windTexture: { id: 'windTexture', name: 'Wind Texture', type: 'soundfont', category: 'ambient', programNumber: 97 },
   oceanWaves: { id: 'oceanWaves', name: 'Ocean Waves', type: 'soundfont', category: 'ambient', programNumber: 122 },
   spaceDrone: { id: 'spaceDrone', name: 'Space Drone', type: 'soundfont', category: 'ambient', programNumber: 99 },
-  atmosDrone: { id: 'atmosDrone', name: 'Atmos Drone', type: 'soundfont', category: 'ambient', programNumber: 98 }
+  atmosDrone: { id: 'atmosDrone', name: 'Atmos Drone', type: 'soundfont', category: 'ambient', programNumber: 98 },
+  tanpura: { id: 'tanpura', name: 'Tanpura Drone', type: 'soundfont', category: 'ambient', programNumber: 97 }
 };
 
 export const instrumentRegistry: Record<string, InstrumentDefinition> = {
