@@ -11,11 +11,11 @@ type GeneratorMood = 'chill' | 'focused' | 'emotional' | 'energetic';
 // ---------------------------------------------------------------------------
 
 export const sectionInstrumentLimits = {
-  intro:  3,
-  verse:  5,
-  chorus: 6,
-  bridge: 4,
-  outro:  3
+  intro:  6,
+  verse:  8,
+  chorus: 10,
+  bridge: 6,
+  outro:  6
 } as const satisfies Record<ArrangementSection, number>;
 
 // ---------------------------------------------------------------------------
