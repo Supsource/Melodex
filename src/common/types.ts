@@ -83,6 +83,8 @@ export type ArrangementSection = 'intro' | 'verse' | 'chorus' | 'bridge' | 'outr
 
 export type TrackRole = 'melody' | 'harmony' | 'bass' | 'rhythm' | 'texture';
 
+export type InstrumentMode = 'exclusive' | 'additive';
+
 export type AudioInstrumentId = RegistryInstrumentId;
 
 export type ActionType =
@@ -262,6 +264,8 @@ export interface MusicAction {
   type: ActionType;
   parameters: Record<string, JsonValue>;
   reasoning?: string;
+  allowedInstruments?: TrackType[];
+  instrumentMode?: InstrumentMode;
 }
 
 export interface AIResponse {

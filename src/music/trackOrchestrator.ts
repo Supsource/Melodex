@@ -38,6 +38,8 @@ export interface OrchestrationConfig {
   energy: number;
   prompt?: string;
   seed?: string;
+  instrumentMode?: 'exclusive' | 'additive';
+  allowedInstruments?: TrackType[];
 }
 
 const GENRE_LAYER_PREFERENCES: Record<MusicStyle, {
@@ -232,7 +234,51 @@ function createTrackPlan(
 }
 
 export function orchestrateTracks(config: OrchestrationConfig): { tracks: TrackPlan[]; totalTracks: number } {
-  const { genre, mood, energy, prompt = '', seed = `${genre}:${Date.now()}` } = config;
+  const { genre, mood, energy, prompt = '', seed = `${genre}:${Date.now()}`, instrumentMode, allowedInstruments } = config;
+  
+  console.log('[orchestrateTracks] RECEIVED config:', {
+    genre,
+    mood,
+    energy,
+    instrumentMode,
+    allowedInstruments,
+    allowedInstrumentsLength: allowedInstruments?.length,
+    typeofInstrumentMode: typeof instrumentMode,
+    typeofAllowedInstruments: typeof allowedInstruments,
+    isExclusive: instrumentMode === 'exclusive'
+  });
+
+  if (instrumentMode === 'exclusive' && allowedInstruments && allowedInstruments.length > 0) {
+    console.log(`[TrackOrchestrator] EXCLUSIVE MODE - creating only allowed instruments: ${allowedInstruments.join(', ')}`);
+    
+    const allSections: ArrangementSection[] = ['intro', 'verse', 'chorus', 'bridge', 'outro'];
+    const exclusiveTracks: TrackPlan[] = [];
+    
+    for (const allowedType of allowedInstruments) {
+      const instrument = getInstrumentById(allowedType);
+      
+      if (instrument) {
+        exclusiveTracks.push(createTrackPlan(instrument, allSections, `${seed}:exclusive:${allowedType}`));
+        console.log(`[TrackOrchestrator] Created exclusive track: ${instrument.displayName} (${allowedType})`);
+      } else {
+        const byGenre = getInstrumentsByGenre(genre);
+        const fallback = byGenre.find(i => i.trackType === allowedType);
+        
+        if (fallback) {
+          exclusiveTracks.push(createTrackPlan(fallback, allSections, `${seed}:exclusive:${allowedType}`));
+          console.log(`[TrackOrchestrator] Created exclusive track (fallback): ${fallback.displayName} (${allowedType})`);
+        } else {
+          console.warn(`[TrackOrchestrator] No instrument found for type: ${allowedType}`);
+        }
+      }
+    }
+    
+    console.log(`[TrackOrchestrator] Exclusive mode: ${exclusiveTracks.length} tracks created`);
+    return {
+      tracks: exclusiveTracks,
+      totalTracks: exclusiveTracks.length
+    };
+  }
   
   const totalTarget = getDynamicTrackCount(genre, energy, mood);
   console.log(`[TrackOrchestrator] Target: ${totalTarget} tracks for ${genre} (intensity=${energy.toFixed(2)}, mood=${mood})`);

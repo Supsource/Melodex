@@ -134,7 +134,9 @@ const ACTION_SCHEMA = z.object({
     'change_key'
   ]),
   parameters: z.record(z.string(), z.any()),
-  reasoning: z.string().min(1).optional()
+  reasoning: z.string().min(1).optional(),
+  allowedInstruments: z.array(z.string()).optional(),
+  instrumentMode: z.enum(['exclusive', 'additive']).optional()
 });
 
 const AI_RESPONSE_SCHEMA = z.object({
@@ -270,6 +272,12 @@ interface InstrumentSpec {
   trackType: TrackType;
 }
 
+interface InstrumentExclusivityResult {
+  instruments: InstrumentIntent[];
+  instrumentMode: 'exclusive' | 'additive';
+  allowedInstruments: TrackType[];
+}
+
 const INSTRUMENT_SPECS: InstrumentSpec[] = [
   { instrument: 'electric guitar', trackType: 'electric_guitar', trackName: 'Electric Guitar', role: 'rhythm', aliases: [/\belectric guitar\b/i] },
   { instrument: 'acoustic guitar', trackType: 'acoustic_guitar', trackName: 'Acoustic Guitar', role: 'rhythm', aliases: [/\bacoustic guitar\b/i] },
@@ -288,6 +296,34 @@ const INSTRUMENT_SPECS: InstrumentSpec[] = [
   { instrument: 'pluck', trackType: 'pluck', trackName: 'Pluck', role: 'melody', aliases: [/\bpluck(?:ed)?\b/i] },
   { instrument: 'organ', trackType: 'organ', trackName: 'Organ', role: 'harmony', aliases: [/\borgan\b/i] }
 ];
+
+const EXCLUSIVITY_KEYWORDS = ['only', 'solo', 'just', 'piano-only', 'instrumental piano'];
+
+function detectExclusivityIntent(prompt: string): boolean {
+  const lowered = prompt.toLowerCase();
+  return EXCLUSIVITY_KEYWORDS.some(keyword => lowered.includes(keyword));
+}
+
+function detectRequestedInstrument(prompt: string): TrackType | undefined {
+  return detectTrackType(prompt);
+}
+
+function detectInstrumentFromPrompt(prompt: string): TrackType | undefined {
+  const lowered = prompt.toLowerCase();
+  if (/\bpiano\b/i.test(prompt)) return 'piano';
+  if (/\bguitar\b/i.test(prompt)) return 'guitar';
+  if (/\bviolin\b/i.test(prompt)) return 'violin';
+  if (/\bflute\b/i.test(prompt)) return 'flute';
+  if (/\bsynth(?:esizer)?\b/i.test(prompt)) return 'synth';
+  if (/\bbass\b/i.test(prompt)) return 'bass';
+  if (/\bdrums?\b/i.test(prompt)) return 'drums';
+  if (/\bstrings?\b/i.test(prompt)) return 'strings';
+  if (/\bsax(?:ophone)?\b/i.test(prompt)) return 'lead';
+  if (/\bpluck(?:ed)?\b/i.test(prompt)) return 'pluck';
+  if (/\borgan\b/i.test(prompt)) return 'organ';
+  if (/\bpad[ds]?\b/i.test(prompt)) return 'pads';
+  return detectTrackType(prompt);
+}
 
 const envCache = new Map<string, string>();
 
@@ -412,6 +448,29 @@ function extractInstrumentIntent(prompt: string): InstrumentIntent[] {
   }
 
   return detected;
+}
+
+function extractInstrumentExclusivity(prompt: string): InstrumentExclusivityResult {
+  const instruments = extractInstrumentIntent(prompt);
+  const isExclusive = detectExclusivityIntent(prompt);
+  const requestedInstrument = detectInstrumentFromPrompt(prompt);
+  
+  const allowedInstruments: TrackType[] = [];
+  if (isExclusive && requestedInstrument) {
+    allowedInstruments.push(requestedInstrument);
+  }
+  
+  console.log('[InstrumentInterpreter] extractInstrumentExclusivity:');
+  console.log('  Prompt:', prompt);
+  console.log('  Is exclusive:', isExclusive);
+  console.log('  Requested instrument:', requestedInstrument);
+  console.log('  Allowed instruments:', allowedInstruments);
+  
+  return {
+    instruments,
+    instrumentMode: isExclusive ? 'exclusive' : 'additive',
+    allowedInstruments
+  };
 }
 
 function cleanJsonResponse(raw: string): string {
@@ -741,13 +800,15 @@ function instrumentRecipeParameters(intent: InstrumentIntent): Record<string, Js
 }
 
 function enforceInstrumentIntent(prompt: string, currentProject: MusicProject, response: AIResponse): AIResponse {
-  const instrumentIntent = extractInstrumentIntent(prompt);
+  const { instruments: instrumentIntent, instrumentMode, allowedInstruments } = extractInstrumentExclusivity(prompt);
   const genre = detectGenre(prompt);
 
   console.log('[InstrumentInterpreter] enforceInstrumentIntent START');
   console.log('  prompt:', prompt);
   console.log('  genre detected:', genre);
   console.log('  instrumentIntent count:', instrumentIntent.length);
+  console.log('  instrumentMode:', instrumentMode);
+  console.log('  allowedInstruments:', allowedInstruments);
   console.log('  response actions:', response.actions.length);
 
   let actions = [...response.actions];
@@ -762,8 +823,27 @@ function enforceInstrumentIntent(prompt: string, currentProject: MusicProject, r
     const hasExplicitTracks = Array.isArray(existingTracks) && existingTracks.length > 0;
     console.log('    existingTracks:', JSON.stringify(existingTracks));
     console.log('    hasExplicitTracks:', hasExplicitTracks);
+    console.log('    instrumentMode:', instrumentMode);
+    console.log('    allowedInstruments:', allowedInstruments);
 
-    if (!hasExplicitTracks) {
+    const hasAllowedInstruments = instrumentMode === 'exclusive' && allowedInstruments.length > 0;
+    const updatedAction: MusicAction = {
+      ...createSongAction,
+      instrumentMode,
+      ...(hasAllowedInstruments ? { allowedInstruments } : {})
+    };
+    actions = actions.map((a, i) => i === createSongIndex ? updatedAction : a);
+    createSongAction = updatedAction;
+
+    if (instrumentMode === 'exclusive' && allowedInstruments.length > 0) {
+      console.log('[InstrumentInterpreter] EXCLUSIVE MODE - forcing exclusive tracks:', allowedInstruments);
+      const exclusiveTracks = allowedInstruments.map(type => ({ instrument: type, role: 'harmony' }));
+      createSongAction.parameters = {
+        ...createSongAction.parameters,
+        tracks: exclusiveTracks
+      };
+      console.log('[InstrumentInterpreter] Set exclusive tracks:', JSON.stringify(exclusiveTracks));
+    } else if (!hasExplicitTracks) {
       console.log('[InstrumentInterpreter] No tracks in create_song, adding default tracks for genre:', genre);
       const defaultTracks = recommendedSongTracks(genre).map((instrument, index) =>
         formatTrackFromInstrument(instrument, index)
@@ -786,6 +866,13 @@ function enforceInstrumentIntent(prompt: string, currentProject: MusicProject, r
           : {})
       };
     }
+    
+    console.log('  Final action after enforceInstrumentIntent:', JSON.stringify({
+      type: createSongAction.type,
+      instrumentMode: createSongAction.instrumentMode,
+      allowedInstruments: createSongAction.allowedInstruments,
+      tracks: createSongAction.parameters.tracks
+    }));
   } else {
     console.log('  NO create_song action found!');
   }
@@ -1032,19 +1119,30 @@ function normalizeParsedResponse(
   model: string,
   currentProject: MusicProject
 ): AIResponse {
-  const actions = parsed.actions.map((action) => ({
-    type: action.type,
-    parameters: {
-      ...(action.parameters as Record<string, JsonValue>),
-      ...(!Array.isArray(action.parameters.chordProgression) && Array.isArray(action.parameters.progression)
-        ? { chordProgression: action.parameters.progression as JsonValue[] }
-        : {}),
-      ...(!Array.isArray(action.parameters.progression) && Array.isArray(action.parameters.chordProgression)
-        ? { progression: action.parameters.chordProgression as JsonValue[] }
-        : {})
-    },
-    ...(action.reasoning ? { reasoning: action.reasoning } : {})
-  }));
+  const actions: MusicAction[] = parsed.actions.map((action) => {
+    const normalizedAction: MusicAction = {
+      type: action.type,
+      parameters: {
+        ...(action.parameters as Record<string, JsonValue>),
+        ...(!Array.isArray(action.parameters.chordProgression) && Array.isArray(action.parameters.progression)
+          ? { chordProgression: action.parameters.progression as JsonValue[] }
+          : {}),
+        ...(!Array.isArray(action.parameters.progression) && Array.isArray(action.parameters.chordProgression)
+          ? { progression: action.parameters.chordProgression as JsonValue[] }
+          : {})
+      },
+      ...(action.reasoning ? { reasoning: action.reasoning } : {})
+    };
+    
+    if (action.allowedInstruments && action.allowedInstruments.length > 0) {
+      normalizedAction.allowedInstruments = action.allowedInstruments as TrackType[];
+    }
+    if (action.instrumentMode) {
+      normalizedAction.instrumentMode = action.instrumentMode;
+    }
+    
+    return normalizedAction;
+  });
   const response: AIResponse = {
     actions,
     affectedBars: uniqueNumbers(parsed.affectedBars ?? inferAffectedBars(actions, currentProject)),
@@ -1083,9 +1181,22 @@ function fallbackInterpretPrompt(prompt: string, currentProject: MusicProject, w
     lowered.includes('track')
   )));
 
+  const isExclusive = detectExclusivityIntent(prompt);
+  const requestedInstrument = detectInstrumentFromPrompt(prompt);
+  
+  console.log('[FallbackInterpreter] Exclusivity check:');
+  console.log('  Prompt:', prompt);
+  console.log('  Is exclusive:', isExclusive);
+  console.log('  Requested instrument:', requestedInstrument);
+  console.log("Instrument mode:", isExclusive ? 'exclusive' : 'additive');
+  console.log("Allowed instruments:", isExclusive && requestedInstrument ? [requestedInstrument] : undefined);
+
   if (asksForCreation) {
     const progression = buildRichLofiProgression(prompt, key);
-    actions.push({
+    const instrumentMode: 'exclusive' | 'additive' = isExclusive ? 'exclusive' : 'additive';
+    const hasAllowedInstruments = isExclusive && requestedInstrument;
+    
+    const createSongAction: MusicAction = {
       type: 'create_song',
       parameters: toJsonRecord({
         genre,
@@ -1100,7 +1211,9 @@ function fallbackInterpretPrompt(prompt: string, currentProject: MusicProject, w
         drumPattern: buildDrumPattern(genre, mood, prompt),
         bassStyle: lowered.includes('jazzy') ? 'root note with chromatic passing tones' : 'laid-back root and fifth groove',
         padStyle: genre === 'lofi' ? 'slow attack tape pad' : genre === 'hiphop' ? 'warm supporting synth bed' : 'wide sustained texture',
-        tracks: recommendedSongTracks(genre).map((instrument, index) => formatTrackFromInstrument(instrument, index)),
+        tracks: hasAllowedInstruments
+          ? [{ instrument: requestedInstrument!, role: 'harmony' }]
+          : recommendedSongTracks(genre).map((instrument, index) => formatTrackFromInstrument(instrument, index)),
         velocityProfile: {
           drums: lowered.includes('punchier') ? [0.92, 0.78, 0.64] : [0.84, 0.7, 0.56],
           chords: [0.62, 0.56, 0.5],
@@ -1110,8 +1223,12 @@ function fallbackInterpretPrompt(prompt: string, currentProject: MusicProject, w
           ? 'short dusty top-line with descending chord extensions'
           : 'minimal motif that leaves space for the groove'
       }),
+      instrumentMode,
+      ...(hasAllowedInstruments ? { allowedInstruments: [requestedInstrument!] } : {}),
       reasoning: 'The prompt asks for a fresh arrangement plan.'
-    });
+    };
+    
+    actions.push(createSongAction);
   }
 
   if (!asksForCreation && (lowered.includes('add a bridge') || lowered.includes('add bridge'))) {
