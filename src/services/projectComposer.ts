@@ -1549,9 +1549,9 @@ export function applyActionsToProject(
   const nextProject = cloneProject(project);
   ensureArrangement(nextProject);
 
-  // Generate a fresh entropy token per user action so repeated generations
-  // with the same prompt produce a different arrangement every time.
-  const generationToken = createGenerationToken();
+  // Create deterministic token from prompt (same prompt = same song)
+  // If no prompt (regenerate), use random token for variety
+  const generationToken = createGenerationToken(options.userPrompt);
   const targetTrackIds = new Set<string>();
   const targetSections = new Set<ArrangementSection>();
   const pendingEdits: PendingEditAction[] = [];
