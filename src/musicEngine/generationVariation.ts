@@ -21,10 +21,14 @@ export type GenerationStyle = MusicStyle;
 // ---------------------------------------------------------------------------
 
 /**
- * Creates a unique generation token combining timestamp + random fraction.
- * Sub-millisecond safety: two rapid calls still return distinct tokens.
+ * Creates a unique generation token.
+ * - If prompt is provided: returns deterministic hash (same prompt = same song)
+ * - If no prompt (regenerate): returns random token (different song each time)
  */
-export function createGenerationToken(): string {
+export function createGenerationToken(prompt?: string): string {
+  if (prompt && prompt.trim().length > 0) {
+    return hashStr(prompt.toLowerCase().trim()).toString(16);
+  }
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
