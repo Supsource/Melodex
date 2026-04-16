@@ -76,7 +76,7 @@ export type TrackType =
 export type CoreStyle = 'lofi' | 'hiphop' | 'cinematic';
 export type MusicStyle = CoreStyle | 'bollywood' | 'edm' | 'jazz' | 'rock' | 'ambient' | 'world';
 
-export type ArrangementSection = 'intro' | 'verse' | 'chorus' | 'bridge' | 'outro';
+export type ArrangementSection = 'intro' | 'verse' | 'chorus' | 'bridge' | 'outro' | 'build' | 'break';
 
 export type AudioInstrumentId = RegistryInstrumentId;
 
