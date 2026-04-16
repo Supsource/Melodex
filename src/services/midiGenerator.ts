@@ -1400,6 +1400,26 @@ function removeOneStep(steps: number[], seed: string): number[] {
   return steps.filter((_, index) => index !== removeIndex);
 }
 
+/**
+ * Returns the drum variation type for a given bar position.
+ * Rotation: A → B → A → B... with fills on every 8th bar
+ * This creates predictable but varied drum patterns across the song.
+ */
+function getDrumVariationType(bar: number): 'A' | 'B' | 'fill' {
+  // Fill on every 8th bar (bar 8, 16, 24, etc.)
+  if (bar > 0 && bar % 8 === 0) {
+    return 'fill';
+  }
+  
+  // A/B rotation based on 4-bar cycle within each 8-bar block
+  const cyclePosition = bar % 8;
+  if (cyclePosition < 4) {
+    return 'A';
+  } else {
+    return 'B';
+  }
+}
+
 function drumPatternForBar(
   section: ArrangementSectionConfig,
   bar: number,
@@ -1409,10 +1429,17 @@ function drumPatternForBar(
   const complexity = clamp(state.drumComplexity, 0.1, 1);
   const sec = section.section;
 
-  // ── Base pattern: pick from variation pools using the library ──
-  let kick: number[] = [...pickVariation(drumPatterns.kick, _genToken, `kick:${sec}:${bar % 4}`)];
-  let snare: number[] = [...pickVariation(drumPatterns.snare, _genToken, `snare:${sec}:${bar % 4}`)];
-  let hat: number[] = [...pickVariation(drumPatterns.hats, _genToken, `hat:${sec}:${bar % 4}`)];
+  // ── Get variation type for this bar (A/B/fill rotation) ──
+  const variationType = getDrumVariationType(bar);
+  const phraseIndex = Math.floor(bar / 4);
+  const variationCycle = phraseIndex % 2; // Alternate between pattern sets
+
+  // ── Base pattern: pick from variation pools using A/B rotation ──
+  // Pattern selection is deterministic based on token, section, variation type, and cycle
+  const variationKey = `${sec}:${variationType}:${variationCycle}`;
+  let kick: number[] = [...pickVariation(drumPatterns.kick, _genToken, `kick:${variationKey}`)];
+  let snare: number[] = [...pickVariation(drumPatterns.snare, _genToken, `snare:${variationKey}`)];
+  let hat: number[] = [...pickVariation(drumPatterns.hats, _genToken, `hat:${variationKey}`)];
   let ghostSnare: number[] = [];
 
   // ── Density / complexity adjustments ────────────────────────────────────
@@ -1441,7 +1468,20 @@ function drumPatternForBar(
   }
 
   // ── Pattern mutation every 4 bars ───────────────────────────────────────
-  const phraseIndex = Math.floor(bar / 4);
+
+  // Fills get extra snare hits, hi-hat rolls, and tom-tom fills
+  if (variationType === 'fill') {
+    // Add dramatic snare roll
+    ghostSnare = [0.875, 2.875, 3.25, 3.5, 3.75];
+    // Add extra kick on fill bars
+    if (deterministicUnit(`${_genToken}:${sec}:${bar}:fill-kick`) > 0.3) {
+      kick = [...kick, 3];
+    }
+    // Add hi-hat roll
+    if (deterministicUnit(`${_genToken}:${sec}:${bar}:fill-hat`) > 0.4) {
+      hat = [...hat, 0.25, 0.5, 0.75, 1.25, 1.5, 1.75, 2.25, 2.5, 2.75, 3.25, 3.5, 3.75];
+    }
+  }
 
   // Randomly drop a hi-hat step
   if (bar > 0 && deterministicUnit(`${_genToken}:${sec}:${bar}:drop-hit`) > 0.58) {
@@ -3172,7 +3212,14 @@ export function generateSongStructure(
   // Fresh token per call — all seed strings get prefixed with this
   // so identical project params produce a different arrangement each time.
   _genToken = options.generationToken ?? createGenerationToken();
-  _melodySeed = randomMelodySeed();
+  
+  // Melody seed derived from token for determinism (same token = same melody variations)
+  // Use second half of token hash for additional variation if token is hex
+  const tokenHash = typeof _genToken === 'string' && _genToken.length > 8
+    ? _genToken.split('').reduce((acc, c) => acc + c.charCodeAt(0), 0)
+    : _genToken.length ?? 0;
+  _melodySeed = Math.abs(tokenHash * 2654435761) % 1_000_000_000;
+  
   console.log(`[GenerationVariation] Token=${_genToken.slice(0, 8)}...`);
   console.log(`[MelodyEngine] seed: ${_melodySeed}`);
 
