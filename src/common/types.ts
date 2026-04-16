@@ -1,4 +1,5 @@
 import type { InstrumentId as RegistryInstrumentId } from '../audio/instruments/instrumentRegistry';
+import type { Mood } from '../music/moodEngine';
 
 export const PROJECT_VERSION = '1.0' as const;
 
@@ -139,6 +140,7 @@ export interface TrackMidiData {
   drumComplexity?: number;
   registerHint?: 'low' | 'mid' | 'high';
   mood?: 'chill' | 'focused' | 'emotional' | 'energetic';
+  emotionMood?: Mood;
   harmonicStyle?: 'standard' | 'jazzy';
   chordProgression?: string[];
   drumPattern?: JsonValue;

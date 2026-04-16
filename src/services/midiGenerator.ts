@@ -34,6 +34,12 @@ import {
 } from '../musicTheory';
 import { generateSectionInstrumentation } from '../musicEngine/sectionInstrumentation';
 import { pickChordProgression } from '../musicEngine/generationVariation';
+import { getMoodProfile, DEBUG_MUSIC_GENERATION, type Mood } from '../music/moodEngine';
+import { styleMoodToEmotionMood } from '../music/moodMapping';
+import { getInstrumentEmotion, mapTrackTypeToInstrumentType } from '../music/instrumentEmotion';
+import { getMaxMelodicInterval } from '../music/melodyRules';
+import { applyRhythmDensity } from '../music/rhythmDensity';
+import { getSectionEnergy } from '../music/sectionEnergy';
 import {
   selectMelodyPattern,
   selectRhythmPattern,
@@ -453,6 +459,7 @@ interface MidiPatchApplicationStats {
 interface TrackGenerationState {
   style: MusicStyle;
   mood: 'chill' | 'focused' | 'emotional' | 'energetic';
+  emotionMood: Mood;
   harmonicStyle: 'standard' | 'jazzy';
   intensity: number;
   noteDensity: number;
@@ -520,6 +527,34 @@ const GENERATED_TRACK_BLUEPRINTS: Partial<Record<TrackType, GeneratedTrackBluepr
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), max);
+}
+
+function getMoodAdjustedVelocity(
+  baseVelocity: number,
+  emotionMood: Mood,
+  section: ArrangementSection,
+  trackType: string
+): number {
+  const moodProfile = getMoodProfile(emotionMood);
+  const instrumentType = mapTrackTypeToInstrumentType(trackType);
+  const instEmotion = getInstrumentEmotion(instrumentType, emotionMood);
+  const sectionEnergy = getSectionEnergy(section);
+
+  const moodVelocity = baseVelocity * moodProfile.velocityRange[0] + 
+    (moodProfile.velocityRange[1] - moodProfile.velocityRange[0]) * 0.5;
+  
+  const adjustedVelocity = moodVelocity * instEmotion.velocityMultiplier * sectionEnergy;
+  
+  return clamp(adjustedVelocity, 0.12, 1);
+}
+
+function getMoodAdjustedDensity(
+  baseDensity: number,
+  emotionMood: Mood
+): number {
+  const moodProfile = getMoodProfile(emotionMood);
+  const blendedDensity = baseDensity * 0.5 + moodProfile.rhythmDensity * 0.5;
+  return clamp(blendedDensity, 0.1, 1);
 }
 
 function normalizeNumber(value: unknown, fallback: number, min = 0.1, max = 1): number {
@@ -602,6 +637,15 @@ function normalizePatchDensityDelta(changes: Record<string, unknown>, track: Tra
   }
 
   return 0;
+}
+
+function getEffectiveMood(track: Track, projectId: string): Mood {
+  if (track.midiData?.emotionMood) {
+    return track.midiData.emotionMood;
+  }
+
+  const styleMood = track.midiData?.mood ?? 'chill';
+  return styleMoodToEmotionMood(styleMood, { seed: `${projectId}:${track.id}` });
 }
 
 function jsonEqual(left: unknown, right: unknown): boolean {
@@ -1008,10 +1052,12 @@ function materializeArrangementTracks(
 function trackGenerationState(track: Track, project: MusicProject, options: GenerateMidiOptions): TrackGenerationState {
   const projectRecipe = mergeRecipe(recipeFromProject(project), options.recipe ?? {});
   const trackRecipe = mergeRecipe(projectRecipe, recipeFromMidiData(track.midiData, track.type));
+  const emotionMood = getEffectiveMood(track, project.id);
 
   return {
     style: track.midiData?.template ?? options.style,
     mood: (track.midiData?.mood ?? options.mood ?? project.metadata.mood ?? 'chill') as TrackGenerationState['mood'],
+    emotionMood,
     harmonicStyle: track.midiData?.harmonicStyle === 'jazzy'
       ? 'jazzy'
       : options.harmonicStyle === 'jazzy' || project.metadata.harmonicStyle === 'jazzy'
@@ -1032,12 +1078,14 @@ function patchGenerationState(track: Track, changes: Record<string, unknown>): T
     recipeFromMidiData(track.midiData, track.type),
     recipePatchFromChanges(changes, track.type)
   );
+  const emotionMood = getEffectiveMood(track, track.id);
 
   return {
     style: (track.midiData?.template ?? 'lofi') as MusicStyle,
     mood: (typeof changes.mood === 'string'
       ? changes.mood
       : track.midiData?.mood ?? 'chill') as TrackGenerationState['mood'],
+    emotionMood,
     harmonicStyle: changes.harmonicStyle === 'jazzy'
       ? 'jazzy'
       : changes.harmonicStyle === 'standard'
