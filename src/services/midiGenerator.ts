@@ -50,7 +50,6 @@ type GeneratorRole = 'drum' | 'percussion' | 'bass' | 'harmony' | 'melody' | 'am
 
 function getGeneratorRole(type: TrackType): GeneratorRole {
   switch (type) {
-    // Rhythm tracks
     case 'drums':
     case 'kick':
     case 'snare':
@@ -58,17 +57,14 @@ function getGeneratorRole(type: TrackType): GeneratorRole {
     case 'clap':
       return 'drum';
     
-    // Percussion tracks
     case 'percussion':
       return 'percussion';
     
-    // Bass tracks
     case 'bass':
     case 'sub_bass':
     case 'synth_bass':
       return 'bass';
     
-    // Harmony tracks (chord instruments)
     case 'piano':
     case 'electric_piano':
     case 'organ':
@@ -81,21 +77,23 @@ function getGeneratorRole(type: TrackType): GeneratorRole {
     case 'synth':
       return 'harmony';
     
-    // Melody tracks (single-line instruments)
     case 'lead':
     case 'synth_lead':
     case 'pluck':
-    case 'vocals':
     case 'violin':
     case 'cello':
+    case 'bansuri':
+    case 'flute':
+    case 'sitar':
+    case 'acoustic_guitar':
+    case 'electric_guitar':
+    case 'vocals':
       return 'melody';
     
-    // Ambient tracks
     case 'ambient':
     case 'ambient_pad':
       return 'ambient';
     
-    // FX tracks
     case 'fx':
     case 'riser':
     case 'impact':
@@ -1857,12 +1855,7 @@ function generateBassNotes(
 
     const chord = parseChordSymbol(progression[bar % progression.length] ?? progression[0] ?? `${key.tonic}m7`, key, octave);
     const root = chord[0] ?? getRootMidi(key.tonic, octave);
-    const fifth = root + 7;
-    const passingTone = root + 2;
     const time = section.barStart - 1 + bar;
-
-    // Determine the kick pattern for this bar to coordinate bass with drums
-    const kickForBar = pickVariation(drumPatterns.kick, _genToken, `kick:${section.section}:${bar % 4}`);
 
     bassPattern.forEach((step, index) => {
       // Randomly omit bass notes for groove
@@ -1870,20 +1863,10 @@ function generateBassNotes(
         return;
       }
 
-      // When kick hits at this step, prefer root; otherwise allow passing tones
-      const kickHitsHere = kickForBar.some((k) => Math.abs(k - step) < 0.15);
-      const toneSelector = deterministicUnit(`${_genToken}:bass-tone:${section.section}:${bar}:${index}`);
+      // BASS RULE: Strictly follow chord roots - no passing tones
+      const bassNote = root;
 
-      let bassNote: number;
-      if (kickHitsHere || toneSelector < 0.65) {
-        bassNote = root;
-      } else if (toneSelector < 0.88) {
-        bassNote = fifth;
-      } else {
-        bassNote = passingTone;
-      }
-
-      const velIndex = bassNote === root ? 0 : 1;
+      const velIndex = 0;
       notes.push(note(
         bassNote,
         time + beatStepToBars(step),
