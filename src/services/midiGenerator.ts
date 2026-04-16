@@ -167,6 +167,22 @@ export function getTrackRole(type: TrackType): TrackRole {
   }
 }
 
+const ROLE_ORDER: Record<TrackRole, number> = {
+  harmony: 0,
+  bass: 1,
+  melody: 2,
+  rhythm: 3,
+  texture: 4
+};
+
+function sortTracksByRole(trackTypes: TrackType[]): TrackType[] {
+  return [...trackTypes].sort((a, b) => {
+    const roleA = getTrackRole(a);
+    const roleB = getTrackRole(b);
+    return ROLE_ORDER[roleA] - ROLE_ORDER[roleB];
+  });
+}
+
 /**
  * Module-level song state — set once at the top of generateSongStructure().
  * Safe as module variables: JS is single-threaded and generation is synchronous.
@@ -3469,7 +3485,7 @@ export function generateSongStructure(
     )];
 
     // Combine both - profile types AND explicit project track types
-    const uniqueTypes = [...new Set([...profileTypes, ...projectTrackTypes])];
+    const uniqueTypes = sortTracksByRole([...new Set([...profileTypes, ...projectTrackTypes])]);
 
     uniqueTypes.forEach((trackType) => {
       const trackData = getTrackData(trackType);
