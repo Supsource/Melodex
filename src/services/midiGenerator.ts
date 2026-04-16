@@ -8,6 +8,7 @@ import type {
   MusicProject,
   MusicStyle,
   Track,
+  TrackRole,
   TrackType,
   TrackMidiData
 } from '../common/types';
@@ -101,6 +102,68 @@ function getGeneratorRole(type: TrackType): GeneratorRole {
     case 'noise':
     default:
       return 'fx';
+  }
+}
+
+/**
+ * Maps TrackType to TrackRole for role-based generation.
+ * Every track must have exactly one role.
+ * 
+ * Role definitions:
+ * - melody: Single-line instruments that carry the main tune
+ * - harmony: Chord instruments that support the melody
+ * - bass: Low-frequency instruments that establish harmonic foundation
+ * - rhythm: Percussive instruments that provide groove
+ * - texture: Ambient instruments that fill the sonic space
+ */
+export function getTrackRole(type: TrackType): TrackRole {
+  switch (type) {
+    case 'lead':
+    case 'synth_lead':
+    case 'pluck':
+    case 'violin':
+    case 'cello':
+    case 'bansuri':
+    case 'flute':
+    case 'sitar':
+    case 'acoustic_guitar':
+    case 'electric_guitar':
+      return 'melody';
+      
+    case 'piano':
+    case 'electric_piano':
+    case 'organ':
+    case 'strings':
+    case 'choir_pad':
+      return 'harmony';
+      
+    case 'bass':
+    case 'sub_bass':
+    case 'synth_bass':
+      return 'bass';
+      
+    case 'drums':
+    case 'kick':
+    case 'snare':
+    case 'hihat':
+    case 'clap':
+    case 'percussion':
+      return 'rhythm';
+      
+    case 'pads':
+    case 'ambient_pad':
+    case 'ambient':
+    case 'synth':
+    case 'fx':
+    case 'riser':
+    case 'impact':
+      return 'texture';
+      
+    case 'vocals':
+      return 'melody';
+      
+    default:
+      return 'harmony';
   }
 }
 
@@ -754,6 +817,7 @@ function createGeneratedTrack(
     id: crypto.randomUUID(),
     name: trackName,
     type,
+    role: getTrackRole(type),
     clips: [],
     instrumentId: defaultInstrumentForTrackType(type),
     color: blueprint.color,
@@ -1219,7 +1283,7 @@ function melodySectionProfile(section: ArrangementSection, state: TrackGeneratio
       return {
         baseOctave: 6,
         chordToneRatio: 0.62,
-        densityGate: clamp(0.9 + state.noteDensity * 0.08, 0.82, 0.98),
+        densityGate: clamp(0.35 + state.noteDensity * 0.2, 0.25, 0.55),
         energyLift: 0.12,
         syncopationChance: 0.62
       };
@@ -1820,16 +1884,27 @@ function generateChordNotes(
   section: ArrangementSectionConfig,
   state: TrackGenerationState,
   key: ReturnType<typeof parseKey>,
-  progression: string[]
+  progression: string[],
+  trackType?: TrackType
 ): MidiNoteEvent[] {
   const notes: MidiNoteEvent[] = [];
   const octave = state.registerHint === 'low' ? 2 : state.registerHint === 'high' ? 4 : 3;
   const velocities = state.recipe.velocityProfile?.chords ?? [0.68, 0.58, 0.52, 0.46, 0.42];
   const sustain = section.section === 'intro' || section.section === 'outro';
 
-  // Pick different chord voicings for variety
-  const chordStyle = deterministicUnit(`${_genToken}:chord-style:${section.section}`) > 0.6 ? 'spread' : 'block';
-  const useArpeggio = deterministicUnit(`${_genToken}:arpeggio:${section.section}`) > 0.55;
+  // Check if this is a harmony track - harmony tracks should NOT generate independent melodies
+  const role = trackType ? getTrackRole(trackType) : undefined;
+  const isHarmony = role === 'harmony';
+
+  // HARMONY RULE: No independent melodies - always use block chords, never arpeggio
+  const chordStyle = isHarmony 
+    ? 'block'  // Harmony always uses block chords
+    : (deterministicUnit(`${_genToken}:chord-style:${section.section}`) > 0.6 ? 'spread' : 'block');
+  
+  const useArpeggio = isHarmony 
+    ? false  // Harmony never uses arpeggio
+    : deterministicUnit(`${_genToken}:arpeggio:${section.section}`) > 0.55;
+  
   const arpeggioDirection = deterministicUnit(`${_genToken}:arp-dir:${section.section}`) > 0.5 ? 1 : -1;
 
   // Chord rhythm pattern: each value is bars held per chord symbol
@@ -1849,11 +1924,11 @@ function generateChordNotes(
     const noteDuration = sustain ? Math.max(0.5, actualDuration - 0.08) : stepDuration <= 1 ? 0.86 : 1.5;
 
     // Randomly drop a chord note for voicings
-    const dropNote = deterministicUnit(`${_genToken}:chord-drop:${section.section}:${bar}`) > 0.35;
+    const dropNote = isHarmony ? false : deterministicUnit(`${_genToken}:chord-drop:${section.section}:${bar}`) > 0.35;
     const voicedNotes = dropNote && voiced.length > 2 ? voiced.slice(0, -1) : voiced;
 
-    // Add octave spread variation
-    const spreadAmount = deterministicRange(`${_genToken}:chord-spread:${section.section}:${bar}`, 0, 12);
+    // Add octave spread variation - HARMONY RULE: No spread, pure block chords
+    const spreadAmount = isHarmony ? 0 : deterministicRange(`${_genToken}:chord-spread:${section.section}:${bar}`, 0, 12);
 
     if (useArpeggio && state.noteDensity > 0.5) {
       // Arpeggiated pattern
@@ -2302,12 +2377,18 @@ function generateTextureNotes(
   const phraseSpan = track.type === 'strings' || section.section === 'intro' || section.section === 'outro' ? 2 : 1;
   const isPadFamily = track.type === 'pads' || track.type === 'synth';
 
-  // Add texture style variations
-  const textureStyle = pickVariation(
-    ['block', 'swells', 'tremolo', 'staccato'] as const,
-    _genToken,
-    `texture-style:${track.type}:${section.section}`
-  );
+  // Check if this is a texture track - TEXTURE RULE: Always sustained chords, never melodic patterns
+  const role = getTrackRole(track.type);
+  const isTexture = role === 'texture';
+
+  // Add texture style variations - TEXTURE RULE: Only 'block' or 'swells' allowed
+  const textureStyle = isTexture
+    ? 'block'  // Texture tracks always use block chords
+    : pickVariation(
+        ['block', 'swells'] as const,  // Melody/harmony tracks can use block or swells
+        _genToken,
+        `texture-style:${track.type}:${section.section}`
+      );
   const swellIntensity = deterministicRange(`${_genToken}:swell:${track.type}:${section.section}`, 0.3, 0.6);
 
   for (let bar = 0; bar < section.barLength; bar += phraseSpan) {
@@ -2315,16 +2396,32 @@ function generateTextureNotes(
     const chord = parseChordSymbol(progression[Math.floor(bar / 2) % progression.length] ?? progression[0] ?? `${key.tonic}m7`, key, octave);
     const voiced = voiceChord(chord, clamp(state.intensity + 0.08, 0.1, 1), `${track.type}:${section.section}:${bar}:texture`, state.harmonicStyle);
     const time = section.barStart - 1 + bar;
-    const duration = padStyle.includes('slow attack') ? Math.max(1.6, phraseLength + 0.45) : Math.max(1.2, phraseLength + 0.18);
+    
+    // TEXTURE RULE: Long sustain across bars, not short melodic notes
+    const duration = isTexture 
+      ? Math.max(2, section.barLength - bar)  // Texture: long sustain across section
+      : (padStyle.includes('slow attack') ? Math.max(1.6, phraseLength + 0.45) : Math.max(1.2, phraseLength + 0.18));
+    
     let textureNotes = track.type === 'strings' ? voiced.slice(-4) : voiced.slice(1, 4);
 
-    // Randomly drop texture notes for variety
-    if (deterministicUnit(`${_genToken}:tex-drop:${track.type}:${section.section}:${bar}`) > 0.4) {
+    // Randomly drop texture notes for variety - DISABLED for texture tracks
+    if (!isTexture && deterministicUnit(`${_genToken}:tex-drop:${track.type}:${section.section}:${bar}`) > 0.4) {
       textureNotes = textureNotes.slice(0, -1);
     }
 
-    if (textureStyle === 'swells') {
-      // Volume swells - notes spread over time
+    // TEXTURE RULE: Only 'block' or 'swells' allowed - never tremolo or staccato
+    if (isTexture) {
+      // Texture tracks: always block chords with long sustain
+      textureNotes.forEach((midi, index) => {
+        notes.push(note(
+          isPadFamily ? midi + 12 : midi,
+          time,
+          duration,
+          clamp((velocities[index] ?? velocities[velocities.length - 1] ?? 0.26) * 0.8, 0.12, 0.72)
+        ));
+      });
+    } else if (textureStyle === 'swells') {
+      // Volume swells - notes spread over time (for non-texture tracks)
       const swellDuration = duration * swellIntensity;
       textureNotes.forEach((midi, index) => {
         const swellDelay = index * 0.08;
@@ -2335,31 +2432,8 @@ function generateTextureNotes(
           clamp((velocities[index] ?? velocities[velocities.length - 1] ?? 0.26) * 0.7, 0.12, 0.72)
         ));
       });
-    } else if (textureStyle === 'tremolo') {
-      // Tremolo pattern - rapid repeats
-      const tremoloRate = 8;
-      for (let t = 0; t < duration; t += 1 / tremoloRate) {
-        textureNotes.forEach((midi, index) => {
-          notes.push(note(
-            isPadFamily ? midi + 12 : midi,
-            time + t,
-            1 / tremoloRate * 0.8,
-            clamp((velocities[index] ?? velocities[velocities.length - 1] ?? 0.26) * (1 - t * 0.2), 0.18, 0.88)
-          ));
-        });
-      }
-    } else if (textureStyle === 'staccato') {
-      // Short, detached notes
-      textureNotes.forEach((midi, index) => {
-        notes.push(note(
-          isPadFamily ? midi + 12 : midi,
-          time + index * 0.12,
-          0.12,
-          clamp((velocities[index] ?? velocities[velocities.length - 1] ?? 0.26) * 1.2, 0.22, 0.92)
-        ));
-      });
     } else {
-      // Block chords (default)
+      // Block chords (default for non-texture)
       textureNotes.forEach((midi, index) => {
         notes.push(note(
           isPadFamily ? midi + 12 : midi,
@@ -2701,7 +2775,7 @@ function buildSectionClip(
   } else if (track.type === 'bass' || track.type === 'sub_bass' || track.type === 'synth_bass') {
     rawNotes = generateBassNotes(section, state, key, progression);
   } else if (track.type === 'piano' || track.type === 'electric_piano' || track.type === 'organ') {
-    rawNotes = generateChordNotes(section, state, key, progression);
+    rawNotes = generateChordNotes(section, state, key, progression, track.type);
   } else if (track.type === 'guitar' || track.type === 'acoustic_guitar' || track.type === 'electric_guitar') {
     rawNotes = generateGuitarNotes(section, state, key, progression);
   } else if (track.type === 'lead' || track.type === 'synth_lead' || track.type === 'pluck' || track.type === 'vocals' || track.type === 'violin' || track.type === 'cello') {
@@ -2796,7 +2870,7 @@ function generatePatchNotesForTrack(
                 : track.type === 'bass' || track.type === 'sub_bass' || track.type === 'synth_bass'
                   ? generateBassNotes(section, state, key, progression)
                   : track.type === 'piano' || track.type === 'electric_piano' || track.type === 'organ'
-                    ? generateChordNotes(section, state, key, progression)
+                    ? generateChordNotes(section, state, key, progression, track.type)
                     : track.type === 'guitar' || track.type === 'acoustic_guitar' || track.type === 'electric_guitar'
                       ? generateGuitarNotes(section, state, key, progression)
                       : track.type === 'lead' || track.type === 'synth_lead' || track.type === 'pluck' || track.type === 'vocals' || track.type === 'violin' || track.type === 'cello'

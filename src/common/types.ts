@@ -71,12 +71,17 @@ export type TrackType =
   | 'ambient'
   | 'vocals'
   | 'other'
-  | 'audio';
+  | 'audio'
+  | 'bansuri'
+  | 'flute'
+  | 'sitar';
 
 export type CoreStyle = 'lofi' | 'hiphop' | 'cinematic';
 export type MusicStyle = CoreStyle | 'bollywood' | 'edm' | 'jazz' | 'rock' | 'ambient' | 'world';
 
 export type ArrangementSection = 'intro' | 'verse' | 'chorus' | 'bridge' | 'outro' | 'build' | 'break';
+
+export type TrackRole = 'melody' | 'harmony' | 'bass' | 'rhythm' | 'texture';
 
 export type AudioInstrumentId = RegistryInstrumentId;
 
@@ -147,6 +152,7 @@ export interface Track {
   id: string;
   name: string;
   type: TrackType;
+  role?: TrackRole;
   clips: Clip[];
   instrumentId?: AudioInstrumentId;
   color: string;
@@ -158,6 +164,7 @@ export interface Track {
   midiData?: TrackMidiData;
   stemPath?: string;
   source?: string;
+  isPrimaryMelody?: boolean;
 }
 
 export interface AddTrackRequest {

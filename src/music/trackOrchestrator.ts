@@ -29,6 +29,7 @@ export interface TrackPlan {
   midiRange: [number, number];
   fadeInSection?: ArrangementSection | undefined;
   fadeOutSection?: ArrangementSection | undefined;
+  isPrimaryMelody?: boolean;
 }
 
 export interface OrchestrationConfig {
@@ -274,6 +275,19 @@ export function orchestrateTracks(config: OrchestrationConfig): { tracks: TrackP
   const melodyCount = Math.min(5, Math.floor(2 + energy * 3));
   addInstruments('melody', preferences.melody, Math.min(melodyCount, 5));
 
+  const melodyTracks = plannedTracks.filter(t => t.layer === 'melody' && t.sections.includes('chorus'));
+  if (melodyTracks.length > 0) {
+    const primaryMelody = melodyTracks.reduce((best, current) => 
+      current.intensity > best.intensity ? current : best
+    );
+    primaryMelody.isPrimaryMelody = true;
+    for (const track of melodyTracks) {
+      if (track !== primaryMelody) {
+        track.intensity = Math.max(0.3, track.intensity * 0.5);
+      }
+    }
+  }
+
   const atmosphereCount = Math.min(4, Math.floor(2 + (1 - energy) * 2 + (mood === 'emotional' ? 1 : 0)));
   addInstruments('atmosphere', preferences.atmosphere, atmosphereCount);
 
@@ -297,7 +311,8 @@ export function orchestrateTracks(config: OrchestrationConfig): { tracks: TrackP
 
   console.log(`[TrackOrchestrator] Generated ${plannedTracks.length} tracks:`);
   for (const track of plannedTracks) {
-    console.log(`  - ${track.name} (${track.type}) [${track.layer}] sections=${track.sections.join(',')}`);
+    const primaryFlag = track.isPrimaryMelody ? ' [PRIMARY MELODY]' : '';
+    console.log(`  - ${track.name} (${track.type}) [${track.layer}] sections=${track.sections.join(',')}${primaryFlag}`);
   }
 
   return {
