@@ -69,8 +69,6 @@ function getGeneratorRole(type: TrackType): GeneratorRole {
     case 'electric_piano':
     case 'organ':
     case 'guitar':
-    case 'acoustic_guitar':
-    case 'electric_guitar':
     case 'strings':
     case 'pads':
     case 'choir_pad':
