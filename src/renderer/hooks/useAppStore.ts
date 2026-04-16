@@ -607,6 +607,8 @@ async function executePrompt(prompt: string): Promise<void> {
       console.log('  action.type:', action.type);
       if (action.type === 'create_song') {
         console.log('    parameters.tracks:', JSON.stringify(action.parameters.tracks));
+        console.log('    instrumentMode:', action.instrumentMode);
+        console.log('    allowedInstruments:', action.allowedInstruments);
       }
     }
 

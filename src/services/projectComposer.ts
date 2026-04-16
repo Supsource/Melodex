@@ -942,16 +942,38 @@ function createOrchestratedTrackList(config: {
   mood: 'chill' | 'focused' | 'emotional' | 'energetic';
   intensity: number;
   prompt: string;
+  instrumentMode?: 'exclusive' | 'additive';
+  allowedInstruments?: TrackType[];
 }): OrchestratedTrack[] {
   const seed = `${config.genre}:${Date.now()}:${Math.random().toString(36).slice(2)}`;
   
-  const orchestration = orchestrateTracks({
+  console.log('[createOrchestratedTrackList] INPUT config:', {
+    genre: config.genre,
+    mood: config.mood,
+    intensity: config.intensity,
+    prompt: config.prompt,
+    instrumentMode: config.instrumentMode,
+    allowedInstruments: config.allowedInstruments,
+    hasInstrumentMode: 'instrumentMode' in config,
+    hasAllowedInstruments: 'allowedInstruments' in config
+  });
+  
+  const orchestrationParams: Parameters<typeof orchestrateTracks>[0] = {
     genre: config.genre,
     mood: config.mood,
     energy: config.intensity,
     prompt: config.prompt,
     seed
-  });
+  };
+  
+  if (config.instrumentMode !== undefined) {
+    orchestrationParams.instrumentMode = config.instrumentMode;
+  }
+  if (config.allowedInstruments !== undefined) {
+    orchestrationParams.allowedInstruments = config.allowedInstruments;
+  }
+  
+  const orchestration = orchestrateTracks(orchestrationParams);
   
   console.log('[TrackOrchestrator] Generated tracks:', orchestration.tracks.length);
   for (const track of orchestration.tracks) {
@@ -1568,8 +1590,18 @@ export function applyActionsToProject(
     switch (action.type) {
       case 'create_song': {
         console.log('[TRACE:applyActionsToProject] create_song case START');
+        console.log('[TRACE:applyActionsToProject] Full action:', JSON.stringify(action, null, 2));
         
         projectState = applyActionToState(projectState, parameters);
+        
+        const instrumentMode = action.instrumentMode;
+        const allowedInstruments = action.allowedInstruments;
+        
+        console.log('[TRACE:applyActionsToProject] Exclusivity settings extracted from action:', {
+          instrumentMode,
+          allowedInstruments,
+          actionKeys: Object.keys(action)
+        });
         
         nextProject.bpm = typeof parameters.bpm === 'number' ? parameters.bpm : nextProject.bpm;
         nextProject.key = typeof parameters.key === 'string' && parameters.key.length > 0 ? parameters.key : nextProject.key;
@@ -1585,14 +1617,18 @@ export function applyActionsToProject(
         console.log('[TRACE:applyActionsToProject] Generating orchestration for:', {
           genre: projectState.style,
           mood: projectState.mood,
-          intensity: projectState.intensity
+          intensity: projectState.intensity,
+          instrumentMode,
+          allowedInstruments
         });
         
         const orchestratedTracks = createOrchestratedTrackList({
           genre: projectState.style,
           mood: projectState.mood,
           intensity: projectState.intensity,
-          prompt: options.userPrompt ?? ''
+          prompt: options.userPrompt ?? '',
+          ...(instrumentMode !== undefined ? { instrumentMode } : {}),
+          ...(allowedInstruments !== undefined ? { allowedInstruments } : {})
         });
         
         console.log('[TRACE:applyActionsToProject] Creating', orchestratedTracks.length, 'tracks from orchestrator');
