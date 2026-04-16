@@ -181,6 +181,109 @@ function sortTracksByRole(trackTypes: TrackType[]): TrackType[] {
   });
 }
 
+type RoleRule = {
+  allowed: boolean;
+  maxCount?: number;
+  minTracks?: number;
+  minimalMode?: boolean;
+};
+
+type SectionRoleRules = Record<TrackRole, RoleRule>;
+
+function getSectionRoleRules(section: ArrangementSection): SectionRoleRules {
+  switch (section) {
+    case 'intro':
+      return {
+        melody: { allowed: false },
+        harmony: { allowed: true, maxCount: 1 },
+        bass: { allowed: true },
+        rhythm: { allowed: true, minimalMode: true },
+        texture: { allowed: true, maxCount: 1 }
+      };
+    case 'verse':
+      return {
+        melody: { allowed: true, maxCount: 1 },
+        harmony: { allowed: true, maxCount: 1 },
+        bass: { allowed: true },
+        rhythm: { allowed: true },
+        texture: { allowed: true, minTracks: 1 }
+      };
+    case 'chorus':
+      return {
+        melody: { allowed: true, maxCount: 1 },
+        harmony: { allowed: true, maxCount: 2 },
+        bass: { allowed: true },
+        rhythm: { allowed: true },
+        texture: { allowed: true, minTracks: 1 }
+      };
+    case 'bridge':
+      return {
+        melody: { allowed: true, maxCount: 1 },
+        harmony: { allowed: true, maxCount: 1 },
+        bass: { allowed: true },
+        rhythm: { allowed: true, minimalMode: true },
+        texture: { allowed: true, minTracks: 1 }
+      };
+    case 'outro':
+      return {
+        melody: { allowed: false },
+        harmony: { allowed: true, maxCount: 1 },
+        bass: { allowed: true },
+        rhythm: { allowed: true, minimalMode: true },
+        texture: { allowed: true, maxCount: 1 }
+      };
+    default:
+      return {
+        melody: { allowed: true },
+        harmony: { allowed: true },
+        bass: { allowed: true },
+        rhythm: { allowed: true },
+        texture: { allowed: true }
+      };
+  }
+}
+
+interface TrackRoleTracker {
+  trackIndexByRole: Map<TrackRole, number>;
+  primaryByRole: Map<TrackRole, TrackType | null>;
+  hasMelodyTrack: boolean;
+}
+
+function createTrackRoleTracker(tracks: Track[], section: ArrangementSection): TrackRoleTracker {
+  const tracker: TrackRoleTracker = {
+    trackIndexByRole: new Map(),
+    primaryByRole: new Map(),
+    hasMelodyTrack: false
+  };
+
+  for (const track of tracks) {
+    const role = getTrackRole(track.type);
+
+    if (role === 'melody') {
+      tracker.hasMelodyTrack = true;
+    }
+
+    const currentIndex = tracker.trackIndexByRole.get(role) ?? 0;
+    tracker.trackIndexByRole.set(role, currentIndex + 1);
+
+    if (currentIndex === 0) {
+      tracker.primaryByRole.set(role, track.type);
+    }
+  }
+
+  return tracker;
+}
+
+function isTrackPrimaryForRole(trackType: TrackType, tracker: TrackRoleTracker): boolean {
+  const role = getTrackRole(trackType);
+  return tracker.primaryByRole.get(role) === trackType;
+}
+
+function isTrackSecondaryForRole(trackType: TrackType, tracker: TrackRoleTracker): boolean {
+  const role = getTrackRole(trackType);
+  return tracker.primaryByRole.get(role) !== undefined && tracker.primaryByRole.get(role) !== trackType;
+}
+
 /**
  * Module-level song state — set once at the top of generateSongStructure().
  * Safe as module variables: JS is single-threaded and generation is synchronous.
@@ -1612,7 +1715,24 @@ function drumPatternForBar(
   };
 }
 
-function generateDrumNotes(section: ArrangementSectionConfig, state: TrackGenerationState): MidiNoteEvent[] {
+function generateDrumNotes(
+  section: ArrangementSectionConfig,
+  state: TrackGenerationState,
+  minimalMode: boolean = false
+): MidiNoteEvent[] {
+  if (minimalMode) {
+    const notes: MidiNoteEvent[] = [];
+    for (let bar = 0; bar < section.barLength; bar += 1) {
+      notes.push(note(
+        36,
+        section.barStart - 1 + bar,
+        0.3,
+        0.5
+      ));
+    }
+    return notes;
+  }
+
   const notes: MidiNoteEvent[] = [];
   const velocities = state.recipe.velocityProfile?.drums ?? [0.82, 0.66, 0.54];
   // Sections that immediately precede a chorus get a transition fill in their last bar
@@ -1989,6 +2109,33 @@ function generateChordNotes(
 
   if (state.noteDensity > 0.42) {
     notes.push(...generateMelodicMotif(section, state, key, progression, 'piano'));
+  }
+
+  return notes;
+}
+
+function generateSimplifiedChordNotes(
+  section: ArrangementSectionConfig,
+  state: TrackGenerationState,
+  key: ReturnType<typeof parseKey>,
+  progression: string[]
+): MidiNoteEvent[] {
+  const notes: MidiNoteEvent[] = [];
+  const octave = 3;
+  const velocity = 0.45;
+
+  for (let bar = 0; bar < section.barLength; bar += 1) {
+    const symbol = progression[bar % progression.length] ?? `${key.tonic}m`;
+    const chord = parseChordSymbol(symbol, key, octave);
+
+    chord.forEach((midi) => {
+      notes.push(note(
+        midi,
+        section.barStart - 1 + bar,
+        0.92,
+        velocity
+      ));
+    });
   }
 
   return notes;
@@ -2740,14 +2887,30 @@ function buildSectionClip(
   baseState: TrackGenerationState,
   key: ReturnType<typeof parseKey>,
   progression: string[],
-  plan: ArrangementPlan
+  plan: ArrangementPlan,
+  tracker?: TrackRoleTracker
 ): MidiClip | null {
   const profile = arrangementProfile(plan, section.section);
   const aliases = trackAliases(track.type);
 
-  console.log(`[buildSectionClip] track="${track.name}" type="${track.type}" aliases=${JSON.stringify(aliases)} section=${section.section} profile.instrumentation=${JSON.stringify(profile?.instrumentation)} trackIsActive=${trackIsActive(track, profile)}`);
-
   if (!trackIsActive(track, profile)) {
+    return null;
+  }
+
+  const role = getTrackRole(track.type);
+  const rules = getSectionRoleRules(section.section);
+  const rule = rules[role];
+
+  if (!rule.allowed) {
+    console.log(`[buildSectionClip] ${track.name}: role "${role}" not allowed in ${section.section} - silencing`);
+    return null;
+  }
+
+  const isPrimary = tracker ? isTrackPrimaryForRole(track.type, tracker) : true;
+  const isSecondary = tracker ? isTrackSecondaryForRole(track.type, tracker) : false;
+
+  if (role === 'texture' && rule.minTracks && tracker && !tracker.hasMelodyTrack) {
+    console.log(`[buildSectionClip] ${track.name}: texture skipped (no melody track in section)`);
     return null;
   }
 
@@ -2756,7 +2919,8 @@ function buildSectionClip(
   let rawNotes: MidiNoteEvent[];
   
   if (track.type === 'drums') {
-    rawNotes = generateDrumNotes(section, state);
+    const minimalMode = role === 'rhythm' && rule?.minimalMode;
+    rawNotes = generateDrumNotes(section, state, minimalMode);
   } else if (track.type === 'kick') {
     rawNotes = generateKickNotes(section, state);
   } else if (track.type === 'snare') {
@@ -2774,7 +2938,12 @@ function buildSectionClip(
   } else if (track.type === 'bass' || track.type === 'sub_bass' || track.type === 'synth_bass') {
     rawNotes = generateBassNotes(section, state, key, progression);
   } else if (track.type === 'piano' || track.type === 'electric_piano' || track.type === 'organ') {
-    rawNotes = generateChordNotes(section, state, key, progression, track.type);
+    if (isSecondary) {
+      console.log(`[buildSectionClip] ${track.name}: secondary harmony - using simplified sustained chords`);
+      rawNotes = generateSimplifiedChordNotes(section, state, key, progression);
+    } else {
+      rawNotes = generateChordNotes(section, state, key, progression, track.type);
+    }
   } else if (track.type === 'guitar' || track.type === 'acoustic_guitar' || track.type === 'electric_guitar') {
     rawNotes = generateGuitarNotes(section, state, key, progression);
   } else if (track.type === 'lead' || track.type === 'synth_lead' || track.type === 'pluck' || track.type === 'vocals' || track.type === 'violin' || track.type === 'cello') {
@@ -3470,6 +3639,9 @@ export function generateSongStructure(
     // Combine both - profile types AND explicit project track types
     const uniqueTypes = sortTracksByRole([...new Set([...profileTypes, ...projectTrackTypes])]);
 
+    // Create role tracker for this section
+    const tracker = createTrackRoleTracker(workingProject.tracks, secConfig.section);
+
     uniqueTypes.forEach((trackType) => {
       const trackData = getTrackData(trackType);
       if (!trackData) {
@@ -3482,7 +3654,7 @@ export function generateSongStructure(
         return;
       }
 
-      const clip = buildSectionClip(track, secConfig, generationState, key, progression, arrangementPlan);
+      const clip = buildSectionClip(track, secConfig, generationState, key, progression, arrangementPlan, tracker);
       if (!clip) {
         return;
       }
