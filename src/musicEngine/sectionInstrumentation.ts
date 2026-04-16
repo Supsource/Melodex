@@ -11,11 +11,13 @@ type GeneratorMood = 'chill' | 'focused' | 'emotional' | 'energetic';
 // ---------------------------------------------------------------------------
 
 export const sectionInstrumentLimits = {
-  intro:  3,
-  verse:  5,
-  chorus: 6,
-  bridge: 4,
-  outro:  3
+  intro:  6,
+  verse:  8,
+  chorus: 10,
+  bridge: 6,
+  outro:  6,
+  build:  8,
+  break:  4
 } as const satisfies Record<ArrangementSection, number>;
 
 // ---------------------------------------------------------------------------
@@ -28,21 +30,27 @@ const HARMONY_POOLS: Record<CoreStyle, Record<ArrangementSection, TrackType[]>> 
     verse:  ['piano', 'pads'],
     chorus: ['piano', 'strings'],
     bridge: ['pads', 'ambient'],
-    outro:  ['piano', 'pads']
+    outro:  ['piano', 'pads'],
+    build:  ['pads', 'bass'],
+    break:  ['ambient', 'pads']
   },
   hiphop: {
     intro:  ['piano', 'pads'],
     verse:  ['piano', 'guitar'],
     chorus: ['piano', 'pads'],
     bridge: ['pads', 'guitar'],
-    outro:  ['piano', 'pads']
+    outro:  ['piano', 'pads'],
+    build:  ['piano', 'bass'],
+    break:  ['ambient', 'pads']
   },
   cinematic: {
     intro:  ['piano', 'strings'],
     verse:  ['piano', 'strings'],
     chorus: ['strings', 'pads'],
     bridge: ['ambient', 'strings'],
-    outro:  ['piano', 'strings']
+    outro:  ['piano', 'strings'],
+    build:  ['strings', 'bass'],
+    break:  ['ambient', 'strings']
   }
 };
 

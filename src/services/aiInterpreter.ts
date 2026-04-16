@@ -177,34 +177,25 @@ Music understanding rules:
 - Supported moods: chill, focused, emotional, energetic.
 - Rich parameters are encouraged inside action.parameters when they help generation quality.
 
-WARNING: TRACK SPECIFICATION - READ CAREFULLY
-- When using create_song, you MUST include a "tracks" array in the parameters.
-- NEVER use "trackType" in the tracks array. Always use "instrument" and "role".
-- The "instrument" field must contain SPECIFIC instrument names like "tabla", "sitar", "rhodes", NOT generic names like "drums", "piano", "bass".
-- Each track MUST be: { "instrument": "<specific_instrument_name>", "role": "<role>" }
-- NEVER create tracks with empty instrument field or generic names.
+IMPORTANT: DO NOT SPECIFY TRACKS IN create_song
+- The orchestration system automatically generates 15+ tracks based on genre, mood, and intensity.
+- NEVER include a "tracks" or "instruments" array in create_song parameters.
+- ONLY specify musical intent: genre, mood, bpm, key, intensity, progression.
+- The orchestrator handles instrument selection and layering automatically.
+- If the user explicitly requests an instrument (e.g., "add a trumpet solo"), use add_instrument action.
 
-CORRECT EXAMPLES (use these exact formats):
-Bollywood: [{ "instrument": "tabla", "role": "rhythm" }, { "instrument": "harmonium", "role": "harmony" }, { "instrument": "sitar", "role": "melody" }]
-Lo-fi: [{ "instrument": "lofi_drums", "role": "rhythm" }, { "instrument": "warm_bass", "role": "bass" }, { "instrument": "rhodes", "role": "harmony" }]
-Hip-hop: [{ "instrument": "boom_bap_drums", "role": "rhythm" }, { "instrument": "sub_bass", "role": "bass" }, { "instrument": "motion_pad", "role": "harmony" }]
+CORRECT create_song examples:
+{ "type": "create_song", "parameters": { "genre": "bollywood", "mood": "emotional", "bpm": 120, "intensity": 0.9 } }
+{ "type": "create_song", "parameters": { "genre": "lofi", "mood": "chill", "bpm": 85, "progression": ["Am9", "Dm9", "G13", "Cmaj7"] } }
 
 INCORRECT (DO NOT USE):
-[{ "trackType": "drums" }] - WRONG! Use "instrument" not "trackType"
-[{ "instrument": "drums" }] - WRONG! "drums" is generic, use specific like "lofi_drums"
-[{ "instrument": "Piano" }] - WRONG! "Piano" is generic, use "rhodes" or "grand_piano"
-
-Supported specific instrument names:
-- For percussion/rhythm: tabla, dholak, lofi_drums, boom_bap_drums, trap_drums, house_drums, cinematic_drums, jazz_drums, rock_drums
-- For bass: bass, sub_bass, warm_bass, upright_bass, future_bass
-- For harmony: rhodes, grand_piano, neo_piano, harmonium, acoustic_guitar, electric_guitar, jazz_guitar, lofi_guitar, strings, string_ensemble, cinematic_strings, velvet_strings
-- For melody: sitar, bansuri, shehnai, supersaw, trap_lead, bell_lead, jazz_saxophone, jazz_trumpet
-- For atmosphere: tanpura, ambient_pad, dark_pad, glass_pad, evolving_pad, ambient_haze, male_choir, female_choir, riser, space_drone, ocean_waves
-
-Supported role values: rhythm, percussion, bass, harmony, melody, atmosphere
+{ "type": "create_song", "parameters": { "genre": "bollywood", "tracks": [...] } }
+{ "type": "create_song", "parameters": { "instruments": [...] } }
 
 Action rules:
-- Do not use Ambient, Pads or Lead, until and unless user asked to use it,
+- The orchestrator is the single source of truth for track generation during create_song.
+- Use add_instrument when the user explicitly requests a specific instrument.
+- Do not use Ambient, Pads or Lead, until and unless user asked to use it.
 - Use create_song when the prompt asks to create, build, generate, sketch, start, or make a beat/song/track.
 - Use add_instrument when a new instrument/layer/texture is requested.
 - Use add_section when the user wants a new structural block like "add a bridge" or "add a second chorus".

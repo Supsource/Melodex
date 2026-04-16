@@ -2,9 +2,10 @@ import { defaultInstrumentForTrackType } from '../common/audio';
 import { shiftClipNotes, syncClipFields } from '../common/clips';
 import { arrangementFromUnknown, ensureProjectArrangement } from '../common/project';
 import { cleanupProjectTracks, getTrackClips, setTrackClips, syncProjectTracks } from '../common/tracks';
-import type { ArrangementSection, JsonValue, MusicAction, MusicProject, MusicStyle, Section, Track, TrackMidiData, TrackType } from '../common/types';
+import type { ArrangementSection, AudioInstrumentId, JsonValue, MusicAction, MusicProject, MusicStyle, Section, Track, TrackMidiData, TrackType } from '../common/types';
 import { applyMidiPatchWithStats, ensureArrangement, generateMidiPatch, generateProjectMidi } from './midiGenerator';
 import { coreStyleFor, createGenerationToken, pickStyleInstruments, type SelectedInstrument } from '../musicEngine/generationVariation';
+import { orchestrateTracks, type TrackPlan } from '../music/trackOrchestrator';
 import { projectHistory } from './projectHistory';
 
 interface DrumPatternRecipe {
@@ -929,6 +930,42 @@ function recommendedTrackTypesForStyle(style: MusicStyle): TrackType[] {
   }
 }
 
+interface OrchestratedTrack {
+  name: string;
+  trackType: TrackType;
+  instrumentId: string;
+  isPrimaryMelody?: boolean;
+}
+
+function createOrchestratedTrackList(config: {
+  genre: MusicStyle;
+  mood: 'chill' | 'focused' | 'emotional' | 'energetic';
+  intensity: number;
+  prompt: string;
+}): OrchestratedTrack[] {
+  const seed = `${config.genre}:${Date.now()}:${Math.random().toString(36).slice(2)}`;
+  
+  const orchestration = orchestrateTracks({
+    genre: config.genre,
+    mood: config.mood,
+    energy: config.intensity,
+    prompt: config.prompt,
+    seed
+  });
+  
+  console.log('[TrackOrchestrator] Generated tracks:', orchestration.tracks.length);
+  for (const track of orchestration.tracks) {
+    console.log(`  - ${track.name} (type: ${track.type}, instrument: ${track.instrumentId})`);
+  }
+  
+  return orchestration.tracks.map(t => ({
+    name: t.name,
+    trackType: t.type,
+    instrumentId: t.instrumentId,
+    ...(t.isPrimaryMelody ? { isPrimaryMelody: true } : {})
+  }));
+}
+
 interface InferredTrack {
   trackType: TrackType;
   instrumentName: string;
@@ -1038,6 +1075,31 @@ function inferCreateSongTrackTypes(
     return existingTrackTypes.map(t => ({ trackType: t, instrumentName: humanizeLabel(t) }));
   }
 
+  console.log('[TRACE:inferCreateSongTrackTypes] Using TrackOrchestrator for full orchestration');
+  
+  const mood = (parameters.mood as 'chill' | 'focused' | 'emotional' | 'energetic') ?? 'focused';
+  const intensity = typeof parameters.intensity === 'number' ? parameters.intensity : 0.7;
+  const prompt = typeof parameters.prompt === 'string' ? parameters.prompt : '';
+  
+  try {
+    const orchestratedTracks = createOrchestratedTrackList({
+      genre: requestedStyle,
+      mood,
+      intensity,
+      prompt
+    });
+    console.log('[TRACE:inferCreateSongTrackTypes] Orchestrator generated:', orchestratedTracks.length, 'tracks');
+    
+    if (orchestratedTracks.length > 0) {
+      return orchestratedTracks.map((track: OrchestratedTrack) => ({
+        trackType: track.trackType,
+        instrumentName: track.name
+      }));
+    }
+  } catch (error) {
+    console.warn('[TRACE:inferCreateSongTrackTypes] Orchestrator failed, using fallback:', error);
+  }
+  
   return recommendedTrackTypesForStyle(requestedStyle).map(t => ({ trackType: t, instrumentName: humanizeLabel(t) }));
 }
 
@@ -1489,9 +1551,9 @@ export function applyActionsToProject(
   const nextProject = cloneProject(project);
   ensureArrangement(nextProject);
 
-  // Generate a fresh entropy token per user action so repeated generations
-  // with the same prompt produce a different arrangement every time.
-  const generationToken = createGenerationToken();
+  // Create deterministic token from prompt (same prompt = same song)
+  // If no prompt (regenerate), use random token for variety
+  const generationToken = createGenerationToken(options.userPrompt);
   const targetTrackIds = new Set<string>();
   const targetSections = new Set<ArrangementSection>();
   const pendingEdits: PendingEditAction[] = [];
@@ -1506,71 +1568,55 @@ export function applyActionsToProject(
     switch (action.type) {
       case 'create_song': {
         console.log('[TRACE:applyActionsToProject] create_song case START');
-        console.log('[TRACE:applyActionsToProject] parameters.tracks:', JSON.stringify(parameters.tracks));
-        console.log('[TRACE:applyActionsToProject] parameters.instruments:', JSON.stringify(parameters.instruments));
         
         projectState = applyActionToState(projectState, parameters);
-        const instrumentForType = new Map<TrackType, SelectedInstrument>(
-          pickStyleInstruments(projectState.style, generationToken, options.userPrompt ?? '').map((entry) => [entry.type, entry] as const)
-        );
+        
         nextProject.bpm = typeof parameters.bpm === 'number' ? parameters.bpm : nextProject.bpm;
         nextProject.key = typeof parameters.key === 'string' && parameters.key.length > 0 ? parameters.key : nextProject.key;
         if (typeof parameters.lengthBars === 'number') {
           nextProject.durationBars = Math.max(16, Math.round(parameters.lengthBars));
         }
+        
         const requestedArrangement = arrangementFromUnknown(parameters.arrangement);
         if (requestedArrangement.length > 0) {
           nextProject.arrangement = requestedArrangement;
         }
-
-        const instruments = inferCreateSongTrackTypes(nextProject, parameters);
-        console.log('[TRACE:applyActionsToProject] inferCreateSongTrackTypes returned:', instruments.length, 'tracks');
-        for (const inf of instruments) {
-          console.log(`  - "${inf.instrumentName}" (type=${inf.trackType})`);
-        }
         
-        const instrumentTrackTypes = instruments.map(i => i.trackType);
-        nextProject.tracks = nextProject.tracks.filter((track) => instrumentTrackTypes.includes(track.type));
-
-        instruments.forEach((inferred) => {
-          const track = createTrackWithName(nextProject, inferred.trackType, inferred.instrumentName, projectState.style);
-          console.log('[TRACE:applyActionsToProject] created track:', track.name, '(type=', track.type, ')');
+        console.log('[TRACE:applyActionsToProject] Generating orchestration for:', {
+          genre: projectState.style,
+          mood: projectState.mood,
+          intensity: projectState.intensity
+        });
+        
+        const orchestratedTracks = createOrchestratedTrackList({
+          genre: projectState.style,
+          mood: projectState.mood,
+          intensity: projectState.intensity,
+          prompt: options.userPrompt ?? ''
+        });
+        
+        console.log('[TRACE:applyActionsToProject] Creating', orchestratedTracks.length, 'tracks from orchestrator');
+        
+        nextProject.tracks = [];
+        
+        orchestratedTracks.forEach((orchestrated) => {
+          const track = createTrackWithName(
+            nextProject,
+            orchestrated.trackType,
+            orchestrated.name,
+            projectState.style
+          );
+          if (orchestrated.instrumentId) {
+            track.instrumentId = orchestrated.instrumentId as AudioInstrumentId;
+          }
+          if (orchestrated.isPrimaryMelody) {
+            track.isPrimaryMelody = true;
+          }
+          console.log('[TRACE:applyActionsToProject] created track:', track.name, '(type:', track.type, ', instrument:', track.instrumentId, orchestrated.isPrimaryMelody ? ', PRIMARY MELODY' : '', ')');
           targetTrackIds.add(track.id);
           persistStateIntoTrack(track, stateFromTrack(track, projectState));
-          const paletteMatch = instrumentForType.get(track.type);
-          if (paletteMatch) {
-            track.instrumentId = paletteMatch.instrument;
-            if (track.midiData) {
-              const densityTarget = paletteMatch.profile.rhythmDensity === 'sparse'
-                ? 0.38
-                : paletteMatch.profile.rhythmDensity === 'dense'
-                  ? 0.76
-                  : 0.58;
-              track.midiData.registerHint = paletteMatch.profile.registerRange;
-              track.midiData.noteDensity = clamp(
-                ((track.midiData.noteDensity ?? densityTarget) + densityTarget) / 2,
-                0.1,
-                1
-              );
-            }
-            console.log(`[InstrumentSelector] assigned ${track.name} -> ${paletteMatch.profile.name}`);
-          }
         });
-
-        const trackDirectives = [
-          ...normalizeTrackDirectives(parameters.tracks),
-          ...normalizeTrackDirectives(parameters.instruments)
-        ];
-
-        for (const directive of trackDirectives) {
-          const instrumentName = directive.originalName 
-            ? humanizeLabel(directive.originalName) 
-            : undefined;
-          const track = ensureTrack(nextProject, directive.trackType, projectState.style, instrumentName);
-          applyTrackDirective(track, projectState, directive);
-          targetTrackIds.add(track.id);
-        }
-
+        
         break;
       }
       case 'add_section': {

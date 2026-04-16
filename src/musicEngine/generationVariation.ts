@@ -21,10 +21,14 @@ export type GenerationStyle = MusicStyle;
 // ---------------------------------------------------------------------------
 
 /**
- * Creates a unique generation token combining timestamp + random fraction.
- * Sub-millisecond safety: two rapid calls still return distinct tokens.
+ * Creates a unique generation token.
+ * - If prompt is provided: returns deterministic hash (same prompt = same song)
+ * - If no prompt (regenerate): returns random token (different song each time)
  */
-export function createGenerationToken(): string {
+export function createGenerationToken(prompt?: string): string {
+  if (prompt && prompt.trim().length > 0) {
+    return hashStr(prompt.toLowerCase().trim()).toString(16);
+  }
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
@@ -124,6 +128,8 @@ export const KICK_PATTERN_POOLS: Record<ArrangementSection, number[][]> = {
   chorus: [[0, 1.5, 2.5, 3.25], [0, 0.75, 1.5, 2, 2.5, 3.25], [0, 1, 2, 3], [0, 1.5, 2, 3.25], [0, 0.5, 1.5, 2.5, 3]],
   bridge: [[0], [0, 2], [0, 2.5], [0, 1.5]],
   outro:  [[0], [0, 2.5], [0, 2], [0, 1.5, 2.5]],
+  build:  [[0, 1.5, 2.5, 3.25], [0, 0.75, 1.5, 2.5, 3.25], [0, 1, 2, 3]],
+  break:  [[0], [0, 2], [0, 2.5]]
 };
 
 export const SNARE_PATTERN_POOLS: Record<ArrangementSection, number[][]> = {
@@ -132,6 +138,8 @@ export const SNARE_PATTERN_POOLS: Record<ArrangementSection, number[][]> = {
   chorus: [[1, 3], [1, 2.75, 3], [1, 3.25], [0.75, 2, 3], [1, 2.5, 3], [1, 1.5, 3]],
   bridge: [[2], [1, 3], [2, 3], [1.5, 3]],
   outro:  [[3], [1, 3], [2], [1.5]],
+  build:  [[1, 3], [1, 2.75, 3], [0.75, 2, 3]],
+  break:  [[], [2], [1]]
 };
 
 export const HAT_PATTERN_POOLS: Record<ArrangementSection, number[][]> = {
@@ -140,6 +148,8 @@ export const HAT_PATTERN_POOLS: Record<ArrangementSection, number[][]> = {
   chorus: [[0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5], [0, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 2.75, 3, 3.25, 3.5, 3.75], [0, 0.5, 1, 1.5, 2, 3, 3.5], [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.75]],
   bridge: [[0, 2], [0, 0.5, 1.5, 2, 3, 3.5], [0, 1, 2, 3]],
   outro:  [[0, 1, 2, 3], [0, 2], [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5]],
+  build:  [[0, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 2.75, 3, 3.25, 3.5, 3.75], [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5]],
+  break:  [[0, 2], [0, 1, 2, 3]]
 };
 
 // ---------------------------------------------------------------------------

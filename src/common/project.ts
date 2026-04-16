@@ -144,7 +144,9 @@ export function normalizeArrangement(project: Pick<MusicProject, 'arrangement' |
     verse: Math.max(8, Math.min(12, totalBars - 20)),
     chorus: 8,
     bridge: 4,
-    outro: 4
+    outro: 4,
+    build: 4,
+    break: 4
   };
 
   const arrangement: Section[] = [];
