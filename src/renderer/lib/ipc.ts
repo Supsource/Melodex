@@ -61,7 +61,10 @@ const DEFAULT_TRACK_COLORS: Record<TrackType, string> = {
   impact: '#45d483',
   noise: '#45d483',
   other: '#9aa3b2',
-  audio: '#8b5cf6'
+  audio: '#8b5cf6',
+  bansuri: '#ff9ecf',
+  flute: '#ff9ecf',
+  sitar: '#ffcf7d'
 };
 
 const TRACK_LABELS: Record<TrackType, string> = {
@@ -97,7 +100,10 @@ const TRACK_LABELS: Record<TrackType, string> = {
   impact: 'Impact',
   noise: 'Noise',
   other: 'Track',
-  audio: 'Audio'
+  audio: 'Audio',
+  bansuri: 'Bansuri',
+  flute: 'Flute',
+  sitar: 'Sitar'
 };
 
 const MIME_MUSIC_PROJECT = 'application/octet-stream';

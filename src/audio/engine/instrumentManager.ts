@@ -4,6 +4,16 @@ import {
   type InstrumentCategory,
   type InstrumentId
 } from '../instruments/instrumentRegistry';
+import {
+  createIndianInstrument,
+  isIndianInstrument,
+  type SynthesizedInstrument
+} from '../instruments/indianInstruments';
+import {
+  createElectronicInstrument,
+  isElectronicInstrument,
+  type SynthesizedInstrument as ElectronicSynth
+} from '../instruments/electronicInstruments';
 import { getNativeAudioContext } from './audioContext';
 import { soundfontEngine, type SoundfontEngineInstrument } from './soundfontEngine';
 
@@ -32,6 +42,14 @@ const CATEGORY_PROGRAMS: Record<
 export interface ManagedInstrument extends SoundfontEngineInstrument {
   instrumentId: InstrumentId;
   category: InstrumentCategory;
+}
+
+export interface SynthesizedVoice extends ManagedInstrument {
+  kind: 'synthesized';
+  synth: SynthesizedInstrument;
+  channel: number;
+  programNumber: number;
+  isPercussion: boolean;
 }
 
 export interface InstrumentRequest {
@@ -219,18 +237,60 @@ function resolveInstrumentCategory(
 }
 
 class InstrumentManager {
+  private synthesizedVoices = new Map<string, SynthesizedVoice>();
+
   async getInstrument(
     instrumentId: InstrumentId,
     request?: InstrumentRequest
-  ): Promise<ManagedInstrument> {
+  ): Promise<ManagedInstrument | SynthesizedVoice> {
     const context = getNativeAudioContext();
     const cache = instrumentCacheForContext(context);
     const channel = request?.channel ?? 0;
     const cacheKey = `${channel}:${instrumentId}:${request?.trackType ?? 'track'}`;
-    const cached = cache.get(cacheKey);
 
+    const cached = cache.get(cacheKey);
     if (cached) {
       return cached;
+    }
+
+    const normalizedId = instrumentId.toLowerCase();
+    
+    if (isIndianInstrument(normalizedId)) {
+      const synth = createIndianInstrument(normalizedId);
+      if (synth) {
+        const resolved = resolveInstrumentCategory(instrumentId, request?.trackType);
+        const voice: SynthesizedVoice = {
+          kind: 'synthesized',
+          instrumentId,
+          category: resolved.category,
+          channel,
+          programNumber: resolved.programNumber,
+          isPercussion: resolved.isPercussion,
+          synth
+        };
+        this.synthesizedVoices.set(cacheKey, voice);
+        cache.set(cacheKey, Promise.resolve(voice));
+        return voice;
+      }
+    }
+
+    if (isElectronicInstrument(normalizedId)) {
+      const synth = createElectronicInstrument(normalizedId);
+      if (synth) {
+        const resolved = resolveInstrumentCategory(instrumentId, request?.trackType);
+        const voice: SynthesizedVoice = {
+          kind: 'synthesized',
+          instrumentId,
+          category: resolved.category,
+          channel,
+          programNumber: resolved.programNumber,
+          isPercussion: resolved.isPercussion,
+          synth
+        };
+        this.synthesizedVoices.set(cacheKey, voice);
+        cache.set(cacheKey, Promise.resolve(voice));
+        return voice;
+      }
     }
 
     const resolved = resolveInstrumentCategory(instrumentId, request?.trackType);
@@ -253,16 +313,37 @@ class InstrumentManager {
     // SoundFont programs stay cached for fast reuse.
   }
 
+  private getCacheKey(instrumentId: InstrumentId, request?: InstrumentRequest): string {
+    const channel = request?.channel ?? 0;
+    return `${channel}:${instrumentId}:${request?.trackType ?? 'track'}`;
+  }
+
+  private disposeSynthesized(cacheKey: string): void {
+    const voice = this.synthesizedVoices.get(cacheKey);
+    if (voice) {
+      voice.synth.dispose();
+      this.synthesizedVoices.delete(cacheKey);
+    }
+  }
+
   async noteOn(
-    instrument: ManagedInstrument,
+    instrument: ManagedInstrument | SynthesizedVoice,
     midiNote: number,
     velocity: number,
     time: number
   ): Promise<void> {
+    if ('kind' in instrument && instrument.kind === 'synthesized') {
+      instrument.synth.noteOn(midiNote, velocity, time);
+      return;
+    }
     await soundfontEngine.noteOn(instrument, midiNote, velocity, time);
   }
 
-  async noteOff(instrument: ManagedInstrument, midiNote: number, time: number): Promise<void> {
+  async noteOff(instrument: ManagedInstrument | SynthesizedVoice, midiNote: number, time: number): Promise<void> {
+    if ('kind' in instrument && instrument.kind === 'synthesized') {
+      instrument.synth.noteOff(midiNote, time);
+      return;
+    }
     await soundfontEngine.noteOff(instrument, midiNote, time);
   }
 

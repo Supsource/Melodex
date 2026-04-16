@@ -17,6 +17,11 @@ import {
   type RuleNote,
   type TheoryChord
 } from './musicTheory';
+import {
+  selectBansuriPattern,
+  getPatternsForMood,
+  type BansuriMood
+} from './generators/bansuriPatterns';
 
 export interface GenerateTrackMidiOptions {
   seed?: string;
@@ -24,6 +29,8 @@ export interface GenerateTrackMidiOptions {
   intensity?: number;
   noteDensity?: number;
   drumComplexity?: number;
+  instrumentSubCategory?: string;
+  mood?: BansuriMood;
 }
 
 const MIDI_PITCHES = {
@@ -309,7 +316,61 @@ function generatePads(section: ArrangementSection, genre: string, bars: number, 
   return notes;
 }
 
+function generateBansuriLead(section: ArrangementSection, genre: string, bars: number, key: string, options: GenerateTrackMidiOptions): RuleNote[] {
+  const notes: RuleNote[] = [];
+  const scale = getScale(key).map((pitch) => pitch + 12);
+  const mood = options.mood ?? 'peaceful';
+  const baseOctave = 60;
+  
+  const patterns = getPatternsForMood(mood);
+  if (patterns.length === 0) {
+    return generateLead(section, genre, bars, key, options);
+  }
+  
+  const rhythmPool = section === 'chorus' ? [0.25, 0.5, 0.5, 0.75] : [0.5, 0.5, 0.75, 1.0];
+  const usePatternCount = section === 'chorus' ? 3 : 2;
+  
+  for (let bar = 0; bar < bars; bar += 1) {
+    const pattern = selectBansuriPattern(`${options.seed}:bansuri:${bar}:${mood}`, mood);
+    const { intervals, durations, rhythm, intensity } = pattern;
+    
+    const velocity = (options.intensity ?? 0.7) * intensity;
+    
+    for (let i = 0; i < rhythm.length; i++) {
+      const timePos = bar + rhythm[i]! / 4;
+      if (timePos >= bar + bars) continue;
+      
+      const interval = intervals[i] ?? intervals[0] ?? 0;
+      const duration = (durations[i] ?? durations[0] ?? 0.5) * 0.25;
+      const pitch = baseOctave + interval;
+      
+      if (pitch >= 48 && pitch <= 96) {
+        notes.push(createNote(timePos, pitch, clamp(velocity, 0.3, 0.9), beatToBars(Math.min(duration, 2))));
+      }
+    }
+    
+    const syncopationOffset = deterministicRange(`${options.seed}:sync:${bar}`, 0, 1) > 0.7 ? 0.125 : 0;
+    if (syncopationOffset > 0 && notes.length > 0) {
+      const lastNote = notes[notes.length - 1];
+      if (lastNote) {
+        lastNote.time += syncopationOffset;
+      }
+    }
+  }
+  
+  return notes.length > 0 ? notes : generateLead(section, genre, bars, key, options);
+}
+
 function generateLead(section: ArrangementSection, genre: string, bars: number, key: string, options: GenerateTrackMidiOptions): RuleNote[] {
+  const isBansuriFlute = options.instrumentSubCategory === 'bansuri' || 
+                        options.instrumentSubCategory === 'flute' ||
+                        (options.seed ?? '').includes('bansuri') ||
+                        (options.seed ?? '').includes('flute');
+  
+  if (isBansuriFlute && options.mood) {
+    return generateBansuriLead(section, genre, bars, key, options);
+  }
+  
   const notes: RuleNote[] = [];
   const scale = getScale(key).map((pitch) => pitch + 12);
   const rhythmPool = section === 'chorus' ? [0.5, 0.25, 0.5, 0.25, 0.5] : [0.5, 0.5, 0.25, 0.75];

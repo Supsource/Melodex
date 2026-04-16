@@ -96,7 +96,10 @@ const DEFAULT_TRACK_COLORS: Record<TrackType, string> = {
   impact: '#45d483',
   noise: '#45d483',
   other: '#9aa3b2',
-  audio: '#8b5cf6'
+  audio: '#8b5cf6',
+  bansuri: '#ff9ecf',
+  flute: '#ff9ecf',
+  sitar: '#ffcf7d'
 };
 
 const TRACK_LABELS: Record<TrackType, string> = {
@@ -132,7 +135,10 @@ const TRACK_LABELS: Record<TrackType, string> = {
   impact: 'Impact',
   noise: 'Noise',
   other: 'Track',
-  audio: 'Audio'
+  audio: 'Audio',
+  bansuri: 'Bansuri',
+  flute: 'Flute',
+  sitar: 'Sitar'
 };
 
 function defaultTemplateForTrack(type: TrackType): NonNullable<TrackMidiData['template']> {
@@ -450,17 +456,25 @@ export function createSong(
   project: MusicProject,
   params: Record<string, JsonValue>,
   additionalActions: MusicAction[] = [],
-  options: ApplyActionsOptions = {}
+  options: ApplyActionsOptions = {},
+  createSongAction?: MusicAction
 ): AIPlanExecutionResult {
   console.log('[TRACE:aiPlan.createSong] START');
   console.log('[TRACE:aiPlan.createSong] params.tracks:', JSON.stringify(params.tracks));
   console.log('[TRACE:aiPlan.createSong] params.instruments:', JSON.stringify(params.instruments));
+  console.log('[TRACE:aiPlan.createSong] createSongAction:', JSON.stringify({
+    type: createSongAction?.type,
+    instrumentMode: createSongAction?.instrumentMode,
+    allowedInstruments: createSongAction?.allowedInstruments
+  }));
   
   const baseProject = createProject(params, project);
   console.log('[TRACE:aiPlan.createSong] baseProject created, tracks:', baseProject.tracks.length);
   
+  const createSongWithExclusivity: MusicAction = createSongAction ?? { type: 'create_song', parameters: params };
+  
   const generatedProject = applyActionsToProject(baseProject, [
-    { type: 'create_song', parameters: params },
+    createSongWithExclusivity,
     ...additionalActions
   ], options);
   
@@ -493,11 +507,18 @@ export function executeAIPlan(
     const remainingActions = actions.filter((_, index) => index !== createSongIndex);
 
     if (createSongAction) {
+      const fullCreateSongAction: MusicAction = {
+        ...createSongAction,
+        type: 'create_song',
+        parameters: createSongAction.parameters
+      };
+      
       return createSong(
         project,
         createSongAction.parameters,
         remainingActions,
-        options
+        options,
+        fullCreateSongAction
       );
     }
   }

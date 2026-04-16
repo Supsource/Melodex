@@ -15,7 +15,9 @@ const SECTION_HIGHLIGHT_COLORS: Record<ArrangementSection, string> = {
   verse: 'rgba(132, 164, 220, 0.08)',
   chorus: 'rgba(164, 214, 134, 0.08)',
   bridge: 'rgba(233, 189, 124, 0.08)',
-  outro: 'rgba(255,255,255,0)'
+  outro: 'rgba(255,255,255,0)',
+  build: 'rgba(255, 180, 100, 0.08)',
+  break: 'rgba(100, 180, 220, 0.08)'
 }
 
 export function TimelineGrid({ project, totalBars, zoomLevel }: TimelineGridProps) {
