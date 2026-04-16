@@ -119,7 +119,9 @@ let _sectionMotifs: Record<ArrangementSection, number[]> = {
   verse: [0, 2, 4, 7],
   chorus: [0, 3, 5, 7],
   bridge: [0, 2, 1, 4],
-  outro: [0, 2, 4]
+  outro: [0, 2, 4],
+  build: [0, 4, 7, 12],
+  break: [0, 2, 5]
 };
 
 /** Octave offsets per section for more melodic variety. */
@@ -128,7 +130,9 @@ let _sectionOctaveOffsets: Record<ArrangementSection, number> = {
   verse: 0,
   chorus: 1,
   bridge: -1,
-  outro: 0
+  outro: 0,
+  build: 0,
+  break: -1
 };
 
 /** Per-section energy multipliers [intro, verse, chorus, bridge, outro]. */
