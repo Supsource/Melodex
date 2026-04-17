@@ -6,6 +6,8 @@ export const SECTION_ENERGY_MULTIPLIERS: Record<ArrangementSection, number> = {
   chorus: 1.2,
   bridge: 0.85,
   outro: 0.6,
+  build: 1.15,
+  break: 0.5,
 }
 
 export function applySectionEnergy(
@@ -49,6 +51,8 @@ export const SECTION_INTENSITY: Record<ArrangementSection, number> = {
   chorus: 1.0,
   bridge: 0.75,
   outro: 0.35,
+  build: 0.9,
+  break: 0.3,
 }
 
 export function getSectionIntensity(section: ArrangementSection): number {
@@ -61,6 +65,8 @@ export const SECTION_DENSITY: Record<ArrangementSection, number> = {
   chorus: 1.0,
   bridge: 0.5,
   outro: 0.25,
+  build: 0.85,
+  break: 0.2,
 }
 
 export function getSectionDensity(section: ArrangementSection): number {
