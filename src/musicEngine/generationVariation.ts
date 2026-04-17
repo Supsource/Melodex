@@ -335,6 +335,37 @@ export interface InstrumentProfile {
   rhythmDensity: 'sparse' | 'medium' | 'dense';
 }
 
+export const INSTRUMENT_LIBRARY: Record<string, string[]> = {
+  drums: ['lofi_kit', 'boom_bap_kit', 'vinyl_drums', 'acoustic_drums', 'trap_kit', 'jazzy_drums'],
+  bass: ['sub_bass', 'electric_bass', 'synth_bass', 'upright_bass', '808_bass', 'warm_bass'],
+  keys: ['soft_piano', 'rhodes', 'electric_piano', 'felt_piano', 'grand_piano', 'lofi_keys'],
+  pads: ['warm_pad', 'analog_pad', 'ambient_pad', 'dream_pad', 'cinematic_pad', 'evolving_pad'],
+  leads: ['analog_lead', 'square_lead', 'pluck_lead', 'bell_lead', 'sine_lead', 'soft_lead'],
+  textures: ['vinyl_noise', 'tape_hiss', 'rain_ambience', 'tape_warm', 'ambient_haze', 'field_recording'],
+  strings: ['string_ensemble', 'cinematic_strings', 'high_strings', 'cello', 'violin'],
+  brass: ['horn_ensemble', 'cinematic_brass', 'trumpet_solo', 'trombone'],
+  guitar: ['acoustic_guitar', 'electric_guitar', 'nylon_guitar', 'jazz_guitar', 'clean_guitar'],
+  percussion: ['tabla', 'conga', 'bongo', 'shaker', 'tambourine']
+};
+
+function pickFromPool(pool: readonly string[], token: string, offset: number): string {
+  if (!pool || pool.length === 0) return '';
+  const index = hashStr(`${token}:pool:${offset}`) % pool.length;
+  return pool[index] ?? '';
+}
+
+export function getInstrumentForCategory(category: string, token: string, offset: number): string {
+  const pool = INSTRUMENT_LIBRARY[category] ?? [];
+  return pickFromPool(pool, token, offset);
+}
+
+export function shouldAddExtraTrack(token: string, trackType: 'texture' | 'counter_melody'): boolean {
+  const threshold = trackType === 'texture' ? 0.20 : 0.15;
+  const seed = trackType === 'texture' ? `${token}:add-texture` : `${token}:add-counter`;
+  const value = hashStr(seed) / 4294967296;
+  return value < threshold;
+}
+
 export const styleInstrumentMap: Record<MusicStyle, PaletteEntry[]> = {
   lofi: [
     { type: 'drums', instrument: 'drum_lofi' },
@@ -820,7 +851,28 @@ export function pickStyleInstruments(
     }
   }
 
-  console.log(`[InstrumentPlanner] Selected instruments for style: ${style}`, selected);
+  const categoryMap: Record<string, string> = {
+    drums: 'drums', bass: 'bass', keys: 'keys', pads: 'pads',
+    leads: 'leads', textures: 'textures', strings: 'strings',
+    brass: 'brass', guitar: 'guitar', percussion: 'percussion'
+  };
+
+  console.log(`InstrumentSelector:`);
+  for (const sel of selected) {
+    const cat = categoryMap[sel.type] ?? sel.type;
+    const instrument = getInstrumentForCategory(cat, token, selected.indexOf(sel));
+    console.log(`  ${cat} = ${instrument || sel.instrument}`);
+  }
+
+  if (shouldAddExtraTrack(token, 'texture')) {
+    const textureInstrument = getInstrumentForCategory('textures', token, 99);
+    console.log(`  texture = ${textureInstrument}`);
+  }
+
+  if (shouldAddExtraTrack(token, 'counter_melody')) {
+    const counterInstrument = getInstrumentForCategory('leads', token, 98);
+    console.log(`  counter_melody = ${counterInstrument}`);
+  }
 
   return selected;
 }
