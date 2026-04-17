@@ -40,6 +40,7 @@ import { getInstrumentEmotion, mapTrackTypeToInstrumentType } from '../music/ins
 import { getMaxMelodicInterval } from '../music/melodyRules';
 import { applyRhythmDensity } from '../music/rhythmDensity';
 import { getSectionEnergy } from '../music/sectionEnergy';
+import { generateMelody as engineGenerateMelody, type Note, clearMotifCache } from '../music/melodyEngine';
 import {
   selectMelodyPattern,
   selectRhythmPattern,
@@ -2993,7 +2994,29 @@ function buildSectionClip(
   } else if (track.type === 'guitar' || track.type === 'acoustic_guitar' || track.type === 'electric_guitar') {
     rawNotes = generateGuitarNotes(section, state, key, progression);
   } else if (track.type === 'lead' || track.type === 'synth_lead' || track.type === 'pluck' || track.type === 'vocals' || track.type === 'violin' || track.type === 'cello') {
-    rawNotes = generateLeadNotes(section, state, key, progression);
+    if (section.barLength >= 4) {
+      try {
+        const scale = key.isMinor ? 'minor' : 'major';
+        const densityValue = state.noteDensity >= 0.7 ? 'high' : state.noteDensity >= 0.4 ? 'medium' : 'low';
+        const engineNotes = engineGenerateMelody({
+          key: key.tonic,
+          scale,
+          chords: progression,
+          bars: section.barLength,
+          mood: state.mood,
+          density: densityValue,
+          octaveRange: [4, 6],
+          token: _genToken
+        });
+
+        rawNotes = engineNotes.map((n: Note) => note(n.pitch, n.time, n.duration, n.velocity));
+      } catch (err) {
+        console.warn('[MelodyEngine] Error, falling back to generateLeadNotes:', err);
+        rawNotes = generateLeadNotes(section, state, key, progression);
+      }
+    } else {
+      rawNotes = generateLeadNotes(section, state, key, progression);
+    }
   } else if (track.type === 'strings' || track.type === 'pads' || track.type === 'choir_pad' || track.type === 'synth') {
     rawNotes = generateTextureNotes(track, section, state, key, progression);
   } else if (track.type === 'ambient' || track.type === 'ambient_pad') {
