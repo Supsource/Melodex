@@ -1,5 +1,5 @@
 import { useState, useRef, type ReactNode } from 'react';
-import { LaptopMinimal, Clock, Music, Gauge } from 'lucide-react';
+import { LaptopMinimal } from 'lucide-react';
 
 import type { AppInfo, MusicProject } from '@common/types';
 import { useAppStore } from '../../hooks/useAppStore';
@@ -99,10 +99,11 @@ function BpmEditor({ bpm, onChange }: BpmEditorProps) {
     }
   };
 
+  const baseClass = "rounded-[5px] border border-white/6 bg-black/10 px-2 py-[4px] text-[9px] uppercase tracking-[0.18em] text-muted-foreground/90";
+
   if (isEditing) {
     return (
-      <div className="flex items-center gap-0.5 rounded-[5px] border border-white/20 bg-black/20 px-1.5 py-[2px]">
-        <Gauge className="size-3 text-foreground/60" />
+      <div className={baseClass}>
         <input
           ref={inputRef}
           type="number"
@@ -112,27 +113,21 @@ function BpmEditor({ bpm, onChange }: BpmEditorProps) {
           onChange={(e) => setValue(e.target.value)}
           onBlur={handleBlur}
           onKeyDown={handleKeyDown}
-          className="w-10 bg-transparent text-[9px] font-medium text-white/90 outline-none [-moz-appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+          className="w-12 bg-transparent text-[9px] font-medium text-white/90 outline-none [-moz-appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
         />
-        <span className="text-[8px] text-muted-foreground/70">BPM</span>
       </div>
     );
   }
 
   return (
     <button
+      type="button"
       onClick={handleClick}
       onMouseEnter={() => setIsHovered(true)}
       onMouseLeave={() => setIsHovered(false)}
-      className={`flex items-center gap-1 rounded-[5px] px-2 py-[4px] text-[9px] uppercase tracking-[0.18em] transition-all ${
-        isHovered
-          ? 'border border-white/20 bg-white/5 text-white/90'
-          : 'border border-white/6 bg-black/10 text-muted-foreground/90'
-      }`}
+      className={isHovered ? baseClass.replace('bg-black/10', 'bg-white/5').replace('border-white/6', 'border-white/20') : baseClass}
     >
-      <Gauge className="size-3 text-foreground/60" />
-      <span className="font-medium">{bpm}</span>
-      <span className="text-muted-foreground/70">BPM</span>
+      {bpm} BPM
     </button>
   );
 }
