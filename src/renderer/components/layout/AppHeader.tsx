@@ -1,7 +1,11 @@
-import type { ReactNode } from 'react';
-import { LaptopMinimal } from 'lucide-react';
+import { useState, useRef, type ReactNode } from 'react';
+import { LaptopMinimal, Clock, Music, Gauge } from 'lucide-react';
 
 import type { AppInfo, MusicProject } from '@common/types';
+import { useAppStore } from '../../hooks/useAppStore';
+
+const MIN_BPM = 40;
+const MAX_BPM = 240;
 
 interface AppHeaderProps {
   appInfo: AppInfo | null;
@@ -26,9 +30,16 @@ export function AppHeader({
       </div>
 
       <div className="hidden min-w-0 flex-1 items-center justify-end gap-1 whitespace-nowrap xl:flex" style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
-        <div className="rounded-[5px] border border-white/6 bg-black/10 px-2 py-[4px] text-[9px] uppercase tracking-[0.18em] text-muted-foreground/90">
-          {project?.bpm ?? 120} BPM
-        </div>
+        <BpmEditor
+          bpm={project?.bpm ?? 120}
+          onChange={(newBpm) => {
+            const clampedBpm = Math.max(MIN_BPM, Math.min(MAX_BPM, newBpm));
+            useAppStore.getState().updateProject((p) => ({ ...p, bpm: clampedBpm }), {
+              historyLabel: `Changed tempo to ${clampedBpm} BPM`,
+              statusLine: `Tempo: ${clampedBpm} BPM`
+            });
+          }}
+        />
         <div className="rounded-[5px] border border-white/6 bg-black/10 px-2 py-[4px] text-[9px] uppercase tracking-[0.18em] text-muted-foreground/90">
           {project?.key ?? 'A Minor'}
         </div>
@@ -49,5 +60,79 @@ export function AppHeader({
         </div>
       </div>
     </header>
+  );
+}
+
+interface BpmEditorProps {
+  bpm: number;
+  onChange: (bpm: number) => void;
+}
+
+function BpmEditor({ bpm, onChange }: BpmEditorProps) {
+  const [isEditing, setIsEditing] = useState(false);
+  const [value, setValue] = useState(String(bpm));
+  const [isHovered, setIsHovered] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  const handleClick = () => {
+    setIsEditing(true);
+    setValue(String(bpm));
+    setTimeout(() => inputRef.current?.select(), 0);
+  };
+
+  const handleBlur = () => {
+    setIsEditing(false);
+    const num = parseInt(value, 10);
+    if (!isNaN(num) && num >= MIN_BPM && num <= MAX_BPM && num !== bpm) {
+      onChange(num);
+    } else {
+      setValue(String(bpm));
+    }
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === 'Enter') {
+      handleBlur();
+    } else if (e.key === 'Escape') {
+      setIsEditing(false);
+      setValue(String(bpm));
+    }
+  };
+
+  if (isEditing) {
+    return (
+      <div className="flex items-center gap-0.5 rounded-[5px] border border-white/20 bg-black/20 px-1.5 py-[2px]">
+        <Gauge className="size-3 text-foreground/60" />
+        <input
+          ref={inputRef}
+          type="number"
+          min={MIN_BPM}
+          max={MAX_BPM}
+          value={value}
+          onChange={(e) => setValue(e.target.value)}
+          onBlur={handleBlur}
+          onKeyDown={handleKeyDown}
+          className="w-10 bg-transparent text-[9px] font-medium text-white/90 outline-none [-moz-appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+        />
+        <span className="text-[8px] text-muted-foreground/70">BPM</span>
+      </div>
+    );
+  }
+
+  return (
+    <button
+      onClick={handleClick}
+      onMouseEnter={() => setIsHovered(true)}
+      onMouseLeave={() => setIsHovered(false)}
+      className={`flex items-center gap-1 rounded-[5px] px-2 py-[4px] text-[9px] uppercase tracking-[0.18em] transition-all ${
+        isHovered
+          ? 'border border-white/20 bg-white/5 text-white/90'
+          : 'border border-white/6 bg-black/10 text-muted-foreground/90'
+      }`}
+    >
+      <Gauge className="size-3 text-foreground/60" />
+      <span className="font-medium">{bpm}</span>
+      <span className="text-muted-foreground/70">BPM</span>
+    </button>
   );
 }
