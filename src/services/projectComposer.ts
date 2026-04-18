@@ -6,6 +6,8 @@ import type { ArrangementSection, AudioInstrumentId, JsonValue, MusicAction, Mus
 import { applyMidiPatchWithStats, ensureArrangement, generateMidiPatch, generateProjectMidi } from './midiGenerator';
 import { coreStyleFor, createGenerationToken, pickStyleInstruments, type SelectedInstrument } from '../musicEngine/generationVariation';
 import { orchestrateTracks, type TrackPlan } from '../music/trackOrchestrator';
+import { selectInstrumentsForSong, getInstrumentIds } from '../music/instrumentSelector';
+import type { InstrumentId } from '../audio/instruments/instrumentRegistry';
 import { projectHistory } from './projectHistory';
 
 interface DrumPatternRecipe {
@@ -231,7 +233,44 @@ const TRACK_TYPE_TO_INSTRUMENTS: Record<MusicStyle, Record<string, string[]>> = 
   }
 };
 
-function convertTrackTypeToInstrument(trackType: string, style: MusicStyle): { instrument: string; name: string } {
+let _lastSelectedInstruments: ReturnType<typeof selectInstrumentsForSong> | null = null;
+
+function selectInstrumentsDynamic(style: MusicStyle, seed: string): ReturnType<typeof selectInstrumentsForSong> {
+  if (_lastSelectedInstruments && _lastSelectedInstruments.genre === style && _lastSelectedInstruments.token === seed) {
+    return _lastSelectedInstruments;
+  }
+
+  _lastSelectedInstruments = selectInstrumentsForSong(style, seed, true, style === 'cinematic' || style === 'ambient');
+  return _lastSelectedInstruments;
+}
+
+function convertTrackTypeToInstrument(trackType: string, style: MusicStyle, seed?: string): { instrument: string; name: string } {
+  if (seed) {
+    const selected = selectInstrumentsDynamic(style, seed);
+    const ids = getInstrumentIds(selected);
+
+    const categoryMap: Record<string, keyof typeof ids> = {
+      drums: 'drums',
+      bass: 'bass',
+      piano: 'chords',
+      pads: 'chords',
+      guitar: 'chords',
+      lead: 'lead',
+      strings: 'chords',
+      ambient: 'fx',
+      fx: 'fx',
+      percussion: 'drums'
+    };
+
+    const key = categoryMap[trackType];
+    if (key && ids[key]) {
+      return {
+        instrument: ids[key],
+        name: humanizeLabel(ids[key].replace(/_/g, ' '))
+      };
+    }
+  }
+
   const styleInstruments = TRACK_TYPE_TO_INSTRUMENTS[style] ?? TRACK_TYPE_TO_INSTRUMENTS.lofi;
   const instrumentList = styleInstruments[trackType] ?? styleInstruments.other ?? ['lofi_drums'];
   const instrument = instrumentList[0] ?? 'lofi_drums';

@@ -1,6 +1,6 @@
 import { defaultInstrumentForTrackType } from '../common/audio';
 import { arrangementFromUnknown, ensureProjectArrangement } from '../common/project';
-import { cleanupProjectTracks, getTrackClips, syncTrackClips } from '../common/tracks';
+import { cleanupProjectTracks, getTrackClips, syncProjectTracks, syncTrackClips } from '../common/tracks';
 import type {
   ArrangementSection,
   JsonValue,
@@ -13,6 +13,7 @@ import type {
   TrackType
 } from '../common/types';
 import { applyActionsToProject, humanizeLabel, type ApplyActionsOptions } from './projectComposer';
+import { suggestBpmForGenre, getChordStyle } from '../music/genreTemplates';
 
 export interface AIPlanNote {
   id?: string;
@@ -175,7 +176,18 @@ export function createProject(
   existingProject?: MusicProject
 ): MusicProject {
   const now = new Date().toISOString();
-  const bpm = typeof params.bpm === 'number' ? params.bpm : existingProject?.bpm ?? DEFAULT_BPM;
+  const style = normalizeStyle(params.genre ?? params.style) ?? existingProject?.metadata.style ?? 'lofi';
+  const token = style + ':' + Date.now();
+  
+  let bpmValue: number;
+  if (typeof params.bpm === 'number') {
+    bpmValue = params.bpm;
+  } else if (existingProject?.bpm) {
+    bpmValue = existingProject.bpm;
+  } else {
+    bpmValue = suggestBpmForGenre(style as string, token);
+  }
+  
   const key = typeof params.key === 'string' && params.key.trim().length > 0 ? params.key : existingProject?.key ?? DEFAULT_KEY;
   const timeSignature =
     typeof params.timeSignature === 'string' && params.timeSignature.trim().length > 0
@@ -185,7 +197,6 @@ export function createProject(
     typeof params.lengthBars === 'number'
       ? Math.max(8, Math.round(params.lengthBars))
       : existingProject?.durationBars ?? DEFAULT_DURATION_BARS;
-  const style = normalizeStyle(params.genre ?? params.style) ?? existingProject?.metadata.style ?? 'lofi';
 
   return {
     version: existingProject?.version ?? '1.0',
@@ -193,7 +204,7 @@ export function createProject(
     name: existingProject?.name ?? 'Untitled Project',
     createdAt: now,
     updatedAt: now,
-    bpm,
+    bpm: bpmValue,
     key,
     timeSignature,
     arrangement: arrangementFromUnknown(params.arrangement).length > 0
