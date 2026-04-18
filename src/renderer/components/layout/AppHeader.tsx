@@ -101,6 +101,8 @@ function BpmEditor({ bpm, onChange }: BpmEditorProps) {
 
   const baseClass = "rounded-[5px] border border-white/6 bg-black/10 px-2 py-[4px] text-[9px] uppercase tracking-[0.18em] text-muted-foreground/90";
 
+  const displayValue = isEditing ? value : `${bpm}`;
+
   if (isEditing) {
     return (
       <div className={baseClass}>
@@ -109,11 +111,11 @@ function BpmEditor({ bpm, onChange }: BpmEditorProps) {
           type="number"
           min={MIN_BPM}
           max={MAX_BPM}
-          value={value}
+          value={displayValue}
           onChange={(e) => setValue(e.target.value)}
           onBlur={handleBlur}
           onKeyDown={handleKeyDown}
-          className="w-12 bg-transparent text-[9px] font-medium text-white/90 outline-none [-moz-appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+          className="w-8 bg-transparent text-[9px] font-medium text-white/90 outline-none [-moz-appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
         />
       </div>
     );
