@@ -11,6 +11,31 @@
 
 import type { MusicStyle, TrackType } from '../common/types';
 import type { InstrumentId } from '../audio/instruments/instrumentRegistry';
+import { shouldPreferInstrument } from './genreTemplates';
+import { deterministicUnit } from '../musicEngine/grooveHumanizer';
+
+function pickWeightedFromPool(pool: InstrumentProfile[], seed: string, genre: string): InstrumentProfile {
+  if (pool.length === 0) {
+    throw new Error('Cannot pick from empty pool');
+  }
+  
+  const preferredPool: InstrumentProfile[] = [];
+  const generalPool: InstrumentProfile[] = [];
+  
+  for (const item of pool) {
+    if (shouldPreferInstrument(item.name, genre, seed)) {
+      preferredPool.push(item);
+    } else {
+      generalPool.push(item);
+    }
+  }
+  
+  const usePreferred = preferredPool.length > 0 && deterministicUnit(seed + ':prefer') < 0.7;
+  const finalPool = usePreferred ? preferredPool : (generalPool.length > 0 ? generalPool : preferredPool);
+  
+  const index = hashString(seed) % finalPool.length;
+  return finalPool[index]!;
+}
 
 export type InstrumentCategory = 'drums' | 'bass' | 'chords' | 'lead' | 'fx';
 
@@ -162,18 +187,18 @@ export function selectInstrumentsForSong(
 
   const pool = getInstrumentsForGenre(genre);
 
-  const drums = pickFromPool(pool.drums, `${effectiveToken}:drums:${genre}`);
-  const bass = pickFromPool(pool.bass, `${effectiveToken}:bass:${genre}`);
-  const chords = pickFromPool(pool.chords, `${effectiveToken}:chords:${genre}`);
+  const drums = pickWeightedFromPool(pool.drums, `${effectiveToken}:drums:${genre}`, genre);
+  const bass = pickWeightedFromPool(pool.bass, `${effectiveToken}:bass:${genre}`, genre);
+  const chords = pickWeightedFromPool(pool.chords, `${effectiveToken}:chords:${genre}`, genre);
 
   let lead: InstrumentProfile | null = null;
   if (includeLead && pool.lead.length > 0) {
-    lead = pickFromPool(pool.lead, `${effectiveToken}:lead:${genre}`);
+    lead = pickWeightedFromPool(pool.lead, `${effectiveToken}:lead:${genre}`, genre);
   }
 
   let fx: InstrumentProfile | null = null;
   if (includeFx && pool.fx.length > 0) {
-    fx = pickFromPool(pool.fx, `${effectiveToken}:fx:${genre}`);
+    fx = pickWeightedFromPool(pool.fx, `${effectiveToken}:fx:${genre}`, genre);
   }
 
   console.log('[InstrumentSelector] Selected instruments for song:', {

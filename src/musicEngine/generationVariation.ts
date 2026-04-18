@@ -13,6 +13,7 @@
 
 import type { ArrangementSection, AudioInstrumentId, CoreStyle, MusicStyle, TrackType } from '../common/types';
 import { createInstrumentPlan, getInstrumentById, type InstrumentEntry } from './instrumentPlanner';
+import { getChordStyle } from '../music/genreTemplates';
 
 export type GenerationStyle = MusicStyle;
 
@@ -113,8 +114,10 @@ export function pickChordProgression(
   token: string,
   style: GenerationStyle
 ): string[] {
-  const templates = isMinor ? MINOR_TEMPLATES : MAJOR_TEMPLATES;
-  const template = pickVariation(templates, token, `prog:${style}:${tonicNote}:${isMinor}`);
+  const chordStyle = getChordStyle(style);
+  const useMinor = chordStyle === 'minor' || (chordStyle === 'modal' && isMinor);
+  const templates = useMinor ? MINOR_TEMPLATES : MAJOR_TEMPLATES;
+  const template = pickVariation(templates, token, `prog:${style}:${tonicNote}:${useMinor}`);
   return buildProgression(template, tonicNote);
 }
 
