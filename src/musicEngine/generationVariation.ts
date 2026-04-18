@@ -14,6 +14,7 @@
 import type { ArrangementSection, AudioInstrumentId, CoreStyle, MusicStyle, TrackType } from '../common/types';
 import { createInstrumentPlan, getInstrumentById, type InstrumentEntry } from './instrumentPlanner';
 import { getChordStyle } from '../music/genreTemplates';
+import { selectProgression, convertRomanToChord, type ChordQuality } from '../music/chordLibrary';
 
 export type GenerationStyle = MusicStyle;
 
@@ -104,9 +105,20 @@ const MAJOR_TEMPLATES: [number, string][][] = [
   [[0,''],[10,''],[5,''],[0,'']],
 ];
 
+const CHORD_SOURCE_DECISION_THRESHOLD = 0.6;
+
+function makeChordSourceDecision(token: string): boolean {
+  const hash = hashStr(token);
+  return (hash >>> 0) / 4294967296 < CHORD_SOURCE_DECISION_THRESHOLD;
+}
+
 /**
  * Pick a chord progression from the style-specific pool, transposed to the
  * given tonic. Returns a concrete string array ready for parseChordSymbol().
+ *
+ * Uses a hybrid approach:
+ * - 60% chance: use the existing template system (more complex jazz extensions)
+ * - 40% chance: use the new chordLibrary (varied chord qualities by genre)
  */
 export function pickChordProgression(
   tonicNote: string,
@@ -114,11 +126,19 @@ export function pickChordProgression(
   token: string,
   style: GenerationStyle
 ): string[] {
-  const chordStyle = getChordStyle(style);
-  const useMinor = chordStyle === 'minor' || (chordStyle === 'modal' && isMinor);
-  const templates = useMinor ? MINOR_TEMPLATES : MAJOR_TEMPLATES;
-  const template = pickVariation(templates, token, `prog:${style}:${tonicNote}:${useMinor}`);
-  return buildProgression(template, tonicNote);
+  const useTemplateSystem = makeChordSourceDecision(token);
+
+  if (useTemplateSystem) {
+    const chordStyle = getChordStyle(style);
+    const useMinor = chordStyle === 'minor' || (chordStyle === 'modal' && isMinor);
+    const templates = useMinor ? MINOR_TEMPLATES : MAJOR_TEMPLATES;
+    const template = pickVariation(templates, token, `prog:${style}:${tonicNote}:${useMinor}`);
+    return buildProgression(template, tonicNote);
+  }
+
+  const key = isMinor ? `${tonicNote}m` : tonicNote;
+  const progression = selectProgression(style, token);
+  return convertRomanToChord(key, progression, style);
 }
 
 // ---------------------------------------------------------------------------

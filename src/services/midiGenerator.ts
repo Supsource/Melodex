@@ -1226,9 +1226,115 @@ function noteCount(clips: MidiClip[]): number {
   return clips.reduce((total, clip) => total + clip.notes.length, 0);
 }
 
-function humanizeVelocity(base: number, lane: number, spread = 0.08): number {
-  const offset = ((lane % 3) - 1) * spread;
-  return clamp(base + offset, 0.18, 1);
+const VELOCITY_VARIATION_SPECS: Record<string, { minVar: number; maxVar: number; base: number }> = {
+  kick: { minVar: 0.15, maxVar: 0.2, base: 1.0 },
+  drums: { minVar: 0.12, maxVar: 0.18, base: 1.0 },
+  snare: { minVar: 0.1, maxVar: 0.15, base: 0.95 },
+  hihat: { minVar: 0.08, maxVar: 0.12, base: 0.75 },
+  percussion: { minVar: 0.08, maxVar: 0.12, base: 0.8 },
+  bass: { minVar: 0.06, maxVar: 0.1, base: 0.92 },
+  sub_bass: { minVar: 0.08, maxVar: 0.12, base: 0.95 },
+  synth_bass: { minVar: 0.06, maxVar: 0.1, base: 0.9 },
+  piano: { minVar: 0.08, maxVar: 0.12, base: 0.85 },
+  electric_piano: { minVar: 0.1, maxVar: 0.15, base: 0.82 },
+  organ: { minVar: 0.08, maxVar: 0.12, base: 0.85 },
+  pads: { minVar: 0.06, maxVar: 0.1, base: 0.75 },
+  synth: { minVar: 0.08, maxVar: 0.12, base: 0.8 },
+  lead: { minVar: 0.1, maxVar: 0.15, base: 0.88 },
+  synth_lead: { minVar: 0.1, maxVar: 0.15, base: 0.9 },
+  pluck: { minVar: 0.1, maxVar: 0.14, base: 0.88 },
+  guitar: { minVar: 0.08, maxVar: 0.12, base: 0.82 },
+  acoustic_guitar: { minVar: 0.08, maxVar: 0.12, base: 0.8 },
+  electric_guitar: { minVar: 0.1, maxVar: 0.14, base: 0.85 },
+  strings: { minVar: 0.06, maxVar: 0.1, base: 0.82 },
+  violin: { minVar: 0.08, maxVar: 0.12, base: 0.8 },
+  cello: { minVar: 0.06, maxVar: 0.1, base: 0.82 },
+  ambient: { minVar: 0.04, maxVar: 0.08, base: 0.65 },
+  fx: { minVar: 0.06, maxVar: 0.1, base: 0.7 },
+  riser: { minVar: 0.06, maxVar: 0.1, base: 0.75 },
+  impact: { minVar: 0.08, maxVar: 0.12, base: 0.85 },
+  vocals: { minVar: 0.08, maxVar: 0.12, base: 0.88 },
+};
+
+function getVelocitySpec(trackType: string): { minVar: number; maxVar: number; base: number } {
+  const spec = VELOCITY_VARIATION_SPECS[trackType];
+  if (spec !== undefined) {
+    return spec;
+  }
+  const fallback = VELOCITY_VARIATION_SPECS.piano;
+  return fallback !== undefined ? fallback : { minVar: 0.08, maxVar: 0.12, base: 0.85 };
+}
+
+function humanizeVelocity(
+  baseVelocity: number,
+  noteIndex: number,
+  trackType: string,
+  seed?: string
+): number {
+  const spec = getVelocitySpec(trackType);
+  const seedStr = seed ?? `${trackType}:${noteIndex}:${Date.now()}`;
+  const hash = deterministicRange(seedStr, 0, 1);
+  const variation = spec.minVar + (spec.maxVar - spec.minVar) * hash;
+  const adjustment = (hash - 0.5) * 2 * variation;
+  const result = (baseVelocity * spec.base) + adjustment;
+  return clamp(result, 0.12, 1);
+}
+
+const TIMING_VARIATION_SPECS: Record<string, { minOffset: number; maxOffset: number; useSwing: boolean }> = {
+  kick: { minOffset: 0.001, maxOffset: 0.003, useSwing: false },
+  snare: { minOffset: 0.001, maxOffset: 0.003, useSwing: false },
+  drums: { minOffset: 0.001, maxOffset: 0.003, useSwing: false },
+  hihat: { minOffset: 0.006, maxOffset: 0.012, useSwing: true },
+  percussion: { minOffset: 0.005, maxOffset: 0.01, useSwing: true },
+  bass: { minOffset: 0.003, maxOffset: 0.006, useSwing: true },
+  piano: { minOffset: 0.004, maxOffset: 0.008, useSwing: true },
+  electric_piano: { minOffset: 0.005, maxOffset: 0.01, useSwing: true },
+  organ: { minOffset: 0.004, maxOffset: 0.008, useSwing: true },
+  pads: { minOffset: 0.003, maxOffset: 0.006, useSwing: false },
+  synth: { minOffset: 0.004, maxOffset: 0.008, useSwing: true },
+  lead: { minOffset: 0.006, maxOffset: 0.015, useSwing: true },
+  synth_lead: { minOffset: 0.005, maxOffset: 0.012, useSwing: true },
+  pluck: { minOffset: 0.004, maxOffset: 0.008, useSwing: true },
+  guitar: { minOffset: 0.005, maxOffset: 0.01, useSwing: true },
+  acoustic_guitar: { minOffset: 0.004, maxOffset: 0.008, useSwing: true },
+  electric_guitar: { minOffset: 0.005, maxOffset: 0.01, useSwing: true },
+  strings: { minOffset: 0.003, maxOffset: 0.006, useSwing: false },
+  violin: { minOffset: 0.004, maxOffset: 0.008, useSwing: true },
+  cello: { minOffset: 0.003, maxOffset: 0.006, useSwing: false },
+  ambient: { minOffset: 0.002, maxOffset: 0.004, useSwing: false },
+  fx: { minOffset: 0.003, maxOffset: 0.005, useSwing: false },
+  riser: { minOffset: 0.002, maxOffset: 0.004, useSwing: false },
+  impact: { minOffset: 0.001, maxOffset: 0.003, useSwing: false },
+  vocals: { minOffset: 0.004, maxOffset: 0.008, useSwing: true },
+};
+
+function getTimingSpec(trackType: string): { minOffset: number; maxOffset: number; useSwing: boolean } {
+  const spec = TIMING_VARIATION_SPECS[trackType];
+  if (spec !== undefined) {
+    return spec;
+  }
+  const fallback = TIMING_VARIATION_SPECS.piano;
+  return fallback !== undefined ? fallback : { minOffset: 0.005, maxOffset: 0.01, useSwing: true };
+}
+
+function humanizeTiming(
+  time: number,
+  noteIndex: number,
+  trackType: string,
+  seed?: string,
+  swingAmount: number = 0
+): number {
+  const spec = getTimingSpec(trackType);
+  const seedStr = seed ?? `${trackType}:${noteIndex}:${Date.now()}`;
+  const hash = deterministicRange(seedStr, 0, 1);
+  
+  let timingOffset = spec.minOffset + (spec.maxOffset - spec.minOffset) * (hash - 0.5) * 2;
+  
+  if (spec.useSwing && swingAmount > 0 && noteIndex % 2 === 1) {
+    timingOffset += swingAmount * 0.25;
+  }
+  
+  return time + timingOffset;
 }
 
 function swingTime(step: number, swing: number): number {
@@ -1604,8 +1710,10 @@ function buildLeadPhrase(
 
       const nextOffset = shiftedShape[index + 1];
       const duration = clamp(((typeof nextOffset === 'number' ? nextOffset - offset : 0.5) * 0.8), 0.12, 0.48);
-      const velocity = clamp(0.5 + state.intensity * 0.16 + profile.energyLift - (useChordTone ? 0 : 0.04), 0.24, 0.92);
-      const noteTime = actualStart + offset;
+      const rawVelocity = 0.5 + state.intensity * 0.16 + profile.energyLift - (useChordTone ? 0 : 0.04);
+      const velocity = humanizeVelocity(rawVelocity, index, 'lead', _genToken);
+      const rawNoteTime = actualStart + offset;
+      const noteTime = humanizeTiming(rawNoteTime, index, 'lead', _genToken, 0.08);
 
       notes.push(note(midi, noteTime, duration, velocity));
       previousPitch = midi;
@@ -1800,7 +1908,7 @@ function generateDrumNotes(
         36,
         barTime + beatStepToBars(swingTime(step, swing)),
         0.12,
-        humanizeVelocity((velocities[0] ?? 0.82) * clamp(state.intensity + 0.08, 0.1, 1), index)
+        humanizeVelocity((velocities[0] ?? 0.82) * clamp(state.intensity + 0.08, 0.1, 1), index, 'kick', _genToken)
       ));
     });
 
@@ -1810,7 +1918,7 @@ function generateDrumNotes(
         pitch,
         barTime + beatStepToBars(swingTime(step, swing)),
         pitch === 39 ? 0.08 : 0.1,
-        humanizeVelocity((velocities[1] ?? 0.66) * clamp(state.intensity + 0.02, 0.1, 1), index, 0.04)
+        humanizeVelocity((velocities[1] ?? 0.66) * clamp(state.intensity + 0.02, 0.1, 1), index, 'snare', _genToken)
       ));
     });
 
@@ -1819,17 +1927,18 @@ function generateDrumNotes(
         37,
         barTime + beatStepToBars(swingTime(step, swing)),
         0.06,
-        humanizeVelocity((velocities[2] ?? 0.54) * clamp(state.intensity - 0.18, 0.12, 0.72), index, 0.03)
+        humanizeVelocity((velocities[2] ?? 0.54) * clamp(state.intensity - 0.18, 0.12, 0.72), index, 'percussion', _genToken)
       ));
     });
 
     hat.forEach((step, index) => {
       const openHat = section.section === 'chorus' && step >= 3.5;
       const pitch = openHat ? 46 : 42;
-      const velocity = clamp((velocities[2] ?? 0.54) + (index % 2 === 0 ? 0.08 : -0.02) + state.drumComplexity * 0.08, 0.18, 0.96);
+      const velocity = humanizeVelocity((velocities[2] ?? 0.54) + state.drumComplexity * 0.08, index, 'hihat', _genToken);
+      const timedNote = humanizeTiming(barTime + beatStepToBars(swingTime(step, swing)), index, 'hihat', _genToken, swing);
       notes.push(note(
         pitch,
-        barTime + beatStepToBars(swingTime(step, swing)),
+        timedNote,
         openHat ? 0.14 : 0.06,
         velocity
       ));
@@ -1868,12 +1977,12 @@ function generateKickNotes(section: ArrangementSectionConfig, state: TrackGenera
         36,
         barTime + beatStepToBars(swingTime(step, swing)),
         0.12,
-        humanizeVelocity((velocities[0] ?? 0.85) * clamp(state.intensity + 0.1, 0.1, 1), index)
+        humanizeVelocity((velocities[0] ?? 0.85) * clamp(state.intensity + 0.1, 0.1, 1), index, 'kick', _genToken)
       ));
     });
 
     if (_preChorusSections.has(section.section) && bar === section.barLength - 1) {
-      notes.push(note(36, barTime + beatStepToBars(3.0), 0.1, clamp((velocities[0] ?? 0.85) * state.intensity, 0.52, 1.0)));
+      notes.push(note(36, barTime + beatStepToBars(3.0), 0.1, humanizeVelocity((velocities[0] ?? 0.85) * state.intensity, 99, 'kick', _genToken)));
     }
   }
 
@@ -1898,7 +2007,7 @@ function generateSnareNotes(section: ArrangementSectionConfig, state: TrackGener
         pitch,
         barTime + beatStepToBars(swingTime(step, swing)),
         pitch === 39 ? 0.08 : 0.1,
-        humanizeVelocity((velocities[0] ?? 0.7) * clamp(state.intensity + 0.05, 0.1, 1), index, 0.04)
+        humanizeVelocity((velocities[0] ?? 0.7) * clamp(state.intensity + 0.05, 0.1, 1), index, 'snare', _genToken)
       ));
     });
 
@@ -1907,7 +2016,7 @@ function generateSnareNotes(section: ArrangementSectionConfig, state: TrackGener
         37,
         barTime + beatStepToBars(swingTime(step, swing)),
         0.06,
-        humanizeVelocity((velocities[1] ?? 0.55) * clamp(state.intensity - 0.2, 0.12, 0.65), index, 0.03)
+        humanizeVelocity((velocities[1] ?? 0.55) * clamp(state.intensity - 0.2, 0.12, 0.65), index, 'percussion', _genToken)
       ));
     });
 
@@ -2038,7 +2147,7 @@ function generateBassNotes(
         bassNote,
         time + beatStepToBars(step),
         0.25,
-        humanizeVelocity(velocities[velIndex] ?? 0.74, index)
+        humanizeVelocity(velocities[velIndex] ?? 0.74, index, 'bass', _genToken)
       ));
     });
   }
@@ -2103,14 +2212,17 @@ function generateChordNotes(
       
       for (let i = 0; i < 4; i++) {
         const noteIdx = (arpeggioDirection > 0 ? i : 3 - i) % arpNotes.length;
-        const patternStart = (chordArpPattern[i * 2] ?? 0);
-        const patternEnd = (chordArpPattern[i * 2 + 1] ?? 0.25);
-        const noteTime = time + patternStart + patternEnd * 0.25;
-        const velocity = clamp((velocities[noteIdx] ?? 0.52) * state.intensity * (0.85 + i * 0.05), 0.22, 0.96);
+        const patternStart = (chordArpPattern[i * 2] ?? 0) + (chordArpPattern[i * 2 + 1] ?? 0.25) * 0.25;
+        const velocity = humanizeVelocity(
+          ((velocities[noteIdx] ?? 0.52) * state.intensity * (0.85 + i * 0.05)),
+          noteIdx,
+          'piano',
+          _genToken
+        );
         
         notes.push(note(
           (arpNotes[noteIdx] ?? 60) + spreadAmount,
-          noteTime,
+          time + patternStart,
           0.3,
           velocity
         ));
@@ -2119,21 +2231,33 @@ function generateChordNotes(
       // Block chord with spread
       voicedNotes.forEach((midi, index) => {
         const spread = (index - voicedNotes.length / 2) * 3 + spreadAmount * 0.5;
+        const velocity = humanizeVelocity(
+          ((velocities[index] ?? velocities[velocities.length - 1] ?? 0.42) * state.intensity),
+          index,
+          'piano',
+          _genToken
+        );
         notes.push(note(
           midi + Math.round(spread),
           time + index * 0.02,
           noteDuration,
-          clamp((velocities[index] ?? velocities[velocities.length - 1] ?? 0.42) * state.intensity, 0.22, 0.96)
+          velocity
         ));
       });
     } else {
       // Block chord
       voicedNotes.forEach((midi, index) => {
+        const velocity = humanizeVelocity(
+          ((velocities[index] ?? velocities[velocities.length - 1] ?? 0.42) * state.intensity),
+          index,
+          'piano',
+          _genToken
+        );
         notes.push(note(
           midi,
           time,
           noteDuration,
-          clamp((velocities[index] ?? velocities[velocities.length - 1] ?? 0.42) * state.intensity, 0.22, 0.96)
+          velocity
         ));
       });
     }
@@ -2141,11 +2265,17 @@ function generateChordNotes(
     // Add chord extensions in chorus
     if (section.section === 'chorus' && state.noteDensity > 0.76) {
       voicedNotes.slice(-3).forEach((midi, index) => {
+        const velocity = humanizeVelocity(
+          (velocities[index] ?? 0.52) * 0.82,
+          chordStepIndex * 10 + index,
+          'piano',
+          _genToken
+        );
         notes.push(note(
           midi + 12,
           time + 0.5,
           0.22,
-          clamp((velocities[index] ?? 0.52) * 0.82, 0.18, 0.9)
+          velocity
         ));
       });
     }
@@ -2451,7 +2581,8 @@ function generatePercussionNotes(section: ArrangementSectionConfig, state: Track
       barPattern.forEach((step, index) => {
         const swingOffset = 0.04;
         const swungStep = swingTime(step % 4, swingOffset);
-        const time = barTime + beatStepToBars(swungStep);
+        const rawTime = barTime + beatStepToBars(swungStep);
+        const time = humanizeTiming(rawTime, index, 'percussion', _genToken, swingOffset);
         
         // Vary between shaker and conga sounds
         const useConga = deterministicUnit(`${section.section}:${bar}:conga`) > 0.5;
@@ -2535,7 +2666,9 @@ function generateGuitarNotes(
       // Strum pattern
       voiced.forEach((midi, index) => {
         const spread = guitarStyle === 'strum' ? index * strumSpread : index * 0.02;
-        notes.push(note(midi, time + spread, Math.max(0.24, phraseLength - 0.12), clamp(strumVelocity - index * 0.04 + state.intensity * 0.1, 0.24, 0.78)));
+        const rawTime = time + spread;
+        const timedNote = humanizeTiming(rawTime, index, 'guitar', _genToken, 0.06);
+        notes.push(note(midi, timedNote, Math.max(0.24, phraseLength - 0.12), clamp(strumVelocity - index * 0.04 + state.intensity * 0.1, 0.24, 0.78)));
       });
     }
 
@@ -2543,13 +2676,15 @@ function generateGuitarNotes(
     if (pickingEnabled && (section.section === 'chorus' || state.noteDensity > 0.72)) {
       const pickNotes = voiced.slice(-2);
       pickNotes.forEach((midi, index) => {
-        notes.push(note(midi + 12, time + 0.5 + index * 0.2, 0.16, clamp(0.34 + state.noteDensity * 0.16, 0.2, 0.72)));
+        const pickTime = humanizeTiming(time + 0.5 + index * 0.2, bar * 10 + index, 'guitar', _genToken, 0.04);
+        notes.push(note(midi + 12, pickTime, 0.16, clamp(0.34 + state.noteDensity * 0.16, 0.2, 0.72)));
       });
     }
 
     // Randomly add a bass note one octave below for fullness
     if (deterministicUnit(`${_genToken}:guitar-bass:${section.section}:${bar}`) > 0.65 && voiced.length > 0) {
-      notes.push(note((voiced[0] ?? 60) - 12, time, phraseLength, clamp(strumVelocity * 0.7, 0.2, 0.6)));
+      const bassTime = humanizeTiming(time, bar, 'guitar', _genToken, 0.05);
+      notes.push(note((voiced[0] ?? 60) - 12, bassTime, phraseLength, clamp(strumVelocity * 0.7, 0.2, 0.6)));
     }
   }
 
