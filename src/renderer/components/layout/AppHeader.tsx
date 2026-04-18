@@ -27,9 +27,6 @@ export function AppHeader({
 
       <div className="hidden min-w-0 flex-1 items-center justify-end gap-1 whitespace-nowrap xl:flex" style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
         <div className="rounded-[5px] border border-white/6 bg-black/10 px-2 py-[4px] text-[9px] uppercase tracking-[0.18em] text-muted-foreground/90">
-          {project?.bpm ?? 120} BPM
-        </div>
-        <div className="rounded-[5px] border border-white/6 bg-black/10 px-2 py-[4px] text-[9px] uppercase tracking-[0.18em] text-muted-foreground/90">
           {project?.key ?? 'A Minor'}
         </div>
         <div className="rounded-[5px] border border-white/6 bg-black/10 px-2 py-[4px] text-[9px] uppercase tracking-[0.18em] text-muted-foreground/90">

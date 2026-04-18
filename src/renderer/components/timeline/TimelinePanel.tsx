@@ -520,9 +520,17 @@ export function TimelinePanel({
             onZoomOut={() => applyZoom(zoomLevel - 0.25)}
             zoomLabel={`${zoomLevel.toFixed(2)}x`}
           />
-          <div className="flex h-8 items-center rounded-[6px] border border-white/8 bg-black/18 px-3 text-[10px] uppercase tracking-[0.18em] text-muted-foreground">
-            {currentProject ? `${currentProject.bpm} BPM` : 'No Project'}
-          </div>
+          <BpmField
+            bpm={currentProject?.bpm ?? 120}
+            onChange={(bpm) => {
+              if (currentProject) {
+                useAppStore.getState().updateProject((p) => ({ ...p, bpm }), {
+                  historyLabel: `Changed tempo to ${bpm} BPM`,
+                  statusLine: `Tempo: ${bpm} BPM`
+                });
+              }
+            }}
+          />
           <Button
             variant={isPlaying ? 'default' : 'secondary'}
             size="sm"
@@ -871,5 +879,57 @@ export function TimelinePanel({
         </div>
       ) : null}
     </div>
+  );
+}
+
+interface BpmFieldProps {
+  bpm: number;
+  onChange: (bpm: number) => void;
+}
+
+function BpmField({ bpm, onChange }: BpmFieldProps) {
+  const [isEditing, setIsEditing] = useState(false);
+  const [value, setValue] = useState(String(bpm));
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  const handleBlur = () => {
+    setIsEditing(false);
+    const num = parseInt(value, 10);
+    if (!isNaN(num) && num >= 40 && num <= 240 && num !== bpm) {
+      onChange(num);
+    } else {
+      setValue(String(bpm));
+    }
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === 'Enter') handleBlur();
+    else if (e.key === 'Escape') { setIsEditing(false); setValue(String(bpm)); }
+  };
+
+  if (isEditing) {
+    return (
+      <input
+        ref={inputRef}
+        type="number"
+        min={40}
+        max={240}
+        value={value}
+        onChange={(e) => setValue(e.target.value)}
+        onBlur={handleBlur}
+        onKeyDown={handleKeyDown}
+        className="h-6 w-12 rounded border border-white/8 bg-black/18 px-1 text-[10px] font-medium text-white outline-none"
+        autoFocus
+      />
+    );
+  }
+
+  return (
+    <button
+      onClick={() => { setIsEditing(true); setValue(String(bpm)); setTimeout(() => inputRef.current?.select(), 0); }}
+      className="flex h-8 items-center rounded-[6px] border border-white/8 bg-black/18 px-3 text-[10px] uppercase tracking-[0.18em] text-muted-foreground hover:border-white/20"
+    >
+      {bpm} BPM
+    </button>
   );
 }
