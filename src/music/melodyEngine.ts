@@ -1,4 +1,5 @@
 import { deterministicRange, deterministicUnit } from '../musicEngine/grooveHumanizer';
+import { applyMelodyVariation } from './melodyVariation';
 
 const NOTE_TO_SEMITONE: Record<string, number> = {
   C: 0, 'C#': 1, Db: 1, D: 2, 'D#': 3, Eb: 3,
@@ -425,15 +426,20 @@ export function generateMelody(params: GenerateMelodyParams): Note[] {
 
   const humanizedNotes = humanize(allNotes, token).sort((a, b) => a.time - b.time);
 
+  const variationNotes = applyMelodyVariation(humanizedNotes, scaleNotes, {
+    variationRate: 0.3,
+    seed: token
+  });
+
   const debugMotif = _motifCache.get('motif:section:0');
   const motifIntervals = debugMotif?.map(m => m.interval >= 0 ? `+${m.interval}` : `${m.interval}`).join(',') ?? 'none';
 
   console.log(`MelodyEngine:`);
   console.log(`  motif = [${motifIntervals}]`);
   console.log(`  phraseStructure = ${sectionStructure.join(' ')}`);
-  console.log(`  notesGenerated = ${humanizedNotes.length}`);
+  console.log(`  notesGenerated = ${variationNotes.length}`);
 
-  return humanizedNotes;
+  return variationNotes;
 }
 
 export function clearMotifCache(): void {
