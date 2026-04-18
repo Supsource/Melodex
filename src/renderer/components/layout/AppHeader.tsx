@@ -71,14 +71,7 @@ interface BpmEditorProps {
 function BpmEditor({ bpm, onChange }: BpmEditorProps) {
   const [isEditing, setIsEditing] = useState(false);
   const [value, setValue] = useState(String(bpm));
-  const [isHovered, setIsHovered] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
-
-  const handleClick = () => {
-    setIsEditing(true);
-    setValue(String(bpm));
-    setTimeout(() => inputRef.current?.select(), 0);
-  };
 
   const handleBlur = () => {
     setIsEditing(false);
@@ -99,35 +92,31 @@ function BpmEditor({ bpm, onChange }: BpmEditorProps) {
     }
   };
 
-  const baseClass = "rounded-[5px] border border-white/6 bg-black/10 px-2 py-[4px] text-[9px] uppercase tracking-[0.18em] text-muted-foreground/90";
-
-  const displayValue = isEditing ? value : `${bpm}`;
-
   if (isEditing) {
     return (
-      <div className={baseClass}>
-        <input
-          ref={inputRef}
-          type="number"
-          min={MIN_BPM}
-          max={MAX_BPM}
-          value={displayValue}
-          onChange={(e) => setValue(e.target.value)}
-          onBlur={handleBlur}
-          onKeyDown={handleKeyDown}
-          className="w-8 bg-transparent text-[9px] font-medium text-white/90 outline-none [-moz-appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-        />
-      </div>
+      <input
+        ref={inputRef}
+        type="number"
+        min={MIN_BPM}
+        max={MAX_BPM}
+        value={value}
+        onChange={(e) => setValue(e.target.value)}
+        onBlur={handleBlur}
+        onKeyDown={handleKeyDown}
+        className="w-9 rounded-[5px] border border-white/6 bg-black/10 px-1 py-[4px] text-[9px] font-medium text-white/90 outline-none [-moz-appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+      />
     );
   }
 
   return (
     <button
       type="button"
-      onClick={handleClick}
-      onMouseEnter={() => setIsHovered(true)}
-      onMouseLeave={() => setIsHovered(false)}
-      className={isHovered ? baseClass.replace('bg-black/10', 'bg-white/5').replace('border-white/6', 'border-white/20') : baseClass}
+      onClick={() => {
+        setIsEditing(true);
+        setValue(String(bpm));
+        setTimeout(() => inputRef.current?.select(), 0);
+      }}
+      className="rounded-[5px] border border-white/6 bg-black/10 px-2 py-[4px] text-[9px] uppercase tracking-[0.18em] text-muted-foreground/90 hover:border-white/20 hover:bg-white/5"
     >
       {bpm} BPM
     </button>
