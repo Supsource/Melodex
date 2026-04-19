@@ -11,6 +11,7 @@ export const IPC_CHANNELS = {
   projectExport: 'project:export',
   projectListRecent: 'project:list-recent',
   projectOpenPath: 'project:open-path',
+  projectOpenById: 'project:open-by-id',
   aiInterpretPrompt: 'ai:interpret-prompt',
   menuAction: 'menu:action',
   exportProgress: 'export:progress',
@@ -223,6 +224,7 @@ export interface ProjectMeta {
   durationBars: number;
   lastOpenedAt: string;
   filePath?: string | undefined;
+  projectData?: string | undefined;
 }
 
 export interface LibraryInstrument {
@@ -399,6 +401,7 @@ export interface DesktopBridge {
     ) => Promise<IpcResult<ExportProjectResult | null>>;
     listRecent: () => Promise<IpcResult<ProjectMeta[]>>;
     openProjectPath: (filePath: string) => Promise<IpcResult<MusicProject | null>>;
+    openProjectById: (projectId: string) => Promise<IpcResult<MusicProject | null>>;
     onExportProgress: (listener: (progress: ExportJobProgress) => void) => () => void;
   };
   ai: {

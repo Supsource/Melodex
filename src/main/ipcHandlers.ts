@@ -71,7 +71,8 @@ async function handleNewProject(): Promise<IpcResult<MusicProject | null>> {
         key: currentProject.key,
         durationBars: currentProject.durationBars ?? 16,
         lastOpenedAt: new Date().toISOString(),
-        filePath: currentProject.filePath
+        filePath: currentProject.filePath,
+        projectData: JSON.stringify(currentProject)
       };
       await addRecentProject(projectMeta);
     }
@@ -107,16 +108,17 @@ async function handleOpenProject(browserWindow: BrowserWindow): Promise<IpcResul
     currentProject = await loadProject(selectedPath);
 
     if (currentProject) {
-      const projectMeta: ProjectMeta = {
-        id: currentProject.id,
-        name: currentProject.name,
-        bpm: currentProject.bpm,
-        key: currentProject.key,
-        durationBars: currentProject.durationBars ?? 16,
-        lastOpenedAt: new Date().toISOString(),
-        filePath: currentProject.filePath
-      };
-      await addRecentProject(projectMeta);
+const projectMeta: ProjectMeta = {
+      id: currentProject.id,
+      name: currentProject.name,
+      bpm: currentProject.bpm,
+      key: currentProject.key,
+      durationBars: currentProject.durationBars ?? 16,
+      lastOpenedAt: new Date().toISOString(),
+      filePath: currentProject.filePath,
+      projectData: JSON.stringify(currentProject)
+    };
+    await addRecentProject(projectMeta);
     }
 
     return ok(currentProject, `Opened ${currentProject.name}.`);
@@ -317,6 +319,23 @@ async function handleListRecent(): Promise<IpcResult<ProjectMeta[]>> {
   }
 }
 
+async function handleOpenProjectById(projectId: string): Promise<IpcResult<MusicProject | null>> {
+  try {
+    const recent = await loadRecentProjects();
+    const projectMeta = recent.find((p) => p.id === projectId);
+    if (!projectMeta) {
+      return failure(null, null, 'Project not found in recent projects.');
+    }
+    if (!projectMeta.projectData) {
+      return failure(null, null, 'Project data not available.');
+    }
+    const project = JSON.parse(projectMeta.projectData) as MusicProject;
+    return ok(project, 'Project restored from recent.');
+  } catch (error) {
+    return failure(null, error, 'Unable to restore project.');
+  }
+}
+
 async function handleAudioImport(browserWindow: BrowserWindow): Promise<IpcResult<AudioImportResult | null>> {
   try {
     const result = await dialog.showOpenDialog(browserWindow, {
@@ -414,6 +433,9 @@ export function registerIpcHandlers(browserWindow: BrowserWindow): void {
   ipcMain.handle(IPC_CHANNELS.projectListRecent, async () => handleListRecent());
   ipcMain.handle(IPC_CHANNELS.projectOpenPath, async (_event, filePath: string) =>
     handleOpenProjectPath(filePath)
+  );
+  ipcMain.handle(IPC_CHANNELS.projectOpenById, async (_event, projectId: string) =>
+    handleOpenProjectById(projectId)
   );
   ipcMain.handle(IPC_CHANNELS.aiInterpretPrompt, async (_event, prompt: string, project: MusicProject | null) =>
     handleInterpretPrompt(prompt, project)

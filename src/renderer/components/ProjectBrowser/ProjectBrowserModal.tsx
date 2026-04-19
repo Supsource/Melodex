@@ -49,14 +49,14 @@ interface ProjectCardProps {
   musicalKey: string;
   durationBars: number;
   lastOpenedAt: string;
-  onSelect: (filePath: string | undefined) => void;
+  onSelect: (id: string, filePath: string | undefined) => void;
 }
 
-function ProjectCard({ name, filePath, bpm, musicalKey, durationBars, lastOpenedAt, onSelect }: ProjectCardProps) {
+function ProjectCard({ id, name, filePath, bpm, musicalKey, durationBars, lastOpenedAt, onSelect }: ProjectCardProps) {
   const displayName = getDisplayName(name, filePath);
   return (
     <button
-      onClick={() => onSelect(filePath)}
+      onClick={() => onSelect(id, filePath)}
       className="group flex w-full items-center justify-between rounded-[10px] border border-white/8 bg-white/[0.03] px-4 py-3 text-left transition-all hover:border-white/16 hover:bg-white/[0.06]"
     >
         <div className="flex min-w-0 flex-col gap-1">
@@ -93,16 +93,19 @@ export function ProjectBrowserModal({ onClose, onNewProject, onOpenProject }: Pr
     void loadRecentProjects();
   }, [loadRecentProjects]);
 
-  const handleSelectRecent = async (filePath: string | undefined) => {
-    if (!filePath) {
-      console.log('[ProjectBrowser] No filePath for this project');
-      return;
+  const handleSelectRecent = async (id: string, filePath: string | undefined) => {
+    const api = getDesktopApi();
+    let result;
+    
+    if (filePath) {
+      console.log('[ProjectBrowser] Opening project at:', filePath);
+      result = await api.project.openProjectPath(filePath);
+    } else {
+      console.log('[ProjectBrowser] Restoring project by ID:', id);
+      result = await api.project.openProjectById(id);
     }
     
-    console.log('[ProjectBrowser] Opening project at:', filePath);
-    const api = getDesktopApi();
-    const result = await api.project.openProjectPath(filePath);
-    console.log('[ProjectBrowser] openProjectPath result:', result);
+    console.log('[ProjectBrowser] openProject result:', result);
     if (result.success && result.data) {
       await setCurrentProject(result.data);
     }
