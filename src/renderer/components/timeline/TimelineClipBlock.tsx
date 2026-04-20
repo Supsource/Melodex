@@ -1,9 +1,24 @@
-import { memo, useEffect, useRef, type MouseEvent, type PointerEvent } from 'react';
+import { memo, useEffect, useRef, useState, type MouseEvent, type PointerEvent } from 'react';
 
 import type { MidiClip } from '@common/types';
 
 import { useAppStore } from '@/hooks/useAppStore';
 import { BEATS_PER_BAR, PX_PER_BEAT, barLengthToWidth, barToX } from './timelineMath';
+
+function hexToRgba(hex: string | undefined, alpha: number): string {
+  if (!hex) return `rgba(124, 58, 237, ${alpha})`;
+  const cleanHex = hex.replace('#', '');
+  if (cleanHex.length !== 6) return `rgba(124, 58, 237, ${alpha})`;
+  
+  const r = parseInt(cleanHex.substring(0, 2), 16);
+  const g = parseInt(cleanHex.substring(2, 4), 16);
+  const b = parseInt(cleanHex.substring(4, 6), 16);
+  
+  if (Number.isNaN(r) || Number.isNaN(g) || Number.isNaN(b)) {
+    return `rgba(124, 58, 237, ${alpha})`;
+  }
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
 
 const useWaveformData = (trackId: string | undefined): number[] | undefined => {
   return useAppStore((state) => trackId ? state.waveformCache[trackId] : undefined);
@@ -11,7 +26,7 @@ const useWaveformData = (trackId: string | undefined): number[] | undefined => {
 
 interface TimelineClipBlockProps {
   clip: MidiClip;
-  colorIndex: number;
+  trackColor?: string;
   isGhost?: boolean;
   isMoving: boolean;
   isSelected: boolean;
@@ -23,29 +38,23 @@ interface TimelineClipBlockProps {
   zoomLevel: number;
 }
 
-function laneAccent(index: number): string {
-  const palette = ['#6b8f71', '#7089a8', '#a08a6b', '#7f7596'];
-  return palette[index % palette.length] ?? '#6b8f71';
-}
-
-function sectionAccent(section: MidiClip['section'], colorIndex: number): string {
-  switch (section) {
-    case 'intro':
-      return '#5e7697';
-    case 'chorus':
-      return '#6f9460';
-    case 'bridge':
-      return '#9a7a57';
-    case 'outro':
-      return '#736989';
-    default:
-      return laneAccent(colorIndex);
+function getClipColor(trackColor?: string, section?: MidiClip['section']): string {
+  if (!trackColor) {
+    return '#7C3AED';
   }
-}
-
-function audioAccent(colorIndex: number): string {
-  const palette = ['#8b5cf6', '#a78bfa', '#7c3aed', '#6d28d9'];
-  return palette[colorIndex % palette.length] ?? '#8b5cf6';
+  if (section === 'intro') {
+    return '#5e7697';
+  }
+  if (section === 'chorus') {
+    return '#6f9460';
+  }
+  if (section === 'bridge') {
+    return '#9a7a57';
+  }
+  if (section === 'outro') {
+    return '#736989';
+  }
+  return trackColor;
 }
 
 const ClipMidiPreview = memo(function ClipMidiPreview({
@@ -102,17 +111,18 @@ const ClipMidiPreview = memo(function ClipMidiPreview({
 
 const AudioWaveformPreview = memo(function AudioWaveformPreview({
   lengthBars,
-  colorIndex,
+  trackColor,
   waveformData
 }: {
   lengthBars: number;
-  colorIndex: number;
+  trackColor: string | undefined;
   waveformData: number[] | undefined;
 }) {
-  const accent = audioAccent(colorIndex);
+  const accent = trackColor || '#8b5cf6';
+  const hash = trackColor?.split('').reduce((a, c) => a + c.charCodeAt(0), 0) || 0;
   const data = waveformData && waveformData.length > 0 
     ? waveformData 
-    : Array.from({ length: Math.max(1, Math.ceil(lengthBars)) * 4 }, (_, i) => 0.3 + Math.sin(i * 0.7 + colorIndex) * 0.3 + 0.2);
+    : Array.from({ length: Math.max(1, Math.ceil(lengthBars)) * 4 }, (_, i) => 0.3 + Math.sin(i * 0.7 + hash) * 0.3 + 0.2);
   
   return (
     <svg viewBox="0 0 100 3" className="h-full w-full" preserveAspectRatio="none">
@@ -141,12 +151,12 @@ const AudioWaveformPreview = memo(function AudioWaveformPreview({
 
 const AudioWaveformPreviewWithData = memo(function AudioWaveformPreviewWithData({
   lengthBars,
-  colorIndex,
+  trackColor,
   trackId,
   clipWaveformData
 }: {
   lengthBars: number;
-  colorIndex: number;
+  trackColor: string | undefined;
   trackId: string;
   clipWaveformData: number[] | undefined;
 }) {
@@ -154,7 +164,7 @@ const AudioWaveformPreviewWithData = memo(function AudioWaveformPreviewWithData(
   return (
     <AudioWaveformPreview
       lengthBars={lengthBars}
-      colorIndex={colorIndex}
+      trackColor={trackColor}
       waveformData={clipWaveformData ?? cachedWaveformData}
     />
   );
@@ -162,7 +172,7 @@ const AudioWaveformPreviewWithData = memo(function AudioWaveformPreviewWithData(
 
 export const TimelineClipBlock = memo(function TimelineClipBlock({
   clip,
-  colorIndex,
+  trackColor,
   isGhost = false,
   isMoving,
   isSelected,
@@ -179,6 +189,11 @@ export const TimelineClipBlock = memo(function TimelineClipBlock({
   const clipLengthBeats = clip.lengthBars * beatsPerBar;
   const clipWidth = Math.max(pixelsPerBeat, clipLengthBeats * pixelsPerBeat);
   const clickTimerRef = useRef<number | null>(null);
+  const [isHovered, setIsHovered] = useState(false);
+  
+  const baseColor = getClipColor(trackColor, clip.section);
+  const lighterColor = hexToRgba(baseColor, 0.35);
+  const gradientColor = hexToRgba(baseColor, 0.45);
 
   useEffect(() => {
     return () => {
@@ -213,19 +228,21 @@ export const TimelineClipBlock = memo(function TimelineClipBlock({
       }}
       onPointerDown={isGhost ? undefined : onMoveStart}
       onContextMenu={isGhost ? undefined : onContextMenu}
-      className={`absolute z-10 overflow-hidden rounded-[6px] border border-white/15 ${
+      onMouseEnter={() => setIsHovered(true)}
+      onMouseLeave={() => setIsHovered(false)}
+      className={`absolute z-10 overflow-hidden rounded-[6px] border transition-all duration-150 ${
         isMoving || isSelected 
-          ? 'ring-2 ring-white/30 shadow-lg' 
-          : 'shadow-[0_1px_3px_rgba(0,0,0,0.35),0_2px_6px_rgba(0,0,0,0.2)]'
+          ? 'ring-2 ring-white/30 shadow-lg border-white/20' 
+          : 'shadow-[0_1px_3px_rgba(0,0,0,0.35),0_2px_6px_rgba(0,0,0,0.2)] border-white/10'
       } ${
         isGhost ? 'pointer-events-none' : ''
-      }`}
+      } ${isHovered ? 'border-white/25' : ''}`}
       style={{
         top: '5px',
         bottom: '5px',
         left: `${clipLeft}px`,
         width: `${clipWidth}px`,
-        backgroundColor: clip.pattern === 'audio' ? audioAccent(colorIndex) : sectionAccent(clip.section, colorIndex),
+        background: isGhost ? undefined : `linear-gradient(to bottom, ${gradientColor}, ${lighterColor})`,
         opacity: isGhost ? 0.34 : undefined,
         borderStyle: isGhost ? 'dashed' : undefined
       }}
@@ -233,18 +250,16 @@ export const TimelineClipBlock = memo(function TimelineClipBlock({
       {clip.lengthBars >= 2 ? (
         <>
           <div className="flex items-center gap-1 px-[6px] pt-[6px]">
-            <span className={`rounded px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-[0.14em] ${
-              clip.pattern === 'audio' ? 'bg-black/30 text-white/95' : 'bg-black/25 text-white/90'
-            }`}>
+            <span className="rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-[0.08em] bg-black/30 text-white/90" style={{ opacity: 0.7 }}>
               {clip.pattern === 'audio' ? '🎵' : clip.section}
             </span>
           </div>
-          <div className="truncate px-[6px] pt-0.5 text-[11px] text-white/84">{clip.pattern}</div>
+          <div className="truncate px-[6px] pt-0.5 text-[11px] text-white/90">{clip.pattern}</div>
         </>
       ) : (
         <div className="flex h-full items-center justify-center">
-          <span className="rounded bg-black/25 px-1 py-0.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-white/90">
-            {clip.pattern === 'audio' ? '🎵' : clip.section.slice(0, 1)}
+          <span className="rounded bg-black/30 px-1 py-0.5 text-[10px] font-semibold uppercase tracking-[0.08em] text-white/90">
+            {clip.pattern === 'audio' ? '🎵' : clip.section?.slice(0, 1) || '?'}
           </span>
         </div>
       )}
@@ -253,7 +268,7 @@ export const TimelineClipBlock = memo(function TimelineClipBlock({
           {clip.pattern === 'audio' ? (
             <AudioWaveformPreviewWithData 
               lengthBars={clip.lengthBars} 
-              colorIndex={colorIndex} 
+              trackColor={baseColor}
               trackId={clip.trackId}
               clipWaveformData={clip.waveformData}
             />
