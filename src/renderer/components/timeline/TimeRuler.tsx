@@ -1,9 +1,10 @@
 import type { MusicProject } from '@common/types';
 
 import {
+  BEATS_PER_BAR,
   LANE_INSET_PX,
-  type VisibleBarRange,
-  pixelsPerBar
+  PX_PER_BEAT,
+  type VisibleBarRange
 } from './timelineMath';
 
 interface TimeRulerProps {
@@ -21,10 +22,11 @@ export function TimeRuler({
   zoomLevel,
   onSeek
 }: TimeRulerProps) {
-  const barWidth = pixelsPerBar(zoomLevel);
-  const totalWidth = totalBars * barWidth;
-  const beatWidth = barWidth / 4;
-  const showBeatLines = beatWidth >= 18;
+  const pixelsPerBeat = PX_PER_BEAT * zoomLevel;
+  const totalBeats = totalBars * BEATS_PER_BAR;
+  const totalWidth = totalBeats * pixelsPerBeat;
+  const barWidth = BEATS_PER_BAR * pixelsPerBeat;
+  const showBeatTicks = pixelsPerBeat >= 18;
 
   const visibleBarNumbers = Array.from(
     { length: Math.max(0, visibleBars.endBar - visibleBars.startBar + 1) },
@@ -40,32 +42,40 @@ export function TimeRuler({
           width: `${totalWidth}px`
         }}
       >
-        {visibleBarNumbers.map((barNumber) => (
-          <button
-            key={barNumber}
-            type="button"
-            onClick={() => onSeek(barNumber - 1)}
-            className="group absolute top-0 h-full border-none bg-transparent p-0 text-left"
-            style={{
-              left: `${(barNumber - 1) * barWidth}px`,
-              width: `${barWidth}px`
-            }}
-          >
-            <div className="absolute inset-y-0 left-0 w-px bg-white/[0.25] transition group-hover:bg-white/[0.4]" />
-            {showBeatLines
-              ? [1, 2, 3].map((beat) => (
-                  <div
-                    key={`ruler-beat-${barNumber}-${beat}`}
-                    className="absolute top-4 bottom-0 w-px bg-white/[0.05]"
-                    style={{ left: `${beat * beatWidth}px` }}
-                  />
-                ))
-              : null}
-            <span className="pointer-events-none absolute left-2 top-1.5 text-[12px] font-medium text-foreground/90 transition group-hover:text-foreground">
-              {barNumber}
-            </span>
-          </button>
-        ))}
+        {visibleBarNumbers.map((barNumber) => {
+          const barStartBeat = (barNumber - 1) * BEATS_PER_BAR;
+          const barStartX = barStartBeat * pixelsPerBeat;
+          
+          return (
+            <button
+              key={barNumber}
+              type="button"
+              onClick={() => onSeek(barNumber - 1)}
+              className="group absolute top-0 h-full border-none bg-transparent p-0 text-left"
+              style={{
+                left: `${barStartX}px`,
+                width: `${barWidth}px`
+              }}
+            >
+              <div className="absolute inset-y-0 left-0 w-px bg-white/[0.25] transition group-hover:bg-white/[0.4]" />
+              {showBeatTicks
+                ? [1, 2, 3].map((beat) => {
+                    const beatX = beat * pixelsPerBeat;
+                    return (
+                      <div
+                        key={`ruler-beat-${barNumber}-${beat}`}
+                        className="absolute top-4 bottom-0 w-px bg-white/[0.05]"
+                        style={{ left: `${beatX}px` }}
+                      />
+                    );
+                  })
+                : null}
+              <span className="pointer-events-none absolute left-2 top-1.5 text-[12px] font-medium text-foreground/90 transition group-hover:text-foreground">
+                {barNumber}
+              </span>
+            </button>
+          );
+        })}
       </div>
     </div>
   );
