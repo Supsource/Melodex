@@ -98,7 +98,7 @@ export const TrackLane = memo(function TrackLane({
         <TimelineClipBlock
           key={`${track.id}-${clip.id}`}
           clip={clip}
-          colorIndex={index}
+          trackColor={track.color}
           isMoving={activeClipId === clip.id}
           isSelected={selectedClipId === clip.id}
           onDoubleClick={() => onClipDoubleClick(track.id, clip.id)}
@@ -112,7 +112,7 @@ export const TrackLane = memo(function TrackLane({
       {ghostClip ? (
         <TimelineClipBlock
           clip={ghostClip}
-          colorIndex={clips.length}
+          trackColor={track.color}
           isGhost={true}
           isMoving={false}
           isSelected={false}
