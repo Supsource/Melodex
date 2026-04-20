@@ -3,7 +3,7 @@ import { memo, useEffect, useRef, type MouseEvent, type PointerEvent } from 'rea
 import type { MidiClip } from '@common/types';
 
 import { useAppStore } from '@/hooks/useAppStore';
-import { barLengthToWidth, barToX } from './timelineMath';
+import { BEATS_PER_BAR, PX_PER_BEAT, barLengthToWidth, barToX } from './timelineMath';
 
 const useWaveformData = (trackId: string | undefined): number[] | undefined => {
   return useAppStore((state) => trackId ? state.waveformCache[trackId] : undefined);
@@ -173,8 +173,11 @@ export const TimelineClipBlock = memo(function TimelineClipBlock({
   onResizeStart,
   zoomLevel
 }: TimelineClipBlockProps) {
-  const clipLeft = barToX(clip.startBar, zoomLevel);
-  const clipWidth = Math.max(18, barLengthToWidth(clip.lengthBars, zoomLevel));
+  const pixelsPerBeat = PX_PER_BEAT * zoomLevel;
+  const beatsPerBar = BEATS_PER_BAR;
+  const clipLeft = (clip.startBar - 1) * beatsPerBar * pixelsPerBeat;
+  const clipLengthBeats = clip.lengthBars * beatsPerBar;
+  const clipWidth = Math.max(pixelsPerBeat, clipLengthBeats * pixelsPerBeat);
   const clickTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
