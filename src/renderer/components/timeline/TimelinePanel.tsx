@@ -16,6 +16,8 @@ import { TimelinePlayhead } from './TimelinePlayhead';
 import { TrackHeadersLayer } from './TrackHeadersLayer';
 import { ZoomController } from './ZoomController';
 import {
+  BEATS_PER_BAR,
+  PX_PER_BEAT,
   RULER_HEIGHT_PX,
   snapBar,
   TIMELINE_MAX_ZOOM,
@@ -152,6 +154,8 @@ export function TimelinePanel({
   const [moveState, setMoveState] = useState<MoveState | null>(null);
   const [resizeState, setResizeState] = useState<ResizeState | null>(null);
   const [renderedBars, setRenderedBars] = useState(96);
+  const [lastTrackCount, setLastTrackCount] = useState(0);
+  const [lastClipCount, setLastClipCount] = useState(0);
 
   const zoomLevel = useTimelineStore((state) => state.zoomLevel);
   const setZoomLevel = useTimelineStore((state) => state.setZoomLevel);
@@ -194,6 +198,10 @@ export function TimelinePanel({
     [currentProject]
   );
   const hasTracks = tracks.length > 0;
+  const totalClipCount = useMemo(
+    () => tracks.reduce((count, track) => count + getTrackClips(track).filter((c) => !(c.notes.length === 0 && c.pattern.startsWith('empty-'))).length, 0),
+    [tracks]
+  );
   const projectLength = currentProject ? getProjectLength(currentProject) : 32;
   const arrangement = useMemo(() => currentProject ? normalizeArrangement(currentProject) : [], [currentProject]);
   
@@ -225,6 +233,42 @@ export function TimelinePanel({
       setRenderedBars((current) => current + 32);
     }
   }, [timelineBarCount, visibleBars.endBar]);
+
+  useEffect(() => {
+    if (tracks.length > lastTrackCount && lastTrackCount > 0 && scrollRef.current) {
+      const scrollEl = scrollRef.current;
+      const trackIndex = tracks.length - 1;
+      const targetY = trackIndex * TRACK_ROW_HEIGHT_PX;
+      const viewportHeight = scrollEl.clientHeight;
+      const currentScrollY = scrollEl.scrollTop;
+      
+      if (targetY >= currentScrollY + viewportHeight || targetY < currentScrollY) {
+        scrollEl.scrollTo({
+          top: targetY,
+          behavior: 'smooth'
+        });
+      }
+    }
+    setLastTrackCount(tracks.length);
+  }, [tracks.length, lastTrackCount]);
+
+  useEffect(() => {
+    if (totalClipCount > lastClipCount && lastClipCount > 0 && scrollRef.current) {
+      const scrollEl = scrollRef.current;
+      const projectDuration = currentProject?.durationBars ?? 0;
+      const targetX = (projectDuration - 1) * BEATS_PER_BAR * PX_PER_BEAT * zoomLevel;
+      const viewportWidth = scrollEl.clientWidth;
+      const currentScrollX = scrollEl.scrollLeft;
+      
+      if (targetX >= currentScrollX + viewportWidth || targetX < currentScrollX) {
+        scrollEl.scrollTo({
+          left: targetX,
+          behavior: 'smooth'
+        });
+      }
+    }
+    setLastClipCount(totalClipCount);
+  }, [totalClipCount, lastClipCount, currentProject?.durationBars, zoomLevel]);
 
   const previewTracks = useMemo(() => {
     if (!hasTracks) {
@@ -482,18 +526,25 @@ export function TimelinePanel({
     };
   }, []);
 
-  const arrangementMarkers = arrangement.map((section) => (
-    <div
-      key={section.id}
-      className="absolute top-0 h-5 overflow-hidden rounded-sm border border-white/10 bg-black/20 px-2 text-[10px] uppercase tracking-[0.16em] text-foreground/70"
-      style={{
-        left: `${(section.startBar - 1) * (timelineWidth / Math.max(timelineBarCount, 1)) + 6}px`,
-        width: `${Math.max(54, section.length * (timelineWidth / Math.max(timelineBarCount, 1)) - 12)}px`
-      }}
-    >
-      <span className="block truncate leading-5">{section.type}</span>
-    </div>
-  ));
+  const pixelsPerBeat = PX_PER_BEAT * zoomLevel;
+  
+  const arrangementMarkers = arrangement.map((section) => {
+    const sectionStartX = (section.startBar - 1) * BEATS_PER_BAR * pixelsPerBeat;
+    const sectionWidth = section.length * BEATS_PER_BAR * pixelsPerBeat;
+    
+    return (
+      <div
+        key={section.id}
+        className="absolute top-0 h-5 overflow-hidden rounded-sm border border-white/10 bg-black/20 px-2 text-[10px] uppercase tracking-[0.16em] text-foreground/70"
+        style={{
+          left: `${sectionStartX + 6}px`,
+          width: `${Math.max(54, sectionWidth - 12)}px`
+        }}
+      >
+        <span className="block truncate leading-5">{section.type}</span>
+      </div>
+    );
+  });
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-[linear-gradient(180deg,#212429,#141518)]">
