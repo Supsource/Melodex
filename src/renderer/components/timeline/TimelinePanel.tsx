@@ -616,6 +616,8 @@ export function TimelinePanel({
                       tracks={visibleTrackSlice}
                       startIndex={visibleTracks.startIndex}
                       scrollY={scrollY}
+                      selectedTrackId={null}
+                      onSelectTrack={() => {}}
                     />
                   </div>
                 </div>
