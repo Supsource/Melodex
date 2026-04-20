@@ -1,8 +1,8 @@
 import { useMemo } from 'react';
 
 import { normalizeArrangement } from '@common/project';
-import type { ArrangementSection, MusicProject, Section } from '@common/types';
-import { LANE_INSET_PX, RULER_HEIGHT_PX, pixelsPerBar } from './timelineMath';
+import type { MusicProject } from '@common/types';
+import { BEATS_PER_BAR, LANE_INSET_PX, PX_PER_BEAT, RULER_HEIGHT_PX } from './timelineMath';
 
 interface TimelineGridProps {
   project: MusicProject;
@@ -10,7 +10,11 @@ interface TimelineGridProps {
   zoomLevel: number;
 }
 
-const SECTION_HIGHLIGHT_COLORS: Record<ArrangementSection, string> = {
+const BAR_LINE_COLOR = 'rgba(255,255,255,0.15)';
+const BEAT_LINE_COLOR = 'rgba(255,255,255,0.05)';
+const BACKGROUND_COLOR = '#0e0e0e';
+
+const SECTION_HIGHLIGHT_COLORS: Record<string, string> = {
   intro: 'rgba(255,255,255,0)',
   verse: 'rgba(132, 164, 220, 0.08)',
   chorus: 'rgba(164, 214, 134, 0.08)',
@@ -18,82 +22,63 @@ const SECTION_HIGHLIGHT_COLORS: Record<ArrangementSection, string> = {
   outro: 'rgba(255,255,255,0)',
   build: 'rgba(255, 180, 100, 0.08)',
   break: 'rgba(100, 180, 220, 0.08)'
-}
+};
 
 export function TimelineGrid({ project, totalBars, zoomLevel }: TimelineGridProps) {
-  const barWidth = pixelsPerBar(zoomLevel);
-  const beatWidth = barWidth / 4;
-  const subWidth = beatWidth / 4;
-  const totalWidth = totalBars * barWidth;
-  const showBeatLines = beatWidth >= 12;
-  const showSubdivisions = subWidth >= 6;
-  const bars = useMemo(
-    () => Array.from({ length: totalBars }, (_, index) => index + 1),
-    [totalBars]
+  const pixelsPerBeat = PX_PER_BEAT * zoomLevel;
+  const totalBeats = totalBars * BEATS_PER_BAR;
+  const timelineWidth = totalBeats * pixelsPerBeat;
+  
+  const beats = useMemo(
+    () => Array.from({ length: totalBeats }, (_, index) => index),
+    [totalBeats]
   );
+  
   const arrangement = useMemo(() => normalizeArrangement(project), [project]);
 
   return (
     <div 
       className="pointer-events-none absolute inset-y-0 overflow-hidden" 
-      style={{ left: `${LANE_INSET_PX}px`, width: `${totalWidth}px`, zIndex: 0 }}
+      style={{ 
+        left: `${LANE_INSET_PX}px`, 
+        width: `${timelineWidth}px`, 
+        zIndex: 0,
+        backgroundColor: BACKGROUND_COLOR
+      }}
     >
-      <div className="absolute inset-y-0 left-0 w-px bg-white/[0.12]" />
-
-      {arrangement.map((section) => (
-        <div
-          key={section.id}
-          className="absolute"
-          style={{
-            left: `${(section.startBar - 1) * barWidth}px`,
-            top: `${RULER_HEIGHT_PX}px`,
-            width: `${Math.max(barWidth, section.length * barWidth)}px`,
-            bottom: 0,
-            background: `linear-gradient(180deg, ${SECTION_HIGHLIGHT_COLORS[section.type]}, rgba(0,0,0,0))`
-          }}
-        />
-      ))}
-
-      {bars.map((bar) => {
-        const barStart = (bar - 1) * barWidth;
-
+      {arrangement.map((section) => {
+        const sectionStartBeat = (section.startBar - 1) * BEATS_PER_BAR;
+        const sectionLengthBeats = section.length * BEATS_PER_BAR;
+        
         return (
-          <div key={`bar-${bar}`}>
-            <div
-              className="absolute inset-y-0"
-              style={{
-                left: `${barStart}px`,
-                width: '1px',
-                backgroundColor: 'rgba(255,255,255,0.12)'
-              }}
-            />
-            {showBeatLines
-              ? [1, 2, 3].map((beat) => (
-                  <div
-                    key={`beat-${bar}-${beat}`}
-                    className="absolute inset-y-0"
-                    style={{
-                      left: `${barStart + beat * beatWidth}px`,
-                      width: '1px',
-                      backgroundColor: 'rgba(255,255,255,0.06)'
-                    }}
-                  />
-                ))
-              : null}
-            {showSubdivisions && showBeatLines
-              ? [0.25, 0.5, 0.75].map((fraction) => (
-                  <div
-                    key={`sub-${bar}-${fraction}`}
-                    className="absolute inset-y-0"
-                    style={{
-                      left: `${barStart + fraction * barWidth}px`,
-                      width: '1px',
-                      backgroundColor: 'rgba(255,255,255,0.02)'
-                    }}
-                  />
-                ))
-              : null}
-          </div>
+          <div
+            key={section.id}
+            className="absolute"
+            style={{
+              left: `${sectionStartBeat * pixelsPerBeat}px`,
+              top: `${RULER_HEIGHT_PX}px`,
+              width: `${Math.max(pixelsPerBeat, sectionLengthBeats * pixelsPerBeat)}px`,
+              bottom: 0,
+              background: `linear-gradient(180deg, ${SECTION_HIGHLIGHT_COLORS[section.type] || 'rgba(255,255,255,0)'}, rgba(0,0,0,0))`
+            }}
+          />
+        );
+      })}
+
+      {beats.map((beatIndex) => {
+        const isBar = beatIndex % BEATS_PER_BAR === 0;
+        const x = beatIndex * pixelsPerBeat;
+        
+        return (
+          <div
+            key={`beat-${beatIndex}`}
+            className="absolute inset-y-0"
+            style={{
+              left: `${x}px`,
+              width: '1px',
+              backgroundColor: isBar ? BAR_LINE_COLOR : BEAT_LINE_COLOR
+            }}
+          />
         );
       })}
     </div>

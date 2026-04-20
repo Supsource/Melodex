@@ -1,14 +1,16 @@
 import { getProjectLength } from '@common/project';
 import type { MusicProject } from '@common/types';
 
-export const TIMELINE_BASE_PIXELS_PER_BAR = 112;
+export const PX_PER_BEAT = 40;
+export const BEATS_PER_BAR = 4;
 export const TIMELINE_MIN_ZOOM = 0.5;
 export const TIMELINE_MAX_ZOOM = 4;
 export const TRACK_HEADER_WIDTH = 170;
-export const TRACK_ROW_HEIGHT_PX = 44;
+export const TRACK_ROW_HEIGHT_PX = 64;
 export const RULER_HEIGHT_PX = 44;
 export const LANE_INSET_PX = 0;
 export const MAX_VISIBLE_GRID_LINES = 120;
+export const TIMELINE_BASE_PIXELS_PER_BAR = PX_PER_BEAT * BEATS_PER_BAR;
 
 export enum GridResolution {
   BAR = 'bar',
@@ -49,33 +51,28 @@ export function getGridResolution(zoomLevel: number): GridResolution {
 }
 
 export function pixelsPerBar(zoomLevel: number): number {
-  return TIMELINE_BASE_PIXELS_PER_BAR * zoomLevel;
+  return BEATS_PER_BAR * PX_PER_BEAT * zoomLevel;
 }
 
 export function resolutionToBarStep(project: MusicProject, resolution: GridResolution): number {
-  const signature = parseTimeSignature(project.timeSignature);
-  const beatsPerBar = signature.beatsPerBar;
-
   switch (resolution) {
     case GridResolution.BAR:
       return 1;
     case GridResolution.BEAT:
-      return 1 / beatsPerBar;
+      return 1 / BEATS_PER_BAR;
     case GridResolution.HALF_BEAT:
-      return 1 / (beatsPerBar * 2);
+      return 1 / (BEATS_PER_BAR * 2);
     case GridResolution.QUARTER_BEAT:
-      return 1 / (beatsPerBar * subdivisionCount(signature.beatUnit));
+      return 1 / (BEATS_PER_BAR * 4);
   }
 }
 
 export function pixelsPerBeat(project: MusicProject, zoomLevel: number): number {
-  const signature = parseTimeSignature(project.timeSignature);
-  return pixelsPerBar(zoomLevel) / signature.beatsPerBar;
+  return PX_PER_BEAT * zoomLevel;
 }
 
 export function pixelsPerStep(project: MusicProject, zoomLevel: number): number {
-  const signature = parseTimeSignature(project.timeSignature);
-  return pixelsPerBeat(project, zoomLevel) / subdivisionCount(signature.beatUnit);
+  return (PX_PER_BEAT * zoomLevel) / 4;
 }
 
 export function pixelsPerResolution(
@@ -113,19 +110,18 @@ export function getAdaptiveGridResolution(
   zoomLevel: number,
   viewportWidth: number
 ): GridResolution {
-  let resolution = getGridResolution(zoomLevel);
-  let lineSpacing = pixelsPerResolution(project, zoomLevel, resolution);
-
-  while (
-    resolution !== GridResolution.BAR &&
-    lineSpacing > 0 &&
-    viewportWidth / lineSpacing > MAX_VISIBLE_GRID_LINES
-  ) {
-    resolution = coarsenGridResolution(resolution);
-    lineSpacing = pixelsPerResolution(project, zoomLevel, resolution);
+  const pxPerBeat = PX_PER_BEAT * zoomLevel;
+  
+  if (pxPerBeat * BEATS_PER_BAR >= 24) {
+    return GridResolution.QUARTER_BEAT;
   }
-
-  return resolution;
+  if (pxPerBeat * 2 >= 24) {
+    return GridResolution.HALF_BEAT;
+  }
+  if (pxPerBeat >= 18) {
+    return GridResolution.BEAT;
+  }
+  return GridResolution.BAR;
 }
 
 export function totalTimelineWidth(project: MusicProject, zoomLevel: number, totalBars = getProjectLength(project) + 32): number {
@@ -141,16 +137,21 @@ export function barLengthToWidth(barLength: number, zoomLevel: number): number {
 }
 
 export function xToBar(x: number, zoomLevel: number): number {
-  return Math.floor(x / pixelsPerBar(zoomLevel)) + 1;
+  const pxPerBeat = PX_PER_BEAT * zoomLevel;
+  const beat = x / pxPerBeat;
+  return Math.floor(beat / BEATS_PER_BAR) + 1;
 }
 
 export function xToBarPosition(x: number, zoomLevel: number): number {
-  return x / pixelsPerBar(zoomLevel) + 1;
+  const pxPerBeat = PX_PER_BEAT * zoomLevel;
+  const beat = x / pxPerBeat;
+  return beat / BEATS_PER_BAR + 1;
 }
 
 export function snapBar(project: MusicProject, rawBar: number, zoomLevel: number, viewportWidth = 0): number {
-  const resolution = getAdaptiveGridResolution(project, zoomLevel, viewportWidth || pixelsPerBar(zoomLevel) * 8);
-  const step = resolutionToBarStep(project, resolution);
+  const pxPerBeat = PX_PER_BEAT * zoomLevel;
+  const viewportBeats = (viewportWidth || pxPerBeat * 8) / pxPerBeat;
+  const step = 1 / Math.max(1, Math.floor(viewportBeats / 8));
   return Math.max(1, Number((Math.round((rawBar - 1) / step) * step + 1).toFixed(3)));
 }
 
