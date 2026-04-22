@@ -6,17 +6,9 @@ import { getProjectLength } from '@common/project';
 import type { AudioEngineMode, AudioInstrumentId, AudioPlaybackState, MusicProject, Track } from '@common/types';
 import { getToneTransport, resumeNativeAudioContext } from '../../audio/engine/audioContext';
 import { instrumentManager } from '../../audio/engine/instrumentManager';
-import {
-  buildVoiceMap,
-  disposeVoice,
-  prepareVoiceInstrument,
-  triggerVoiceAttack,
-  triggerVoiceRelease,
-  type TrackVoice
-} from './audioGraph';
+import { transportPositionToBars } from '@common/timeCoordinates';
+import { buildVoiceMap, disposeVoice, prepareVoiceInstrument, triggerVoiceAttack, triggerVoiceRelease, type TrackVoice } from './audioGraph';
 import { getDesktopApi } from '../lib/ipc';
-
-const PLAYHEAD_POLL_INTERVAL_MS = 50;
 
 function voiceMode(voices: Iterable<TrackVoice>): AudioEngineMode {
   void voices;
@@ -37,6 +29,8 @@ class AudioEngine {
   private scheduledEventIds: number[] = [];
 
   private playheadInterval: number | null = null;
+
+  private playheadRafId: number | null = null;
 
   private state: AudioPlaybackState = {
     isReady: false,
@@ -97,18 +91,15 @@ class AudioEngine {
     return this.buildTrackVoices(project);
   }
 
-  private clearPlayheadInterval(): void {
-    if (this.playheadInterval !== null) {
-      window.clearInterval(this.playheadInterval);
-      this.playheadInterval = null;
-    }
-  }
-
   private syncPlayhead(project: MusicProject): void {
     this.clearPlayheadInterval();
     const projectLength = getProjectLength(project);
 
-    this.playheadInterval = window.setInterval(() => {
+    const tick = () => {
+      if (this.transport.state !== 'started') {
+        return;
+      }
+
       const currentTimeSeconds = this.transport.seconds;
       const currentPlayhead = currentTimeSeconds / barsToSeconds(1, project.bpm);
 
@@ -121,9 +112,28 @@ class AudioEngine {
         ...this.state,
         currentPlayhead,
         currentTimeSeconds,
-        isPlaying: this.transport.state === 'started'
+        isPlaying: true
       });
-    }, PLAYHEAD_POLL_INTERVAL_MS);
+
+      if (this.transport.state === 'started') {
+        this.playheadRafId = requestAnimationFrame(tick);
+      }
+    };
+
+    if (this.transport.state === 'started') {
+      this.playheadRafId = requestAnimationFrame(tick);
+    }
+  }
+
+  private clearPlayheadInterval(): void {
+    if (this.playheadInterval !== null) {
+      window.clearInterval(this.playheadInterval);
+      this.playheadInterval = null;
+    }
+    if (this.playheadRafId !== null) {
+      cancelAnimationFrame(this.playheadRafId);
+      this.playheadRafId = null;
+    }
   }
 
   private publish(state: AudioPlaybackState): void {
