@@ -3610,7 +3610,7 @@ function mergeClips(existing: MidiClip[], incoming: MidiClip[], targetSections?:
   }
 
   const keep = existing.filter((clip) => !targetSections.includes(clip.section));
-  return [...keep, ...incoming].sort((a, b) => a.barStart - b.barStart);
+  return [...keep, ...incoming].sort((a, b) => a.startBar - b.startBar);
 }
 
 function stripSyntheticEmptyClips(project: MusicProject): MusicProject {

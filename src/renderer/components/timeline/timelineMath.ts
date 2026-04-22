@@ -1,5 +1,6 @@
 import { getProjectLength } from '@common/project';
 import type { MusicProject } from '@common/types';
+import type { GridSize } from '@/hooks/useTimelineStore';
 
 export const PX_PER_BEAT = 40;
 export const BEATS_PER_BAR = 4;
@@ -148,11 +149,17 @@ export function xToBarPosition(x: number, zoomLevel: number): number {
   return beat / BEATS_PER_BAR + 1;
 }
 
-export function snapBar(project: MusicProject, rawBar: number, zoomLevel: number, viewportWidth = 0): number {
-  const pxPerBeat = PX_PER_BEAT * zoomLevel;
-  const viewportBeats = (viewportWidth || pxPerBeat * 8) / pxPerBeat;
-  const step = 1 / Math.max(1, Math.floor(viewportBeats / 8));
-  return Math.max(1, Number((Math.round((rawBar - 1) / step) * step + 1).toFixed(3)));
+export function snapBar(
+  rawBar: number,
+  gridSize: GridSize = 1,
+  zoomLevel: number = 1
+): number {
+  const step = gridSize;
+  return Math.max(0, Number((Math.round(rawBar / step) * step).toFixed(4)));
+}
+
+export function snapBarToGrid(bar: number, gridSizeBars: number): number {
+  return Math.max(0, snapBar(bar, gridSizeBars as GridSize));
 }
 
 export interface VisibleBarRange {
@@ -197,8 +204,4 @@ export function visibleTrackRange(
 
 export function snapToGrid(position: number, gridSizeBars: number): number {
   return Math.round(position / gridSizeBars) * gridSizeBars;
-}
-
-export function snapBarToGrid(bar: number, gridSizeBars: number): number {
-  return Math.max(1, snapToGrid(bar, gridSizeBars));
 }
