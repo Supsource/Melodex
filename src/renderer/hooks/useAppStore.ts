@@ -466,8 +466,8 @@ function normalizeProjectClips(project: MusicProject | null): MusicProject | nul
       normalizeClip(syncClipFields({
         ...clip,
         trackId: clip.trackId || track.id,
-        startBar: typeof clip.startBar === 'number' ? clip.startBar : clip.barStart,
-        length: typeof clip.length === 'number' ? clip.length : clip.lengthBars ?? clip.barLength
+        startBar: typeof clip.startBar === 'number' ? clip.startBar : (clip.barStart ?? 1),
+        length: typeof clip.length === 'number' ? clip.length : (clip.lengthBars ?? clip.barLength ?? 1)
       }), track.id, project)
     );
 
