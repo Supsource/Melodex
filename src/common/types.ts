@@ -119,12 +119,15 @@ export interface Clip {
   id: string;
   trackId: string;
   sectionId?: string;
-  startBar: number;
-  length?: number;
   section: ArrangementSection;
+  startBar: number;
   lengthBars: number;
-  barStart: number;
-  barLength: number;
+  /** @deprecated Use startBar */
+  barStart?: number;
+  /** @deprecated Use lengthBars */
+  barLength?: number;
+  /** @deprecated Use lengthBars */
+  length?: number;
   pattern: string;
   notes: MidiNoteEvent[];
   updatedAt: string;
