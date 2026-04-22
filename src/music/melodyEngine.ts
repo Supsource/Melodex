@@ -150,21 +150,36 @@ function generateMotif(
   chordTones: number[],
   octaveRange: [number, number],
   token: string,
-  section: string
+  section: string,
+  sectionType: string = 'verse'
 ): MotifInterval[] {
-  const cacheKey = `motif:${section}`;
+  const cacheKey = `motif:${section}:${sectionType}`;
   const cached = _motifCache.get(cacheKey);
   if (cached) {
     return cached;
   }
 
-  const motifLength = deterministicRange(`${token}:motif-length:${section}`, 3, 6);
+  const sectionComplexity: Record<string, number> = {
+    intro: 3,
+    verse: 4,
+    chorus: 5,
+    bridge: 4,
+    outro: 3,
+    build: 4,
+    break: 3
+  };
+  const motifLength = deterministicRange(`${token}:motif-length:${section}`, 
+    sectionComplexity[sectionType] ?? 4, 
+    sectionComplexity[sectionType] ?? 4
+  );
   const length = Math.floor(clamp(motifLength, 3, 5));
 
   const motif: MotifInterval[] = [];
   let lastInterval = 0;
 
   for (let i = 0; i < length; i++) {
+    const beatPosition = i;
+    const isStrongBeat = beatPosition === 0;
     const isStepwise = deterministicUnit(`${token}:stepwise:${section}:${i}`) < 0.70;
     const maxJump = isStepwise ? 2 : 5;
     const direction = deterministicUnit(`${token}:direction:${section}:${i}`) > 0.5 ? 1 : -1;
@@ -175,6 +190,11 @@ function generateMotif(
       const chordPitch = chordTones[Math.floor(chordIndex)] ?? chordTones[0] ?? 60;
       const rootScale = scaleNotes.find(n => Math.abs(n - chordPitch) < 12) ?? scaleNotes[0] ?? 60;
       interval = chordPitch - rootScale;
+    } else if (isStrongBeat && chordTones.length > 0) {
+      const chordIndex = deterministicRange(`${token}:chord-beat:${section}:${i}`, 0, chordTones.length);
+      const chordPitch = chordTones[Math.floor(chordIndex)] ?? chordTones[0] ?? 60;
+      const rootScale = scaleNotes.find(n => n >= chordPitch - 12 && n <= chordPitch + 12) ?? scaleNotes[0] ?? 60;
+      interval = chordPitch - rootScale;
     } else {
       const stepSize = deterministicRange(`${token}:step:${section}:${i}`, 0, maxJump + 1);
       interval = lastInterval + Math.round(stepSize) * direction;
@@ -184,9 +204,7 @@ function generateMotif(
       }
     }
 
-    const duration = i === length - 1
-      ? deterministicRange(`${token}:duration-last:${section}`, 0.5, 1)
-      : deterministicRange(`${token}:duration:${section}:${i}`, 0.25, 0.75);
+    const duration = selectNoteDuration(token, section, i, sectionType);
 
     motif.push({ interval: clamp(interval, -12, 12), duration: clamp(duration, 0.25, 1) });
     lastInterval = interval;
@@ -196,11 +214,41 @@ function generateMotif(
   return motif;
 }
 
+function selectNoteDuration(
+  token: string, 
+  section: string, 
+  noteIndex: number,
+  sectionType: string = 'verse'
+): number {
+  const beatPosition = noteIndex % 4;
+  const isLastNote = noteIndex === 0;
+  
+  if (isLastNote) {
+    return deterministicRange(`${token}:duration-last:${section}`, 0.75, 1.0);
+  }
+
+  if (beatPosition === 0 || beatPosition === 2) {
+    const rand = deterministicUnit(`${token}:dur-strong:${section}:${noteIndex}`);
+    if (rand < 0.5) return 1.0;
+    if (rand < 0.85) return 0.75;
+    return 0.5;
+  }
+
+  const rand = deterministicUnit(`${token}:dur-weak:${section}:${noteIndex}`);
+  if (rand < 0.35) return 0.5;
+  if (rand < 0.65) return 0.75;
+  if (rand < 0.85) return 0.25;
+  return 1.0;
+}
+
+type VariationType = 'rhythm' | 'inversion' | 'delete' | 'lastNote' | 'rhythmShift' | 'octaveShift';
+
 function applyVariation(
   motif: MotifInterval[],
-  variationType: 'rhythm' | 'inversion' | 'delete',
+  variationType: VariationType,
   token: string,
-  index: number
+  index: number,
+  chordTones: number[] = []
 ): MotifInterval[] {
   const seed = `${token}:variation:${variationType}:${index}`;
 
@@ -211,6 +259,37 @@ function applyVariation(
 
   if (variationType === 'inversion') {
     return motif.map(m => ({ ...m, interval: -m.interval }));
+  }
+
+  if (variationType === 'lastNote' && motif.length > 1 && chordTones.length > 0) {
+    const lastIdx = motif.length - 1;
+    const chordIndex = deterministicRange(`${seed}:chord-last`, 0, chordTones.length);
+    const targetChordNote = chordTones[Math.floor(chordIndex)] ?? chordTones[0] ?? 0;
+    const currentInterval = motif[lastIdx]?.interval ?? 0;
+    return motif.map((m, i) => {
+      if (i === lastIdx) {
+        return { ...m, interval: targetChordNote % 12 };
+      }
+      return m;
+    });
+  }
+
+  if (variationType === 'rhythmShift') {
+    return motif.map((m, i) => {
+      if (i === 0) return m;
+      const shiftFactor = deterministicUnit(`${seed}:shift:${i}`) > 0.5 ? 0.75 : 1.25;
+      return { ...m, duration: clamp(m.duration * shiftFactor, 0.25, 1.0) };
+    });
+  }
+
+  if (variationType === 'octaveShift') {
+    const shiftOctave = deterministicUnit(`${seed}:octave`) > 0.5 ? 12 : -12;
+    return motif.map((m, i) => {
+      if (i === 0) return m;
+      return deterministicUnit(`${seed}:apply:${i}`) > 0.7 
+        ? { ...m, interval: m.interval + shiftOctave }
+        : m;
+    });
   }
 
   return motif.map((m, i) => ({
