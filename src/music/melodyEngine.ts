@@ -29,7 +29,7 @@ const RHYTHM_PATTERNS: Record<string, number[]> = {
 type ScaleType = 'major' | 'minor' | 'dorian' | 'phrygian' | 'lydian';
 type Density = 'low' | 'medium' | 'high';
 type Contour = 'ascending' | 'descending' | 'arch' | 'wave';
-type PhraseStructure = 'A' | "A'" | 'B';
+type PhraseStructure = 'A' | "A'" | 'B' | 'A2';
 type MoodType = 'chill' | 'focused' | 'emotional' | 'energetic';
 
 export interface MotifInterval {
@@ -53,6 +53,7 @@ export interface GenerateMelodyParams {
   density: Density;
   octaveRange?: [number, number];
   token: string;
+  sectionType?: string;
 }
 
 const _motifCache: Map<string, MotifInterval[]> = new Map();
@@ -150,21 +151,36 @@ function generateMotif(
   chordTones: number[],
   octaveRange: [number, number],
   token: string,
-  section: string
+  section: string,
+  sectionType: string = 'verse'
 ): MotifInterval[] {
-  const cacheKey = `motif:${section}`;
+  const cacheKey = `motif:${section}:${sectionType}`;
   const cached = _motifCache.get(cacheKey);
   if (cached) {
     return cached;
   }
 
-  const motifLength = deterministicRange(`${token}:motif-length:${section}`, 3, 6);
+  const sectionComplexity: Record<string, number> = {
+    intro: 3,
+    verse: 4,
+    chorus: 5,
+    bridge: 4,
+    outro: 3,
+    build: 4,
+    break: 3
+  };
+  const motifLength = deterministicRange(`${token}:motif-length:${section}`, 
+    sectionComplexity[sectionType] ?? 4, 
+    sectionComplexity[sectionType] ?? 4
+  );
   const length = Math.floor(clamp(motifLength, 3, 5));
 
   const motif: MotifInterval[] = [];
   let lastInterval = 0;
 
   for (let i = 0; i < length; i++) {
+    const beatPosition = i;
+    const isStrongBeat = beatPosition === 0;
     const isStepwise = deterministicUnit(`${token}:stepwise:${section}:${i}`) < 0.70;
     const maxJump = isStepwise ? 2 : 5;
     const direction = deterministicUnit(`${token}:direction:${section}:${i}`) > 0.5 ? 1 : -1;
@@ -175,6 +191,11 @@ function generateMotif(
       const chordPitch = chordTones[Math.floor(chordIndex)] ?? chordTones[0] ?? 60;
       const rootScale = scaleNotes.find(n => Math.abs(n - chordPitch) < 12) ?? scaleNotes[0] ?? 60;
       interval = chordPitch - rootScale;
+    } else if (isStrongBeat && chordTones.length > 0) {
+      const chordIndex = deterministicRange(`${token}:chord-beat:${section}:${i}`, 0, chordTones.length);
+      const chordPitch = chordTones[Math.floor(chordIndex)] ?? chordTones[0] ?? 60;
+      const rootScale = scaleNotes.find(n => n >= chordPitch - 12 && n <= chordPitch + 12) ?? scaleNotes[0] ?? 60;
+      interval = chordPitch - rootScale;
     } else {
       const stepSize = deterministicRange(`${token}:step:${section}:${i}`, 0, maxJump + 1);
       interval = lastInterval + Math.round(stepSize) * direction;
@@ -184,9 +205,7 @@ function generateMotif(
       }
     }
 
-    const duration = i === length - 1
-      ? deterministicRange(`${token}:duration-last:${section}`, 0.5, 1)
-      : deterministicRange(`${token}:duration:${section}:${i}`, 0.25, 0.75);
+    const duration = selectNoteDuration(token, section, i, sectionType);
 
     motif.push({ interval: clamp(interval, -12, 12), duration: clamp(duration, 0.25, 1) });
     lastInterval = interval;
@@ -196,11 +215,41 @@ function generateMotif(
   return motif;
 }
 
+function selectNoteDuration(
+  token: string, 
+  section: string, 
+  noteIndex: number,
+  sectionType: string = 'verse'
+): number {
+  const beatPosition = noteIndex % 4;
+  const isLastNote = noteIndex === 0;
+  
+  if (isLastNote) {
+    return deterministicRange(`${token}:duration-last:${section}`, 0.75, 1.0);
+  }
+
+  if (beatPosition === 0 || beatPosition === 2) {
+    const rand = deterministicUnit(`${token}:dur-strong:${section}:${noteIndex}`);
+    if (rand < 0.5) return 1.0;
+    if (rand < 0.85) return 0.75;
+    return 0.5;
+  }
+
+  const rand = deterministicUnit(`${token}:dur-weak:${section}:${noteIndex}`);
+  if (rand < 0.35) return 0.5;
+  if (rand < 0.65) return 0.75;
+  if (rand < 0.85) return 0.25;
+  return 1.0;
+}
+
+type VariationType = 'rhythm' | 'inversion' | 'delete' | 'lastNote' | 'rhythmShift' | 'octaveShift';
+
 function applyVariation(
   motif: MotifInterval[],
-  variationType: 'rhythm' | 'inversion' | 'delete',
+  variationType: VariationType,
   token: string,
-  index: number
+  index: number,
+  chordTones: number[] = []
 ): MotifInterval[] {
   const seed = `${token}:variation:${variationType}:${index}`;
 
@@ -211,6 +260,37 @@ function applyVariation(
 
   if (variationType === 'inversion') {
     return motif.map(m => ({ ...m, interval: -m.interval }));
+  }
+
+  if (variationType === 'lastNote' && motif.length > 1 && chordTones.length > 0) {
+    const lastIdx = motif.length - 1;
+    const chordIndex = deterministicRange(`${seed}:chord-last`, 0, chordTones.length);
+    const targetChordNote = chordTones[Math.floor(chordIndex)] ?? chordTones[0] ?? 0;
+    const currentInterval = motif[lastIdx]?.interval ?? 0;
+    return motif.map((m, i) => {
+      if (i === lastIdx) {
+        return { ...m, interval: targetChordNote % 12 };
+      }
+      return m;
+    });
+  }
+
+  if (variationType === 'rhythmShift') {
+    return motif.map((m, i) => {
+      if (i === 0) return m;
+      const shiftFactor = deterministicUnit(`${seed}:shift:${i}`) > 0.5 ? 0.75 : 1.25;
+      return { ...m, duration: clamp(m.duration * shiftFactor, 0.25, 1.0) };
+    });
+  }
+
+  if (variationType === 'octaveShift') {
+    const shiftOctave = deterministicUnit(`${seed}:octave`) > 0.5 ? 12 : -12;
+    return motif.map((m, i) => {
+      if (i === 0) return m;
+      return deterministicUnit(`${seed}:apply:${i}`) > 0.7 
+        ? { ...m, interval: m.interval + shiftOctave }
+        : m;
+    });
   }
 
   return motif.map((m, i) => ({
@@ -232,13 +312,55 @@ function buildPhrase(
   }
 
   if (structure === "A'") {
-    const variationType = deterministicUnit(`${token}:var:${phraseIndex}`) < 0.33
-      ? 'rhythm'
-      : deterministicUnit(`${token}:var:${phraseIndex}`) < 0.66
-        ? 'inversion'
-        : 'delete';
+    const rand = deterministicUnit(`${token}:var:${phraseIndex}`);
+    let variationType: VariationType;
+    
+    if (rand < 0.25) {
+      variationType = 'lastNote';
+    } else if (rand < 0.50) {
+      variationType = 'rhythmShift';
+    } else if (rand < 0.70) {
+      variationType = 'rhythm';
+    } else if (rand < 0.85) {
+      variationType = 'inversion';
+    } else {
+      variationType = 'delete';
+    }
 
-    return applyVariation(motif, variationType, token, phraseIndex);
+    return applyVariation(motif, variationType, token, phraseIndex, chordTones);
+  }
+
+  if (structure === 'A' + String.fromCharCode(39) + String.fromCharCode(39)) {
+    const rand = deterministicUnit(`${token}:var2:${phraseIndex}`);
+    let variationType: VariationType;
+    
+    if (rand < 0.4) {
+      variationType = 'lastNote';
+    } else if (rand < 0.7) {
+      variationType = 'rhythmShift';
+    } else {
+      variationType = 'octaveShift';
+    }
+
+    const varied = applyVariation(motif, variationType, token, phraseIndex, chordTones);
+    
+    const lastIdx = varied.length - 1;
+    if (lastIdx >= 0 && chordTones.length > 0) {
+      const chordIndex = deterministicRange(`${token}:resolve:${phraseIndex}`, 0, chordTones.length);
+      const targetNote = chordTones[Math.floor(chordIndex)] ?? chordTones[0] ?? 60;
+      const currentNote = varied[lastIdx];
+      if (currentNote) {
+        const currentInterval = currentNote.interval;
+        const octave = Math.floor(currentInterval / 12);
+        const currentDuration = currentNote.duration ?? 0.75;
+        varied[lastIdx] = { 
+          interval: (targetNote % 12) + octave * 12,
+          duration: currentDuration
+        };
+      }
+    }
+    
+    return varied;
   }
 
   const contrastLength = deterministicRange(`${token}:contrast:${phraseIndex}`, 3, 5);
@@ -253,7 +375,7 @@ function buildPhrase(
       ? (chordTones[0] ?? 60) - (scaleNotes[0] ?? 60)
       : lastInterval + Math.round(stepSize) * direction;
 
-    const duration = deterministicRange(`${token}:dur:${phraseIndex}:${i}`, 0.25, 1);
+    const duration = selectNoteDuration(token, `${phraseIndex}:${i}`, i, 'verse');
     contrast.push({ interval: clamp(interval, -12, 12), duration: clamp(duration, 0.25, 1) });
     lastInterval = interval;
   }
@@ -315,6 +437,42 @@ function resolveTension(pitch: number, chordTones: number[]): number {
   return pitch;
 }
 
+function resolveToTonic(
+  currentPitch: number, 
+  key: string, 
+  scale: string,
+  scaleNotes: number[]
+): number {
+  const NOTE_TO_SEMITONE: Record<string, number> = {
+    C: 0, 'C#': 1, Db: 1, D: 2, 'D#': 3, Eb: 3,
+    E: 4, F: 5, 'F#': 6, Gb: 6, G: 7, 'G#': 8,
+    Ab: 8, A: 9, 'A#': 10, Bb: 10, B: 11
+  };
+  
+  const tonic = key.replace(/\s.*$/, '');
+  const tonicSemitone = NOTE_TO_SEMITONE[tonic] ?? 0;
+  
+  const SCALE_INTERVALS: Record<string, number[]> = {
+    major: [0, 2, 4, 5, 7, 9, 11],
+    minor: [0, 2, 3, 5, 7, 8, 10],
+    dorian: [0, 2, 3, 5, 7, 9, 10],
+    phrygian: [0, 1, 3, 5, 7, 8, 10],
+    lydian: [0, 2, 4, 6, 7, 9, 11]
+  };
+  
+  const intervals = SCALE_INTERVALS[scale] ?? SCALE_INTERVALS.major ?? [0, 2, 4, 5, 7, 9, 11];
+  const rootNote = 12 * 5 + tonicSemitone;
+  const thirdNote = rootNote + (intervals[2] ?? 4);
+  
+  const targetNotes = [rootNote, thirdNote];
+  const nearest = targetNotes.reduce((closest, target) =>
+    Math.abs(target - currentPitch) < Math.abs(closest - currentPitch) ? target : closest
+  , rootNote);
+  
+  const octave = Math.floor(currentPitch / 12);
+  return nearest + octave * 12;
+}
+
 function humanize(notes: Note[], token: string): Note[] {
   return notes.map((note, i) => {
     const velocityDelta = (deterministicUnit(`${token}:vel:${i}`) - 0.5) * 0.2;
@@ -346,18 +504,36 @@ export function generateMelody(params: GenerateMelodyParams): Note[] {
     mood,
     density,
     octaveRange = [MIN_OCTAVE, MAX_OCTAVE],
-    token
+    token,
+    sectionType = 'verse'
   } = params;
+
+  const sectionModifiers: Record<string, { complexity: number; octaveShift: number; densityMult: number; velocityBase: number }> = {
+    intro: { complexity: 3, octaveShift: 0, densityMult: 0.6, velocityBase: 0.65 },
+    verse: { complexity: 4, octaveShift: 0, densityMult: 1.0, velocityBase: 0.75 },
+    chorus: { complexity: 5, octaveShift: 1, densityMult: 1.2, velocityBase: 0.82 },
+    bridge: { complexity: 4, octaveShift: -1, densityMult: 0.85, velocityBase: 0.7 },
+    outro: { complexity: 3, octaveShift: 0, densityMult: 0.5, velocityBase: 0.6 },
+    build: { complexity: 4, octaveShift: 0, densityMult: 1.1, velocityBase: 0.78 },
+    break: { complexity: 3, octaveShift: 0, densityMult: 0.7, velocityBase: 0.65 }
+  };
+  
+  const defaultModifier = { complexity: 4, octaveShift: 0, densityMult: 1.0, velocityBase: 0.75 };
+  const modifier = sectionModifiers[sectionType] ?? defaultModifier;
+  const adjustedOctaveRange: [number, number] = [
+    octaveRange[0] + modifier.octaveShift,
+    octaveRange[1] + modifier.octaveShift
+  ];
 
   const scaleNotes = getScaleNotes(key, scale);
   const scaleDegrees = getScaleDegrees(key, scale);
-  const chordTones = getChordTones(chords[0] ?? 'Cmaj', key, octaveRange[0]);
+  const chordTones = getChordTones(chords[0] ?? 'Cmaj', key, adjustedOctaveRange[0]);
 
   const densityRange = getDensityNotes(density);
   const notesPerBar = deterministicRange(
     `${token}:density`,
-    densityRange.min,
-    densityRange.max
+    densityRange.min * modifier.densityMult,
+    densityRange.max * modifier.densityMult
   );
   const targetNotes = Math.floor(clamp(notesPerBar, densityRange.min, densityRange.max));
 
@@ -365,21 +541,21 @@ export function generateMelody(params: GenerateMelodyParams): Note[] {
   const rhythmPattern = RHYTHM_PATTERNS[rhythmType] ?? RHYTHM_PATTERNS.LOFI;
 
   const contour = selectContour(token, 'main');
-  const sectionStructure: PhraseStructure[] = ['A', "A'", 'B', 'A'];
+  const sectionStructure: PhraseStructure[] = ['A', "A'", 'A', 'A2'];
 
   const allNotes: Note[] = [];
   let currentChordIndex = 0;
 
   for (let bar = 0; bar < bars; bar++) {
     const chordSymbol = chords[currentChordIndex % chords.length] ?? 'Cmaj';
-    const currentChordTones = getChordTones(chordSymbol, key, octaveRange[0]);
+    const currentChordTones = getChordTones(chordSymbol, key, adjustedOctaveRange[0]);
     const chordRoot = currentChordTones[0] ?? 60;
 
     const phraseStructure = sectionStructure[bar % sectionStructure.length] ?? 'A';
     const phraseIndex = Math.floor(bar / 4);
 
     const motifKey = `section:${phraseIndex}`;
-    const baseMotif = generateMotif(scaleNotes, currentChordTones, octaveRange, token, motifKey);
+    const baseMotif = generateMotif(scaleNotes, currentChordTones, adjustedOctaveRange, token, motifKey, sectionType);
     const phrase = buildPhrase(baseMotif, currentChordTones, scaleNotes, phraseStructure, token, phraseIndex);
 
     const pitchSequence = transposeMotifToChord(phrase, chordRoot, scaleNotes, token, bar);
@@ -402,11 +578,16 @@ export function generateMelody(params: GenerateMelodyParams): Note[] {
       );
 
       let finalPitch = beatPitch;
-      if (bar === bars - 1 && i === phrase.length - 1) {
+      
+      if (bar >= bars - 2 && i === phrase.length - 1) {
+        finalPitch = resolveToTonic(beatPitch, key, scale, scaleNotes);
+      } else if (bar === bars - 1 && i === phrase.length - 1) {
         finalPitch = resolveTension(beatPitch, currentChordTones);
       }
 
-      const velocityBase = phraseStructure === "A'" ? 0.6 : 0.75;
+      const velocityBase = phraseStructure.includes('A') && phraseStructure.length > 1 
+        ? modifier.velocityBase 
+        : modifier.velocityBase - 0.1;
       const velocity = deterministicRange(`${token}:vel:${bar}:${i}`, velocityBase - 0.1, velocityBase + 0.1);
 
       allNotes.push({
