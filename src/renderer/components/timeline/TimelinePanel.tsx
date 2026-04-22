@@ -9,6 +9,7 @@ import { useAppStore } from '@/hooks/useAppStore';
 import { useTimelineStore } from '@/hooks/useTimelineStore';
 import { InstrumentPicker } from '../tracks/InstrumentPicker';
 import { LoopRegion } from './LoopRegion';
+import { SnapGuides } from './SnapGuides';
 import { TimeRuler } from './TimeRuler';
 import { TimelineClipsLayer } from './TimelineClipsLayer';
 import { TimelineGrid } from './TimelineGrid';
@@ -165,6 +166,7 @@ export function TimelinePanel({
   const viewportHeight = useTimelineStore((state) => state.viewportHeight);
   const openClipEditor = useTimelineStore((state) => state.openClipEditor);
   const setViewport = useTimelineStore((state) => state.setViewport);
+  const gridSize = useTimelineStore((state) => state.gridSize);
   const currentProject = useAppStore((state) => state.currentProject);
 
   useEffect(() => {
@@ -413,8 +415,8 @@ export function TimelinePanel({
 
       const barWidth = timelineWidth / Math.max(timelineBarCount, 1);
       const rawBar = moveState.startBarStart + deltaX / Math.max(barWidth, 1);
-      const snappedBar = Math.max(1, Math.round(rawBar));
-      const ghostStartBar = Math.max(moveState.minBarStart, Math.min(moveState.maxBarStart, snappedBar));
+      const snappedBar = snapBar(rawBar, gridSize);
+      const ghostStartBar = Math.max(0, Math.min(moveState.maxBarStart, snappedBar));
       const viewportTop = scrollRef.current?.getBoundingClientRect().top ?? 0;
       const trackIndex = Math.max(
         0,
@@ -465,21 +467,22 @@ export function TimelinePanel({
     const handlePointerMove = (event: PointerEvent) => {
       const barWidth = timelineWidth / Math.max(timelineBarCount, 1);
       const rawBarDelta = (event.clientX - resizeState.startPointerX) / Math.max(barWidth, 1);
-      const deltaBars = Math.round(rawBarDelta);
-      const previewBarStart =
+      const deltaBars = snapBar(rawBarDelta, gridSize);
+      const rawPreviewBarStart =
         resizeState.edge === 'start'
-          ? Math.max(resizeState.minBarStart, Math.min(resizeState.maxBarStart, resizeState.startBarStart + deltaBars))
+          ? resizeState.startBarStart + deltaBars
           : resizeState.startBarStart;
+      const previewBarStart = Math.max(0, Math.min(resizeState.maxBarStart, rawPreviewBarStart));
+      const snappedDelta = snapBar(
+        resizeState.edge === 'start' 
+          ? resizeState.startBarStart - previewBarStart + resizeState.startBarLength
+          : resizeState.startBarLength + deltaBars,
+        gridSize
+      );
       const previewBarLength =
         resizeState.edge === 'start'
-          ? Math.max(
-              1,
-              Math.min(
-                resizeState.maxBarLength,
-                resizeState.startBarLength + (resizeState.startBarStart - previewBarStart)
-              )
-            )
-          : Math.min(resizeState.maxBarLength, Math.max(1, resizeState.startBarLength + deltaBars));
+          ? Math.max(0.25, Math.min(resizeState.maxBarLength, snappedDelta))
+          : Math.min(resizeState.maxBarLength, Math.max(0.25, snappedDelta));
 
       setResizeState((current) =>
         current
@@ -694,7 +697,7 @@ export function TimelinePanel({
                     const bounds = event.currentTarget.getBoundingClientRect();
                     const rawBar = xToBarPosition(event.clientX - bounds.left, zoomLevel);
                     const barStart = currentProject 
-                      ? Math.max(1, snapBar(currentProject, rawBar, zoomLevel, viewportWidth))
+                      ? Math.max(1, snapBar(rawBar, gridSize))
                       : Math.max(1, Math.round(rawBar));
                     
                     const viewportTop = event.currentTarget.getBoundingClientRect().top;
@@ -734,7 +737,7 @@ export function TimelinePanel({
                       console.log('[TimelinePanel] Handling click as seek');
                       const bounds = event.currentTarget.getBoundingClientRect();
                       const rawBar = xToBarPosition(event.clientX - bounds.left, zoomLevel);
-                      const nextBar = currentProject ? snapBar(currentProject, rawBar, zoomLevel, viewportWidth) : Math.max(1, rawBar);
+                      const nextBar = currentProject ? snapBar(rawBar, gridSize) : Math.max(1, rawBar);
                       onSelectClip(null);
                       onSeek(Math.max(0, nextBar - 1));
                     }}
@@ -757,6 +760,12 @@ export function TimelinePanel({
                         className="absolute left-0 right-0"
                         style={{ top: RULER_HEIGHT_PX, height: trackContentHeight, zIndex: 1 }}
                       >
+                        {(moveState?.isDragging || resizeState) && (
+                          <SnapGuides
+                            ghostBarStart={moveState?.isDragging ? moveState.ghostStartBar : resizeState?.previewBarStart ?? 0}
+                            ghostBarLength={moveState?.isDragging ? moveState.clipLength : resizeState?.previewBarLength ?? 1}
+                          />
+                        )}
                         <TimelineClipsLayer
                         activeClipId={draggedClipId}
                         ghostClip={ghostClip}
