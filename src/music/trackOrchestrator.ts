@@ -30,6 +30,7 @@ export interface TrackPlan {
   fadeInSection?: ArrangementSection | undefined;
   fadeOutSection?: ArrangementSection | undefined;
   isPrimaryMelody?: boolean;
+  isSecondaryMelody?: boolean;
 }
 
 export interface OrchestrationConfig {
@@ -166,6 +167,7 @@ function getSectionActivity(
     case 'intro':
       if (layer === 'atmosphere') return { active: true, fadeIn: 'intro' };
       if (layer === 'harmony') return { active: true };
+      if (layer === 'melody') return { active: true };
       return { active: false };
 
     case 'verse':
@@ -183,13 +185,27 @@ function getSectionActivity(
       if (layer === 'melody') return { active: true };
       if (layer === 'atmosphere') return { active: true };
       if (layer === 'harmony') return { active: true };
+      if (layer === 'rhythm') return { active: true };
+      if (layer === 'bass') return { active: true };
       return { active: false };
 
     case 'outro':
       if (layer === 'atmosphere') return { active: true, fadeOut: 'outro' };
       if (layer === 'harmony') return { active: true, fadeOut: 'outro' };
+      if (layer === 'melody') return { active: true, fadeOut: 'outro' };
       if (layer === 'rhythm') return { active: false };
       if (layer === 'bass') return { active: true, fadeOut: 'outro' };
+      return { active: false };
+
+    case 'build':
+      if (layer === 'rhythm') return { active: true, fadeIn: 'build' };
+      if (layer === 'bass') return { active: true, fadeIn: 'build' };
+      if (layer === 'melody') return { active: true, fadeIn: 'build' };
+      return { active: true };
+
+    case 'break':
+      if (layer === 'atmosphere') return { active: true };
+      if (layer === 'harmony') return { active: true };
       return { active: false };
 
     default:
@@ -318,18 +334,30 @@ export function orchestrateTracks(config: OrchestrationConfig): { tracks: TrackP
   const harmonyCount = Math.min(6, Math.floor(3 + energy * 3));
   addInstruments('harmony', preferences.harmony, harmonyCount);
 
-  const melodyCount = Math.min(5, Math.floor(2 + energy * 3));
-  addInstruments('melody', preferences.melody, Math.min(melodyCount, 5));
+  const melodyCount = Math.min(2, Math.floor(2 + energy * 2));
+  addInstruments('melody', preferences.melody, Math.min(melodyCount, 2));
 
   const melodyTracks = plannedTracks.filter(t => t.layer === 'melody' && t.sections.includes('chorus'));
   if (melodyTracks.length > 0) {
-    const primaryMelody = melodyTracks.reduce((best, current) => 
-      current.intensity > best.intensity ? current : best
-    );
-    primaryMelody.isPrimaryMelody = true;
-    for (const track of melodyTracks) {
-      if (track !== primaryMelody) {
-        track.intensity = Math.max(0.3, track.intensity * 0.5);
+    const primary = melodyTracks[0];
+    if (primary) {
+      primary.isPrimaryMelody = true;
+      primary.intensity = 1.0;
+    }
+    const PREFERRED_RESPONSE_TYPES: TrackType[] = ['guitar', 'flute', 'synth_lead', 'pluck'];
+    let secondaryMarked = false;
+    for (let i = 1; i < melodyTracks.length; i++) {
+      const track = melodyTracks[i];
+      if (track) {
+        if (!secondaryMarked && (PREFERRED_RESPONSE_TYPES.includes(track.type) || i === 1)) {
+          track.isSecondaryMelody = true;
+          track.isPrimaryMelody = false;
+          track.intensity = 0.6;
+          secondaryMarked = true;
+        } else {
+          track.isPrimaryMelody = false;
+          track.intensity = 0.4;
+        }
       }
     }
   }
@@ -358,7 +386,8 @@ export function orchestrateTracks(config: OrchestrationConfig): { tracks: TrackP
   console.log(`[TrackOrchestrator] Generated ${plannedTracks.length} tracks:`);
   for (const track of plannedTracks) {
     const primaryFlag = track.isPrimaryMelody ? ' [PRIMARY MELODY]' : '';
-    console.log(`  - ${track.name} (${track.type}) [${track.layer}] sections=${track.sections.join(',')}${primaryFlag}`);
+    const secondaryFlag = track.isSecondaryMelody ? ' [SECONDARY MELODY]' : '';
+    console.log(`  - ${track.name} (${track.type}) [${track.layer}] sections=${track.sections.join(',')}${primaryFlag}${secondaryFlag}`);
   }
 
   return {
