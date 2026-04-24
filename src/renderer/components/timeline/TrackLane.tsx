@@ -1,6 +1,7 @@
 import { memo, type MouseEvent, type PointerEvent } from 'react';
 
-import type { MidiClip, Track } from '@common/types';
+import { findSectionAtBar } from '@common/project';
+import type { MidiClip, MusicProject, Track } from '@common/types';
 
 import { LANE_INSET_PX, TRACK_ROW_HEIGHT_PX, xToBar } from './timelineMath';
 import { TimelineClipBlock } from './TimelineClipBlock';
@@ -25,6 +26,8 @@ interface TrackLaneProps {
   projectDurationBars: number;
   track: Track;
   zoomLevel: number;
+  focusProject: MusicProject | null;
+  focusedSectionId: string | null;
 }
 
 export const TrackLane = memo(function TrackLane({
@@ -41,35 +44,39 @@ export const TrackLane = memo(function TrackLane({
   onResizeClipStart,
   projectDurationBars,
   track,
-  zoomLevel
+  zoomLevel,
+  focusProject,
+  focusedSectionId
 }: TrackLaneProps) {
   const handleLanePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
     const target = event.target as HTMLElement;
-    
-    console.log('[TrackLane] Pointer down on track:', track.id, 'target:', target.tagName, 'class:', target.className);
-    
+
     if (target.closest('[data-clip-block="true"]')) {
-      console.log('[TrackLane] Clicked on clip block, ignoring');
       return;
     }
 
     if (event.button !== 0) {
-      console.log('[TrackLane] Not left click, ignoring');
       return;
     }
 
     const bounds = event.currentTarget.getBoundingClientRect();
-    console.log('[TrackLane] bounds:', bounds.left, bounds.top, 'clientX:', event.clientX);
     const barStart = Math.max(1, Math.min(projectDurationBars, xToBar(event.clientX - bounds.left - LANE_INSET_PX, zoomLevel)));
-    console.log('[TrackLane] Calculated barStart:', barStart, 'clips:', clips.length);
     
     void onAddClip(track.id, barStart);
   };
 
   const isEven = laneIndex % 2 === 0;
-  const laneBackground = isEven 
-    ? 'bg-[rgba(255,255,255,0.012)]' 
+  const laneBackground = isEven
+    ? 'bg-[rgba(255,255,255,0.012)]'
     : 'bg-[rgba(0,0,0,0.08)]';
+
+  const clipSectionDimmed = (clip: MidiClip) => {
+    if (!focusProject || !focusedSectionId) {
+      return false;
+    }
+    const sec = findSectionAtBar(focusProject, clip.startBar);
+    return sec?.id !== focusedSectionId;
+  };
 
   return (
     <div
@@ -101,6 +108,7 @@ export const TrackLane = memo(function TrackLane({
           trackColor={track.color}
           isMoving={activeClipId === clip.id}
           isSelected={selectedClipId === clip.id}
+          isSectionDimmed={clipSectionDimmed(clip)}
           onDoubleClick={() => onClipDoubleClick(track.id, clip.id)}
           onContextMenu={(event) => onContextMenu(event, clip.id)}
           onSelect={() => onClipSelect(clip.id, track.id)}
@@ -116,6 +124,7 @@ export const TrackLane = memo(function TrackLane({
           isGhost={true}
           isMoving={false}
           isSelected={false}
+          isSectionDimmed={false}
           onDoubleClick={() => {}}
           onContextMenu={() => {}}
           onSelect={() => {}}
