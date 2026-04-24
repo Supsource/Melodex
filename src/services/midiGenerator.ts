@@ -16,6 +16,7 @@ import { syncClipFields } from '../common/clips';
 import { defaultInstrumentForTrackType } from '../common/audio';
 import { generateArrangementPlan, generateSectionLengths, type ArrangementPlan } from '../musicEngine/arrangementEngine';
 import { applyGrooveHumanization, deterministicRange, deterministicUnit } from '../musicEngine/grooveHumanizer';
+import { buildSongBrain, type SongBrain } from '../musicEngine/songBrain';
 import {
   createGenerationToken,
   coreStyleFor,
@@ -774,7 +775,7 @@ function note(midi: number, time: number, duration: number, velocity: number): M
 }
 
 function randomMelodySeed(): number {
-  return Math.floor(Math.random() * 1_000_000_000);
+  return Math.floor(deterministicUnit(`${_genToken}:rand`) * 1_000_000_000);
 }
 
 function melodySeedKey(...parts: Array<string | number>): string {
@@ -3761,6 +3762,9 @@ export function generateSongStructure(
   };
   const arrangement = ensureArrangement(workingProject);
   const key = parseKey(project.key);
+  
+  const brain = buildSongBrain(project);
+  console.log(`[SongBrain] key=${brain.key} motif=[${brain.motif.join(',')}] progression=${brain.chordProgression.slice(0, 2).join(',')}...`);
 
   const arrangedSections = arrangement;
 
@@ -3836,8 +3840,8 @@ export function generateSongStructure(
       if (hasExplicitProgression && generationState.recipe.progression && generationState.recipe.progression.length > 0 && !shouldForceFreshHarmony) {
         progression = generationState.recipe.progression;
       } else {
-        console.log('[MidiGenerator] Using generated chord progression instead of AI suggestion');
-        progression = getFallbackProgression(key, generationState.harmonicStyle, style, generationState.mood);
+        console.log('[MidiGenerator] Using SongBrain chord progression');
+        progression = brain.chordProgression;
       }
 
       trackStates.set(trackType, generationState);
