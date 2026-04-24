@@ -1,6 +1,7 @@
 import type { ArrangementSection, TrackType } from '../common/types';
 import { deterministicRange } from '../musicEngine/grooveHumanizer';
 import { pickVariation } from '../musicEngine/generationVariation';
+import type { SongBrain } from '../musicEngine/songBrain';
 import {
   drumPatterns,
   tablaPatterns,
@@ -547,4 +548,230 @@ export function generateTrackMidi(
                           : generateFx(section, bars, key);
 
   return humanize(rawNotes, seed);
+}
+
+export interface GenerateTrackMidiFromBrainOptions {
+  brain: SongBrain;
+  section: ArrangementSection;
+  bars: number;
+  intensity?: number;
+  noteDensity?: number;
+  drumComplexity?: number;
+  instrumentSubCategory?: string;
+  mood?: string;
+}
+
+export function generateTrackMidiFromBrain(
+  trackType: TrackType,
+  options: GenerateTrackMidiFromBrainOptions
+): RuleNote[] {
+  const { brain, section, bars, intensity = 0.74, noteDensity = 0.6, drumComplexity = 0.58 } = options;
+  
+  const normalizedTrack = normalizeTrackType(trackType);
+  const seed = `${normalizedTrack}:${section}:${brain.seed}`;
+  const { intensity: adjIntensity, density } = sectionDensity(section, intensity, noteDensity);
+  
+  const generatorOptions: GenerateTrackMidiOptions = {
+    seed,
+    progression: brain.chordProgression,
+    intensity: adjIntensity,
+    noteDensity: density,
+    drumComplexity
+  };
+  
+  const rawNotes =
+    normalizedTrack === 'drums'
+      ? generateDrums(section, brain.groove.feel, bars, generatorOptions)
+      : normalizedTrack === 'percussion'
+        ? generatePercussion(section, bars, seed, density)
+        : normalizedTrack === 'bass'
+          ? generateBassFromBrain(brain, section, bars, seed)
+          : normalizedTrack === 'piano'
+            ? generatePianoFromBrain(brain, section, bars, seed)
+            : normalizedTrack === 'guitar'
+              ? generateGuitarFromBrain(brain, section, bars, seed)
+              : normalizedTrack === 'pads'
+                ? generatePadsFromBrain(brain, section, bars, seed)
+                : normalizedTrack === 'strings'
+                  ? generateStrings(section, brain.groove.feel, bars, brain.key, generatorOptions)
+                  : normalizedTrack === 'lead'
+                    ? generateLeadFromBrain(brain, section, bars, seed)
+                    : generateFx(section, bars, brain.key);
+
+  return humanize(rawNotes, seed);
+}
+
+function generateBassFromBrain(brain: SongBrain, section: ArrangementSection, bars: number, seed: string): RuleNote[] {
+  const fallbackChord = { root: 0, quality: 'major', extensions: [] as number[] };
+  const barChords = Array.from({ length: bars }, (_, index) => {
+    const chordSymbol = brain.chordProgression[index % brain.chordProgression.length] ?? 'Cmaj';
+    return parseChordSymbolLocal(chordSymbol, brain.key, 2);
+  });
+  
+  const notes: RuleNote[] = [];
+  
+  for (let bar = 0; bar < bars; bar += 1) {
+    const chord = barChords[bar % barChords.length] ?? [36, 40, 43];
+    const rootPitch = chord[0] ?? 36;
+    
+    if (section === 'intro' && bar === 0) continue;
+    if (section === 'bridge' && bar % 2 !== 0) continue;
+    
+    notes.push(createNote(bar, rootPitch, 0.85, 0.12));
+    
+    const secondBeatPitch = chord[1] ?? rootPitch + 7;
+    if (section !== 'intro' && deterministicRange(`${seed}:bass:second:${bar}`, 0, 1) > 0.4) {
+      notes.push(createNote(bar + 0.5, secondBeatPitch, 0.62, 0.08));
+    }
+    
+    if (section === 'chorus' && deterministicRange(`${seed}:bass:fill:${bar}`, 0, 1) > 0.5) {
+      notes.push(createNote(bar + 0.75, rootPitch + 12, 0.48, 0.06));
+    }
+  }
+  
+  return notes;
+}
+
+function parseChordSymbolLocal(symbol: string, key: string, octave: number): number[] {
+  const match = symbol.trim().match(/^([A-G](?:#|b)?)(maj|min|m|dim|aug|sus2|sus4|add)?(\d+)?$/i);
+  const rootNote = 9;
+  
+  if (!match) {
+    const root = 12 * (octave + 1) + rootNote;
+    return [root, root + 4, root + 7];
+  }
+  
+  const [, rootToken = key, qualityToken] = match;
+  const rootName = rootToken[0]?.toUpperCase() + rootToken.slice(1);
+  const noteNum = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 }[rootName?.[0] ?? 'A'] ?? 9;
+  const rootMidi = 12 * (octave + 1) + noteNum;
+  const quality = (qualityToken ?? '').toLowerCase();
+  
+  const intervals = quality === 'min' || quality === 'm'
+    ? [0, 3, 7]
+    : quality === 'dim'
+      ? [0, 3, 6]
+      : quality === 'aug'
+        ? [0, 4, 8]
+        : [0, 4, 7];
+  
+  return intervals.map(i => rootMidi + i);
+}
+
+function generatePianoFromBrain(brain: SongBrain, section: ArrangementSection, bars: number, seed: string): RuleNote[] {
+  const notes: RuleNote[] = [];
+  const useArpeggio = deterministicRange(`${seed}:piano-style`, 0, 1) > 0.52 && section !== 'outro';
+  
+  for (let bar = 0; bar < bars; bar += 1) {
+    const chord = parseChordSymbolLocal(
+      brain.chordProgression[bar % brain.chordProgression.length] ?? 'Cmaj',
+      brain.key,
+      4
+    );
+    
+    if (useArpeggio) {
+      const arpOrder = [0, 1, 2, 1];
+      arpOrder.forEach((step, index) => {
+        notes.push(createNote(
+          bar + beatToBars(index),
+          chord[step] ?? chord[0] ?? 60,
+          0.56 + index * 0.03,
+          0.22
+        ));
+      });
+    } else {
+      chord.forEach((pitch, index) => {
+        notes.push(createNote(bar, pitch, 0.62 - index * 0.05, section === 'intro' || section === 'outro' ? 0.9 : 0.74));
+      });
+    }
+  }
+  
+  return notes;
+}
+
+function generateGuitarFromBrain(brain: SongBrain, section: ArrangementSection, bars: number, seed: string): RuleNote[] {
+  const notes: RuleNote[] = [];
+  const strumBeats = section === 'chorus' ? [0, 1.5, 2, 3.5] : [0, 2];
+  
+  for (let bar = 0; bar < bars; bar += 1) {
+    const chord = parseChordSymbolLocal(
+      brain.chordProgression[bar % brain.chordProgression.length] ?? 'Cmaj',
+      brain.key,
+      3
+    ).slice(-4).map(p => p - 12);
+    
+    strumBeats.forEach((beat, strumIndex) => {
+      chord.forEach((pitch, noteIndex) => {
+        notes.push(createNote(
+          bar + beatToBars(beat) + noteIndex * 0.01,
+          pitch,
+          0.54 - noteIndex * 0.04 + strumIndex * 0.02,
+          0.24
+        ));
+      });
+    });
+  }
+  
+  return notes;
+}
+
+function generatePadsFromBrain(brain: SongBrain, section: ArrangementSection, bars: number, seed: string): RuleNote[] {
+  const notes: RuleNote[] = [];
+  const span = section === 'chorus' ? 1 : 2;
+  
+  for (let bar = 0; bar < bars; bar += span) {
+    const chord = parseChordSymbolLocal(
+      brain.chordProgression[bar % brain.chordProgression.length] ?? 'Cmaj',
+      brain.key,
+      4
+    ).slice(1).map(p => p + 12);
+    const duration = Math.max(0.95, span - 0.08);
+    
+    chord.forEach((pitch, index) => {
+      notes.push(createNote(bar, pitch, 0.42 - index * 0.03, duration));
+    });
+  }
+  
+  return notes;
+}
+
+function generateLeadFromBrain(brain: SongBrain, section: ArrangementSection, bars: number, seed: string): RuleNote[] {
+  const notes: RuleNote[] = [];
+  const rhythmPool = section === 'chorus' ? [0.5, 0.25, 0.5, 0.25, 0.5] : [0.5, 0.5, 0.25, 0.75];
+  const recentPitches: number[] = [];
+  
+  const scaleNotes = brain.scale.map(p => p + 60);
+  
+  for (let bar = 0; bar < bars; bar += 1) {
+    let beat = 0;
+    const motifLength = section === 'bridge' ? 2 : 3;
+    
+    for (let step = 0; step < motifLength && beat < 4; step += 1) {
+      const durationBeats = rhythmPool[Math.floor(deterministicRange(`${seed}:lead:rhythm:${bar}:${step}`, 0, rhythmPool.length - 0.001))] ?? 0.5;
+      
+      const chordSymbol = brain.chordProgression[bar % brain.chordProgression.length] ?? 'Cmaj';
+      const chordTones = parseChordSymbolLocal(chordSymbol, brain.key, 4);
+      const useChordTone = deterministicRange(`${seed}:lead:choice:${bar}:${step}`, 0, 1) < 0.75;
+      
+      let pitch: number;
+      if (useChordTone && chordTones.length > 0) {
+        const chordIndex = deterministicRange(`${seed}:lead:chord:${bar}:${step}`, 0, chordTones.length);
+        pitch = chordTones[Math.floor(chordIndex)] ?? 60;
+      } else {
+        const scaleIndex = deterministicRange(`${seed}:lead:scale:${bar}:${step}`, 0, scaleNotes.length);
+        pitch = scaleNotes[Math.floor(scaleIndex)] ?? 60;
+      }
+      
+      if (recentPitches.slice(-2).every(c => c === pitch)) {
+        const altIndex = deterministicRange(`${seed}:lead:alt:${bar}:${step}`, 0, scaleNotes.length);
+        pitch = scaleNotes[Math.floor(altIndex)] ?? pitch;
+      }
+      
+      recentPitches.push(pitch);
+      notes.push(createNote(bar + beatToBars(beat), pitch, 0.66 + step * 0.03, beatToBars(Math.min(durationBeats, 1))));
+      beat += durationBeats;
+    }
+  }
+  
+  return notes;
 }

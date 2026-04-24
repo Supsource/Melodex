@@ -1,5 +1,7 @@
 import { deterministicRange, deterministicUnit } from '../musicEngine/grooveHumanizer';
 import { applyMelodyVariation } from './melodyVariation';
+import type { SongBrain } from '../musicEngine/songBrain';
+import { getChordForBar, getSectionEnergy } from '../musicEngine/songBrain';
 
 const NOTE_TO_SEMITONE: Record<string, number> = {
   C: 0, 'C#': 1, Db: 1, D: 2, 'D#': 3, Eb: 3,
@@ -625,4 +627,33 @@ export function generateMelody(params: GenerateMelodyParams): Note[] {
 
 export function clearMotifCache(): void {
   _motifCache.clear();
+}
+
+export interface BrainMelodyParams {
+  brain: SongBrain;
+  sectionType: string;
+  bars: number;
+  token: string;
+  density?: 'low' | 'medium' | 'high';
+  octaveRange?: [number, number];
+}
+
+export function generateMelodyFromBrain(params: BrainMelodyParams): Note[] {
+  const { brain, sectionType, bars, token, density = 'medium', octaveRange = [MIN_OCTAVE, MAX_OCTAVE] } = params;
+  
+  const key = brain.key;
+  const scale = brain.isMinor ? 'minor' : 'major';
+  const chords = brain.chordProgression;
+  
+  return generateMelody({
+    key,
+    scale,
+    chords,
+    bars,
+    mood: 'chill',
+    density,
+    octaveRange,
+    token,
+    sectionType
+  });
 }
