@@ -183,6 +183,7 @@ export interface Track {
   stemPath?: string;
   source?: string;
   isPrimaryMelody?: boolean;
+  isSecondaryMelody?: boolean;
 }
 
 export interface AddTrackRequest {

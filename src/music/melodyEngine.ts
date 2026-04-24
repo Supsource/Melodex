@@ -1,4 +1,5 @@
 import { deterministicRange, deterministicUnit } from '../musicEngine/grooveHumanizer';
+import { generateMotifMelody, SECTION_MODIFIERS, type MotifNote } from './motifEngine';
 import { applyMelodyVariation } from './melodyVariation';
 import type { SongBrain } from '../musicEngine/songBrain';
 import { getChordForBar, getSectionEnergy } from '../musicEngine/songBrain';
@@ -510,119 +511,45 @@ export function generateMelody(params: GenerateMelodyParams): Note[] {
     sectionType = 'verse'
   } = params;
 
-  const sectionModifiers: Record<string, { complexity: number; octaveShift: number; densityMult: number; velocityBase: number }> = {
-    intro: { complexity: 3, octaveShift: 0, densityMult: 0.6, velocityBase: 0.65 },
-    verse: { complexity: 4, octaveShift: 0, densityMult: 1.0, velocityBase: 0.75 },
-    chorus: { complexity: 5, octaveShift: 1, densityMult: 1.2, velocityBase: 0.82 },
-    bridge: { complexity: 4, octaveShift: -1, densityMult: 0.85, velocityBase: 0.7 },
-    outro: { complexity: 3, octaveShift: 0, densityMult: 0.5, velocityBase: 0.6 },
-    build: { complexity: 4, octaveShift: 0, densityMult: 1.1, velocityBase: 0.78 },
-    break: { complexity: 3, octaveShift: 0, densityMult: 0.7, velocityBase: 0.65 }
-  };
-  
-  const defaultModifier = { complexity: 4, octaveShift: 0, densityMult: 1.0, velocityBase: 0.75 };
-  const modifier = sectionModifiers[sectionType] ?? defaultModifier;
+  const sectionNormalize = sectionType.toLowerCase() as 'intro' | 'verse' | 'chorus' | 'outro' | 'bridge' | 'break' | 'build';
+  const modifier = SECTION_MODIFIERS[sectionNormalize] ?? SECTION_MODIFIERS.verse;
   const adjustedOctaveRange: [number, number] = [
     octaveRange[0] + modifier.octaveShift,
     octaveRange[1] + modifier.octaveShift
   ];
 
-  const scaleNotes = getScaleNotes(key, scale);
-  const scaleDegrees = getScaleDegrees(key, scale);
-  const chordTones = getChordTones(chords[0] ?? 'Cmaj', key, adjustedOctaveRange[0]);
+  const densityMap: Record<Density, 'sparse' | 'medium' | 'dense'> = {
+    low: 'sparse',
+    medium: 'medium',
+    high: 'dense'
+  };
 
-  const densityRange = getDensityNotes(density);
-  const notesPerBar = deterministicRange(
-    `${token}:density`,
-    densityRange.min * modifier.densityMult,
-    densityRange.max * modifier.densityMult
-  );
-  const targetNotes = Math.floor(clamp(notesPerBar, densityRange.min, densityRange.max));
+  const motifConfig = {
+    key,
+    scale,
+    chordProgression: chords,
+    bars: Math.min(4, Math.max(2, bars)) as 2 | 3 | 4,
+    density: densityMap[density] ?? 'medium',
+    octaveRange: adjustedOctaveRange,
+    token
+  };
 
-  const rhythmType = selectRhythmPattern(token, mood)[0] ?? 'LOFI';
-  const rhythmPattern = RHYTHM_PATTERNS[rhythmType] ?? RHYTHM_PATTERNS.LOFI;
+  const variationLevel = modifier.variationMult;
+  const sectionConfig = {
+    totalBars: bars as 8 | 12 | 16,
+    variationLevel,
+    sectionType: sectionNormalize,
+    token
+  };
 
-  const contour = selectContour(token, 'main');
-  const sectionStructure: PhraseStructure[] = ['A', "A'", 'A', 'A2'];
+  const motifNotes = generateMotifMelody(motifConfig, sectionConfig);
 
-  const allNotes: Note[] = [];
-  let currentChordIndex = 0;
-
-  for (let bar = 0; bar < bars; bar++) {
-    const chordSymbol = chords[currentChordIndex % chords.length] ?? 'Cmaj';
-    const currentChordTones = getChordTones(chordSymbol, key, adjustedOctaveRange[0]);
-    const chordRoot = currentChordTones[0] ?? 60;
-
-    const phraseStructure = sectionStructure[bar % sectionStructure.length] ?? 'A';
-    const phraseIndex = Math.floor(bar / 4);
-
-    const motifKey = `section:${phraseIndex}`;
-    const baseMotif = generateMotif(scaleNotes, currentChordTones, adjustedOctaveRange, token, motifKey, sectionType);
-    const phrase = buildPhrase(baseMotif, currentChordTones, scaleNotes, phraseStructure, token, phraseIndex);
-
-    const pitchSequence = transposeMotifToChord(phrase, chordRoot, scaleNotes, token, bar);
-
-    let timeOffset = bar;
-    for (let i = 0; i < phrase.length && allNotes.length < targetNotes * (bar + 1); i++) {
-      const motifNote = phrase[i];
-      if (!motifNote) continue;
-      const time = timeOffset + (i === 0 ? 0 : motifNote.duration * 0.5);
-      const beat = getBeatForTime(time);
-
-      const basePitch = pitchSequence[i] ?? chordRoot;
-      const beatPitch = selectPitchForBeat(
-        beat,
-        currentChordTones,
-        scaleNotes,
-        basePitch,
-        token,
-        i
-      );
-
-      let finalPitch = beatPitch;
-      
-      if (bar >= bars - 2 && i === phrase.length - 1) {
-        finalPitch = resolveToTonic(beatPitch, key, scale, scaleNotes);
-      } else if (bar === bars - 1 && i === phrase.length - 1) {
-        finalPitch = resolveTension(beatPitch, currentChordTones);
-      }
-
-      const velocityBase = phraseStructure.includes('A') && phraseStructure.length > 1 
-        ? modifier.velocityBase 
-        : modifier.velocityBase - 0.1;
-      const velocity = deterministicRange(`${token}:vel:${bar}:${i}`, velocityBase - 0.1, velocityBase + 0.1);
-
-      allNotes.push({
-        time,
-        pitch: clamp(finalPitch, MIN_MIDI, MAX_MIDI),
-        velocity: clamp(velocity, 0.2, 0.9),
-        duration: motifNote.duration * 0.8
-      });
-
-      timeOffset += motifNote.duration;
-    }
-
-    if (bar % 2 === 1) {
-      currentChordIndex++;
-    }
-  }
-
-  const humanizedNotes = humanize(allNotes, token).sort((a, b) => a.time - b.time);
-
-  const variationNotes = applyMelodyVariation(humanizedNotes, scaleNotes, {
-    variationRate: 0.3,
-    seed: token
-  });
-
-  const debugMotif = _motifCache.get('motif:section:0');
-  const motifIntervals = debugMotif?.map(m => m.interval >= 0 ? `+${m.interval}` : `${m.interval}`).join(',') ?? 'none';
-
-  console.log(`MelodyEngine:`);
-  console.log(`  motif = [${motifIntervals}]`);
-  console.log(`  phraseStructure = ${sectionStructure.join(' ')}`);
-  console.log(`  notesGenerated = ${variationNotes.length}`);
-
-  return variationNotes;
+  return motifNotes.map((note: MotifNote) => ({
+    time: note.time,
+    pitch: note.pitch,
+    velocity: note.velocity,
+    duration: note.duration
+  }));
 }
 
 export function clearMotifCache(): void {

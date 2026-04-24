@@ -40,8 +40,17 @@ import { styleMoodToEmotionMood } from '../music/moodMapping';
 import { getInstrumentEmotion, mapTrackTypeToInstrumentType } from '../music/instrumentEmotion';
 import { getMaxMelodicInterval } from '../music/melodyRules';
 import { applyRhythmDensity } from '../music/rhythmDensity';
-import { getSectionEnergy } from '../music/sectionEnergy';
+import {
+  getSectionEnergy,
+  getSectionDensity,
+  getSectionIntensity,
+  getSectionOctaveShift,
+  getSectionVelocity,
+  getSectionRhythm,
+  type RhythmComplexity
+} from '../music/sectionEnergy';
 import { generateMelody as engineGenerateMelody, type Note, clearMotifCache } from '../music/melodyEngine';
+import { generateHookMelody } from '../music/hookEngine';
 import {
   selectMelodyPattern,
   selectRhythmPattern,
@@ -392,6 +401,7 @@ interface SectionRecipe {
   drumComplexity?: number;
   velocityScale?: number;
   swing?: number;
+  octaveShift?: number;
 }
 
 interface GenerationRecipe {
@@ -499,6 +509,7 @@ interface TrackGenerationState {
   intensity: number;
   noteDensity: number;
   drumComplexity: number;
+  octaveShift: number;
   registerHint: 'low' | 'mid' | 'high';
   recipe: GenerationRecipe;
 }
@@ -968,11 +979,52 @@ function resolveArrangement(project: MusicProject): ArrangementSectionConfig[] {
 }
 
 function sectionDefaults(section: ArrangementSection): SectionRecipe {
-  if (section === 'intro') return { intensity: 0.4, noteDensity: 0.34, drumComplexity: 0.18, velocityScale: 0.82, swing: 0.04 };
-  if (section === 'chorus') return { intensity: 0.94, noteDensity: 0.84, drumComplexity: 0.9, velocityScale: 1.1, swing: 0.11 };
-  if (section === 'bridge') return { intensity: 0.74, noteDensity: 0.54, drumComplexity: 0.42, velocityScale: 0.96, swing: 0.05 };
-  if (section === 'outro') return { intensity: 0.36, noteDensity: 0.22, drumComplexity: 0.16, velocityScale: 0.76, swing: 0.02 };
-  return { intensity: 0.68, noteDensity: 0.56, drumComplexity: 0.58, velocityScale: 0.94, swing: 0.07 };
+  const intensity = getSectionIntensity(section);
+  const noteDensity = getSectionDensity(section);
+  const velocityScale = getSectionVelocity(section);
+  const octaveShift = getSectionOctaveShift(section);
+  
+  let drumComplexity: number;
+  let swing: number;
+  
+  switch (section) {
+    case 'intro':
+      drumComplexity = 0.15;
+      swing = 0.03;
+      break;
+    case 'chorus':
+      drumComplexity = 0.92;
+      swing = 0.12;
+      break;
+    case 'bridge':
+      drumComplexity = 0.45;
+      swing = 0.06;
+      break;
+    case 'outro':
+      drumComplexity = 0.12;
+      swing = 0.02;
+      break;
+    case 'build':
+      drumComplexity = 0.75;
+      swing = 0.09;
+      break;
+    case 'break':
+      drumComplexity = 0.20;
+      swing = 0.02;
+      break;
+    default:
+      drumComplexity = 0.55;
+      swing = 0.06;
+  }
+
+  return { 
+    intensity, 
+    noteDensity, 
+    drumComplexity, 
+    velocityScale, 
+    swing,
+    octaveShift
+  };
 }
 
 function normalizePatternSteps(value: number[] | undefined): number[] {
@@ -1107,6 +1159,7 @@ function trackGenerationState(track: Track, project: MusicProject, options: Gene
     intensity: normalizeNumber(track.midiData?.intensity, options.intensity ?? 0.72),
     noteDensity: normalizeNumber(track.midiData?.noteDensity, options.noteDensity ?? 0.58),
     drumComplexity: normalizeNumber(track.midiData?.drumComplexity, options.drumComplexity ?? 0.56),
+    octaveShift: 0,
     registerHint: track.midiData?.registerHint === 'low' || track.midiData?.registerHint === 'mid' || track.midiData?.registerHint === 'high'
       ? track.midiData.registerHint
       : 'mid',
@@ -1137,6 +1190,7 @@ function patchGenerationState(track: Track, changes: Record<string, unknown>): T
     intensity: normalizeNumber(changes.intensity, track.midiData?.intensity ?? 0.72),
     noteDensity: normalizeNumber(changes.noteDensity, track.midiData?.noteDensity ?? 0.58),
     drumComplexity: normalizeNumber(changes.drumComplexity, track.midiData?.drumComplexity ?? 0.56),
+    octaveShift: 0,
     registerHint: track.midiData?.registerHint === 'low' || track.midiData?.registerHint === 'mid' || track.midiData?.registerHint === 'high'
       ? track.midiData.registerHint
       : 'mid',
@@ -1196,10 +1250,13 @@ function blendSectionValue(base: number, target: number, configured?: number): n
 }
 
 function sectionSwing(section: ArrangementSection, intensity: number, density: number): number {
-  if (section === 'intro') return clamp(0.03 + intensity * 0.03, 0.02, 0.07);
-  if (section === 'chorus') return clamp(0.09 + density * 0.03, 0.08, 0.14);
-  if (section === 'bridge') return clamp(0.03 + density * 0.02, 0.03, 0.07);
-  if (section === 'outro') return clamp(0.015 + intensity * 0.015, 0.015, 0.04);
+  if (section === 'intro') return clamp(0.02 + intensity * 0.02, 0.01, 0.04);
+  if (section === 'outro') return clamp(0.015 + intensity * 0.015, 0.01, 0.03);
+  if (section === 'chorus') return clamp(0.08 + density * 0.04, 0.06, 0.15);
+  if (section === 'bridge') return clamp(0.04 + density * 0.03, 0.03, 0.08);
+  if (section === 'verse') return clamp(0.06 + density * 0.03, 0.04, 0.12);
+  if (section === 'break') return clamp(0.05 + density * 0.03, 0.03, 0.1);
+  if (section === 'build') return clamp(0.05 + density * 0.03, 0.03, 0.1);
   return clamp(0.05 + density * 0.03, 0.04, 0.1);
 }
 
@@ -1209,9 +1266,11 @@ function sectionState(base: TrackGenerationState, section: ArrangementSection, p
   const targetIntensity = profile?.intensity ?? defaults.intensity ?? base.intensity;
   const targetDensity = profile?.noteDensity ?? defaults.noteDensity ?? base.noteDensity;
   const targetDrumComplexity = profile?.drumComplexity ?? defaults.drumComplexity ?? base.drumComplexity;
+  const targetOctaveShift = defaults.octaveShift ?? 0;
   const intensity = blendSectionValue(base.intensity, targetIntensity, configured.intensity);
   const noteDensity = blendSectionValue(base.noteDensity, targetDensity, configured.noteDensity);
   const drumComplexity = blendSectionValue(base.drumComplexity, targetDrumComplexity, configured.drumComplexity);
+  const octaveShift = targetOctaveShift;
 
   // Apply template influence on note density (Phase B: template affects generation)
   const templateDensityInfluence = _templateNoteDensity * 0.3;
@@ -1250,6 +1309,7 @@ function sectionState(base: TrackGenerationState, section: ArrangementSection, p
     intensity,
     noteDensity: scaledNoteDensity,
     drumComplexity: scaledDrumComplexity,
+    octaveShift,
     recipe: mergeRecipe(base.recipe, {
       ...(drumPattern ? { drumPattern } : {}),
       ...(velocityProfile ? { velocityProfile } : {})
@@ -2216,17 +2276,18 @@ function generateChordNotes(
   const velocities = state.recipe.velocityProfile?.chords ?? [0.68, 0.58, 0.52, 0.46, 0.42];
   const sustain = section.section === 'intro' || section.section === 'outro';
 
-  // Check if this is a harmony track - harmony tracks should NOT generate independent melodies
+  // Check if this is a harmony track - harmony tracks should use chord-based variation
   const role = trackType ? getTrackRole(trackType) : undefined;
   const isHarmony = role === 'harmony';
 
-  // HARMONY RULE: No independent melodies - always use block chords, never arpeggio
-  const chordStyle = isHarmony 
-    ? 'block'  // Harmony always uses block chords
+  // HARMONY RULE: Chord-based with light variation (arpeggiation, inversions, broken chords)
+  // Allow subtle rhythmic variation while staying chord-based
+  const chordStyle = isHarmony
+    ? deterministicUnit(`${_genToken}:chord-style:${section.section}`) > 0.5 ? 'block' : 'broken'
     : (deterministicUnit(`${_genToken}:chord-style:${section.section}`) > 0.6 ? 'spread' : 'block');
   
-  const useArpeggio = isHarmony 
-    ? false  // Harmony never uses arpeggio
+  const useArpeggio = isHarmony
+    ? deterministicUnit(`${_genToken}:arpeggio:${section.section}`) > 0.65  // Less frequent for harmony
     : deterministicUnit(`${_genToken}:arpeggio:${section.section}`) > 0.55;
   
   const arpeggioDirection = deterministicUnit(`${_genToken}:arp-dir:${section.section}`) > 0.5 ? 1 : -1;
@@ -2411,31 +2472,38 @@ function generateLeadNotes(
     // Apply lead style modifications
     if (leadStyle === 'riff') {
       // Add octave doubled riff underneath
+      captureCallPhrase(section.section, phraseBar, builtPhrase.notes);
       builtPhrase.notes.forEach((n) => {
         notes.push(note(n.midi, n.time, n.duration * 0.8, clamp(n.velocity * 0.6, 0.2, 0.72)));
         notes.push(note(n.midi - 12, n.time, n.duration, clamp(n.velocity * 0.4, 0.12, 0.52)));
       });
     } else if (leadStyle === 'harmony') {
       // Add third above harmony
+      captureCallPhrase(section.section, phraseBar, builtPhrase.notes);
       builtPhrase.notes.forEach((n) => {
         notes.push(n);
         notes.push(note(n.midi + 4, n.time + 0.02, n.duration * 0.7, clamp(n.velocity * 0.5, 0.16, 0.62)));
       });
     } else if (leadStyle === 'call-response') {
       // Alternate between full phrase and shortened response
+      // Capture call phrases for secondary track use
       const isCall = Math.floor(phraseBar / 4) % 2 === 0;
       if (isCall) {
+        captureCallPhrase(section.section, phraseBar, builtPhrase.notes);
         builtPhrase.notes.forEach((n) => {
           notes.push(n);
         });
       } else {
-        // Response: fewer notes, shorter
-        builtPhrase.notes.slice(0, Math.ceil(builtPhrase.notes.length / 2)).forEach((n) => {
-          notes.push(note(n.midi, n.time, n.duration * 0.7, clamp(n.velocity * 0.85, 0.2, 0.85)));
+        // Response phase: lead reduces activity for secondary to respond
+        const reducedNotes = builtPhrase.notes.slice(0, Math.ceil(builtPhrase.notes.length / 3));
+        reducedNotes.forEach((n) => {
+          notes.push(note(n.midi, n.time, n.duration * 0.6, clamp(n.velocity * 0.4, 0.1, 0.4)));
         });
       }
     } else {
       // Default melodic style with octave shift
+      // Always capture call phrases for potential secondary track response
+      captureCallPhrase(section.section, phraseBar, builtPhrase.notes);
       builtPhrase.notes.forEach((n) => {
         notes.push(note(n.midi + Math.round(leadOctaveShift * 0.3), n.time, n.duration, n.velocity));
       });
@@ -2474,6 +2542,144 @@ function generateLeadNotes(
   }
 
   return notes.sort((left, right) => left.time - right.time || left.midi - right.midi);
+}
+
+const CALL_PHRASE_CACHE = new Map<string, MidiNoteEvent[]>();
+
+function captureCallPhrase(section: string, phraseBar: number, notes: MidiNoteEvent[]): void {
+  const key = `${section}:${phraseBar}`;
+  CALL_PHRASE_CACHE.set(key, notes);
+}
+
+function getCallPhrase(section: string, phraseBar: number): MidiNoteEvent[] | undefined {
+  const key = `${section}:${phraseBar}`;
+  return CALL_PHRASE_CACHE.get(key);
+}
+
+function generateResponseNotes(
+  section: ArrangementSectionConfig,
+  state: TrackGenerationState,
+  key: ReturnType<typeof parseKey>,
+  progression: string[]
+): MidiNoteEvent[] {
+  const PHRASE_LENGTH = 2;
+  const notes: MidiNoteEvent[] = [];
+
+  const callResponseStrength = section.section === 'verse' ? 0.7 : 0.4;
+  
+  for (let phraseBar = 0; phraseBar < section.barLength; phraseBar += PHRASE_LENGTH * 2) {
+    const callPhraseKey = `${section.section}:${phraseBar}`;
+    const callNotes = getCallPhrase(section.section, phraseBar);
+    
+    const isResponse = Math.floor(phraseBar / (PHRASE_LENGTH * 2)) % 2 === 1;
+    
+    if (isResponse && callNotes && callNotes.length > 0) {
+      const responseNotes = generateResponsePhrase(callNotes, {
+        pitchShift: deterministicRange(`${_genToken}:resp-pitch:${phraseBar}`, -3, 3),
+        rhythmVariation: deterministicUnit(`${_genToken}:resp-rhythm:${phraseBar}`),
+        lengthRatio: deterministicRange(`${_genToken}:resp-length:${phraseBar}`, 0.5, 0.9),
+        velocityMult: callResponseStrength,
+        seed: `${_genToken}:response:${section.section}:${phraseBar}`
+      });
+      
+      responseNotes.forEach(n => {
+        notes.push(note(
+          clamp(n.midi, 48, 96),
+          section.barStart - 1 + phraseBar + PHRASE_LENGTH + n.time,
+          n.duration,
+          clamp(n.velocity * state.intensity * 0.8, 0.2, 0.85)
+        ));
+      });
+    }
+  }
+  
+  if (notes.length === 0) {
+    const fallbackNotes = generateLeadNotes(section, state, key, progression);
+    return fallbackNotes.map(n => ({
+      ...n,
+      velocity: clamp(n.velocity * 0.6, 0.15, 0.6)
+    }));
+  }
+  
+  return notes.sort((left, right) => left.time - right.time || left.midi - right.midi);
+}
+
+function generateResponsePhrase(
+  callNotes: MidiNoteEvent[],
+  config: {
+    pitchShift: number;
+    rhythmVariation: number;
+    lengthRatio: number;
+    velocityMult: number;
+    seed: string;
+  }
+): MidiNoteEvent[] {
+  if (callNotes.length === 0) return [];
+  
+  const responseNotes: MidiNoteEvent[] = [];
+  const maxNotes = Math.ceil(callNotes.length * config.lengthRatio);
+  
+  for (let i = 0; i < maxNotes; i++) {
+    const callNote = callNotes[i];
+    if (!callNote) continue;
+    
+    let targetMidi = callNote.midi + Math.round(config.pitchShift);
+    
+    if (config.rhythmVariation > 0.7 && i > 0) {
+      const prevNote = callNotes[i - 1];
+      if (prevNote) {
+        const interval = targetMidi - prevNote.midi + Math.round(config.pitchShift);
+        if (Math.abs(interval) <= 3) {
+          targetMidi = clamp(targetMidi + (interval > 0 ? -1 : 1), 48, 96);
+        }
+      }
+    }
+    
+    const adjustedDuration = callNote.duration * (i < maxNotes - 1 ? 0.8 : 1.2);
+    
+    responseNotes.push(note(
+      targetMidi,
+      callNote.time,
+      adjustedDuration,
+      callNote.velocity * config.velocityMult
+    ));
+  }
+  
+  return responseNotes;
+}
+
+function generateHookNotes(
+  section: ArrangementSectionConfig,
+  state: TrackGenerationState,
+  key: ReturnType<typeof parseKey>,
+  progression: string[]
+): MidiNoteEvent[] {
+  const hookConfig = {
+    key: key.tonic,
+    scale: key.isMinor ? 'minor' as const : 'major' as const,
+    chordProgression: progression,
+    bars: section.barLength,
+    octaveRange: [5, 6] as [number, number],
+    token: `${_genToken}:hook:${section.section}`
+  };
+
+  const hookNotes = generateHookMelody(hookConfig);
+
+  return hookNotes.map((hn: { time: number; pitch: number; velocity: number; duration: number }) => {
+    const rawTime = section.barStart - 1 + hn.time;
+    const duration = hn.duration * 0.8;
+    const velocity = clamp(
+      hn.velocity * (0.85 + state.intensity * 0.25),
+      0.45,
+      0.98
+    );
+    return note(
+      clamp(hn.pitch, 52, 96),
+      rawTime,
+      duration,
+      velocity
+    );
+  }).sort((left, right) => left.time - right.time || left.midi - right.midi);
 }
 
 function generateFallbackMotif(
@@ -3081,15 +3287,59 @@ function generateFallbackPercussion(
 
 function humanizeClipNotes(track: Track, section: ArrangementSectionConfig, state: TrackGenerationState, notes: MidiNoteEvent[]): MidiNoteEvent[] {
   const swing = state.recipe.drumPattern?.swing ?? sectionSwing(section.section, state.intensity, state.noteDensity);
-  const rhythmTrack = track.type === 'drums' || track.type === 'percussion';
-  const velocityVariation = rhythmTrack ? 0.12 : track.type === 'bass' ? 0.10 : track.type === 'lead' ? 0.08 : 0.08;
-  const timingVariation = rhythmTrack ? 0.022 : track.type === 'bass' ? 0.018 : track.type === 'ambient' ? 0.008 : 0.015;
+  const role = getTrackRole(track.type);
+  const barNumber = Math.floor((section.barStart - 1) / 4);
+
+  let roleVelocityVariation: number;
+  let roleTimingVariation: number;
+  let roleSwing: number;
+  let roleEnableAccents: boolean;
+
+  switch (role) {
+    case 'rhythm':
+    case 'drums':
+      roleVelocityVariation = 0.15;
+      roleTimingVariation = 0.025;
+      roleSwing = swing * 1.0;
+      roleEnableAccents = true;
+      break;
+    case 'bass':
+      roleVelocityVariation = 0.12;
+      roleTimingVariation = 0.018;
+      roleSwing = swing * 0.6;
+      roleEnableAccents = true;
+      break;
+    case 'melody':
+    case 'lead':
+      roleVelocityVariation = 0.06;
+      roleTimingVariation = 0.008;
+      roleSwing = swing * 0.15;
+      roleEnableAccents = false;
+      break;
+    case 'harmony':
+      roleVelocityVariation = 0.08;
+      roleTimingVariation = 0.012;
+      roleSwing = swing * 0.25;
+      roleEnableAccents = false;
+      break;
+    case 'texture':
+    case 'fx':
+    default:
+      roleVelocityVariation = 0.04;
+      roleTimingVariation = 0.005;
+      roleSwing = swing * 0.1;
+      roleEnableAccents = false;
+      break;
+  }
 
   return applyGrooveHumanization(notes, {
     seed: `${track.id}:${section.section}:${section.barStart}`,
-    swing: rhythmTrack ? swing : swing * 0.85,
-    velocityVariation,
-    timingVariation
+    swing: roleSwing,
+    velocityVariation: roleVelocityVariation,
+    timingVariation: roleTimingVariation,
+    role,
+    barNumber,
+    enableAccents: roleEnableAccents
   });
 }
 
@@ -3288,16 +3538,20 @@ function generatePatchNotesForTrack(
               ? generateHihatNotes(section, state)
               : track.type === 'percussion'
                 ? generatePercussionNotes(section, state)
-                : track.type === 'bass' || track.type === 'sub_bass' || track.type === 'synth_bass'
+                : getTrackRole(track.type) === 'bass'
                   ? generateBassNotes(section, state, key, progression)
-                  : track.type === 'piano' || track.type === 'electric_piano' || track.type === 'organ'
-                    ? generateChordNotes(section, state, key, progression, track.type)
-                    : track.type === 'guitar' || track.type === 'acoustic_guitar' || track.type === 'electric_guitar'
-                      ? generateGuitarNotes(section, state, key, progression)
-                      : track.type === 'lead' || track.type === 'synth_lead' || track.type === 'pluck' || track.type === 'vocals' || track.type === 'violin' || track.type === 'cello'
-                        ? generateLeadNotes(section, state, key, progression)
-                        : track.type === 'strings' || track.type === 'pads' || track.type === 'choir_pad' || track.type === 'synth'
-                          ? generateTextureNotes(track, section, state, key, progression)
+                  : getTrackRole(track.type) === 'lead' && track.isPrimaryMelody
+                    ? section.section === 'chorus'
+                      ? generateHookNotes(section, state, key, progression)
+                      : generateLeadNotes(section, state, key, progression)
+                    : track.isSecondaryMelody
+                      ? generateResponseNotes(section, state, key, progression)
+                      : getTrackRole(track.type) === 'texture'
+                      ? generateTextureNotes(track, section, state, key, progression)
+                      : getTrackRole(track.type) === 'harmony'
+                        ? generateChordNotes(section, state, key, progression, track.type)
+                        : track.type === 'guitar' || track.type === 'acoustic_guitar' || track.type === 'electric_guitar'
+                          ? generateGuitarNotes(section, state, key, progression)
                           : track.type === 'ambient' || track.type === 'ambient_pad'
                             ? generateAmbientNotes(section, state, key, progression)
                             : generateFxNotes(section, state, key);
