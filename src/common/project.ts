@@ -10,7 +10,15 @@ interface LegacyArrangementBlock {
 }
 
 function isArrangementSection(value: unknown): value is ArrangementSection {
-  return value === 'intro' || value === 'verse' || value === 'chorus' || value === 'bridge' || value === 'outro';
+  return (
+    value === 'intro' ||
+    value === 'verse' ||
+    value === 'chorus' ||
+    value === 'bridge' ||
+    value === 'outro' ||
+    value === 'build' ||
+    value === 'break'
+  );
 }
 
 function isLegacyArrangementBlock(value: unknown): value is LegacyArrangementBlock {
@@ -55,8 +63,14 @@ export function getClipStartBar(clip: Pick<Clip, 'startBar' | 'barStart'>): numb
   return Math.max(1, Math.round(clip.startBar ?? clip.barStart ?? 1));
 }
 
+/** Exclusive end bar (first bar after the section). */
 export function getSectionEndBar(section: Pick<Section, 'startBar' | 'length'>): number {
   return section.startBar + Math.max(1, section.length);
+}
+
+/** Last bar index included in the section (inclusive). */
+export function getSectionLastInclusiveBar(section: Pick<Section, 'startBar' | 'length'>): number {
+  return section.startBar + Math.max(1, section.length) - 1;
 }
 
 export function getProjectLength(project: MusicProject): number {
@@ -209,6 +223,11 @@ export function normalizeClip<T extends Clip>(clip: T, trackId?: string, project
   const length = getClipLength(clip);
   const section = project ? findSectionAtBar(project, startBar) : undefined;
 
+  const energy =
+    typeof clip.energy === 'number' && Number.isFinite(clip.energy)
+      ? Math.min(1, Math.max(0, clip.energy))
+      : undefined;
+
   return {
     ...clip,
     trackId: clip.trackId || trackId || '',
@@ -218,7 +237,8 @@ export function normalizeClip<T extends Clip>(clip: T, trackId?: string, project
     lengthBars: length,
     barStart: startBar,
     barLength: length,
-    section: section?.type ?? clip.section ?? 'verse'
+    section: section?.type ?? clip.section ?? 'verse',
+    ...(energy !== undefined ? { energy } : {})
   };
 }
 
