@@ -974,6 +974,7 @@ interface OrchestratedTrack {
   trackType: TrackType;
   instrumentId: string;
   isPrimaryMelody?: boolean;
+  isSecondaryMelody?: boolean;
 }
 
 function createOrchestratedTrackList(config: {
@@ -1687,7 +1688,10 @@ export function applyActionsToProject(
           if (orchestrated.isPrimaryMelody) {
             track.isPrimaryMelody = true;
           }
-          console.log('[TRACE:applyActionsToProject] created track:', track.name, '(type:', track.type, ', instrument:', track.instrumentId, orchestrated.isPrimaryMelody ? ', PRIMARY MELODY' : '', ')');
+          if (orchestrated.isSecondaryMelody) {
+            track.isSecondaryMelody = true;
+          }
+          console.log('[TRACE:applyActionsToProject] created track:', track.name, '(type:', track.type, ', instrument:', track.instrumentId, orchestrated.isPrimaryMelody ? ', PRIMARY MELODY' : '', orchestrated.isSecondaryMelody ? ', SECONDARY MELODY' : '', ')');
           targetTrackIds.add(track.id);
           persistStateIntoTrack(track, stateFromTrack(track, projectState));
         });
