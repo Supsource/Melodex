@@ -1,8 +1,9 @@
 import { deterministicRange, deterministicUnit } from './grooveHumanizer';
 import { pickVariation, pickChordProgression } from './generationVariation';
-import type { MusicProject, ArrangementSection } from '../common/types';
+import type { MusicProject, ArrangementSection, TrackType } from '../common/types';
 import type { MusicStyle } from '../common/types';
 import type { GenerationStyle } from './generationVariation';
+import { pickTemplateForGenre, selectInstruments, ensureRoleCoverage, type StyleProfile } from './templates';
 
 export interface GroovePattern {
   feel: 'lofi' | 'hiphop' | 'cinematic' | 'classical';
@@ -19,6 +20,9 @@ export interface SongBrain {
   motif: number[];
   energyCurve: number[];
   seed: string;
+  template: string;
+  styleProfile: StyleProfile;
+  selectedInstruments: { type: TrackType; included: boolean }[];
 }
 
 const NOTE_TO_SEMITONE: Record<string, number> = {
@@ -65,10 +69,17 @@ export function buildSongBrain(project: MusicProject): SongBrain {
     (project.metadata?.style ?? 'lofi') as GenerationStyle
   );
   
-  const genreStyle = project.metadata?.style ?? 'lofi';
+  const genreStyle = (project.metadata?.style ?? 'lofi') as string;
   const feel = genreStyle === 'cinematic' ? 'cinematic' 
     : genreStyle === 'hiphop' ? 'hiphop'
     : 'lofi';
+  
+  const styleProfile = pickTemplateForGenre(genreStyle, seed);
+  const selectedInstruments = ensureRoleCoverage(
+    selectInstruments(styleProfile, seed)
+  );
+  
+  console.log(`[SongBrain] template=${styleProfile.template} trackCount=${selectedInstruments.filter(i => i.included).length} instruments=${selectedInstruments.filter(i => i.included).map(i => i.type).join(',')}`);
   
   const groove: GroovePattern = {
     feel,
@@ -103,7 +114,10 @@ export function buildSongBrain(project: MusicProject): SongBrain {
     groove,
     motif,
     energyCurve,
-    seed
+    seed,
+    template: styleProfile.template,
+    styleProfile,
+    selectedInstruments
   };
 }
 

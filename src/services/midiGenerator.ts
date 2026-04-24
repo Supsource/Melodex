@@ -317,6 +317,18 @@ function isTrackSecondaryForRole(trackType: TrackType, tracker: TrackRoleTracker
  */
 let _genToken = 'init';
 
+/** Template-derived note density (Phase B: template affects generation). */
+let _templateNoteDensity = 0.6;
+
+/** Template-derived swing amount. */
+let _templateSwing = 0.08;
+
+/** Template-derived rhythm spacing. */
+let _templateRhythmSpacing = 0.5;
+
+/** Template-derived chord complexity. */
+let _templateChordComplexity = 0.6;
+
 /** Core melodic motif for the current song — all sections derive from this. */
 let _themeMotif: number[] = [0, 2, 4, 7];
 
@@ -1042,7 +1054,8 @@ function materializeArrangementTracks(
   style: GenerateMidiOptions['style'],
   mood: TrackGenerationState['mood'],
   arrangementPlan: ArrangementPlan,
-  allowFallback: boolean = false
+  allowFallback: boolean = false,
+  allowedTrackTypes?: Set<TrackType>
 ): Track[] {
   const existingTracks = project.tracks;
   
@@ -1050,9 +1063,11 @@ function materializeArrangementTracks(
     console.warn('[MidiGenerator] No tracks in project - orchestrator should have created tracks!');
   }
   
-  const requiredTrackTypes = AUTO_TRACK_ORDER.filter((type) =>
-    arrangementPlan.sections.some((profile) => profile.instrumentation.includes(type))
-  );
+  const requiredTrackTypes = allowedTrackTypes
+    ? Array.from(allowedTrackTypes)
+    : AUTO_TRACK_ORDER.filter((type) =>
+      arrangementPlan.sections.some((profile) => profile.instrumentation.includes(type))
+    );
   
   const nextTracks: Track[] = [...existingTracks];
 
@@ -1081,11 +1096,14 @@ function trackGenerationState(track: Track, project: MusicProject, options: Gene
     style: track.midiData?.template ?? options.style,
     mood: (track.midiData?.mood ?? options.mood ?? project.metadata.mood ?? 'chill') as TrackGenerationState['mood'],
     emotionMood,
-    harmonicStyle: track.midiData?.harmonicStyle === 'jazzy'
-      ? 'jazzy'
-      : options.harmonicStyle === 'jazzy' || project.metadata.harmonicStyle === 'jazzy'
+    // Use template chord complexity to influence harmonic style (Phase B)
+    harmonicStyle: _templateChordComplexity > 0.6 ? 'jazzy' : (
+      track.midiData?.harmonicStyle === 'jazzy'
         ? 'jazzy'
-        : 'standard',
+        : options.harmonicStyle === 'jazzy' || project.metadata.harmonicStyle === 'jazzy'
+          ? 'jazzy'
+          : 'standard'
+    ),
     intensity: normalizeNumber(track.midiData?.intensity, options.intensity ?? 0.72),
     noteDensity: normalizeNumber(track.midiData?.noteDensity, options.noteDensity ?? 0.58),
     drumComplexity: normalizeNumber(track.midiData?.drumComplexity, options.drumComplexity ?? 0.56),
@@ -1195,16 +1213,25 @@ function sectionState(base: TrackGenerationState, section: ArrangementSection, p
   const noteDensity = blendSectionValue(base.noteDensity, targetDensity, configured.noteDensity);
   const drumComplexity = blendSectionValue(base.drumComplexity, targetDrumComplexity, configured.drumComplexity);
 
+  // Apply template influence on note density (Phase B: template affects generation)
+  const templateDensityInfluence = _templateNoteDensity * 0.3;
+  const effectiveNoteDensity = clamp(noteDensity * 0.7 + templateDensityInfluence, 0.1, 1);
+  
   // Apply per-song energy curve: scales velocity, density, and drum complexity
   // so each song has a unique energy arc (some build gradually, others hit hard early).
   const energyCurveIdx = ENERGY_CURVE_SECTIONS.indexOf(section);
   const energyFactor = energyCurveIdx >= 0 ? (_energyCurve[energyCurveIdx] ?? 1.0) : 1.0;
-  const scaledNoteDensity = clamp(noteDensity * clamp(energyFactor, 0.72, 1.12), 0.1, 1);
+  const scaledNoteDensity = clamp(effectiveNoteDensity * clamp(energyFactor, 0.72, 1.12), 0.1, 1);
   const scaledDrumComplexity = clamp(drumComplexity * clamp(energyFactor, 0.72, 1.12), 0.1, 1);
 
   const baseVelocityScale = configured.velocityScale ?? defaults.velocityScale ?? clamp(0.76 + intensity * 0.38, 0.72, 1.18);
   const velocityScale = clamp(baseVelocityScale * energyFactor, 0.28, 1.32);
-  const swing = configured.swing ?? defaults.swing ?? sectionSwing(section, intensity, scaledNoteDensity);
+  
+  // Apply template swing amount (Phase B: template influences groove)
+  const templateSwingInfluence = _templateSwing * 0.5;
+  const sectionBaseSwing = sectionSwing(section, intensity, scaledNoteDensity);
+  const swing = clamp(sectionBaseSwing + templateSwingInfluence, 0, 0.2);
+  
   const drumPattern = base.recipe.drumPattern
     ? { ...base.recipe.drumPattern, swing }
     : { swing };
@@ -3756,31 +3783,44 @@ export function generateSongStructure(
       )
     }))
   };
-  const workingProject: MusicProject = {
+const workingProject: MusicProject = {
     ...project,
-    tracks: materializeArrangementTracks(project, style, mood, arrangementPlan, false)
+    tracks: []
   };
-  const arrangement = ensureArrangement(workingProject);
-  const key = parseKey(project.key);
   
   const brain = buildSongBrain(project);
-  console.log(`[SongBrain] key=${brain.key} motif=[${brain.motif.join(',')}] progression=${brain.chordProgression.slice(0, 2).join(',')}...`);
+  
+  _templateNoteDensity = brain.styleProfile.noteDensity;
+  _templateSwing = brain.styleProfile.swingAmount;
+  _templateRhythmSpacing = brain.styleProfile.rhythmSpacing;
+  _templateChordComplexity = brain.styleProfile.chordComplexity;
+  
+  const templateInstrumentTypes = new Set(
+    brain.selectedInstruments
+      .filter(i => i.included)
+      .map(i => i.type)
+  );
+  
+  console.log(`[SongBrain] key=${brain.key} template=${brain.template} trackCount=${templateInstrumentTypes.size} instruments=${Array.from(templateInstrumentTypes).join(',')}`);
+  
+  workingProject.tracks = materializeArrangementTracks(project, style, mood, arrangementPlan, false, templateInstrumentTypes);
 
-  const arrangedSections = arrangement;
+  const arrangement = ensureArrangement(workingProject);
+  const key = parseKey(project.key);
 
   // Identify which sections immediately precede a chorus so drums can add a fill
   _preChorusSections = new Set<ArrangementSection>();
-  for (let i = 0; i < arrangedSections.length - 1; i++) {
-    const current = arrangedSections[i];
-    const next = arrangedSections[i + 1];
+  for (let i = 0; i < arrangement.length - 1; i++) {
+    const current = arrangement[i];
+    const next = arrangement[i + 1];
     if (current && next?.section === 'chorus') {
       _preChorusSections.add(current.section);
     }
   }
 
   const sections = resolvedOptions.targetSections?.length
-    ? arrangedSections.filter((section) => resolvedOptions.targetSections?.includes(section.section))
-    : arrangedSections;
+    ? arrangement.filter((section) => resolvedOptions.targetSections?.includes(section.section))
+    : arrangement;
 
   const activeTracksMap = new Map<TrackType, Track>();
   workingProject.tracks.forEach((track) => activeTracksMap.set(track.type, track));
