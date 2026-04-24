@@ -11,11 +11,7 @@ import { Button } from '@/components/ui/button';
 import { useAppStore } from '@/hooks/useAppStore';
 import { useTimelineStore } from '@/hooks/useTimelineStore';
 import { InstrumentPicker } from '../tracks/InstrumentPicker';
-<<<<<<< Updated upstream
-import { LoopRegion } from './LoopRegion';
 import { SnapGuides } from './SnapGuides';
-=======
->>>>>>> Stashed changes
 import { TimeRuler } from './TimeRuler';
 import { TimelineLoopOverlay } from './TimelineLoopOverlay';
 import { TimelineClipsLayer } from './TimelineClipsLayer';
@@ -175,11 +171,8 @@ export function TimelinePanel({
   const openClipEditor = useTimelineStore((state) => state.openClipEditor);
   const setViewport = useTimelineStore((state) => state.setViewport);
   const gridSize = useTimelineStore((state) => state.gridSize);
-<<<<<<< Updated upstream
-=======
   const focusedSectionId = useTimelineStore((state) => state.focusedSectionId);
   const setFocusedSection = useTimelineStore((state) => state.setFocusedSection);
->>>>>>> Stashed changes
   const currentProject = useAppStore((state) => state.currentProject);
 
   useEffect(() => {
