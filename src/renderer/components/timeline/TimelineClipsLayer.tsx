@@ -1,7 +1,7 @@
 import { memo, type CSSProperties, type PointerEvent as ReactPointerEvent, type MouseEvent as ReactMouseEvent } from 'react';
 
 import { getTrackClips } from '@common/tracks';
-import type { MidiClip, Track } from '@common/types';
+import type { MidiClip, MusicProject, Track } from '@common/types';
 
 import { TrackLane } from './TrackLane';
 import { TRACK_ROW_HEIGHT_PX, type VisibleBarRange } from './timelineMath';
@@ -29,6 +29,9 @@ interface TimelineClipsLayerProps {
     clips: MidiClip[]
   ) => void;
   style?: CSSProperties;
+  roleGroupSeparatorTop?: boolean[];
+  focusProject: MusicProject | null;
+  focusedSectionId: string | null;
 }
 
 function intersectsVisibleRange(clip: MidiClip, visibleBars: VisibleBarRange): boolean {
@@ -54,7 +57,10 @@ export const TimelineClipsLayer = memo(function TimelineClipsLayer({
   onContextMenu,
   onMoveClipStart,
   onResizeClipStart,
-  style
+  style,
+  roleGroupSeparatorTop,
+  focusProject,
+  focusedSectionId
 }: TimelineClipsLayerProps) {
   return (
     <div className="absolute left-0 right-0" style={style}>
@@ -67,10 +73,12 @@ export const TimelineClipsLayer = memo(function TimelineClipsLayer({
             ? ghostClip
             : null;
 
+        const groupSep = roleGroupSeparatorTop?.[index] ?? false;
+
         return (
           <div
             key={track.id}
-            className="absolute left-0 right-0"
+            className={`absolute left-0 right-0 ${groupSep ? 'border-t border-white/[0.12]' : ''}`}
             style={{ top: `${(startIndex + index) * TRACK_ROW_HEIGHT_PX}px`, height: TRACK_ROW_HEIGHT_PX }}
           >
             <TrackLane
@@ -90,6 +98,8 @@ export const TimelineClipsLayer = memo(function TimelineClipsLayer({
               projectDurationBars={projectDurationBars}
               track={track}
               zoomLevel={zoomLevel}
+              focusProject={focusProject}
+              focusedSectionId={focusedSectionId}
             />
           </div>
         );
