@@ -1,27 +1,54 @@
-import type { MusicProject } from '@common/types';
+import { useCallback, useEffect, useRef, useState } from 'react';
+
+import type { Section } from '@common/types';
+import { useTimelineStore } from '@/hooks/useTimelineStore';
+import type { PlaybackLoopRegion } from '@/hooks/useTimelineStore';
 
 import {
   BEATS_PER_BAR,
   LANE_INSET_PX,
   PX_PER_BEAT,
+  RULER_BAR_ROW_PX,
+  RULER_HEIGHT_PX,
+  RULER_SECTION_STRIP_PX,
+  xToBar,
+  xToBarPosition,
   type VisibleBarRange
 } from './timelineMath';
 
+const DRAG_PX = 6;
+
 interface TimeRulerProps {
-  project: MusicProject;
   totalBars: number;
   visibleBars: VisibleBarRange;
   zoomLevel: number;
   onSeek: (bar: number) => void;
+  arrangement: Section[];
+  focusedSectionId: string | null;
+  onSectionFocus: (sectionId: string | null) => void;
 }
 
 export function TimeRuler({
-  project,
   totalBars,
   visibleBars,
   zoomLevel,
-  onSeek
+  onSeek,
+  arrangement,
+  focusedSectionId,
+  onSectionFocus
 }: TimeRulerProps) {
+  const playbackLoop = useTimelineStore((s) => s.playbackLoop);
+  const setPlaybackLoop = useTimelineStore((s) => s.setPlaybackLoop);
+
+  const barRowRef = useRef<HTMLDivElement | null>(null);
+  const [dragPreview, setDragPreview] = useState<PlaybackLoopRegion | null>(null);
+  const dragPreviewRef = useRef<PlaybackLoopRegion | null>(null);
+
+  const pointerActive = useRef(false);
+  const loopDragging = useRef(false);
+  const anchorBar = useRef(1);
+  const startClientX = useRef(0);
+
   const pixelsPerBeat = PX_PER_BEAT * zoomLevel;
   const totalBeats = totalBars * BEATS_PER_BAR;
   const totalWidth = totalBeats * pixelsPerBeat;
@@ -33,47 +60,211 @@ export function TimeRuler({
     (_, index) => visibleBars.startBar + index
   );
 
+  const clientXToBar = useCallback(
+    (clientX: number, rect: DOMRect) => {
+      const x = clientX - rect.left;
+      return Math.max(1, Math.min(totalBars, xToBar(x, zoomLevel)));
+    },
+    [totalBars, zoomLevel]
+  );
+
+  const clientXToBarFloat = useCallback(
+    (clientX: number, rect: DOMRect) => {
+      const x = clientX - rect.left;
+      return Math.max(1, Math.min(totalBars + 1, xToBarPosition(x, zoomLevel)));
+    },
+    [totalBars, zoomLevel]
+  );
+
+  useEffect(() => {
+    dragPreviewRef.current = dragPreview;
+  }, [dragPreview]);
+
+  useEffect(() => {
+    const onUp = () => {
+      if (!pointerActive.current) {
+        return;
+      }
+      pointerActive.current = false;
+
+      if (loopDragging.current && dragPreviewRef.current) {
+        setPlaybackLoop(dragPreviewRef.current);
+      } else if (!loopDragging.current) {
+        onSeek(anchorBar.current - 1);
+      }
+
+      loopDragging.current = false;
+      dragPreviewRef.current = null;
+      setDragPreview(null);
+    };
+
+    const onMove = (e: PointerEvent) => {
+      if (!pointerActive.current || !barRowRef.current) {
+        return;
+      }
+      const rect = barRowRef.current.getBoundingClientRect();
+      const dx = Math.abs(e.clientX - startClientX.current);
+      if (!loopDragging.current && dx > DRAG_PX) {
+        loopDragging.current = true;
+      }
+      if (loopDragging.current) {
+        const b = clientXToBar(e.clientX, rect);
+        const a = anchorBar.current;
+        const lo = Math.min(a, b);
+        const hi = Math.max(a, b);
+        const region: PlaybackLoopRegion = { startBar: lo, endBar: Math.min(totalBars + 1, hi + 1) };
+        dragPreviewRef.current = region;
+        setDragPreview(region);
+      }
+    };
+
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+    window.addEventListener('pointermove', onMove);
+    return () => {
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      window.removeEventListener('pointermove', onMove);
+    };
+  }, [clientXToBar, clientXToBarFloat, onSeek, setPlaybackLoop, totalBars]);
+
+  const handleBarRowPointerDown = (e: React.PointerEvent) => {
+    e.stopPropagation();
+    if (e.button !== 0 || !barRowRef.current) {
+      return;
+    }
+    if (e.altKey) {
+      setPlaybackLoop(null);
+      return;
+    }
+    const rect = barRowRef.current.getBoundingClientRect();
+    pointerActive.current = true;
+    loopDragging.current = false;
+    startClientX.current = e.clientX;
+    anchorBar.current = Math.round(clientXToBarFloat(e.clientX, rect));
+  };
+
+  const handleBarRowDoubleClick = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    setPlaybackLoop(null);
+  };
+
+  const loopDraw = dragPreview ?? playbackLoop;
+  const loopLeftPx = loopDraw ? (loopDraw.startBar - 1) * barWidth : 0;
+  const loopWidthPx = loopDraw ? Math.max(barWidth, (loopDraw.endBar - loopDraw.startBar) * barWidth) : 0;
+
   return (
-    <div className="sticky top-0 z-20 h-11 border-b border-white/6 bg-[linear-gradient(180deg,#1a1d21,#14171a)]">
+    <div
+      className="sticky top-0 z-20 border-b border-white/6 bg-[linear-gradient(180deg,#1a1d21,#14171a)]"
+      style={{ height: RULER_HEIGHT_PX }}
+    >
       <div
-        className="absolute inset-y-0"
+        className="absolute"
         style={{
           left: `${LANE_INSET_PX}px`,
-          width: `${totalWidth}px`
+          width: `${totalWidth}px`,
+          top: 0,
+          height: RULER_SECTION_STRIP_PX
         }}
       >
-        {visibleBarNumbers.map((barNumber) => {
-          const barStartBeat = (barNumber - 1) * BEATS_PER_BAR;
-          const barStartX = barStartBeat * pixelsPerBeat;
-          
+        {arrangement.map((section) => {
+          const sectionStartBeat = (section.startBar - 1) * BEATS_PER_BAR;
+          const sectionWidthBeats = section.length * BEATS_PER_BAR;
+          const left = sectionStartBeat * pixelsPerBeat;
+          const width = Math.max(pixelsPerBeat, sectionWidthBeats * pixelsPerBeat);
+          const isFocused = focusedSectionId === section.id;
+
           return (
             <button
-              key={barNumber}
+              key={section.id}
               type="button"
-              onClick={() => onSeek(barNumber - 1)}
-              className="group absolute top-0 h-full border-none bg-transparent p-0 text-left"
+              title={`Highlight ${section.type}`}
+              onClick={(ev) => {
+                ev.stopPropagation();
+                onSectionFocus(focusedSectionId === section.id ? null : section.id);
+              }}
+              className={`absolute top-0 flex h-full items-center overflow-hidden border-r border-white/[0.07] pl-1.5 pr-1 text-left transition-colors ${
+                isFocused
+                  ? 'bg-sky-500/[0.14] text-sky-100/95'
+                  : 'bg-white/[0.04] text-foreground/80 hover:bg-white/[0.07]'
+              }`}
               style={{
-                left: `${barStartX}px`,
-                width: `${barWidth}px`
+                left: `${left}px`,
+                width: `${width}px`
               }}
             >
-              <div className="absolute inset-y-0 left-0 w-px bg-white/[0.25] transition group-hover:bg-white/[0.4]" />
+              <span className="truncate text-[11px] font-semibold uppercase tracking-[0.12em]">{section.type}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      <div
+        ref={barRowRef}
+        role="presentation"
+        className="absolute cursor-default"
+        style={{
+          left: `${LANE_INSET_PX}px`,
+          width: `${totalWidth}px`,
+          top: RULER_SECTION_STRIP_PX,
+          height: RULER_BAR_ROW_PX
+        }}
+        onPointerDown={handleBarRowPointerDown}
+        onDoubleClick={handleBarRowDoubleClick}
+        title="Click to seek · drag to set loop · Alt-click or double-click to clear loop"
+      >
+        {loopDraw ? (
+          <div
+            className="pointer-events-none absolute top-0 bottom-0 rounded-sm bg-emerald-500/[0.11] ring-1 ring-emerald-400/20"
+            style={{
+              left: `${loopLeftPx}px`,
+              width: `${loopWidthPx}px`
+            }}
+          />
+        ) : null}
+
+        {Array.from({ length: totalBars }, (_, index) => {
+          const barNumber = index + 1;
+          const barStartBeat = index * BEATS_PER_BAR;
+          const barStartX = barStartBeat * pixelsPerBeat;
+          return (
+            <div
+              key={`bg-${barNumber}`}
+              className="pointer-events-none absolute top-0 bottom-0 border-l border-white/[0.07]"
+              style={{ left: `${barStartX}px`, width: `${barWidth}px` }}
+            >
               {showBeatTicks
                 ? [1, 2, 3].map((beat) => {
                     const beatX = beat * pixelsPerBeat;
                     return (
                       <div
-                        key={`ruler-beat-${barNumber}-${beat}`}
-                        className="absolute top-4 bottom-0 w-px bg-white/[0.05]"
+                        key={`tick-${barNumber}-${beat}`}
+                        className="absolute bottom-0 top-1 w-px bg-white/[0.06]"
                         style={{ left: `${beatX}px` }}
                       />
                     );
                   })
                 : null}
-              <span className="pointer-events-none absolute left-2 top-1.5 text-[12px] font-medium text-foreground/90 transition group-hover:text-foreground">
-                {barNumber}
-              </span>
-            </button>
+            </div>
+          );
+        })}
+
+        {visibleBarNumbers.map((barNumber) => {
+          const barStartBeat = (barNumber - 1) * BEATS_PER_BAR;
+          const barStartX = barStartBeat * pixelsPerBeat;
+
+          return (
+            <div
+              key={`num-${barNumber}`}
+              className="pointer-events-none absolute top-0"
+              style={{
+                left: `${barStartX}px`,
+                width: `${barWidth}px`,
+                height: RULER_BAR_ROW_PX
+              }}
+            >
+              <span className="absolute left-2 top-1 text-[12px] font-medium text-foreground/88">{barNumber}</span>
+            </div>
           );
         })}
       </div>
