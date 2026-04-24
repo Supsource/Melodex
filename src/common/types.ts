@@ -83,7 +83,15 @@ export type MusicStyle = CoreStyle | 'bollywood' | 'edm' | 'jazz' | 'rock' | 'am
 
 export type ArrangementSection = 'intro' | 'verse' | 'chorus' | 'bridge' | 'outro' | 'build' | 'break';
 
-export type TrackRole = 'melody' | 'harmony' | 'bass' | 'rhythm' | 'texture';
+export type TrackRole =
+  | 'melody'
+  | 'harmony'
+  | 'bass'
+  | 'rhythm'
+  | 'texture'
+  | 'drums'
+  | 'lead'
+  | 'fx';
 
 export type InstrumentMode = 'exclusive' | 'additive';
 
@@ -131,6 +139,8 @@ export interface Clip {
   pattern: string;
   notes: MidiNoteEvent[];
   updatedAt: string;
+  /** 0–1 visual energy; when omitted, UI derives from section */
+  energy?: number;
   waveformData?: number[];
 }
 
