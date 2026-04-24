@@ -48,6 +48,12 @@ class AudioEngine {
 
   private currentProject: MusicProject | null = null;
 
+  private loopPlaybackEnabled = false;
+
+  private loopStartBar = 1;
+
+  private loopEndBar = 9;
+
   private initialized = false;
 
   private loadToken = 0;
@@ -283,8 +289,7 @@ class AudioEngine {
 
     this.transport.bpm.value = project.bpm;
     this.transport.position = 0;
-    this.transport.loop = false;
-    this.transport.loopEnd = barsToTransportTime(getProjectLength(project));
+    this.applyTransportLoopInternal(project);
 
     this.trackGainMap.clear();
     
@@ -699,7 +704,35 @@ class AudioEngine {
     this.transport.bpm.rampTo(bpm, 0.08);
 
     if (this.currentProject) {
-      this.transport.loopEnd = barsToTransportTime(getProjectLength(this.currentProject));
+      this.applyTransportLoopInternal(this.currentProject);
+    }
+  }
+
+  /**
+   * Timeline loop region uses half-open bar indices [startBar, endBar) in the same
+   * coordinate system as clip startBar / timeline ruler loop (1-based start, end exclusive).
+   */
+  applyTransportLoop(enabled: boolean, startBar: number, endBar: number): void {
+    this.loopPlaybackEnabled = enabled;
+    this.loopStartBar = Math.max(1, startBar);
+    this.loopEndBar = Math.max(this.loopStartBar + 1, endBar);
+
+    if (this.currentProject) {
+      this.applyTransportLoopInternal(this.currentProject);
+    }
+  }
+
+  private applyTransportLoopInternal(project: MusicProject): void {
+    const projectEnd = getProjectLength(project);
+
+    if (this.loopPlaybackEnabled) {
+      this.transport.loop = true;
+      this.transport.loopStart = barsToTransportTime(this.loopStartBar);
+      this.transport.loopEnd = barsToTransportTime(this.loopEndBar);
+    } else {
+      this.transport.loop = false;
+      this.transport.loopStart = barsToTransportTime(0);
+      this.transport.loopEnd = barsToTransportTime(projectEnd);
     }
   }
 
