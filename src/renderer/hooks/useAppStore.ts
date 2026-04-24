@@ -27,6 +27,7 @@ import { createProject, executeAIPlan } from '../../services/aiPlan';
 import { projectHistory, type ProjectHistoryEntry } from '../../services/projectHistory';
 import { useAudioImportStore } from '@/features/audioImport/useAudioImport';
 import { generateWaveformData } from '@/lib/utils';
+import { useTimelineStore } from '@/hooks/useTimelineStore';
 
 interface SaveOptions {
   silent?: boolean;
@@ -36,6 +37,8 @@ interface UpdateProjectOptions {
   historyLabel?: string;
   skipHistory?: boolean;
   statusLine?: string;
+  /** When true, do not overwrite the header status line (use toast for user feedback). */
+  preserveStatusLine?: boolean;
 }
 
 interface AppState {
@@ -68,7 +71,7 @@ interface AppState {
   setDraft: (value: string) => void;
   setStatusLine: (value: string) => void;
   setCurrentProject: (project: MusicProject | null) => Promise<void>;
-  updateProject: (updater: (project: MusicProject) => MusicProject, options?: UpdateProjectOptions) => Promise<void>;
+  updateProject: (updater: (project: MusicProject) => MusicProject, options?: UpdateProjectOptions) => Promise<boolean>;
   addTrack: (request?: TrackType | AddTrackRequest) => Promise<void>;
   removeTrack: (trackId: string) => Promise<void>;
   moveTrack: (trackId: string, direction: 'up' | 'down') => Promise<void>;
@@ -627,6 +630,7 @@ async function executePrompt(prompt: string): Promise<void> {
 
     if (validatedCreateSongAction) {
       console.log('[TRACE:useAppStore] validatedCreateSongAction.parameters.tracks:', JSON.stringify(validatedCreateSongAction.parameters.tracks));
+      useTimelineStore.getState().beginAiHighlight();
       useAppStore.setState({
         generationStage: 'applying',
         statusLine: 'Creating project from AI song plan...'
@@ -638,6 +642,8 @@ async function executePrompt(prompt: string): Promise<void> {
       await useAppStore.getState().setCurrentProject(createdProject);
       projectHistory.reset(createdProject, 'AI song project');
       project = createdProject;
+    } else {
+      useTimelineStore.getState().beginAiHighlight();
     }
 
     const execution = executeAIPlan(project, validated.actions, {
@@ -666,6 +672,7 @@ async function executePrompt(prompt: string): Promise<void> {
     });
 
     await useAppStore.getState().setCurrentProject(project);
+    useTimelineStore.getState().endAiHighlight();
 
     const finalizedResponse = finalizeAIResponse(interpretation.data, project, rejectionNote);
     pushAssistantMessage(finalizedResponse);
@@ -677,6 +684,7 @@ async function executePrompt(prompt: string): Promise<void> {
       statusLine: 'Playback ready. AI arrangement committed.'
     });
   } catch (error) {
+    useTimelineStore.getState().clearAiHighlight();
     useAppStore.setState({
       generationStage: 'error',
       messages: [
@@ -1008,7 +1016,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const project = get().currentProject;
 
     if (!project) {
-      return;
+      return false;
     }
 
     const baseProject = normalizeProjectClips(project) ?? project;
@@ -1017,7 +1025,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const projectChanged = JSON.stringify(updatedProject) !== JSON.stringify(baseProject);
 
     if (!projectChanged) {
-      return;
+      return false;
     }
 
     const nextProject = {
@@ -1033,7 +1041,9 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({
       currentProject: nextProject,
       isDirty: true,
-      statusLine: options?.statusLine ?? 'Project updated.'
+      ...(options?.preserveStatusLine
+        ? {}
+        : { statusLine: options?.statusLine ?? 'Project updated.' })
     });
 
     if (
@@ -1046,6 +1056,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
 
     await reloadAudio(nextProject);
+    return true;
   },
   async addTrack(request = 'other') {
     const config: AddTrackRequest = typeof request === 'string' ? { type: request } : request;
