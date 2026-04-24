@@ -1,16 +1,23 @@
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
-import { Grid2X2, Pause, Play } from 'lucide-react';
+import { Grid2X2, Pause, Play, Zap } from 'lucide-react';
 
+import { buildTimelineSuggestions } from '@common/timelineSuggestions';
 import { getProjectLength, normalizeArrangement } from '@common/project';
+import { getTimelineRoleBucket, sortTracksForTimeline } from '@common/timelineRoles';
+import { validateArrangementClips } from '@common/timelineValidation';
 import { getTrackClips, shouldDisplayTrack } from '@common/tracks';
 import type { AddTrackRequest, MidiClip, Track, TrackType } from '@common/types';
 import { Button } from '@/components/ui/button';
 import { useAppStore } from '@/hooks/useAppStore';
 import { useTimelineStore } from '@/hooks/useTimelineStore';
 import { InstrumentPicker } from '../tracks/InstrumentPicker';
+<<<<<<< Updated upstream
 import { LoopRegion } from './LoopRegion';
 import { SnapGuides } from './SnapGuides';
+=======
+>>>>>>> Stashed changes
 import { TimeRuler } from './TimeRuler';
+import { TimelineLoopOverlay } from './TimelineLoopOverlay';
 import { TimelineClipsLayer } from './TimelineClipsLayer';
 import { TimelineGrid } from './TimelineGrid';
 import { TimelinePlayhead } from './TimelinePlayhead';
@@ -157,6 +164,7 @@ export function TimelinePanel({
   const [renderedBars, setRenderedBars] = useState(96);
   const [lastTrackCount, setLastTrackCount] = useState(0);
   const [lastClipCount, setLastClipCount] = useState(0);
+  const [hintsOpen, setHintsOpen] = useState(false);
 
   const zoomLevel = useTimelineStore((state) => state.zoomLevel);
   const setZoomLevel = useTimelineStore((state) => state.setZoomLevel);
@@ -167,23 +175,12 @@ export function TimelinePanel({
   const openClipEditor = useTimelineStore((state) => state.openClipEditor);
   const setViewport = useTimelineStore((state) => state.setViewport);
   const gridSize = useTimelineStore((state) => state.gridSize);
+<<<<<<< Updated upstream
+=======
+  const focusedSectionId = useTimelineStore((state) => state.focusedSectionId);
+  const setFocusedSection = useTimelineStore((state) => state.setFocusedSection);
+>>>>>>> Stashed changes
   const currentProject = useAppStore((state) => state.currentProject);
-
-  useEffect(() => {
-    if (currentProject) {
-      const projLength = getProjectLength(currentProject);
-      const duration = currentProject.durationBars ?? 0;
-      const initialBars = Math.max(96, duration, projLength + 32);
-      console.log('[TimelinePanel] currentProject:', currentProject.name, 'id:', currentProject.id);
-      console.log('[TimelinePanel] track count:', currentProject.tracks?.length ?? 0);
-      console.log('[TimelinePanel] durationBars:', duration);
-      console.log('[TimelinePanel] projectLength:', projLength);
-      console.log('[TimelinePanel] initialBars:', initialBars);
-      if (currentProject.arrangement) {
-        console.log('[TimelinePanel] arrangement:', currentProject.arrangement.map(s => `${s.type}(bar ${s.startBar}-${s.startBar + s.length - 1}, len ${s.length})`).join(', '));
-      }
-    }
-  }, [currentProject]);
 
   useEffect(() => {
     setZoomLevel(readZoomLevel());
@@ -196,8 +193,17 @@ export function TimelinePanel({
   };
 
   const tracks = useMemo(
-    () => currentProject?.tracks.filter(shouldDisplayTrack) ?? [],
+    () => sortTracksForTimeline(currentProject?.tracks.filter(shouldDisplayTrack) ?? []),
     [currentProject]
+  );
+
+  const timelineIssues = useMemo(
+    () => (currentProject ? validateArrangementClips(currentProject) : []),
+    [currentProject]
+  );
+  const arrangementSuggestions = useMemo(
+    () => (currentProject ? buildTimelineSuggestions(currentProject, timelineIssues) : []),
+    [currentProject, timelineIssues]
   );
   const hasTracks = tracks.length > 0;
   const totalClipCount = useMemo(
@@ -307,6 +313,19 @@ export function TimelinePanel({
   const visibleTrackSlice = useMemo(
     () => previewTracks.slice(visibleTracks.startIndex, visibleTracks.endIndex),
     [previewTracks, visibleTracks.endIndex, visibleTracks.startIndex]
+  );
+
+  const roleGroupSeparatorTop = useMemo(
+    () =>
+      visibleTrackSlice.map((track, index) => {
+        const globalIdx = visibleTracks.startIndex + index;
+        if (globalIdx <= 0) {
+          return false;
+        }
+        const prev = previewTracks[globalIdx - 1];
+        return prev ? getTimelineRoleBucket(prev) !== getTimelineRoleBucket(track) : false;
+      }),
+    [previewTracks, visibleTrackSlice, visibleTracks.startIndex]
   );
 
   const draggedClipId =
@@ -529,25 +548,19 @@ export function TimelinePanel({
     };
   }, []);
 
-  const pixelsPerBeat = PX_PER_BEAT * zoomLevel;
-  
-  const arrangementMarkers = arrangement.map((section) => {
-    const sectionStartX = (section.startBar - 1) * BEATS_PER_BAR * pixelsPerBeat;
-    const sectionWidth = section.length * BEATS_PER_BAR * pixelsPerBeat;
-    
-    return (
-      <div
-        key={section.id}
-        className="absolute top-0 h-5 overflow-hidden rounded-sm border border-white/10 bg-black/20 px-2 text-[10px] uppercase tracking-[0.16em] text-foreground/70"
-        style={{
-          left: `${sectionStartX + 6}px`,
-          width: `${Math.max(54, sectionWidth - 12)}px`
-        }}
-      >
-        <span className="block truncate leading-5">{section.type}</span>
-      </div>
-    );
-  });
+  useEffect(() => {
+    if (!hintsOpen) {
+      return;
+    }
+    const close = () => setHintsOpen(false);
+    const timer = window.setTimeout(() => {
+      window.addEventListener('click', close);
+    }, 0);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('click', close);
+    };
+  }, [hintsOpen]);
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-[linear-gradient(180deg,#212429,#141518)]">
@@ -568,7 +581,47 @@ export function TimelinePanel({
           </h2>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="relative flex items-center gap-2">
+          <div className="relative">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className={`h-8 w-8 rounded-[6px] p-0 ${arrangementSuggestions.length > 0 ? 'text-amber-200/90 hover:text-amber-100' : 'text-muted-foreground'}`}
+              title="Arrangement ideas"
+              aria-expanded={hintsOpen}
+              onClick={(e) => {
+                e.stopPropagation();
+                setHintsOpen((open) => !open);
+              }}
+            >
+              <Zap className="size-4" />
+            </Button>
+            {hintsOpen ? (
+              <div
+                className="absolute right-0 top-full z-50 mt-1 w-[min(100vw-2rem,20rem)] rounded-lg border border-white/10 bg-[#1a1d22]/98 p-3 text-left shadow-xl backdrop-blur-md"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="text-[10px] font-semibold uppercase tracking-[0.2em] text-muted-foreground">
+                  Suggestions
+                </div>
+                {arrangementSuggestions.length === 0 ? (
+                  <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
+                    Nothing to flag — your arrangement looks balanced from here.
+                  </p>
+                ) : (
+                  <ul className="mt-2 space-y-2 text-xs leading-relaxed text-foreground/90">
+                    {arrangementSuggestions.map((line) => (
+                      <li key={line} className="flex gap-2">
+                        <span className="mt-1.5 size-1 shrink-0 rounded-full bg-amber-400/80" aria-hidden />
+                        <span>{line}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            ) : null}
+          </div>
           <ZoomController
             onZoomIn={() => applyZoom(zoomLevel + 0.25)}
             onZoomOut={() => applyZoom(zoomLevel - 0.25)}
@@ -621,6 +674,7 @@ export function TimelinePanel({
                       scrollY={scrollY}
                       selectedTrackId={null}
                       onSelectTrack={() => {}}
+                      roleGroupSeparatorTop={roleGroupSeparatorTop}
                     />
                   </div>
                 </div>
@@ -723,18 +777,15 @@ export function TimelinePanel({
                     style={{ width: timelineWidth, height: RULER_HEIGHT_PX + trackContentHeight }}
                     onPointerDown={(event) => {
                       const target = event.target as HTMLElement;
-                      console.log('[TimelinePanel] Parent div pointer down, target:', target?.tagName, 'closest track lane:', !!target?.closest('[data-track-lane="true"]'));
-                      
+
                       if (!(target instanceof HTMLElement)) {
                         return;
                       }
-                      
+
                       if (target.closest('[data-clip-block="true"]') || target.closest('[data-track-lane="true"]')) {
-                        console.log('[TimelinePanel] Click on track lane, not handling');
                         return;
                       }
 
-                      console.log('[TimelinePanel] Handling click as seek');
                       const bounds = event.currentTarget.getBoundingClientRect();
                       const rawBar = xToBarPosition(event.clientX - bounds.left, zoomLevel);
                       const nextBar = currentProject ? snapBar(rawBar, gridSize) : Math.max(1, rawBar);
@@ -744,21 +795,26 @@ export function TimelinePanel({
                   >
                   {currentProject ? (
                     <>
-                      <TimelineGrid project={currentProject} totalBars={timelineBarCount} zoomLevel={zoomLevel} />
+                      <TimelineGrid
+                        totalBars={timelineBarCount}
+                        zoomLevel={zoomLevel}
+                        gridSize={gridSize}
+                        focusedSectionId={focusedSectionId}
+                        arrangement={arrangement}
+                      />
                       <TimeRuler
-                        project={currentProject}
                         totalBars={timelineBarCount}
                         visibleBars={visibleBars}
                         zoomLevel={zoomLevel}
                         onSeek={onSeek}
+                        arrangement={arrangement}
+                        focusedSectionId={focusedSectionId}
+                        onSectionFocus={setFocusedSection}
                       />
-                      <LoopRegion zoomLevel={zoomLevel} scrollX={scrollX} />
-                      <div className="pointer-events-none absolute left-0 right-0 z-10" style={{ top: 6, height: 20 }}>
-                        {arrangementMarkers}
-                      </div>
+                      <TimelineLoopOverlay zoomLevel={zoomLevel} trackAreaHeight={trackContentHeight} />
                       <div
                         className="absolute left-0 right-0"
-                        style={{ top: RULER_HEIGHT_PX, height: trackContentHeight, zIndex: 1 }}
+                        style={{ top: RULER_HEIGHT_PX, height: trackContentHeight, zIndex: 3 }}
                       >
                         {(moveState?.isDragging || resizeState) && (
                           <SnapGuides
@@ -826,6 +882,9 @@ export function TimelinePanel({
                               trackId
                             });
                           }}
+                          roleGroupSeparatorTop={roleGroupSeparatorTop}
+                          focusProject={currentProject}
+                          focusedSectionId={focusedSectionId}
                           onResizeClipStart={(edge, pointerEvent, trackId, clip, clips) => {
                             pointerEvent.preventDefault();
                             pointerEvent.stopPropagation();
@@ -859,7 +918,6 @@ export function TimelinePanel({
                           }}
                         />
                       </div>
-                      <TimelineGrid project={currentProject} totalBars={timelineBarCount} zoomLevel={zoomLevel} />
                       <TimelinePlayhead
                         playheadBars={currentPlayhead}
                         project={currentProject}

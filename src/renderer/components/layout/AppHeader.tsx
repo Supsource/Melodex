@@ -33,9 +33,11 @@ export function AppHeader({
           {project?.timeSignature ?? '4/4'}
         </div>
         <div className="mx-1 h-3.5 w-px bg-white/6" />
-        <div className="max-w-[220px] truncate rounded-[5px] border border-[#c6a96a]/12 bg-[#c6a96a]/8 px-2 py-[4px] text-[8px] uppercase tracking-[0.16em] text-[#baa778]">
-          {statusLine}
-        </div>
+        {statusLine.trim() ? (
+          <div className="max-w-[220px] truncate rounded-md border border-white/8 bg-white/[0.04] px-2 py-[4px] text-[10px] font-normal normal-case tracking-normal text-muted-foreground">
+            {statusLine}
+          </div>
+        ) : null}
       </div>
 
       <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap" style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}>

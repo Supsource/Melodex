@@ -12,6 +12,9 @@ export const GRID_SIZE_OPTIONS: { value: GridSize; label: string }[] = [
   { value: 0.0625, label: '1/16 Bar' },
 ];
 
+/** Half-open bar range [startBar, endBar) for playback loop, 1-based bars. */
+export type PlaybackLoopRegion = { startBar: number; endBar: number };
+
 interface TimelineClipboard {
   clip: MidiClip;
   trackId: string;
@@ -30,9 +33,12 @@ interface TimelineState {
   viewportWidth: number;
   viewportHeight: number;
   editorHeight: number;
-  loopEnabled: boolean;
-  loopStart: number;
-  loopEnd: number;
+  playbackLoop: PlaybackLoopRegion | null;
+  /** ISO time — clips with updatedAt strictly after AI apply started are “touched” */
+  aiHighlightCutoffIso: string | null;
+  /** Wall clock when AI edit finished; dims stale clips until TTL */
+  lastAiEditAt: number | null;
+  focusedSectionId: string | null;
   setSelectedClip: (clipId: string | null, trackId?: string | null) => void;
   setClipboard: (clipboard: TimelineClipboard | null) => void;
   setZoomLevel: (zoomLevel: number) => void;
@@ -41,8 +47,11 @@ interface TimelineState {
   openClipEditor: (clipId: string, trackId: string) => void;
   closeClipEditor: () => void;
   setEditorHeight: (height: number) => void;
-  setLoop: (enabled: boolean) => void;
-  setLoopRegion: (start: number, end: number) => void;
+  setPlaybackLoop: (loop: PlaybackLoopRegion | null) => void;
+  beginAiHighlight: () => void;
+  endAiHighlight: () => void;
+  clearAiHighlight: () => void;
+  setFocusedSection: (sectionId: string | null) => void;
 }
 
 export const useTimelineStore = create<TimelineState>((set) => ({
@@ -58,9 +67,10 @@ export const useTimelineStore = create<TimelineState>((set) => ({
   viewportWidth: 0,
   viewportHeight: 0,
   editorHeight: 280,
-  loopEnabled: false,
-  loopStart: 1,
-  loopEnd: 9,
+  playbackLoop: null,
+  aiHighlightCutoffIso: null,
+  lastAiEditAt: null,
+  focusedSectionId: null,
   setSelectedClip: (selectedClipId, selectedTrackId = null) => set({ selectedClipId, selectedTrackId }),
   setClipboard: (clipboard) => set({ clipboard }),
   setZoomLevel: (zoomLevel) => set({ zoomLevel }),
@@ -69,6 +79,13 @@ export const useTimelineStore = create<TimelineState>((set) => ({
   openClipEditor: (activeClipId, activeClipTrackId) => set({ activeClipId, activeClipTrackId }),
   closeClipEditor: () => set({ activeClipId: null, activeClipTrackId: null }),
   setEditorHeight: (editorHeight) => set({ editorHeight: Math.max(180, Math.min(520, editorHeight)) }),
-  setLoop: (loopEnabled) => set({ loopEnabled }),
-  setLoopRegion: (loopStart, loopEnd) => set({ loopStart: Math.max(1, loopStart), loopEnd: Math.max(loopStart + 1, loopEnd) }),
+  setPlaybackLoop: (playbackLoop) => set({ playbackLoop }),
+  beginAiHighlight: () =>
+    set({
+      aiHighlightCutoffIso: new Date().toISOString(),
+      lastAiEditAt: null
+    }),
+  endAiHighlight: () => set({ lastAiEditAt: Date.now() }),
+  clearAiHighlight: () => set({ aiHighlightCutoffIso: null, lastAiEditAt: null }),
+  setFocusedSection: (focusedSectionId) => set({ focusedSectionId }),
 }));

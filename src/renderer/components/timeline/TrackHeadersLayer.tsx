@@ -10,6 +10,8 @@ interface TrackHeadersLayerProps {
   scrollY: number;
   selectedTrackId?: string | null;
   onSelectTrack?: (trackId: string | null) => void;
+  /** When true, draw a subtle separator above this row (role group boundary). */
+  roleGroupSeparatorTop?: boolean[];
 }
 
 export const TrackHeadersLayer = memo(function TrackHeadersLayer({
@@ -17,7 +19,8 @@ export const TrackHeadersLayer = memo(function TrackHeadersLayer({
   startIndex,
   scrollY,
   selectedTrackId,
-  onSelectTrack
+  onSelectTrack,
+  roleGroupSeparatorTop
 }: TrackHeadersLayerProps) {
   const toggleTrackMute = useAppStore((state) => state.toggleTrackMute);
   const toggleTrackSolo = useAppStore((state) => state.toggleTrackSolo);
@@ -46,11 +49,14 @@ export const TrackHeadersLayer = memo(function TrackHeadersLayer({
         const isHovered = hoveredTrackId === track.id;
         const isSelected = selectedTrackId === track.id;
         const top = (startIndex + index) * TRACK_ROW_HEIGHT_PX - scrollY;
-        
+        const groupSep = roleGroupSeparatorTop?.[index] ?? false;
+
         return (
           <div
             key={track.id}
-            className="absolute left-0 right-0 flex cursor-pointer flex-col justify-center gap-1 border-b border-white/[0.04] px-2 py-1.5 transition-colors duration-150"
+            className={`absolute left-0 right-0 flex cursor-pointer flex-col justify-center gap-1 border-b border-white/[0.04] px-2 py-1.5 transition-colors duration-150 ${
+              groupSep ? 'border-t border-white/[0.12]' : ''
+            }`}
             style={{
               top: `${top}px`,
               height: TRACK_ROW_HEIGHT_PX,

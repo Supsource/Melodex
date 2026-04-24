@@ -174,8 +174,11 @@ const ROLE_ORDER: Record<TrackRole, number> = {
   harmony: 0,
   bass: 1,
   melody: 2,
+  lead: 2,
   rhythm: 3,
-  texture: 4
+  drums: 3,
+  texture: 4,
+  fx: 4
 };
 
 function sortTracksByRole(trackTypes: TrackType[]): TrackType[] {
@@ -200,50 +203,68 @@ function getSectionRoleRules(section: ArrangementSection): SectionRoleRules {
     case 'intro':
       return {
         melody: { allowed: false },
+        lead: { allowed: false },
         harmony: { allowed: true, maxCount: 1 },
         bass: { allowed: true },
         rhythm: { allowed: true, minimalMode: true },
-        texture: { allowed: true, maxCount: 1 }
+        drums: { allowed: true, minimalMode: true },
+        texture: { allowed: true, maxCount: 1 },
+        fx: { allowed: true, maxCount: 1 }
       };
     case 'verse':
       return {
         melody: { allowed: true, maxCount: 1 },
+        lead: { allowed: true, maxCount: 1 },
         harmony: { allowed: true, maxCount: 1 },
         bass: { allowed: true },
         rhythm: { allowed: true },
-        texture: { allowed: true, minTracks: 1 }
+        drums: { allowed: true },
+        texture: { allowed: true, minTracks: 1 },
+        fx: { allowed: true, minTracks: 1 }
       };
     case 'chorus':
       return {
         melody: { allowed: true, maxCount: 1 },
+        lead: { allowed: true, maxCount: 1 },
         harmony: { allowed: true, maxCount: 2 },
         bass: { allowed: true },
         rhythm: { allowed: true },
-        texture: { allowed: true, minTracks: 1 }
+        drums: { allowed: true },
+        texture: { allowed: true, minTracks: 1 },
+        fx: { allowed: true, minTracks: 1 }
       };
     case 'bridge':
       return {
         melody: { allowed: true, maxCount: 1 },
+        lead: { allowed: true, maxCount: 1 },
         harmony: { allowed: true, maxCount: 1 },
         bass: { allowed: true },
         rhythm: { allowed: true, minimalMode: true },
-        texture: { allowed: true, minTracks: 1 }
+        drums: { allowed: true, minimalMode: true },
+        texture: { allowed: true, minTracks: 1 },
+        fx: { allowed: true, minTracks: 1 }
       };
     case 'outro':
       return {
         melody: { allowed: false },
+        lead: { allowed: false },
         harmony: { allowed: true, maxCount: 1 },
         bass: { allowed: true },
         rhythm: { allowed: true, minimalMode: true },
-        texture: { allowed: true, maxCount: 1 }
+        drums: { allowed: true, minimalMode: true },
+        texture: { allowed: true, maxCount: 1 },
+        fx: { allowed: true, maxCount: 1 }
       };
     default:
       return {
         melody: { allowed: true },
+        lead: { allowed: true },
         harmony: { allowed: true },
         bass: { allowed: true },
         rhythm: { allowed: true },
-        texture: { allowed: true }
+        drums: { allowed: true },
+        texture: { allowed: true },
+        fx: { allowed: true }
       };
   }
 }

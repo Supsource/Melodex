@@ -31,8 +31,11 @@ import { TimelinePanel } from '@/components/timeline/TimelinePanel';
 import { Button } from '@/components/ui/button';
 import { LibraryPanel } from '@/components/LibraryPanel';
 import { ProjectBrowserModal } from '@/components/ProjectBrowser';
+import { ToastHost } from '@/components/ToastHost';
 import { useAppStore } from '@/hooks/useAppStore';
 import { useTimelineStore } from '@/hooks/useTimelineStore';
+import { useToastStore } from '@/hooks/useToastStore';
+import { audioEngine } from '@/services/audioEngine';
 import { useLibraryStore } from '@/hooks/useLibraryStore';
 import { createManualMidiClip, moveMidiClip, resizeMidiClip, splitMidiClip } from '../services/clipEditor';
 import { getPatternById, createMidiNotesFromPattern } from '../music/midiPatterns';
@@ -111,6 +114,15 @@ export default function App() {
   const setProjectBrowserOpen = useLibraryStore((s) => s.setProjectBrowserOpen);
   const isProjectBrowserOpen = useLibraryStore((s) => s.isProjectBrowserOpen);
   const loadRecentProjects = useLibraryStore((s) => s.loadRecentProjects);
+  const playbackLoop = useTimelineStore((s) => s.playbackLoop);
+
+  useEffect(() => {
+    audioEngine.applyTransportLoop(
+      playbackLoop !== null,
+      playbackLoop?.startBar ?? 1,
+      playbackLoop?.endBar ?? 2
+    );
+  }, [playbackLoop, currentProject?.id]);
 
   const setCopilotOpen = (nextValue: boolean) => {
     setIsCopilotOpen(nextValue);
@@ -137,7 +149,7 @@ export default function App() {
   const handleAddClip = async (trackId: string, barStart: number) => {
     console.log('[handleAddClip] Creating clip at track:', trackId, 'bar:', barStart);
     
-    await updateProject((project) => {
+    const changed = await updateProject((project) => {
       const targetTrack = project.tracks.find((track) => track.id === trackId);
 
       if (!targetTrack) {
@@ -186,15 +198,18 @@ export default function App() {
       return updatedProject;
     }, {
       historyLabel: 'Added MIDI clip',
-      statusLine: 'Added MIDI clip.'
+      preserveStatusLine: true
     });
+    if (changed) {
+      useToastStore.getState().pushToast('Clip added');
+    }
   };
 
   const handleDropMidiClip = async (patternId: string, trackId: string, barStart: number) => {
     const pattern = getPatternById(patternId);
     if (!pattern) return;
 
-    await updateProject((project) => {
+    const changed = await updateProject((project) => {
       const targetTrack = project.tracks.find((track) => track.id === trackId);
 
       if (!targetTrack) {
@@ -245,16 +260,19 @@ export default function App() {
       };
     }, {
       historyLabel: `Added ${pattern.name}`,
-      statusLine: `Added ${pattern.name} to timeline.`
+      preserveStatusLine: true
     });
+    if (changed) {
+      useToastStore.getState().pushToast(`Added ${pattern.name}`);
+    }
   };
 
-  const handlePasteClip = async (trackId: string, barStart: number) => {
+  const handlePasteClip = async (trackId: string, barStart: number, toastMessage = 'Pasted clip') => {
     if (!clipClipboard) {
       return;
     }
 
-    await updateProject((project) => {
+    const changed = await updateProject((project) => {
       const targetTrack = project.tracks.find((track) => track.id === trackId);
 
       if (!targetTrack) {
@@ -299,8 +317,11 @@ export default function App() {
       };
     }, {
       historyLabel: 'Pasted MIDI clip',
-      statusLine: 'Pasted MIDI clip.'
+      preserveStatusLine: true
     });
+    if (changed) {
+      useToastStore.getState().pushToast(toastMessage);
+    }
   };
 
   const handleResizeClip = async (
@@ -309,7 +330,7 @@ export default function App() {
     nextBarStart: number,
     nextBarLength: number
   ) => {
-    await updateProject((project) => {
+    const changed = await updateProject((project) => {
       const targetTrack = project.tracks.find((track) => track.id === trackId);
 
       if (!targetTrack) {
@@ -359,12 +380,15 @@ export default function App() {
       };
     }, {
       historyLabel: 'Resized MIDI clip',
-      statusLine: 'Resized MIDI clip.'
+      preserveStatusLine: true
     });
+    if (changed) {
+      useToastStore.getState().pushToast('Clip resized');
+    }
   };
 
   const handleMoveClip = async (trackId: string, clipId: string, nextBarStart: number, destinationTrackId?: string) => {
-    await updateProject((project) => {
+    const changed = await updateProject((project) => {
       const sourceTrack = project.tracks.find((track) => track.id === trackId);
       const targetTrack = project.tracks.find((track) => track.id === (destinationTrackId ?? trackId));
 
@@ -432,12 +456,15 @@ export default function App() {
       };
     }, {
       historyLabel: 'Moved MIDI clip',
-      statusLine: 'Moved MIDI clip.'
+      preserveStatusLine: true
     });
+    if (changed) {
+      useToastStore.getState().pushToast('Clip moved');
+    }
   };
 
   const handleSplitClip = async (trackId: string, clipId: string, splitBar?: number) => {
-    await updateProject((project) => {
+    const changed = await updateProject((project) => {
       const targetTrack = project.tracks.find((track) => track.id === trackId);
 
       if (!targetTrack) {
@@ -475,12 +502,15 @@ export default function App() {
       };
     }, {
       historyLabel: 'Split MIDI clip',
-      statusLine: 'Split MIDI clip.'
+      preserveStatusLine: true
     });
+    if (changed) {
+      useToastStore.getState().pushToast('Clip split');
+    }
   };
 
   const handleUpdateClipNotes = async (trackId: string, clipId: string, notes: MidiClip['notes']) => {
-    await updateProject((project) => ({
+    const changed = await updateProject((project) => ({
       ...project,
       tracks: project.tracks.map((track) =>
         track.id !== trackId
@@ -503,8 +533,11 @@ export default function App() {
       )
     }), {
       historyLabel: 'Updated clip notes',
-      statusLine: 'Updated clip notes.'
+      preserveStatusLine: true
     });
+    if (changed) {
+      useToastStore.getState().pushToast('Notes updated');
+    }
   };
 
   const handleClipAction = async (
@@ -541,7 +574,11 @@ export default function App() {
     }
 
     if (action === 'duplicate' && clip) {
-      await handlePasteClip(trackId, Math.min(currentProject ? getProjectLength(currentProject) : clip.startBar, clip.startBar + clip.lengthBars));
+      await handlePasteClip(
+        trackId,
+        Math.min(currentProject ? getProjectLength(currentProject) : clip.startBar, clip.startBar + clip.lengthBars),
+        'Clip duplicated'
+      );
       return;
     }
 
@@ -549,7 +586,7 @@ export default function App() {
       setSelectedClip(null);
     }
 
-    await updateProject((project) => ({
+    const changed = await updateProject((project) => ({
       ...project,
       tracks: project.tracks.map((candidateTrack) =>
         candidateTrack.id !== trackId
@@ -564,8 +601,13 @@ export default function App() {
       )
     }), {
       historyLabel: action === 'cut' ? 'Cut MIDI clip' : 'Deleted MIDI clip',
-      statusLine: action === 'cut' ? 'Cut MIDI clip.' : 'Deleted MIDI clip.'
+      preserveStatusLine: true
     });
+    if (changed && action === 'cut') {
+      useToastStore.getState().pushToast('Clip cut');
+    } else if (changed && action === 'delete') {
+      useToastStore.getState().pushToast('Clip deleted');
+    }
   };
 
   useEffect(() => {
@@ -674,6 +716,7 @@ export default function App() {
 
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-background text-foreground">
+      <ToastHost />
       <div className="pointer-events-none absolute inset-0 bg-[linear-gradient(180deg,rgba(255,255,255,0.02),transparent_14%)]" />
       {typeof navigator !== 'undefined' && /Mac/.test(navigator.platform) && <div className="h-8 shrink-0" style={{ WebkitAppRegion: 'drag' } as React.CSSProperties} />}
       <AppHeader
