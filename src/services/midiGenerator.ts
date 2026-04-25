@@ -1,5 +1,4 @@
-import { getProjectLength, normalizeArrangement } from '../common/project';
-import { getTrackClips } from '../common/tracks';
+import { getPrimaryClipsUnmerged, getProjectLength, normalizeArrangement } from '../common/project';
 import type {
   ArrangementSection,
   JsonValue,
@@ -3920,7 +3919,7 @@ function stripSyntheticEmptyClips(project: MusicProject): MusicProject {
   return {
     ...project,
     tracks: project.tracks.map((track) => {
-      const clips = getTrackClips(track)
+      const clips = getPrimaryClipsUnmerged(track)
         .filter((clip) => !isSyntheticEmptyClip(clip))
         .sort((a, b) => a.startBar - b.startBar);
 

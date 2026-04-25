@@ -73,10 +73,10 @@ const ClipMidiPreview = memo(function ClipMidiPreview({
   startBar: number;
 }) {
   const span = Math.max(0.05, lengthBars);
-  const clipBarStart = startBar;
+  const clipStart0 = startBar - 1;
 
   const inClip = notes.filter(
-    (note) => note.time >= clipBarStart - 0.001 && note.time < clipBarStart + span + 0.001
+    (note) => note.time >= clipStart0 - 0.001 && note.time < clipStart0 + span + 0.001
   );
   const subset = inClip.slice(0, CLIP_PREVIEW_MAX_NOTES);
 
@@ -98,7 +98,7 @@ const ClipMidiPreview = memo(function ClipMidiPreview({
     <svg viewBox="0 0 100 32" className="h-full w-full" preserveAspectRatio="none">
       <path d="M0 16 H100" stroke="rgba(255,255,255,0.08)" strokeWidth="0.5" fill="none" />
       {subset.map((note, index) => {
-        const relStart = (note.time - clipBarStart) / span;
+        const relStart = (note.time - clipStart0) / span;
         const x1 = Math.max(0.2, Math.min(99.2, relStart * 100));
         const noteW = Math.max(0.35, Math.min(18, (note.duration / span) * 100));
         const x2 = Math.min(99.5, x1 + noteW);

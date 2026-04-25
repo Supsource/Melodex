@@ -219,7 +219,7 @@ class AudioEngine {
     player.connect(gainNode);
     gainNode.toDestination();
 
-    const clip = track.clips?.[0] ?? track.midiData?.clips?.[0];
+    const clip = track.midiData?.clips?.[0] ?? track.clips?.[0];
     if (clip) {
       const startSeconds = barsToSeconds(clip.startBar - 1, project.bpm);
       const durationSeconds = barsToSeconds(clip.lengthBars, project.bpm);
@@ -297,7 +297,7 @@ class AudioEngine {
     const trackNoteCounts: Record<string, number> = {};
 
     const audioTracks = project.tracks.filter(
-      (track) => track.source && track.clips && track.clips.length > 0
+      (track) => track.source && ((track.midiData?.clips?.length ?? 0) > 0 || (track.clips?.length ?? 0) > 0)
     );
 
     let audioTracksScheduled = 0;
@@ -320,7 +320,7 @@ class AudioEngine {
     }
 
     for (const track of project.tracks) {
-      if (track.source && track.clips && track.clips.length > 0) {
+      if (track.source && ((track.midiData?.clips?.length ?? 0) > 0 || (track.clips?.length ?? 0) > 0)) {
         continue;
       }
 
@@ -528,19 +528,20 @@ class AudioEngine {
 
       const hasMidi = this.voices.size > 0;
       const hasAudio = this.currentProject.tracks.some(
-        (t) => t.source && t.clips && t.clips.length > 0
+        (t) => t.source && ((t.midiData?.clips?.length ?? 0) > 0 || (t.clips?.length ?? 0) > 0)
       );
       const audioTracksCount = this.currentProject.tracks.filter(
-        (t) => t.source && t.clips && t.clips.length > 0
+        (t) => t.source && ((t.midiData?.clips?.length ?? 0) > 0 || (t.clips?.length ?? 0) > 0)
       ).length;
 
       console.log('[AudioEngine] Playback check:', { hasMidi, hasAudio, audioTracksCount });
       
       console.log('[AudioEngine] Track details:');
       for (const track of this.currentProject.tracks) {
+        const first = track.midiData?.clips?.[0] ?? track.clips?.[0];
         console.log(`  - ${track.name}: source=${!!track.source}, clips=${track.clips?.length ?? 0}, midiClips=${track.midiData?.clips?.length ?? 0}, muted=${track.muted}, solo=${track.solo}, volume=${track.volume}`);
-        if (track.clips?.[0]) {
-          console.log(`    clip[0]: startBar=${track.clips[0].startBar}, lengthBars=${track.clips[0].lengthBars}`);
+        if (first) {
+          console.log(`    clip[0]: startBar=${first.startBar}, lengthBars=${first.lengthBars}`);
         }
       }
       
@@ -579,7 +580,7 @@ class AudioEngine {
         console.log('[AudioEngine] Re-scheduling audio tracks for resume');
         
         for (const track of this.currentProject.tracks) {
-          if (track.source && track.clips && track.clips.length > 0) {
+          if (track.source && ((track.midiData?.clips?.length ?? 0) > 0 || (track.clips?.length ?? 0) > 0)) {
             console.log(`[AudioEngine] Processing audio track: ${track.name}, source: ${track.source}`);
             
             if (this.audioPlayers.has(track.id)) {
@@ -588,7 +589,7 @@ class AudioEngine {
               console.log(`[AudioEngine] Disposed old player for: ${track.name}`);
             }
             
-            const clip = track.clips?.[0] ?? track.midiData?.clips?.[0];
+            const clip = track.midiData?.clips?.[0] ?? track.clips?.[0];
             if (clip) {
               console.log(`[AudioEngine] Getting audio buffer for: ${track.name}, source: ${track.source}`);
               const buffer = await this.getAudioBuffer(track.source);
