@@ -1,28 +1,41 @@
-import { memo, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
-import { Drum, Piano, X } from 'lucide-react';
+import {
+  memo,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent
+} from 'react';
 import * as Tone from 'tone';
 
+import {
+  PIANO_MIDI_MAX,
+  PIANO_MIDI_MIN,
+  PIANO_ROW_HEIGHT,
+  barToX,
+  clipStart0,
+  DRUM_LANE_NAMES,
+  DEFAULT_DRUM_LANE_MIDIS,
+  DRUM_OTHER_ROW,
+  durationToWidth,
+  drumYFromRow,
+  filterValidNotes,
+  getGridLines,
+  midiToY,
+  noteOpacityFromVelocity,
+  noteXInClip
+} from '@common/midiViewLayout';
 import type { MidiClip, MidiNoteEvent, Track } from '@common/types';
-import { Button } from '@/components/ui/button';
+import { BEATS_PER_BAR, parseTimeSignature, PX_PER_BEAT } from '@/components/timeline/timelineMath';
 
-const DRUM_LANES = [
-  { label: 'Kick', midi: 36 },
-  { label: 'Snare', midi: 38 },
-  { label: 'HiHat', midi: 42 },
-  { label: 'Clap', midi: 39 },
-  { label: 'Percussion', midi: 45 }
-] as const;
-
-const STEPS_PER_BAR = 16;
-const STEP_DURATION_BARS = 1 / 16;
+const SNAP_BARS = 1 / 16;
 const DEFAULT_VELOCITY = 92;
-const STEP_LABELS = ['1', 'e', '&', 'a', '2', 'e', '&', 'a', '3', 'e', '&', 'a', '4', 'e', '&', 'a'];
-const PIANO_MIN_MIDI = 36; // C2
-const PIANO_MAX_MIDI = 84; // C6
-const PIANO_ROW_HEIGHT = 22;
-const PIANO_BEAT_WIDTH = 28;
-const PIANO_SNAP_BEATS = 0.25;
-const DEFAULT_MELODIC_DURATION_BEATS = 0.5;
+const DEFAULT_MELODIC_DURATION_BARS = 0.125;
+const ZOOM_MIN = 0.25;
+const ZOOM_MAX = 2.5;
+const ZOOM_STEP = 0.25;
+const DRUM_HIT_DURATION_BARS = 1 / 32;
 
 let previewSynth: Tone.PolySynth | null = null;
 
@@ -44,47 +57,28 @@ function getPreviewSynth(): Tone.PolySynth {
 
 function playNotePreview(midi: number, duration: number = 0.3): void {
   const synth = getPreviewSynth();
-  const note = Tone.Frequency(midi, 'midi').toNote();
-  synth.triggerAttackRelease(note, duration);
-}
-
-interface ClipEditorPanelProps {
-  clip: MidiClip;
-  height: number;
-  onClose: () => void;
-  onResize: (height: number) => void;
-  onUpdateNotes: (notes: MidiNoteEvent[]) => Promise<void>;
-  track: Track;
-}
-
-function clipStartTime(clip: MidiClip): number {
-  return clip.startBar - 1;
+  const n = Tone.Frequency(midi, 'midi').toNote();
+  synth.triggerAttackRelease(n, duration);
 }
 
 function clipEndTime(clip: MidiClip): number {
-  return clipStartTime(clip) + clip.lengthBars;
+  return clipStart0(clip) + clip.lengthBars;
 }
 
 function clipVisibleNotes(clip: MidiClip): MidiNoteEvent[] {
-  const clipStart = clipStartTime(clip);
-  const clipEnd = clipEndTime(clip);
-  return clip.notes.filter((note) => note.time >= clipStart && note.time < clipEnd);
+  const start = clipStart0(clip);
+  const end = clipEndTime(clip);
+  return filterValidNotes(clip.notes).filter(
+    (note) => note.time >= start - 0.0001 && note.time < end - 0.0001
+  );
 }
 
-function clampMidi(midi: number): number {
-  return Math.max(PIANO_MIN_MIDI, Math.min(PIANO_MAX_MIDI, midi));
+function clampMidiPiano(midi: number): number {
+  return Math.max(PIANO_MIDI_MIN, Math.min(PIANO_MIDI_MAX, midi));
 }
 
-function quantizeBeat(beat: number): number {
-  return Number((Math.round(beat / PIANO_SNAP_BEATS) * PIANO_SNAP_BEATS).toFixed(4));
-}
-
-function beatToBarTime(clip: MidiClip, beat: number): number {
-  return Number((clipStartTime(clip) + beat / 4).toFixed(4));
-}
-
-function noteLocalBeat(clip: MidiClip, note: MidiNoteEvent): number {
-  return Number(((note.time - clipStartTime(clip)) * 4).toFixed(4));
+function quantizeBar(bar: number): number {
+  return Number((Math.round(bar / SNAP_BARS) * SNAP_BARS).toFixed(6));
 }
 
 function buildDrumNote(midi: number, time: number): MidiNoteEvent {
@@ -93,115 +87,91 @@ function buildDrumNote(midi: number, time: number): MidiNoteEvent {
     midi,
     pitch: Tone.Frequency(midi, 'midi').toNote(),
     time: Number(time.toFixed(4)),
-    duration: STEP_DURATION_BARS,
+    duration: DRUM_HIT_DURATION_BARS,
     velocity: DEFAULT_VELOCITY
   };
 }
 
-function buildMelodicNote(clip: MidiClip, beat: number, midi: number): MidiNoteEvent {
+function buildMelodicNote(clip: MidiClip, localBar: number, midi: number): MidiNoteEvent {
+  const t = quantizeBar(localBar) + clipStart0(clip);
   return {
     id: crypto.randomUUID(),
-    midi,
-    pitch: Tone.Frequency(midi, 'midi').toNote(),
-    time: beatToBarTime(clip, beat),
-    duration: DEFAULT_MELODIC_DURATION_BEATS / 4,
+    midi: clampMidiPiano(midi),
+    pitch: Tone.Frequency(clampMidiPiano(midi), 'midi').toNote(),
+    time: t,
+    duration: DEFAULT_MELODIC_DURATION_BARS,
     velocity: 90
   };
 }
 
-const StepSequencer = memo(function StepSequencer({
-  clip,
-  onUpdateNotes
-}: {
+interface ClipEditorPanelProps {
   clip: MidiClip;
+  onClose: () => void;
+  onSelectTargetTrack: (trackId: string) => void;
   onUpdateNotes: (notes: MidiNoteEvent[]) => Promise<void>;
-}) {
-  const totalSteps = Math.max(STEPS_PER_BAR, Math.round(clip.lengthBars * STEPS_PER_BAR));
-  const visibleNotes = clipVisibleNotes(clip);
-
-  const toggleStep = (midi: number, stepIndex: number) => {
-    const time = Number((clipStartTime(clip) + stepIndex * STEP_DURATION_BARS).toFixed(4));
-    const existing = visibleNotes.find((note) => note.midi === midi && Math.abs(note.time - time) < 0.001);
-    
-    if (!existing) {
-      playNotePreview(midi, STEP_DURATION_BARS * 4);
-    }
-    
-    const nextNotes = existing
-      ? clip.notes.filter((note) => note.id !== existing.id)
-      : [...clip.notes, buildDrumNote(midi, time)];
-
-    void onUpdateNotes(nextNotes);
-  };
-
-  return (
-    <div className="overflow-auto rounded-xl border border-white/8 bg-black/18">
-      <div
-        className="grid min-w-max"
-        style={{ gridTemplateColumns: `110px repeat(${totalSteps}, minmax(28px, 1fr))` }}
-      >
-        <div className="sticky left-0 z-10 border-b border-r border-white/8 bg-[#111317]" />
-        {Array.from({ length: totalSteps }, (_, step) => (
-          <div
-            key={`step-${step}`}
-            className={`border-b border-r bg-[#111317] py-2 text-center text-[10px] uppercase tracking-[0.18em] text-muted-foreground ${
-              step % 4 === 0 ? 'border-r-white/18' : 'border-r-white/8'
-            }`}
-          >
-            {STEP_LABELS[step % STEPS_PER_BAR]}
-          </div>
-        ))}
-
-        {DRUM_LANES.map((lane) => (
-          <div key={lane.midi} className="contents">
-            <div className="sticky left-0 z-10 flex items-center border-b border-r border-white/8 bg-[#16191d] px-3 text-xs font-medium text-foreground">
-              {lane.label}
-            </div>
-            {Array.from({ length: totalSteps }, (_, stepIndex) => {
-              const time = Number((clipStartTime(clip) + stepIndex * STEP_DURATION_BARS).toFixed(4));
-              const active = visibleNotes.some(
-                (note) => note.midi === lane.midi && Math.abs(note.time - time) < 0.001
-              );
-
-              return (
-                <button
-                  key={`${lane.midi}-${stepIndex}`}
-                  type="button"
-                  className={`h-12 border-b border-r transition ${
-                    active
-                      ? 'bg-[#88cc6c]/70 shadow-[inset_0_0_0_1px_rgba(255,255,255,0.18)]'
-                      : stepIndex % 4 === 0
-                        ? 'bg-white/[0.045] hover:bg-white/[0.08]'
-                        : 'bg-white/[0.025] hover:bg-white/[0.06]'
-                  } ${stepIndex % 4 === 0 ? 'border-r-white/18' : 'border-r-white/8'} border-b-white/8`}
-                  onClick={() => toggleStep(lane.midi, stepIndex)}
-                />
-              );
-            })}
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-});
+  timeSignature?: string;
+  track: Track;
+  /** Tracks with at least one MIDI clip — used for the header track switcher. */
+  tracksForPicker: Track[];
+}
 
 const PianoRoll = memo(function PianoRoll({
   clip,
-  onUpdateNotes
+  onUpdateNotes,
+  pixelsPerBar,
+  beatsPerBar
 }: {
   clip: MidiClip;
   onUpdateNotes: (notes: MidiNoteEvent[]) => Promise<void>;
+  pixelsPerBar: number;
+  beatsPerBar: number;
 }) {
   const [selectedNoteId, setSelectedNoteId] = useState<string | null>(null);
+  const [hoveredNoteId, setHoveredNoteId] = useState<string | null>(null);
   const dragNoteRef = useRef<MidiNoteEvent[] | null>(null);
+
   const pitches = useMemo(
-    () => Array.from({ length: PIANO_MAX_MIDI - PIANO_MIN_MIDI + 1 }, (_, index) => PIANO_MAX_MIDI - index),
+    () => Array.from({ length: PIANO_MIDI_MAX - PIANO_MIDI_MIN + 1 }, (_, i) => PIANO_MIDI_MAX - i),
     []
   );
-  const totalBeats = Math.max(4, clip.lengthBars * 4);
-  const gridWidth = totalBeats * PIANO_BEAT_WIDTH;
-  const gridHeight = pitches.length * PIANO_ROW_HEIGHT;
-  const visibleNotes = clipVisibleNotes(clip).sort((a, b) => a.time - b.time || a.midi - b.midi);
+  const start0 = clipStart0(clip);
+  const widthPx = useMemo(
+    () => barToX(clip.lengthBars, pixelsPerBar),
+    [clip.lengthBars, pixelsPerBar]
+  );
+  const heightPx = pitches.length * PIANO_ROW_HEIGHT;
+  const gridLines = useMemo(
+    () => getGridLines(Math.ceil(clip.lengthBars) + 1, pixelsPerBar, beatsPerBar),
+    [clip.lengthBars, pixelsPerBar, beatsPerBar]
+  );
+  const visibleNotes = useMemo(
+    () => clipVisibleNotes(clip).sort((a, b) => a.time - b.time || a.midi - b.midi),
+    [clip]
+  );
+  const maxLocalBar = clip.lengthBars - SNAP_BARS * 0.5;
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+
+  useLayoutEffect(() => {
+    const id = requestAnimationFrame(() => {
+      const el = scrollRef.current;
+      if (!el || el.clientHeight < 32) {
+        return;
+      }
+      const toShow = clipVisibleNotes(clip);
+      if (toShow.length === 0) {
+        return;
+      }
+      const midis = toShow.map((n) => clampMidiPiano(n.midi));
+      const low = Math.min(...midis);
+      const high = Math.max(...midis);
+      const mid = (low + high) / 2;
+      const centerY = midiToY(mid) + PIANO_ROW_HEIGHT / 2;
+      const top = Math.max(0, centerY - el.clientHeight / 2);
+      el.scrollTo({ top, left: el.scrollLeft });
+    });
+    return () => cancelAnimationFrame(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- re-center only when opening a different clip
+  }, [clip.id]);
 
   useEffect(() => {
     if (selectedNoteId && !visibleNotes.some((note) => note.id === selectedNoteId)) {
@@ -217,45 +187,42 @@ const PianoRoll = memo(function PianoRoll({
         setSelectedNoteId(null);
       }
     };
-
     window.addEventListener('keydown', handleKeyDown);
-    return () => {
-      window.removeEventListener('keydown', handleKeyDown);
-    };
+    return () => window.removeEventListener('keydown', handleKeyDown);
   }, [clip.notes, onUpdateNotes, selectedNoteId]);
+
+  const localBarForNote = (note: MidiNoteEvent) => note.time - start0;
 
   const startNoteDrag = (event: ReactPointerEvent<HTMLButtonElement>, note: MidiNoteEvent) => {
     event.preventDefault();
     event.stopPropagation();
     setSelectedNoteId(note.id);
-
     const startX = event.clientX;
     const startY = event.clientY;
-    const startBeat = noteLocalBeat(clip, note);
+    const startLocal = localBarForNote(note);
     const startMidi = note.midi;
     let currentNotes = clip.notes;
     let lastPreviewMidi = startMidi;
 
     const handlePointerMove = (moveEvent: PointerEvent) => {
-      const deltaBeat = quantizeBeat((moveEvent.clientX - startX) / PIANO_BEAT_WIDTH);
+      const deltaLocal = (moveEvent.clientX - startX) / pixelsPerBar;
       const deltaPitch = Math.round((moveEvent.clientY - startY) / PIANO_ROW_HEIGHT);
-      const nextBeat = Math.max(0, Math.min(totalBeats - PIANO_SNAP_BEATS, startBeat + deltaBeat));
-      const nextMidi = clampMidi(startMidi - deltaPitch);
-
+      const nextLocal = Math.max(0, Math.min(maxLocalBar, quantizeBar(startLocal + deltaLocal)));
+      const nextMidi = clampMidiPiano(startMidi - deltaPitch);
       if (nextMidi !== lastPreviewMidi) {
         playNotePreview(nextMidi, note.duration);
         lastPreviewMidi = nextMidi;
       }
-
-      currentNotes = clip.notes.map((candidate) =>
-        candidate.id === note.id
+      const nextT = start0 + nextLocal;
+      currentNotes = clip.notes.map((c) =>
+        c.id === note.id
           ? {
-              ...candidate,
+              ...c,
               midi: nextMidi,
               pitch: Tone.Frequency(nextMidi, 'midi').toNote(),
-              time: beatToBarTime(clip, nextBeat)
+              time: nextT
             }
-          : candidate
+          : c
       );
       dragNoteRef.current = currentNotes;
     };
@@ -263,15 +230,12 @@ const PianoRoll = memo(function PianoRoll({
     const handlePointerUp = () => {
       window.removeEventListener('pointermove', handlePointerMove);
       window.removeEventListener('pointerup', handlePointerUp);
-
       const nextNotes = dragNoteRef.current ?? currentNotes;
       dragNoteRef.current = null;
-
       if (nextNotes !== clip.notes) {
         void onUpdateNotes(nextNotes);
       }
     };
-
     window.addEventListener('pointermove', handlePointerMove);
     window.addEventListener('pointerup', handlePointerUp);
   };
@@ -280,117 +244,123 @@ const PianoRoll = memo(function PianoRoll({
     event.preventDefault();
     event.stopPropagation();
     setSelectedNoteId(note.id);
-
     const startX = event.clientX;
-    const startDurationBeats = note.duration * 4;
+    const startDur = note.duration;
+    const startL = localBarForNote(note);
     let currentNotes = clip.notes;
-
     const handlePointerMove = (moveEvent: PointerEvent) => {
-      const deltaBeat = quantizeBeat((moveEvent.clientX - startX) / PIANO_BEAT_WIDTH);
-      const nextDurationBeats = Math.max(PIANO_SNAP_BEATS, startDurationBeats + deltaBeat);
-      const noteStartBeat = noteLocalBeat(clip, note);
-      const maxDurationBeats = Math.max(PIANO_SNAP_BEATS, totalBeats - noteStartBeat);
-
-      currentNotes = clip.notes.map((candidate) =>
-        candidate.id === note.id
-          ? {
-              ...candidate,
-              duration: Number((Math.min(maxDurationBeats, nextDurationBeats) / 4).toFixed(4))
-            }
-          : candidate
-      );
+      const d = (moveEvent.clientX - startX) / pixelsPerBar;
+      const nextD = Math.max(SNAP_BARS, quantizeBar(startDur + d));
+      const cap = Math.max(SNAP_BARS, maxLocalBar - startL);
+      const dur = Math.min(nextD, cap);
+      currentNotes = clip.notes.map((c) => (c.id === note.id ? { ...c, duration: Number(dur.toFixed(4)) } : c));
       dragNoteRef.current = currentNotes;
     };
-
     const handlePointerUp = () => {
       window.removeEventListener('pointermove', handlePointerMove);
       window.removeEventListener('pointerup', handlePointerUp);
-
       const nextNotes = dragNoteRef.current ?? currentNotes;
       dragNoteRef.current = null;
-
       if (nextNotes !== clip.notes) {
         void onUpdateNotes(nextNotes);
       }
     };
-
     window.addEventListener('pointermove', handlePointerMove);
     window.addEventListener('pointerup', handlePointerUp);
   };
 
+  const gridW = Math.max(2400, widthPx);
+
   return (
-    <div className="overflow-auto rounded-xl border border-white/8 bg-black/18">
-      <div className="flex min-w-max">
-        <div className="sticky left-0 z-10 border-r border-white/8 bg-[#121418]">
+    <div ref={scrollRef} className="h-full min-h-0 w-full overflow-auto bg-[#1A2233]">
+      <div className="flex" style={{ width: 80 + gridW, minWidth: '100%' }}>
+        <div
+          className="sticky left-0 z-20 w-20 shrink-0 border-r border-white/10 bg-[#121a22] shadow-[2px_0_8px_rgba(0,0,0,0.25)]"
+          style={{ height: heightPx }}
+        >
           {pitches.map((pitch) => (
             <div
               key={pitch}
-              className="flex h-[22px] w-16 items-center border-b border-white/8 px-2 text-[10px] text-muted-foreground"
+              className="flex w-full items-center border-b border-white/[0.05] pl-1.5 pr-1 text-xs tabular-nums text-white/55"
+              style={{ height: PIANO_ROW_HEIGHT }}
             >
               {Tone.Frequency(pitch, 'midi').toNote()}
             </div>
           ))}
         </div>
-
         <div
-          className="relative"
+          className="relative shrink-0"
           style={{
-            width: gridWidth,
-            height: gridHeight,
-            backgroundImage:
-              'linear-gradient(to right, rgba(255,255,255,0.08) 1px, transparent 1px), linear-gradient(to bottom, rgba(255,255,255,0.06) 1px, transparent 1px)',
-            backgroundSize: `${PIANO_BEAT_WIDTH}px ${PIANO_ROW_HEIGHT}px`
+            width: gridW,
+            height: heightPx,
+            backgroundImage: `repeating-linear-gradient(to bottom, rgba(255,255,255,0.06) 0, rgba(255,255,255,0.06) 1px, transparent 1px, transparent ${PIANO_ROW_HEIGHT}px)`
           }}
-          onClick={(event) => {
-            if (event.target !== event.currentTarget) {
+          onClick={(e) => {
+            if (e.target !== e.currentTarget) {
               return;
             }
-
-            const bounds = event.currentTarget.getBoundingClientRect();
-            const localX = Math.max(0, event.clientX - bounds.left);
-            const localY = Math.max(0, event.clientY - bounds.top);
-            const beat = quantizeBeat(localX / PIANO_BEAT_WIDTH);
-            const pitchIndex = Math.floor(localY / PIANO_ROW_HEIGHT);
-            const midi = pitches[pitchIndex];
-
+            const b = e.currentTarget.getBoundingClientRect();
+            const localX = Math.max(0, e.clientX - b.left);
+            const localY = Math.max(0, e.clientY - b.top);
+            const localBar = quantizeBar(Math.min(maxLocalBar, localX / pixelsPerBar));
+            const rowI = Math.floor(localY / PIANO_ROW_HEIGHT);
+            const midi = pitches[rowI];
             if (typeof midi !== 'number') {
               return;
             }
-
-            const nextNote = buildMelodicNote(clip, beat, midi);
-            setSelectedNoteId(nextNote.id);
-            playNotePreview(midi, DEFAULT_MELODIC_DURATION_BEATS / 4);
-            void onUpdateNotes([...clip.notes, nextNote]);
+            const next = buildMelodicNote(clip, localBar, midi);
+            setSelectedNoteId(next.id);
+            playNotePreview(midi, 0.2);
+            void onUpdateNotes([...clip.notes, next]);
           }}
         >
+          {gridLines.map((line) => (
+            <div
+              key={`${line.type}-${line.x.toFixed(2)}`}
+              className="pointer-events-none absolute top-0 bottom-0 w-px"
+              style={{
+                left: line.x,
+                backgroundColor: line.type === 'bar' ? 'rgba(255,255,255,0.08)' : 'rgba(255,255,255,0.04)'
+              }}
+            />
+          ))}
           {visibleNotes.map((note) => {
-            const left = noteLocalBeat(clip, note) * PIANO_BEAT_WIDTH;
-            const width = Math.max(12, note.duration * 4 * PIANO_BEAT_WIDTH);
-            const top = (PIANO_MAX_MIDI - note.midi) * PIANO_ROW_HEIGHT;
-
+            const left = noteXInClip(note, clip, pixelsPerBar);
+            const w = Math.max(8, durationToWidth(note.duration, pixelsPerBar));
+            const top = midiToY(clampMidiPiano(note.midi));
+            const selected = selectedNoteId === note.id;
             return (
               <div
                 key={note.id}
-                className={`absolute rounded-md border ${
-                  selectedNoteId === note.id
-                    ? 'border-white/70 bg-[#9de884]/88'
-                    : 'border-white/15 bg-[#82cf67]/78'
-                }`}
-                style={{ left, top, width, height: PIANO_ROW_HEIGHT - 2 }}
+                className={`absolute rounded-sm border transition-[box-shadow,filter] ${
+                  selected
+                    ? 'z-[2] border-white/60 shadow-[0_0_0_1px_rgba(255,255,255,0.2)]'
+                    : 'border-white/10'
+                } ${hoveredNoteId === note.id && !selected ? 'brightness-110' : ''}`}
+                style={{
+                  left,
+                  top,
+                  width: w,
+                  height: PIANO_ROW_HEIGHT - 2,
+                  opacity: noteOpacityFromVelocity(note.velocity),
+                  backgroundColor: 'rgba(100, 168, 115, 0.65)'
+                }}
+                onPointerEnter={() => setHoveredNoteId(note.id)}
+                onPointerLeave={() => setHoveredNoteId((id) => (id === note.id ? null : id))}
               >
                 <button
                   type="button"
-                  className="absolute inset-0 cursor-move rounded-md"
-                  onClick={(event) => {
-                    event.stopPropagation();
+                  className="absolute inset-0 cursor-move rounded-sm"
+                  onClick={(e) => {
+                    e.stopPropagation();
                     setSelectedNoteId(note.id);
                   }}
-                  onPointerDown={(event) => startNoteDrag(event, note)}
+                  onPointerDown={(e) => startNoteDrag(e, note)}
                 />
                 <button
                   type="button"
-                  className="absolute inset-y-0 right-0 w-2 cursor-ew-resize rounded-r-md bg-black/15"
-                  onPointerDown={(event) => startResize(event, note)}
+                  className="absolute inset-y-0 right-0 w-2.5 min-w-[10px] cursor-ew-resize rounded-r-sm bg-black/25"
+                  onPointerDown={(e) => startResize(e, note)}
                 />
               </div>
             );
@@ -401,68 +371,259 @@ const PianoRoll = memo(function PianoRoll({
   );
 });
 
+const DrumRoll = memo(function DrumRoll({
+  clip,
+  onUpdateNotes,
+  pixelsPerBar,
+  beatsPerBar
+}: {
+  clip: MidiClip;
+  onUpdateNotes: (notes: MidiNoteEvent[]) => Promise<void>;
+  pixelsPerBar: number;
+  beatsPerBar: number;
+}) {
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [hoveredId, setHoveredId] = useState<string | null>(null);
+  const rows = useMemo(
+    () => [
+      ...DEFAULT_DRUM_LANE_MIDIS.map((midi) => ({ midi, name: `GM ${midi}`, fixed: true as const })),
+      { midi: -1, name: 'Other', fixed: false as const }
+    ],
+    []
+  );
+  const rowForMidi = (midi: number) => {
+    const inOrder = (DEFAULT_DRUM_LANE_MIDIS as number[]).indexOf(midi);
+    if (inOrder >= 0) {
+      return inOrder;
+    }
+    return DRUM_OTHER_ROW;
+  };
+  const start0 = clipStart0(clip);
+  const widthPx = useMemo(
+    () => barToX(clip.lengthBars, pixelsPerBar),
+    [clip.lengthBars, pixelsPerBar]
+  );
+  const h = rows.length * PIANO_ROW_HEIGHT;
+  const gridLines = useMemo(
+    () => getGridLines(Math.ceil(clip.lengthBars) + 1, pixelsPerBar, beatsPerBar),
+    [clip.lengthBars, pixelsPerBar, beatsPerBar]
+  );
+  const vis = useMemo(() => clipVisibleNotes(clip), [clip]);
+  const maxL = clip.lengthBars - 0.001;
+  const drumLaneW = 160;
+  const gridWDrum = Math.max(2400, widthPx);
+
+  return (
+    <div className="h-full min-h-0 w-full overflow-auto bg-[#1A2233]">
+      <div className="flex" style={{ width: drumLaneW + gridWDrum, minWidth: '100%' }}>
+        <div
+          className="sticky left-0 z-20 shrink-0 border-r border-white/10 bg-[#121a22] shadow-[2px_0_8px_rgba(0,0,0,0.25)]"
+          style={{ width: drumLaneW, height: h }}
+        >
+          {rows.map((r) => {
+            const key = r.fixed ? `m-${r.midi}` : 'other';
+            return (
+              <div
+                key={key}
+                className="flex w-full items-center border-b border-white/[0.05] px-2 text-[11px] leading-snug text-white/55"
+                style={{ height: PIANO_ROW_HEIGHT }}
+              >
+                {r.fixed
+                  ? `${Tone.Frequency(r.midi, 'midi').toNote()} · ${DRUM_LANE_NAMES[r.midi] ?? r.midi}`
+                  : 'Other (GM)'}
+              </div>
+            );
+          })}
+        </div>
+        <div
+          className="relative shrink-0"
+          style={{
+            width: gridWDrum,
+            height: h,
+            backgroundImage: `repeating-linear-gradient(to bottom, rgba(255,255,255,0.06) 0, rgba(255,255,255,0.06) 1px, transparent 1px, transparent ${PIANO_ROW_HEIGHT}px)`
+          }}
+          onClick={(e) => {
+            if (e.target !== e.currentTarget) {
+              return;
+            }
+            const b = e.currentTarget.getBoundingClientRect();
+            const lx = Math.max(0, e.clientX - b.left);
+            const ly = Math.max(0, e.clientY - b.top);
+            const localB = quantizeBar(Math.min(maxL, lx / pixelsPerBar));
+            const ri = Math.min(rows.length - 1, Math.floor(ly / PIANO_ROW_HEIGHT));
+            if (ri === rows.length - 1) {
+              return;
+            }
+            const midi = DEFAULT_DRUM_LANE_MIDIS[ri] ?? 36;
+            const t = start0 + localB;
+            if (!Number.isFinite(t)) {
+              return;
+            }
+            const n = buildDrumNote(midi, t);
+            setSelectedId(n.id);
+            playNotePreview(midi, 0.1);
+            void onUpdateNotes([...clip.notes, n]);
+          }}
+        >
+          {gridLines.map((line) => (
+            <div
+              key={`d-${line.type}-${line.x.toFixed(2)}`}
+              className="pointer-events-none absolute top-0 bottom-0 w-px"
+                style={{
+                left: line.x,
+                backgroundColor: line.type === 'bar' ? 'rgba(255,255,255,0.08)' : 'rgba(255,255,255,0.04)'
+              }}
+            />
+          ))}
+          {vis.map((note) => {
+            const row = rowForMidi(note.midi);
+            const top = drumYFromRow(row, PIANO_ROW_HEIGHT);
+            const left = noteXInClip(note, clip, pixelsPerBar);
+            const w = Math.max(3, durationToWidth(note.duration, pixelsPerBar));
+            const selected = selectedId === note.id;
+            return (
+              <div
+                key={note.id}
+                className={`absolute rounded-sm border transition ${
+                  selected
+                    ? 'z-[2] border-white/80'
+                    : hoveredId === note.id
+                      ? 'border-white/35'
+                      : 'border-white/12'
+                }`}
+                style={{
+                  left,
+                  top: top + 1,
+                  width: w,
+                  height: PIANO_ROW_HEIGHT - 2,
+                  opacity: noteOpacityFromVelocity(note.velocity),
+                  backgroundColor: 'rgba(100, 168, 115, 0.7)'
+                }}
+                onPointerEnter={() => setHoveredId(note.id)}
+                onPointerLeave={() => setHoveredId((x) => (x === note.id ? null : x))}
+                role="presentation"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setSelectedId(note.id);
+                }}
+              />
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+});
+
+const EmptyEditorState = memo(function EmptyEditorState({ message }: { message: string }) {
+  return (
+    <div className="flex h-full min-h-[120px] items-center justify-center border border-dashed border-white/10 bg-[#1A2233] px-4 text-center text-sm text-white/50">
+      {message}
+    </div>
+  );
+});
+
+function trackPickerList(track: Track, list: Track[]): Track[] {
+  if (list.some((t) => t.id === track.id)) {
+    return list;
+  }
+  return [track, ...list];
+}
+
 export const ClipEditorPanel = memo(function ClipEditorPanel({
   clip,
-  height,
   onClose,
-  onResize,
+  onSelectTargetTrack,
   onUpdateNotes,
-  track
+  timeSignature = '4/4',
+  track,
+  tracksForPicker
 }: ClipEditorPanelProps) {
+  const { beatsPerBar: tsBeats } = parseTimeSignature(timeSignature);
+  const beatsPerBar = tsBeats > 0 ? tsBeats : 4;
+  const [editorZoom, setEditorZoom] = useState(1);
+  const pixelsPerBar = BEATS_PER_BAR * PX_PER_BEAT * editorZoom;
+  const hasMidi = Boolean(track.midiData?.clips?.length);
+  const pickable = useMemo(() => trackPickerList(track, tracksForPicker), [track, tracksForPicker]);
+  const instrumentLabel = String(track.instrumentId ?? track.type).replace(/_/g, ' ');
+
   return (
-    <div
-      className="border-t border-white/8 bg-[linear-gradient(180deg,#171a1f,#0f1115)]"
-      style={{ height }}
-    >
-      <button
-        type="button"
-        className="flex h-3 w-full cursor-row-resize items-center justify-center bg-white/[0.03] hover:bg-white/[0.06]"
-        onPointerDown={(event) => {
-          event.preventDefault();
-          const startY = event.clientY;
-          const startHeight = height;
-
-          const handlePointerMove = (moveEvent: PointerEvent) => {
-            onResize(startHeight - (moveEvent.clientY - startY));
-          };
-
-          const handlePointerUp = () => {
-            window.removeEventListener('pointermove', handlePointerMove);
-            window.removeEventListener('pointerup', handlePointerUp);
-          };
-
-          window.addEventListener('pointermove', handlePointerMove);
-          window.addEventListener('pointerup', handlePointerUp);
-        }}
-      >
-        <span className="h-px w-16 bg-white/20" />
-      </button>
-
-      <div style={{ height: height - 12 }} className="overflow-hidden">
-        <div className="flex h-full flex-col">
-          <div className="flex items-center justify-between border-b border-white/8 px-4 py-3">
-            <div className="min-w-0">
-              <div className="flex items-center gap-2 text-[10px] uppercase tracking-[0.22em] text-muted-foreground">
-                {track.type === 'drums' ? <Drum className="size-3" /> : <Piano className="size-3" />}
-                Clip Editor
-              </div>
-              <div className="mt-1 truncate text-sm text-foreground">
-                {track.name} · {clip.pattern}
-              </div>
-            </div>
-            <Button variant="ghost" size="sm" onClick={onClose} className="h-8 w-8 rounded-md px-0">
-              <X className="size-4" />
-            </Button>
+    <div className="flex h-full w-full min-w-0 flex-col bg-[#0B0F1A]">
+      <header className="grid w-full shrink-0 grid-cols-[1fr_minmax(0,auto)_1fr] items-center gap-2 border-b border-white/10 px-4 py-3 min-h-14 sm:px-5">
+        <div className="flex min-w-0 items-center gap-3 pr-2">
+          <div className="flex min-w-0 items-center gap-2.5 text-sm">
+            <span className="shrink-0 text-sm font-medium text-white/50">Track</span>
+            <select
+              className="max-w-[min(100%,260px)] rounded-md border border-white/12 bg-black/35 py-2 pl-2.5 pr-2 text-base text-white/95 shadow-sm outline-none focus:border-white/25"
+              value={track.id}
+              onChange={(e) => onSelectTargetTrack(e.target.value)}
+            >
+              {pickable.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.name}
+                </option>
+              ))}
+            </select>
           </div>
-
-          <div className="flex-1 overflow-auto p-4">
-            {track.type === 'drums' ? (
-              <StepSequencer clip={clip} onUpdateNotes={onUpdateNotes} />
-            ) : (
-              <PianoRoll clip={clip} onUpdateNotes={onUpdateNotes} />
-            )}
+          <div className="hidden h-5 w-px shrink-0 bg-white/10 md:block" />
+          <div className="min-w-0 max-md:hidden">
+            <div className="truncate text-base font-medium text-white/90">
+              {track.name} · {clip.pattern}
+            </div>
+            <div className="truncate text-sm capitalize text-white/45">{instrumentLabel}</div>
           </div>
         </div>
+        <div className="flex items-center justify-center gap-2.5 text-sm text-white/75">
+          <button
+            type="button"
+            className="flex h-9 w-9 items-center justify-center rounded-md border border-white/12 bg-white/[0.05] text-lg font-medium text-white/90 transition hover:bg-white/[0.1]"
+            onClick={() => setEditorZoom((z) => Math.max(ZOOM_MIN, z - ZOOM_STEP))}
+            aria-label="Zoom out"
+          >
+            −
+          </button>
+          <span className="min-w-[4.5rem] text-center font-mono text-sm tabular-nums text-white/90">
+            {editorZoom.toFixed(2)}x
+          </span>
+          <button
+            type="button"
+            className="flex h-9 w-9 items-center justify-center rounded-md border border-white/12 bg-white/[0.05] text-lg font-medium text-white/90 transition hover:bg-white/[0.1]"
+            onClick={() => setEditorZoom((z) => Math.min(ZOOM_MAX, z + ZOOM_STEP))}
+            aria-label="Zoom in"
+          >
+            +
+          </button>
+        </div>
+        <div className="flex justify-end pl-2">
+          <button
+            type="button"
+            className="rounded-md p-1.5 text-2xl leading-none text-white/50 transition hover:bg-white/5 hover:text-white"
+            onClick={onClose}
+            aria-label="Close clip editor"
+          >
+            ✕
+          </button>
+        </div>
+      </header>
+
+      <div className="min-h-0 flex-1 overflow-hidden">
+        {!hasMidi ? (
+          <EmptyEditorState message="No MIDI clips on this track — project data may need normalization." />
+        ) : track.type === 'drums' ? (
+          <DrumRoll
+            clip={clip}
+            onUpdateNotes={onUpdateNotes}
+            pixelsPerBar={pixelsPerBar}
+            beatsPerBar={beatsPerBar}
+          />
+        ) : (
+          <PianoRoll
+            clip={clip}
+            onUpdateNotes={onUpdateNotes}
+            pixelsPerBar={pixelsPerBar}
+            beatsPerBar={beatsPerBar}
+          />
+        )}
       </div>
     </div>
   );
