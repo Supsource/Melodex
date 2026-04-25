@@ -1,4 +1,13 @@
-import type { ArrangementSection, Clip, MusicProject, Section, Track } from './types';
+import type { ArrangementSection, Clip, MusicProject, Section, Track, TrackMidiData } from './types';
+
+/** Legacy projects may have clips only on `track.clips`; always prefer `midiData.clips` when non-empty. */
+export function getPrimaryClipsUnmerged(track: Pick<Track, 'clips' | 'midiData'>): Clip[] {
+  const fromMidi = track.midiData?.clips ?? [];
+  if (fromMidi.length > 0) {
+    return fromMidi;
+  }
+  return track.clips ?? [];
+}
 
 const FALLBACK_SECTION_ORDER: ArrangementSection[] = ['intro', 'verse', 'chorus', 'bridge', 'outro'];
 const MIN_SECTION_LENGTH = 6;
@@ -242,22 +251,23 @@ export function normalizeClip<T extends Clip>(clip: T, trackId?: string, project
   };
 }
 
-export function normalizeTrackClips(track: Track, project?: Pick<MusicProject, 'arrangement' | 'metadata' | 'durationBars'>): Track {
-  const clips = (track.clips ?? []).map((clip) => normalizeClip(clip, track.id, project));
-  const midiClips = (track.midiData?.clips ?? []).map((clip) => normalizeClip(clip, track.id, project));
-  const nextClips = clips.length > 0 ? clips : midiClips;
+const DEFAULT_MIDI_DATA: Pick<TrackMidiData, 'template' | 'noteDensity' | 'intensity' | 'registerHint'> = {
+  template: 'lofi',
+  noteDensity: 0.58,
+  intensity: 0.72,
+  registerHint: 'mid'
+};
 
-  return track.midiData
-    ? {
-      ...track,
-      clips: nextClips,
-      midiData: {
-        ...track.midiData,
-        clips: nextClips
-      }
-    }
-    : {
-      ...track,
-      clips: nextClips
-    };
+export function normalizeTrackClips(track: Track, project?: Pick<MusicProject, 'arrangement' | 'metadata' | 'durationBars'>): Track {
+  const source = getPrimaryClipsUnmerged(track);
+  const nextClips = source.map((clip) => normalizeClip(clip, track.id, project));
+  const baseMidi: TrackMidiData = track.midiData
+    ? { ...track.midiData, clips: nextClips }
+    : { ...DEFAULT_MIDI_DATA, clips: nextClips };
+
+  return {
+    ...track,
+    clips: nextClips,
+    midiData: baseMidi
+  };
 }
