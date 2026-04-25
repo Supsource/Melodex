@@ -1,28 +1,9 @@
-import { ensureProjectArrangement, normalizeTrackClips } from './project';
+import { ensureProjectArrangement, getPrimaryClipsUnmerged, normalizeTrackClips } from './project';
 import type { Clip, MusicProject, Track } from './types';
 
+/** Single source of truth for MIDI: `track.midiData.clips` only (use normalization to migrate legacy `track.clips`). */
 export function getTrackClips(track: Pick<Track, 'clips' | 'midiData'>): Clip[] {
-  const topLevelClips = track.clips ?? [];
-  const midiClips = track.midiData?.clips ?? [];
-
-  const seen = new Set<string>();
-  const unique: Clip[] = [];
-
-  for (const clip of topLevelClips) {
-    if (clip.id && !seen.has(clip.id)) {
-      seen.add(clip.id);
-      unique.push(clip);
-    }
-  }
-
-  for (const clip of midiClips) {
-    if (clip.id && !seen.has(clip.id)) {
-      seen.add(clip.id);
-      unique.push(clip);
-    }
-  }
-
-  return unique;
+  return track.midiData?.clips ?? [];
 }
 
 export function setTrackClips(track: Track, clips: Clip[]): Track {
@@ -37,8 +18,7 @@ export function setTrackClips(track: Track, clips: Clip[]): Track {
 }
 
 export function syncTrackClips(track: Track): Track {
-  const clips = getTrackClips(track);
-  
+  const clips = getPrimaryClipsUnmerged(track);
   const seen = new Set<string>();
   const unique: Clip[] = [];
   for (const clip of clips) {
@@ -47,7 +27,6 @@ export function syncTrackClips(track: Track): Track {
       unique.push(clip);
     }
   }
-  
   return normalizeTrackClips(setTrackClips(track, unique));
 }
 
@@ -61,10 +40,10 @@ export function syncProjectTracks(project: MusicProject): MusicProject {
 }
 
 export function shouldDisplayTrack(track: Track): boolean {
-  const hasClips = getTrackClips(track).length > 0;
+  const hasClips = getPrimaryClipsUnmerged(track).length > 0;
   const isUserCreated = Boolean(track.userCreated);
   const hasMidiData = Boolean(track.midiData);
-  
+
   return isUserCreated || hasClips || hasMidiData;
 }
 
