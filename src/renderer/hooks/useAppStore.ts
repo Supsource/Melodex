@@ -4,7 +4,7 @@ import { validateActions } from '../../musicEngine/actionValidator';
 import { defaultInstrumentForTrackType } from '@common/audio';
 import { syncClipFields } from '@common/clips';
 import { hasPlayableContent } from '@common/playback';
-import { getProjectLength, normalizeClip } from '@common/project';
+import { getPrimaryClipsUnmerged, getProjectLength, normalizeClip } from '@common/project';
 import { cleanupProjectTracks, syncProjectTracks } from '@common/tracks';
 import type {
   AddTrackRequest,
@@ -461,9 +461,7 @@ function normalizeProjectClips(project: MusicProject | null): MusicProject | nul
   }
 
   const normalizedTracks = project.tracks.map((track) => {
-    const sourceClips = (track.midiData?.clips ?? []).length > 0
-      ? track.midiData!.clips
-      : (track.clips ?? []);
+    const sourceClips = getPrimaryClipsUnmerged(track);
 
     const normalizedClips = sourceClips.map((clip) =>
       normalizeClip(syncClipFields({
@@ -978,7 +976,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       }
     }
     set({
-      currentProject: normalizedProject
+      currentProject: structuredClone(normalizedProject) as MusicProject
     });
     
     console.log('[AppStore] Final state verification:');
