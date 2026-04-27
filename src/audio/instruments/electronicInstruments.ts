@@ -592,12 +592,12 @@ export function createElectronicInstrument(instrumentId: string): SynthesizedIns
 }
 
 export function isElectronicInstrument(instrumentId: string): boolean {
-  const electronicInstruments = [
-    '808', 'sub_bass', 'sub_bass', 'synth_lead', 'supersaw', 'super_saw',
-    'synth_pad', 'sidechain_pad', 'warm_pad', 'pluck', 'plucky', 'bell',
-    'future_bass', 'saw_bass', 'rhodes', 'electric_piano', 'ambient_pad',
-    'atmos_pad', 'dark_pad', 'trap_lead', 'lead', 'pads'
-  ];
+  const electronicInstruments = new Set([
+    '808', 'subbass', 'synthlead', 'supersaw', 'superSaw',
+    'synthpad', 'sidechainpad', 'warmpad', 'pluck', 'plucky', 'bell',
+    'futurebass', 'sawbass', 'rhodes', 'electricpiano', 'ambientpad',
+    'atmosPad', 'darkpad', 'trplead', 'lead', 'pads', 'supersawlead'
+  ]);
   const normalized = instrumentId.toLowerCase().replace(/[-_]/g, '');
-  return electronicInstruments.some(inst => normalized.includes(inst));
+  return electronicInstruments.has(normalized);
 }
