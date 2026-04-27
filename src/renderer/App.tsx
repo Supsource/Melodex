@@ -13,6 +13,7 @@ import {
   Upload
 } from 'lucide-react';
 
+import { filterValidNotes } from '@common/midiViewLayout';
 import { hasPlayableContent } from '@common/playback';
 import { getProjectLength } from '@common/project';
 import { getTrackClips, shouldDisplayTrack } from '@common/tracks';
@@ -88,6 +89,7 @@ export default function App() {
   const stopPlayback = useAppStore((state) => state.stopPlayback);
   const subscribeToMenu = useAppStore((state) => state.subscribeToMenu);
   const togglePlayback = useAppStore((state) => state.togglePlayback);
+  const toggleClipEditorPlayback = useAppStore((state) => state.toggleClipEditorPlayback);
   const undo = useAppStore((state) => state.undo);
   const updateProject = useAppStore((state) => state.updateProject);
   const redo = useAppStore((state) => state.redo);
@@ -824,7 +826,32 @@ export default function App() {
               <div className="flex min-h-0 min-w-0 flex-1 flex-col">
                 <ClipEditorPanel
                   clip={activeClip}
-                  onClose={closeClipEditor}
+                  isPreviewPlaying={
+                    Boolean(
+                      currentProject &&
+                        activeClip.id === audioState.clipPreviewClipId &&
+                        audioState.isPlaying
+                    )
+                  }
+                  onClose={() => {
+                    if (audioState.clipPreviewClipId) {
+                      stopPlayback();
+                    }
+                    closeClipEditor();
+                  }}
+                  onPlayClipPreview={() =>
+                    void toggleClipEditorPlayback(currentProject, activeClipTrack, activeClip)
+                  }
+                  playDisabled={
+                    !currentProject ||
+                    isGenerating ||
+                    filterValidNotes(activeClip.notes).length === 0
+                  }
+                  playTitle={
+                    filterValidNotes(activeClip.notes).length === 0
+                      ? 'Add at least one note in this clip to hear it.'
+                      : 'Play this clip in isolation (this track’s instrument only)'
+                  }
                   onUpdateNotes={(notes) => handleUpdateClipNotes(activeClipTrack.id, activeClip.id, notes)}
                   onSelectTargetTrack={selectEditorTargetTrack}
                   timeSignature={currentProject.timeSignature ?? '4/4'}
