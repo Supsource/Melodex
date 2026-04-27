@@ -89,6 +89,34 @@ function encodeWav(audioBuffer: AudioBuffer): Uint8Array {
   return new Uint8Array(buffer);
 }
 
+async function encodeMasterWav(
+  wavBytes: Uint8Array,
+  onProgress: (message: string, progress?: number) => void
+): Promise<Uint8Array> {
+  const ffmpeg = await getFfmpeg(onProgress);
+
+  await ffmpeg.writeFile('master-input.wav', wavBytes);
+  const exitCode = await ffmpeg.exec([
+    '-i',
+    'master-input.wav',
+    '-af',
+    'loudnorm=I=-14:TP=-1.0:LRA=11',
+    '-codec:a',
+    'pcm_s16le',
+    'master-output.wav'
+  ]);
+
+  if (exitCode !== 0) {
+    throw new Error('FFmpeg could not encode the master WAV.');
+  }
+
+  const outputWav = await ffmpeg.readFile('master-output.wav');
+  await ffmpeg.deleteFile('master-input.wav');
+  await ffmpeg.deleteFile('master-output.wav');
+
+  return outputWav as Uint8Array;
+}
+
 async function getFfmpeg(onProgress: (message: string, progress?: number) => void): Promise<FFmpeg> {
   if (ffmpegInstance) {
     return ffmpegInstance;
@@ -96,7 +124,7 @@ async function getFfmpeg(onProgress: (message: string, progress?: number) => voi
 
   const ffmpeg = new FFmpeg();
   ffmpeg.on('progress', ({ progress }) => {
-    onProgress('Encoding MP3 master...', 0.82 + progress * 0.16);
+    onProgress('Encoding master...', 0.82 + progress * 0.16);
   });
 
   await ffmpeg.load({
@@ -119,6 +147,8 @@ async function encodeMasterMp3(
   const exitCode = await ffmpeg.exec([
     '-i',
     'master-input.wav',
+    '-af',
+    'loudnorm=I=-14:TP=-1.0:LRA=11',
     '-codec:a',
     'libmp3lame',
     '-q:a',
@@ -284,13 +314,24 @@ async function runExport(request: ExportRendererRequest): Promise<ExportProjectR
       exporterBridge.sendProgress({
         jobId,
         progress: {
-          phase: 'writing_files',
-          message: 'Writing WAV master...',
+          phase: 'normalizing',
+          message: 'Normalizing WAV master...',
           progress: 0.94
         }
       });
 
-      files.push(await writeBinary(jobId, 'master.wav', wavBytes));
+      const normalizedWavBytes = await encodeMasterWav(wavBytes, (message, progress) => {
+        exporterBridge.sendProgress({
+          jobId,
+          progress: {
+            phase: 'encoding_wav',
+            message,
+            ...(typeof progress === 'number' ? { progress } : {})
+          }
+        });
+      });
+
+      files.push(await writeBinary(jobId, 'master.wav', normalizedWavBytes));
     }
   }
 
