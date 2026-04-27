@@ -3,7 +3,15 @@ import * as Tone from 'tone';
 import { defaultInstrumentForTrackType } from '@common/audio';
 import { barsToSeconds, barsToTransportTime } from '@common/audioRender';
 import { getProjectLength } from '@common/project';
-import type { AudioEngineMode, AudioInstrumentId, AudioPlaybackState, MusicProject, Track } from '@common/types';
+import { clipStart0, filterValidNotes } from '@common/midiViewLayout';
+import type {
+  AudioEngineMode,
+  AudioInstrumentId,
+  AudioPlaybackState,
+  MidiClip,
+  MusicProject,
+  Track
+} from '@common/types';
 import { getToneTransport, resumeNativeAudioContext } from '../../audio/engine/audioContext';
 import { instrumentManager } from '../../audio/engine/instrumentManager';
 import { transportPositionToBars } from '@common/timeCoordinates';
@@ -47,6 +55,11 @@ class AudioEngine {
   private readonly transport = getToneTransport();
 
   private currentProject: MusicProject | null = null;
+
+  /** When set, the transport plays only this clip; length is 0..clip length (bars) from transport 0. */
+  private clipPreview: { trackId: string; clipId: string } | null = null;
+
+  private clipPreviewEndBars: number | null = null;
 
   private loopPlaybackEnabled = false;
 
@@ -99,7 +112,7 @@ class AudioEngine {
 
   private syncPlayhead(project: MusicProject): void {
     this.clearPlayheadInterval();
-    const projectLength = getProjectLength(project);
+    const endBar = this.clipPreviewEndBars ?? getProjectLength(project);
 
     const tick = () => {
       if (this.transport.state !== 'started') {
@@ -109,8 +122,12 @@ class AudioEngine {
       const currentTimeSeconds = this.transport.seconds;
       const currentPlayhead = currentTimeSeconds / barsToSeconds(1, project.bpm);
 
-      if (currentPlayhead >= projectLength) {
-        this.stop();
+      if (currentPlayhead >= endBar) {
+        if (this.clipPreview) {
+          void this.finishClipPreviewNaturalEnd();
+        } else {
+          this.stop();
+        }
         return;
       }
 
@@ -143,7 +160,11 @@ class AudioEngine {
   }
 
   private publish(state: AudioPlaybackState): void {
-    this.state = state;
+    const { clipPreviewClipId: _dropped, ...base } = state;
+    this.state = {
+      ...base,
+      ...(this.clipPreview ? { clipPreviewClipId: this.clipPreview.clipId } : {})
+    };
     this.subscribers.forEach((subscriber) => subscriber(this.state));
   }
 
@@ -250,6 +271,8 @@ class AudioEngine {
 
   clear(): void {
     this.loadToken += 1;
+    this.clipPreview = null;
+    this.clipPreviewEndBars = null;
     this.transport.stop();
     this.cancelScheduledEvents();
     this.disposeVoices();
@@ -468,6 +491,8 @@ class AudioEngine {
 
   async loadProject(project: MusicProject): Promise<void> {
     this.currentProject = project;
+    this.clipPreview = null;
+    this.clipPreviewEndBars = null;
     this.loadToken += 1;
     const token = this.loadToken;
     const trackClipCounts = project.tracks.map((track) => ({
@@ -513,6 +538,18 @@ class AudioEngine {
   async play(): Promise<void> {
     try {
       await this.init();
+
+      if (this.clipPreview && this.currentProject) {
+        this.clearPlayheadInterval();
+        this.clipPreview = null;
+        this.clipPreviewEndBars = null;
+        this.transport.stop();
+        this.cancelScheduledEvents();
+        this.disposeAudioPlayers();
+        this.disposeVoices();
+        void instrumentManager.stopAll(true);
+        await this.loadProject(this.currentProject);
+      }
 
       if (this.transport.state === 'started') {
         return;
@@ -691,8 +728,17 @@ class AudioEngine {
   }
 
   stop(): void {
+    this.clearPlayheadInterval();
     this.transport.stop();
     void instrumentManager.stopAll(true);
+    if (this.clipPreview && this.currentProject) {
+      this.clipPreview = null;
+      this.clipPreviewEndBars = null;
+      this.cancelScheduledEvents();
+      this.disposeAudioPlayers();
+      this.disposeVoices();
+      void this.loadProject(this.currentProject);
+    }
     this.publish({
       ...this.state,
       isPlaying: false,
@@ -814,6 +860,149 @@ class AudioEngine {
 
   async resumeContext(): Promise<void> {
     await resumeNativeAudioContext();
+  }
+
+  isClipPreviewFor(clipId: string): boolean {
+    return this.clipPreview?.clipId === clipId;
+  }
+
+  canResumeClipPreview(clipId: string): boolean {
+    return this.clipPreview?.clipId === clipId && this.transport.state === 'paused';
+  }
+
+  /**
+   * Plays a single clip on its track’s instrument from transport 0 for clip.lengthBars (ignores the rest of the arrangement).
+   */
+  async startClipPreview(project: MusicProject, track: Track, clip: MidiClip): Promise<void> {
+    if (!this.initialized) {
+      await this.init();
+    }
+    this.clearPlayheadInterval();
+    this.clipPreview = { trackId: track.id, clipId: clip.id };
+    this.clipPreviewEndBars = Math.max(0.0001, clip.lengthBars);
+
+    this.transport.stop();
+    this.cancelScheduledEvents();
+    this.disposeAudioPlayers();
+    this.disposeVoices();
+    void instrumentManager.stopAll(true);
+
+    this.currentProject = project;
+    this.transport.bpm.value = project.bpm;
+    this.transport.position = 0;
+    this.applyTransportLoopInternal(project);
+    this.transport.loop = false;
+
+    const allVoices = await this.buildTrackVoices(project);
+    const voice = allVoices.get(track.id);
+    for (const [id, v] of allVoices) {
+      if (id !== track.id) {
+        disposeVoice(v);
+      }
+    }
+    if (!voice) {
+      this.clipPreview = null;
+      this.clipPreviewEndBars = null;
+      this.publish({
+        ...this.state,
+        error: 'Unable to find voice for this track.',
+        isPlaying: false
+      });
+      return;
+    }
+    this.voices.set(track.id, voice);
+    await prepareVoiceInstrument(voice);
+
+    const t0 = clipStart0(clip);
+    const trackGain = 1;
+    for (const note of filterValidNotes(clip.notes)) {
+      const relStart = note.time - t0;
+      if (relStart < -0.0001) {
+        continue;
+      }
+      if (relStart > clip.lengthBars + 0.01) {
+        continue;
+      }
+      const startAt = Math.max(0, relStart);
+      const endRel = Math.min(startAt + note.duration, clip.lengthBars);
+      const attackEventId = this.transport.schedule(
+        (time) => {
+          triggerVoiceAttack(voice, note, project.bpm, time, trackGain);
+        },
+        barsToTransportTime(startAt)
+      );
+      const releaseEventId = this.transport.schedule(
+        (time) => {
+          triggerVoiceRelease(voice, note, time);
+        },
+        barsToTransportTime(endRel)
+      );
+      this.scheduledEventIds.push(attackEventId, releaseEventId);
+    }
+    if (this.clipPreview) {
+      const endEventId = this.transport.schedule(
+        () => {
+          void this.finishClipPreviewNaturalEnd();
+        },
+        barsToTransportTime(clip.lengthBars)
+      );
+      this.scheduledEventIds.push(endEventId);
+    }
+    this.syncPlayhead(project);
+    this.transport.start();
+    this.publish({
+      ...this.clearErrorState(),
+      isReady: true,
+      isPlaying: true,
+      isLoadingVoices: false,
+      lastLoadedProjectId: project.id,
+      engineMode: voiceMode(this.voices.values())
+    });
+  }
+
+  async resumeClipPreview(): Promise<void> {
+    if (!this.clipPreview) {
+      return;
+    }
+    await resumeNativeAudioContext();
+    await Promise.all(
+      [...this.voices.values()].map(async (voice) => {
+        await prepareVoiceInstrument(voice);
+      })
+    );
+    this.transport.start();
+    this.syncPlayhead(this.currentProject!);
+    this.publish({
+      ...this.clearErrorState(),
+      isPlaying: true
+    });
+  }
+
+  private async finishClipPreviewNaturalEnd(): Promise<void> {
+    if (!this.clipPreview) {
+      return;
+    }
+    this.clearPlayheadInterval();
+    this.clipPreview = null;
+    this.clipPreviewEndBars = null;
+    this.transport.stop();
+    this.cancelScheduledEvents();
+    this.disposeAudioPlayers();
+    this.disposeVoices();
+    void instrumentManager.stopAll(true);
+    if (this.currentProject) {
+      try {
+        await this.loadProject(this.currentProject);
+      } catch {
+        // best-effort restore
+      }
+    }
+    this.publish({
+      ...this.state,
+      isPlaying: false,
+      currentPlayhead: 0,
+      currentTimeSeconds: 0
+    });
   }
 }
 
