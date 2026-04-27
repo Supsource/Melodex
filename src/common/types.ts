@@ -312,6 +312,8 @@ export interface AudioPlaybackState {
   engineMode: AudioEngineMode;
   currentPlayhead: number;
   currentTimeSeconds: number;
+  /** Set when the transport is playing a single MIDI clip in isolation (e.g. clip editor). */
+  clipPreviewClipId?: string;
   lastLoadedProjectId?: string;
   error?: string;
 }
