@@ -256,6 +256,12 @@ class InstrumentManager {
     const normalizedId = instrumentId.toLowerCase();
     
     if (isIndianInstrument(normalizedId)) {
+      console.info(`[InstrumentManager] Resolving instrument "${instrumentId}" → INDIAN SYNTH (explicit)`, {
+        instrumentId,
+        normalizedId,
+        channel,
+        trackType: request?.trackType
+      });
       const synth = createIndianInstrument(normalizedId);
       if (synth) {
         const resolved = resolveInstrumentCategory(instrumentId, request?.trackType);
@@ -275,6 +281,12 @@ class InstrumentManager {
     }
 
     if (isElectronicInstrument(normalizedId)) {
+      console.info(`[InstrumentManager] Resolving instrument "${instrumentId}" → ELECTRONIC SYNTH (explicit)`, {
+        instrumentId,
+        normalizedId,
+        channel,
+        trackType: request?.trackType
+      });
       const synth = createElectronicInstrument(normalizedId);
       if (synth) {
         const resolved = resolveInstrumentCategory(instrumentId, request?.trackType);
@@ -294,6 +306,14 @@ class InstrumentManager {
     }
 
     const resolved = resolveInstrumentCategory(instrumentId, request?.trackType);
+    console.info(`[InstrumentManager] Resolving instrument "${instrumentId}" → SOUNDFONT`, {
+      instrumentId,
+      channel,
+      trackType: request?.trackType,
+      category: resolved.category,
+      programNumber: resolved.programNumber,
+      isPercussion: resolved.isPercussion
+    });
     const nextInstrument = soundfontEngine
       .getInstrument(resolved.programNumber, {
         channel,
