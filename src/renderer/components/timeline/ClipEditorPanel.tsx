@@ -7,6 +7,7 @@ import {
   useState,
   type PointerEvent as ReactPointerEvent
 } from 'react';
+import { Pause, Play } from 'lucide-react';
 import * as Tone from 'tone';
 
 import {
@@ -28,6 +29,7 @@ import {
 } from '@common/midiViewLayout';
 import type { MidiClip, MidiNoteEvent, Track } from '@common/types';
 import { BEATS_PER_BAR, parseTimeSignature, PX_PER_BEAT } from '@/components/timeline/timelineMath';
+import { useAppStore } from '@/hooks/useAppStore';
 
 const SNAP_BARS = 1 / 16;
 const DEFAULT_VELOCITY = 92;
@@ -106,7 +108,12 @@ function buildMelodicNote(clip: MidiClip, localBar: number, midi: number): MidiN
 
 interface ClipEditorPanelProps {
   clip: MidiClip;
+  /** True when this exact clip is playing in isolation (not full timeline). */
+  isPreviewPlaying: boolean;
   onClose: () => void;
+  onPlayClipPreview: () => void;
+  playDisabled: boolean;
+  playTitle?: string;
   onSelectTargetTrack: (trackId: string) => void;
   onUpdateNotes: (notes: MidiNoteEvent[]) => Promise<void>;
   timeSignature?: string;
@@ -271,6 +278,29 @@ const PianoRoll = memo(function PianoRoll({
 
   const gridW = Math.max(2400, widthPx);
 
+  const clipPreviewLocalBar = useAppStore((s) =>
+    s.audioState.clipPreviewClipId === clip.id ? s.audioState.currentPlayhead : null
+  );
+  const playheadLeftPx =
+    clipPreviewLocalBar === null
+      ? null
+      : barToX(Math.min(Math.max(0, clipPreviewLocalBar), clip.lengthBars), pixelsPerBar);
+
+  useEffect(() => {
+    if (clipPreviewLocalBar === null || playheadLeftPx === null || !scrollRef.current) {
+      return;
+    }
+    const el = scrollRef.current;
+    const pianoW = 80;
+    const margin = 96;
+    const playheadScrollX = pianoW + playheadLeftPx;
+    if (playheadScrollX < el.scrollLeft + margin) {
+      el.scrollLeft = Math.max(0, playheadScrollX - margin);
+    } else if (playheadScrollX > el.scrollLeft + el.clientWidth - margin) {
+      el.scrollLeft = playheadScrollX - el.clientWidth + margin;
+    }
+  }, [clipPreviewLocalBar, playheadLeftPx]);
+
   return (
     <div ref={scrollRef} className="h-full min-h-0 w-full overflow-auto bg-[#1A2233]">
       <div className="flex" style={{ width: 80 + gridW, minWidth: '100%' }}>
@@ -324,6 +354,13 @@ const PianoRoll = memo(function PianoRoll({
               }}
             />
           ))}
+          {playheadLeftPx !== null ? (
+            <div
+              className="pointer-events-none absolute top-0 bottom-0 z-[6] w-px bg-white/90 shadow-[0_0_6px_rgba(255,255,255,0.45)]"
+              style={{ left: playheadLeftPx }}
+              aria-hidden
+            />
+          ) : null}
           {visibleNotes.map((note) => {
             const left = noteXInClip(note, clip, pixelsPerBar);
             const w = Math.max(8, durationToWidth(note.duration, pixelsPerBar));
@@ -412,9 +449,32 @@ const DrumRoll = memo(function DrumRoll({
   const maxL = clip.lengthBars - 0.001;
   const drumLaneW = 160;
   const gridWDrum = Math.max(2400, widthPx);
+  const scrollRefDrum = useRef<HTMLDivElement | null>(null);
+
+  const clipPreviewLocalBarDrum = useAppStore((s) =>
+    s.audioState.clipPreviewClipId === clip.id ? s.audioState.currentPlayhead : null
+  );
+  const playheadLeftPxDrum =
+    clipPreviewLocalBarDrum === null
+      ? null
+      : barToX(Math.min(Math.max(0, clipPreviewLocalBarDrum), clip.lengthBars), pixelsPerBar);
+
+  useEffect(() => {
+    if (clipPreviewLocalBarDrum === null || playheadLeftPxDrum === null || !scrollRefDrum.current) {
+      return;
+    }
+    const el = scrollRefDrum.current;
+    const margin = 96;
+    const playheadScrollX = drumLaneW + playheadLeftPxDrum;
+    if (playheadScrollX < el.scrollLeft + margin) {
+      el.scrollLeft = Math.max(0, playheadScrollX - margin);
+    } else if (playheadScrollX > el.scrollLeft + el.clientWidth - margin) {
+      el.scrollLeft = playheadScrollX - el.clientWidth + margin;
+    }
+  }, [clipPreviewLocalBarDrum, playheadLeftPxDrum, drumLaneW]);
 
   return (
-    <div className="h-full min-h-0 w-full overflow-auto bg-[#1A2233]">
+    <div ref={scrollRefDrum} className="h-full min-h-0 w-full overflow-auto bg-[#1A2233]">
       <div className="flex" style={{ width: drumLaneW + gridWDrum, minWidth: '100%' }}>
         <div
           className="sticky left-0 z-20 shrink-0 border-r border-white/10 bg-[#121a22] shadow-[2px_0_8px_rgba(0,0,0,0.25)]"
@@ -475,6 +535,13 @@ const DrumRoll = memo(function DrumRoll({
               }}
             />
           ))}
+          {playheadLeftPxDrum !== null ? (
+            <div
+              className="pointer-events-none absolute top-0 bottom-0 z-[6] w-px bg-white/90 shadow-[0_0_6px_rgba(255,255,255,0.45)]"
+              style={{ left: playheadLeftPxDrum }}
+              aria-hidden
+            />
+          ) : null}
           {vis.map((note) => {
             const row = rowForMidi(note.midi);
             const top = drumYFromRow(row, PIANO_ROW_HEIGHT);
@@ -532,7 +599,11 @@ function trackPickerList(track: Track, list: Track[]): Track[] {
 
 export const ClipEditorPanel = memo(function ClipEditorPanel({
   clip,
+  isPreviewPlaying,
   onClose,
+  onPlayClipPreview,
+  playDisabled,
+  playTitle,
   onSelectTargetTrack,
   onUpdateNotes,
   timeSignature = '4/4',
@@ -574,6 +645,24 @@ export const ClipEditorPanel = memo(function ClipEditorPanel({
           </div>
         </div>
         <div className="flex items-center justify-center gap-2.5 text-sm text-white/75">
+          <button
+            type="button"
+            className={`mr-1 flex h-9 w-9 shrink-0 items-center justify-center rounded-md border text-white/90 transition hover:bg-white/[0.1] disabled:pointer-events-none disabled:opacity-40 ${
+              isPreviewPlaying
+                ? 'border-emerald-400/35 bg-emerald-500/15'
+                : 'border-white/12 bg-white/[0.05]'
+            }`}
+            onClick={() => void onPlayClipPreview()}
+            disabled={playDisabled}
+            aria-label={isPreviewPlaying ? 'Pause clip preview' : 'Play clip in isolation'}
+            title={playTitle}
+          >
+            {isPreviewPlaying ? (
+              <Pause className="size-[18px]" strokeWidth={2.25} />
+            ) : (
+              <Play className="size-[18px] pl-0.5" strokeWidth={2.25} />
+            )}
+          </button>
           <button
             type="button"
             className="flex h-9 w-9 items-center justify-center rounded-md border border-white/12 bg-white/[0.05] text-lg font-medium text-white/90 transition hover:bg-white/[0.1]"
