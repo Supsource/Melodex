@@ -51,6 +51,8 @@ import {
 } from '../music/sectionEnergy';
 import { generateMelody as engineGenerateMelody, type Note, clearMotifCache } from '../music/melodyEngine';
 import { generateHookMelody } from '../music/hookEngine';
+import { applyDropouts } from './dropoutEngine';
+import { getLoopLength, shouldTrackPlay } from './arrangementActivity';
 import {
   selectMelodyPattern,
   selectRhythmPattern,
@@ -1332,6 +1334,58 @@ function createClip(section: ArrangementSectionConfig, pattern: string, notes: M
     notes,
     updatedAt: new Date().toISOString()
   });
+}
+
+function tileLoopPatternAcrossSection(
+  patternNotes: MidiNoteEvent[],
+  section: ArrangementSectionConfig,
+  loopBars: number
+): MidiNoteEvent[] {
+  const loopLength = Math.max(1, Math.min(loopBars, section.barLength));
+  const sectionStart = section.barStart - 1;
+  const sectionEnd = sectionStart + section.barLength;
+  const result: MidiNoteEvent[] = [];
+
+  for (let loopStart = 0; loopStart < section.barLength; loopStart += loopLength) {
+    const absoluteLoopStart = sectionStart + loopStart;
+    for (const src of patternNotes) {
+      const relativeTime = src.time - sectionStart;
+      const nextTime = absoluteLoopStart + relativeTime;
+      if (nextTime < sectionStart || nextTime >= sectionEnd) {
+        continue;
+      }
+
+      const maxDuration = Math.max(0.05, sectionEnd - nextTime);
+      result.push({
+        ...src,
+        id: crypto.randomUUID(),
+        time: nextTime,
+        duration: Math.max(0.05, Math.min(src.duration, maxDuration))
+      });
+    }
+  }
+
+  return result.sort((a, b) => a.time - b.time || a.midi - b.midi);
+}
+
+function buildLoopedSectionNotes(
+  notes: MidiNoteEvent[],
+  section: ArrangementSectionConfig,
+  loopBars: number
+): MidiNoteEvent[] {
+  if (notes.length === 0) {
+    return notes;
+  }
+
+  const sectionStart = section.barStart - 1;
+  const loopLength = Math.max(1, Math.min(loopBars, section.barLength));
+  const loopEnd = sectionStart + loopLength;
+  const patternNotes = notes
+    .filter((n) => n.time >= sectionStart && n.time < loopEnd)
+    .sort((a, b) => a.time - b.time || a.midi - b.midi);
+
+  const sourcePattern = patternNotes.length > 0 ? patternNotes : notes;
+  return tileLoopPatternAcrossSection(sourcePattern, section, loopLength);
 }
 
 function noteCount(clips: MidiClip[]): number {
@@ -3332,9 +3386,13 @@ function buildSectionClip(
   tracker?: TrackRoleTracker
 ): MidiClip | null {
   const profile = arrangementProfile(plan, section.section);
-  const aliases = trackAliases(track.type);
+  const realismSeed = `${_genToken}:${track.id}:${section.section}:${section.barStart}`;
 
   if (!trackIsActive(track, profile)) {
+    return null;
+  }
+
+  if (!shouldTrackPlay(track.type, section.section, realismSeed)) {
     return null;
   }
 
@@ -3448,7 +3506,10 @@ function buildSectionClip(
     }
   }
 
-  const notes = humanizeClipNotes(track, section, state, rawNotes);
+  const loopBars = getLoopLength(`${realismSeed}:loop`);
+  const loopedNotes = buildLoopedSectionNotes(rawNotes, section, loopBars);
+  const droppedNotes = applyDropouts(loopedNotes, section.section, `${realismSeed}:dropout`);
+  const notes = humanizeClipNotes(track, section, state, droppedNotes);
 
   console.log(`[MidiGenerator] Generated ${notes.length} notes for "${track.name}" (${track.type}) in ${section.section}`);
 
@@ -3456,6 +3517,57 @@ function buildSectionClip(
     ...createClip(section, pattern, notes),
     trackId: track.id
   });
+}
+
+function generateClipsForSection(
+  track: Track,
+  section: ArrangementSectionConfig,
+  baseState: TrackGenerationState,
+  key: ReturnType<typeof parseKey>,
+  progression: string[],
+  plan: ArrangementPlan,
+  tracker: TrackRoleTracker | undefined
+): MidiClip[] {
+  const sectionSeed = `${_genToken}:${track.id}:${section.section}:${section.barStart}`;
+  const sectionProfile = arrangementProfile(plan, section.section);
+
+  if (!trackIsActive(track, sectionProfile)) {
+    return [];
+  }
+  if (!shouldTrackPlay(track.type, section.section, sectionSeed)) {
+    return [];
+  }
+
+  const clips: MidiClip[] = [];
+  const sectionStart = section.barStart;
+  const sectionEndExclusive = section.barStart + section.barLength;
+  let currentBar = sectionStart;
+
+  while (currentBar < sectionEndExclusive) {
+    const loopBars = Math.min(
+      sectionEndExclusive - currentBar,
+      Math.max(1, getLoopLength(`${sectionSeed}:loop:${currentBar}`))
+    );
+    const shouldPlace =
+      deterministicRange(`${sectionSeed}:place:${currentBar}`, 0, 1) > 0.35;
+
+    if (shouldPlace) {
+      const fragment: ArrangementSectionConfig = {
+        ...section,
+        id: `${section.id}:clip:${currentBar}`,
+        barStart: currentBar,
+        barLength: loopBars
+      };
+      const clip = buildSectionClip(track, fragment, baseState, key, progression, plan, tracker);
+      if (clip && clip.notes.length > 0) {
+        clips.push(clip);
+      }
+    }
+
+    currentBar += loopBars;
+  }
+
+  return clips;
 }
 
 function createPatchToken(track: Track, section: PatchSectionConfig, operation: string): string {
@@ -4137,15 +4249,23 @@ const workingProject: MusicProject = {
         return;
       }
 
-      const clip = buildSectionClip(track, secConfig, generationState, key, progression, arrangementPlan, tracker);
-      if (!clip) {
+      const sectionClips = generateClipsForSection(
+        track,
+        secConfig,
+        generationState,
+        key,
+        progression,
+        arrangementPlan,
+        tracker
+      );
+      if (sectionClips.length === 0) {
         return;
       }
 
       if (!generatedClipsByTrack.has(trackType)) {
         generatedClipsByTrack.set(trackType, []);
       }
-      generatedClipsByTrack.get(trackType)!.push(clip);
+      generatedClipsByTrack.get(trackType)!.push(...sectionClips);
     });
   });
 
@@ -4178,6 +4298,7 @@ const workingProject: MusicProject = {
     console.log(`Track "${track.name}" section note count ${previousCount} -> ${nextCount}`);
 
     const clips = mergeClips(track.midiData?.clips ?? [], generatedClips, resolvedOptions.targetSections);
+    console.log(track.name, 'clips:', clips.length);
 
     return {
       ...track,
