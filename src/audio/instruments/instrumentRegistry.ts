@@ -153,7 +153,10 @@ const LEGACY_INSTRUMENT_IDS = [
   'erhu',
   'oud',
   'balalaika',
-  'panFlute'
+  'panFlute',
+  'synth_poly',
+  'ambient_space',
+  'fx_noise'
 ] as const;
 
 export type LegacyInstrumentId = typeof LEGACY_INSTRUMENT_IDS[number];
@@ -346,7 +349,10 @@ const LEGACY_INSTRUMENT_DEFINITIONS: Partial<Record<LegacyInstrumentId, Instrume
   oceanWaves: { id: 'oceanWaves', name: 'Ocean Waves', type: 'soundfont', category: 'ambient', programNumber: 122 },
   spaceDrone: { id: 'spaceDrone', name: 'Space Drone', type: 'soundfont', category: 'ambient', programNumber: 99 },
   atmosDrone: { id: 'atmosDrone', name: 'Atmos Drone', type: 'soundfont', category: 'ambient', programNumber: 98 },
-  tanpura: { id: 'tanpura', name: 'Tanpura Drone', type: 'soundfont', category: 'ambient', programNumber: 97 }
+  tanpura: { id: 'tanpura', name: 'Tanpura Drone', type: 'soundfont', category: 'ambient', programNumber: 97 },
+  synth_poly: { id: 'synth_poly', name: 'Poly Synth', type: 'soundfont', category: 'synth', programNumber: 80 },
+  ambient_space: { id: 'ambient_space', name: 'Space Ambient', type: 'soundfont', category: 'ambient', programNumber: 99 },
+  fx_noise: { id: 'fx_noise', name: 'Noise FX', type: 'soundfont', category: 'fx', programNumber: 126 }
 };
 
 export const instrumentRegistry: Record<string, InstrumentDefinition> = {

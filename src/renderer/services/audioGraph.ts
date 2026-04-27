@@ -1,5 +1,7 @@
 import { instrumentManager, type SynthesizedVoice } from '../../audio/engine/instrumentManager';
 import { clamp, dbToGain } from '@common/audioRender';
+import { createEffectsChain, type EffectsChain } from '../audio/effectsChain';
+import { getNativeAudioContext } from '../../audio/engine/audioContext';
 import type {
   AudioInstrumentId,
   MidiNoteEvent,
@@ -18,6 +20,9 @@ export interface TrackVoice {
   channel: number;
   pan: number;
   velocityScale: number;
+  panNode?: StereoPannerNode;
+  voiceGain: GainNode;
+  effectsChain?: EffectsChain;
   instrumentPromise?: ReturnType<typeof instrumentManager.getInstrument>;
 }
 
@@ -25,15 +30,39 @@ function usesDrumChannel(trackType: TrackType): boolean {
   return ['drums', 'kick', 'snare', 'hihat', 'clap', 'percussion'].includes(trackType);
 }
 
-function createTrackVoice(track: Track, channel: number): TrackVoice {
+function createTrackVoice(
+  track: Track,
+  channel: number,
+  audioContext: AudioContext
+): TrackVoice {
+  const panNode = audioContext.createStereoPanner();
+  panNode.pan.value = clamp(track.pan, -1, 1);
+
+  const voiceGain = audioContext.createGain();
+  voiceGain.gain.value = clamp(dbToGain(track.volume), 0.05, 1.5);
+
   return {
     kind: 'soundfont',
     instrumentId: track.instrumentId ?? 'synth_poly',
     trackType: track.type,
     channel,
     pan: clamp(track.pan, -1, 1),
-    velocityScale: clamp(dbToGain(track.volume), 0.05, 1.5)
+    velocityScale: clamp(dbToGain(track.volume), 0.05, 1.5),
+    panNode,
+    voiceGain
   };
+}
+
+export function connectVoiceToEffects(voice: TrackVoice): void {
+  if (!voice.panNode || !voice.voiceGain) {
+    return;
+  }
+
+  voice.panNode.connect(voice.voiceGain);
+}
+
+export function getVoiceOutput(voice: TrackVoice): AudioNode {
+  return voice.voiceGain ?? (voice.panNode as AudioNode);
 }
 
 function ensureVoiceInstrument(voice: TrackVoice) {
@@ -48,10 +77,27 @@ function ensureVoiceInstrument(voice: TrackVoice) {
 }
 
 export async function prepareVoiceInstrument(voice: TrackVoice): Promise<void> {
-  await ensureVoiceInstrument(voice);
+  if (!voice.instrumentPromise) {
+    voice.instrumentPromise = instrumentManager.getInstrument(voice.instrumentId, {
+      channel: voice.channel,
+      trackType: voice.trackType
+    });
+  }
+
+  await voice.instrumentPromise;
 }
 
 export function disposeVoice(voice: TrackVoice): void {
+  if (voice.panNode) {
+    voice.panNode.disconnect();
+  }
+  if (voice.voiceGain) {
+    voice.voiceGain.disconnect();
+  }
+  if (voice.effectsChain) {
+    voice.effectsChain.dispose();
+  }
+
   instrumentManager.releaseInstrument(voice.instrumentId, {
     channel: voice.channel,
     trackType: voice.trackType
@@ -101,9 +147,25 @@ export async function buildVoiceMap(
   _destination?: AudioNode,
   _preferSoundfonts?: boolean
 ): Promise<Map<string, TrackVoice>> {
+  const audioContext = getNativeAudioContext();
   const voices = new Map<string, TrackVoice>();
   let melodicChannelIndex = 0;
 
+  const trackSummary = tracks.map((track, index) => {
+    const melodicChannel = MELODIC_CHANNELS[index % MELODIC_CHANNELS.length] ?? MELODIC_CHANNELS[0];
+    const channel = usesDrumChannel(track.type) ? DRUM_CHANNEL : melodicChannel;
+    return {
+      trackId: track.id,
+      name: track.name,
+      type: track.type,
+      instrumentId: track.instrumentId,
+      channel,
+      isDrumChannel: usesDrumChannel(track.type)
+    };
+  });
+  console.info('[AudioGraph] Building voice map:', trackSummary);
+
+  melodicChannelIndex = 0;
   for (const track of tracks) {
     const melodicChannel =
       MELODIC_CHANNELS[melodicChannelIndex++ % MELODIC_CHANNELS.length] ?? MELODIC_CHANNELS[0];
@@ -111,7 +173,8 @@ export async function buildVoiceMap(
       ? DRUM_CHANNEL
       : melodicChannel;
 
-    voices.set(track.id, createTrackVoice(track, channel));
+    const voice = createTrackVoice(track, channel, audioContext);
+    voices.set(track.id, voice);
   }
 
   return voices;

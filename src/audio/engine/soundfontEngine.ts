@@ -5,6 +5,7 @@ import {
   isNativeAudioContext,
   type WorkletCapableContext
 } from './audioContext';
+import { getMasterBus } from '../../renderer/audio/masterBus';
 
 // @ts-ignore - Virtual module provided by plugin
 import bundledWorkletCode from 'bundled-worklet.js';
@@ -321,8 +322,11 @@ function runtimeForContext(context: WorkletCapableContext): Promise<SoundfontRun
     const masterGain = context.createGain();
     masterGain.gain.value = 1.8;
     node.connect(masterGain);
-    masterGain.connect(context.destination);
-    console.info('[SoundfontEngine] Connected worklet node to destination via gain');
+
+    const masterBus = getMasterBus(context);
+    masterGain.connect(masterBus.input);
+    masterBus.finalGain.connect(context.destination);
+    console.info('[SoundfontEngine] Connected worklet to masterBus');
 
     let resolveReady = () => {};
     let rejectReady = (_reason?: unknown) => {};
@@ -380,8 +384,28 @@ function runtimeForContext(context: WorkletCapableContext): Promise<SoundfontRun
 }
 
 class SoundfontEngine {
+  private loadFailed = false;
+  private loadError: string | null = null;
+
   private async getRuntime(): Promise<SoundfontRuntime> {
     return runtimeForContext(getAudioContext());
+  }
+
+  async isLoaded(): Promise<boolean> {
+    try {
+      const runtime = await this.getRuntime();
+      return runtime.configuredChannels.size > 0 || !this.loadFailed;
+    } catch {
+      return false;
+    }
+  }
+
+  getLoadState(): { loaded: boolean; failed: boolean; error: string | null } {
+    return {
+      loaded: !this.loadFailed,
+      failed: this.loadFailed,
+      error: this.loadError
+    };
   }
 
   async getInstrument(
@@ -391,42 +415,65 @@ class SoundfontEngine {
       isPercussion?: boolean;
     }
   ): Promise<SoundfontEngineInstrument> {
-    const runtime = await this.getRuntime();
     const channel = options?.channel ?? 0;
     const isPercussion = options?.isPercussion ?? false;
-    const configured = runtime.configuredChannels.get(channel);
 
-    if (
-      !configured ||
-      configured.programNumber !== programNumber ||
-      configured.isPercussion !== isPercussion
-    ) {
-      postEvent(runtime, 'setDrums', {
-        channel,
-        isPercussion,
-        time: runtime.context.currentTime
-      });
+    try {
+      const runtime = await this.getRuntime();
+      const configured = runtime.configuredChannels.get(channel);
 
-      if (!isPercussion) {
-        postEvent(runtime, 'programChange', {
+      if (
+        !configured ||
+        configured.programNumber !== programNumber ||
+        configured.isPercussion !== isPercussion
+      ) {
+        postEvent(runtime, 'setDrums', {
           channel,
-          programNumber,
+          isPercussion,
           time: runtime.context.currentTime
         });
+
+        if (!isPercussion) {
+          postEvent(runtime, 'programChange', {
+            channel,
+            programNumber,
+            time: runtime.context.currentTime
+          });
+        }
+
+        const instrument = {
+          channel,
+          programNumber,
+          isPercussion
+        };
+
+        runtime.configuredChannels.set(channel, instrument);
+        console.info('[SoundfontEngine] Instrument configured', { 
+          instrumentId: `${programNumber}`,
+          channel,
+          programNumber,
+          isPercussion
+        });
+        return instrument;
       }
 
-      const instrument = {
+      console.info('[SoundfontEngine] Instrument cache hit', {
         channel,
         programNumber,
         isPercussion
-      };
-
-      runtime.configuredChannels.set(channel, instrument);
-      console.info('[SoundfontEngine] Instrument initialized', instrument);
-      return instrument;
+      });
+      return configured;
+    } catch (error) {
+      this.loadFailed = true;
+      this.loadError = error instanceof Error ? error.message : String(error);
+      console.error('[SoundfontEngine] Failed to get instrument', {
+        channel,
+        programNumber,
+        isPercussion,
+        error: this.loadError
+      });
+      throw error;
     }
-
-    return configured;
   }
 
   async noteOn(

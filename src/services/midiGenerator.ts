@@ -15,6 +15,7 @@ import { syncClipFields } from '../common/clips';
 import { defaultInstrumentForTrackType } from '../common/audio';
 import { generateArrangementPlan, generateSectionLengths, type ArrangementPlan } from '../musicEngine/arrangementEngine';
 import { applyGrooveHumanization, deterministicRange, deterministicUnit } from '../musicEngine/grooveHumanizer';
+import { humanizeMidi, type GrooveTemplate } from './humanizationEngine';
 import { buildSongBrain, type SongBrain } from '../musicEngine/songBrain';
 import {
   createGenerationToken,
@@ -511,6 +512,7 @@ interface TrackGenerationState {
   octaveShift: number;
   registerHint: 'low' | 'mid' | 'high';
   recipe: GenerationRecipe;
+  bpm: number;
 }
 
 type ArrangementProfile = ArrangementPlan['sections'][number];
@@ -1162,7 +1164,8 @@ function trackGenerationState(track: Track, project: MusicProject, options: Gene
     registerHint: track.midiData?.registerHint === 'low' || track.midiData?.registerHint === 'mid' || track.midiData?.registerHint === 'high'
       ? track.midiData.registerHint
       : 'mid',
-    recipe: trackRecipe
+    recipe: trackRecipe,
+    bpm: project.bpm ?? 120
   };
 }
 
@@ -1193,7 +1196,8 @@ function patchGenerationState(track: Track, changes: Record<string, unknown>): T
     registerHint: track.midiData?.registerHint === 'low' || track.midiData?.registerHint === 'mid' || track.midiData?.registerHint === 'high'
       ? track.midiData.registerHint
       : 'mid',
-    recipe: trackRecipe
+    recipe: trackRecipe,
+    bpm: 120
   };
 }
 
@@ -3285,60 +3289,17 @@ function generateFallbackPercussion(
 }
 
 function humanizeClipNotes(track: Track, section: ArrangementSectionConfig, state: TrackGenerationState, notes: MidiNoteEvent[]): MidiNoteEvent[] {
-  const swing = state.recipe.drumPattern?.swing ?? sectionSwing(section.section, state.intensity, state.noteDensity);
-  const role = getTrackRole(track.type);
-  const barNumber = Math.floor((section.barStart - 1) / 4);
+  const bpm = state.bpm ?? 120;
+  const template = track.midiData?.template;
+  const seed = `${track.id}:${section.section}:${section.barStart}`;
 
-  let roleVelocityVariation: number;
-  let roleTimingVariation: number;
-  let roleSwing: number;
-  let roleEnableAccents: boolean;
+  const grooveTemplate: GrooveTemplate = template === 'lofi' ? 'lofi' : template === 'hiphop' ? 'trap' : 'none';
 
-  switch (role) {
-    case 'rhythm':
-    case 'drums':
-      roleVelocityVariation = 0.15;
-      roleTimingVariation = 0.025;
-      roleSwing = swing * 1.0;
-      roleEnableAccents = true;
-      break;
-    case 'bass':
-      roleVelocityVariation = 0.12;
-      roleTimingVariation = 0.018;
-      roleSwing = swing * 0.6;
-      roleEnableAccents = true;
-      break;
-    case 'melody':
-    case 'lead':
-      roleVelocityVariation = 0.06;
-      roleTimingVariation = 0.008;
-      roleSwing = swing * 0.15;
-      roleEnableAccents = false;
-      break;
-    case 'harmony':
-      roleVelocityVariation = 0.08;
-      roleTimingVariation = 0.012;
-      roleSwing = swing * 0.25;
-      roleEnableAccents = false;
-      break;
-    case 'texture':
-    case 'fx':
-    default:
-      roleVelocityVariation = 0.04;
-      roleTimingVariation = 0.005;
-      roleSwing = swing * 0.1;
-      roleEnableAccents = false;
-      break;
-  }
-
-  return applyGrooveHumanization(notes, {
-    seed: `${track.id}:${section.section}:${section.barStart}`,
-    swing: roleSwing,
-    velocityVariation: roleVelocityVariation,
-    timingVariation: roleTimingVariation,
-    role,
-    barNumber,
-    enableAccents: roleEnableAccents
+  return humanizeMidi(notes, {
+    trackType: track.type,
+    bpm,
+    seed,
+    grooveTemplate
   });
 }
 

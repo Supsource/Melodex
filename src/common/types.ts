@@ -166,6 +166,12 @@ export interface TrackMidiData {
   melodyIdea?: string;
 }
 
+export interface TrackEffectsConfig {
+  reverb?: number;
+  compression?: number;
+  eq?: boolean;
+}
+
 export interface Track {
   id: string;
   name: string;
@@ -184,6 +190,7 @@ export interface Track {
   source?: string;
   isPrimaryMelody?: boolean;
   isSecondaryMelody?: boolean;
+  effects?: TrackEffectsConfig;
 }
 
 export interface AddTrackRequest {
@@ -359,7 +366,7 @@ export interface ExportProjectResult {
 }
 
 export interface ExportJobProgress {
-  phase: 'preparing' | 'rendering_stems' | 'rendering_master' | 'encoding_mp3' | 'writing_files' | 'complete';
+  phase: 'preparing' | 'rendering_stems' | 'rendering_master' | 'encoding_mp3' | 'encoding_wav' | 'normalizing' | 'writing_files' | 'complete';
   message: string;
   progress?: number;
 }
