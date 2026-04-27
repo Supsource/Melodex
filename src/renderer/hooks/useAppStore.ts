@@ -16,6 +16,7 @@ import type {
   ExportProjectResult,
   GenerationStage,
   MenuAction,
+  MidiClip,
   MusicAction,
   MusicProject,
   Track,
@@ -82,6 +83,8 @@ interface AppState {
   clearDirty: () => void;
   saveCurrentProject: (options?: SaveOptions) => Promise<boolean>;
   togglePlayback: () => Promise<void>;
+  /** Play/pause a single track–clip in the editor (hears that instrument in isolation). */
+  toggleClipEditorPlayback: (project: MusicProject, track: Track, clip: MidiClip) => Promise<void>;
   stopPlayback: () => void;
   seekPlayback: (bar: number) => void;
   undo: () => Promise<void>;
@@ -1261,6 +1264,37 @@ export const useAppStore = create<AppState>((set, get) => ({
     } catch (error) {
       set({
         statusLine: error instanceof Error ? error.message : 'Unable to start playback.'
+      });
+    }
+  },
+  async toggleClipEditorPlayback(project, track, clip) {
+    try {
+      await audioEngine.init();
+      if (!get().audioState.isReady) {
+        await reloadAudio(project);
+      }
+      if (!get().audioState.isPlaying && audioEngine.canResumeClipPreview(clip.id)) {
+        set({ statusLine: 'Resuming clip preview...' });
+        await audioEngine.resumeContext();
+        await audioEngine.resumeClipPreview();
+        set({ statusLine: 'Clip preview playing.' });
+        return;
+      }
+      if (get().audioState.isPlaying && audioEngine.isClipPreviewFor(clip.id)) {
+        audioEngine.pause();
+        set({ statusLine: 'Clip preview paused.' });
+        return;
+      }
+      if (get().audioState.isPlaying) {
+        audioEngine.pause();
+      }
+      set({ statusLine: 'Preparing clip preview...' });
+      await audioEngine.resumeContext();
+      await audioEngine.startClipPreview(project, track, clip);
+      set({ statusLine: 'Playing clip in isolation.' });
+    } catch (error) {
+      set({
+        statusLine: error instanceof Error ? error.message : 'Unable to play clip preview.'
       });
     }
   },
