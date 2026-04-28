@@ -385,6 +385,28 @@ export const tablaPatterns = {
   ],
 };
 
+// Punjabi/dhol-style patterns emphasizing upbeat bounce and call/response accents.
+export const dholPatterns = {
+  dhol: [
+    [0, 0.5, 1.5, 2, 2.5, 3.5],
+    [0, 1, 1.5, 2.5, 3, 3.5],
+    [0, 0.75, 1.5, 2, 2.75, 3.5],
+    [0, 0.5, 1, 2, 2.5, 3, 3.5],
+    [0, 1, 2, 2.5, 3.5],
+    [0, 0.5, 1.5, 2.5, 3.5]
+  ],
+  dholFill: [
+    [2.5, 2.75, 3, 3.25, 3.5, 3.75],
+    [3, 3.25, 3.5, 3.75],
+    [2.75, 3, 3.25, 3.5, 3.75]
+  ],
+  tumbiPulse: [
+    [0, 1, 2, 3],
+    [0, 0.5, 1.5, 2.5, 3.5],
+    [0, 1.5, 2, 3.5]
+  ]
+};
+
 // Generic world/ethnic percussion patterns
 export const worldPercPatterns = {
   // Shaker/rattle patterns
