@@ -30,6 +30,26 @@ import {
 } from '../musicTheory';
 import { deterministicRange } from '../../musicEngine/grooveHumanizer';
 
+const BEATS_PER_BAR = 4;
+const STEPS_PER_BEAT = 1;
+const TIME_UNIT = 'beat' as const;
+
+function barsToBeats(bars: number): number {
+  return bars * BEATS_PER_BAR;
+}
+
+function getBlockStartBeat(block: ArrangementBlock): number {
+  return barsToBeats(block.startBar - 1);
+}
+
+function getBlockLengthBeats(block: ArrangementBlock): number {
+  return barsToBeats(block.bars);
+}
+
+function beatIndex(value: number): number {
+  return Math.max(0, Math.round(value));
+}
+
 interface ArrangementMidiOptions {
   genre: string;
   energyLevel: EnergyLevel;
@@ -155,16 +175,20 @@ function generateDrumsClip(
   genre: string,
   seed: string
 ): Clip | null {
+  void TIME_UNIT;
+  void STEPS_PER_BEAT;
   const variationType = selectVariation(blockIndex % 4, 4, block.section, `${seed}:${blockIndex}`);
   const variation = getDrumVariation(variationType, `${seed}:var:${blockIndex}`);
   
   const notes: MidiNoteEvent[] = [];
   const { kick, snare, hat } = getDrumPatterns(variationType, genre);
+  const startBeat = getBlockStartBeat(block);
+  const lengthBeats = getBlockLengthBeats(block);
   
   // Generate kick
   for (const beat of kick) {
     for (let i = 0; i < beat.count; i++) {
-      const time = block.startBar + beat.position + i * beat.spacing + variation.timing;
+      const time = beatIndex(startBeat + beat.position + i * beat.spacing + variation.timing);
       notes.push({
         id: `kick:${time}`,
         pitch: 'C1',
@@ -179,7 +203,7 @@ function generateDrumsClip(
   // Generate snare
   for (const beat of snare) {
     for (let i = 0; i < beat.count; i++) {
-      const time = block.startBar + beat.position + i * beat.spacing + variation.timing;
+      const time = beatIndex(startBeat + beat.position + i * beat.spacing + variation.timing);
       notes.push({
         id: `snare:${time}`,
         pitch: 'D1',
@@ -194,7 +218,7 @@ function generateDrumsClip(
   // Generate hi-hat
   for (const beat of hat) {
     for (let i = 0; i < beat.count; i++) {
-      const time = block.startBar + beat.position + i * beat.spacing + variation.timing;
+      const time = beatIndex(startBeat + beat.position + i * beat.spacing + variation.timing);
       notes.push({
         id: `hat:${time}`,
         pitch: 'F#1',
@@ -210,6 +234,8 @@ function generateDrumsClip(
     id: `clip:drums:${blockIndex}`,
     trackId: 'track:drums',
     sectionId: `section:${block.section}`,
+    startBeat,
+    lengthBeats,
     startBar: block.startBar,
     lengthBars: block.bars,
     section: block.section,
@@ -305,6 +331,8 @@ function generateBassClip(
   
   const progression = getChordProgression(key, genre, seed);
   const notes: MidiNoteEvent[] = [];
+  const startBeat = getBlockStartBeat(block);
+  const lengthBeats = getBlockLengthBeats(block);
   
   let chordIndex = 0;
   const barsPerChord = Math.max(1, Math.floor(block.bars / progression.length));
@@ -319,7 +347,7 @@ function generateBassClip(
                    variation.type === 'C' ? [0, 1.25, 2, 3.25] :
                    variation.type === 'fill' ? [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5] :
                    variation.type === 'breakdown' ? [0, 2] : [0, 1, 2, 3]) {
-      const time = block.startBar + bar + hit;
+      const time = beatIndex(startBeat + barsToBeats(bar) + hit);
       notes.push({
         id: `bass:${time}`,
         pitch: midiToNoteName(root),
@@ -339,6 +367,8 @@ function generateBassClip(
     id: `clip:bass:${block.startBar}`,
     trackId: 'track:bass',
     sectionId: `section:${block.section}`,
+    startBeat,
+    lengthBeats,
     startBar: block.startBar,
     lengthBars: block.bars,
     section: block.section,
@@ -364,6 +394,8 @@ function generatePadsClip(
   
   const progression = getChordProgression(key, genre, seed);
   const notes: MidiNoteEvent[] = [];
+  const startBeat = getBlockStartBeat(block);
+  const lengthBeats = getBlockLengthBeats(block);
   
   const sustainBars = variationType === 'A' ? 2 : variationType === 'B' ? 1 : variationType === 'C' ? 0.5 : 2;
   
@@ -376,13 +408,13 @@ function generatePadsClip(
     
     // Generate pad notes
     for (const midi of voiced) {
-      const time = block.startBar + bar;
+      const time = beatIndex(startBeat + barsToBeats(bar));
       notes.push({
         id: `pad:${midi}:${time}`,
         pitch: midiToNoteName(midi),
         midi,
         time,
-        duration: sustainBars,
+        duration: barsToBeats(sustainBars),
         velocity: intensity * (0.6 + deterministicRange(`${seed}:${midi}:${bar}`, 0, 0.2))
       });
     }
@@ -394,6 +426,8 @@ function generatePadsClip(
     id: `clip:pads:${block.startBar}`,
     trackId: 'track:pads',
     sectionId: `section:${block.section}`,
+    startBeat,
+    lengthBeats,
     startBar: block.startBar,
     lengthBars: block.bars,
     section: block.section,
@@ -419,6 +453,8 @@ function generateLeadClip(
   
   const scale = getScale(key).map(n => n + 12);
   const notes: MidiNoteEvent[] = [];
+  const startBeat = getBlockStartBeat(block);
+  const lengthBeats = getBlockLengthBeats(block);
   
   // Generate melody based on variation
   const density = variationType === 'A' ? 0.8 : variationType === 'B' ? 0.6 : variationType === 'C' ? 1.0 : 0.4;
@@ -428,7 +464,7 @@ function generateLeadClip(
     for (let beat = 0; beat < 4; beat += beatsPerNote) {
       const scaleIndex = Math.floor(deterministicRange(`${seed}:${bar}:${beat}`, 0, scale.length));
       const midi = scale[scaleIndex] ?? 60;
-      const time = block.startBar + bar + beat;
+      const time = beatIndex(startBeat + barsToBeats(bar) + beat);
       
       notes.push({
         id: `lead:${time}`,
@@ -445,6 +481,8 @@ function generateLeadClip(
     id: `clip:lead:${block.startBar}`,
     trackId: 'track:lead',
     sectionId: `section:${block.section}`,
+    startBeat,
+    lengthBeats,
     startBar: block.startBar,
     lengthBars: block.bars,
     section: block.section,
@@ -470,6 +508,8 @@ function generatePianoClip(
   
   const progression = getChordProgression(key, genre, seed);
   const notes: MidiNoteEvent[] = [];
+  const startBeat = getBlockStartBeat(block);
+  const lengthBeats = getBlockLengthBeats(block);
   
   let chordIndex = 0;
   const barsPerChord = Math.max(1, Math.floor(block.bars / progression.length));
@@ -487,7 +527,7 @@ function generatePianoClip(
     for (let i = 0; i < 8; i++) {
       const noteIndex = i % arpPattern.length;
       const midi = voiced[noteIndex % voiced.length] ?? 60;
-      const time = block.startBar + bar + i * 0.5;
+      const time = beatIndex(startBeat + barsToBeats(bar) + i * 0.5);
       
       notes.push({
         id: `piano:${time}`,
@@ -506,6 +546,8 @@ function generatePianoClip(
     id: `clip:piano:${block.startBar}`,
     trackId: 'track:piano',
     sectionId: `section:${block.section}`,
+    startBeat,
+    lengthBeats,
     startBar: block.startBar,
     lengthBars: block.bars,
     section: block.section,
@@ -596,6 +638,7 @@ export function createProjectFromArrangement(
       transitions: transitions as unknown as JsonValue,
       automation: automation as unknown as JsonValue
     } as Record<string, JsonValue>,
+    durationBeats: totalBars * BEATS_PER_BAR,
     durationBars: totalBars
   };
 }
