@@ -1,7 +1,7 @@
 import * as Tone from 'tone';
 
 import { defaultInstrumentForTrackType } from '@common/audio';
-import { barsToSeconds, barsToTransportTime } from '@common/audioRender';
+import { barsToSeconds, barsToTransportTime, beatsToTransportTime } from '@common/audioRender';
 import { getProjectLength } from '@common/project';
 import { clipStart0, filterValidNotes } from '@common/midiViewLayout';
 import type {
@@ -364,13 +364,15 @@ class AudioEngine {
       let trackNoteCount = 0;
       for (const clip of track.midiData?.clips ?? []) {
         for (const noteEvent of clip.notes) {
+          const attackTime = beatsToTransportTime(noteEvent.time);
+          const releaseTime = beatsToTransportTime(noteEvent.time + noteEvent.duration);
           const attackEventId = this.transport.schedule((time) => {
             triggerVoiceAttack(voice, noteEvent, project.bpm, time, trackGain);
-          }, barsToTransportTime(noteEvent.time));
+          }, attackTime);
 
           const releaseEventId = this.transport.schedule((time) => {
             triggerVoiceRelease(voice, noteEvent, time);
-          }, barsToTransportTime(noteEvent.time + noteEvent.duration));
+          }, releaseTime);
 
           this.scheduledEventIds.push(attackEventId, releaseEventId);
           totalNotesScheduled++;
@@ -913,29 +915,32 @@ class AudioEngine {
     this.voices.set(track.id, voice);
     await prepareVoiceInstrument(voice);
 
-    const t0 = clipStart0(clip);
+    const t0 = clip.startBeat ?? clipStart0(clip) * 4;
+    const previewLength = clip.lengthBeats ?? clip.lengthBars * 4;
     const trackGain = 1;
     for (const note of filterValidNotes(clip.notes)) {
       const relStart = note.time - t0;
       if (relStart < -0.0001) {
         continue;
       }
-      if (relStart > clip.lengthBars + 0.01) {
+      if (relStart > previewLength + 0.01) {
         continue;
       }
       const startAt = Math.max(0, relStart);
-      const endRel = Math.min(startAt + note.duration, clip.lengthBars);
+      const endRel = Math.min(startAt + note.duration, previewLength);
+      const startTime = beatsToTransportTime(startAt);
+      const endTime = beatsToTransportTime(endRel);
       const attackEventId = this.transport.schedule(
         (time) => {
           triggerVoiceAttack(voice, note, project.bpm, time, trackGain);
         },
-        barsToTransportTime(startAt)
+        startTime
       );
       const releaseEventId = this.transport.schedule(
         (time) => {
           triggerVoiceRelease(voice, note, time);
         },
-        barsToTransportTime(endRel)
+        endTime
       );
       this.scheduledEventIds.push(attackEventId, releaseEventId);
     }
@@ -944,7 +949,7 @@ class AudioEngine {
         () => {
           void this.finishClipPreviewNaturalEnd();
         },
-        barsToTransportTime(clip.lengthBars)
+        beatsToTransportTime(previewLength)
       );
       this.scheduledEventIds.push(endEventId);
     }

@@ -1,4 +1,5 @@
 import type { MusicProject, Track } from './types';
+const BEATS_PER_BAR = 4;
 
 export function clamp(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), max);
@@ -15,6 +16,10 @@ export function barsToTransportTime(bars: number): string {
   const beats = Math.floor(beatsFloat);
   const sixteenths = Math.round((beatsFloat - beats) * 4);
   return `${wholeBars}:${beats}:${sixteenths}`;
+}
+
+export function beatsToTransportTime(beats: number): string {
+  return barsToTransportTime(beats / BEATS_PER_BAR);
 }
 
 export function dbToGain(db: number): number {
