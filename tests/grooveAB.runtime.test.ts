@@ -32,16 +32,33 @@ function compareTrack(before: Track, after: Track): TrackStats {
   const downbeatVelocities: number[] = [];
   const nonDownbeatVelocities: number[] = [];
 
-  const clipCount = Math.min(beforeClips.length, afterClips.length);
-  for (let c = 0; c < clipCount; c += 1) {
-    const b = beforeClips[c]!;
-    const a = afterClips[c]!;
+  const byKey = new Map<string, Clip>();
+  for (const clip of afterClips) {
+    byKey.set(clipKey(clip), clip);
+  }
+
+  for (const b of beforeClips) {
+    const a = byKey.get(clipKey(b));
+    if (!a) continue;
     const bNotes = [...b.notes].sort((x, y) => x.time - y.time || x.midi - y.midi);
     const aNotes = [...a.notes].sort((x, y) => x.time - y.time || x.midi - y.midi);
-    const noteCount = Math.min(bNotes.length, aNotes.length);
-    for (let i = 0; i < noteCount; i += 1) {
-      const bNote = bNotes[i]!;
-      const aNote = aNotes[i]!;
+    const used = new Set<number>();
+    for (const bNote of bNotes) {
+      let bestIndex = -1;
+      let bestDelta = Number.POSITIVE_INFINITY;
+      for (let i = 0; i < aNotes.length; i += 1) {
+        if (used.has(i)) continue;
+        const aNote = aNotes[i]!;
+        if (aNote.midi !== bNote.midi) continue;
+        const delta = Math.abs(aNote.time - bNote.time);
+        if (delta < bestDelta) {
+          bestDelta = delta;
+          bestIndex = i;
+        }
+      }
+      if (bestIndex === -1 || bestDelta > 1) continue;
+      used.add(bestIndex);
+      const aNote = aNotes[bestIndex]!;
       offsets.push(aNote.time - bNote.time);
       afterVelocities.push(aNote.velocity);
       if (downbeat(aNote.time)) downbeatVelocities.push(aNote.velocity);
