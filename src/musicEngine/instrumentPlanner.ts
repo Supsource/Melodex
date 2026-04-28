@@ -769,6 +769,13 @@ const GENRE_ROLE_PREFERENCES: Record<MusicStyle, Record<TrackRole, string[]>> = 
     melody: ['bansuri', 'sitar', 'shehnai', 'indian_violin', 'sarangi'],
     atmosphere: ['tanpura', 'velvet_strings', 'female_choir', 'ambient_pad']
   },
+  punjabi: {
+    rhythm: ['dholak', 'tabla', 'cinematic_drums'],
+    bass: ['warm_bass', 'harmonium'],
+    harmony: ['harmonium', 'velvet_strings', 'acoustic_guitar'],
+    melody: ['bansuri', 'sitar', 'shehnai', 'indian_violin'],
+    atmosphere: ['tanpura', 'ambient_pad', 'female_choir']
+  },
   edm: {
     rhythm: ['house_drums', 'trap_drums'],
     bass: ['future_bass', 'sub_bass'],
