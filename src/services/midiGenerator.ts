@@ -51,6 +51,12 @@ import {
 } from '../music/sectionEnergy';
 import { generateMelody as engineGenerateMelody, type Note, clearMotifCache } from '../music/melodyEngine';
 import { generateHookMelody } from '../music/hookEngine';
+import {
+  getActiveChordAtTime,
+  getChordTones as getChordPitchClasses,
+  pickMelodicPitchForTime,
+  resolvePitchToChordRole
+} from '../music/harmonicContext';
 import { applyDropouts } from './dropoutEngine';
 import { getLoopLength, shouldTrackPlay } from './arrangementActivity';
 import {
@@ -1857,10 +1863,34 @@ function buildLeadPhrase(
       const degreeIndex = (localBar * 2 + index) % phraseDegrees.length;
       const targetDegree = phraseDegrees[degreeIndex] ?? 0;
       const chordReference = voicedChord[targetDegree % Math.max(voicedChord.length, 1)] ?? voicedChord[0] ?? previousPitch;
-      const useChordTone = deterministicUnit(melodySeedKey(section.section, phraseStartBar, localBar, attempt, 'tone', index)) <= profile.chordToneRatio;
-      let midi = useChordTone
-        ? chooseNearestPitch(chordCandidates, chordReference, melodySeedKey(section.section, phraseStartBar, localBar, attempt, 'chord-pick', index))
-        : pickPassingPitch(scaleClasses, chordClasses, chordReference, profile.baseOctave * 12 + 12, melodySeedKey(section.section, phraseStartBar, localBar, attempt, 'passing', index));
+      const noteBarTime = actualStart + offset;
+      const activeChord = getActiveChordAtTime(progression, noteBarTime, 1);
+      const activeChordClasses = getChordPitchClasses(activeChord, key.tonic, key.isMinor);
+      const melodicReference = chooseNearestPitch(chordCandidates, chordReference, melodySeedKey(section.section, phraseStartBar, localBar, attempt, 'reference', index));
+      const melodicSeed = melodySeedKey(section.section, phraseStartBar, localBar, attempt, 'harmonic-pick', index);
+      let midi = pickMelodicPitchForTime({
+        chordProgression: progression,
+        time: noteBarTime,
+        previousPitch,
+        scalePitchClasses: scaleClasses,
+        tonic: key.tonic,
+        isMinor: key.isMinor,
+        seed: melodicSeed,
+        barsPerChord: 1,
+        minMidi: 60,
+        maxMidi: 84
+      });
+
+      const useChordTone = activeChordClasses.includes(pitchClass(midi));
+      if (useChordTone) {
+        midi = chooseNearestPitch(chordCandidates, midi, melodySeedKey(section.section, phraseStartBar, localBar, attempt, 'chord-voice', index));
+      } else {
+        midi = chooseNearestPitch(
+          candidatePitchesFromPitchClasses(scaleClasses, profile.baseOctave * 12 - 4, profile.baseOctave * 12 + 18),
+          melodicReference,
+          melodySeedKey(section.section, phraseStartBar, localBar, attempt, 'scale-voice', index)
+        );
+      }
 
       if (isVariationBar && usePitchVariation) {
         midi = clamp(
@@ -1878,12 +1908,32 @@ function buildLeadPhrase(
       const duration = clamp(((typeof nextOffset === 'number' ? nextOffset - offset : 0.5) * 0.8), 0.12, 0.48);
       const rawVelocity = 0.5 + state.intensity * 0.16 + profile.energyLift - (useChordTone ? 0 : 0.04);
       const velocity = humanizeVelocity(rawVelocity, index, 'lead', _genToken);
-      const rawNoteTime = actualStart + offset;
+      const rawNoteTime = noteBarTime;
       const noteTime = humanizeTiming(rawNoteTime, index, 'lead', _genToken, 0.08);
 
       notes.push(note(midi, noteTime, duration, velocity));
       previousPitch = midi;
     });
+  }
+
+  if (notes.length > 0) {
+    const lastIndex = notes.length - 1;
+    const lastNote = notes[lastIndex];
+    if (lastNote) {
+      const phraseEndTime = section.barStart - 1 + phraseStartBar + phraseLength - 0.001;
+      lastNote.midi = resolvePitchToChordRole(
+        lastNote.midi,
+        progression,
+        phraseEndTime,
+        key.tonic,
+        key.isMinor,
+        melodySeedKey(section.section, phraseStartBar, attempt, 'phrase-resolve'),
+        1,
+        60,
+        84
+      );
+      lastNote.pitch = midiToPitch(lastNote.midi);
+    }
   }
 
   return {
