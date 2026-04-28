@@ -79,7 +79,7 @@ export type TrackType =
   | 'sitar';
 
 export type CoreStyle = 'lofi' | 'hiphop' | 'cinematic';
-export type MusicStyle = CoreStyle | 'bollywood' | 'edm' | 'jazz' | 'rock' | 'ambient' | 'world';
+export type MusicStyle = CoreStyle | 'bollywood' | 'punjabi' | 'edm' | 'jazz' | 'rock' | 'ambient' | 'world';
 
 export type ArrangementSection = 'intro' | 'verse' | 'chorus' | 'bridge' | 'outro' | 'build' | 'break';
 
