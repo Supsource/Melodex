@@ -324,6 +324,7 @@ const CORE_STYLE_MAP: Record<MusicStyle, CoreStyle> = {
   hiphop: 'hiphop',
   cinematic: 'cinematic',
   bollywood: 'cinematic',
+  punjabi: 'hiphop',
   edm: 'hiphop',
   jazz: 'lofi',
   rock: 'hiphop',
@@ -417,6 +418,18 @@ export const styleInstrumentMap: Record<MusicStyle, PaletteEntry[]> = {
     { type: 'lead',       instrument: 'shehnai' },
     { type: 'guitar', instrument: 'guitar_acoustic' },
     { type: 'piano',      instrument: 'harmonium' },
+  ],
+  punjabi: [
+    { type: 'drums', instrument: 'drum_boom' },
+    { type: 'drums', instrument: 'drum_room' },
+    { type: 'percussion', instrument: 'percussion_hand' },
+    { type: 'bass', instrument: 'bass_round' },
+    { type: 'bass', instrument: 'warmTapeBass' },
+    { type: 'piano', instrument: 'harmonium' },
+    { type: 'strings', instrument: 'indianViolin' },
+    { type: 'lead', instrument: 'bansuriFlute' },
+    { type: 'lead', instrument: 'shehnai' },
+    { type: 'fx', instrument: 'impactBoom' }
   ],
 
   cinematic: [
@@ -705,6 +718,7 @@ const STYLE_PROFILE_NAMES: Record<MusicStyle, string[]> = {
   hiphop: ['boom_bap_drums', 'deep_sub', 'neo_piano', 'analog_pad', 'electric_guitar_clean', 'bell', 'pluck_synth'],
   cinematic: ['dusty_drums', 'string_ensemble', 'cinematic_strings', 'warm_pad', 'glass_pad', 'soft_lead', 'ambient_texture'],
   bollywood: ['dusty_drums', 'tape_bass', 'string_ensemble', 'neo_piano', 'electric_guitar_clean', 'fusion_lead'],
+  punjabi: ['boom_bap_drums', 'tape_bass', 'neo_piano', 'fusion_lead', 'string_ensemble'],
   edm: ['boom_bap_drums', 'deep_sub', 'analog_pad', 'pluck_synth', 'fusion_lead', 'glass_pad'],
   jazz: ['dusty_drums', 'tape_bass', 'rhodes_piano', 'jazz_guitar', 'soft_lead'],
   rock: ['boom_bap_drums', 'deep_sub', 'electric_guitar_clean', 'neo_piano', 'fusion_lead'],
