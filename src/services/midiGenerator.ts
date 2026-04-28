@@ -30,8 +30,10 @@ import {
   drumPatterns,
   bassGrooves,
   tablaPatterns,
+  dholPatterns,
   worldPercPatterns
 } from '../musicTheory';
+import { getGenreProfile, type GenreProfile } from '../music/genreProfiles';
 import { generateSectionInstrumentation } from '../musicEngine/sectionInstrumentation';
 import { pickChordProgression } from '../musicEngine/generationVariation';
 import { getMoodProfile, DEBUG_MUSIC_GENERATION, type Mood } from '../music/moodEngine';
@@ -50,6 +52,12 @@ import {
 } from '../music/sectionEnergy';
 import { generateMelody as engineGenerateMelody, type Note, clearMotifCache } from '../music/melodyEngine';
 import { generateHookMelody } from '../music/hookEngine';
+import {
+  generatePhraseFromMotif as buildPhraseFromMotifEngine,
+  generateHook as buildHookFromMotifEngine,
+  type Phrase as MotifPhrase,
+  type PhraseStyleConstraints
+} from '../music/motifEngine';
 import {
   getActiveChordAtTime,
   getChordTones as getChordPitchClasses,
@@ -73,6 +81,11 @@ import { generateGlobalMotif, getMotifPitch, getMotifRhythm, type GlobalMotif } 
  */
 type GeneratorRole = 'drum' | 'percussion' | 'bass' | 'harmony' | 'melody' | 'ambient' | 'fx';
 const BEATS_PER_BAR = 4;
+const SECTION_CONTRAST: Partial<Record<ArrangementSection, { density: number; velocity: number }>> = {
+  intro: { density: 0.4, velocity: 0.7 },
+  verse: { density: 0.8, velocity: 0.9 },
+  chorus: { density: 1.0, velocity: 1.1 }
+};
 
 function getGeneratorRole(type: TrackType): GeneratorRole {
   switch (type) {
@@ -506,6 +519,7 @@ interface MidiPatchApplicationStats {
 
 interface TrackGenerationState {
   style: MusicStyle;
+  genreProfile: GenreProfile;
   mood: 'chill' | 'focused' | 'emotional' | 'energetic';
   emotionMood: Mood;
   harmonicStyle: 'standard' | 'jazzy';
@@ -801,6 +815,18 @@ function note(midi: number, time: number, duration: number, velocity: number): M
   const beatTime = Math.max(0, Math.round(time));
   const beatDuration = Math.max(0.125, duration);
   return { id: crypto.randomUUID(), midi, pitch: midiToPitch(midi), time: beatTime, duration: beatDuration, velocity: clamp(velocity, 0.12, 1) };
+}
+
+function sectionBarVelocityMultiplier(
+  section: ArrangementSectionConfig,
+  absoluteBeat: number,
+  role: 'drums' | 'bass' | 'lead'
+): number {
+  const sectionStart = section.barStart - 1;
+  const barIndex = Math.max(0, Math.floor(absoluteBeat - sectionStart));
+  const ramp = barIndex === 0 ? 0.7 : 1.0;
+  const micro = 1 + deterministicRange(`${_genToken}:bar-velocity:${role}:${section.section}:${barIndex}`, -0.05, 0.05);
+  return clamp(ramp * micro, 0.6, 1.05);
 }
 
 function randomMelodySeed(): number {
@@ -1155,12 +1181,15 @@ function trackGenerationState(track: Track, project: MusicProject, options: Gene
   const trackRecipe = mergeRecipe(projectRecipe, recipeFromMidiData(track.midiData, track.type));
   const emotionMood = getEffectiveMood(track, project.id);
 
+  const resolvedStyle = (track.midiData?.template ?? options.style) as MusicStyle;
+  const genreProfile = getGenreProfile(resolvedStyle);
   return {
-    style: track.midiData?.template ?? options.style,
+    style: resolvedStyle,
+    genreProfile,
     mood: (track.midiData?.mood ?? options.mood ?? project.metadata.mood ?? 'chill') as TrackGenerationState['mood'],
     emotionMood,
     // Use template chord complexity to influence harmonic style (Phase B)
-    harmonicStyle: _templateChordComplexity > 0.6 ? 'jazzy' : (
+    harmonicStyle: genreProfile.chordStyle === 'jazzy' || _templateChordComplexity > 0.6 ? 'jazzy' : (
       track.midiData?.harmonicStyle === 'jazzy'
         ? 'jazzy'
         : options.harmonicStyle === 'jazzy' || project.metadata.harmonicStyle === 'jazzy'
@@ -1186,8 +1215,10 @@ function patchGenerationState(track: Track, changes: Record<string, unknown>): T
   );
   const emotionMood = getEffectiveMood(track, track.id);
 
+  const resolvedStyle = (track.midiData?.template ?? 'lofi') as MusicStyle;
   return {
-    style: (track.midiData?.template ?? 'lofi') as MusicStyle,
+    style: resolvedStyle,
+    genreProfile: getGenreProfile(resolvedStyle),
     mood: (typeof changes.mood === 'string'
       ? changes.mood
       : track.midiData?.mood ?? 'chill') as TrackGenerationState['mood'],
@@ -1276,8 +1307,9 @@ function sectionSwing(section: ArrangementSection, intensity: number, density: n
 function sectionState(base: TrackGenerationState, section: ArrangementSection, profile?: ArrangementProfile): TrackGenerationState {
   const defaults = sectionDefaults(section);
   const configured = base.recipe.sections?.[section] ?? {};
+  const genreDensityBias = base.genreProfile.density === 'low' ? 0.88 : base.genreProfile.density === 'high' ? 1.12 : 1;
   const targetIntensity = profile?.intensity ?? defaults.intensity ?? base.intensity;
-  const targetDensity = profile?.noteDensity ?? defaults.noteDensity ?? base.noteDensity;
+  const targetDensity = (profile?.noteDensity ?? defaults.noteDensity ?? base.noteDensity) * genreDensityBias;
   const targetDrumComplexity = profile?.drumComplexity ?? defaults.drumComplexity ?? base.drumComplexity;
   const targetOctaveShift = defaults.octaveShift ?? 0;
   const intensity = blendSectionValue(base.intensity, targetIntensity, configured.intensity);
@@ -1293,20 +1325,25 @@ function sectionState(base: TrackGenerationState, section: ArrangementSection, p
   // so each song has a unique energy arc (some build gradually, others hit hard early).
   const energyCurveIdx = ENERGY_CURVE_SECTIONS.indexOf(section);
   const energyFactor = energyCurveIdx >= 0 ? (_energyCurve[energyCurveIdx] ?? 1.0) : 1.0;
-  const scaledNoteDensity = clamp(effectiveNoteDensity * clamp(energyFactor, 0.72, 1.12), 0.1, 1);
+  const scaledNoteDensityBase = clamp(effectiveNoteDensity * clamp(energyFactor, 0.72, 1.12), 0.1, 1);
   const scaledDrumComplexity = clamp(drumComplexity * clamp(energyFactor, 0.72, 1.12), 0.1, 1);
 
   const baseVelocityScale = configured.velocityScale ?? defaults.velocityScale ?? clamp(0.76 + intensity * 0.38, 0.72, 1.18);
-  const velocityScale = clamp(baseVelocityScale * energyFactor, 0.28, 1.32);
+  const velocityScaleBase = clamp(baseVelocityScale * energyFactor, 0.28, 1.32);
+  const enforcedContrast = SECTION_CONTRAST[section];
+  const scaledNoteDensity = enforcedContrast ? enforcedContrast.density : scaledNoteDensityBase;
+  const velocityScale = enforcedContrast ? enforcedContrast.velocity : velocityScaleBase;
   
   // Apply template swing amount (Phase B: template influences groove)
   const templateSwingInfluence = _templateSwing * 0.5;
   const sectionBaseSwing = sectionSwing(section, intensity, scaledNoteDensity);
+  const genreSwingBoost = base.genreProfile.rhythmStyle === 'swing' ? 0.025 : base.genreProfile.rhythmStyle === 'bouncy' ? 0.015 : 0;
   const swing = clamp(sectionBaseSwing + templateSwingInfluence, 0, 0.2);
+  const profiledSwing = clamp(swing + genreSwingBoost, 0, 0.22);
   
   const drumPattern = base.recipe.drumPattern
-    ? { ...base.recipe.drumPattern, swing }
-    : { swing };
+    ? { ...base.recipe.drumPattern, swing: profiledSwing }
+    : { swing: profiledSwing };
 
   const velocityProfile = base.recipe.velocityProfile
     ? {
@@ -1325,7 +1362,8 @@ function sectionState(base: TrackGenerationState, section: ArrangementSection, p
     octaveShift,
     recipe: mergeRecipe(base.recipe, {
       ...(drumPattern ? { drumPattern } : {}),
-      ...(velocityProfile ? { velocityProfile } : {})
+      ...(velocityProfile ? { velocityProfile } : {}),
+      ...(base.recipe.chordStyle ? {} : { chordStyle: base.genreProfile.chordStyle })
     })
   };
 }
@@ -1990,6 +2028,45 @@ function getDrumVariationType(bar: number): 'A' | 'B' | 'fill' {
   }
 }
 
+function punjabiGrooveCoreSteps(sectionName: ArrangementSectionConfig['section'], bar: number): number[] {
+  const introLoopA = [0, 2.5];
+  const introLoopB = [0, 3];
+  const loopA = [0, 1, 2.5, 3];
+  const loopB = [0, 1.5, 2, 3.5];
+  const chorusA = [0, 1, 2, 3];
+  const chorusB = [0, 1.5, 2.5, 3];
+
+  if (sectionName === 'intro') {
+    return bar % 2 === 0 ? introLoopA : introLoopB;
+  }
+  if (sectionName === 'chorus') {
+    return bar % 2 === 0 ? chorusA : chorusB;
+  }
+  return bar % 2 === 0 ? loopA : loopB;
+}
+
+function punjabiGrooveSupportSteps(sectionName: ArrangementSectionConfig['section'], bar: number): number[] {
+  const core = punjabiGrooveCoreSteps(sectionName, bar);
+  const support = core.filter((_, idx) => idx % 2 === 0);
+  return support.length > 0 ? support : [0, 2];
+}
+
+function punjabiSectionLayerMultiplier(sectionName: ArrangementSectionConfig['section']): number {
+  if (sectionName === 'intro') return 0.55;
+  if (sectionName === 'verse') return 0.86;
+  if (sectionName === 'chorus') return 1;
+  if (sectionName === 'bridge') return 0.82;
+  return 0.72;
+}
+
+function punjabiBarEventProfile(absoluteBar: number): { accentMult: number; addExtraHit: boolean; miniFill: boolean } {
+  const cycle = ((absoluteBar % 4) + 4) % 4;
+  if (cycle === 0) return { accentMult: 1, addExtraHit: false, miniFill: false };
+  if (cycle === 1) return { accentMult: 1.08, addExtraHit: false, miniFill: false };
+  if (cycle === 2) return { accentMult: 1.02, addExtraHit: true, miniFill: false };
+  return { accentMult: 1.12, addExtraHit: false, miniFill: true };
+}
+
 function drumPatternForBar(
   section: ArrangementSectionConfig,
   bar: number,
@@ -1998,6 +2075,25 @@ function drumPatternForBar(
   const density = clamp(state.noteDensity, 0.1, 1);
   const complexity = clamp(state.drumComplexity, 0.1, 1);
   const sec = section.section;
+
+  const drumFamily = state.genreProfile.drumPattern;
+
+  // Punjabi rhythm identity: lock into a deterministic 1-2 bar loop and avoid random mutation.
+  if (drumFamily === 'punjabi') {
+    const core = punjabiGrooveCoreSteps(sec, bar);
+    const kick = [...new Set([0, ...core])].sort((a, b) => a - b);
+    const snare = sec === 'intro' ? [2.5] : core.filter((s) => s >= 1.5).slice(0, 2);
+    const hat: number[] = [];
+    // Keep Punjabi groove tight and intentional: no noisy ghost layers.
+    const ghostSnare: number[] = [];
+    return {
+      kick,
+      snare,
+      hat,
+      ghostSnare,
+      swing: 0
+    };
+  }
 
   // ── Get variation type for this bar (A/B/fill rotation) ──
   const variationType = getDrumVariationType(bar);
@@ -2020,9 +2116,12 @@ function drumPatternForBar(
   // ── Base pattern: pick from variation pools using A/B rotation ──
   // Pattern selection is deterministic based on token, section, variation type, and cycle
   const variationKey = `${sec}:${variationType}:${variationCycle}`;
-  let kick: number[] = [...pickVariation(drumPatterns.kick, _genToken, `kick:${variationKey}`)];
-  let snare: number[] = [...pickVariation(drumPatterns.snare, _genToken, `snare:${variationKey}`)];
-  let hat: number[] = [...pickVariation(drumPatterns.hats, _genToken, `hat:${variationKey}`)];
+  const sourceKick = drumPatterns.kick;
+  const sourceSnare = drumFamily === 'bollywood' ? tablaPatterns.keherwa : drumPatterns.snare;
+  const sourceHat = drumPatterns.hats;
+  let kick: number[] = [...pickVariation(sourceKick, _genToken, `kick:${variationKey}`)];
+  let snare: number[] = [...pickVariation(sourceSnare, _genToken, `snare:${variationKey}`)];
+  let hat: number[] = [...pickVariation(sourceHat, _genToken, `hat:${variationKey}`)];
   let ghostSnare: number[] = [];
 
   // ── Density / complexity adjustments ────────────────────────────────────
@@ -2161,23 +2260,28 @@ function generateDrumNotes(
     const hat = normalizePatternSteps(pattern.hat);
     const ghostSnare = normalizePatternSteps(pattern.ghostSnare);
     const swing = typeof pattern.swing === 'number' ? pattern.swing : 0.08;
+    const barVelocityMult = sectionBarVelocityMultiplier(section, barTime, 'drums');
 
     kick.forEach((step, index) => {
+      const punjabiAccent = state.genreProfile.drumPattern === 'punjabi' && (Math.abs(step - 0) < 0.001 || Math.abs(step - 2) < 0.001)
+        ? 1.3
+        : 1;
       notes.push(note(
         36,
         barTime + beatStepToBars(swingTime(step, swing)),
         0.12,
-        humanizeVelocity((velocities[0] ?? 0.82) * clamp(state.intensity + 0.08, 0.1, 1), index, 'kick', _genToken)
+        clamp(humanizeVelocity((velocities[0] ?? 0.82) * clamp(state.intensity + 0.08, 0.1, 1), index, 'kick', _genToken) * punjabiAccent * barVelocityMult, 0.12, 1)
       ));
     });
 
     snare.forEach((step, index) => {
       const pitch = step >= 3.25 ? 39 : 38;
+      const punjabiBackbeatAccent = state.genreProfile.drumPattern === 'punjabi' && Math.abs(step - 3) < 0.001 ? 1.2 : 1;
       notes.push(note(
         pitch,
         barTime + beatStepToBars(swingTime(step, swing)),
         pitch === 39 ? 0.08 : 0.1,
-        humanizeVelocity((velocities[1] ?? 0.66) * clamp(state.intensity + 0.02, 0.1, 1), index, 'snare', _genToken)
+        clamp(humanizeVelocity((velocities[1] ?? 0.66) * clamp(state.intensity + 0.02, 0.1, 1), index, 'snare', _genToken) * punjabiBackbeatAccent * barVelocityMult, 0.12, 1)
       ));
     });
 
@@ -2186,7 +2290,7 @@ function generateDrumNotes(
         37,
         barTime + beatStepToBars(swingTime(step, swing)),
         0.06,
-        humanizeVelocity((velocities[2] ?? 0.54) * clamp(state.intensity - 0.18, 0.12, 0.72), index, 'percussion', _genToken)
+        humanizeVelocity((velocities[2] ?? 0.54) * clamp(state.intensity - 0.18, 0.12, 0.72) * barVelocityMult, index, 'percussion', _genToken)
       ));
     });
 
@@ -2199,13 +2303,20 @@ function generateDrumNotes(
         pitch,
         timedNote,
         openHat ? 0.14 : 0.06,
-        velocity
+        clamp(velocity * barVelocityMult, 0.12, 1)
       ));
     });
 
+    // Hard first-hit impact requirement: intro/chorus beat-1 kick is strongest deterministic event.
+    if (bar === 0 && (section.section === 'intro' || section.section === 'chorus')) {
+      const baseImpact = clamp((velocities[0] ?? 0.82) * 1.2, 0.88, 1);
+      notes.push(note(36, barTime, 0.08, baseImpact));
+      notes.push(note(36, barTime, 0.06, baseImpact));
+    }
+
     // ── Section-transition fill: last bar before a chorus ─────────────────
     // Escalating snare roll with a kick anchor drives momentum into the chorus.
-    if (isPreChorus && bar === section.barLength - 1) {
+    if (isPreChorus && bar === section.barLength - 1 && state.genreProfile.drumPattern !== 'punjabi') {
       const fillSteps = [3.0, 3.25, 3.5, 3.75] as const;
       const baseSnareVel = (velocities[1] ?? 0.66) * clamp(state.intensity + 0.12, 0.1, 1);
       fillSteps.forEach((step, fillIdx) => {
@@ -2243,6 +2354,13 @@ function generateKickNotes(section: ArrangementSectionConfig, state: TrackGenera
     if (_preChorusSections.has(section.section) && bar === section.barLength - 1) {
       notes.push(note(36, barTime + beatStepToBars(3.0), 0.1, humanizeVelocity((velocities[0] ?? 0.85) * state.intensity, 99, 'kick', _genToken)));
     }
+  }
+
+  if (section.section === 'intro' || section.section === 'chorus') {
+    const firstBeat = section.barStart - 1;
+    const firstImpact = clamp((velocities[0] ?? 0.85) * 1.2, 0.9, 1);
+    notes.push(note(36, firstBeat, 0.08, firstImpact));
+    notes.push(note(36, firstBeat, 0.06, firstImpact));
   }
 
   return notes;
@@ -2379,10 +2497,8 @@ function generateBassNotes(
   const notes: MidiNoteEvent[] = [];
   const octave = state.registerHint === 'high' ? 2 : 1;
   const velocities = state.recipe.velocityProfile?.bass ?? [0.74, 0.62, 0.54];
-
-  const groove = pickVariation(bassGrooves, _genToken, `bass-groove:${section.section}`);
-  const bassPattern = groove.pattern;
-  const motifIntervals = _globalMotif?.intervals ?? [0, 2, 4, 7];
+  const isPunjabi = state.genreProfile.drumPattern === 'punjabi';
+  const simpleBassPattern = section.section === 'chorus' ? [0, 2] : [0];
 
   for (let bar = 0; bar < section.barLength; bar += 1) {
     if (section.section === 'intro' && bar < Math.min(2, section.barLength)) {
@@ -2392,28 +2508,17 @@ function generateBassNotes(
     const chord = parseChordSymbol(progression[bar % progression.length] ?? progression[0] ?? `${key.tonic}m7`, key, octave);
     const root = chord[0] ?? getRootMidi(key.tonic, octave);
     const time = section.barStart - 1 + bar;
+    const barVelocityMult = sectionBarVelocityMultiplier(section, time, 'bass');
 
-    bassPattern.forEach((step, index) => {
-      if (index > 0 && deterministicUnit(`${_genToken}:bass-omit:${section.section}:${bar}:${step}`) > 0.78) {
-        return;
-      }
-
-      let bassNote: number;
-      if (index === 0) {
-        bassNote = root;
-      } else {
-        const motifInterval = motifIntervals[index % motifIntervals.length] ?? 0;
-        const useMotifNote = deterministicUnit(`${_genToken}:bass-motif:${section.section}:${bar}:${index}`) > 0.5;
-        bassNote = useMotifNote && motifInterval > 0 ? root + motifInterval : root;
-        bassNote = clamp(bassNote, 28, 64);
-      }
-
+    const pattern = isPunjabi ? punjabiGrooveSupportSteps(section.section, bar) : simpleBassPattern;
+    pattern.forEach((step, index) => {
+      const bassNote = clamp(root, 28, 64);
       const velIndex = index === 0 ? 0 : Math.min(2, Math.floor(index / 2));
       notes.push(note(
         bassNote,
         time + beatStepToBars(step),
-        0.25,
-        humanizeVelocity(velocities[velIndex] ?? 0.74, index, 'bass', _genToken)
+        isPunjabi ? 0.6 : (step === 0 ? 0.9 : 0.7),
+        clamp(humanizeVelocity(velocities[velIndex] ?? 0.74, index, 'bass', _genToken) * barVelocityMult * (isPunjabi && index === 0 ? 1.08 : 1), 0.12, 1)
       ));
     });
   }
@@ -2432,18 +2537,24 @@ function generateChordNotes(
   const octave = state.registerHint === 'low' ? 2 : state.registerHint === 'high' ? 4 : 3;
   const velocities = state.recipe.velocityProfile?.chords ?? [0.68, 0.58, 0.52, 0.46, 0.42];
   const sustain = section.section === 'intro' || section.section === 'outro';
+  const isPianoFamily = trackType === 'piano' || trackType === 'electric_piano' || trackType === 'organ';
 
   // Check if this is a harmony track - harmony tracks should use chord-based variation
   const role = trackType ? getTrackRole(trackType) : undefined;
   const isHarmony = role === 'harmony';
+  const isPunjabi = state.genreProfile.drumPattern === 'punjabi';
 
   // HARMONY RULE: Chord-based with light variation (arpeggiation, inversions, broken chords)
   // Allow subtle rhythmic variation while staying chord-based
-  const chordStyle = isHarmony
+  const chordStyle = isPianoFamily
+    ? 'block'
+    : isHarmony
     ? deterministicUnit(`${_genToken}:chord-style:${section.section}`) > 0.5 ? 'block' : 'broken'
     : (deterministicUnit(`${_genToken}:chord-style:${section.section}`) > 0.6 ? 'spread' : 'block');
   
-  const useArpeggio = isHarmony
+  const useArpeggio = isPianoFamily
+    ? false
+    : isHarmony
     ? deterministicUnit(`${_genToken}:arpeggio:${section.section}`) > 0.65  // Less frequent for harmony
     : deterministicUnit(`${_genToken}:arpeggio:${section.section}`) > 0.55;
   
@@ -2472,7 +2583,22 @@ function generateChordNotes(
     }
     
     const time = section.barStart - 1 + bar;
-    const noteDuration = sustain ? Math.max(0.5, actualDuration - 0.08) : stepDuration <= 1 ? 0.86 : 1.5;
+    const noteDuration = (sustain || isPianoFamily) ? Math.max(1.5, actualDuration - 0.04) : stepDuration <= 1 ? 0.86 : 1.5;
+
+    if (isPunjabi) {
+      const supportChord = [voiced[0], voiced[2]].filter((v): v is number => typeof v === 'number');
+      supportChord.forEach((midi, index) => {
+        notes.push(note(
+          midi,
+          time,
+          Math.max(1.8, noteDuration),
+          clamp((velocities[index] ?? 0.42) * 0.62, 0.12, 0.58)
+        ));
+      });
+      bar += stepDuration;
+      chordStepIndex += 1;
+      continue;
+    }
 
     // Randomly drop a chord note for voicings
     const dropNote = isHarmony ? false : deterministicUnit(`${_genToken}:chord-drop:${section.section}:${bar}`) > 0.35;
@@ -2560,7 +2686,7 @@ function generateChordNotes(
     chordStepIndex += 1;
   }
 
-  if (state.noteDensity > 0.42) {
+  if (state.noteDensity > 0.42 && !isPianoFamily) {
     notes.push(...generateMelodicMotif(section, state, key, progression, 'piano'));
   }
 
@@ -2848,6 +2974,193 @@ function generateHookNotes(
   }).sort((left, right) => left.time - right.time || left.midi - right.midi);
 }
 
+function motifRhythmSource(): number[] {
+  if (_globalMotif?.rhythm && _globalMotif.rhythm.length > 0) {
+    return _globalMotif.rhythm;
+  }
+  return _globalMotif?.rhythmPattern ?? [1, 1, 1, 1];
+}
+
+function chordForBeat(beat: number, progression: string[], key: ReturnType<typeof parseKey>, octave = 5): number[] {
+  const chordIndex = Math.floor(Math.max(0, beat) / BEATS_PER_BAR) % Math.max(1, progression.length);
+  const symbol = progression[chordIndex] ?? progression[0] ?? `${key.tonic}${key.isMinor ? 'm7' : 'maj7'}`;
+  return parseChordSymbol(symbol, key, octave);
+}
+
+function buildPhraseFromGlobalMotif(
+  motif: GlobalMotif,
+  state: TrackGenerationState,
+  key: ReturnType<typeof parseKey>,
+  progression: string[],
+  startBeat: number,
+  lengthBeats: number,
+  variationLevel: number
+): MotifPhrase {
+  const styleConstraints: PhraseStyleConstraints =
+    state.genreProfile.melodyStyle === 'smooth'
+      ? { maxNotes: 4, preferStepwise: true }
+      : state.genreProfile.melodyStyle === 'expressive'
+        ? { maxNotes: 5, preferStepwise: false }
+        : { maxNotes: 4, preferStepwise: true, emphasizeRepetition: true };
+  const chordTones = chordForBeat(startBeat, progression, key, 5);
+  const rootMidi = chordTones[0] ?? getRootMidi(key.tonic, 5);
+  const phraseNotes = buildPhraseFromMotifEngine(
+    motif,
+    { rootMidi, chordTones },
+    variationLevel,
+    styleConstraints
+  );
+  const expressive = state.genreProfile.melodyStyle === 'expressive';
+  const repetitive = state.genreProfile.melodyStyle === 'repetitive';
+  const trimmed = phraseNotes
+    .map((noteEvent) => ({
+      ...noteEvent,
+      time: clamp(noteEvent.time, 0, Math.max(0, lengthBeats - 0.5)),
+      duration: clamp(noteEvent.duration, 0.5, repetitive ? 1.5 : 2)
+    }))
+    .map((noteEvent, index) => ({
+      ...noteEvent,
+      pitch: expressive && index % 2 === 1 ? clamp(noteEvent.pitch + 2, 48, 96) : noteEvent.pitch
+    }))
+    .slice(0, 5);
+  return {
+    notes: trimmed,
+    startBeat,
+    lengthBeats
+  };
+}
+
+function generatePhraseMelodyNotes(
+  section: ArrangementSectionConfig,
+  state: TrackGenerationState,
+  key: ReturnType<typeof parseKey>,
+  progression: string[]
+): MidiNoteEvent[] {
+  const motif = _globalMotif ?? generateGlobalMotif(_genToken);
+  const sectionStart = section.barStart - 1;
+  const sectionLengthBeats = section.barLength;
+  const notes: MidiNoteEvent[] = [];
+  const themeLength = state.genreProfile.melodyStyle === 'repetitive'
+    ? Math.min(3, Math.max(2, motif.lengthBeats))
+    : Math.min(4, Math.max(2, motif.lengthBeats));
+  const gapBeats = 1;
+  const isPunjabi = state.genreProfile.drumPattern === 'punjabi';
+  const rhythm = motifRhythmSource();
+  void rhythm;
+  const applyLeadDynamics = (events: MidiNoteEvent[]): MidiNoteEvent[] => events.map((event) => ({
+    ...event,
+    velocity: clamp(event.velocity * sectionBarVelocityMultiplier(section, event.time, 'lead') * 1.08, 0.12, 1)
+  }));
+  const buildCanonicalMotif = (lengthBeats: number, variation: number): MotifPhrase => {
+    const phrase = buildPhraseFromGlobalMotif(motif, state, key, progression, sectionStart, lengthBeats, variation);
+    const maxNotes = state.genreProfile.melodyStyle === 'repetitive' ? 2 : 4;
+    const durationPattern = [1.5, 0.75, 1.25, 0.75] as const;
+    let cursor = 0.5;
+    const compactNotes = phrase.notes
+      .slice(0, maxNotes)
+      .map((n, index) => ({
+        ...n,
+        time: (() => {
+          const t = cursor;
+          const dur = durationPattern[index % durationPattern.length] ?? 1;
+          cursor += dur;
+          return t;
+        })(),
+        duration: durationPattern[index % durationPattern.length] ?? 1
+      }));
+    return { ...phrase, notes: compactNotes };
+  };
+  const repeatMotifAcrossSection = (motifPhrase: MotifPhrase, cycleBeats: number, withLastVariation: boolean): MidiNoteEvent[] => {
+    const repeated: MidiNoteEvent[] = [];
+    const lastCycleIndex = Math.max(0, Math.ceil(sectionLengthBeats / cycleBeats) - 1);
+    let cycleIndex = 0;
+    for (let start = 0; start < sectionLengthBeats; start += cycleBeats) {
+      motifPhrase.notes.forEach((n, idx) => {
+        if (start + n.time >= sectionLengthBeats) return;
+        const isLastCycle = withLastVariation && cycleIndex === lastCycleIndex;
+        const pitch = isLastCycle && idx === motifPhrase.notes.length - 1 ? n.pitch + 2 : n.pitch;
+        repeated.push(note(
+          pitch,
+          sectionStart + start + n.time + idx * 0.001,
+          n.duration,
+          clamp(n.velocity * 1.05, 0.55, 0.98)
+        ));
+      });
+      cycleIndex += 1;
+    }
+    return repeated;
+  };
+
+  if (section.section === 'intro') {
+    // Sparse and sustained: one phrase every 2 bars (8 beats)
+    const introMotif = buildCanonicalMotif(Math.min(4, themeLength), 0.05);
+    notes.push(...repeatMotifAcrossSection(introMotif, 8, false).map((event) => ({ ...event, duration: Math.max(1, event.duration) })));
+    return applyLeadDynamics(notes.sort((a, b) => a.time - b.time || a.midi - b.midi));
+  }
+
+  if (section.section === 'chorus') {
+    if (isPunjabi) {
+      const base = buildCanonicalMotif(Math.min(3, themeLength), 0.04);
+      const tiny = base.notes.slice(0, 3).map((n, idx) => ({ ...n, duration: idx === 0 ? 1 : 0.75 }));
+      for (let bar = 0; bar < sectionLengthBeats; bar += 1) {
+        const accents = punjabiGrooveCoreSteps(section.section, bar).slice(0, tiny.length);
+        tiny.forEach((n, idx) => {
+          const start = idx === 0 ? (accents[0] ?? 0) : (accents[idx] ?? 0);
+          const isLastBar = bar === sectionLengthBeats - 1;
+          const absoluteBar = Math.floor(sectionStart + bar);
+          const event = punjabiBarEventProfile(absoluteBar);
+          const pitch = isLastBar && idx === tiny.length - 1 ? n.pitch + 2 : n.pitch;
+          notes.push(note(
+            pitch,
+            sectionStart + bar + start + idx * 0.001,
+            n.duration,
+            clamp(n.velocity * (idx === 0 ? 1.22 : 1.06) * event.accentMult, 0.6, 1)
+          ));
+        });
+      }
+      return applyLeadDynamics(notes.sort((a, b) => a.time - b.time || a.midi - b.midi));
+    }
+    const hook = buildHookFromMotifEngine(motif);
+    const canonicalHook = typeof hook !== 'string' && 'notes' in hook
+      ? { ...hook, notes: hook.notes.slice(0, Math.min(4, Math.max(2, hook.notes.length))).map((hn, idx) => ({ ...hn, time: idx * 1 })) }
+      : buildCanonicalMotif(Math.min(4, themeLength), 0.08);
+    const hookCycle = state.genreProfile.melodyStyle === 'repetitive' ? 1 : 2;
+    notes.push(...repeatMotifAcrossSection(canonicalHook, hookCycle, true));
+    return applyLeadDynamics(notes.sort((a, b) => a.time - b.time || a.midi - b.midi));
+  }
+
+  // Verse/bridge/outro: theme + breath + theme variation (no new idea).
+  if (isPunjabi) {
+    const base = buildCanonicalMotif(Math.min(3, themeLength), 0.06);
+    const tiny = base.notes.slice(0, 2).map((n, idx) => ({ ...n, duration: idx === 0 ? 1 : 0.75 }));
+    for (let bar = 0; bar < sectionLengthBeats; bar += 1) {
+      const accents = punjabiGrooveCoreSteps(section.section, bar).slice(0, tiny.length);
+      tiny.forEach((n, idx) => {
+        const start = idx === 0 ? (accents[0] ?? 0) : (accents[idx] ?? 0);
+        const absoluteBar = Math.floor(sectionStart + bar);
+        const event = punjabiBarEventProfile(absoluteBar);
+        notes.push(note(
+          n.pitch,
+          sectionStart + bar + start + idx * 0.001,
+          n.duration,
+          clamp(n.velocity * (idx === 0 ? 1.14 : 1.02) * event.accentMult, 0.58, 0.98)
+        ));
+      });
+    }
+    return applyLeadDynamics(notes.sort((a, b) => a.time - b.time || a.midi - b.midi));
+  }
+
+  if (state.genreProfile.melodyStyle === 'repetitive') {
+    const loopPhrase = buildCanonicalMotif(Math.min(3, themeLength), 0.1);
+    notes.push(...repeatMotifAcrossSection(loopPhrase, 4 + gapBeats, true));
+    return applyLeadDynamics(notes.sort((a, b) => a.time - b.time || a.midi - b.midi));
+  }
+
+  const theme = buildCanonicalMotif(themeLength, 0.12);
+  notes.push(...repeatMotifAcrossSection(theme, themeLength + gapBeats + 1, true));
+  return applyLeadDynamics(notes.sort((a, b) => a.time - b.time || a.midi - b.midi));
+}
+
 function generateFallbackMotif(
   section: ArrangementSectionConfig,
   state: TrackGenerationState,
@@ -2895,7 +3208,9 @@ function generateFallbackMotif(
 function generatePercussionNotes(section: ArrangementSectionConfig, state: TrackGenerationState): MidiNoteEvent[] {
   const notes: MidiNoteEvent[] = [];
   const style = state.style;
-  const isBollywood = style === 'bollywood' || style === 'world';
+  const drumFamily = state.genreProfile.drumPattern;
+  const isBollywood = drumFamily === 'bollywood';
+  const isPunjabi = drumFamily === 'punjabi';
   
   // Tabla-specific MIDI pitches (using GM percussion map equivalents)
   // 38 = Dayan (tabla right head) - bass-like
@@ -2912,26 +3227,52 @@ function generatePercussionNotes(section: ArrangementSectionConfig, state: Track
   const LOW_CONGA = 37;
   const HI_AGOGO = 56;
   
-  if (isBollywood) {
+  if (isBollywood || isPunjabi) {
+    if (isPunjabi) {
+      for (let bar = 0; bar < section.barLength; bar += 1) {
+        const barTime = section.barStart - 1 + bar;
+        const core = punjabiGrooveCoreSteps(section.section, bar);
+        core.forEach((step, index) => {
+          const midiPitch = index % 2 === 0 ? TABLA_DAYAN : TABLA_BAYAN;
+          const isDownbeat = Math.abs(step - 0) < 0.001;
+          notes.push(note(
+            midiPitch,
+            barTime + beatStepToBars(step),
+            0.08,
+            clamp((isDownbeat ? 0.9 : 0.72) * sectionBarVelocityMultiplier(section, barTime, 'drums'), 0.4, 0.98)
+          ));
+        });
+      }
+      return notes;
+    }
     // Bollywood/Tabla patterns
     // Select pattern based on section and density
-    const patternType = pickVariation(
-      ['dha', 'keherwa', 'dadra', 'rupak'] as const,
-      _genToken,
-      `tabla-pattern:${section.section}:${state.intensity}`
-    );
-    const patternPool = tablaPatterns[patternType] ?? tablaPatterns.dha;
-    
+    let patternPool: number[][];
+    let patternTypeLabel: string;
+    if (isPunjabi) {
+      const patternType = pickVariation(['dhol', 'dholFill', 'tumbiPulse'] as const, _genToken, `dhol-pattern:${section.section}:${state.intensity}`);
+      patternPool = dholPatterns[patternType] ?? dholPatterns.dhol;
+      patternTypeLabel = patternType;
+    } else {
+      const patternType = pickVariation(['dha', 'keherwa', 'dadra', 'rupak'] as const, _genToken, `tabla-pattern:${section.section}:${state.intensity}`);
+      patternPool = tablaPatterns[patternType] ?? tablaPatterns.dha;
+      patternTypeLabel = patternType;
+    }
+
     const density = state.noteDensity;
     const complexity = state.drumComplexity;
     
+    const punjabiBarA = isPunjabi ? pickVariation(patternPool, _genToken, `dhol-loop-a:${section.section}`) ?? [0, 1, 2.5, 3] : [];
+    const punjabiBarB = isPunjabi ? pickVariation(patternPool, _genToken, `dhol-loop-b:${section.section}`) ?? punjabiBarA : [];
     for (let bar = 0; bar < section.barLength; bar += 1) {
       const barTime = section.barStart - 1 + bar;
-      const barPattern = pickVariation(patternPool, _genToken, `tabla:${section.section}:${style}:${bar}`);
+      const barPattern: number[] = isPunjabi
+        ? (bar % 2 === 0 ? punjabiBarA : punjabiBarB)
+        : pickVariation(patternPool, _genToken, `${isPunjabi ? 'dhol' : 'tabla'}:${section.section}:${style}:${bar}`);
       
       // Map pattern steps to tabla strikes
       barPattern.forEach((step, index) => {
-        const swingOffset = 0.04;
+        const swingOffset = isPunjabi ? 0.02 : 0.04;
         const swungStep = swingTime(step, swingOffset);
         const time = barTime + beatStepToBars(swungStep);
         
@@ -2986,7 +3327,7 @@ function generatePercussionNotes(section: ArrangementSectionConfig, state: Track
       }
     }
     
-    console.log(`[TablaPercussion] Generated ${notes.length} notes with pattern: ${patternType}`);
+    console.log(`[${isPunjabi ? 'Dhol' : 'Tabla'}Percussion] Generated ${notes.length} notes with pattern: ${patternTypeLabel}`);
   } else {
     // Generic world percussion for other styles
     const shakerStep = state.noteDensity > 0.7 ? 0.25 : 0.5;
@@ -3034,6 +3375,168 @@ function generatePercussionNotes(section: ArrangementSectionConfig, state: Track
   }
 
   return notes;
+}
+
+function generatePunjabiDholSimulation(section: ArrangementSectionConfig, state: TrackGenerationState): MidiNoteEvent[] {
+  const notes: MidiNoteEvent[] = [];
+  for (let bar = 0; bar < section.barLength; bar += 1) {
+    const barTime = section.barStart - 1 + bar;
+    const absoluteBar = Math.floor(barTime);
+    const event = punjabiBarEventProfile(absoluteBar);
+    const sectionMult = punjabiSectionLayerMultiplier(section.section);
+    const barVelocityMult = sectionBarVelocityMultiplier(section, barTime, 'drums');
+    const core = punjabiGrooveCoreSteps(section.section, bar);
+    core.forEach((step, index) => {
+      const isDownbeat = Math.abs(step - 0) < 0.001;
+      // Dhol simulation using available kit: kick + low tom + accent tom layering.
+      notes.push(note(
+        36,
+        barTime + beatStepToBars(step),
+        0.11,
+        clamp((isDownbeat ? 0.95 : 0.82) * barVelocityMult * event.accentMult * sectionMult, 0.2, 1)
+      ));
+      if (index % 2 === 0) {
+        notes.push(note(
+          45,
+          barTime + beatStepToBars(step) + 0.01,
+          0.09,
+          clamp(0.72 * barVelocityMult * event.accentMult * sectionMult, 0.18, 0.92)
+        ));
+      }
+      if (isDownbeat || Math.abs(step - 2.5) < 0.001) {
+        notes.push(note(
+          50,
+          barTime + beatStepToBars(step) + 0.015,
+          0.07,
+          clamp(0.78 * barVelocityMult * event.accentMult * sectionMult, 0.18, 0.96)
+        ));
+      }
+    });
+
+    if (event.addExtraHit && section.section !== 'intro') {
+      notes.push(note(45, barTime + beatStepToBars(3.25), 0.08, clamp(0.64 * barVelocityMult * sectionMult, 0.2, 0.88)));
+    }
+    if (event.miniFill && section.section !== 'intro') {
+      [3.25, 3.5, 3.75].forEach((step, idx) => {
+        notes.push(note(
+          idx === 2 ? 50 : 45,
+          barTime + beatStepToBars(step),
+          0.06,
+          clamp((0.66 - idx * 0.04) * barVelocityMult * sectionMult, 0.18, 0.9)
+        ));
+      });
+    }
+    if (absoluteBar > 0 && absoluteBar % 8 === 7 && section.section !== 'intro') {
+      notes.push(note(50, barTime + beatStepToBars(3.75), 0.05, clamp(0.7 * barVelocityMult * sectionMult, 0.2, 0.92)));
+    }
+  }
+  return notes;
+}
+
+function generatePunjabiTablaSimulation(section: ArrangementSectionConfig, state: TrackGenerationState): MidiNoteEvent[] {
+  const notes: MidiNoteEvent[] = [];
+  const highHits = [47, 50, 53];
+  for (let bar = 0; bar < section.barLength; bar += 1) {
+    const barTime = section.barStart - 1 + bar;
+    const absoluteBar = Math.floor(barTime);
+    const event = punjabiBarEventProfile(absoluteBar);
+    const sectionMult = punjabiSectionLayerMultiplier(section.section);
+    const barVelocityMult = sectionBarVelocityMultiplier(section, barTime, 'drums');
+    const support = punjabiGrooveSupportSteps(section.section, bar);
+    support.forEach((step, index) => {
+      const pitch = highHits[index % highHits.length] ?? 47;
+      notes.push(note(
+        pitch,
+        barTime + beatStepToBars(step),
+        0.05,
+        clamp((0.62 + index * 0.04) * barVelocityMult * event.accentMult * sectionMult, 0.18, 0.88)
+      ));
+    });
+    if (event.miniFill && section.section === 'chorus') {
+      notes.push(note(53, barTime + beatStepToBars(3.5), 0.04, clamp(0.62 * barVelocityMult * sectionMult, 0.2, 0.86)));
+    }
+  }
+  return notes;
+}
+
+function generatePunjabiTumbiSimulation(
+  section: ArrangementSectionConfig,
+  state: TrackGenerationState,
+  key: ReturnType<typeof parseKey>,
+  progression: string[]
+): MidiNoteEvent[] {
+  const notes: MidiNoteEvent[] = [];
+  const octave = 5;
+  for (let bar = 0; bar < section.barLength; bar += 1) {
+    const symbol = progression[bar % progression.length] ?? progression[0] ?? `${key.tonic}m`;
+    const chord = parseChordSymbol(symbol, key, octave);
+    const root = chord[0] ?? getRootMidi(key.tonic, octave);
+    const upper = chord[2] ?? root + 5;
+    const barTime = section.barStart - 1 + bar;
+    const absoluteBar = Math.floor(barTime);
+    const event = punjabiBarEventProfile(absoluteBar);
+    const sectionMult = punjabiSectionLayerMultiplier(section.section);
+    const barVelocityMult = sectionBarVelocityMultiplier(section, barTime, 'lead');
+    const accents = punjabiGrooveCoreSteps(section.section, bar).slice(0, 2);
+    accents.forEach((step, index) => {
+      notes.push(note(
+        index % 2 === 0 ? clamp(root, 60, 92) : clamp(upper, 60, 92),
+        barTime + beatStepToBars(step),
+        0.28,
+        clamp((index === 0 ? 0.86 : 0.76) * barVelocityMult * event.accentMult * sectionMult, 0.22, 0.98)
+      ));
+    });
+  }
+  return notes;
+}
+
+function generatePunjabiRoleDrivenNotes(
+  track: Track,
+  role: ReturnType<typeof getTrackRole>,
+  section: ArrangementSectionConfig,
+  state: TrackGenerationState,
+  key: ReturnType<typeof parseKey>,
+  progression: string[],
+  isSecondary: boolean
+): MidiNoteEvent[] {
+  const lowerName = track.name.toLowerCase();
+  const simulateDhol = lowerName.includes('dhol') || role === 'rhythm';
+  const simulateTabla = lowerName.includes('tabla') || (role === 'rhythm' && !simulateDhol && track.type === 'percussion');
+  const simulateTumbi = lowerName.includes('tumbi') || track.type === 'pluck';
+
+  if (simulateDhol) {
+    return generatePunjabiDholSimulation(section, state);
+  }
+  if (simulateTabla) {
+    if (section.section === 'intro') {
+      return [];
+    }
+    return generatePunjabiTablaSimulation(section, state);
+  }
+  if (role === 'bass') {
+    return generateBassNotes(section, state, key, progression);
+  }
+  if (role === 'melody') {
+    const melody = simulateTumbi
+      ? generatePunjabiTumbiSimulation(section, state, key, progression)
+      : generatePhraseMelodyNotes(section, state, key, progression);
+    return isSecondary
+      ? melody.filter((_, index) => index % 3 === 0).map((event) => ({ ...event, velocity: clamp(event.velocity * 0.6, 0.12, 0.72) }))
+      : melody;
+  }
+  if (role === 'harmony' || role === 'texture') {
+    if (section.section === 'intro') {
+      return [];
+    }
+    return generateChordNotes(section, state, key, progression, track.type)
+      .filter((_, index) => index % 2 === 0)
+      .map((event) => ({
+        ...event,
+        duration: Math.max(1.8, event.duration),
+        velocity: clamp(event.velocity * 0.55, 0.1, 0.56)
+      }));
+  }
+  return generateFxNotes(section, state, key);
 }
 
 function generateGuitarNotes(
@@ -3123,8 +3626,8 @@ function generateTextureNotes(
   const velocities = state.recipe.velocityProfile?.texture ?? [0.4, 0.34, 0.3, 0.26];
   const padStyle = state.recipe.padStyle?.toLowerCase() ?? '';
   const octave = track.type === 'strings' ? 5 : 4;
-  const phraseSpan = track.type === 'strings' || section.section === 'intro' || section.section === 'outro' ? 2 : 1;
   const isPadFamily = track.type === 'pads' || track.type === 'synth';
+  const phraseSpan = track.type === 'strings' || isPadFamily || section.section === 'intro' || section.section === 'outro' ? 2 : 1;
 
   // Check if this is a texture track - TEXTURE RULE: Always sustained chords, never melodic patterns
   const role = getTrackRole(track.type);
@@ -3147,14 +3650,14 @@ function generateTextureNotes(
     const time = section.barStart - 1 + bar;
     
     // TEXTURE RULE: Long sustain across bars, not short melodic notes
-    const duration = isTexture 
+    const duration = (isTexture || isPadFamily)
       ? Math.max(2, section.barLength - bar)  // Texture: long sustain across section
       : (padStyle.includes('slow attack') ? Math.max(1.6, phraseLength + 0.45) : Math.max(1.2, phraseLength + 0.18));
     
     let textureNotes = track.type === 'strings' ? voiced.slice(-4) : voiced.slice(1, 4);
 
     // Randomly drop texture notes for variety - DISABLED for texture tracks
-    if (!isTexture && deterministicUnit(`${_genToken}:tex-drop:${track.type}:${section.section}:${bar}`) > 0.4) {
+    if (!isTexture && !isPadFamily && deterministicUnit(`${_genToken}:tex-drop:${track.type}:${section.section}:${bar}`) > 0.4) {
       textureNotes = textureNotes.slice(0, -1);
     }
 
@@ -3193,14 +3696,14 @@ function generateTextureNotes(
       });
     }
 
-    if (track.type === 'strings' && section.section === 'chorus') {
+    if (track.type === 'strings' && section.section === 'chorus' && !isPadFamily) {
       voiced.slice(-2).forEach((midi, index) => {
         notes.push(note(midi + 12, time + Math.max(0.25, phraseLength - 0.4), 0.28, clamp((velocities[index] ?? 0.32) + 0.08, 0.2, 0.82)));
       });
     }
 
     // Add octave doubling for richness
-    if (deterministicUnit(`${_genToken}:tex-octave:${track.type}:${section.section}:${bar}`) > 0.55) {
+    if (!isPadFamily && deterministicUnit(`${_genToken}:tex-octave:${track.type}:${section.section}:${bar}`) > 0.55) {
       textureNotes.slice(0, 2).forEach((midi, index) => {
         notes.push(note(
           midi + 12,
@@ -3525,8 +4028,11 @@ function buildSectionClip(
   const state = sectionState(baseState, section.section, profile);
   const pattern = clipPatternName(track, section, state, profile);
   let rawNotes: MidiNoteEvent[];
-  
-  if (track.type === 'drums') {
+  const isPunjabi = state.genreProfile.drumPattern === 'punjabi';
+
+  if (isPunjabi) {
+    rawNotes = generatePunjabiRoleDrivenNotes(track, role, section, state, key, progression, isSecondary);
+  } else if (track.type === 'drums') {
     const minimalMode = role === 'rhythm' && rule?.minimalMode;
     rawNotes = generateDrumNotes(section, state, minimalMode);
   } else if (track.type === 'kick') {
@@ -3536,9 +4042,10 @@ function buildSectionClip(
   } else if (track.type === 'hihat') {
     rawNotes = generateHihatNotes(section, state);
   } else if (track.type === 'percussion') {
-    if (track.name.toLowerCase().includes('tabla')) {
+    const lowerTrackName = track.name.toLowerCase();
+    if (lowerTrackName.includes('tabla') || state.genreProfile.drumPattern === 'bollywood') {
       rawNotes = generateTablaNotes(section, state);
-    } else if (track.name.toLowerCase().includes('dholak')) {
+    } else if (lowerTrackName.includes('dhol') || lowerTrackName.includes('dholak') || state.genreProfile.drumPattern === 'punjabi') {
       rawNotes = generateDholakNotes(section, state);
     } else {
       rawNotes = generatePercussionNotes(section, state);
@@ -3555,28 +4062,11 @@ function buildSectionClip(
   } else if (track.type === 'guitar' || track.type === 'acoustic_guitar' || track.type === 'electric_guitar') {
     rawNotes = generateGuitarNotes(section, state, key, progression);
   } else if (track.type === 'lead' || track.type === 'synth_lead' || track.type === 'pluck' || track.type === 'vocals' || track.type === 'violin' || track.type === 'cello') {
-    if (section.barLength >= 4) {
-      try {
-        const scale = key.isMinor ? 'minor' : 'major';
-        const densityValue = state.noteDensity >= 0.7 ? 'high' : state.noteDensity >= 0.4 ? 'medium' : 'low';
-        const engineNotes = engineGenerateMelody({
-          key: key.tonic,
-          scale,
-          chords: progression,
-          bars: section.barLength,
-          mood: state.mood,
-          density: densityValue,
-          octaveRange: [4, 6],
-          token: _genToken
-        });
-
-        rawNotes = engineNotes.map((n: Note) => note(n.pitch, n.time, n.duration, n.velocity));
-      } catch (err) {
-        console.warn('[MelodyEngine] Error, falling back to generateLeadNotes:', err);
-        rawNotes = generateLeadNotes(section, state, key, progression);
-      }
-    } else {
-      rawNotes = generateLeadNotes(section, state, key, progression);
+    rawNotes = generatePhraseMelodyNotes(section, state, key, progression);
+    if (isSecondary) {
+      rawNotes = rawNotes
+        .filter((_, index) => index % 3 === 0)
+        .map((event) => ({ ...event, velocity: clamp(event.velocity * 0.55, 0.12, 0.72) }));
     }
   } else if (track.type === 'strings' || track.type === 'pads' || track.type === 'choir_pad' || track.type === 'synth') {
     rawNotes = generateTextureNotes(track, section, state, key, progression);
@@ -4371,6 +4861,10 @@ function enforceContinuousWindows(
   drumBeats: number[]
 ): void {
   for (const section of arrangement) {
+    if ((roleForType(track.type) === 'melody' || track.type === 'lead' || track.type === 'synth_lead' || track.type === 'pluck') && section.section === 'chorus') {
+      // Preserve strict hook identity in chorus; do not inject additional continuity notes.
+      continue;
+    }
     const clip = ensureClipForSection(track, section);
     const start = sectionStartBeat(section);
     const end = sectionEndBeat(section);
@@ -4504,11 +4998,19 @@ function grooveProfileForTrack(
       ? 'boom_bap'
       : style === 'lofi'
         ? 'lofi'
+        : style === 'punjabi'
+          ? 'boom_bap'
+          : style === 'bollywood'
+            ? 'lofi'
         : style === 'hiphop'
           ? 'boom_bap'
           : 'straight';
 
-  const base = grooveName === 'lofi'
+  const base = style === 'punjabi'
+    ? { microMin: 0.04, microMax: 0.09, swing: 0.62, velocityVar: 0.18 }
+    : style === 'bollywood'
+      ? { microMin: 0.04, microMax: 0.1, swing: 0.58, velocityVar: 0.17 }
+    : grooveName === 'lofi'
     ? { microMin: 0.05, microMax: 0.12, swing: 0.6, velocityVar: 0.16 }
     : grooveName === 'boom_bap'
       ? { microMin: 0.04, microMax: 0.1, swing: 0.58, velocityVar: 0.18 }
@@ -4538,6 +5040,7 @@ function applyGrooveFeelLayer(
     const profile = grooveProfileForTrack(track, style, intensity);
     const seedBase = `${_genToken}:groove:${track.id}:${track.type}`;
     const clips = (track.midiData?.clips ?? []).map((clip) => {
+      const bassLagBase = deterministicRange(`${seedBase}:${clip.id}:bass-lag-base`, 0.04, 0.08);
       const notes = clip.notes.map((noteEvent, index) => {
         const seeded = `${seedBase}:${clip.id}:${index}:${noteEvent.midi}:${noteEvent.time}`;
         const randomUnit = deterministicUnit(seeded);
@@ -4572,13 +5075,12 @@ function applyGrooveFeelLayer(
         const microMax = isBass ? 0.06 : profile.microMax;
         const offsetMagnitude = deterministicRange(`${seeded}:micro`, microMin, microMax);
         const direction = randomUnit > 0.5 ? 1 : -1;
-        const boundedOffset = direction * offsetMagnitude;
+        const boundedOffset = isBass ? 0 : direction * offsetMagnitude;
         nextTime = Math.max(0, noteEvent.time + boundedOffset);
 
         // Bass intentionally sits slightly behind kick feel.
         if (isBass) {
-          const lag = deterministicRange(`${seeded}:basslag`, 0.03, 0.07);
-          nextTime = Math.max(0, nextTime + lag);
+          nextTime = Math.max(0, nextTime + bassLagBase);
         }
 
         return {
@@ -4591,10 +5093,30 @@ function applyGrooveFeelLayer(
       return { ...clip, notes };
     });
 
+    const safetyClips = clips.map((clip) => {
+      const sorted = [...clip.notes].sort((a, b) => a.time - b.time || a.midi - b.midi);
+      const repaired: MidiNoteEvent[] = [];
+      for (let i = 0; i < sorted.length; i += 1) {
+        const current = sorted[i]!;
+        repaired.push(current);
+        const next = sorted[i + 1];
+        if (!next) continue;
+        if (next.time - current.time > 2.2) {
+          repaired.push({
+            ...current,
+            id: crypto.randomUUID(),
+            time: current.time + 2,
+            velocity: clamp(current.velocity * 0.82, 0.12, 1)
+          });
+        }
+      }
+      return { ...clip, notes: repaired.sort((a, b) => a.time - b.time || a.midi - b.midi) };
+    });
+
     return {
       ...track,
-      clips,
-      midiData: { ...(track.midiData ?? {}), clips }
+      clips: safetyClips,
+      midiData: { ...(track.midiData ?? {}), clips: safetyClips }
     };
   });
 }
