@@ -128,6 +128,10 @@ export interface Clip {
   trackId: string;
   sectionId?: string;
   section: ArrangementSection;
+  /** Canonical internal timeline start in beats (0-based). */
+  startBeat?: number;
+  /** Canonical internal clip length in beats. */
+  lengthBeats?: number;
   startBar: number;
   lengthBars: number;
   /** @deprecated Use startBar */
@@ -202,6 +206,8 @@ export interface AddTrackRequest {
 export interface Section {
   id: string;
   type: ArrangementSection;
+  startBeat?: number;
+  lengthBeats?: number;
   startBar: number;
   length: number;
 }
@@ -218,6 +224,7 @@ export interface MusicProject {
   arrangement: Section[];
   tracks: Track[];
   metadata: Record<string, JsonValue>;
+  durationBeats?: number;
   durationBars?: number;
   filePath?: string;
 }
@@ -234,6 +241,7 @@ export interface ProjectManifest {
   arrangement: Section[];
   tracks: Track[];
   metadata: Record<string, JsonValue>;
+  durationBeats?: number;
   durationBars?: number;
 }
 
@@ -242,6 +250,7 @@ export interface ProjectMeta {
   name: string;
   bpm: number;
   key: string;
+  durationBeats?: number;
   durationBars: number;
   lastOpenedAt: string;
   filePath?: string | undefined;
