@@ -160,6 +160,7 @@ function normalizeStyle(value: JsonValue | undefined): MusicStyle | undefined {
   }
 
   const normalized = value.toLowerCase();
+  if (normalized.includes('punjabi') || normalized.includes('bhangra') || normalized.includes('dhol')) return 'punjabi';
   if (normalized.includes('bollywood') || normalized.includes('desi') || normalized.includes('indian')) return 'bollywood';
   if (normalized.includes('edm') || normalized.includes('house') || normalized.includes('trance') || normalized.includes('electro') || normalized.includes('dubstep')) return 'edm';
   if (normalized.includes('jazz') || normalized.includes('swing') || normalized.includes('bebop')) return 'jazz';
