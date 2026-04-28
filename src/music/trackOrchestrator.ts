@@ -1,8 +1,8 @@
 /**
  * trackOrchestrator.ts
  *
- * Converts genre + mood into a full instrument plan with 10-16 tracks.
- * Provides layered orchestration like a professional DAW.
+ * Converts genre + mood into a full instrument plan with 3-4 tracks.
+ * Provides minimal, intent-driven orchestration with proper instrument roles.
  */
 
 import type { ArrangementSection, MusicStyle, TrackType } from '../common/types';
@@ -14,6 +14,48 @@ import {
   type InstrumentEntry,
   type InstrumentCategory
 } from './instrumentRegistry';
+import { extractIntent, type TrackIntent } from './intentExtractor';
+
+const MAX_TRACKS = 4;
+
+const TRACK_WEIGHTS: Record<string, number> = {
+  lead: 1.0,
+  bass: 0.6,
+  drums: 0.5,
+  harmony: 0.4,
+  support: 0.3,
+  atmosphere: 0.2
+};
+
+const CORE_ROLE_INSTRUMENTS: Record<string, string[]> = {
+  drums: ['lofi_drums', 'boom_bap_drums', 'drums', 'trap_drums', 'house_drums', 'jazz_drums', 'percussion'],
+  bass: ['warm_bass', 'sub_bass', 'bass', 'upright_bass'],
+  lead: ['rhodes', 'piano', 'bell_lead', 'soft_lead']
+};
+
+const GENRE_LEAD_DEFAULTS: Record<MusicStyle, string> = {
+  lofi: 'rhodes',
+  hiphop: 'bell_lead',
+  cinematic: 'piano',
+  edm: 'lead_synth',
+  jazz: 'piano',
+  rock: 'electric_guitar',
+  ambient: 'soft_lead',
+  bollywood: 'piano',
+  world: 'piano'
+};
+
+const LEAD_ALIAS_MAP: Record<string, string> = {
+  piano: 'rhodes',
+  keyboards: 'rhodes',
+  keys: 'rhodes',
+  rhodes: 'rhodes',
+  electricpiano: 'rhodes',
+  organ: 'piano',
+  synth: 'lead_synth',
+  synths: 'lead_synth',
+  guitar: 'acoustic_guitar'
+};
 
 export interface TrackPlan {
   id: string;
@@ -41,6 +83,7 @@ export interface OrchestrationConfig {
   seed?: string;
   instrumentMode?: 'exclusive' | 'additive';
   allowedInstruments?: TrackType[];
+  intent?: TrackIntent;
 }
 
 const GENRE_LAYER_PREFERENCES: Record<MusicStyle, {
@@ -51,49 +94,49 @@ const GENRE_LAYER_PREFERENCES: Record<MusicStyle, {
   atmosphere: string[];
 }> = {
   bollywood: {
-    rhythm: ['kick', 'snare', 'hihat', 'tabla', 'dholak', 'shaker', 'percussion', 'mridangam', 'ghatam'],
+    rhythm: ['drums', 'tabla', 'dholak', 'kick', 'snare', 'hihat', 'shaker', 'percussion', 'mridangam', 'ghatam'],
     bass: ['bass', 'sub_bass', 'warm_bass', 'upright_bass'],
     harmony: ['piano', 'harmonium', 'strings', 'cinematic_strings', 'pads', 'guitar', 'acoustic_guitar', 'electric_guitar'],
     melody: ['sitar', 'violin', 'flute', 'bansuri', 'shehnai', 'santoor', 'viola', 'cello'],
     atmosphere: ['tanpura', 'ambient_pad', 'dark_pad', 'sitar', 'shehnai', 'space_drone']
   },
   cinematic: {
-    rhythm: ['kick', 'snare', 'hihat', 'perc', 'cinematic_drums', 'taiko', 'taikos'],
+    rhythm: ['drums', 'cinematic_drums', 'kick', 'snare', 'hihat', 'perc', 'taiko', 'taikos'],
     bass: ['bass', 'sub_bass', 'upright_bass', 'low_strings'],
     harmony: ['piano', 'strings', 'cinematic_strings', 'pads', 'brass', 'horn', 'choir'],
     melody: ['violin', 'viola', 'cello', 'lead_synth', 'flute', 'brass', 'trumpet'],
     atmosphere: ['ambient_pad', 'dark_pad', 'fx_riser', 'impact', 'space_drone', 'wind_texture']
   },
   lofi: {
-    rhythm: ['kick', 'snare', 'hihat', 'shaker', 'lofi_drums', 'vinyl_noise'],
+    rhythm: ['lofi_drums', 'boom_bap_drums', 'kick', 'snare', 'hihat', 'shaker', 'vinyl_noise'],
     bass: ['warm_bass', 'lofi_sub_bass', 'sub_bass', 'upright_bass'],
-    harmony: ['piano', 'rhodes', 'pads', 'guitar', 'lofi_guitar', 'acoustic_guitar', 'felt_piano', 'detuned_piano'],
+    harmony: ['rhodes', 'piano', 'pads', 'guitar', 'lofi_guitar', 'acoustic_guitar', 'felt_piano', 'detuned_piano'],
     melody: ['bell_lead', 'flute', 'bell', 'soft_lead'],
     atmosphere: ['ambient_pad', 'ambient_haze', 'rain_ambience', 'tape_hiss']
   },
   hiphop: {
-    rhythm: ['kick', 'snare', 'hihat', 'clap', 'boom_bap_drums', 'trap_drums', '808_drums'],
+    rhythm: ['boom_bap_drums', 'trap_drums', 'drums', 'kick', 'snare', 'hihat', 'clap', '808_drums'],
     bass: ['sub_bass', '808_bass', 'warm_bass', 'slide_bass', 'distorted_sub'],
     harmony: ['piano', 'rhodes', 'pads', 'vintage_pad', 'dark_trap_pad', 'hiphop_keys'],
     melody: ['lead_synth', 'trap_lead', 'bell_lead', 'square_lead', 'plucky_lead'],
     atmosphere: ['ambient_pad', 'motion_pad', 'space_drone']
   },
   edm: {
-    rhythm: ['kick', 'snare', 'hihat', 'house_drums', 'edm_kick', 'big_room_kit'],
+    rhythm: ['house_drums', 'big_room_kit', 'drums', 'kick', 'snare', 'hihat'],
     bass: ['sub_bass', 'synth_bass', 'future_bass', 'saw_bass', 'reese_bass', 'distorted_sub'],
     harmony: ['pads', 'sidechain_pad', 'analog_pad', 'vintage_pad', 'dark_pad'],
     melody: ['lead_synth', 'supersaw', 'trap_lead', 'festival_lead', 'plucky_lead', 'square_lead'],
     atmosphere: ['fx_riser', 'impact', 'riser', 'reverse_hit', 'space_pad']
   },
   jazz: {
-    rhythm: ['kick', 'snare', 'hihat', 'jazz_drums', 'jazz_brush_kit', 'swing_kit'],
+    rhythm: ['jazz_drums', 'jazz_brush_kit', 'drums', 'kick', 'snare', 'hihat', 'swing_kit'],
     bass: ['upright_bass', 'bass', 'warm_bass', 'finger_bass'],
     harmony: ['piano', 'grand_piano', 'jazz_piano', 'guitar', 'jazz_guitar', 'organ', 'rock_organ'],
     melody: ['saxophone', 'jazz_saxophone', 'trumpet', 'trombone', 'flute'],
     atmosphere: ['ambient_pad', 'ambient_haze', 'piano']
   },
   rock: {
-    rhythm: ['kick', 'snare', 'hihat', 'rock_drums', 'rock_kit'],
+    rhythm: ['rock_drums', 'rock_kit', 'drums', 'kick', 'snare', 'hihat'],
     bass: ['bass', 'electric_guitar', 'rock_bass', 'distorted_guitar'],
     harmony: ['guitar', 'electric_guitar', 'piano', 'grand_piano', 'organ', 'rock_organ'],
     melody: ['electric_guitar', 'lead_electric_guitar', 'distorted_guitar', 'brass'],
@@ -107,7 +150,7 @@ const GENRE_LAYER_PREFERENCES: Record<MusicStyle, {
     atmosphere: ['ambient_pad', 'dark_pad', 'evolving_pad', 'space_drone', 'atmos_drone', 'wind_texture', 'ocean_waves']
   },
   world: {
-    rhythm: ['kick', 'snare', 'hihat', 'tabla', 'dholak', 'shaker', 'djembe', 'udu', 'cajon', 'percussion'],
+    rhythm: ['drums', 'tabla', 'dholak', 'djembe', 'udu', 'cajon', 'percussion', 'kick', 'snare', 'hihat', 'shaker'],
     bass: ['bass', 'upright_bass', 'oud', 'erhu'],
     harmony: ['guitar', 'acoustic_guitar', 'strings', 'piano', 'koto', 'pan_flute'],
     melody: ['violin', 'flute', 'bansuri', 'erhu', 'balalaika', 'koto', 'sitar'],
@@ -136,33 +179,31 @@ function pickDeterministic<T>(items: T[], seed: string, count: number = 1): T[] 
   return shuffled.slice(0, Math.min(count, shuffled.length));
 }
 
-function getDynamicTrackCount(genre: MusicStyle, intensity: number, mood: string): number {
-  const genreMinTracks: Record<string, number> = {
-    cinematic: 15,
-    orchestral: 15,
-    bollywood: 15,
-    pop: 15,
-    hiphop: 15,
-    trap: 15,
-    edm: 15,
-    lofi: 15,
-    ambient: 15,
-    jazz: 15,
-    rock: 15,
-    world: 15
-  };
+function getDynamicTrackCount(intent?: TrackIntent): number {
+  if (!intent) {
+    return MAX_TRACKS;
+  }
   
-  const minTracks = 15;
+  if (intent.isMinimal || intent.isSparse) {
+    return 3;
+  }
   
-  const intensityVariation = Math.floor(intensity * 4);
-  return Math.max(minTracks, minTracks + intensityVariation);
+  if (intent.hasChillModifier || intent.mood === 'chill') {
+    return 3;
+  }
+  
+  if (intent.isSoft) {
+    return 3;
+  }
+  
+  return MAX_TRACKS;
 }
 
 function getSectionActivity(
   layer: InstrumentCategory,
   section: ArrangementSection,
   genre: MusicStyle
-): { active: boolean; fadeIn?: ArrangementSection; fadeOut?: ArrangementSection } {
+): { active: boolean; fadeIn?: ArrangementSection | undefined; fadeOut?: ArrangementSection | undefined } {
   switch (section) {
     case 'intro':
       if (layer === 'atmosphere') return { active: true, fadeIn: 'intro' };
@@ -249,19 +290,76 @@ function createTrackPlan(
   };
 }
 
+function selectCoreInstrument(role: 'drums' | 'bass' | 'lead', _genre: MusicStyle): InstrumentEntry | undefined {
+  const roleList = CORE_ROLE_INSTRUMENTS[role];
+  if (!roleList) return undefined;
+  
+  for (const id of roleList) {
+    const inst = getInstrumentById(id);
+    if (inst) return inst;
+  }
+  
+  return undefined;
+}
+
+function validateCoreRoles(
+  tracks: TrackPlan[],
+  genre: MusicStyle,
+  allSections: ArrangementSection[],
+  seed: string
+): TrackPlan[] {
+  const drumList = CORE_ROLE_INSTRUMENTS.drums;
+  const hasDrums = tracks.some(t => 
+    t.layer === 'rhythm' && drumList?.includes(t.type)
+  );
+  const hasBass = tracks.some(t => t.layer === 'bass');
+  const hasLeadOrHarmony = tracks.some(t => t.layer === 'melody' || t.layer === 'harmony');
+  
+  const result = [...tracks];
+  
+  if (!hasDrums) {
+    const drums = selectCoreInstrument('drums', genre);
+    if (drums && result.length < MAX_TRACKS) {
+      result.push(createTrackPlan(drums, allSections, `${seed}:core:drums`));
+      console.log(`[TrackOrchestrator] CORE VALIDATION: Added drums (${drums.displayName})`);
+    }
+  }
+  
+  if (!hasBass && result.length < MAX_TRACKS) {
+    const bass = selectCoreInstrument('bass', genre);
+    if (bass) {
+      result.push(createTrackPlan(bass, allSections, `${seed}:core:bass`));
+      console.log(`[TrackOrchestrator] CORE VALIDATION: Added bass (${bass.displayName})`);
+    }
+  }
+  
+  if (!hasLeadOrHarmony && result.length < MAX_TRACKS) {
+    const leadId = GENRE_LEAD_DEFAULTS[genre] ?? 'rhodes';
+    const lead = getInstrumentById(leadId);
+    if (lead) {
+      result.push(createTrackPlan(lead, allSections, `${seed}:core:lead`));
+      console.log(`[TrackOrchestrator] CORE VALIDATION: Added lead (${lead.displayName})`);
+    }
+  }
+  
+  return result;
+}
+
 export function orchestrateTracks(config: OrchestrationConfig): { tracks: TrackPlan[]; totalTracks: number } {
-  const { genre, mood, energy, prompt = '', seed = `${genre}:${Date.now()}`, instrumentMode, allowedInstruments } = config;
+  const { genre, mood, energy, prompt = '', seed = `${genre}:${Date.now()}`, instrumentMode, allowedInstruments, intent: providedIntent } = config;
+  
+  const intent = providedIntent ?? extractIntent(prompt);
   
   console.log('[orchestrateTracks] RECEIVED config:', {
     genre,
     mood,
     energy,
     instrumentMode,
-    allowedInstruments,
-    allowedInstrumentsLength: allowedInstruments?.length,
-    typeofInstrumentMode: typeof instrumentMode,
-    typeofAllowedInstruments: typeof allowedInstruments,
-    isExclusive: instrumentMode === 'exclusive'
+    allowedInstrumentsLength: allowedInstruments?.length ?? 0,
+    isExclusive: instrumentMode === 'exclusive',
+    intentPrimaryInstrument: intent.primaryInstrument,
+    intentMood: intent.mood,
+    intentDensityModifier: intent.densityModifier
   });
 
   if (instrumentMode === 'exclusive' && allowedInstruments && allowedInstruments.length > 0) {
@@ -296,8 +394,8 @@ export function orchestrateTracks(config: OrchestrationConfig): { tracks: TrackP
     };
   }
   
-  const totalTarget = getDynamicTrackCount(genre, energy, mood);
-  console.log(`[TrackOrchestrator] Target: ${totalTarget} tracks for ${genre} (intensity=${energy.toFixed(2)}, mood=${mood})`);
+  const totalTarget = getDynamicTrackCount(intent);
+  console.log(`[TrackOrchestrator] Target: ${totalTarget} tracks (INTENT-CONSTRAINED, mood=${intent.mood}, density=${intent.densityModifier})`);
 
   const preferences = GENRE_LAYER_PREFERENCES[genre] ?? GENRE_LAYER_PREFERENCES.lofi;
 
@@ -325,17 +423,19 @@ export function orchestrateTracks(config: OrchestrationConfig): { tracks: TrackP
     }
   };
 
-  const rhythmCount = Math.min(6, Math.floor(3 + energy * 3));
+  const useMinimal = intent.isMinimal || intent.isSparse || intent.hasChillModifier || intent.mood === 'chill';
+  
+  const rhythmCount = useMinimal ? 1 : 1;
   addInstruments('rhythm', preferences.rhythm, rhythmCount);
 
-  const bassCount = Math.min(4, Math.floor(2 + energy * 2));
+  const bassCount = useMinimal ? 1 : 1;
   addInstruments('bass', preferences.bass, bassCount);
 
-  const harmonyCount = Math.min(6, Math.floor(3 + energy * 3));
+  const harmonyCount = useMinimal ? 1 : Math.min(2, Math.floor(1 + energy * 2));
   addInstruments('harmony', preferences.harmony, harmonyCount);
 
-  const melodyCount = Math.min(2, Math.floor(2 + energy * 2));
-  addInstruments('melody', preferences.melody, Math.min(melodyCount, 2));
+  const melodyCount = useMinimal ? 0 : Math.min(1, Math.floor(energy));
+  addInstruments('melody', preferences.melody, melodyCount);
 
   const melodyTracks = plannedTracks.filter(t => t.layer === 'melody' && t.sections.includes('chorus'));
   if (melodyTracks.length > 0) {
@@ -362,7 +462,7 @@ export function orchestrateTracks(config: OrchestrationConfig): { tracks: TrackP
     }
   }
 
-  const atmosphereCount = Math.min(4, Math.floor(2 + (1 - energy) * 2 + (mood === 'emotional' ? 1 : 0)));
+  const atmosphereCount = useMinimal ? 0 : (intent.isSoft ? 0 : 1);
   addInstruments('atmosphere', preferences.atmosphere, atmosphereCount);
 
   for (const detected of detectedInstruments) {
@@ -372,7 +472,52 @@ export function orchestrateTracks(config: OrchestrationConfig): { tracks: TrackP
     }
   }
 
-  plannedTracks.sort((a, b) => {
+  let processedTracks = [...plannedTracks];
+
+  if (intent.primaryInstrument) {
+    const mappedInstrument = LEAD_ALIAS_MAP[intent.primaryInstrument] ?? intent.primaryInstrument;
+    const primaryInstr = getInstrumentById(mappedInstrument);
+    if (primaryInstr && !processedTracks.some(t => t.type === primaryInstr.trackType)) {
+      const primaryTrack = createTrackPlan(primaryInstr, allSections, `${seed}:primary:${primaryInstr.id}`);
+      processedTracks = [primaryTrack, ...processedTracks].slice(0, totalTarget);
+      console.log(`[TrackOrchestrator] Primary instrument added: ${primaryInstr.displayName} (mapped from ${intent.primaryInstrument})`);
+    }
+  }
+
+  const seenLayers = new Set<InstrumentCategory>();
+  const deduplicated: TrackPlan[] = [];
+  for (const track of processedTracks) {
+    if (seenLayers.has(track.layer)) {
+      continue;
+    }
+    seenLayers.add(track.layer);
+    deduplicated.push(track);
+  }
+
+  const drumTracks = deduplicated.filter(t => t.layer === 'rhythm');
+  const nonDrumTracks = deduplicated.filter(t => t.layer !== 'rhythm');
+  const firstDrum = drumTracks[0];
+  const postMergeTracks: TrackPlan[] = drumTracks.length > 1 && firstDrum
+    ? [...nonDrumTracks, firstDrum] 
+    : deduplicated;
+
+  let validatedTracks = validateCoreRoles(postMergeTracks, genre, allSections, seed);
+
+  if (validatedTracks.length > MAX_TRACKS) {
+    validatedTracks = validatedTracks.slice(0, MAX_TRACKS);
+  }
+
+  for (const track of validatedTracks) {
+    track.density = track.density * intent.densityModifier;
+    if (intent.hasChillModifier || intent.mood === 'chill') {
+      track.intensity = track.intensity * 0.8;
+    }
+    if (intent.isSoft) {
+      track.intensity = track.intensity * 0.7;
+    }
+  }
+
+  validatedTracks.sort((a, b) => {
     const layerOrder: Record<InstrumentCategory, number> = {
       rhythm: 0,
       bass: 1,
@@ -380,19 +525,21 @@ export function orchestrateTracks(config: OrchestrationConfig): { tracks: TrackP
       melody: 3,
       atmosphere: 4
     };
-    return layerOrder[a.layer] - layerOrder[b.layer];
+    const aLayer = a.layer;
+    const bLayer = b.layer;
+    return layerOrder[aLayer] - layerOrder[bLayer];
   });
 
-  console.log(`[TrackOrchestrator] Generated ${plannedTracks.length} tracks:`);
-  for (const track of plannedTracks) {
+  console.log(`[TrackOrchestrator] Generated ${validatedTracks.length} tracks ( INTENT-CONSTRAINED ):`);
+  for (const track of validatedTracks) {
     const primaryFlag = track.isPrimaryMelody ? ' [PRIMARY MELODY]' : '';
     const secondaryFlag = track.isSecondaryMelody ? ' [SECONDARY MELODY]' : '';
-    console.log(`  - ${track.name} (${track.type}) [${track.layer}] sections=${track.sections.join(',')}${primaryFlag}${secondaryFlag}`);
+    console.log(`  - ${track.name} (${track.type}) [${track.layer}] density=${track.density.toFixed(2)}${primaryFlag}${secondaryFlag}`);
   }
 
   return {
-    tracks: plannedTracks,
-    totalTracks: plannedTracks.length
+    tracks: validatedTracks,
+    totalTracks: validatedTracks.length
   };
 }
 
