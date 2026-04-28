@@ -9,6 +9,14 @@ import {
   pickMelodicPitchForTime,
   resolvePitchToChordRole
 } from '../src/music/harmonicContext';
+import {
+  applyHookToPhrase,
+  generateCallPhrase,
+  generateHook,
+  generateResponsePhrase,
+  getPhrases,
+  type MotifConfig
+} from '../src/music/motifEngine';
 
 function findSeed(prefix: string, predicate: (seed: string) => boolean): string {
   for (let index = 0; index < 200; index += 1) {
@@ -109,5 +117,79 @@ describe('generateMelody harmony', () => {
     const endingChord = getActiveChordAtTime(params.chords, params.bars - 0.001, 1);
     const endingChordTones = getChordTones(endingChord, 'A', true);
     expect([endingChordTones[0], endingChordTones[1]]).toContain((lastNote?.pitch ?? 0) % 12);
+  });
+});
+
+describe('phrase intelligence', () => {
+  const phraseConfig: MotifConfig = {
+    key: 'A',
+    scale: 'minor',
+    chordProgression: ['Am7', 'Fmaj7', 'Cmaj7', 'G7'],
+    bars: 2,
+    density: 'medium',
+    octaveRange: [4, 6],
+    token: 'phrase-intelligence-test'
+  };
+
+  it('segments sections into 2-bar phrases', () => {
+    expect(getPhrases(0, 4)).toEqual([
+      { start: 0, length: 2 },
+      { start: 2, length: 2 }
+    ]);
+
+    expect(getPhrases(0, 8)).toEqual([
+      { start: 0, length: 2 },
+      { start: 2, length: 2 },
+      { start: 4, length: 2 },
+      { start: 6, length: 2 }
+    ]);
+  });
+
+  it('generates deterministic call phrases', () => {
+    const context = {
+      config: phraseConfig,
+      phrase: { start: 0, length: 2 },
+      phraseIndex: 0,
+      sectionType: 'verse' as const,
+      variationLevel: 0.3
+    };
+
+    const first = generateCallPhrase(context);
+    const second = generateCallPhrase(context);
+
+    expect(first).toEqual(second);
+    expect(first.notes.length).toBeGreaterThan(0);
+  });
+
+  it('creates related-but-different response phrases', () => {
+    const phrase = { start: 2, length: 2 };
+    const callPhrase = generateCallPhrase({
+      config: phraseConfig,
+      phrase: { start: 0, length: 2 },
+      phraseIndex: 0,
+      sectionType: 'verse',
+      variationLevel: 0.3
+    });
+    const response = generateResponsePhrase(callPhrase, 'response-test-seed', phraseConfig, phrase);
+
+    expect(response.notes.length).toBe(callPhrase.notes.length);
+    expect(response.notes).not.toEqual(callPhrase.notes);
+
+    response.notes.forEach((note) => {
+      expect(note.pitch).toBeGreaterThanOrEqual(60);
+      expect(note.pitch).toBeLessThanOrEqual(84);
+    });
+  });
+
+  it('reuses a single chorus hook across phrases', () => {
+    const hook = generateHook('chorus-hook-seed');
+    const timing = [0, 1, 2, 3];
+    const first = applyHookToPhrase(hook, 69, timing, phraseConfig, { start: 0, length: 2 }, 'hook-phrase-a');
+    const second = applyHookToPhrase(hook, 69, timing, phraseConfig, { start: 2, length: 2 }, 'hook-phrase-b');
+
+    expect(hook).toEqual(generateHook('chorus-hook-seed'));
+    expect(first.notes).toHaveLength(hook.length);
+    expect(second.notes).toHaveLength(hook.length);
+    expect(first.rhythm).toEqual(second.rhythm);
   });
 });
