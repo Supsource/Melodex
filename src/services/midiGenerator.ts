@@ -29,7 +29,6 @@ import {
 import {
   drumPatterns,
   bassGrooves,
-  melodyMotifs,
   tablaPatterns,
   worldPercPatterns
 } from '../musicTheory';
@@ -65,6 +64,7 @@ import {
   selectBassPattern,
   selectAmbientPattern
 } from '../music/generators/patternLibrary';
+import { generateGlobalMotif, getMotifPitch, getMotifRhythm, type GlobalMotif } from '../music/globalMotif';
 
 /**
  * Role mapping for track types to generator categories.
@@ -346,30 +346,22 @@ let _templateRhythmSpacing = 0.5;
 /** Template-derived chord complexity. */
 let _templateChordComplexity = 0.6;
 
-/** Core melodic motif for the current song — all sections derive from this. */
-let _themeMotif: number[] = [0, 2, 4, 7];
+/** Global motif - single source of truth for all track generation. */
+let _globalMotif: GlobalMotif | null = null;
 
-/** Per-section motifs — different motifs for different sections for more variation. */
-let _sectionMotifs: Record<ArrangementSection, number[]> = {
-  intro: [0, 2, 4],
-  verse: [0, 2, 4, 7],
-  chorus: [0, 3, 5, 7],
-  bridge: [0, 2, 1, 4],
-  outro: [0, 2, 4],
-  build: [0, 4, 7, 12],
-  break: [0, 2, 5]
-};
-
-/** Octave offsets per section for more melodic variety. */
-let _sectionOctaveOffsets: Record<ArrangementSection, number> = {
-  intro: 0,
-  verse: 0,
-  chorus: 1,
-  bridge: -1,
-  outro: 0,
-  build: 0,
-  break: -1
-};
+/** Section-specific octave offset calculation - derived from section type */
+function getSectionOctaveOffset(section: ArrangementSection): number {
+  switch (section) {
+    case 'chorus': return 1;
+    case 'bridge': return -1;
+    case 'outro': return -1;
+    case 'intro': return 0;
+    case 'verse': return 0;
+    case 'build': return 0;
+    case 'break': return -1;
+    default: return 0;
+  }
+}
 
 /** Per-section energy multipliers [intro, verse, chorus, bridge, outro]. */
 let _energyCurve: number[] = [0.72, 0.86, 1.00, 0.84, 0.62];
@@ -1608,12 +1600,12 @@ function motifShapes(): number[][] {
 }
 
 /**
- * Get melodic motif for a section with per-section variation and octave offsets.
- * Each section uses its own motif from _sectionMotifs and may be transposed by octave.
+ * Get melodic motif for a section - uses global motif with section-specific octave offset.
+ * Global motif is the single source of truth for all track generation.
  */
 function getSectionMotif(section: ArrangementSection): number[] {
-  const motif = _sectionMotifs[section] ?? _themeMotif;
-  const octaveOffset = _sectionOctaveOffsets[section] ?? 0;
+  const motif = _globalMotif?.intervals ?? [0, 2, 4, 7];
+  const octaveOffset = getSectionOctaveOffset(section);
   return motif.map((d) => d + (octaveOffset * 12));
 }
 
@@ -1670,7 +1662,7 @@ function generateMelodicMotif(
     const rhythmShape = pickVariation(MELODY_RHYTHM_SHAPES, _genToken, `rhythm:${trackFlavor}:${section.section}:${phraseBar}`);
     
     // Get octave offset for this section to add melodic variety
-    const sectionOctaveOffset = (_sectionOctaveOffsets[section.section] ?? 0) * 12;
+    const sectionOctaveOffset = getSectionOctaveOffset(section.section) * 12;
 
     motif.forEach((degree, index) => {
       const beatOffset = rhythmShape[index % rhythmShape.length] ?? index * 0.5;
@@ -1767,17 +1759,10 @@ function melodySectionProfile(section: ArrangementSection, state: TrackGeneratio
 
 function buildPhraseDegrees(section: ArrangementSection, phraseIndex: number, attempt: number): number[] {
   const sectionMotif = getSectionMotif(section);
-  const variationMotif = pickVariation(
-    melodyMotifs,
-    `${_genToken}:${_melodySeed}`,
-    `lead-phrase:${section}:${phraseIndex}:${attempt}`
-  );
-  const length = Math.max(4, Math.min(6, Math.max(sectionMotif.length, variationMotif.length, 4)));
+  const length = Math.max(4, Math.min(6, sectionMotif.length, 4));
 
   return Array.from({ length }, (_, index) => (
-    (Math.abs(sectionMotif[index % Math.max(sectionMotif.length, 1)] ?? 0) +
-      Math.abs(variationMotif[index % Math.max(variationMotif.length, 1)] ?? 0))
-    % 7
+    Math.abs(sectionMotif[index % Math.max(sectionMotif.length, 1)] ?? 0) % 7
   ));
 }
 
@@ -1984,7 +1969,20 @@ function drumPatternForBar(
   // ── Get variation type for this bar (A/B/fill rotation) ──
   const variationType = getDrumVariationType(bar);
   const phraseIndex = Math.floor(bar / 4);
-  const variationCycle = phraseIndex % 2; // Alternate between pattern sets
+  const variationCycle = phraseIndex % 2;
+
+  // ── Motif rhythm alignment: add light accent on motif rhythm beats ──
+  const rhythmPattern = _globalMotif?.rhythmPattern ?? [1, 0.5, 0.5, 1];
+  const motifAccentBeats: number[] = [];
+  let accumulated = 0;
+  for (let i = 0; i < rhythmPattern.length; i++) {
+    const rhythmValue = rhythmPattern[i];
+    if (rhythmValue === undefined) continue;
+    if (deterministicUnit(`${_genToken}:drum-motif-accent:${bar}:${i}`) > 0.6) {
+      motifAccentBeats.push(accumulated);
+    }
+    accumulated += rhythmValue;
+  }
 
   // ── Base pattern: pick from variation pools using A/B rotation ──
   // Pattern selection is deterministic based on token, section, variation type, and cycle
@@ -2038,6 +2036,18 @@ function drumPatternForBar(
   // Randomly drop a hi-hat step
   if (bar > 0 && deterministicUnit(`${_genToken}:${sec}:${bar}:drop-hit`) > 0.58) {
     hat = removeOneStep(hat, `${_genToken}:${sec}:${bar}:drop-target`);
+  }
+
+  // Add motif rhythm accent: light ghost snare on motif beats
+  if (motifAccentBeats.length > 0 && density > 0.5 && sec !== 'intro' && sec !== 'outro') {
+    motifAccentBeats.forEach((beatPos) => {
+      if (beatPos > 0 && beatPos < 4 && deterministicUnit(`${_genToken}:drum-motif:${bar}:${beatPos}`) > 0.5) {
+        const existingGhost = ghostSnare.find(g => Math.abs(g - beatPos) < 0.25);
+        if (!existingGhost) {
+          ghostSnare = [...ghostSnare, beatPos].sort((a, b) => a - b);
+        }
+      }
+    });
   }
 
   // Randomly omit a kick hit for groove
@@ -2339,6 +2349,7 @@ function generateBassNotes(
 
   const groove = pickVariation(bassGrooves, _genToken, `bass-groove:${section.section}`);
   const bassPattern = groove.pattern;
+  const motifIntervals = _globalMotif?.intervals ?? [0, 2, 4, 7];
 
   for (let bar = 0; bar < section.barLength; bar += 1) {
     if (section.section === 'intro' && bar < Math.min(2, section.barLength)) {
@@ -2350,15 +2361,21 @@ function generateBassNotes(
     const time = section.barStart - 1 + bar;
 
     bassPattern.forEach((step, index) => {
-      // Randomly omit bass notes for groove
       if (index > 0 && deterministicUnit(`${_genToken}:bass-omit:${section.section}:${bar}:${step}`) > 0.78) {
         return;
       }
 
-      // BASS RULE: Strictly follow chord roots - no passing tones
-      const bassNote = root;
+      let bassNote: number;
+      if (index === 0) {
+        bassNote = root;
+      } else {
+        const motifInterval = motifIntervals[index % motifIntervals.length] ?? 0;
+        const useMotifNote = deterministicUnit(`${_genToken}:bass-motif:${section.section}:${bar}:${index}`) > 0.5;
+        bassNote = useMotifNote && motifInterval > 0 ? root + motifInterval : root;
+        bassNote = clamp(bassNote, 28, 64);
+      }
 
-      const velIndex = 0;
+      const velIndex = index === 0 ? 0 : Math.min(2, Math.floor(index / 2));
       notes.push(note(
         bassNote,
         time + beatStepToBars(step),
@@ -2411,7 +2428,16 @@ function generateChordNotes(
 
     const symbol = progression[chordStepIndex % progression.length] ?? progression[0] ?? `${key.tonic}m7`;
     const chord = parseChordSymbol(symbol, key, octave);
-    const voiced = voiceChord(chord, state.intensity, `${section.section}:${bar}:chord`, state.harmonicStyle);
+    let voiced = voiceChord(chord, state.intensity, `${section.section}:${bar}:chord`, state.harmonicStyle);
+    
+    const motifPitchClasses = new Set((_globalMotif?.intervals ?? [0, 2, 4, 7]).map(i => i % 12));
+    const motifAlignedVoicing = voiced.filter(midi => motifPitchClasses.has(midi % 12));
+    if (motifAlignedVoicing.length > 0 && deterministicUnit(`${_genToken}:chord-motif-align:${section.section}:${bar}`) > 0.4) {
+      const priorityNotes = motifAlignedVoicing.slice(0, 2);
+      const otherNotes = voiced.filter(midi => !motifPitchClasses.has(midi % 12));
+      voiced = [...priorityNotes, ...otherNotes].slice(0, voiced.length);
+    }
+    
     const time = section.barStart - 1 + bar;
     const noteDuration = sustain ? Math.max(0.5, actualDuration - 0.08) : stepDuration <= 1 ? 0.86 : 1.5;
 
@@ -2797,8 +2823,8 @@ function generateFallbackMotif(
 ): MidiNoteEvent[] {
   const notes: MidiNoteEvent[] = [];
   
-  const motif = [0, 2, 4, 7];
-  const octaveOffset = _sectionOctaveOffsets[section.section] ?? 0;
+  const motif = _globalMotif?.intervals ?? [0, 2, 4, 7];
+  const octaveOffset = getSectionOctaveOffset(section.section);
   
   const noteCount = Math.max(4, Math.floor(state.noteDensity * 8));
   const minNotes = 4;
@@ -3630,14 +3656,14 @@ function generatePatchNotesForTrack(
   changes: Record<string, unknown>
 ): MidiNoteEvent[] {
   const previousToken = _genToken;
-  const previousTheme = [..._themeMotif];
+  const previousGlobalMotif = _globalMotif;
   const previousEnergy = [..._energyCurve];
   const previousMelodySeed = _melodySeed;
 
   try {
     _genToken = createPatchToken(track, section, String(changes.operation ?? changes.trackType ?? track.type));
     _melodySeed = randomMelodySeed();
-    _themeMotif = pickVariation(melodyMotifs, _genToken, 'song-theme');
+    _globalMotif = generateGlobalMotif(_genToken);
     _energyCurve = pickEnergyCurve(_genToken);
 
     const key = parseKey(typeof changes.key === 'string' ? changes.key : 'A Minor');
@@ -3707,7 +3733,7 @@ function generatePatchNotesForTrack(
     return finalNotesAfterHumanize;
   } finally {
     _genToken = previousToken;
-    _themeMotif = previousTheme;
+    _globalMotif = previousGlobalMotif;
     _energyCurve = previousEnergy;
     _melodySeed = previousMelodySeed;
   }
@@ -4094,20 +4120,16 @@ export function generateSongStructure(
   console.log(`[GenerationVariation] Token=${_genToken.slice(0, 8)}...`);
   console.log(`[MelodyEngine] seed: ${_melodySeed}`);
 
-  // Derive per-song constants from the token — these give every song its unique musical identity.
-  _themeMotif = pickVariation(melodyMotifs, _genToken, 'song-theme');
+  // Generate or load global motif - single source of truth for all tracks
+  const existingMotif = project.metadata.globalMotif as GlobalMotif | undefined;
+  _globalMotif = existingMotif ?? generateGlobalMotif(_genToken);
+  project.metadata.globalMotif = _globalMotif as unknown as JsonValue;
+
+  // Derive per-song constants from the token
   _energyCurve = pickEnergyCurve(_genToken);
   
-  // Initialize per-section motifs for more melodic variation
-  const sectionTypes: ArrangementSection[] = ['intro', 'verse', 'chorus', 'bridge', 'outro'];
-  sectionTypes.forEach((sectionKey) => {
-    _sectionMotifs[sectionKey] = pickVariation(melodyMotifs, _genToken, `section-motif:${sectionKey}`);
-    _sectionOctaveOffsets[sectionKey] = Math.floor(deterministicRange(`${_genToken}:octave:${sectionKey}`, -1, 2.999)) - 1;
-  });
-  
-  console.log(`[GenerationVariation] ThemeMotif=[${_themeMotif.join(',')}] EnergyCurve=[${_energyCurve.map((v) => v.toFixed(2)).join(',')}]`);
-  console.log(`[MelodyVariation] SectionMotifs:`, _sectionMotifs);
-  console.log(`[MelodyVariation] OctaveOffsets:`, _sectionOctaveOffsets);
+  console.log(`[GlobalMotif] intervals=[${_globalMotif.intervals.join(',')}] rhythm=[${_globalMotif.rhythmPattern.join(',')}]`);
+  console.log(`[GenerationVariation] EnergyCurve=[${_energyCurve.map((v) => v.toFixed(2)).join(',')}]`);
 
   const resolvedOptions: GenerateMidiOptions = {
     style,
