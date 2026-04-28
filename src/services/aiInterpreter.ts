@@ -23,6 +23,7 @@ const FALLBACK_INSTRUMENTS: Record<MusicStyle, string[]> = {
   hiphop: ['boom_bap_drums', 'sub_bass', 'rhodes', 'motion_pad', 'trap_lead'],
   cinematic: ['cinematic_drums', 'upright_bass', 'grand_piano', 'cinematic_strings', 'male_choir', 'dark_pad'],
   bollywood: ['tabla', 'harmonium', 'sitar', 'bansuri', 'velvet_strings', 'tanpura'],
+  punjabi: ['dhol', 'dholak', 'tumbi', 'algoza_flute', 'bouncy_bass', 'harmonium'],
   edm: ['house_drums', 'future_bass', 'supersaw', 'sidechain_pad', 'riser'],
   jazz: ['jazz_drums', 'upright_bass', 'grand_piano', 'jazz_guitar', 'jazz_saxophone'],
   rock: ['rock_drums', 'electric_guitar', 'grand_piano', 'cinematic_brass'],
@@ -37,6 +38,7 @@ function recommendedSongTracks(genre: MusicStyle): string[] {
 
 function formatTrackFromInstrument(instrument: string, index: number): { instrument: string; role: string } {
   const allInstruments = [
+    ...getInstrumentsByGenre('punjabi'),
     ...getInstrumentsByGenre('bollywood'),
     ...getInstrumentsByGenre('lofi'),
     ...getInstrumentsByGenre('hiphop'),
@@ -175,7 +177,7 @@ Music understanding rules:
 - Strongly map prompts about verse / chorus / drop / bridge / intro / outro into section-aware actions.
 - Supported sections: intro, verse, chorus, bridge, outro.
 - Supported track types: drums, percussion, bass, piano, pads, lead, strings, guitar, ambient, fx, synth, vocals, other.
-- Supported style values: lofi, hiphop, cinematic.
+- Supported style values: lofi, hiphop, cinematic, bollywood, punjabi.
 - Supported moods: chill, focused, emotional, energetic.
 - Rich parameters are encouraged inside action.parameters when they help generation quality.
 
@@ -592,6 +594,7 @@ function detectTrackType(prompt: string): TrackType | undefined {
 
 function detectGenre(prompt: string): MusicStyle {
   const lowered = prompt.toLowerCase();
+  if (lowered.includes('punjabi') || lowered.includes('bhangra') || lowered.includes('dhol')) return 'punjabi';
   if (lowered.includes('bollywood') || lowered.includes('desi') || lowered.includes('indian')) return 'bollywood';
   if (lowered.includes('edm') || lowered.includes('house') || lowered.includes('trance') || lowered.includes('electro') || lowered.includes('dubstep')) return 'edm';
   if (lowered.includes('jazz') || lowered.includes('swing') || lowered.includes('bebop')) return 'jazz';
