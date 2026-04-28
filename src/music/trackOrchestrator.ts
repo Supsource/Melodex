@@ -42,6 +42,7 @@ const GENRE_LEAD_DEFAULTS: Record<MusicStyle, string> = {
   rock: 'electric_guitar',
   ambient: 'soft_lead',
   bollywood: 'piano',
+  punjabi: 'piano',
   world: 'piano'
 };
 
@@ -99,6 +100,13 @@ const GENRE_LAYER_PREFERENCES: Record<MusicStyle, {
     harmony: ['piano', 'harmonium', 'strings', 'cinematic_strings', 'pads', 'guitar', 'acoustic_guitar', 'electric_guitar'],
     melody: ['sitar', 'violin', 'flute', 'bansuri', 'shehnai', 'santoor', 'viola', 'cello'],
     atmosphere: ['tanpura', 'ambient_pad', 'dark_pad', 'sitar', 'shehnai', 'space_drone']
+  },
+  punjabi: {
+    rhythm: ['drums', 'dholak', 'kick', 'snare', 'hihat', 'percussion'],
+    bass: ['bass', 'sub_bass', 'warm_bass'],
+    harmony: ['harmonium', 'piano', 'strings', 'guitar', 'acoustic_guitar'],
+    melody: ['bansuri', 'sitar', 'violin', 'flute'],
+    atmosphere: ['tanpura', 'ambient_pad', 'space_drone']
   },
   cinematic: {
     rhythm: ['drums', 'cinematic_drums', 'kick', 'snare', 'hihat', 'perc', 'taiko', 'taikos'],
