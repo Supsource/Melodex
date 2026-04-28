@@ -1,4 +1,6 @@
-import { BEATS_PER_BAR } from '../renderer/components/timeline/timelineMath';
+export const BEATS_PER_BAR = 4;
+export const STEPS_PER_BEAT = 1;
+export const TIME_UNIT = 'beat' as const;
 
 export interface TimeCoord {
   bar: number;

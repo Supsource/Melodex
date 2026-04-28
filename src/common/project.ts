@@ -11,6 +11,7 @@ export function getPrimaryClipsUnmerged(track: Pick<Track, 'clips' | 'midiData'>
 
 const FALLBACK_SECTION_ORDER: ArrangementSection[] = ['intro', 'verse', 'chorus', 'bridge', 'outro'];
 const MIN_SECTION_LENGTH = 6;
+const BEATS_PER_BAR = 4;
 
 interface LegacyArrangementBlock {
   section: ArrangementSection;
@@ -64,11 +65,17 @@ function normalizeArrangementSequence(arrangement: Section[]): Section[] {
   });
 }
 
-export function getClipLength(clip: Pick<Clip, 'length' | 'lengthBars' | 'barLength'>): number {
+export function getClipLength(clip: Pick<Clip, 'length' | 'lengthBars' | 'barLength' | 'lengthBeats'>): number {
+  if (typeof clip.lengthBeats === 'number') {
+    return Math.max(1, Math.round(clip.lengthBeats / BEATS_PER_BAR));
+  }
   return Math.max(1, Math.round(clip.length ?? clip.lengthBars ?? clip.barLength ?? 1));
 }
 
-export function getClipStartBar(clip: Pick<Clip, 'startBar' | 'barStart'>): number {
+export function getClipStartBar(clip: Pick<Clip, 'startBar' | 'barStart' | 'startBeat'>): number {
+  if (typeof clip.startBeat === 'number') {
+    return Math.floor(Math.max(0, clip.startBeat) / BEATS_PER_BAR) + 1;
+  }
   return Math.max(1, Math.round(clip.startBar ?? clip.barStart ?? 1));
 }
 
@@ -230,6 +237,18 @@ export function ensureProjectArrangement(project: MusicProject): MusicProject {
 export function normalizeClip<T extends Clip>(clip: T, trackId?: string, project?: Pick<MusicProject, 'arrangement' | 'metadata' | 'durationBars'>): T {
   const startBar = getClipStartBar(clip);
   const length = getClipLength(clip);
+  if (typeof clip.startBeat === 'number' && typeof clip.startBar === 'number') {
+    const derivedStartBar = Math.floor(Math.max(0, clip.startBeat) / BEATS_PER_BAR) + 1;
+    if (derivedStartBar !== Math.round(clip.startBar)) {
+      throw new Error(`[normalizeClip] Conflicting timing units for clip ${clip.id}: startBeat and startBar do not match.`);
+    }
+  }
+  if (typeof clip.lengthBeats === 'number' && typeof clip.lengthBars === 'number') {
+    const derivedLengthBars = Math.max(1, Math.round(clip.lengthBeats / BEATS_PER_BAR));
+    if (derivedLengthBars !== Math.round(clip.lengthBars)) {
+      throw new Error(`[normalizeClip] Conflicting timing units for clip ${clip.id}: lengthBeats and lengthBars do not match.`);
+    }
+  }
   const section = project ? findSectionAtBar(project, startBar) : undefined;
 
   const energy =
@@ -242,7 +261,9 @@ export function normalizeClip<T extends Clip>(clip: T, trackId?: string, project
     trackId: clip.trackId || trackId || '',
     sectionId: clip.sectionId || section?.id || 'section-freeform',
     startBar,
+    startBeat: typeof clip.startBeat === 'number' ? Math.round(clip.startBeat) : (startBar - 1) * BEATS_PER_BAR,
     length,
+    lengthBeats: typeof clip.lengthBeats === 'number' ? Math.round(clip.lengthBeats) : length * BEATS_PER_BAR,
     lengthBars: length,
     barStart: startBar,
     barLength: length,
