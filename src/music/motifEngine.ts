@@ -1,4 +1,14 @@
 import { deterministicRange, deterministicUnit } from '../musicEngine/grooveHumanizer';
+import {
+  getActiveChordAtTime,
+  getChordTones,
+  getScaleNotes,
+  getScalePitchClasses,
+  parseProjectKey,
+  pickMelodicPitchForTime,
+  resolvePitchToChordRole,
+  type ScaleType
+} from './harmonicContext';
 
 export interface MotifNote {
   time: number;
@@ -6,8 +16,6 @@ export interface MotifNote {
   velocity: number;
   duration: number;
 }
-
-export type ScaleType = 'major' | 'minor' | 'dorian' | 'phrygian' | 'lydian';
 
 export type Density = 'sparse' | 'medium' | 'dense';
 
@@ -37,20 +45,6 @@ export interface SectionConfig {
   token: string;
 }
 
-const NOTE_TO_SEMITONE: Record<string, number> = {
-  C: 0, 'C#': 1, Db: 1, D: 2, 'D#': 3, Eb: 3,
-  E: 4, F: 5, 'F#': 6, Gb: 6, G: 7, 'G#': 8,
-  Ab: 8, A: 9, 'A#': 10, Bb: 10, B: 11
-};
-
-const SCALE_INTERVALS: Record<string, number[]> = {
-  major: [0, 2, 4, 5, 7, 9, 11],
-  minor: [0, 2, 3, 5, 7, 8, 10],
-  dorian: [0, 2, 3, 5, 7, 9, 10],
-  phrygian: [0, 1, 3, 5, 7, 8, 10],
-  lydian: [0, 2, 4, 6, 7, 9, 11]
-};
-
 const MIN_MIDI = 60;
 const MAX_MIDI = 84;
 
@@ -58,61 +52,20 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), max);
 }
 
-function getScaleNotes(key: string, scaleType: ScaleType, octaveRange: [number, number]): number[] {
-  const root = NOTE_TO_SEMITONE[key] ?? 0;
-  const intervals = SCALE_INTERVALS[scaleType] ?? [0, 2, 4, 5, 7, 9, 11];
-  const notes: number[] = [];
-
-  for (let octave = octaveRange[0]; octave <= octaveRange[1]; octave++) {
-    for (const interval of intervals) {
-      const midi = 12 * (octave + 1) + root + interval;
-      if (midi >= MIN_MIDI && midi <= MAX_MIDI) {
-        notes.push(midi);
-      }
-    }
+function getStableTones(chordPitchClasses: number[], rootReference: number): number[] {
+  if (chordPitchClasses.length === 0) {
+    return [clamp(rootReference, MIN_MIDI, MAX_MIDI)];
   }
 
-  return notes.sort((a, b) => a - b);
-}
-
-function getScaleDegrees(key: string, scaleType: ScaleType): number[] {
-  const root = NOTE_TO_SEMITONE[key] ?? 0;
-  const intervals = SCALE_INTERVALS[scaleType] ?? [0, 2, 4, 5, 7, 9, 11];
-  return intervals.map(i => (root + i) % 12);
-}
-
-function getChordTones(chordSymbol: string, key: string, octave: number): number[] {
-  const match = chordSymbol.trim().match(/^([A-G](?:#|b)?)(maj|min|m|dim|aug|sus2|sus4|add)?(\d+)?([#b]\d+)?(?:\/([A-G](?:#|b)?))?$/i);
-  const rootNote = NOTE_TO_SEMITONE[key] ?? 0;
-
-  if (!match) {
-    const root = 12 * (octave + 1) + rootNote;
-    return [root, root + 4, root + 7];
-  }
-
-  const [, rootToken = key] = match;
-  const rootName = rootToken[0]?.toUpperCase() + rootToken.slice(1);
-  const rootMidi = 12 * (octave + 1) + (NOTE_TO_SEMITONE[rootName] ?? rootNote);
-  const quality = (match[2] ?? '').toLowerCase();
-
-  const intervals = quality === 'dim'
-    ? [0, 3, 6]
-    : quality === 'aug'
-      ? [0, 4, 8]
-      : quality === 'sus2'
-        ? [0, 2, 7]
-        : quality === 'sus4'
-          ? [0, 5, 7]
-          : quality === 'min' || quality === 'm'
-            ? [0, 3, 7]
-            : [0, 4, 7];
-
-  return intervals.map(i => rootMidi + i).sort((a, b) => a - b);
-}
-
-function getStableTones(chordTones: number[]): number[] {
-  if (chordTones.length < 2) return chordTones;
-  return [chordTones[0] ?? 60, chordTones[1] ?? 64, chordTones[2] ?? chordTones[0] ?? 67];
+  return chordPitchClasses
+    .slice(0, 3)
+    .map((pitchClass, index) => {
+      const anchor = index === 0 ? rootReference : rootReference + index * 2;
+      const octaveBase = Math.floor(anchor / 12) * 12;
+      const midi = octaveBase + pitchClass;
+      const voiced = Math.abs(midi - anchor) <= 6 ? midi : (midi < anchor ? midi + 12 : midi - 12);
+      return clamp(voiced, MIN_MIDI, MAX_MIDI);
+    });
 }
 
 function getChordForBarIndex(chordProgression: string[], barIndex: number, barsPerChord: number = 1): string {
@@ -146,14 +99,16 @@ function debugLog(message: string, ...args: unknown[]): void {
 
 export function generateMotif(config: MotifConfig): MotifNote[] {
   const { key, scale, chordProgression, bars, density, octaveRange, token } = config;
+  const usesMinorHarmony = scale === 'minor' || scale === 'dorian' || scale === 'phrygian';
+  const parsedKey = parseProjectKey(`${key} ${usesMinorHarmony ? 'Minor' : 'Major'}`);
   
   const adjustedOctaveRange: [number, number] = [
     octaveRange[0],
     octaveRange[1]
   ];
 
-  const scaleNotes = getScaleNotes(key, scale, adjustedOctaveRange);
-  const scaleDegrees = getScaleDegrees(key, scale);
+  const scaleNotes = getScaleNotes(key, scale, adjustedOctaveRange, MIN_MIDI, MAX_MIDI);
+  const scalePitchClasses = getScalePitchClasses(key, scale);
   const densityRange = getDensityNotes(density);
   const targetNotes = Math.floor(deterministicRange(
     `${token}:motif-density`,
@@ -162,8 +117,8 @@ export function generateMotif(config: MotifConfig): MotifNote[] {
   ));
 
   const chordSymbol = getChordForBarIndex(chordProgression, 0);
-  const chordTones = getChordTones(chordSymbol, key, adjustedOctaveRange[0]);
-  const stableTones = getStableTones(chordTones);
+  const chordPitchClasses = getChordTones(chordSymbol, parsedKey.tonic, parsedKey.isMinor);
+  const stableTones = getStableTones(chordPitchClasses, scaleNotes[0] ?? 60);
 
   const rhythmSeed = `${token}:rhythm`;
   const rhythmPattern: number[] = [];
@@ -183,34 +138,37 @@ export function generateMotif(config: MotifConfig): MotifNote[] {
 
   for (let i = 0; i < rhythmPattern.length && motif.length < targetNotes; i++) {
     const beatPosition = currentTime;
-    const isStrongBeat = beatPosition % 4 < 0.5 || Math.abs(beatPosition % 4 - 4) < 0.5;
+    const noteBarTime = beatPosition / 4;
     
     let pitch: number;
     if (i === 0) {
       const idx = Math.floor(deterministicRange(`${token}:start-note`, 0, stableTones.length));
       pitch = stableTones[idx] ?? stableTones[0] ?? 60;
     } else if (i === rhythmPattern.length - 1) {
-      const idx = Math.floor(deterministicRange(`${token}:end-note`, 0, stableTones.length));
-      pitch = stableTones[idx] ?? stableTones[0] ?? 60;
-    } else if (isStrongBeat && chordTones.length > 0) {
-      const idx = Math.floor(deterministicRange(`${token}:chord-tone:${i}`, 0, chordTones.length));
-      pitch = chordTones[idx] ?? chordTones[0] ?? 60;
+      pitch = resolvePitchToChordRole(
+        lastPitch,
+        chordProgression,
+        noteBarTime,
+        parsedKey.tonic,
+        parsedKey.isMinor,
+        `${token}:end-note:${i}`,
+        1,
+        MIN_MIDI,
+        MAX_MIDI
+      );
     } else {
-      const stepwise = deterministicUnit(`${token}:stepwise:${i}`) < 0.75;
-      const maxJump = stepwise ? 2 : 5;
-      
-      const candidates = scaleNotes.filter(n => {
-        const interval = n - lastPitch;
-        return Math.abs(interval) <= maxJump;
+      pitch = pickMelodicPitchForTime({
+        chordProgression,
+        time: noteBarTime,
+        previousPitch: lastPitch,
+        scalePitchClasses,
+        tonic: parsedKey.tonic,
+        isMinor: parsedKey.isMinor,
+        seed: `${token}:pitch:${i}`,
+        barsPerChord: 1,
+        minMidi: MIN_MIDI,
+        maxMidi: MAX_MIDI
       });
-      
-      if (candidates.length > 0) {
-        const idx = Math.floor(deterministicRange(`${token}:passing:${i}`, 0, candidates.length));
-        pitch = candidates[idx] ?? lastPitch + 2;
-      } else {
-        pitch = lastPitch + (deterministicUnit(`${token}:fallback:${i}`) > 0.5 ? 2 : -2);
-        pitch = clamp(pitch, MIN_MIDI, MAX_MIDI);
-      }
     }
 
     const beatDuration = rhythmPattern[i] ?? 1;
@@ -244,8 +202,8 @@ export function applyMotifVariation(
   }
 
   const { token, scale, key, octaveRange } = config;
-  const scaleNotes = getScaleNotes(key, scale, octaveRange);
-  const scaleDegrees = getScaleDegrees(key, scale);
+  const scaleNotes = getScaleNotes(key, scale, octaveRange, MIN_MIDI, MAX_MIDI);
+  const scaleDegrees = getScalePitchClasses(key, scale);
 
   debugLog(`Applying variation: ${variationType} (level: ${level})`);
 
@@ -354,7 +312,8 @@ export function applyMotifVariation(
 
 export function buildMelodyFromMotif(
   motif: MotifNote[],
-  sectionConfig: SectionConfig
+  sectionConfig: SectionConfig,
+  motifConfig?: MotifConfig
 ): MotifNote[] {
   const { totalBars, variationLevel, sectionType, token } = sectionConfig;
   const modifier = SECTION_MODIFIERS[sectionType] ?? SECTION_MODIFIERS.verse;
@@ -393,7 +352,31 @@ export function buildMelodyFromMotif(
       barMotif = [...motif];
     }
     
-    let barOffset = bar;
+    const phraseEndBar = Math.min(bar + motifBars, totalBars);
+    const shouldResolvePhrase = phraseEndBar === totalBars || phraseEndBar % 4 === 0;
+
+    if (shouldResolvePhrase && barMotif.length > 0 && motifConfig) {
+      const resolvedIndex = barMotif.length - 1;
+      const resolvedNote = barMotif[resolvedIndex];
+      if (resolvedNote) {
+        barMotif[resolvedIndex] = {
+          ...resolvedNote,
+          pitch: resolvePitchToChordRole(
+            resolvedNote.pitch,
+            motifConfig.chordProgression,
+            Math.max(0, phraseEndBar - 0.001),
+            motifConfig.key,
+            motifConfig.scale === 'minor' || motifConfig.scale === 'dorian' || motifConfig.scale === 'phrygian',
+            `${token}:phrase-resolve:${phraseEndBar}`,
+            1,
+            MIN_MIDI,
+            MAX_MIDI
+          )
+        };
+      }
+    }
+
+    const barOffset = bar;
     
     for (const note of barMotif) {
       melody.push({
@@ -446,7 +429,7 @@ export function generateMotifMelody(
     variationLevel: sectionConfig.variationLevel * SECTION_MODIFIERS[sectionConfig.sectionType].variationMult
   };
   
-  const melody = buildMelodyFromMotif(baseMotif, adjustedSectionConfig);
+  const melody = buildMelodyFromMotif(baseMotif, adjustedSectionConfig, config);
   
   const humanized = humanizeMotif(melody, config.token);
 
