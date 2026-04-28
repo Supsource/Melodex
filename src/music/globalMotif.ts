@@ -2,7 +2,9 @@ import { deterministicRange, deterministicUnit } from '../musicEngine/grooveHuma
 
 export interface GlobalMotif {
   intervals: number[];
+  rhythm: number[];
   rhythmPattern: number[];
+  lengthBeats: number;
   rootPitchClass: number;
   seed: string;
 }
@@ -13,52 +15,80 @@ function clamp(value: number, min: number, max: number): number {
 
 export function generateGlobalMotif(seed: string): GlobalMotif {
   const intervals = generateMelodicIntervals(seed);
-  const rhythmPattern = generateRhythmPattern(seed);
+  const rhythm = generateRhythmPattern(seed);
   const rootPitchClass = determineRootPitchClass(seed);
 
   return {
     intervals,
-    rhythmPattern,
+    rhythm,
+    rhythmPattern: rhythm,
+    lengthBeats: rhythm.reduce((sum, value) => sum + value, 0),
     rootPitchClass,
     seed
   };
 }
 
 function generateMelodicIntervals(seed: string): number[] {
+  const noteCount = Math.max(3, Math.min(5, Math.round(deterministicRange(`${seed}:motif-note-count`, 3, 5))));
+  const shapeRoll = deterministicUnit(`${seed}:shape`);
+  const shape = shapeRoll < 0.34 ? 'ascending' : shapeRoll < 0.68 ? 'descending' : 'wave';
   const intervals: number[] = [0];
-  
-  const secondInterval = Math.floor(deterministicRange(`${seed}:interval-2`, 2, 6));
-  intervals.push(secondInterval);
-  
-  const thirdInterval = Math.floor(deterministicRange(`${seed}:interval-3`, 5, 10));
-  intervals.push(thirdInterval);
-  
-  if (deterministicUnit(`${seed}:four-note`) > 0.6) {
-    const fourthInterval = Math.floor(deterministicRange(`${seed}:interval-4`, 9, 13));
-    intervals.push(fourthInterval);
+
+  for (let i = 1; i < noteCount; i += 1) {
+    const stepMagnitude = Math.max(1, Math.min(5, Math.round(deterministicRange(`${seed}:step-mag:${i}`, 1, 5))));
+    let step = stepMagnitude;
+    if (shape === 'descending') {
+      step = -stepMagnitude;
+    } else if (shape === 'wave') {
+      step = i % 2 === 0 ? -stepMagnitude : stepMagnitude;
+    }
+    const previous = intervals[i - 1] ?? 0;
+    intervals.push(clamp(previous + step, -7, 7));
   }
-  
-  return intervals;
+
+  // Force recognizable closure: final note resolves toward root (<=2 semitones away)
+  const final = intervals[intervals.length - 1] ?? 0;
+  if (Math.abs(final) > 2) {
+    intervals[intervals.length - 1] = final > 0 ? 2 : -2;
+  }
+
+  return intervals.map((value, index) => {
+    if (index === 0) return 0;
+    const prev = intervals[index - 1] ?? 0;
+    const jump = value - prev;
+    if (Math.abs(jump) <= 5) return value;
+    return prev + (jump > 0 ? 5 : -5);
+  });
 }
 
 function generateRhythmPattern(seed: string): number[] {
-  const pattern: number[] = [1];
-  
-  const patternLength = Math.floor(deterministicRange(`${seed}:rhythm-length`, 4, 8));
-  
-  for (let i = 1; i < patternLength; i++) {
-    const useExisting = deterministicUnit(`${seed}:rhythm-use:${i}`) > 0.4;
-    
-    if (useExisting && pattern.length >= 2) {
-      const existingIndex = Math.floor(deterministicRange(`${seed}:rhythm-pick:${i}`, 0, pattern.length));
-      const existingValue = pattern[existingIndex];
-      pattern.push(existingValue ?? 0.5);
-    } else {
-      const newDuration = deterministicRange(`${seed}:rhythm-new:${i}`, 0.25, 1.5);
-      pattern.push(clamp(Math.round(newDuration * 4) / 4, 0.25, 1.5));
-    }
+  const targetLength = Math.round(deterministicRange(`${seed}:rhythm-length-beats`, 2, 4));
+  const noteCount = Math.max(3, Math.min(5, Math.round(deterministicRange(`${seed}:rhythm-note-count`, 3, 5))));
+  const pattern: number[] = [];
+  let consumed = 0;
+
+  for (let i = 0; i < noteCount; i += 1) {
+    const remainingSlots = noteCount - i;
+    const remainingBeats = Math.max(0.5 * remainingSlots, targetLength - consumed);
+    const maxAllowed = Math.max(0.5, remainingBeats - 0.5 * (remainingSlots - 1));
+    const duration = deterministicUnit(`${seed}:rhythm:${i}`) > 0.6
+      ? 1
+      : deterministicUnit(`${seed}:rhythm-long:${i}`) > 0.75
+        ? 2
+        : 0.5;
+    const snapped = clamp(duration, 0.5, maxAllowed);
+    pattern.push(snapped);
+    consumed += snapped;
   }
-  
+
+  const total = pattern.reduce((sum, value) => sum + value, 0);
+  const delta = targetLength - total;
+  if (Math.abs(delta) > 0.001) {
+    const lastIndex = pattern.length - 1;
+    const last = pattern[lastIndex] ?? 1;
+    pattern[lastIndex] = clamp(last + delta, 0.5, 2);
+  }
+
   return pattern;
 }
 
@@ -80,7 +110,8 @@ export function getMotifRhythm(
   motif: GlobalMotif,
   index: number
 ): number {
-  return motif.rhythmPattern[index % motif.rhythmPattern.length] ?? 0.5;
+  const source = motif.rhythm.length > 0 ? motif.rhythm : motif.rhythmPattern;
+  return source[index % source.length] ?? 0.5;
 }
 
 export function getMotifRhythmAtBar(
@@ -90,9 +121,10 @@ export function getMotifRhythmAtBar(
 ): number[] {
   const result: number[] = [];
   let accumulatedBeats = 0;
+  const source = motif.rhythm.length > 0 ? motif.rhythm : motif.rhythmPattern;
   
-  for (let i = 0; i < motif.rhythmPattern.length; i++) {
-    const rhythmValue = motif.rhythmPattern[i];
+  for (let i = 0; i < source.length; i++) {
+    const rhythmValue = source[i];
     if (rhythmValue === undefined) continue;
     const beatPosition = barPosition * beatsPerBar + accumulatedBeats;
     
