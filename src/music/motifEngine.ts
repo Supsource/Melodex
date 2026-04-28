@@ -1,4 +1,5 @@
 import { deterministicRange, deterministicUnit } from '../musicEngine/grooveHumanizer';
+import type { GlobalMotif } from './globalMotif';
 import {
   getActiveChordAtTime,
   getChordTones,
@@ -57,6 +58,18 @@ export interface PhraseMemory {
   intervals: number[];
   rhythm: number[];
   contour: number[];
+}
+
+export interface Phrase {
+  notes: MotifNote[];
+  startBeat: number;
+  lengthBeats: number;
+}
+
+export interface PhraseStyleConstraints {
+  maxNotes?: number;
+  preferStepwise?: boolean;
+  emphasizeRepetition?: boolean;
 }
 
 interface PhraseContext {
@@ -544,13 +557,109 @@ export function generateResponsePhrase(
   return toPhraseMemory(resolvePhraseEnding(trimPhraseNotes(responseNotes, phrase.length), phrase, config, seed));
 }
 
-export function generateHook(seed: string): number[] {
-  return [
-    0,
-    2,
-    Math.max(1, Math.floor(deterministicRange(`${seed}:hook-interval`, 1, 5))),
-    2
-  ];
+function simplifyPhrase(notes: MotifNote[]): MotifNote[] {
+  const sorted = sortNotes(notes)
+    .map((note) => ({
+      ...note,
+      duration: clamp(note.duration, 0.5, 2)
+    }))
+    .slice(0, 5);
+  return sorted;
+}
+
+export function generatePhraseFromMotif(
+  motif: GlobalMotif,
+  chord: { rootMidi: number; chordTones: number[] },
+  variationLevel: number,
+  style?: PhraseStyleConstraints
+): MotifNote[] {
+  const chordPitchClasses = chord.chordTones.map((tone) => pitchClass(tone));
+  const notes: MotifNote[] = [];
+  let cursor = 0;
+  const repetitionMode = style?.emphasizeRepetition === true;
+
+  for (let i = 0; i < motif.intervals.length && i < 5; i += 1) {
+    const basePitch = clamp(chord.rootMidi + (motif.intervals[i] ?? 0), MIN_MIDI, MAX_MIDI);
+    const isStrongBeat = Math.round(cursor) % 4 === 0 || Math.round(cursor) % 4 === 2;
+    const pitch = (isStrongBeat || repetitionMode)
+      ? choosePitchNearReference(chordPitchClasses, basePitch, `${motif.seed}:strong:${i}`)
+      : choosePitchNearReference(
+        [...new Set([...chordPitchClasses, pitchClass(basePitch + 2), pitchClass(basePitch - 2)])],
+        basePitch,
+        `${motif.seed}:weak:${i}`
+      );
+    const duration = clamp(motif.rhythm[i % motif.rhythm.length] ?? 1, 0.5, style?.emphasizeRepetition ? 1.5 : 2);
+    const limitedPitch = style?.preferStepwise && notes.length > 0
+      ? clamp(pitch, (notes[notes.length - 1]?.pitch ?? pitch) - 3, (notes[notes.length - 1]?.pitch ?? pitch) + 3)
+      : pitch;
+    notes.push({
+      time: cursor + (!repetitionMode && variationLevel > 0.2 && i > 0 ? deterministicRange(`${motif.seed}:rshift:${i}`, -0.08, 0.08) : 0),
+      pitch: limitedPitch,
+      velocity: repetitionMode
+        ? clamp(0.74 - i * 0.03, 0.56, 0.9)
+        : clamp(0.68 + deterministicRange(`${motif.seed}:vel:${i}`, -0.08, 0.1), 0.5, 0.92),
+      duration
+    });
+    cursor += duration;
+  }
+
+  // Resolve phrase toward root/chord tone for recognizability.
+  if (notes.length > 0) {
+    const last = notes[notes.length - 1]!;
+    const resolvedPitch = choosePitchNearReference(chordPitchClasses, chord.rootMidi, `${motif.seed}:resolve`);
+    notes[notes.length - 1] = { ...last, pitch: resolvedPitch };
+  }
+
+  // Strengthen motif identity: clear contour with a noticeable leap then return.
+  if (notes.length >= 3) {
+    const leapIndex = 1;
+    const leapDirection = deterministicUnit(`${motif.seed}:contour:dir`) > 0.5 ? 1 : -1;
+    const leapSize = 4 + Math.floor(deterministicRange(`${motif.seed}:contour:leap`, 0, 2)); // 4..5 semitones
+    const leapTarget = clamp((notes[0]?.pitch ?? chord.rootMidi) + leapDirection * leapSize, MIN_MIDI, MAX_MIDI);
+    notes[leapIndex] = {
+      ...notes[leapIndex]!,
+      pitch: choosePitchNearReference(chordPitchClasses, leapTarget, `${motif.seed}:contour:leap-target`)
+    };
+
+    // Stepwise return after the leap so the phrase sounds intentional and memorable.
+    for (let i = 2; i < notes.length - 1; i += 1) {
+      const previous = notes[i - 1]!;
+      const towardRoot = chord.rootMidi > previous.pitch ? 2 : -2;
+      const stepwise = clamp(previous.pitch + towardRoot, MIN_MIDI, MAX_MIDI);
+      notes[i] = { ...notes[i]!, pitch: choosePitchNearReference(chordPitchClasses, stepwise, `${motif.seed}:contour:return:${i}`) };
+    }
+  }
+
+  const simplified = simplifyPhrase(notes);
+  return simplified.slice(0, Math.max(2, Math.min(style?.maxNotes ?? 5, 5)));
+}
+
+export function generateHook(seed: string): number[];
+export function generateHook(motif: GlobalMotif): Phrase;
+export function generateHook(input: string | GlobalMotif): number[] | Phrase {
+  if (typeof input === 'string') {
+    return [
+      0,
+      2,
+      Math.max(1, Math.floor(deterministicRange(`${input}:hook-interval`, 1, 5))),
+      2
+    ];
+  }
+
+  const motif = input;
+  const hookNotes = simplifyPhrase(
+    motif.intervals.slice(0, 4).map((interval, index) => ({
+      time: (motif.rhythm[index % motif.rhythm.length] ?? 1) * index,
+      pitch: clamp(60 + interval, MIN_MIDI, MAX_MIDI),
+      velocity: clamp(0.78 + deterministicRange(`${motif.seed}:hook-vel:${index}`, -0.06, 0.08), 0.6, 0.95),
+      duration: clamp(motif.rhythm[index % motif.rhythm.length] ?? 1, 0.5, 2)
+    }))
+  );
+  return {
+    notes: hookNotes,
+    startBeat: 0,
+    lengthBeats: Math.max(2, Math.min(4, motif.lengthBeats))
+  };
 }
 
 export function applyHookToPhrase(
