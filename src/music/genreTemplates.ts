@@ -62,6 +62,12 @@ export const GENRE_TEMPLATES: Record<string, GenreTemplate> = {
     preferredInstruments: ['bansuri', 'tabla', 'string-ensemble'],
     chordStyle: 'minor'
   },
+  punjabi: {
+    bpmRange: [98, 132],
+    swing: 0.05,
+    preferredInstruments: ['dhol', 'dholak', 'tumbi', 'algoza_flute'],
+    chordStyle: 'major'
+  },
   world: {
     bpmRange: [80, 120],
     swing: 0.06,
