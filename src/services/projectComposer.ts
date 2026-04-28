@@ -119,6 +119,20 @@ const TRACK_TYPE_TO_INSTRUMENTS: Record<MusicStyle, Record<string, string[]>> = 
     vocals: [],
     other: ['tabla']
   },
+  punjabi: {
+    drums: ['dholak'],
+    percussion: ['dholak'],
+    bass: ['warm_bass'],
+    piano: ['harmonium'],
+    lead: ['bansuri', 'sitar'],
+    strings: ['velvet_strings'],
+    ambient: ['tanpura'],
+    pads: ['ambient_pad'],
+    guitar: ['acoustic_guitar'],
+    fx: [],
+    vocals: [],
+    other: ['dholak']
+  },
   lofi: {
     drums: ['lofi_drums'],
     percussion: ['lofi_drums'],
