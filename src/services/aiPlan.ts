@@ -14,6 +14,11 @@ import type {
 } from '../common/types';
 import { applyActionsToProject, humanizeLabel, type ApplyActionsOptions } from './projectComposer';
 import { suggestBpmForGenre, getChordStyle } from '../music/genreTemplates';
+import {
+  buildTrackFromAIData,
+  isAITrackObjectList,
+  type AITrackListItem
+} from './aiTrackMapping';
 
 export interface AIPlanNote {
   id?: string;
@@ -170,6 +175,60 @@ function normalizeStyle(value: JsonValue | undefined): MusicStyle | undefined {
   if (normalized.includes('cinematic') || normalized.includes('orchestra') || normalized.includes('score') || normalized.includes('epic')) return 'cinematic';
   if (normalized.includes('hip') || normalized.includes('trap') || normalized.includes('boom')) return 'hiphop';
   return 'lofi';
+}
+
+function mergeCreateSongParamsIntoProject(
+  project: MusicProject,
+  params: Record<string, JsonValue>
+): MusicProject {
+  const now = new Date().toISOString();
+  const style = normalizeStyle(params.genre ?? params.style) ?? (project.metadata.style as MusicStyle);
+
+  return {
+    ...project,
+    updatedAt: now,
+    bpm: typeof params.bpm === 'number' ? params.bpm : project.bpm,
+    key: typeof params.key === 'string' && params.key.trim().length > 0 ? params.key : project.key,
+    timeSignature:
+      typeof params.timeSignature === 'string' && params.timeSignature.trim().length > 0
+        ? params.timeSignature
+        : project.timeSignature,
+    durationBars:
+      typeof params.lengthBars === 'number'
+        ? Math.max(8, Math.round(params.lengthBars))
+        : (project.durationBars ?? DEFAULT_DURATION_BARS),
+    arrangement: arrangementFromUnknown(params.arrangement).length > 0
+      ? arrangementFromUnknown(params.arrangement)
+      : project.arrangement,
+    metadata: {
+      ...project.metadata,
+      style,
+      ...(params.mood !== undefined && params.mood !== null ? { mood: params.mood } : {})
+    }
+  };
+}
+
+/**
+ * Build a project whose tracks are defined entirely by the AI (instrument + role per row).
+ * Does not use orchestrateTracks or default genre template instruments.
+ */
+export function createProjectFromAITracks(
+  parameters: Record<string, JsonValue>,
+  tracksFromAI: AITrackListItem[],
+  existingProject?: MusicProject
+): MusicProject {
+  const base = createProject(parameters, existingProject);
+  const style = (base.metadata.style as MusicStyle) ?? 'lofi';
+  const built = tracksFromAI.map((row, index) => buildTrackFromAIData(row, style, index));
+  return {
+    ...base,
+    tracks: built,
+    metadata: {
+      ...base.metadata,
+      aiDefinedTrackMode: true,
+      aiTrackCount: built.length
+    }
+  };
 }
 
 export function createProject(
@@ -480,8 +539,15 @@ export function createSong(
     allowedInstruments: createSongAction?.allowedInstruments
   }));
   
-  const baseProject = createProject(params, project);
-  console.log('[TRACE:aiPlan.createSong] baseProject created, tracks:', baseProject.tracks.length);
+  const hasAITracks = isAITrackObjectList(params.tracks);
+  const preBuiltAi = project.metadata?.aiDefinedTrackMode === true && project.tracks.length > 0;
+  const baseProject =
+    hasAITracks && preBuiltAi
+      ? mergeCreateSongParamsIntoProject(project, params)
+      : hasAITracks
+        ? createProjectFromAITracks(params, params.tracks as AITrackListItem[], project)
+        : createProject(params, project);
+  console.log('[TRACE:aiPlan.createSong] baseProject created, tracks:', baseProject.tracks.length, 'aiMode:', hasAITracks);
   
   const createSongWithExclusivity: MusicAction = createSongAction ?? { type: 'create_song', parameters: params };
   
