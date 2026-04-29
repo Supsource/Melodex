@@ -8,8 +8,9 @@ import {
   deterministicUnit,
   type GroovePatternType
 } from '../musicEngine/grooveHumanizer';
+import { PUNJABI_GROOVE } from '../music/punjabiGrooveEngine';
 
-export type GrooveTemplate = 'lofi' | 'house' | 'trap' | 'none';
+export type GrooveTemplate = 'lofi' | 'house' | 'trap' | 'punjabi' | 'none';
 
 export interface HumanizeOptions {
   trackType: TrackType;
@@ -100,6 +101,8 @@ function mapTemplateToGroove(template: string | undefined): GrooveTemplate {
       return 'trap';
     case 'cinematic':
       return 'none';
+    case 'punjabi':
+      return 'punjabi';
     default:
       return 'none';
   }
@@ -118,6 +121,23 @@ function isOffbeat(time: number): boolean {
 function getBeatPosition(time: number): number {
   const eighthNote = Math.round(time * 8);
   return eighthNote % 8;
+}
+
+/** Groove-template humanization: swing + accent pattern — not random timing jitter. */
+function applyPunjabiGroove(notes: MidiNoteEvent[], seed: string): MidiNoteEvent[] {
+  const swung = applySwing(notes, 9, seed);
+  return swung
+    .map((ev, index) => {
+      const t = ev.time;
+      const sub = t - Math.floor(t);
+      const q = Math.min(3, Math.max(0, Math.floor(sub * 4) % 4));
+      const acc = PUNJABI_GROOVE.accentPattern[q] ?? 1;
+      return {
+        ...ev,
+        velocity: clamp(ev.velocity * (0.88 + acc * 0.12), 0.12, 1)
+      };
+    })
+    .sort((a, b) => a.time - b.time || a.midi - b.midi);
 }
 
 function applyLofiGroove(notes: MidiNoteEvent[], seed: string): MidiNoteEvent[] {
@@ -345,9 +365,13 @@ export function humanizeMidi(
     processed = applyHouseGroove(processed, seedBase);
   } else if (template === 'trap') {
     processed = applyTrapGroove(processed, trackType, seedBase);
+  } else if (template === 'punjabi') {
+    processed = applyPunjabiGroove(processed, seedBase);
   }
 
-  processed = applyTimingHumanization(processed, trackType, bpm, seedBase);
+  if (template !== 'punjabi') {
+    processed = applyTimingHumanization(processed, trackType, bpm, seedBase);
+  }
   processed = applyVelocityShaping(processed, trackType, seedBase);
   processed = applyDurationAdjustment(processed, trackType, seedBase);
 
@@ -366,7 +390,8 @@ export function applyHumanization(
   seed?: string
 ): MidiNoteEvent[] {
   const effectiveSeed = seed ?? `humanize:${Date.now()}:${Math.random()}`;
-  const templateGroove: GrooveTemplate = template === 'lofi' ? 'lofi' : template === 'hiphop' ? 'trap' : 'none';
+  const templateGroove: GrooveTemplate =
+    template === 'lofi' ? 'lofi' : template === 'hiphop' ? 'trap' : template === 'punjabi' ? 'punjabi' : 'none';
   
   return humanizeMidi(notes, {
     trackType,
