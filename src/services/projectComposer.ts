@@ -1668,6 +1668,22 @@ export function applyActionsToProject(
           nextProject.arrangement = requestedArrangement;
         }
         
+        const aiMode = nextProject.metadata?.aiDefinedTrackMode === true;
+        if (aiMode && nextProject.tracks.length > 0) {
+          console.log('[TRACE:applyActionsToProject] create_song — preserving', nextProject.tracks.length, 'AI-defined tracks (no orchestration)');
+          nextProject.metadata = {
+            ...nextProject.metadata,
+            style: projectState.style,
+            mood: projectState.mood,
+            ...stateToMetadata(projectState)
+          };
+          nextProject.tracks.forEach((t) => {
+            targetTrackIds.add(t.id);
+            persistStateIntoTrack(t, stateFromTrack(t, projectState));
+          });
+          break;
+        }
+
         console.log('[TRACE:applyActionsToProject] Generating orchestration for:', {
           genre: projectState.style,
           mood: projectState.mood,
@@ -1675,6 +1691,7 @@ export function applyActionsToProject(
           instrumentMode,
           allowedInstruments
         });
+        console.log('[Composer] Using template tracks (fallback)');
         
         const orchestratedTracks = createOrchestratedTrackList({
           genre: projectState.style,
