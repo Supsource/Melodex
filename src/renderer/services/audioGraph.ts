@@ -1,3 +1,11 @@
+import { defaultInstrumentForTrackType } from '@common/audio';
+import {
+  buildTrackInstrumentDebug,
+  getTrackInstrumentResolutionForPlayback,
+  resolveUserEngineOverride,
+  type TrackInstrumentDebug
+} from '../../audio/instrumentResolution';
+import type { InstrumentId } from '../../audio/instruments/instrumentRegistry';
 import { instrumentManager, type SynthesizedVoice } from '../../audio/engine/instrumentManager';
 import { clamp, dbToGain } from '@common/audioRender';
 import { createEffectsChain, type EffectsChain } from '../audio/effectsChain';
@@ -15,7 +23,14 @@ const MELODIC_CHANNELS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15] as 
 
 export interface TrackVoice {
   kind: 'soundfont' | 'synthesized';
+  /** Resolved engine id used for `instrumentManager` / playback. */
   instrumentId: AudioInstrumentId;
+  /** Original `track.instrumentId` (AI or stored intent); not mutated by override resolution. */
+  requestedInstrumentId?: string;
+  /** Same as `instrumentId`; set explicitly for debug overlays. */
+  resolvedInstrumentId: InstrumentId;
+  /** Per-track resolution outcome for debug UI. */
+  instrumentDebug: TrackInstrumentDebug;
   trackType: TrackType;
   channel: number;
   pan: number;
@@ -33,7 +48,8 @@ function usesDrumChannel(trackType: TrackType): boolean {
 function createTrackVoice(
   track: Track,
   channel: number,
-  audioContext: AudioContext
+  audioContext: AudioContext,
+  options?: { engineOverrideId?: string }
 ): TrackVoice {
   const panNode = audioContext.createStereoPanner();
   panNode.pan.value = clamp(track.pan, -1, 1);
@@ -41,9 +57,36 @@ function createTrackVoice(
   const voiceGain = audioContext.createGain();
   voiceGain.gain.value = clamp(dbToGain(track.volume), 0.05, 1.5);
 
+  const requestedInstrumentId = track.instrumentId;
+  let resolved: InstrumentId;
+  let usedFallback: boolean;
+
+  if (options?.engineOverrideId != null) {
+    const o = resolveUserEngineOverride(options.engineOverrideId, track.id, track.role);
+    resolved = o.resolvedInstrumentId;
+    usedFallback = o.usedFallback;
+  } else if (!track.instrumentId?.length) {
+    resolved = defaultInstrumentForTrackType(track.type);
+    usedFallback = false;
+  } else {
+    const r = getTrackInstrumentResolutionForPlayback(track.instrumentId, track.role);
+    resolved = r.resolvedInstrumentId;
+    usedFallback = r.usedFallback;
+  }
+
+  const instrumentDebug = buildTrackInstrumentDebug(
+    requestedInstrumentId,
+    resolved,
+    track.role,
+    usedFallback
+  );
+
   return {
     kind: 'soundfont',
-    instrumentId: track.instrumentId ?? 'synth_poly',
+    instrumentId: resolved,
+    ...((requestedInstrumentId != null && requestedInstrumentId.length > 0) ? { requestedInstrumentId } : {}),
+    resolvedInstrumentId: resolved,
+    instrumentDebug,
     trackType: track.type,
     channel,
     pan: clamp(track.pan, -1, 1),
@@ -63,6 +106,11 @@ export function connectVoiceToEffects(voice: TrackVoice): void {
 
 export function getVoiceOutput(voice: TrackVoice): AudioNode {
   return voice.voiceGain ?? (voice.panNode as AudioNode);
+}
+
+/** Data for a debug overlay: requested vs resolved, role, and whether role fallback was used. */
+export function getTrackVoiceInstrumentDebug(voice: TrackVoice): TrackInstrumentDebug {
+  return voice.instrumentDebug;
 }
 
 function ensureVoiceInstrument(voice: TrackVoice) {
@@ -98,7 +146,7 @@ export function disposeVoice(voice: TrackVoice): void {
     voice.effectsChain.dispose();
   }
 
-  instrumentManager.releaseInstrument(voice.instrumentId, {
+  instrumentManager.releaseInstrument(voice.resolvedInstrumentId, {
     channel: voice.channel,
     trackType: voice.trackType
   });
@@ -141,11 +189,17 @@ export function triggerVoiceRelease(voice: TrackVoice, noteEvent: MidiNoteEvent,
     });
 }
 
+export type BuildVoiceMapOptions = {
+  /** Per-track user UI engine id; validated as direct engine id, never re-mapped through AI registry. */
+  engineOverrideByTrackId?: ReadonlyMap<string, string> | Map<string, string>;
+};
+
 export async function buildVoiceMap(
   _project: MusicProject,
   tracks: Track[],
   _destination?: AudioNode,
-  _preferSoundfonts?: boolean
+  _preferSoundfonts?: boolean,
+  options?: BuildVoiceMapOptions
 ): Promise<Map<string, TrackVoice>> {
   const audioContext = getNativeAudioContext();
   const voices = new Map<string, TrackVoice>();
@@ -173,7 +227,13 @@ export async function buildVoiceMap(
       ? DRUM_CHANNEL
       : melodicChannel;
 
-    const voice = createTrackVoice(track, channel, audioContext);
+    const o = options?.engineOverrideByTrackId?.get(track.id);
+    const voice = createTrackVoice(
+      track,
+      channel,
+      audioContext,
+      o != null && o.length > 0 ? { engineOverrideId: o } : undefined
+    );
     voices.set(track.id, voice);
   }
 
