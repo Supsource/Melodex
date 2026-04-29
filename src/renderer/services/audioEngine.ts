@@ -76,14 +76,6 @@ class AudioEngine {
     return nextState;
   }
 
-  private resolveTrackInstrument(track: Track): AudioInstrumentId {
-    return (
-      this.trackInstrumentOverrides.get(track.id) ??
-      track.instrumentId ??
-      defaultInstrumentForTrackType(track.type)
-    );
-  }
-
   private calculateTrackGain(track: Track, project: MusicProject): number {
     if (track.muted) {
       return 0;
@@ -98,12 +90,9 @@ class AudioEngine {
   }
 
   private async buildTrackVoices(project: MusicProject): Promise<Map<string, TrackVoice>> {
-    const tracks = project.tracks.map((track) => ({
-      ...track,
-      instrumentId: this.resolveTrackInstrument(track)
-    }));
-
-    return buildVoiceMap(project, tracks);
+    return buildVoiceMap(project, project.tracks, undefined, undefined, {
+      engineOverrideByTrackId: this.trackInstrumentOverrides
+    });
   }
 
   private async buildPreferredVoices(project: MusicProject): Promise<Map<string, TrackVoice>> {
