@@ -182,7 +182,8 @@ export interface Track {
   type: TrackType;
   role?: TrackRole;
   clips: Clip[];
-  instrumentId?: AudioInstrumentId;
+  /** AI or user intent (e.g. "dhol", "algoza_flute"). Engine resolution at playback time — do not store only mapped ids here. */
+  instrumentId?: string;
   color: string;
   volume: number;
   pan: number;
@@ -199,7 +200,7 @@ export interface Track {
 
 export interface AddTrackRequest {
   type?: TrackType;
-  instrumentId?: AudioInstrumentId;
+  instrumentId?: string;
   name?: string;
 }
 
