@@ -4,7 +4,7 @@ import { dirname } from 'node:path';
 
 import JSZip from 'jszip';
 
-import { defaultInstrumentForTrackType, isAudioInstrumentId } from '../common/audio';
+import { defaultInstrumentForTrackType } from '../common/audio';
 import { ensureProjectArrangement } from '../common/project';
 import { cleanupProjectTracks, syncTrackClips } from '../common/tracks';
 import { coreStyleFor } from '../musicEngine/generationVariation';
@@ -133,7 +133,7 @@ function validateTrack(value: unknown, index: number): Track {
     name: assertString(value.name, `tracks[${index}].name`),
     type: assertString(value.type, `tracks[${index}].type`) as TrackType,
     clips,
-    ...(isAudioInstrumentId(value.instrumentId)
+    ...(typeof value.instrumentId === 'string' && value.instrumentId.length > 0
       ? { instrumentId: value.instrumentId }
       : {}),
     color: assertString(value.color, `tracks[${index}].color`),
