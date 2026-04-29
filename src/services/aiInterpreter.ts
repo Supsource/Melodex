@@ -181,23 +181,18 @@ Music understanding rules:
 - Supported moods: chill, focused, emotional, energetic.
 - Rich parameters are encouraged inside action.parameters when they help generation quality.
 
-IMPORTANT: DO NOT SPECIFY TRACKS IN create_song
-- The orchestration system automatically generates 15+ tracks based on genre, mood, and intensity.
-- NEVER include a "tracks" or "instruments" array in create_song parameters.
-- ONLY specify musical intent: genre, mood, bpm, key, intensity, progression.
-- The orchestrator handles instrument selection and layering automatically.
-- If the user explicitly requests an instrument (e.g., "add a trumpet solo"), use add_instrument action.
+create_song / tracks:
+- Default: omit "tracks" so the template orchestrator can pick a standard set from genre and mood.
+- If the user names a concrete set of cultural or featured instruments (e.g. dhol, tabla, tumbi, algoza, harmonium), include "parameters.tracks" as an array of objects: { "instrument": "snake_case_id", "role": "rhythm" | "bass" | "harmony" | "melody" }.
+- When you supply tracks, that list is the full arrangement — the app will not replace it with default Boom Bap / Rhodes templates.
 
 CORRECT create_song examples:
 { "type": "create_song", "parameters": { "genre": "bollywood", "mood": "emotional", "bpm": 120, "intensity": 0.9 } }
 { "type": "create_song", "parameters": { "genre": "lofi", "mood": "chill", "bpm": 85, "progression": ["Am9", "Dm9", "G13", "Cmaj7"] } }
-
-INCORRECT (DO NOT USE):
-{ "type": "create_song", "parameters": { "genre": "bollywood", "tracks": [...] } }
-{ "type": "create_song", "parameters": { "instruments": [...] } }
+{ "type": "create_song", "parameters": { "genre": "punjabi", "mood": "energetic", "bpm": 108, "tracks": [{ "instrument": "dhol", "role": "rhythm" }, { "instrument": "tumbi", "role": "melody" }, { "instrument": "harmonium", "role": "harmony" }] } }
 
 Action rules:
-- The orchestrator is the single source of truth for track generation during create_song.
+- If parameters.tracks is present and non-empty, the AI track list is the source of truth for the project. Otherwise the orchestrator picks the track set.
 - Use add_instrument when the user explicitly requests a specific instrument.
 - Do not use Ambient, Pads or Lead, until and unless user asked to use it.
 - Use create_song when the prompt asks to create, build, generate, sketch, start, or make a beat/song/track.
@@ -740,43 +735,6 @@ function actionAddsInstrument(action: MusicAction, intent: InstrumentIntent): bo
     actionInstrument === intent.instrument.toLowerCase();
 }
 
-function buildCoreTrackPlan(intents: InstrumentIntent[], prompt: string): Array<Record<string, JsonValue>> {
-  const directives: Array<Record<string, JsonValue>> = [];
-  const addedTypes = new Set<TrackType>();
-  const lowered = prompt.toLowerCase();
-  const shouldBuildBeat = (
-    lowered.includes('beat') ||
-    lowered.includes('song') ||
-    lowered.includes('track') ||
-    lowered.includes('create') ||
-    lowered.includes('make') ||
-    lowered.includes('build') ||
-    lowered.includes('generate')
-  );
-
-  const pushDirective = (intent: { trackType: TrackType; trackName?: string }) => {
-    if (addedTypes.has(intent.trackType) && !intent.trackName) {
-      return;
-    }
-
-    directives.push({
-      trackType: intent.trackType,
-      ...(intent.trackName ? { trackName: intent.trackName } : {})
-    });
-    addedTypes.add(intent.trackType);
-  };
-
-  if (shouldBuildBeat) {
-    pushDirective({ trackType: 'drums' });
-    if (!intents.some((intent) => intent.trackType === 'bass')) {
-      pushDirective({ trackType: 'bass' });
-    }
-  }
-
-  intents.forEach((intent) => pushDirective(intent));
-  return directives;
-}
-
 function instrumentRecipeParameters(intent: InstrumentIntent): Record<string, JsonValue> {
   const intensity = intent.role === 'melody' ? 0.9 : 0.82;
   const noteDensity = intent.role === 'rhythm' ? 0.72 : intent.role === 'harmony' ? 0.62 : 0.68;
@@ -846,28 +804,40 @@ function enforceInstrumentIntent(prompt: string, currentProject: MusicProject, r
         tracks: exclusiveTracks
       };
       console.log('[InstrumentInterpreter] Set exclusive tracks:', JSON.stringify(exclusiveTracks));
-    } else if (!hasExplicitTracks) {
-      console.log('[InstrumentInterpreter] No tracks in create_song, adding default tracks for genre:', genre);
-      const defaultTracks = recommendedSongTracks(genre).map((instrument, index) =>
-        formatTrackFromInstrument(instrument, index)
-      );
+    } else if (hasExplicitTracks) {
+      // LLM/AI already supplied tracks — keep that list; only enrich with optional style hints.
+      const melody = instrumentIntent.find((intent) => intent.role === 'melody');
+      const notMelody = instrumentIntent.find((intent) => intent.role !== 'melody');
       createSongAction.parameters = {
         ...createSongAction.parameters,
-        tracks: defaultTracks
-      };
-      console.log('[InstrumentInterpreter] Added default tracks:', JSON.stringify(defaultTracks));
-    } else {
-      const coreTracks = buildCoreTrackPlan(instrumentIntent, prompt);
-      createSongAction.parameters = {
-        ...createSongAction.parameters,
-        tracks: coreTracks,
-        ...(instrumentIntent.find((intent) => intent.role === 'melody')
-          ? { melodyIdea: `${instrumentIntent.find((intent) => intent.role === 'melody')!.style}` }
+        ...(melody
+          ? { melodyIdea: `${melody.style}` }
           : {}),
-        ...(instrumentIntent.find((intent) => intent.role !== 'melody')
-          ? { chordStyle: `${instrumentIntent.find((intent) => intent.role !== 'melody')!.style}` }
+        ...(notMelody
+          ? { chordStyle: `${notMelody.style}` }
           : {})
       };
+    } else if (instrumentIntent.length > 0) {
+      const tracksFromIntent = instrumentIntent.map((intent) => ({
+        instrument: intent.instrument.toLowerCase().replace(/\s+/g, '_'),
+        role: intent.role,
+        ...(intent.trackName ? { name: intent.trackName } : {})
+      }));
+      const melody = instrumentIntent.find((intent) => intent.role === 'melody');
+      const notMelody = instrumentIntent.find((intent) => intent.role !== 'melody');
+      createSongAction.parameters = {
+        ...createSongAction.parameters,
+        tracks: tracksFromIntent,
+        ...(melody
+          ? { melodyIdea: `${melody.style}` }
+          : {}),
+        ...(notMelody
+          ? { chordStyle: `${notMelody.style}` }
+          : {})
+      };
+    } else {
+      // No tracks in action and no extra intent: leave parameters.tracks empty — projectComposer will orchestrate.
+      console.log('[InstrumentInterpreter] No default track injection; template path will use orchestration.');
     }
     
     console.log('  Final action after enforceInstrumentIntent:', JSON.stringify({
@@ -1216,7 +1186,7 @@ function fallbackInterpretPrompt(prompt: string, currentProject: MusicProject, w
         padStyle: genre === 'lofi' ? 'slow attack tape pad' : genre === 'hiphop' ? 'warm supporting synth bed' : 'wide sustained texture',
         tracks: hasAllowedInstruments
           ? [{ instrument: requestedInstrument!, role: 'harmony' }]
-          : recommendedSongTracks(genre).map((instrument, index) => formatTrackFromInstrument(instrument, index)),
+          : [],
         velocityProfile: {
           drums: lowered.includes('punchier') ? [0.92, 0.78, 0.64] : [0.84, 0.7, 0.56],
           chords: [0.62, 0.56, 0.5],
@@ -1398,8 +1368,7 @@ function fallbackInterpretPrompt(prompt: string, currentProject: MusicProject, w
           key,
           mood,
           lengthBars: currentProject.durationBars,
-          harmonicStyle: lowered.includes('jazzy') ? 'jazzy' : 'standard',
-          tracks: recommendedSongTracks(genre).map((instrument, index) => formatTrackFromInstrument(instrument, index))
+          harmonicStyle: lowered.includes('jazzy') ? 'jazzy' : 'standard'
         }),
         reasoning: 'Defaulting to a full-song command because the prompt describes a musical direction.'
       });
