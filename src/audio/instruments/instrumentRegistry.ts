@@ -156,7 +156,18 @@ const LEGACY_INSTRUMENT_IDS = [
   'panFlute',
   'synth_poly',
   'ambient_space',
-  'fx_noise'
+  'fx_noise',
+  // AI semantic engine ids (distinct from wrong "closest" legacy aliases)
+  'percussion_dhol',
+  'percussion_dholak',
+  'pluck_tumbi',
+  'wind_algoza',
+  'reed_harmonium',
+  'bass_punjabi',
+  'percussion_basic',
+  'bass_basic',
+  'keys_basic',
+  'lead_basic'
 ] as const;
 
 export type LegacyInstrumentId = typeof LEGACY_INSTRUMENT_IDS[number];
@@ -352,7 +363,19 @@ const LEGACY_INSTRUMENT_DEFINITIONS: Partial<Record<LegacyInstrumentId, Instrume
   tanpura: { id: 'tanpura', name: 'Tanpura Drone', type: 'soundfont', category: 'ambient', programNumber: 97 },
   synth_poly: { id: 'synth_poly', name: 'Poly Synth', type: 'soundfont', category: 'synth', programNumber: 80 },
   ambient_space: { id: 'ambient_space', name: 'Space Ambient', type: 'soundfont', category: 'ambient', programNumber: 99 },
-  fx_noise: { id: 'fx_noise', name: 'Noise FX', type: 'soundfont', category: 'fx', programNumber: 126 }
+  fx_noise: { id: 'fx_noise', name: 'Noise FX', type: 'soundfont', category: 'fx', programNumber: 126 },
+  // Semantic AI → engine instruments (distinct timbres / routing; not silent aliases to other culture instruments)
+  percussion_dhol: { id: 'percussion_dhol', name: 'Dhol (Percussion)', type: 'soundfont', category: 'percussion', programNumber: 0, isPercussion: true },
+  percussion_dholak: { id: 'percussion_dholak', name: 'Dholak (Percussion)', type: 'soundfont', category: 'percussion', programNumber: 0, isPercussion: true },
+  pluck_tumbi: { id: 'pluck_tumbi', name: 'Tumbi (Pluck)', type: 'soundfont', category: 'plucks', programNumber: 10 },
+  wind_algoza: { id: 'wind_algoza', name: 'Algoza (Wind)', type: 'soundfont', category: 'leads', programNumber: 73 },
+  reed_harmonium: { id: 'reed_harmonium', name: 'Harmonium (Reed)', type: 'soundfont', category: 'piano', programNumber: 19 },
+  bass_punjabi: { id: 'bass_punjabi', name: 'Punjabi Bass', type: 'soundfont', category: 'bass', programNumber: 33 },
+  // Explicit role fallbacks (only after missing-in-registry log)
+  percussion_basic: { id: 'percussion_basic', name: 'Basic Percussion', type: 'soundfont', category: 'percussion', programNumber: 0, isPercussion: true },
+  bass_basic: { id: 'bass_basic', name: 'Basic Bass', type: 'soundfont', category: 'bass', programNumber: 33 },
+  keys_basic: { id: 'keys_basic', name: 'Basic Keys', type: 'soundfont', category: 'piano', programNumber: 0 },
+  lead_basic: { id: 'lead_basic', name: 'Basic Lead', type: 'soundfont', category: 'leads', programNumber: 81 }
 };
 
 export const instrumentRegistry: Record<string, InstrumentDefinition> = {
