@@ -15,6 +15,7 @@ import type {
   ChatMessage,
   ExportProjectResult,
   GenerationStage,
+  JsonValue,
   MenuAction,
   MidiClip,
   MusicAction,
@@ -24,7 +25,8 @@ import type {
 } from '@common/types';
 import { getDesktopApi, hasElectronBridge } from '@/lib/ipc';
 import { audioEngine } from '@/services/audioEngine';
-import { createProject, executeAIPlan } from '../../services/aiPlan';
+import { createProject, createProjectFromAITracks, executeAIPlan } from '../../services/aiPlan';
+import { isAITrackObjectList } from '../../services/aiTrackMapping';
 import { projectHistory, type ProjectHistoryEntry } from '../../services/projectHistory';
 import { useAudioImportStore } from '@/features/audioImport/useAudioImport';
 import { generateWaveformData } from '@/lib/utils';
@@ -637,9 +639,19 @@ async function executePrompt(prompt: string): Promise<void> {
         statusLine: 'Creating project from AI song plan...'
       });
 
-      const createdProject = createProject(validatedCreateSongAction.parameters, project);
-      console.log('[AI Pipeline] createProject called', createdProject);
-      console.log('[AI Pipeline] createProject track count:', createdProject.tracks.length);
+      const createParams = validatedCreateSongAction.parameters as Record<string, JsonValue>;
+      const rawTrackList = createParams.tracks;
+      const hasAITracks = isAITrackObjectList(rawTrackList);
+      const createdProject = hasAITracks
+        ? createProjectFromAITracks(createParams, rawTrackList, project)
+        : createProject(validatedCreateSongAction.parameters, project);
+      if (hasAITracks) {
+        console.log('[Composer] Using AI-defined tracks:', rawTrackList.length, 'tracks');
+      } else {
+        console.log('[Composer] Using template tracks (fallback)');
+      }
+      console.log('[AI Pipeline] project shell created', createdProject);
+      console.log('[AI Pipeline] track count:', createdProject.tracks.length);
       await useAppStore.getState().setCurrentProject(createdProject);
       projectHistory.reset(createdProject, 'AI song project');
       project = createdProject;
