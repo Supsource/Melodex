@@ -34,6 +34,29 @@ import {
   worldPercPatterns
 } from '../musicTheory';
 import { getGenreProfile, type GenreProfile } from '../music/genreProfiles';
+import {
+  PUNJABI_GROOVE,
+  buildPunjabiGrooveContext,
+  generatePunjabiHook,
+  grooveOffset,
+  isPunjabiDholakTrackName,
+  isPunjabiDholTrackName,
+  punjabiAccentMultiplier,
+  punjabiAccentedVelocity,
+  punjabiBassLockSteps,
+  punjabiChorusDropImpactContext,
+  punjabiContrastMelodicLayer,
+  punjabiDholakLayerFromContext,
+  punjabiDholHitSteps,
+  punjabiHookCarrierChorusContext,
+  punjabiMelodicPreDropContext,
+  punjabiOffbeatTimePush,
+  punjabiSectionEnergyScalar,
+  punjabiSwungStep,
+  type PunjabiExpressiveRole,
+  type PunjabiGrooveContext,
+  type PunjabiHook
+} from '../music/punjabiGrooveEngine';
 import { generateSectionInstrumentation } from '../musicEngine/sectionInstrumentation';
 import { pickChordProgression } from '../musicEngine/generationVariation';
 import { getMoodProfile, DEBUG_MUSIC_GENERATION, type Mood } from '../music/moodEngine';
@@ -530,6 +553,8 @@ interface TrackGenerationState {
   registerHint: 'low' | 'mid' | 'high';
   recipe: GenerationRecipe;
   bpm: number;
+  /** Shared pentatonic hook for Punjabi — all melodic/bass layers derive from this. */
+  punjabiHook?: PunjabiHook;
 }
 
 type ArrangementProfile = ArrangementPlan['sections'][number];
@@ -1183,6 +1208,10 @@ function trackGenerationState(track: Track, project: MusicProject, options: Gene
 
   const resolvedStyle = (track.midiData?.template ?? options.style) as MusicStyle;
   const genreProfile = getGenreProfile(resolvedStyle);
+  const keyParsed = parseKey(project.key);
+  const punjabiIdentity = `${project.id}:${project.key}:${_genToken}`;
+  const hookScale: 'pentatonic' | 'folk' =
+    punjabiTrackDeterministicTag(`${punjabiIdentity}:scale`) % 3 === 0 ? 'folk' : 'pentatonic';
   return {
     style: resolvedStyle,
     genreProfile,
@@ -1204,7 +1233,10 @@ function trackGenerationState(track: Track, project: MusicProject, options: Gene
       ? track.midiData.registerHint
       : 'mid',
     recipe: trackRecipe,
-    bpm: project.bpm ?? 120
+    bpm: project.bpm ?? 120,
+    ...(genreProfile.drumPattern === 'punjabi'
+      ? { punjabiHook: generatePunjabiHook(keyParsed, hookScale, null, punjabiIdentity) }
+      : {})
   };
 }
 
@@ -1216,9 +1248,14 @@ function patchGenerationState(track: Track, changes: Record<string, unknown>): T
   const emotionMood = getEffectiveMood(track, track.id);
 
   const resolvedStyle = (track.midiData?.template ?? 'lofi') as MusicStyle;
+  const gp = getGenreProfile(resolvedStyle);
+  const patchKey = parseKey(
+    typeof changes.key === 'string' ? changes.key : (track.midiData as { key?: string } | undefined)?.key ?? 'A Minor'
+  );
+  const patchHookId = `${track.id}:${_genToken}:patch`;
   return {
     style: resolvedStyle,
-    genreProfile: getGenreProfile(resolvedStyle),
+    genreProfile: gp,
     mood: (typeof changes.mood === 'string'
       ? changes.mood
       : track.midiData?.mood ?? 'chill') as TrackGenerationState['mood'],
@@ -1238,7 +1275,17 @@ function patchGenerationState(track: Track, changes: Record<string, unknown>): T
       ? track.midiData.registerHint
       : 'mid',
     recipe: trackRecipe,
-    bpm: 120
+    bpm: 120,
+    ...(gp.drumPattern === 'punjabi'
+      ? {
+          punjabiHook: generatePunjabiHook(
+            patchKey,
+            punjabiTrackDeterministicTag(`${patchHookId}:sc`) % 3 === 0 ? 'folk' : 'pentatonic',
+            null,
+            patchHookId
+          )
+        }
+      : {})
   };
 }
 
@@ -2029,26 +2076,11 @@ function getDrumVariationType(bar: number): 'A' | 'B' | 'fill' {
 }
 
 function punjabiGrooveCoreSteps(sectionName: ArrangementSectionConfig['section'], bar: number): number[] {
-  const introLoopA = [0, 2.5];
-  const introLoopB = [0, 3];
-  const loopA = [0, 1, 2.5, 3];
-  const loopB = [0, 1.5, 2, 3.5];
-  const chorusA = [0, 1, 2, 3];
-  const chorusB = [0, 1.5, 2.5, 3];
-
-  if (sectionName === 'intro') {
-    return bar % 2 === 0 ? introLoopA : introLoopB;
-  }
-  if (sectionName === 'chorus') {
-    return bar % 2 === 0 ? chorusA : chorusB;
-  }
-  return bar % 2 === 0 ? loopA : loopB;
+  return punjabiDholHitSteps(sectionName, bar);
 }
 
 function punjabiGrooveSupportSteps(sectionName: ArrangementSectionConfig['section'], bar: number): number[] {
-  const core = punjabiGrooveCoreSteps(sectionName, bar);
-  const support = core.filter((_, idx) => idx % 2 === 0);
-  return support.length > 0 ? support : [0, 2];
+  return punjabiBassLockSteps(sectionName, bar);
 }
 
 function punjabiSectionLayerMultiplier(sectionName: ArrangementSectionConfig['section']): number {
@@ -2080,18 +2112,18 @@ function drumPatternForBar(
 
   // Punjabi rhythm identity: lock into a deterministic 1-2 bar loop and avoid random mutation.
   if (drumFamily === 'punjabi') {
-    const core = punjabiGrooveCoreSteps(sec, bar);
+    const core = punjabiDholHitSteps(sec, bar);
     const kick = [...new Set([0, ...core])].sort((a, b) => a - b);
     const snare = sec === 'intro' ? [2.5] : core.filter((s) => s >= 1.5).slice(0, 2);
     const hat: number[] = [];
-    // Keep Punjabi groove tight and intentional: no noisy ghost layers.
+    // Keep Punjabi groove tight; swing comes from PUNJABI_GROOVE (not generic kit logic).
     const ghostSnare: number[] = [];
     return {
       kick,
       snare,
       hat,
       ghostSnare,
-      swing: 0
+      swing: PUNJABI_GROOVE.swing
     };
   }
 
@@ -2488,6 +2520,140 @@ function generateDholakNotes(section: ArrangementSectionConfig, state: TrackGene
   return notes;
 }
 
+/** Deterministic tag for micro-variation (reproducible per track). */
+function punjabiTrackDeterministicTag(trackId: string): number {
+  let h = 0;
+  for (let i = 0; i < trackId.length; i += 1) {
+    h = (h + trackId.charCodeAt(i) * (i + 1)) % 997;
+  }
+  return h;
+}
+
+function punjabiSongBarIndex(section: ArrangementSectionConfig, bar: number): number {
+  return Math.floor(section.barStart - 1 + bar);
+}
+
+function ensurePunjabiHook(
+  state: TrackGenerationState,
+  key: ReturnType<typeof parseKey>,
+  trackId: string
+): PunjabiHook {
+  if (state.punjabiHook && state.punjabiHook.slots.length > 0) {
+    return state.punjabiHook;
+  }
+  return generatePunjabiHook(
+    key,
+    punjabiTrackDeterministicTag(`${trackId}:fh`) % 3 === 0 ? 'folk' : 'pentatonic',
+    null,
+    `${trackId}:${_genToken}:fallback-hook`
+  );
+}
+
+/** After swing: selective off-grid expression (melody/tumbi push, bass anticipation). */
+function punjabiTimeInBar(
+  barTime: number,
+  step: number,
+  ctx: PunjabiGrooveContext,
+  index: number,
+  role: PunjabiExpressiveRole = 'neutral'
+): number {
+  let s = punjabiSwungStep(step, ctx.swing);
+  s += grooveOffset(index, role);
+  return barTime + beatStepToBars(s) + punjabiOffbeatTimePush(step, index);
+}
+
+function punjabiMicroExpressive(
+  barIndex: number,
+  trackTag: number,
+  velocity: number,
+  time: number
+): { v: number; t: number } {
+  if ((barIndex + trackTag) % 3 === 0) {
+    return { v: clamp(velocity * 1.045, 0.05, 1), t: time + 0.004 };
+  }
+  return { v: velocity, t: time };
+}
+
+/** Punjabi bass: shared `baseSteps`, [hit, rest, hit, bounce] cells, skips/doubles, `grooveOffset` as bass. */
+function generatePunjabiBassNotes(
+  section: ArrangementSectionConfig,
+  state: TrackGenerationState,
+  key: ReturnType<typeof parseKey>,
+  progression: string[],
+  trackId: string = _genToken
+): MidiNoteEvent[] {
+  const notes: MidiNoteEvent[] = [];
+  const octave = state.registerHint === 'high' ? 2 : 1;
+  const vBase = state.recipe.velocityProfile?.bass?.[0] ?? 0.74;
+  const tag = punjabiTrackDeterministicTag(trackId);
+  const hook = ensurePunjabiHook(state, key, trackId);
+  const hLen = Math.max(1, hook.slots.length);
+
+  for (let bar = 0; bar < section.barLength; bar += 1) {
+    if (section.section === 'intro' && bar < Math.min(1, section.barLength)) {
+      continue;
+    }
+    const songBar = punjabiSongBarIndex(section, bar);
+    let ctx = buildPunjabiGrooveContext(section.section, bar, section.barLength);
+    ctx = punjabiChorusDropImpactContext(ctx);
+    const rawSteps = ctx.baseSteps;
+    if (rawSteps.length === 0) {
+      continue;
+    }
+    let dens = Math.min(1, ctx.participation * (0.5 + 0.5 * ctx.noteDensity));
+    if (punjabiContrastMelodicLayer(songBar)) {
+      dens *= 0.78;
+    }
+    let nCycles = Math.max(1, Math.min(3, Math.ceil(rawSteps.length * dens * 0.5)));
+    const chord = parseChordSymbol(progression[bar % progression.length] ?? progression[0] ?? `${key.tonic}m7`, key, octave);
+    const root = chord[0] ?? getRootMidi(key.tonic, octave);
+    const time = section.barStart - 1 + bar;
+    const barVelocityMult = sectionBarVelocityMultiplier(section, time, 'bass');
+
+    let hitIndex = 0;
+    for (let c = 0; c < nCycles; c += 1) {
+      const s0 = rawSteps[0] ?? 0;
+      const s1 = rawSteps[Math.min(1, rawSteps.length - 1)] ?? 0.75;
+      const sLast = rawSteps[rawSteps.length - 1] ?? 2.25;
+      /** One 4-phase cycle: hit, rest, hit, bounce */
+      const seq: ({ step: number; kind: 'hit' | 'bounce' } | { rest: true })[] = [
+        { step: s0, kind: 'hit' as const },
+        { rest: true },
+        { step: s1, kind: 'hit' as const },
+        { step: sLast, kind: 'bounce' as const }
+      ];
+      for (let p = 0; p < seq.length; p += 1) {
+        const cell = seq[p];
+        if (cell === undefined || 'rest' in cell) {
+          continue;
+        }
+        if ((bar * 5 + c * 4 + p + tag) % 11 === 3) {
+          continue;
+        }
+        let step = cell.step;
+        if (p === 0 && (bar + tag + c) % 4 === 0) {
+          const pre = Math.max(0.06, step - 0.14);
+          const tPreRaw = punjabiTimeInBar(time, pre, ctx, hitIndex + 200, 'bass');
+          const vPre0 = punjabiAccentedVelocity(vBase * barVelocityMult * 0.68, pre, ctx);
+          const mxPre = punjabiMicroExpressive(bar, tag, vPre0, tPreRaw);
+          const preInt = hook.slots[hitIndex % hLen]?.interval ?? 0;
+          notes.push(note(clamp(root + preInt, 28, 64), mxPre.t, 0.07, clamp(mxPre.v, 0.12, 0.88)));
+        }
+        const t0 = punjabiTimeInBar(time, step, ctx, hitIndex, 'bass');
+        const vel0 = vBase * barVelocityMult * (cell.kind === 'bounce' ? 0.92 : 1.05);
+        const v = punjabiAccentedVelocity(vel0, step, ctx);
+        const mx = punjabiMicroExpressive(bar, tag, v, t0);
+        const dur = cell.kind === 'bounce' ? 0.36 : 0.2;
+        const interval = hook.slots[hitIndex % hLen]?.interval ?? 0;
+        const bassMidi = clamp(root + interval, 28, 64);
+        notes.push(note(bassMidi, mx.t, dur, clamp(mx.v, 0.1, 1)));
+        hitIndex += 1;
+      }
+    }
+  }
+  return notes.sort((a, b) => a.time - b.time || a.midi - b.midi);
+}
+
 function generateBassNotes(
   section: ArrangementSectionConfig,
   state: TrackGenerationState,
@@ -2497,7 +2663,6 @@ function generateBassNotes(
   const notes: MidiNoteEvent[] = [];
   const octave = state.registerHint === 'high' ? 2 : 1;
   const velocities = state.recipe.velocityProfile?.bass ?? [0.74, 0.62, 0.54];
-  const isPunjabi = state.genreProfile.drumPattern === 'punjabi';
   const simpleBassPattern = section.section === 'chorus' ? [0, 2] : [0];
 
   for (let bar = 0; bar < section.barLength; bar += 1) {
@@ -2510,15 +2675,15 @@ function generateBassNotes(
     const time = section.barStart - 1 + bar;
     const barVelocityMult = sectionBarVelocityMultiplier(section, time, 'bass');
 
-    const pattern = isPunjabi ? punjabiGrooveSupportSteps(section.section, bar) : simpleBassPattern;
+    const pattern = simpleBassPattern;
     pattern.forEach((step, index) => {
       const bassNote = clamp(root, 28, 64);
       const velIndex = index === 0 ? 0 : Math.min(2, Math.floor(index / 2));
       notes.push(note(
         bassNote,
         time + beatStepToBars(step),
-        isPunjabi ? 0.6 : (step === 0 ? 0.9 : 0.7),
-        clamp(humanizeVelocity(velocities[velIndex] ?? 0.74, index, 'bass', _genToken) * barVelocityMult * (isPunjabi && index === 0 ? 1.08 : 1), 0.12, 1)
+        step === 0 ? 0.9 : 0.7,
+        clamp(humanizeVelocity(velocities[velIndex] ?? 0.74, index, 'bass', _genToken) * barVelocityMult, 0.12, 1)
       ));
     });
   }
@@ -3383,52 +3548,79 @@ function generatePunjabiDholSimulation(section: ArrangementSectionConfig, state:
     const barTime = section.barStart - 1 + bar;
     const absoluteBar = Math.floor(barTime);
     const event = punjabiBarEventProfile(absoluteBar);
-    const sectionMult = punjabiSectionLayerMultiplier(section.section);
+    const ctx = buildPunjabiGrooveContext(section.section, bar, section.barLength);
     const barVelocityMult = sectionBarVelocityMultiplier(section, barTime, 'drums');
-    const core = punjabiGrooveCoreSteps(section.section, bar);
+    const layerMult = punjabiSectionLayerMultiplier(section.section) * ctx.participation;
+    const core = ctx.baseSteps;
     core.forEach((step, index) => {
       const isDownbeat = Math.abs(step - 0) < 0.001;
-      // Dhol simulation using available kit: kick + low tom + accent tom layering.
-      notes.push(note(
-        36,
-        barTime + beatStepToBars(step),
-        0.11,
-        clamp((isDownbeat ? 0.95 : 0.82) * barVelocityMult * event.accentMult * sectionMult, 0.2, 1)
-      ));
+      const t = punjabiTimeInBar(barTime, step, ctx, index);
+      const vKick = punjabiAccentedVelocity((isDownbeat ? 0.96 : 0.84) * barVelocityMult * event.accentMult * layerMult, step, ctx);
+      notes.push(note(36, t, 0.11, clamp(vKick, 0.2, 1)));
       if (index % 2 === 0) {
-        notes.push(note(
-          45,
-          barTime + beatStepToBars(step) + 0.01,
-          0.09,
-          clamp(0.72 * barVelocityMult * event.accentMult * sectionMult, 0.18, 0.92)
-        ));
+        const vLow = punjabiAccentedVelocity(0.72 * barVelocityMult * event.accentMult * layerMult, step, ctx);
+        notes.push(note(45, t + 0.008, 0.09, clamp(vLow, 0.18, 0.92)));
       }
       if (isDownbeat || Math.abs(step - 2.5) < 0.001) {
-        notes.push(note(
-          50,
-          barTime + beatStepToBars(step) + 0.015,
-          0.07,
-          clamp(0.78 * barVelocityMult * event.accentMult * sectionMult, 0.18, 0.96)
-        ));
+        const vTom = punjabiAccentedVelocity(0.78 * barVelocityMult * event.accentMult * layerMult, step, ctx);
+        notes.push(note(50, t + 0.012, 0.07, clamp(vTom, 0.18, 0.96)));
       }
     });
 
     if (event.addExtraHit && section.section !== 'intro') {
-      notes.push(note(45, barTime + beatStepToBars(3.25), 0.08, clamp(0.64 * barVelocityMult * sectionMult, 0.2, 0.88)));
+      const t = punjabiTimeInBar(barTime, 3.25, ctx, 0);
+      notes.push(
+        note(45, t, 0.08, clamp(punjabiAccentedVelocity(0.64 * barVelocityMult * layerMult, 3.25, ctx), 0.2, 0.88))
+      );
     }
     if (event.miniFill && section.section !== 'intro') {
-      [3.25, 3.5, 3.75].forEach((step, idx) => {
-        notes.push(note(
-          idx === 2 ? 50 : 45,
-          barTime + beatStepToBars(step),
-          0.06,
-          clamp((0.66 - idx * 0.04) * barVelocityMult * sectionMult, 0.18, 0.9)
-        ));
+      [3.25, 3.5, 3.75].forEach((st, idx) => {
+        const t2 = punjabiTimeInBar(barTime, st, ctx, idx);
+        const v = punjabiAccentedVelocity((0.66 - idx * 0.04) * barVelocityMult * layerMult, st, ctx);
+        notes.push(note(idx === 2 ? 50 : 45, t2, 0.06, clamp(v, 0.18, 0.9)));
       });
     }
     if (absoluteBar > 0 && absoluteBar % 8 === 7 && section.section !== 'intro') {
-      notes.push(note(50, barTime + beatStepToBars(3.75), 0.05, clamp(0.7 * barVelocityMult * sectionMult, 0.2, 0.92)));
+      const t3 = punjabiTimeInBar(barTime, 3.75, ctx, 0);
+      notes.push(
+        note(50, t3, 0.05, clamp(punjabiAccentedVelocity(0.7 * barVelocityMult * layerMult, 3.75, ctx), 0.2, 0.92))
+      );
     }
+  }
+  return notes;
+}
+
+function generatePunjabiDholakSimulation(section: ArrangementSectionConfig, state: TrackGenerationState): MidiNoteEvent[] {
+  const notes: MidiNoteEvent[] = [];
+  const PITCH_HEAD = 48;
+  const PITCH_RIM = 50;
+  const PITCH_GHOST = 37;
+
+  for (let bar = 0; bar < section.barLength; bar += 1) {
+    const barTime = section.barStart - 1 + bar;
+    const absoluteBar = Math.floor(barTime);
+    const event = punjabiBarEventProfile(absoluteBar);
+    const barVelocityMult = sectionBarVelocityMultiplier(section, barTime, 'drums');
+    const ctx = buildPunjabiGrooveContext(section.section, bar, section.barLength);
+    const layers = punjabiDholakLayerFromContext(ctx);
+    const layerMult = punjabiSectionLayerMultiplier(section.section) * ctx.participation;
+
+    layers.forEach((hit, index) => {
+      const s = hit.step;
+      const t = hit.ghost
+        ? punjabiTimeInBar(barTime, s, ctx, index) - punjabiOffbeatTimePush(s, index) * 0.35
+        : punjabiTimeInBar(barTime, s, ctx, index);
+      const baseG = hit.ghost ? 0.28 : 0.6;
+      const v = punjabiAccentedVelocity(baseG * event.accentMult * barVelocityMult * layerMult, s, ctx) * (hit.ghost ? 0.42 : 1);
+      notes.push(
+        note(
+          hit.ghost ? PITCH_GHOST : index % 2 === 0 ? PITCH_HEAD : PITCH_RIM,
+          t,
+          hit.ghost ? 0.04 : 0.07,
+          clamp(v, 0.1, 0.92)
+        )
+      );
+    });
   }
   return notes;
 }
@@ -3440,20 +3632,19 @@ function generatePunjabiTablaSimulation(section: ArrangementSectionConfig, state
     const barTime = section.barStart - 1 + bar;
     const absoluteBar = Math.floor(barTime);
     const event = punjabiBarEventProfile(absoluteBar);
-    const sectionMult = punjabiSectionLayerMultiplier(section.section);
     const barVelocityMult = sectionBarVelocityMultiplier(section, barTime, 'drums');
-    const support = punjabiGrooveSupportSteps(section.section, bar);
+    const ctx = buildPunjabiGrooveContext(section.section, bar, section.barLength);
+    const layerMult = punjabiSectionLayerMultiplier(section.section) * ctx.participation;
+    const support = ctx.baseSteps.slice(0, Math.max(1, Math.min(3, Math.ceil(ctx.baseSteps.length * ctx.participation * 0.6))));
     support.forEach((step, index) => {
       const pitch = highHits[index % highHits.length] ?? 47;
-      notes.push(note(
-        pitch,
-        barTime + beatStepToBars(step),
-        0.05,
-        clamp((0.62 + index * 0.04) * barVelocityMult * event.accentMult * sectionMult, 0.18, 0.88)
-      ));
+      const t = punjabiTimeInBar(barTime, step, ctx, index);
+      const v = punjabiAccentedVelocity((0.62 + index * 0.04) * barVelocityMult * event.accentMult * layerMult, step, ctx);
+      notes.push(note(pitch, t, 0.05, clamp(v, 0.18, 0.88)));
     });
     if (event.miniFill && section.section === 'chorus') {
-      notes.push(note(53, barTime + beatStepToBars(3.5), 0.04, clamp(0.62 * barVelocityMult * sectionMult, 0.2, 0.86)));
+      const t3 = punjabiTimeInBar(barTime, 3.5, ctx, 0);
+      notes.push(note(53, t3, 0.04, clamp(punjabiAccentedVelocity(0.62 * barVelocityMult * layerMult, 3.5, ctx), 0.2, 0.86)));
     }
   }
   return notes;
@@ -3463,66 +3654,360 @@ function generatePunjabiTumbiSimulation(
   section: ArrangementSectionConfig,
   state: TrackGenerationState,
   key: ReturnType<typeof parseKey>,
-  progression: string[]
+  progression: string[],
+  trackId: string = _genToken
 ): MidiNoteEvent[] {
   const notes: MidiNoteEvent[] = [];
-  const octave = 5;
+  const octave = 6;
+  const tag = punjabiTrackDeterministicTag(trackId);
+  const hook = ensurePunjabiHook(state, key, trackId);
+  const slots = hook.slots;
+
   for (let bar = 0; bar < section.barLength; bar += 1) {
+    const songBar = punjabiSongBarIndex(section, bar);
+    if (punjabiContrastMelodicLayer(songBar) === 'tumbi') {
+      continue;
+    }
+
     const symbol = progression[bar % progression.length] ?? progression[0] ?? `${key.tonic}m`;
     const chord = parseChordSymbol(symbol, key, octave);
-    const root = chord[0] ?? getRootMidi(key.tonic, octave);
-    const upper = chord[2] ?? root + 5;
+    const chordRoot = clamp(chord[0] ?? getRootMidi(key.tonic, octave), 60, 100);
+    const barInBlock = bar % 2;
+    const twoBarBlock = Math.floor(bar / 2);
+    const timeSkew = (twoBarBlock % 2) * 0.012;
+
     const barTime = section.barStart - 1 + bar;
     const absoluteBar = Math.floor(barTime);
     const event = punjabiBarEventProfile(absoluteBar);
-    const sectionMult = punjabiSectionLayerMultiplier(section.section);
     const barVelocityMult = sectionBarVelocityMultiplier(section, barTime, 'lead');
-    const accents = punjabiGrooveCoreSteps(section.section, bar).slice(0, 2);
-    accents.forEach((step, index) => {
-      notes.push(note(
-        index % 2 === 0 ? clamp(root, 60, 92) : clamp(upper, 60, 92),
-        barTime + beatStepToBars(step),
-        0.28,
-        clamp((index === 0 ? 0.86 : 0.76) * barVelocityMult * event.accentMult * sectionMult, 0.22, 0.98)
-      ));
-    });
+    let ctx = buildPunjabiGrooveContext(section.section, bar, section.barLength);
+    ctx = punjabiMelodicPreDropContext(ctx);
+    ctx = punjabiChorusDropImpactContext(ctx);
+    ctx = punjabiHookCarrierChorusContext(ctx);
+    if (punjabiContrastMelodicLayer(songBar)) {
+      ctx = {
+        ...ctx,
+        participation: ctx.participation * 0.42,
+        noteDensity: ctx.noteDensity * 0.48,
+        sectionEnergy: ctx.sectionEnergy * 0.65
+      };
+    }
+    const sectionMult = punjabiSectionLayerMultiplier(section.section) * ctx.participation;
+    if (ctx.participation < 0.06 && section.section === 'build') {
+      continue;
+    }
+
+    const steps = ctx.baseSteps;
+    const maxHits = Math.min(4, Math.max(2, Math.min(slots.length, 3 + (tag % 2))));
+
+    if (barInBlock === 0) {
+      for (let i = 0; i < maxHits; i += 1) {
+        const st = steps[Math.min(i, steps.length - 1)] ?? 0;
+        const tRaw = punjabiTimeInBar(barTime, st + timeSkew, ctx, i, 'tumbi');
+        const slot = slots[i % slots.length];
+        if (slot === undefined) {
+          break;
+        }
+        let pitch = chordRoot + slot.interval;
+        if (i === maxHits - 1 && twoBarBlock % 2 === 1) {
+          pitch += 12;
+        }
+        let v0 = punjabiAccentedVelocity(0.9 * barVelocityMult * event.accentMult * sectionMult, st, ctx);
+        if (ctx.section === 'chorus') {
+          v0 *= 1.88;
+        }
+        const mx = punjabiMicroExpressive(bar, tag, v0, tRaw);
+        const dur = i === maxHits - 1 ? 0.11 : 0.085;
+        notes.push(note(clamp(pitch, 72, 102), mx.t, dur, clamp(mx.v, 0.26, 1)));
+      }
+    } else {
+      if ((bar + tag) % 3 === 0) {
+        continue;
+      }
+      const tail = slots[slots.length - 1];
+      if (tail === undefined) {
+        continue;
+      }
+      const fillStep = Math.min(3.5, ((steps[1] ?? 0.75) + 0.16 + (twoBarBlock % 2) * 0.05) % 4);
+      const tFill = punjabiTimeInBar(barTime, fillStep, ctx, 2, 'tumbi');
+      let v0 = punjabiAccentedVelocity(0.34 * barVelocityMult * sectionMult, fillStep, ctx);
+      if (ctx.section === 'chorus') {
+        v0 *= 1.75;
+      }
+      const mx = punjabiMicroExpressive(bar, tag, v0, tFill);
+      const ghostPitch = clamp(chordRoot + tail.interval - 12, 70, 96);
+      notes.push(note(ghostPitch, mx.t, 0.052, clamp(mx.v * 0.5, 0.12, 0.52)));
+    }
   }
   return notes;
 }
 
-function generatePunjabiRoleDrivenNotes(
+function generatePunjabiHarmoniumNotes(
+  section: ArrangementSectionConfig,
+  state: TrackGenerationState,
+  key: ReturnType<typeof parseKey>,
+  progression: string[]
+): MidiNoteEvent[] {
+  const notes: MidiNoteEvent[] = [];
+  const octave = 3;
+  let bar = 0;
+  const chordRhythm = [2, 2, 2, 2];
+  let chordStepIndex = 0;
+  while (bar < section.barLength) {
+    const stepDur = Math.min(chordRhythm[chordStepIndex % chordRhythm.length] ?? 2, section.barLength - bar);
+    const time = section.barStart - 1 + bar;
+    const ctx = buildPunjabiGrooveContext(section.section, bar, section.barLength);
+    const sym = progression[(chordStepIndex % Math.max(1, progression.length))] ?? progression[0] ?? `${key.tonic}m`;
+    const ch = parseChordSymbol(sym, key, octave);
+    const root = ch[0] ?? getRootMidi(key.tonic, octave);
+    const fifth = root + 7;
+    const triad = ch[2] != null ? root + 4 : null;
+    const hold = Math.max(1.5, stepDur * 0.95);
+    const baseV = 0.42 * state.intensity;
+    const v0 = punjabiAccentedVelocity(baseV, 0, ctx) * (ctx.tier === 'drop' || ctx.tier === 'chorus' ? 1.05 : 0.95);
+    notes.push(note(clamp(root, 36, 64), time, hold, clamp(v0, 0.1, 0.55)));
+    notes.push(note(clamp(fifth, 36, 64), time + 0.02, hold, clamp(punjabiAccentedVelocity(baseV * 0.9, 0.25, ctx), 0.1, 0.5)));
+    if (triad != null) {
+      notes.push(note(clamp(triad, 36, 64), time + 0.04, hold, clamp(punjabiAccentedVelocity(baseV * 0.78, 0.5, ctx), 0.1, 0.45)));
+    }
+    bar += stepDur;
+    chordStepIndex += 1;
+  }
+  return notes;
+}
+
+function generatePunjabiAlgozaMelody(
+  section: ArrangementSectionConfig,
+  state: TrackGenerationState,
+  key: ReturnType<typeof parseKey>,
+  progression: string[],
+  trackId: string = _genToken
+): MidiNoteEvent[] {
+  const notes: MidiNoteEvent[] = [];
+  const tag = punjabiTrackDeterministicTag(trackId);
+  const hook = ensurePunjabiHook(state, key, trackId);
+  const slots = hook.slots;
+  const melOct = 5;
+
+  for (let bar = 0; bar < section.barLength; bar += 1) {
+    const songBar = punjabiSongBarIndex(section, bar);
+    if (punjabiContrastMelodicLayer(songBar) === 'melody') {
+      continue;
+    }
+
+    const barInTwo = bar % 2;
+    const sym = progression[bar % progression.length] ?? progression[0] ?? `${key.tonic}m`;
+    const chord = parseChordSymbol(sym, key, melOct);
+    const chordRoot = clamp(chord[0] ?? getRootMidi(key.tonic, melOct), 60, 84);
+    const barTime = section.barStart - 1 + bar;
+    let ctx = buildPunjabiGrooveContext(section.section, bar, section.barLength);
+    ctx = punjabiMelodicPreDropContext(ctx);
+    ctx = punjabiChorusDropImpactContext(ctx);
+    ctx = punjabiHookCarrierChorusContext(ctx);
+    if (punjabiContrastMelodicLayer(songBar)) {
+      ctx = {
+        ...ctx,
+        participation: ctx.participation * 0.45,
+        noteDensity: ctx.noteDensity * 0.5
+      };
+    }
+    if (ctx.participation < 0.06 && section.section === 'build') {
+      continue;
+    }
+
+    const raw = ctx.baseSteps;
+    const stretch = 1.32;
+    const maxN = Math.min(
+      5,
+      Math.max(1, Math.ceil(Math.min(slots.length, raw.length) * ctx.participation * ctx.noteDensity * (barInTwo === 1 ? 1.08 : 0.92)))
+    );
+    const stepsForNotes: { step: number; sync: boolean }[] = [];
+    for (let k = 0; k < maxN; k += 1) {
+      const s = raw[Math.min(k, raw.length - 1)] ?? raw[0] ?? 0;
+      const sync = barInTwo === 1 && k >= 1 ? (k + bar + tag) % 2 === 0 : k > 0 && k % 2 === 1;
+      const off = sync ? 0.11 : 0;
+      stepsForNotes.push({ step: s + off, sync });
+    }
+
+    let noteIdx = 0;
+    let barNoteCount = 0;
+    const maxPerBar = 5;
+    for (let i = 0; i < stepsForNotes.length && barNoteCount < maxPerBar; i += 1) {
+      const slot = slots[i % slots.length];
+      if (slot === undefined) {
+        break;
+      }
+      const st = stepsForNotes[i]?.step ?? 0;
+      const pMidi = chordRoot + 12 + slot.interval;
+      const t = punjabiTimeInBar(barTime, st, ctx, noteIdx, 'melody');
+      const isLastInPhrase = i === stepsForNotes.length - 1 && barInTwo === 1;
+      const dur = (isLastInPhrase ? 0.68 : i === 0 ? 0.56 : 0.36) * stretch;
+      const pFinal = isLastInPhrase ? clamp(pMidi + 5, 74, 100) : clamp(pMidi, 68, 98);
+      let v0 = 0.5 * state.intensity;
+      if (ctx.section === 'chorus') {
+        v0 *= 1.82;
+      }
+      const v = punjabiAccentedVelocity(i === 0 ? v0 + 0.14 : v0, st, ctx);
+      const mx = punjabiMicroExpressive(bar, tag, v, t);
+      notes.push(note(pFinal, mx.t, dur, clamp(mx.v, 0.22, 0.98)));
+      noteIdx += 1;
+      barNoteCount += 1;
+
+      const nextSlot = slots[(i + 1) % slots.length];
+      if (
+        barNoteCount < maxPerBar &&
+        nextSlot !== undefined &&
+        i < stepsForNotes.length - 1 &&
+        (bar + tag + i) % 2 === 0
+      ) {
+        const pass = Math.round((slot.interval + nextSlot.interval) / 2) + ((bar + i) % 2 === 0 ? 0 : 1);
+        const st2 = Math.min(3.75, st + 0.22);
+        const t2 = punjabiTimeInBar(barTime, st2, ctx, noteIdx, 'melody');
+        const passMidi = clamp(chordRoot + 12 + pass, 66, 96);
+        const vp = punjabiAccentedVelocity(0.38 * state.intensity, st2, ctx);
+        const mx2 = punjabiMicroExpressive(bar, tag, vp, t2);
+        notes.push(note(passMidi, mx2.t, 0.22 * stretch, clamp(mx2.v * 0.82, 0.18, 0.78)));
+        noteIdx += 1;
+        barNoteCount += 1;
+      }
+    }
+  }
+  return notes.sort((a, b) => a.time - b.time || a.midi - b.midi);
+}
+
+/**
+ * Default Punjabi lead: every onset sits on `grooveContext.baseSteps` (same band as dhol).
+ */
+function generatePunjabiCoordinatedPhraseLead(
+  section: ArrangementSectionConfig,
+  state: TrackGenerationState,
+  key: ReturnType<typeof parseKey>,
+  progression: string[],
+  trackId: string = _genToken
+): MidiNoteEvent[] {
+  const notes: MidiNoteEvent[] = [];
+  const tag = punjabiTrackDeterministicTag(trackId);
+  const hook = ensurePunjabiHook(state, key, trackId);
+  const slots = hook.slots;
+  const leadOct = 5;
+
+  for (let bar = 0; bar < section.barLength; bar += 1) {
+    const songBar = punjabiSongBarIndex(section, bar);
+    if (punjabiContrastMelodicLayer(songBar) === 'melody') {
+      continue;
+    }
+
+    let ctx = buildPunjabiGrooveContext(section.section, bar, section.barLength);
+    ctx = punjabiMelodicPreDropContext(ctx);
+    ctx = punjabiChorusDropImpactContext(ctx);
+    ctx = punjabiHookCarrierChorusContext(ctx);
+    if (punjabiContrastMelodicLayer(songBar)) {
+      ctx = { ...ctx, participation: ctx.participation * 0.48, noteDensity: ctx.noteDensity * 0.52 };
+    }
+    if (ctx.participation < 0.06 && section.section === 'build') {
+      continue;
+    }
+    const barTime = section.barStart - 1 + bar;
+    const sym = progression[bar % progression.length] ?? progression[0] ?? `${key.tonic}m7`;
+    const chord = parseChordSymbol(sym, key, leadOct);
+    const chordRoot = clamp(chord[0] ?? getRootMidi(key.tonic, leadOct), 60, 84);
+    const raw = ctx.baseSteps;
+    let n = Math.min(
+      5,
+      Math.max(1, Math.ceil(Math.min(slots.length, raw.length) * ctx.participation * ctx.noteDensity * 0.88))
+    );
+    if (ctx.tier === 'intro') {
+      n = Math.min(n, 3);
+    }
+    const barInTwo = bar % 2;
+    const stretch = 1.22;
+    for (let i = 0; i < n; i += 1) {
+      const slot = slots[i % slots.length];
+      if (slot === undefined) {
+        break;
+      }
+      const baseSt = raw[Math.min(i, raw.length - 1)] ?? raw[0] ?? 0;
+      const sync = barInTwo === 1 && i > 0 && (i + bar + tag) % 2 === 1;
+      const st = baseSt + (sync ? 0.1 : 0);
+      let midi = chordRoot + 12 + slot.interval;
+      const t = punjabiTimeInBar(barTime, st, ctx, i, 'melody');
+      const vm = sectionBarVelocityMultiplier(section, t, 'lead');
+      let v0 = punjabiAccentedVelocity(0.52 + 0.18 * state.intensity, st, ctx) * vm;
+      if (ctx.section === 'chorus') {
+        v0 *= 1.86;
+      }
+      const mx = punjabiMicroExpressive(bar, tag, v0, t);
+      const isPhraseEnd = i === n - 1 && barInTwo === 1;
+      const dur = (isPhraseEnd ? 0.74 : i === 0 ? 0.64 : 0.4) * stretch;
+      const pitch = isPhraseEnd ? clamp(midi + 4, 70, 100) : clamp(midi, 66, 98);
+      notes.push(note(pitch, mx.t, dur, clamp(mx.v, 0.2, 0.99)));
+    }
+  }
+  return notes.sort((a, b) => a.time - b.time || a.midi - b.midi);
+}
+
+function applyPunjabiSecondaryThinning(melody: MidiNoteEvent[], isSecondary: boolean): MidiNoteEvent[] {
+  if (!isSecondary) {
+    return melody;
+  }
+  return melody
+    .filter((_, index) => index % 3 === 0)
+    .map((event) => ({ ...event, velocity: clamp(event.velocity * 0.6, 0.12, 0.72) }));
+}
+
+/**
+ * Single Punjabi entry point — no lofi/hiphop generators; all rule-based & groove-locked.
+ */
+function generatePunjabiTrack(
   track: Track,
-  role: ReturnType<typeof getTrackRole>,
+  role: TrackRole,
   section: ArrangementSectionConfig,
   state: TrackGenerationState,
   key: ReturnType<typeof parseKey>,
   progression: string[],
   isSecondary: boolean
 ): MidiNoteEvent[] {
-  const lowerName = track.name.toLowerCase();
-  const simulateDhol = lowerName.includes('dhol') || role === 'rhythm';
-  const simulateTabla = lowerName.includes('tabla') || (role === 'rhythm' && !simulateDhol && track.type === 'percussion');
-  const simulateTumbi = lowerName.includes('tumbi') || track.type === 'pluck';
+  const lower = track.name.toLowerCase();
+  const inst = (track.instrumentId ?? '').toLowerCase();
 
-  if (simulateDhol) {
+  if (isPunjabiDholakTrackName(track.name, track.instrumentId)) {
+    return generatePunjabiDholakSimulation(section, state);
+  }
+  if (isPunjabiDholTrackName(track.name) || track.type === 'drums') {
     return generatePunjabiDholSimulation(section, state);
   }
-  if (simulateTabla) {
+  if (lower.includes('tabla')) {
     if (section.section === 'intro') {
       return [];
     }
     return generatePunjabiTablaSimulation(section, state);
   }
-  if (role === 'bass') {
-    return generateBassNotes(section, state, key, progression);
+  if (role === 'rhythm' && track.type === 'percussion') {
+    return generatePunjabiDholakSimulation(section, state);
   }
-  if (role === 'melody') {
-    const melody = simulateTumbi
-      ? generatePunjabiTumbiSimulation(section, state, key, progression)
-      : generatePhraseMelodyNotes(section, state, key, progression);
-    return isSecondary
-      ? melody.filter((_, index) => index % 3 === 0).map((event) => ({ ...event, velocity: clamp(event.velocity * 0.6, 0.12, 0.72) }))
-      : melody;
+  if (lower.includes('harmonium') || inst.includes('harmonium') || inst.includes('reed_harmonium')) {
+    return generatePunjabiHarmoniumNotes(section, state, key, progression);
+  }
+  if (lower.includes('tumbi') || inst.includes('tumbi') || inst.includes('pluck_tumbi')) {
+    return applyPunjabiSecondaryThinning(
+      generatePunjabiTumbiSimulation(section, state, key, progression, track.id),
+      isSecondary
+    );
+  }
+  if (lower.includes('algoza') || inst.includes('algoza') || inst.includes('wind_algoza')) {
+    return applyPunjabiSecondaryThinning(
+      generatePunjabiAlgozaMelody(section, state, key, progression, track.id),
+      isSecondary
+    );
+  }
+  if (role === 'bass' || track.type === 'bass' || track.type === 'sub_bass' || track.type === 'synth_bass') {
+    return generatePunjabiBassNotes(section, state, key, progression, track.id);
+  }
+  if (role === 'melody' || getGeneratorRole(track.type) === 'melody') {
+    return applyPunjabiSecondaryThinning(
+      generatePunjabiCoordinatedPhraseLead(section, state, key, progression, track.id),
+      isSecondary
+    );
   }
   if (role === 'harmony' || role === 'texture') {
     if (section.section === 'intro') {
@@ -3530,10 +4015,10 @@ function generatePunjabiRoleDrivenNotes(
     }
     return generateChordNotes(section, state, key, progression, track.type)
       .filter((_, index) => index % 2 === 0)
-      .map((event) => ({
-        ...event,
-        duration: Math.max(1.8, event.duration),
-        velocity: clamp(event.velocity * 0.55, 0.1, 0.56)
+      .map((ev) => ({
+        ...ev,
+        duration: Math.max(1.8, ev.duration),
+        velocity: clamp(ev.velocity * 0.55, 0.1, 0.56)
       }));
   }
   return generateFxNotes(section, state, key);
@@ -3956,10 +4441,17 @@ function generateFallbackPercussion(
 
 function humanizeClipNotes(track: Track, section: ArrangementSectionConfig, state: TrackGenerationState, notes: MidiNoteEvent[]): MidiNoteEvent[] {
   const bpm = state.bpm ?? 120;
-  const template = track.midiData?.template;
+  const styleOrTemplate = (track.midiData?.template ?? state.style) as string;
   const seed = `${track.id}:${section.section}:${section.barStart}`;
 
-  const grooveTemplate: GrooveTemplate = template === 'lofi' ? 'lofi' : template === 'hiphop' ? 'trap' : 'none';
+  const grooveTemplate: GrooveTemplate =
+    styleOrTemplate === 'lofi'
+      ? 'lofi'
+      : styleOrTemplate === 'hiphop'
+        ? 'trap'
+        : styleOrTemplate === 'punjabi'
+          ? 'punjabi'
+          : 'none';
 
   return humanizeMidi(notes, {
     trackType: track.type,
@@ -4031,7 +4523,7 @@ function buildSectionClip(
   const isPunjabi = state.genreProfile.drumPattern === 'punjabi';
 
   if (isPunjabi) {
-    rawNotes = generatePunjabiRoleDrivenNotes(track, role, section, state, key, progression, isSecondary);
+    rawNotes = generatePunjabiTrack(track, role, section, state, key, progression, isSecondary);
   } else if (track.type === 'drums') {
     const minimalMode = role === 'rhythm' && rule?.minimalMode;
     rawNotes = generateDrumNotes(section, state, minimalMode);
@@ -4078,6 +4570,27 @@ function buildSectionClip(
   }
   
   // SAFETY FALLBACK: If track is active but generated 0 notes, use fallback generator
+  if (rawNotes.length === 0 && isPunjabi) {
+    const r = getTrackRole(track.type);
+    if (r === 'bass') {
+      console.warn(`[MidiGenerator] Punjabi fallback: bass for "${track.name}"`);
+      rawNotes = generatePunjabiBassNotes(section, state, key, progression, track.id);
+    } else if (r === 'rhythm') {
+      console.warn(`[MidiGenerator] Punjabi fallback: dholak layer for "${track.name}"`);
+      rawNotes = generatePunjabiDholakSimulation(section, state);
+    } else if (r === 'melody') {
+      console.warn(`[MidiGenerator] Punjabi fallback: coordinated lead for "${track.name}"`);
+      rawNotes = generatePunjabiCoordinatedPhraseLead(section, state, key, progression, track.id);
+    } else if (r === 'harmony' && section.section !== 'intro') {
+      rawNotes = generateChordNotes(section, state, key, progression, track.type)
+        .filter((_, index) => index % 2 === 0)
+        .map((event) => ({
+          ...event,
+          duration: Math.max(1.5, event.duration),
+          velocity: clamp(event.velocity * 0.5, 0.1, 0.55)
+        }));
+    }
+  }
   if (rawNotes.length === 0) {
     const role = getGeneratorRole(track.type);
     
@@ -4198,8 +4711,19 @@ function generatePatchNotesForTrack(
       ?? track.midiData?.chordProgression
       ?? [];
 
-    const rawNotes =
-      track.type === 'drums'
+    const isPatchPunjabi = state.genreProfile.drumPattern === 'punjabi';
+    const patchRole = getTrackRole(track.type);
+    const rawNotes = isPatchPunjabi
+      ? generatePunjabiTrack(
+          track,
+          patchRole,
+          section,
+          state,
+          key,
+          progression,
+          Boolean(track.isSecondaryMelody)
+        )
+      : track.type === 'drums'
         ? generateDrumNotes(section, state)
         : track.type === 'kick'
           ? generateKickNotes(section, state)
@@ -4229,7 +4753,18 @@ function generatePatchNotesForTrack(
 
     // SAFETY FALLBACK: If track generated 0 notes, use fallback generator
     let finalNotes = rawNotes;
-    if (rawNotes.length === 0) {
+    if (rawNotes.length === 0 && isPatchPunjabi) {
+      if (patchRole === 'bass') {
+        finalNotes = generatePunjabiBassNotes(section, state, key, progression, track.id);
+      } else if (patchRole === 'rhythm') {
+        finalNotes = generatePunjabiDholakSimulation(section, state);
+      } else if (patchRole === 'melody') {
+        finalNotes = generatePunjabiCoordinatedPhraseLead(section, state, key, progression, track.id);
+      } else if (patchRole === 'harmony' && section.section !== 'intro') {
+        finalNotes = generateChordNotes(section, state, key, progression, track.type);
+      }
+    }
+    if (finalNotes.length === 0) {
       const role = getGeneratorRole(track.type);
       
       if (role === 'melody') {
