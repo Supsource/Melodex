@@ -41,6 +41,8 @@ interface TimelinePanelProps {
   headerAction?: ReactNode;
   isPlaying: boolean;
   onAddClip: (trackId: string, barStart: number) => Promise<void>;
+  /** Click-drag-to-draw blank clip of any length. Optional for back-compat. */
+  onDrawClip?: (trackId: string, barStart: number, barLength: number) => Promise<void>;
   onMoveClip: (trackId: string, clipId: string, barStart: number, destinationTrackId?: string) => Promise<void>;
   onPasteClip: (trackId: string, barStart: number) => Promise<void>;
   onPlayPause: () => void;
@@ -141,6 +143,7 @@ export function TimelinePanel({
   headerAction,
   isPlaying,
   onAddClip,
+  onDrawClip,
   onMoveClip,
   onPasteClip,
   onPlayPause,
@@ -839,6 +842,7 @@ export function TimelinePanel({
                           visibleBars={visibleBars}
                           zoomLevel={zoomLevel}
                           onAddClip={onAddClip}
+                          onDrawClip={onDrawClip}
                           onClipDoubleClick={(trackId, clipId) => {
                             onSelectClip(clipId, trackId);
                             openClipEditor(clipId, trackId);
