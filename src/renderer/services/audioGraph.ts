@@ -7,12 +7,17 @@ import {
 } from '../../audio/instrumentResolution';
 import type { InstrumentId } from '../../audio/instruments/instrumentRegistry';
 import { instrumentManager, type SynthesizedVoice } from '../../audio/engine/instrumentManager';
+import { soundfontEngine } from '../../audio/engine/soundfontEngine';
 import { clamp, dbToGain } from '@common/audioRender';
 import { createEffectsChain, type EffectsChain } from '../audio/effectsChain';
 import { getNativeAudioContext } from '../../audio/engine/audioContext';
+import { getMasterBus } from '../audio/masterBus';
+import { getSendBuses } from '../../audio/mixing/sendBuses';
+import { recipeForStyle } from '../../audio/mixing/genreMixPresets';
 import type {
   AudioInstrumentId,
   MidiNoteEvent,
+  MusicStyle,
   MusicProject,
   Track,
   TrackType
@@ -35,6 +40,7 @@ export interface TrackVoice {
   channel: number;
   pan: number;
   velocityScale: number;
+  trackId: string;
   panNode?: StereoPannerNode;
   voiceGain: GainNode;
   effectsChain?: EffectsChain;
@@ -88,6 +94,7 @@ function createTrackVoice(
     resolvedInstrumentId: resolved,
     instrumentDebug,
     trackType: track.type,
+    trackId: track.id,
     channel,
     pan: clamp(track.pan, -1, 1),
     velocityScale: clamp(dbToGain(track.volume), 0.05, 1.5),
@@ -98,6 +105,12 @@ function createTrackVoice(
 
 export function connectVoiceToEffects(voice: TrackVoice): void {
   if (!voice.panNode || !voice.voiceGain) {
+    return;
+  }
+
+  if (voice.effectsChain) {
+    voice.panNode.connect(voice.effectsChain.input);
+    voice.effectsChain.output.connect(voice.voiceGain);
     return;
   }
 
@@ -195,13 +208,18 @@ export type BuildVoiceMapOptions = {
 };
 
 export async function buildVoiceMap(
-  _project: MusicProject,
+  project: MusicProject,
   tracks: Track[],
   _destination?: AudioNode,
   _preferSoundfonts?: boolean,
   options?: BuildVoiceMapOptions
 ): Promise<Map<string, TrackVoice>> {
   const audioContext = getNativeAudioContext();
+  const masterBus = getMasterBus(audioContext);
+  const sendBuses = getSendBuses(audioContext);
+  const mixRecipe = recipeForStyle((project.metadata.style as MusicStyle | undefined));
+  masterBus.applyConfig(mixRecipe.master);
+  sendBuses.applyConfig(mixRecipe.sends);
   const voices = new Map<string, TrackVoice>();
   let melodicChannelIndex = 0;
 
@@ -234,6 +252,22 @@ export async function buildVoiceMap(
       audioContext,
       o != null && o.length > 0 ? { engineOverrideId: o } : undefined
     );
+    voice.effectsChain = createEffectsChain(track.type, audioContext);
+    connectVoiceToEffects(voice);
+
+    if (voice.kind === 'soundfont') {
+      const sourceNode = await soundfontEngine.getTrackOutputNode(
+        track.id,
+        voice.channel,
+        track.type,
+        track.effects,
+        project.metadata.style as MusicStyle | undefined
+      );
+      sourceNode.connect(voice.panNode!);
+      voice.voiceGain.connect(masterBus.input);
+    } else {
+      voice.voiceGain.connect(masterBus.input);
+    }
     voices.set(track.id, voice);
   }
 
