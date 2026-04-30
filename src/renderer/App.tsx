@@ -32,7 +32,7 @@ import { useTimelineStore } from '@/hooks/useTimelineStore';
 import { useToastStore } from '@/hooks/useToastStore';
 import { audioEngine } from '@/services/audioEngine';
 import { useLibraryStore } from '@/hooks/useLibraryStore';
-import { createManualMidiClip, moveMidiClip, resizeMidiClip, splitMidiClip } from '../services/clipEditor';
+import { createBlankMidiClip, moveMidiClip, resizeMidiClip, splitMidiClip } from '../services/clipEditor';
 import { getPatternById, createMidiNotesFromPattern } from '../music/midiPatterns';
 import type { ArrangementSection } from '@common/types';
 
@@ -203,8 +203,12 @@ export default function App() {
       
       const clipLength = Math.min(4, maxBarLength);
       console.log('[handleAddClip] Creating clip with length:', clipLength, 'bars');
-      
-      const nextClipDraft = createManualMidiClip(project, targetTrack, barStart, clipLength);
+
+      // Single-click defaults to a blank clip so the user can start drawing
+      // notes manually (or hit "Generate" to invoke the AI). Use
+      // createManualMidiClip explicitly via context-menu / library drag flows
+      // when an auto-seeded melodic stub is desired.
+      const nextClipDraft = createBlankMidiClip(project, targetTrack, barStart, clipLength);
 
       const updatedProject = {
         ...project,
@@ -229,6 +233,58 @@ export default function App() {
     });
     if (changed) {
       useToastStore.getState().pushToast('Clip added');
+    }
+  };
+
+  /**
+   * Click-drag-to-draw on the lane. Creates an empty clip of the user's chosen
+   * length so they can immediately draw notes manually (or hit the "Generate"
+   * pill to ask the AI). Length is clamped to the gap before the next clip.
+   */
+  const handleDrawClip = async (trackId: string, barStart: number, barLength: number) => {
+    const changed = await updateProject((project) => {
+      const targetTrack = project.tracks.find((track) => track.id === trackId);
+      if (!targetTrack) {
+        return project;
+      }
+
+      const clips = [...(targetTrack.midiData?.clips ?? [])].sort((a, b) => a.startBar - b.startBar);
+      const overlapsExistingClip = clips.some(
+        (clip) => barStart >= clip.startBar && barStart < clip.startBar + clip.lengthBars
+      );
+      if (overlapsExistingClip) {
+        return project;
+      }
+
+      const nextClip = clips.find((clip) => clip.startBar > barStart);
+      const maxBarLength = nextClip
+        ? Math.max(1, nextClip.startBar - barStart)
+        : Math.max(1, getProjectLength(project) - barStart + 1);
+
+      const clamped = Math.max(1, Math.min(barLength, maxBarLength));
+      const newClip = createBlankMidiClip(project, targetTrack, barStart, clamped);
+
+      return {
+        ...project,
+        tracks: project.tracks.map((track) =>
+          track.id !== trackId
+            ? track
+            : {
+                ...track,
+                midiData: {
+                  ...(track.midiData ?? {}),
+                  clips: [...clips, newClip].sort((a, b) => a.startBar - b.startBar)
+                }
+              }
+        )
+      };
+    }, {
+      historyLabel: 'Drew MIDI clip',
+      preserveStatusLine: true
+    });
+
+    if (changed) {
+      useToastStore.getState().pushToast(`Drew ${barLength}-bar clip`);
     }
   };
 
@@ -911,6 +967,7 @@ export default function App() {
                   isPlaying={audioState.isPlaying}
                   onAddTrack={(request) => void addTrack(request)}
                   onAddClip={handleAddClip}
+                  onDrawClip={handleDrawClip}
                   onDropMidiClip={handleDropMidiClip}
                   onPasteClip={handlePasteClip}
                   onPlayPause={() => void togglePlayback()}
