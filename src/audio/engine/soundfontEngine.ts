@@ -6,15 +6,25 @@ import {
   type WorkletCapableContext
 } from './audioContext';
 import { getMasterBus } from '../../renderer/audio/masterBus';
+import { getSendBuses } from '../mixing/sendBuses';
+import { defaultTrackSendForType, recipeForStyle } from '../mixing/genreMixPresets';
+import type { MusicStyle, TrackEffectsConfig, TrackType } from '@common/types';
 
 // @ts-ignore - Virtual module provided by plugin
 import bundledWorkletCode from 'bundled-worklet.js';
 
 const DEFAULT_SOUNDFONT_PATH = 'soundfonts/MuseScore_General.sf3';
 const DEFAULT_SOUNDBANK_ID = 'melodex-general-midi';
+const EXTRA_SOUNDBANKS: Array<{ id: string; path: string; offset: number }> = [
+  { id: 'generaluser-gs', path: 'soundfonts/GeneralUser-GS.sf2', offset: 128 },
+  { id: 'sonatina-symphonic', path: 'soundfonts/Sonatina_Symphonic.sf2', offset: 256 },
+  { id: 'indian-percussion', path: 'soundfonts/Indian_Dhol_Tabla_Harmonium.sf2', offset: 384 }
+];
 const MIN_SCHEDULE_AHEAD_SECONDS = 0.001;
 const SOUNDFONT_LOAD_TIMEOUT_MS = 15_000;
 const WORKLET_PROCESSOR_NAME = 'melodex-soundfont-processor';
+const SOUND_FONT_CHANNEL_COUNT = 16;
+const FX_OUTPUT_INDEX = 16;
 
 let workletBlobUrl: string | null = null;
 
@@ -53,7 +63,8 @@ interface WorkletResponse {
 interface SoundfontRuntime {
   context: WorkletCapableContext;
   node: AudioWorkletNode;
-  masterGain: GainNode;
+  channelOutputs: Map<number, GainNode>;
+  effectsOutput: GainNode;
   configuredChannels: Map<number, SoundfontEngineInstrument>;
   pendingRequests: Map<string, PendingRequest>;
   readyPromise: Promise<void>;
@@ -152,10 +163,11 @@ function createWorkletNode(context: BaseAudioContext): AudioWorkletNode {
   try {
     const node = new AudioWorkletNode(context, WORKLET_PROCESSOR_NAME, {
       numberOfInputs: 0,
-      numberOfOutputs: 1,
-      outputChannelCount: [2],
+      numberOfOutputs: SOUND_FONT_CHANNEL_COUNT + 1,
+      outputChannelCount: Array.from({ length: SOUND_FONT_CHANNEL_COUNT + 1 }, () => 2),
       processorOptions: {
         enableEffects: true,
+        splitChannels: true,
         initialTime: context.currentTime
       }
     });
@@ -264,19 +276,19 @@ function postEvent(runtime: SoundfontRuntime, type: string, payload: Record<stri
   });
 }
 
-async function loadSoundfontBytes(): Promise<ArrayBuffer> {
+async function loadSoundfontBytes(path: string): Promise<ArrayBuffer> {
   if (window.electron?.app.readAssetFile) {
-    const file = await window.electron.app.readAssetFile(DEFAULT_SOUNDFONT_PATH);
+    const file = await window.electron.app.readAssetFile(path);
     const soundBankBuffer = file.slice().buffer;
     console.info('[SoundfontEngine] Loaded SoundFont from filesystem bridge', {
-      relativePath: DEFAULT_SOUNDFONT_PATH,
+      relativePath: path,
       bytes: file.byteLength
     });
 
     return soundBankBuffer;
   }
 
-  const fetchPath = `/${DEFAULT_SOUNDFONT_PATH}`;
+  const fetchPath = `/${path}`;
   const response = await fetch(fetchPath);
 
   if (!response.ok) {
@@ -319,12 +331,20 @@ function runtimeForContext(context: WorkletCapableContext): Promise<SoundfontRun
     await ensureWorkletModule(context);
 
     const node = createWorkletNode(context);
-    const masterGain = context.createGain();
-    masterGain.gain.value = 1.8;
-    node.connect(masterGain);
-
     const masterBus = getMasterBus(context);
-    masterGain.connect(masterBus.input);
+    const sendBuses = getSendBuses(context);
+    const channelOutputs = new Map<number, GainNode>();
+    for (let channel = 0; channel < SOUND_FONT_CHANNEL_COUNT; channel += 1) {
+      const gain = context.createGain();
+      gain.gain.value = 1;
+      node.connect(gain, channel, 0);
+      channelOutputs.set(channel, gain);
+    }
+
+    const effectsOutput = context.createGain();
+    effectsOutput.gain.value = 1;
+    node.connect(effectsOutput, FX_OUTPUT_INDEX, 0);
+    effectsOutput.connect(masterBus.input);
     masterBus.finalGain.connect(context.destination);
     console.info('[SoundfontEngine] Connected worklet to masterBus');
 
@@ -338,7 +358,8 @@ function runtimeForContext(context: WorkletCapableContext): Promise<SoundfontRun
     const runtime: SoundfontRuntime = {
       context,
       node,
-      masterGain,
+      channelOutputs,
+      effectsOutput,
       configuredChannels: new Map<number, SoundfontEngineInstrument>(),
       pendingRequests: new Map<string, PendingRequest>(),
       readyPromise,
@@ -351,7 +372,7 @@ function runtimeForContext(context: WorkletCapableContext): Promise<SoundfontRun
 
     await withTimeout(runtime.readyPromise, 'Initializing AudioWorklet processor');
 
-    const soundBankBuffer = await loadSoundfontBytes();
+    const soundBankBuffer = await loadSoundfontBytes(DEFAULT_SOUNDFONT_PATH);
     const bytes = soundBankBuffer.byteLength;
 
     await postRequest(
@@ -371,6 +392,34 @@ function runtimeForContext(context: WorkletCapableContext): Promise<SoundfontRun
       bytes
     });
 
+    for (const bank of EXTRA_SOUNDBANKS) {
+      try {
+        const extraBuffer = await loadSoundfontBytes(bank.path);
+        await postRequest(
+          runtime,
+          'loadSoundBank',
+          {
+            bankOffset: bank.offset,
+            soundBankBuffer: extraBuffer,
+            soundBankId: bank.id
+          },
+          `Loading SoundFont ${bank.id}`,
+          [extraBuffer]
+        );
+        console.info('[SoundfontEngine] Optional SoundFont loaded', {
+          soundBankId: bank.id,
+          path: bank.path,
+          offset: bank.offset
+        });
+      } catch (error) {
+        console.warn('[SoundfontEngine] Optional SoundFont missing; continuing with defaults', {
+          soundBankId: bank.id,
+          path: bank.path,
+          error
+        });
+      }
+    }
+
     return runtime;
   })();
 
@@ -387,8 +436,20 @@ class SoundfontEngine {
   private loadFailed = false;
   private loadError: string | null = null;
 
+  private trackOutputCache = new WeakMap<BaseAudioContext, Map<string, GainNode>>();
+
   private async getRuntime(): Promise<SoundfontRuntime> {
     return runtimeForContext(getAudioContext());
+  }
+
+  private outputCacheForContext(context: BaseAudioContext): Map<string, GainNode> {
+    const cached = this.trackOutputCache.get(context);
+    if (cached) {
+      return cached;
+    }
+    const next = new Map<string, GainNode>();
+    this.trackOutputCache.set(context, next);
+    return next;
   }
 
   async isLoaded(): Promise<boolean> {
@@ -474,6 +535,49 @@ class SoundfontEngine {
       });
       throw error;
     }
+  }
+
+  async getTrackOutputNode(
+    trackId: string,
+    channel: number,
+    trackType: TrackType,
+    effects?: TrackEffectsConfig,
+    style?: MusicStyle
+  ): Promise<GainNode> {
+    const runtime = await this.getRuntime();
+    const context = runtime.context;
+    const cache = this.outputCacheForContext(context);
+    const cacheKey = `${trackId}:${channel}`;
+    const existing = cache.get(cacheKey);
+    if (existing) {
+      return existing;
+    }
+
+    const channelOutput = runtime.channelOutputs.get(channel);
+    if (!channelOutput) {
+      throw new Error(`Missing soundfont channel output for channel ${channel}.`);
+    }
+
+    const recipe = recipeForStyle(style);
+    const defaults = defaultTrackSendForType(recipe, trackType);
+    const sendBuses = getSendBuses(context);
+
+    const dryGain = context.createGain();
+    dryGain.gain.value = 1;
+
+    const reverbSend = context.createGain();
+    reverbSend.gain.value = Math.max(0, Math.min(1, effects?.reverb ?? defaults.reverb));
+    const delaySend = context.createGain();
+    delaySend.gain.value = Math.max(0, Math.min(1, effects?.delay ?? defaults.delay));
+
+    channelOutput.connect(dryGain);
+    channelOutput.connect(reverbSend);
+    channelOutput.connect(delaySend);
+    reverbSend.connect(sendBuses.reverbInput);
+    delaySend.connect(sendBuses.delayInput);
+
+    cache.set(cacheKey, dryGain);
+    return dryGain;
   }
 
   async noteOn(
