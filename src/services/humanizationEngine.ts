@@ -1,13 +1,5 @@
 import type { MidiNoteEvent, TrackType } from '../common/types';
-import {
-  applyGrooveHumanization,
-  applySwing,
-  applyMicrotiming,
-  applyVelocityHumanization,
-  deterministicRange,
-  deterministicUnit,
-  type GroovePatternType
-} from '../musicEngine/grooveHumanizer';
+import { applySwing, deterministicRange } from '../musicEngine/grooveHumanizer';
 import { PUNJABI_GROOVE } from '../music/punjabiGrooveEngine';
 
 export type GrooveTemplate = 'lofi' | 'house' | 'trap' | 'punjabi' | 'none';
@@ -216,7 +208,9 @@ function applyTimingHumanization(
 
   return notes.map((note, index) => {
     const noteSeed = `${seed}:timing:${index}:${note.midi}`;
-    const offset = deterministicRange(noteSeed, minBeats, maxBeats) * (Math.random() - 0.5) * 2;
+    const polarity = deterministicRange(`${noteSeed}:polarity`, -1, 1);
+    const magnitude = deterministicRange(`${noteSeed}:magnitude`, minBeats, maxBeats);
+    const offset = magnitude * polarity;
     
     return {
       ...note,
@@ -349,7 +343,7 @@ export function humanizeMidi(
   options: HumanizeOptions
 ): MidiNoteEvent[] {
   const { trackType, bpm, seed, grooveTemplate } = options;
-  const seedBase = seed ?? `humanize:${Date.now()}`;
+  const seedBase = seed ?? 'humanize:default';
 
   if (notes.length === 0) {
     return notes;
@@ -389,7 +383,7 @@ export function applyHumanization(
   template?: string,
   seed?: string
 ): MidiNoteEvent[] {
-  const effectiveSeed = seed ?? `humanize:${Date.now()}:${Math.random()}`;
+  const effectiveSeed = seed ?? `humanize:${trackType}:${bpm}:${notes.length}`;
   const templateGroove: GrooveTemplate =
     template === 'lofi' ? 'lofi' : template === 'hiphop' ? 'trap' : template === 'punjabi' ? 'punjabi' : 'none';
   
