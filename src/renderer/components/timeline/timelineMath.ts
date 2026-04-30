@@ -56,20 +56,26 @@ export function getGridResolution(zoomLevel: number): GridResolution {
   return GridResolution.QUARTER_BEAT;
 }
 
-export function pixelsPerBar(zoomLevel: number): number {
-  return BEATS_PER_BAR * PX_PER_BEAT * zoomLevel;
+export function projectBeatsPerBar(project: Pick<MusicProject, 'timeSignature'> | null | undefined): number {
+  if (!project) return BEATS_PER_BAR;
+  return parseTimeSignature(project.timeSignature ?? '4/4').beatsPerBar;
+}
+
+export function pixelsPerBar(zoomLevel: number, beatsPerBar: number = BEATS_PER_BAR): number {
+  return beatsPerBar * PX_PER_BEAT * zoomLevel;
 }
 
 export function resolutionToBarStep(project: MusicProject, resolution: GridResolution): number {
+  const b = projectBeatsPerBar(project);
   switch (resolution) {
     case GridResolution.BAR:
       return 1;
     case GridResolution.BEAT:
-      return 1 / BEATS_PER_BAR;
+      return 1 / b;
     case GridResolution.HALF_BEAT:
-      return 1 / (BEATS_PER_BAR * 2);
+      return 1 / (b * 2);
     case GridResolution.QUARTER_BEAT:
-      return 1 / (BEATS_PER_BAR * 4);
+      return 1 / (b * 4);
   }
 }
 
@@ -86,9 +92,10 @@ export function pixelsPerResolution(
   zoomLevel: number,
   resolution: GridResolution
 ): number {
+  const bbp = projectBeatsPerBar(project);
   switch (resolution) {
     case GridResolution.BAR:
-      return pixelsPerBar(zoomLevel);
+      return pixelsPerBar(zoomLevel, bbp);
     case GridResolution.BEAT:
       return pixelsPerBeat(project, zoomLevel);
     case GridResolution.HALF_BEAT:
@@ -117,8 +124,8 @@ export function getAdaptiveGridResolution(
   viewportWidth: number
 ): GridResolution {
   const pxPerBeat = PX_PER_BEAT * zoomLevel;
-  
-  if (pxPerBeat * BEATS_PER_BAR >= 24) {
+  const b = projectBeatsPerBar(project);
+  if (pxPerBeat * b >= 24) {
     return GridResolution.QUARTER_BEAT;
   }
   if (pxPerBeat * 2 >= 24) {
@@ -131,27 +138,27 @@ export function getAdaptiveGridResolution(
 }
 
 export function totalTimelineWidth(project: MusicProject, zoomLevel: number, totalBars = getProjectLength(project) + 32): number {
-  return totalBars * pixelsPerBar(zoomLevel);
+  return totalBars * pixelsPerBar(zoomLevel, projectBeatsPerBar(project));
 }
 
-export function barToX(barStart: number, zoomLevel: number): number {
-  return (barStart - 1) * pixelsPerBar(zoomLevel);
+export function barToX(barStart: number, zoomLevel: number, beatsPerBar: number = BEATS_PER_BAR): number {
+  return (barStart - 1) * pixelsPerBar(zoomLevel, beatsPerBar);
 }
 
-export function barLengthToWidth(barLength: number, zoomLevel: number): number {
-  return barLength * pixelsPerBar(zoomLevel);
+export function barLengthToWidth(barLength: number, zoomLevel: number, beatsPerBar: number = BEATS_PER_BAR): number {
+  return barLength * pixelsPerBar(zoomLevel, beatsPerBar);
 }
 
-export function xToBar(x: number, zoomLevel: number): number {
+export function xToBar(x: number, zoomLevel: number, beatsPerBar: number = BEATS_PER_BAR): number {
   const pxPerBeat = PX_PER_BEAT * zoomLevel;
   const beat = x / pxPerBeat;
-  return Math.floor(beat / BEATS_PER_BAR) + 1;
+  return Math.floor(beat / beatsPerBar) + 1;
 }
 
-export function xToBarPosition(x: number, zoomLevel: number): number {
+export function xToBarPosition(x: number, zoomLevel: number, beatsPerBar: number = BEATS_PER_BAR): number {
   const pxPerBeat = PX_PER_BEAT * zoomLevel;
   const beat = x / pxPerBeat;
-  return beat / BEATS_PER_BAR + 1;
+  return beat / beatsPerBar + 1;
 }
 
 export function snapBar(
@@ -160,11 +167,11 @@ export function snapBar(
   zoomLevel: number = 1
 ): number {
   const step = gridSize;
-  return Math.max(0, Number((Math.round(rawBar / step) * step).toFixed(4)));
+  return Number((Math.round(rawBar / step) * step).toFixed(4));
 }
 
 export function snapBarToGrid(bar: number, gridSizeBars: number): number {
-  return Math.max(0, snapBar(bar, gridSizeBars as GridSize));
+  return Math.max(1, snapBar(bar, gridSizeBars as GridSize));
 }
 
 export interface VisibleBarRange {
@@ -181,9 +188,10 @@ export function visibleBarRange(
   scrollLeft: number,
   viewportWidth: number,
   totalBars: number,
-  zoomLevel: number
+  zoomLevel: number,
+  beatsPerBar: number = BEATS_PER_BAR
 ): VisibleBarRange {
-  const barWidth = pixelsPerBar(zoomLevel);
+  const barWidth = pixelsPerBar(zoomLevel, beatsPerBar);
   const overscanBars = 2;
   const startBar = Math.max(1, Math.floor(scrollLeft / barWidth) + 1 - overscanBars);
   const endBar = Math.min(
