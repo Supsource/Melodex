@@ -15,6 +15,7 @@ class MelodexSoundfontProcessor extends AudioWorkletProcessor {
       initialTime: currentTime,
       ...processorOptions
     });
+    this.splitChannels = Boolean(processorOptions.splitChannels);
     this.eventOrder = 0;
     this.scheduledEvents = [];
 
@@ -161,17 +162,78 @@ class MelodexSoundfontProcessor extends AudioWorkletProcessor {
   }
 
   process(_inputs, outputs) {
-    const output = outputs[0];
-    const left = output?.[0];
-    const right = output?.[1];
+    const primary = outputs[0];
+    const left = primary?.[0];
+    const right = primary?.[1];
 
     if (!left || !right) {
       return true;
     }
 
-    left.fill(0);
-    right.fill(0);
-    this.renderPendingEvents(currentTime, left, right);
+    if (!this.splitChannels || outputs.length < 17) {
+      left.fill(0);
+      right.fill(0);
+      this.renderPendingEvents(currentTime, left, right);
+      return true;
+    }
+
+    const separateChannels = [];
+    for (let i = 0; i < 16; i += 1) {
+      const out = outputs[i];
+      const l = out?.[0];
+      const r = out?.[1];
+      if (!l || !r) {
+        return true;
+      }
+      l.fill(0);
+      r.fill(0);
+      separateChannels.push([l, r]);
+    }
+
+    const fxOutput = outputs[16];
+    const effectsLeft = fxOutput?.[0];
+    const effectsRight = fxOutput?.[1];
+    if (!effectsLeft || !effectsRight) {
+      return true;
+    }
+    effectsLeft.fill(0);
+    effectsRight.fill(0);
+
+    const blockStartTime = currentTime;
+    const blockDuration = left.length / sampleRate;
+    const blockEndTime = blockStartTime + blockDuration;
+    let renderOffset = 0;
+
+    while (this.scheduledEvents.length > 0 && this.scheduledEvents[0].time <= blockEndTime) {
+      const nextEventTime = Math.max(blockStartTime, this.scheduledEvents[0].time);
+      const nextOffset = Math.min(
+        left.length,
+        Math.max(renderOffset, Math.round((nextEventTime - blockStartTime) * sampleRate))
+      );
+      const renderCount = nextOffset - renderOffset;
+
+      if (renderCount > 0) {
+        this.synth.processSplit(separateChannels, effectsLeft, effectsRight, renderOffset, renderCount);
+        renderOffset = nextOffset;
+      }
+
+      while (
+        this.scheduledEvents.length > 0 &&
+        this.scheduledEvents[0].time <= blockStartTime + renderOffset / sampleRate + IMMEDIATE_EVENT_EPSILON_SECONDS
+      ) {
+        this.scheduledEvents.shift().action();
+      }
+    }
+
+    if (renderOffset < left.length) {
+      this.synth.processSplit(
+        separateChannels,
+        effectsLeft,
+        effectsRight,
+        renderOffset,
+        left.length - renderOffset
+      );
+    }
     return true;
   }
 }
