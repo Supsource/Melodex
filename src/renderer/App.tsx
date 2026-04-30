@@ -63,6 +63,25 @@ function readCopilotVisibility(): boolean {
   }
 }
 
+function sanitizeNotesForClip(clip: MidiClip, notes: MidiClip['notes']): MidiClip['notes'] {
+  const clipStartRaw = typeof clip.startBeat === 'number' ? clip.startBeat / 4 : clip.startBar - 1;
+  const clipLengthRaw = typeof clip.lengthBeats === 'number' ? clip.lengthBeats / 4 : clip.lengthBars;
+  const clipStart = Math.max(0, clipStartRaw);
+  const clipEnd = clipStart + Math.max(0.0001, clipLengthRaw);
+  return filterValidNotes(notes)
+    .map((note) => {
+      const safeDuration = Math.max(0.03125, note.duration);
+      const maxStart = Math.max(clipStart, clipEnd - safeDuration);
+      const safeTime = Math.min(maxStart, Math.max(clipStart, note.time));
+      return {
+        ...note,
+        time: Number(safeTime.toFixed(6)),
+        duration: Number(safeDuration.toFixed(6))
+      };
+    })
+    .sort((a, b) => a.time - b.time || a.midi - b.midi);
+}
+
 export default function App() {
   const addTrack = useAppStore((state) => state.addTrack);
   const appInfo = useAppStore((state) => state.appInfo);
@@ -136,7 +155,7 @@ export default function App() {
     ? currentProject?.tracks.find((track) => track.id === activeClipTrackId) ?? null
     : null;
   const activeClip = activeClipId && activeClipTrack
-    ? activeClipTrack.midiData?.clips.find((clip) => clip.id === activeClipId) ?? null
+    ? getTrackClips(activeClipTrack).find((clip) => clip.id === activeClipId) ?? null
     : null;
 
   const selectEditorTargetTrack = (trackId: string) => {
@@ -527,15 +546,16 @@ export default function App() {
               ...track,
               midiData: {
                 ...(track.midiData ?? {}),
-                clips: (track.midiData?.clips ?? []).map((clip) =>
-                  clip.id !== clipId
-                    ? clip
-                    : {
-                        ...clip,
-                        notes,
-                        updatedAt: new Date().toISOString()
-                      }
-                )
+                clips: (track.midiData?.clips ?? []).map((clip) => {
+                  if (clip.id !== clipId) {
+                    return clip;
+                  }
+                  return {
+                    ...clip,
+                    notes: sanitizeNotesForClip(clip, notes),
+                    updatedAt: new Date().toISOString()
+                  };
+                })
               }
             }
       )
@@ -853,6 +873,12 @@ export default function App() {
                       : 'Play this clip in isolation (this track’s instrument only)'
                   }
                   onUpdateNotes={(notes) => handleUpdateClipNotes(activeClipTrack.id, activeClip.id, notes)}
+                  onRequestGenerate={() => {
+                    setCopilotOpen(true);
+                    setStatusLine(
+                      `Tell the copilot how to (re)generate the ${activeClip.section} clip on ${activeClipTrack.name}.`
+                    );
+                  }}
                   onSelectTargetTrack={selectEditorTargetTrack}
                   timeSignature={currentProject.timeSignature ?? '4/4'}
                   track={activeClipTrack}
