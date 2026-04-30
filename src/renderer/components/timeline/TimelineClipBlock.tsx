@@ -29,6 +29,7 @@ const useWaveformData = (trackId: string | undefined): number[] | undefined => {
 interface TimelineClipBlockProps {
   clip: MidiClip;
   trackColor?: string;
+  beatsPerBar?: number;
   isGhost?: boolean;
   isMoving: boolean;
   isSelected: boolean;
@@ -42,23 +43,11 @@ interface TimelineClipBlockProps {
   zoomLevel: number;
 }
 
-function getClipColor(trackColor?: string, section?: MidiClip['section']): string {
-  if (!trackColor) {
-    return '#7C3AED';
+function getClipBaseColor(trackColor?: string): string {
+  if (trackColor && /^#?[0-9A-Fa-f]{6}$/.test(trackColor.replace('#', ''))) {
+    return trackColor.startsWith('#') ? trackColor : `#${trackColor}`;
   }
-  if (section === 'intro') {
-    return '#5e7697';
-  }
-  if (section === 'chorus') {
-    return '#6f9460';
-  }
-  if (section === 'bridge') {
-    return '#9a7a57';
-  }
-  if (section === 'outro') {
-    return '#736989';
-  }
-  return trackColor;
+  return '#6b7380';
 }
 
 const CLIP_PREVIEW_MAX_NOTES = 120;
@@ -133,15 +122,16 @@ const AudioWaveformPreview = memo(function AudioWaveformPreview({
   trackColor: string | undefined;
   waveformData: number[] | undefined;
 }) {
-  const accent = trackColor || '#8b5cf6';
-  const hash = trackColor?.split('').reduce((a, c) => a + c.charCodeAt(0), 0) || 0;
-  const data = waveformData && waveformData.length > 0 
-    ? waveformData 
-    : Array.from({ length: Math.max(1, Math.ceil(lengthBars)) * 4 }, (_, i) => 0.3 + Math.sin(i * 0.7 + hash) * 0.3 + 0.2);
+  const accent = getClipBaseColor(trackColor);
+  const placeholderLen = Math.max(1, Math.ceil(lengthBars)) * 4;
+  const data =
+    waveformData && waveformData.length > 0
+      ? waveformData
+      : Array.from({ length: placeholderLen }, () => 0.42);
   
   return (
     <svg viewBox="0 0 100 3" className="h-full w-full" preserveAspectRatio="none">
-      <path d="M0 1.5 H100" stroke="rgba(255,255,255,0.3)" strokeWidth="1" fill="none" />
+      <path d="M0 1.5 H100" stroke="var(--timeline-waveform-line, rgba(255,255,255,0.28))" strokeWidth="1" fill="none" />
       {data.map((peak, i) => {
         const x = (i / data.length) * 100;
         const height = Math.max(0.15, peak * 1.2);
@@ -188,6 +178,7 @@ const AudioWaveformPreviewWithData = memo(function AudioWaveformPreviewWithData(
 export const TimelineClipBlock = memo(function TimelineClipBlock({
   clip,
   trackColor,
+  beatsPerBar = BEATS_PER_BAR,
   isGhost = false,
   isMoving,
   isSelected,
@@ -203,20 +194,16 @@ export const TimelineClipBlock = memo(function TimelineClipBlock({
   const lastAiEditAt = useTimelineStore((s) => s.lastAiEditAt);
 
   const pixelsPerBeat = PX_PER_BEAT * zoomLevel;
-  const beatsPerBar = BEATS_PER_BAR;
   const clipLeft = (clip.startBar - 1) * beatsPerBar * pixelsPerBeat;
   const clipLengthBeats = clip.lengthBars * beatsPerBar;
   const clipWidth = Math.max(pixelsPerBeat, clipLengthBeats * pixelsPerBeat);
   const clickTimerRef = useRef<number | null>(null);
 
-  const baseColor = getClipColor(trackColor, clip.section);
-  const lighterColor = hexToRgba(baseColor, 0.35);
-  const gradientColor = hexToRgba(baseColor, 0.45);
+  const baseColor = getClipBaseColor(trackColor);
+  const fillRgb = hexToRgba(baseColor, isSelected ? 0.5 : 0.42);
 
   const energy = typeof clip.energy === 'number' ? clip.energy : defaultClipEnergyFromSection(clip.section);
-  const energyFilter = isSelected
-    ? `brightness(${0.82 + energy * 0.28}) saturate(${0.88 + energy * 0.42})`
-    : `brightness(${0.72 + energy * 0.32}) saturate(${0.78 + energy * 0.48})`;
+  const energyFilter = `brightness(${0.94 + energy * 0.08}) saturate(${0.92 + energy * 0.1})`;
 
   const aiSessionTtlMs = 90_000;
   const sessionActive =
@@ -244,6 +231,7 @@ export const TimelineClipBlock = memo(function TimelineClipBlock({
   return (
     <div
       data-clip-block="true"
+      data-clip-id={clip.id}
       onClick={(event) => {
         event.stopPropagation();
 
@@ -266,43 +254,41 @@ export const TimelineClipBlock = memo(function TimelineClipBlock({
       }}
       onPointerDown={isGhost ? undefined : onMoveStart}
       onContextMenu={isGhost ? undefined : onContextMenu}
-      className={`absolute z-10 overflow-hidden rounded-[6px] border ${
+      className={`absolute z-10 overflow-hidden rounded-[4px] border ${
         isGhost
-          ? 'pointer-events-none border-white/10'
+          ? 'pointer-events-none border-white/[0.08]'
           : isSelected
-            ? 'border-sky-400/55 shadow-[0_0_0_1px_rgba(56,189,248,0.35)]'
-            : 'border-white/[0.08] shadow-[0_1px_2px_rgba(0,0,0,0.4)]'
-      } ${
-        isAiTouched && sessionActive && !isGhost
-          ? 'shadow-[0_0_16px_rgba(234,179,8,0.22)]'
-          : ''
+            ? 'border-[rgba(148,163,184,0.45)] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]'
+            : 'border-[var(--timeline-border-subtle,rgba(255,255,255,0.08))]'
+      } ${isGhost ? '' : 'shadow-[0_1px_0_rgba(0,0,0,0.45)]'} ${
+        isAiTouched && sessionActive && !isGhost ? 'ring-1 ring-[rgba(234,179,8,0.25)]' : ''
       }`}
       style={{
         top: '5px',
         bottom: '5px',
         left: `${clipLeft}px`,
         width: `${clipWidth}px`,
-        background: isGhost ? undefined : `linear-gradient(to bottom, ${gradientColor}, ${lighterColor})`,
+        backgroundColor: isGhost ? undefined : fillRgb,
         opacity: isGhost ? 0.34 : clipOpacity,
         borderStyle: isGhost ? 'dashed' : undefined,
         filter: isGhost ? undefined : energyFilter,
         transition: transitionStyle,
-        transform: !isGhost && isSelected && !isMoving ? 'scale(1.01)' : undefined
+        transform: undefined
       }}
       title={clip.pattern !== 'audio' ? clip.pattern : undefined}
     >
       {clip.lengthBars >= 2 ? (
         <>
           <div className="flex items-center gap-1 px-[6px] pt-[6px]">
-            <span className="rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-[0.08em] bg-black/30 text-white/90" style={{ opacity: 0.7 }}>
-              {clip.pattern === 'audio' ? '🎵' : clip.section}
+            <span className="rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-[0.08em] bg-black/35 text-white/88" style={{ opacity: 0.85 }}>
+              {clip.pattern === 'audio' ? 'Audio' : clip.section}
             </span>
           </div>
         </>
       ) : (
         <div className="flex h-full items-center justify-center">
-          <span className="rounded bg-black/30 px-1 py-0.5 text-[10px] font-semibold uppercase tracking-[0.08em] text-white/90">
-            {clip.pattern === 'audio' ? '🎵' : clip.section?.slice(0, 1) || '?'}
+          <span className="rounded bg-black/35 px-1 py-0.5 text-[10px] font-semibold uppercase tracking-[0.08em] text-white/88">
+            {clip.pattern === 'audio' ? 'Au' : clip.section?.slice(0, 1) || '?'}
           </span>
         </div>
       )}

@@ -5,6 +5,7 @@ import type { Section } from '@common/types';
 import {
   BEATS_PER_BAR,
   LANE_INSET_PX,
+  MAX_VISIBLE_GRID_LINES,
   PX_PER_BEAT,
   RULER_HEIGHT_PX
 } from './timelineMath';
@@ -15,65 +16,99 @@ interface TimelineGridProps {
   gridSize: GridSize;
   focusedSectionId: string | null;
   arrangement: Section[];
+  beatsPerBar?: number;
 }
 
-const BACKGROUND_COLOR = '#0e0e0e';
+const BACKGROUND_COLOR = 'var(--timeline-grid-bg, #0f1216)';
 
 const SECTION_HIGHLIGHT_COLORS: Record<string, string> = {
-  intro: 'rgba(148, 163, 184, 0.1)',
-  verse: 'rgba(96, 165, 250, 0.1)',
-  chorus: 'rgba(74, 222, 128, 0.1)',
-  bridge: 'rgba(251, 191, 36, 0.09)',
-  outro: 'rgba(148, 163, 184, 0.08)',
-  build: 'rgba(251, 146, 60, 0.1)',
-  break: 'rgba(56, 189, 248, 0.09)'
+  intro: 'var(--timeline-section-intro)',
+  verse: 'var(--timeline-section-verse)',
+  chorus: 'var(--timeline-section-chorus)',
+  bridge: 'var(--timeline-section-bridge)',
+  outro: 'var(--timeline-section-outro)',
+  build: 'var(--timeline-section-build)',
+  break: 'var(--timeline-section-break)'
 };
 
-const BAR_LINE = 'rgba(255,255,255,0.22)';
-const BEAT_LINE = 'rgba(255,255,255,0.1)';
-const SUB_LINE = 'rgba(255,255,255,0.045)';
-const SECTION_DIVIDER = 'rgba(255,255,255,0.18)';
+/** Match arrangement hierarchy to ruler tick density (see TimeRuler.showBeatTicks). */
+const MIN_PIXELS_PER_BEAT_FOR_BEAT_LINES = 18;
+const MIN_PIXEL_STEP_FOR_FINE_GRID = 7;
 
-function lineColorForBeatPosition(beatPos: number): string {
-  const modBar = beatPos % BEATS_PER_BAR;
-  if (Math.abs(modBar) < 1e-4 || Math.abs(modBar - BEATS_PER_BAR) < 1e-4) {
-    return BAR_LINE;
-  }
-  const modBeat = beatPos % 1;
-  if (Math.abs(modBeat) < 1e-4 || Math.abs(modBeat - 1) < 1e-4) {
-    return BEAT_LINE;
-  }
-  return SUB_LINE;
-}
+const BAR_LINE = 'rgba(255,255,255,0.16)';
+const BEAT_LINE = 'rgba(255,255,255,0.065)';
+const SUB_LINE = 'rgba(255,255,255,0.032)';
+const SECTION_DIVIDER = 'rgba(255,255,255,0.14)';
 
 export function TimelineGrid({
   totalBars,
   zoomLevel,
   gridSize,
   focusedSectionId,
-  arrangement
+  arrangement,
+  beatsPerBar = BEATS_PER_BAR
 }: TimelineGridProps) {
   const pixelsPerBeat = PX_PER_BEAT * zoomLevel;
-  const pixelsPerBar = BEATS_PER_BAR * pixelsPerBeat;
-  const totalBeats = totalBars * BEATS_PER_BAR;
+  const pixelsPerBar = beatsPerBar * pixelsPerBeat;
+  const totalBeats = totalBars * beatsPerBar;
   const timelineWidth = totalBeats * pixelsPerBeat;
 
-  const stepBeats = Math.max(1 / 64, gridSize * BEATS_PER_BAR);
-  const minStepPx = stepBeats * pixelsPerBeat;
-  const renderStepBeats = minStepPx < 2 ? Math.max(stepBeats, 1) : stepBeats;
+  /** Edit snap size in beats (unchanged semantics elsewhere — only rendering). */
+  const fineStepBeats = Math.max(1 / 64, gridSize * beatsPerBar);
+  const fineStepPx = fineStepBeats * pixelsPerBeat;
+
+  type Tier = 'bar' | 'beat' | 'fine';
+  const rank: Record<Tier, number> = { bar: 3, beat: 2, fine: 1 };
 
   const verticalLines = useMemo(() => {
-    const lines: { x: number; color: string }[] = [];
-    for (let b = 0; b <= totalBeats + 1e-6; b += renderStepBeats) {
-      const rounded = Math.round(b * 10000) / 10000;
-      const x = rounded * pixelsPerBeat;
-      if (x > timelineWidth + 1) {
-        break;
+    const linesByBeat = new Map<number, Tier>();
+
+    const mark = (beatPos: number, tier: Tier) => {
+      const rounded = Math.round(beatPos * 10000) / 10000;
+      const prev = linesByBeat.get(rounded);
+      if (!prev || rank[tier] > rank[prev]) {
+        linesByBeat.set(rounded, tier);
       }
-      lines.push({ x, color: lineColorForBeatPosition(rounded) });
+    };
+
+    for (let bt = 0; bt <= totalBeats + 1e-6; bt += beatsPerBar) {
+      mark(bt, 'bar');
     }
+
+    if (pixelsPerBeat >= MIN_PIXELS_PER_BEAT_FOR_BEAT_LINES) {
+      for (let bt = 0; bt <= totalBeats + 1e-6; bt += 1) {
+        const rounded = Math.round(bt * 10000) / 10000;
+        const mod = ((rounded % beatsPerBar) + beatsPerBar) % beatsPerBar;
+        if (mod > 1e-4) {
+          mark(rounded, 'beat');
+        }
+      }
+    }
+
+    if (fineStepPx >= MIN_PIXEL_STEP_FOR_FINE_GRID) {
+      const maxK = Math.min(
+        Math.ceil(totalBeats / fineStepBeats) + 2,
+        MAX_VISIBLE_GRID_LINES * 3
+      );
+      for (let k = 0; k < maxK; k++) {
+        const b = k * fineStepBeats;
+        if (b > totalBeats + 1e-5) break;
+        const rounded = Math.round(b * 10000) / 10000;
+        mark(rounded, 'fine');
+      }
+    }
+
+    const lines: { x: number; color: string }[] = [];
+    for (const [rounded, tier] of [...linesByBeat.entries()].sort((a, c) => a[0] - c[0])) {
+      const x = rounded * pixelsPerBeat;
+      if (x > timelineWidth + 1) continue;
+      const color =
+        tier === 'bar' ? BAR_LINE : tier === 'beat' ? BEAT_LINE : SUB_LINE;
+      lines.push({ x, color });
+    }
+
     return lines;
-  }, [pixelsPerBeat, renderStepBeats, timelineWidth, totalBeats]);
+  }, [beatsPerBar, fineStepBeats, fineStepPx, pixelsPerBeat, timelineWidth, totalBeats]);
 
   const sectionBoundaries = useMemo(() => {
     const sorted = [...arrangement].sort((a, c) => a.startBar - c.startBar);
@@ -96,8 +131,8 @@ export function TimelineGrid({
       }}
     >
       {arrangement.map((section) => {
-        const sectionStartBeat = (section.startBar - 1) * BEATS_PER_BAR;
-        const sectionLengthBeats = section.length * BEATS_PER_BAR;
+        const sectionStartBeat = (section.startBar - 1) * beatsPerBar;
+        const sectionLengthBeats = section.length * beatsPerBar;
         const dimmed = Boolean(focusedSectionId && focusedSectionId !== section.id);
 
         return (
@@ -109,7 +144,7 @@ export function TimelineGrid({
               top: `${RULER_HEIGHT_PX}px`,
               width: `${Math.max(pixelsPerBeat, sectionLengthBeats * pixelsPerBeat)}px`,
               bottom: 0,
-              background: `linear-gradient(180deg, ${SECTION_HIGHLIGHT_COLORS[section.type] || 'rgba(255,255,255,0.06)'}, rgba(0,0,0,0))`,
+              backgroundColor: SECTION_HIGHLIGHT_COLORS[section.type] ?? 'rgba(255,255,255,0.035)',
               opacity: dimmed ? 0.5 : 1
             }}
           />

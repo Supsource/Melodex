@@ -3,6 +3,7 @@ import * as Tone from 'tone';
 import { defaultInstrumentForTrackType } from '@common/audio';
 import { barsToSeconds, barsToTransportTime } from '@common/audioRender';
 import { getProjectLength } from '@common/project';
+import { attackReleaseBarsInClipWindow } from '@common/midiSchedule';
 import { clipStart0, filterValidNotes } from '@common/midiViewLayout';
 import type {
   AudioEngineMode,
@@ -363,14 +364,19 @@ class AudioEngine {
 
       let trackNoteCount = 0;
       for (const clip of track.midiData?.clips ?? []) {
-        for (const noteEvent of clip.notes) {
+        for (const noteEvent of filterValidNotes(clip.notes)) {
+          const windowed = attackReleaseBarsInClipWindow(clip, noteEvent);
+          if (!windowed) {
+            continue;
+          }
+          const { attackBars, releaseBars } = windowed;
           const attackEventId = this.transport.schedule((time) => {
             triggerVoiceAttack(voice, noteEvent, project.bpm, time, trackGain);
-          }, barsToTransportTime(noteEvent.time));
+          }, barsToTransportTime(attackBars));
 
           const releaseEventId = this.transport.schedule((time) => {
             triggerVoiceRelease(voice, noteEvent, time);
-          }, barsToTransportTime(noteEvent.time + noteEvent.duration));
+          }, barsToTransportTime(releaseBars));
 
           this.scheduledEventIds.push(attackEventId, releaseEventId);
           totalNotesScheduled++;

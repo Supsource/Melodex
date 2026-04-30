@@ -26,6 +26,7 @@ interface TimeRulerProps {
   arrangement: Section[];
   focusedSectionId: string | null;
   onSectionFocus: (sectionId: string | null) => void;
+  beatsPerBar?: number;
 }
 
 export function TimeRuler({
@@ -35,7 +36,8 @@ export function TimeRuler({
   onSeek,
   arrangement,
   focusedSectionId,
-  onSectionFocus
+  onSectionFocus,
+  beatsPerBar = BEATS_PER_BAR
 }: TimeRulerProps) {
   const playbackLoop = useTimelineStore((s) => s.playbackLoop);
   const setPlaybackLoop = useTimelineStore((s) => s.setPlaybackLoop);
@@ -50,9 +52,9 @@ export function TimeRuler({
   const startClientX = useRef(0);
 
   const pixelsPerBeat = PX_PER_BEAT * zoomLevel;
-  const totalBeats = totalBars * BEATS_PER_BAR;
+  const totalBeats = totalBars * beatsPerBar;
   const totalWidth = totalBeats * pixelsPerBeat;
-  const barWidth = BEATS_PER_BAR * pixelsPerBeat;
+  const barWidth = beatsPerBar * pixelsPerBeat;
   const showBeatTicks = pixelsPerBeat >= 18;
 
   const visibleBarNumbers = Array.from(
@@ -63,17 +65,17 @@ export function TimeRuler({
   const clientXToBar = useCallback(
     (clientX: number, rect: DOMRect) => {
       const x = clientX - rect.left;
-      return Math.max(1, Math.min(totalBars, xToBar(x, zoomLevel)));
+      return Math.max(1, Math.min(totalBars, xToBar(x, zoomLevel, beatsPerBar)));
     },
-    [totalBars, zoomLevel]
+    [beatsPerBar, totalBars, zoomLevel]
   );
 
   const clientXToBarFloat = useCallback(
     (clientX: number, rect: DOMRect) => {
       const x = clientX - rect.left;
-      return Math.max(1, Math.min(totalBars + 1, xToBarPosition(x, zoomLevel)));
+      return Math.max(1, Math.min(totalBars + 1, xToBarPosition(x, zoomLevel, beatsPerBar)));
     },
-    [totalBars, zoomLevel]
+    [beatsPerBar, totalBars, zoomLevel]
   );
 
   useEffect(() => {
@@ -155,7 +157,7 @@ export function TimeRuler({
 
   return (
     <div
-      className="sticky top-0 z-20 border-b border-white/6 bg-[linear-gradient(180deg,#1a1d21,#14171a)]"
+      className="sticky top-0 z-20 border-b border-[var(--timeline-border-subtle,rgba(255,255,255,0.06))] bg-[var(--timeline-header-column,#15181d)]"
       style={{ height: RULER_HEIGHT_PX }}
     >
       <div
@@ -168,8 +170,8 @@ export function TimeRuler({
         }}
       >
         {arrangement.map((section) => {
-          const sectionStartBeat = (section.startBar - 1) * BEATS_PER_BAR;
-          const sectionWidthBeats = section.length * BEATS_PER_BAR;
+          const sectionStartBeat = (section.startBar - 1) * beatsPerBar;
+          const sectionWidthBeats = section.length * beatsPerBar;
           const left = sectionStartBeat * pixelsPerBeat;
           const width = Math.max(pixelsPerBeat, sectionWidthBeats * pixelsPerBeat);
           const isFocused = focusedSectionId === section.id;
@@ -185,7 +187,7 @@ export function TimeRuler({
               }}
               className={`absolute top-0 flex h-full items-center overflow-hidden border-r border-white/[0.07] pl-1.5 pr-1 text-left transition-colors ${
                 isFocused
-                  ? 'bg-sky-500/[0.14] text-sky-100/95'
+                  ? 'bg-white/[0.10] text-foreground'
                   : 'bg-white/[0.04] text-foreground/80 hover:bg-white/[0.07]'
               }`}
               style={{
@@ -225,7 +227,7 @@ export function TimeRuler({
 
         {Array.from({ length: totalBars }, (_, index) => {
           const barNumber = index + 1;
-          const barStartBeat = index * BEATS_PER_BAR;
+          const barStartBeat = index * beatsPerBar;
           const barStartX = barStartBeat * pixelsPerBeat;
           return (
             <div
@@ -234,7 +236,7 @@ export function TimeRuler({
               style={{ left: `${barStartX}px`, width: `${barWidth}px` }}
             >
               {showBeatTicks
-                ? [1, 2, 3].map((beat) => {
+                ? Array.from({ length: Math.max(0, beatsPerBar - 1) }, (_, i) => i + 1).map((beat) => {
                     const beatX = beat * pixelsPerBeat;
                     return (
                       <div
@@ -250,7 +252,7 @@ export function TimeRuler({
         })}
 
         {visibleBarNumbers.map((barNumber) => {
-          const barStartBeat = (barNumber - 1) * BEATS_PER_BAR;
+          const barStartBeat = (barNumber - 1) * beatsPerBar;
           const barStartX = barStartBeat * pixelsPerBeat;
 
           return (

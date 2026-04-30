@@ -15,7 +15,7 @@ import type {
 import { isEditingPrompt, isExplicitNewSongPrompt } from '../musicEngine/actionValidator';
 import { getInstrumentsByGenre, type InstrumentEntry } from '../musicEngine/instrumentPlanner';
 
-const GEMINI_MODEL = 'gemini-2.5-flash';
+const GEMINI_MODELS = ['gemini-2.5-flash', 'gemini-2.5-flash-lite'] as const;
 const ANTHROPIC_MODEL = 'claude-3-5-haiku-latest';
 
 const FALLBACK_INSTRUMENTS: Record<MusicStyle, string[]> = {
@@ -252,6 +252,18 @@ interface ProviderDefinition {
   available: () => boolean;
   name: 'gemini' | 'anthropic';
   run: (prompt: string, currentProject: MusicProject) => Promise<ProviderResult>;
+}
+
+class GeminiRequestError extends Error {
+  status: number;
+  retryAfterMs: number | undefined;
+
+  constructor(message: string, status: number, retryAfterMs?: number) {
+    super(message);
+    this.name = 'GeminiRequestError';
+    this.status = status;
+    this.retryAfterMs = retryAfterMs;
+  }
 }
 
 interface InstrumentIntent {
@@ -1487,60 +1499,93 @@ async function tryGemini(prompt: string, currentProject: MusicProject): Promise<
     throw new Error('GEMINI_API_KEY is not configured.');
   }
 
-  const response = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${encodeURIComponent(apiKey)}`,
-    {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify({
-        systemInstruction: {
-          parts: [{ text: SYSTEM_PROMPT }]
-        },
-        generationConfig: {
-          temperature: 0.78,
-          topP: 0.9,
-          maxOutputTokens: 2048,
-          responseMimeType: 'application/json',
-          // Thinking mode must be explicitly disabled when using JSON response
-          // mode on gemini-2.5-flash; leaving it on causes a 400 INVALID_ARGUMENT.
-          thinkingConfig: {
-            thinkingBudget: 0
-          }
-        },
-        contents: [
-          {
-            role: 'user',
-            parts: [{ text: buildPromptContext(prompt, currentProject) }]
-          }
-        ]
-      })
+  const sleep = (ms: number): Promise<void> => new Promise((resolveSleep) => setTimeout(resolveSleep, ms));
+  const parseRetryAfterMs = (value: string): number | undefined => {
+    const seconds = Number(value);
+    if (Number.isFinite(seconds) && seconds > 0) {
+      return Math.round(seconds * 1000);
     }
+    return undefined;
+  };
+  const parseRetryHintFromMessage = (message: string): number | undefined => {
+    const match = message.match(/retry in\s+([\d.]+)s/i);
+    if (!match?.[1]) {
+      return undefined;
+    }
+    const seconds = Number(match[1]);
+    if (!Number.isFinite(seconds) || seconds <= 0) {
+      return undefined;
+    }
+    return Math.round(seconds * 1000);
+  };
+  const isRetryableGeminiError = (error: unknown): error is GeminiRequestError => (
+    error instanceof GeminiRequestError &&
+    [429, 500, 502, 503, 504].includes(error.status)
   );
 
-  if (!response.ok) {
-    let errorDetail = '';
-    try {
-      const errorBody = await response.json() as { error?: { message?: string; status?: string } };
-      errorDetail = errorBody.error?.message ? ` — ${errorBody.error.message}` : '';
-      console.error('[AI Interpreter] Gemini error body:', errorBody);
-    } catch {
-      // body was not JSON; ignore
+  const callGeminiModel = async (model: string): Promise<ProviderResult> => {
+    const response = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          systemInstruction: {
+            parts: [{ text: SYSTEM_PROMPT }]
+          },
+          generationConfig: {
+            temperature: 0.78,
+            topP: 0.9,
+            maxOutputTokens: 2048,
+            responseMimeType: 'application/json',
+            // Thinking mode must be explicitly disabled when using JSON response
+            // mode on gemini-2.5-flash; leaving it on causes a 400 INVALID_ARGUMENT.
+            thinkingConfig: {
+              thinkingBudget: 0
+            }
+          },
+          contents: [
+            {
+              role: 'user',
+              parts: [{ text: buildPromptContext(prompt, currentProject) }]
+            }
+          ]
+        })
+      }
+    );
+
+    if (!response.ok) {
+      let errorDetail = '';
+      let retryAfterMs: number | undefined;
+      try {
+        const errorBody = await response.json() as { error?: { message?: string; status?: string } };
+        const message = errorBody.error?.message ?? '';
+        errorDetail = message ? ` — ${message}` : '';
+        retryAfterMs = parseRetryHintFromMessage(message);
+        console.error('[AI Interpreter] Gemini error body:', { model, errorBody });
+      } catch {
+        // body was not JSON; ignore
+      }
+
+      const retryAfterHeader = response.headers.get('retry-after');
+      if (retryAfterHeader) {
+        retryAfterMs = parseRetryAfterMs(retryAfterHeader) ?? retryAfterMs;
+      }
+
+      if (response.status === 429) {
+        throw new GeminiRequestError('Gemini request failed with 429 (rate limit or quota exceeded).', 429, retryAfterMs);
+      }
+
+      if (response.status === 400 && errorDetail.toLowerCase().includes('api key')) {
+        throw new GeminiRequestError(`Gemini API key is invalid or expired. Update GEMINI_API_KEY in .env.${errorDetail}`, 400);
+      }
+
+      throw new GeminiRequestError(`Gemini request failed with ${response.status}.${errorDetail}`, response.status, retryAfterMs);
     }
 
-    if (response.status === 429) {
-      throw new Error('Gemini request failed with 429 (rate limit or quota exceeded).');
-    }
-
-    if (response.status === 400 && errorDetail.toLowerCase().includes('api key')) {
-      throw new Error(`Gemini API key is invalid or expired. Update GEMINI_API_KEY in .env.${errorDetail}`);
-    }
-
-    throw new Error(`Gemini request failed with ${response.status}.${errorDetail}`);
-  }
-
-  const payload = await response.json() as {
+    const payload = await response.json() as {
     candidates?: Array<{
       finishReason?: string;
       content?: {
@@ -1550,32 +1595,74 @@ async function tryGemini(prompt: string, currentProject: MusicProject): Promise<
     promptFeedback?: {
       blockReason?: string;
     };
+    };
+
+    const candidate = payload.candidates?.[0];
+    const text = candidate?.content?.parts?.map((part) => part.text ?? '').join('\n').trim();
+
+    if (payload.promptFeedback?.blockReason) {
+      throw new GeminiRequestError(`Gemini blocked the prompt: ${payload.promptFeedback.blockReason}.`, 400);
+    }
+
+    if (!text) {
+      throw new GeminiRequestError('Gemini returned an empty response.', 502);
+    }
+
+    if (candidate?.finishReason && candidate.finishReason !== 'STOP') {
+      console.error('[AI Interpreter] Gemini returned incomplete candidate', {
+        model,
+        finishReason: candidate.finishReason,
+        preview: text.slice(0, 500)
+      });
+      throw new GeminiRequestError(`Gemini response was incomplete (${candidate.finishReason}).`, 502);
+    }
+
+    const parsed = parseStructuredResponse(text, 'gemini');
+
+    return {
+      response: normalizeParsedResponse(parsed, 'gemini', model, currentProject)
+    };
   };
 
-  const candidate = payload.candidates?.[0];
-  const text = candidate?.content?.parts?.map((part) => part.text ?? '').join('\n').trim();
+  const modelErrors: string[] = [];
+  for (const model of GEMINI_MODELS) {
+    const maxAttempts = 3;
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      try {
+        if (attempt > 1) {
+          console.log(`[AI Interpreter] Gemini retry attempt ${attempt}/${maxAttempts} on ${model}.`);
+        }
+        const result = await callGeminiModel(model);
+        if (model !== GEMINI_MODELS[0]) {
+          console.log(`[AI Interpreter] Served Gemini response from secondary model ${model}.`);
+        }
+        return result;
+      } catch (error) {
+        if (isRetryableGeminiError(error) && attempt < maxAttempts) {
+          const baseDelay = 450 * (2 ** (attempt - 1));
+          const jitter = Math.floor(Math.random() * 250);
+          const retryDelay = Math.min(
+            Math.max(error.retryAfterMs ?? (baseDelay + jitter), 300),
+            3000
+          );
+          console.warn(`[AI Interpreter] Gemini ${model} attempt ${attempt}/${maxAttempts} failed with ${error.status}. Retrying in ${retryDelay}ms.`);
+          await sleep(retryDelay);
+          continue;
+        }
 
-  if (payload.promptFeedback?.blockReason) {
-    throw new Error(`Gemini blocked the prompt: ${payload.promptFeedback.blockReason}.`);
+        const errorMessage = error instanceof Error ? error.message : 'Unknown error.';
+        modelErrors.push(`${model}: ${errorMessage}`);
+        if (isRetryableGeminiError(error) && attempt >= maxAttempts) {
+          console.warn(`[AI Interpreter] Gemini ${model} exhausted ${maxAttempts} attempts on ${error.status}. Trying next model in chain.`);
+        }
+        break;
+      }
+    }
   }
 
-  if (!text) {
-    throw new Error('Gemini returned an empty response.');
-  }
-
-  if (candidate?.finishReason && candidate.finishReason !== 'STOP') {
-    console.error('[AI Interpreter] Gemini returned incomplete candidate', {
-      finishReason: candidate.finishReason,
-      preview: text.slice(0, 500)
-    });
-    throw new Error(`Gemini response was incomplete (${candidate.finishReason}).`);
-  }
-
-  const parsed = parseStructuredResponse(text, 'gemini');
-
-  return {
-    response: normalizeParsedResponse(parsed, 'gemini', GEMINI_MODEL, currentProject)
-  };
+  throw new Error(
+    `Gemini request failed across model chain. ${modelErrors.join(' | ')}`
+  );
 }
 
 const PROVIDERS: ProviderDefinition[] = [

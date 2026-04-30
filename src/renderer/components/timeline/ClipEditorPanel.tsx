@@ -27,11 +27,14 @@ import {
   noteOpacityFromVelocity,
   noteXInClip
 } from '@common/midiViewLayout';
-import type { MidiClip, MidiNoteEvent, Track } from '@common/types';
-import { BEATS_PER_BAR, parseTimeSignature, PX_PER_BEAT } from '@/components/timeline/timelineMath';
-import { useAppStore } from '@/hooks/useAppStore';
 
-const SNAP_BARS = 1 / 16;
+/** Horizontal rules only once per octave to reduce striped visual noise vs every semitone. */
+const PIANO_ROLL_H_CYCLE_PX = 12 * PIANO_ROW_HEIGHT;
+import type { MidiClip, MidiNoteEvent, Track } from '@common/types';
+import { parseTimeSignature, PX_PER_BEAT } from '@/components/timeline/timelineMath';
+import { useAppStore } from '@/hooks/useAppStore';
+import { useTimelineStore } from '@/hooks/useTimelineStore';
+
 const DEFAULT_VELOCITY = 92;
 const DEFAULT_MELODIC_DURATION_BARS = 0.125;
 const ZOOM_MIN = 0.25;
@@ -79,8 +82,9 @@ function clampMidiPiano(midi: number): number {
   return Math.max(PIANO_MIDI_MIN, Math.min(PIANO_MIDI_MAX, midi));
 }
 
-function quantizeBar(bar: number): number {
-  return Number((Math.round(bar / SNAP_BARS) * SNAP_BARS).toFixed(6));
+function quantizeBar(bar: number, snapBars: number): number {
+  const step = Math.max(0.03125, snapBars);
+  return Number((Math.round(bar / step) * step).toFixed(6));
 }
 
 function buildDrumNote(midi: number, time: number): MidiNoteEvent {
@@ -94,8 +98,8 @@ function buildDrumNote(midi: number, time: number): MidiNoteEvent {
   };
 }
 
-function buildMelodicNote(clip: MidiClip, localBar: number, midi: number): MidiNoteEvent {
-  const t = quantizeBar(localBar) + clipStart0(clip);
+function buildMelodicNote(clip: MidiClip, localBar: number, midi: number, snapBars: number): MidiNoteEvent {
+  const t = quantizeBar(localBar, snapBars) + clipStart0(clip);
   return {
     id: crypto.randomUUID(),
     midi: clampMidiPiano(midi),
@@ -126,14 +130,16 @@ const PianoRoll = memo(function PianoRoll({
   clip,
   onUpdateNotes,
   pixelsPerBar,
-  beatsPerBar
+  beatsPerBar,
+  snapBars
 }: {
   clip: MidiClip;
   onUpdateNotes: (notes: MidiNoteEvent[]) => Promise<void>;
   pixelsPerBar: number;
   beatsPerBar: number;
+  snapBars: number;
 }) {
-  const [selectedNoteId, setSelectedNoteId] = useState<string | null>(null);
+  const [selectedNoteIds, setSelectedNoteIds] = useState<string[]>([]);
   const [hoveredNoteId, setHoveredNoteId] = useState<string | null>(null);
   const dragNoteRef = useRef<MidiNoteEvent[] | null>(null);
 
@@ -155,7 +161,7 @@ const PianoRoll = memo(function PianoRoll({
     () => clipVisibleNotes(clip).sort((a, b) => a.time - b.time || a.midi - b.midi),
     [clip]
   );
-  const maxLocalBar = clip.lengthBars - SNAP_BARS * 0.5;
+  const maxLocalBar = clip.lengthBars - snapBars * 0.5;
   const scrollRef = useRef<HTMLDivElement | null>(null);
 
   useLayoutEffect(() => {
@@ -181,56 +187,78 @@ const PianoRoll = memo(function PianoRoll({
   }, [clip.id]);
 
   useEffect(() => {
-    if (selectedNoteId && !visibleNotes.some((note) => note.id === selectedNoteId)) {
-      setSelectedNoteId(null);
-    }
-  }, [selectedNoteId, visibleNotes]);
+    setSelectedNoteIds((prev) => prev.filter((id) => visibleNotes.some((note) => note.id === id)));
+  }, [visibleNotes]);
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
-      if ((event.key === 'Backspace' || event.key === 'Delete') && selectedNoteId) {
+      if ((event.key === 'Backspace' || event.key === 'Delete') && selectedNoteIds.length > 0) {
         event.preventDefault();
-        void onUpdateNotes(clip.notes.filter((note) => note.id !== selectedNoteId));
-        setSelectedNoteId(null);
+        const selected = new Set(selectedNoteIds);
+        void onUpdateNotes(clip.notes.filter((note) => !selected.has(note.id)));
+        setSelectedNoteIds([]);
+        return;
+      }
+
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'd' && selectedNoteIds.length > 0) {
+        event.preventDefault();
+        const selected = clip.notes.filter((note) => selectedNoteIds.includes(note.id));
+        const duplicates = selected.map((note) => ({
+          ...note,
+          id: crypto.randomUUID(),
+          time: note.time + note.duration
+        }));
+        void onUpdateNotes([...clip.notes, ...duplicates]);
+        setSelectedNoteIds(duplicates.map((note) => note.id));
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [clip.notes, onUpdateNotes, selectedNoteId]);
+  }, [clip.notes, onUpdateNotes, selectedNoteIds]);
 
   const localBarForNote = (note: MidiNoteEvent) => note.time - start0;
 
   const startNoteDrag = (event: ReactPointerEvent<HTMLButtonElement>, note: MidiNoteEvent) => {
     event.preventDefault();
     event.stopPropagation();
-    setSelectedNoteId(note.id);
+    const selectedIds = selectedNoteIds.includes(note.id) ? selectedNoteIds : [note.id];
+    setSelectedNoteIds(selectedIds);
     const startX = event.clientX;
     const startY = event.clientY;
-    const startLocal = localBarForNote(note);
-    const startMidi = note.midi;
+    const selectedAtStart = clip.notes.filter((n) => selectedIds.includes(n.id));
+    const startMap = new Map(selectedAtStart.map((n) => [n.id, { local: localBarForNote(n), midi: n.midi }]));
     let currentNotes = clip.notes;
-    let lastPreviewMidi = startMidi;
+    let lastPreviewMidi = note.midi;
 
     const handlePointerMove = (moveEvent: PointerEvent) => {
       const deltaLocal = (moveEvent.clientX - startX) / pixelsPerBar;
       const deltaPitch = Math.round((moveEvent.clientY - startY) / PIANO_ROW_HEIGHT);
-      const nextLocal = Math.max(0, Math.min(maxLocalBar, quantizeBar(startLocal + deltaLocal)));
-      const nextMidi = clampMidiPiano(startMidi - deltaPitch);
-      if (nextMidi !== lastPreviewMidi) {
-        playNotePreview(nextMidi, note.duration);
-        lastPreviewMidi = nextMidi;
+      currentNotes = clip.notes.map((c) => {
+        if (!selectedIds.includes(c.id)) {
+          return c;
+        }
+        const start = startMap.get(c.id);
+        if (!start) {
+          return c;
+        }
+        const rawLocal = start.local + deltaLocal;
+        const nextLocal = Math.max(
+          0,
+          Math.min(maxLocalBar, moveEvent.altKey ? Number(rawLocal.toFixed(5)) : quantizeBar(rawLocal, snapBars))
+        );
+        const nextMidi = clampMidiPiano(start.midi - deltaPitch);
+        return {
+          ...c,
+          midi: nextMidi,
+          pitch: Tone.Frequency(nextMidi, 'midi').toNote(),
+          time: start0 + nextLocal
+        };
+      });
+      const primaryNext = currentNotes.find((n) => n.id === note.id);
+      if (primaryNext && primaryNext.midi !== lastPreviewMidi) {
+        playNotePreview(primaryNext.midi, note.duration);
+        lastPreviewMidi = primaryNext.midi;
       }
-      const nextT = start0 + nextLocal;
-      currentNotes = clip.notes.map((c) =>
-        c.id === note.id
-          ? {
-              ...c,
-              midi: nextMidi,
-              pitch: Tone.Frequency(nextMidi, 'midi').toNote(),
-              time: nextT
-            }
-          : c
-      );
       dragNoteRef.current = currentNotes;
     };
 
@@ -250,15 +278,18 @@ const PianoRoll = memo(function PianoRoll({
   const startResize = (event: ReactPointerEvent<HTMLButtonElement>, note: MidiNoteEvent) => {
     event.preventDefault();
     event.stopPropagation();
-    setSelectedNoteId(note.id);
+    setSelectedNoteIds([note.id]);
     const startX = event.clientX;
     const startDur = note.duration;
     const startL = localBarForNote(note);
     let currentNotes = clip.notes;
     const handlePointerMove = (moveEvent: PointerEvent) => {
       const d = (moveEvent.clientX - startX) / pixelsPerBar;
-      const nextD = Math.max(SNAP_BARS, quantizeBar(startDur + d));
-      const cap = Math.max(SNAP_BARS, maxLocalBar - startL);
+      const rawDur = startDur + d;
+      const nextD = moveEvent.altKey
+        ? Math.max(0.03125, Number(rawDur.toFixed(5)))
+        : Math.max(snapBars, quantizeBar(rawDur, snapBars));
+      const cap = Math.max(snapBars, maxLocalBar - startL);
       const dur = Math.min(nextD, cap);
       currentNotes = clip.notes.map((c) => (c.id === note.id ? { ...c, duration: Number(dur.toFixed(4)) } : c));
       dragNoteRef.current = currentNotes;
@@ -301,6 +332,17 @@ const PianoRoll = memo(function PianoRoll({
     }
   }, [clipPreviewLocalBar, playheadLeftPx]);
 
+  const selectedVelocity = useMemo(() => {
+    if (selectedNoteIds.length === 0) {
+      return DEFAULT_VELOCITY;
+    }
+    const selected = visibleNotes.filter((note) => selectedNoteIds.includes(note.id));
+    if (selected.length === 0) {
+      return DEFAULT_VELOCITY;
+    }
+    return Math.round(selected.reduce((sum, note) => sum + note.velocity, 0) / selected.length);
+  }, [selectedNoteIds, visibleNotes]);
+
   return (
     <div ref={scrollRef} className="h-full min-h-0 w-full overflow-auto bg-[#1A2233]">
       <div className="flex" style={{ width: 80 + gridW, minWidth: '100%' }}>
@@ -323,7 +365,11 @@ const PianoRoll = memo(function PianoRoll({
           style={{
             width: gridW,
             height: heightPx,
-            backgroundImage: `repeating-linear-gradient(to bottom, rgba(255,255,255,0.06) 0, rgba(255,255,255,0.06) 1px, transparent 1px, transparent ${PIANO_ROW_HEIGHT}px)`
+            backgroundImage: `repeating-linear-gradient(to bottom,
+              transparent 0,
+              transparent ${PIANO_ROLL_H_CYCLE_PX - 1}px,
+              rgba(255,255,255,0.05) ${PIANO_ROLL_H_CYCLE_PX - 1}px,
+              rgba(255,255,255,0.05) ${PIANO_ROLL_H_CYCLE_PX}px)`
           }}
           onClick={(e) => {
             if (e.target !== e.currentTarget) {
@@ -332,14 +378,15 @@ const PianoRoll = memo(function PianoRoll({
             const b = e.currentTarget.getBoundingClientRect();
             const localX = Math.max(0, e.clientX - b.left);
             const localY = Math.max(0, e.clientY - b.top);
-            const localBar = quantizeBar(Math.min(maxLocalBar, localX / pixelsPerBar));
+            const rawBarClick = Math.min(maxLocalBar, localX / pixelsPerBar);
+            const localBar = e.altKey ? Number(rawBarClick.toFixed(5)) : quantizeBar(rawBarClick, snapBars);
             const rowI = Math.floor(localY / PIANO_ROW_HEIGHT);
             const midi = pitches[rowI];
             if (typeof midi !== 'number') {
               return;
             }
-            const next = buildMelodicNote(clip, localBar, midi);
-            setSelectedNoteId(next.id);
+            const next = buildMelodicNote(clip, localBar, midi, snapBars);
+            setSelectedNoteIds([next.id]);
             playNotePreview(midi, 0.2);
             void onUpdateNotes([...clip.notes, next]);
           }}
@@ -365,7 +412,7 @@ const PianoRoll = memo(function PianoRoll({
             const left = noteXInClip(note, clip, pixelsPerBar);
             const w = Math.max(8, durationToWidth(note.duration, pixelsPerBar));
             const top = midiToY(clampMidiPiano(note.midi));
-            const selected = selectedNoteId === note.id;
+            const selected = selectedNoteIds.includes(note.id);
             return (
               <div
                 key={note.id}
@@ -380,7 +427,7 @@ const PianoRoll = memo(function PianoRoll({
                   width: w,
                   height: PIANO_ROW_HEIGHT - 2,
                   opacity: noteOpacityFromVelocity(note.velocity),
-                  backgroundColor: 'rgba(100, 168, 115, 0.65)'
+                  backgroundColor: 'rgba(126, 146, 172, 0.72)'
                 }}
                 onPointerEnter={() => setHoveredNoteId(note.id)}
                 onPointerLeave={() => setHoveredNoteId((id) => (id === note.id ? null : id))}
@@ -390,7 +437,13 @@ const PianoRoll = memo(function PianoRoll({
                   className="absolute inset-0 cursor-move rounded-sm"
                   onClick={(e) => {
                     e.stopPropagation();
-                    setSelectedNoteId(note.id);
+                    if (e.shiftKey || e.metaKey || e.ctrlKey) {
+                      setSelectedNoteIds((prev) =>
+                        prev.includes(note.id) ? prev.filter((id) => id !== note.id) : [...prev, note.id]
+                      );
+                    } else {
+                      setSelectedNoteIds([note.id]);
+                    }
                   }}
                   onPointerDown={(e) => startNoteDrag(e, note)}
                 />
@@ -402,6 +455,25 @@ const PianoRoll = memo(function PianoRoll({
               </div>
             );
           })}
+          {selectedNoteIds.length > 0 ? (
+            <div className="absolute right-3 top-3 z-20 rounded-md border border-white/15 bg-[#10151f]/90 px-2 py-1.5 text-xs text-white/80 backdrop-blur">
+              <div className="mb-1 text-[10px] uppercase tracking-[0.12em] text-white/55">Velocity</div>
+              <input
+                type="range"
+                min={20}
+                max={127}
+                value={selectedVelocity}
+                onChange={(event) => {
+                  const nextVelocity = Number(event.target.value);
+                  const selected = new Set(selectedNoteIds);
+                  const nextNotes = clip.notes.map((note) =>
+                    selected.has(note.id) ? { ...note, velocity: nextVelocity } : note
+                  );
+                  void onUpdateNotes(nextNotes);
+                }}
+              />
+            </div>
+          ) : null}
         </div>
       </div>
     </div>
@@ -412,12 +484,14 @@ const DrumRoll = memo(function DrumRoll({
   clip,
   onUpdateNotes,
   pixelsPerBar,
-  beatsPerBar
+  beatsPerBar,
+  snapBars
 }: {
   clip: MidiClip;
   onUpdateNotes: (notes: MidiNoteEvent[]) => Promise<void>;
   pixelsPerBar: number;
   beatsPerBar: number;
+  snapBars: number;
 }) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
@@ -447,6 +521,19 @@ const DrumRoll = memo(function DrumRoll({
   );
   const vis = useMemo(() => clipVisibleNotes(clip), [clip]);
   const maxL = clip.lengthBars - 0.001;
+  const dragRef = useRef<MidiNoteEvent[] | null>(null);
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if ((event.key === 'Backspace' || event.key === 'Delete') && selectedId) {
+        event.preventDefault();
+        void onUpdateNotes(clip.notes.filter((note) => note.id !== selectedId));
+        setSelectedId(null);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [clip.notes, onUpdateNotes, selectedId]);
   const drumLaneW = 160;
   const gridWDrum = Math.max(2400, widthPx);
   const scrollRefDrum = useRef<HTMLDivElement | null>(null);
@@ -500,7 +587,11 @@ const DrumRoll = memo(function DrumRoll({
           style={{
             width: gridWDrum,
             height: h,
-            backgroundImage: `repeating-linear-gradient(to bottom, rgba(255,255,255,0.06) 0, rgba(255,255,255,0.06) 1px, transparent 1px, transparent ${PIANO_ROW_HEIGHT}px)`
+            backgroundImage: `repeating-linear-gradient(to bottom,
+              transparent 0,
+              transparent ${PIANO_ROLL_H_CYCLE_PX - 1}px,
+              rgba(255,255,255,0.05) ${PIANO_ROLL_H_CYCLE_PX - 1}px,
+              rgba(255,255,255,0.05) ${PIANO_ROLL_H_CYCLE_PX}px)`
           }}
           onClick={(e) => {
             if (e.target !== e.currentTarget) {
@@ -509,7 +600,8 @@ const DrumRoll = memo(function DrumRoll({
             const b = e.currentTarget.getBoundingClientRect();
             const lx = Math.max(0, e.clientX - b.left);
             const ly = Math.max(0, e.clientY - b.top);
-            const localB = quantizeBar(Math.min(maxL, lx / pixelsPerBar));
+            const rawBClick = Math.min(maxL, lx / pixelsPerBar);
+            const localB = e.altKey ? Number(rawBClick.toFixed(5)) : quantizeBar(rawBClick, snapBars);
             const ri = Math.min(rows.length - 1, Math.floor(ly / PIANO_ROW_HEIGHT));
             if (ri === rows.length - 1) {
               return;
@@ -564,7 +656,7 @@ const DrumRoll = memo(function DrumRoll({
                   width: w,
                   height: PIANO_ROW_HEIGHT - 2,
                   opacity: noteOpacityFromVelocity(note.velocity),
-                  backgroundColor: 'rgba(100, 168, 115, 0.7)'
+                  backgroundColor: 'rgba(126, 146, 172, 0.75)'
                 }}
                 onPointerEnter={() => setHoveredId(note.id)}
                 onPointerLeave={() => setHoveredId((x) => (x === note.id ? null : x))}
@@ -572,6 +664,37 @@ const DrumRoll = memo(function DrumRoll({
                 onClick={(e) => {
                   e.stopPropagation();
                   setSelectedId(note.id);
+                }}
+                onPointerDown={(event) => {
+                  event.stopPropagation();
+                  setSelectedId(note.id);
+                  const startX = event.clientX;
+                  const startTime = note.time;
+                  let nextNotes = clip.notes;
+                  const handleMove = (moveEvent: PointerEvent) => {
+                    const delta = (moveEvent.clientX - startX) / pixelsPerBar;
+                    const rawT = Math.max(0, Math.min(maxL, startTime - start0 + delta));
+                    const local = moveEvent.altKey
+                      ? Number(rawT.toFixed(5))
+                      : quantizeBar(rawT, snapBars);
+                    nextNotes = clip.notes.map((candidate) =>
+                      candidate.id === note.id
+                        ? { ...candidate, time: Number((start0 + local).toFixed(4)) }
+                        : candidate
+                    );
+                    dragRef.current = nextNotes;
+                  };
+                  const handleUp = () => {
+                    window.removeEventListener('pointermove', handleMove);
+                    window.removeEventListener('pointerup', handleUp);
+                    const commit = dragRef.current ?? nextNotes;
+                    dragRef.current = null;
+                    if (commit !== clip.notes) {
+                      void onUpdateNotes(commit);
+                    }
+                  };
+                  window.addEventListener('pointermove', handleMove);
+                  window.addEventListener('pointerup', handleUp, { once: true });
                 }}
               />
             );
@@ -612,11 +735,13 @@ export const ClipEditorPanel = memo(function ClipEditorPanel({
 }: ClipEditorPanelProps) {
   const { beatsPerBar: tsBeats } = parseTimeSignature(timeSignature);
   const beatsPerBar = tsBeats > 0 ? tsBeats : 4;
+  const gridSize = useTimelineStore((state) => state.gridSize);
   const [editorZoom, setEditorZoom] = useState(1);
-  const pixelsPerBar = BEATS_PER_BAR * PX_PER_BEAT * editorZoom;
+  const pixelsPerBar = beatsPerBar * PX_PER_BEAT * editorZoom;
   const hasMidi = Boolean(track.midiData?.clips?.length);
   const pickable = useMemo(() => trackPickerList(track, tracksForPicker), [track, tracksForPicker]);
   const instrumentLabel = String(track.instrumentId ?? track.type).replace(/_/g, ' ');
+  const snapBars = Math.max(0.03125, gridSize);
 
   return (
     <div className="flex h-full w-full min-w-0 flex-col bg-[#0B0F1A]">
@@ -676,6 +801,22 @@ export const ClipEditorPanel = memo(function ClipEditorPanel({
           </span>
           <button
             type="button"
+            className="rounded-md border border-white/12 bg-white/[0.05] px-2 py-1 text-xs text-white/85 hover:bg-white/[0.1]"
+            title="Quantize all notes to the current snap grid (100%). Hold Alt while drawing or dragging notes to skip snap."
+            onClick={() => {
+              const start = clipStart0(clip);
+              const quantized = clip.notes.map((note) => ({
+                ...note,
+                time: Number((start + quantizeBar(Math.max(0, note.time - start), snapBars)).toFixed(4)),
+                duration: Number(Math.max(snapBars, quantizeBar(note.duration, snapBars)).toFixed(4))
+              }));
+              void onUpdateNotes(quantized);
+            }}
+          >
+            Quantize
+          </button>
+          <button
+            type="button"
             className="flex h-9 w-9 items-center justify-center rounded-md border border-white/12 bg-white/[0.05] text-lg font-medium text-white/90 transition hover:bg-white/[0.1]"
             onClick={() => setEditorZoom((z) => Math.min(ZOOM_MAX, z + ZOOM_STEP))}
             aria-label="Zoom in"
@@ -704,6 +845,7 @@ export const ClipEditorPanel = memo(function ClipEditorPanel({
             onUpdateNotes={onUpdateNotes}
             pixelsPerBar={pixelsPerBar}
             beatsPerBar={beatsPerBar}
+            snapBars={snapBars}
           />
         ) : (
           <PianoRoll
@@ -711,6 +853,7 @@ export const ClipEditorPanel = memo(function ClipEditorPanel({
             onUpdateNotes={onUpdateNotes}
             pixelsPerBar={pixelsPerBar}
             beatsPerBar={beatsPerBar}
+            snapBars={snapBars}
           />
         )}
       </div>
