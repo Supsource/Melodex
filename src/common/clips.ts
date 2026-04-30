@@ -4,8 +4,8 @@ import type { Clip, MidiClip, MidiNoteEvent } from './types';
 const BEATS_PER_BAR = 4;
 
 function withinClipBounds(note: MidiNoteEvent, startBar: number, lengthBars: number): boolean {
-  const clipStart = (startBar - 1) * BEATS_PER_BAR;
-  const clipEnd = clipStart + lengthBars * BEATS_PER_BAR;
+  const clipStart = startBar - 1;
+  const clipEnd = clipStart + lengthBars;
   return note.time >= clipStart && note.time < clipEnd;
 }
 

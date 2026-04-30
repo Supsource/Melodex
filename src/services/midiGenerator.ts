@@ -1,4 +1,4 @@
-import { getPrimaryClipsUnmerged, getProjectLength, normalizeArrangement } from '../common/project';
+import { getPrimaryClipsUnmerged, getProjectLength, normalizeArrangement, normalizeTrackClips } from '../common/project';
 import type {
   ArrangementSection,
   JsonValue,
@@ -837,9 +837,13 @@ function midiToPitch(midi: number): string {
 }
 
 function note(midi: number, time: number, duration: number, velocity: number): MidiNoteEvent {
-  const beatTime = Math.max(0, Math.round(time));
-  const beatDuration = Math.max(0.125, duration);
-  return { id: crypto.randomUUID(), midi, pitch: midiToPitch(midi), time: beatTime, duration: beatDuration, velocity: clamp(velocity, 0.12, 1) };
+  const normalizedTime = Number(Math.max(0, time).toFixed(6));
+  const normalizedDuration = Number(Math.max(0.03125, duration).toFixed(6));
+  return { id: crypto.randomUUID(), midi, pitch: midiToPitch(midi), time: normalizedTime, duration: normalizedDuration, velocity: clamp(velocity, 0.12, 1) };
+}
+
+function beatsToBars(beats: number): number {
+  return beats / BEATS_PER_BAR;
 }
 
 function sectionBarVelocityMultiplier(
@@ -1416,13 +1420,14 @@ function sectionState(base: TrackGenerationState, section: ArrangementSection, p
 }
 
 function createClip(section: ArrangementSectionConfig, pattern: string, notes: MidiNoteEvent[]): MidiClip {
+  const maxSustainFillGapBars = beatsToBars(2);
   const sorted = notes.slice().sort((a, b) => a.time - b.time);
   for (let i = 1; i < sorted.length; i += 1) {
     const previous = sorted[i - 1]!;
     const current = sorted[i]!;
     const gap = current.time - previous.time;
-    if (gap > 2) {
-      const desiredEnd = current.time - 2;
+    if (gap > maxSustainFillGapBars) {
+      const desiredEnd = current.time - maxSustainFillGapBars;
       previous.duration = Math.max(previous.duration, Math.max(0.125, desiredEnd - previous.time));
     }
   }
@@ -1440,6 +1445,50 @@ function createClip(section: ArrangementSectionConfig, pattern: string, notes: M
     notes,
     updatedAt: new Date().toISOString()
   });
+}
+
+function toBars(value: number): number {
+  return Number((value / BEATS_PER_BAR).toFixed(4));
+}
+
+function normalizeGeneratedNoteForClip(noteEvent: MidiNoteEvent): MidiNoteEvent {
+  const midi = Math.round(noteEvent.midi);
+  return {
+    id: typeof noteEvent.id === 'string' && noteEvent.id.length > 0 ? noteEvent.id : crypto.randomUUID(),
+    midi,
+    pitch: noteEvent.pitch || midiToPitch(midi),
+    time: toBars(Math.max(0, noteEvent.time)),
+    duration: Math.max(0.03125, toBars(Math.max(0.125, noteEvent.duration))),
+    velocity: clamp(noteEvent.velocity, 0.12, 1)
+  };
+}
+
+function createPunjabiSectionClip(
+  track: Track,
+  section: ArrangementSectionConfig,
+  generatedNotes: MidiNoteEvent[],
+  pattern: string
+): MidiClip {
+  const startBar = Math.floor((section.barStart - 1) / BEATS_PER_BAR) + 1;
+  const lengthBars = Math.max(1, Math.round(section.barLength / BEATS_PER_BAR));
+  const notes = generatedNotes.map(normalizeGeneratedNoteForClip).filter((noteEvent) => noteEvent.duration > 0);
+  const clip = syncClipFields({
+    id: crypto.randomUUID(),
+    trackId: track.id,
+    sectionId: section.id,
+    section: section.section,
+    startBar,
+    barStart: startBar,
+    barLength: lengthBars,
+    lengthBars,
+    length: lengthBars,
+    startBeat: section.barStart - 1,
+    lengthBeats: section.barLength,
+    pattern,
+    notes,
+    updatedAt: new Date().toISOString()
+  });
+  return clip;
 }
 
 function tileLoopPatternAcrossSection(
@@ -2562,6 +2611,47 @@ function punjabiTimeInBar(
   return barTime + beatStepToBars(s) + punjabiOffbeatTimePush(step, index);
 }
 
+function normalizeClipNotesToBars(clip: MidiClip): MidiClip {
+  if (!Array.isArray(clip.notes) || clip.notes.length === 0) {
+    return clip;
+  }
+  const clipStart = typeof clip.startBeat === 'number'
+    ? clip.startBeat / BEATS_PER_BAR
+    : clip.startBar - 1;
+  const clipLength = typeof clip.lengthBeats === 'number'
+    ? clip.lengthBeats / BEATS_PER_BAR
+    : clip.lengthBars;
+  const clipEnd = clipStart + clipLength;
+  const maxTime = Math.max(...clip.notes.map((noteEvent) => noteEvent.time));
+  const maxDuration = Math.max(...clip.notes.map((noteEvent) => noteEvent.duration));
+  const likelyBeatUnits = maxTime > clipEnd + 1 || maxDuration > clip.lengthBars + 0.5;
+  const scale = likelyBeatUnits ? 1 / BEATS_PER_BAR : 1;
+
+  const normalizedNotes = clip.notes.map((noteEvent) => {
+    const normalizedTimeRaw = noteEvent.time * scale;
+    const normalizedDuration = Math.max(0.03125, noteEvent.duration * scale);
+    const maxStart = Math.max(clipStart, clipEnd - 0.0001);
+    const normalizedTime = Math.min(maxStart, Math.max(clipStart, normalizedTimeRaw));
+    return {
+      ...noteEvent,
+      time: Number(normalizedTime.toFixed(6)),
+      duration: Number(normalizedDuration.toFixed(6))
+    };
+  });
+
+  const noteTimes = normalizedNotes.map((noteEvent) => noteEvent.time);
+  console.log('[NOTE RANGE]', {
+    min: noteTimes.length > 0 ? Math.min(...noteTimes) : 0,
+    max: noteTimes.length > 0 ? Math.max(...noteTimes) : 0,
+    clipLength
+  });
+
+  return {
+    ...clip,
+    notes: normalizedNotes
+  };
+}
+
 function punjabiMicroExpressive(
   barIndex: number,
   trackTag: number,
@@ -3665,9 +3755,7 @@ function generatePunjabiTumbiSimulation(
 
   for (let bar = 0; bar < section.barLength; bar += 1) {
     const songBar = punjabiSongBarIndex(section, bar);
-    if (punjabiContrastMelodicLayer(songBar) === 'tumbi') {
-      continue;
-    }
+    const contrastLayer = punjabiContrastMelodicLayer(songBar);
 
     const symbol = progression[bar % progression.length] ?? progression[0] ?? `${key.tonic}m`;
     const chord = parseChordSymbol(symbol, key, octave);
@@ -3684,21 +3772,21 @@ function generatePunjabiTumbiSimulation(
     ctx = punjabiMelodicPreDropContext(ctx);
     ctx = punjabiChorusDropImpactContext(ctx);
     ctx = punjabiHookCarrierChorusContext(ctx);
-    if (punjabiContrastMelodicLayer(songBar)) {
+    if (contrastLayer) {
       ctx = {
         ...ctx,
-        participation: ctx.participation * 0.42,
-        noteDensity: ctx.noteDensity * 0.48,
+        participation: ctx.participation * (contrastLayer === 'tumbi' ? 0.3 : 0.42),
+        noteDensity: ctx.noteDensity * (contrastLayer === 'tumbi' ? 0.26 : 0.48),
         sectionEnergy: ctx.sectionEnergy * 0.65
       };
     }
     const sectionMult = punjabiSectionLayerMultiplier(section.section) * ctx.participation;
-    if (ctx.participation < 0.06 && section.section === 'build') {
-      continue;
-    }
+    const lowParticipationBuild = ctx.participation < 0.06 && section.section === 'build';
 
     const steps = ctx.baseSteps;
-    const maxHits = Math.min(4, Math.max(2, Math.min(slots.length, 3 + (tag % 2))));
+    const maxHits = lowParticipationBuild
+      ? 1
+      : Math.min(4, Math.max(2, Math.min(slots.length, 3 + (tag % 2))));
 
     if (barInBlock === 0) {
       for (let i = 0; i < maxHits; i += 1) {
@@ -3721,7 +3809,7 @@ function generatePunjabiTumbiSimulation(
         notes.push(note(clamp(pitch, 72, 102), mx.t, dur, clamp(mx.v, 0.26, 1)));
       }
     } else {
-      if ((bar + tag) % 3 === 0) {
+      if ((bar + tag) % 3 === 0 && !lowParticipationBuild) {
         continue;
       }
       const tail = slots[slots.length - 1];
@@ -3738,6 +3826,14 @@ function generatePunjabiTumbiSimulation(
       const ghostPitch = clamp(chordRoot + tail.interval - 12, 70, 96);
       notes.push(note(ghostPitch, mx.t, 0.052, clamp(mx.v * 0.5, 0.12, 0.52)));
     }
+
+    if (lowParticipationBuild) {
+      const fallbackSlot = slots[0];
+      if (fallbackSlot !== undefined) {
+        const fallbackMidi = clamp(chordRoot + fallbackSlot.interval, 72, 102);
+        notes.push(note(fallbackMidi, barTime, 0.12, clamp(0.24 + sectionMult * 0.2, 0.14, 0.42)));
+      }
+    }
   }
   return notes;
 }
@@ -3750,19 +3846,15 @@ function generatePunjabiHarmoniumNotes(
 ): MidiNoteEvent[] {
   const notes: MidiNoteEvent[] = [];
   const octave = 3;
-  let bar = 0;
-  const chordRhythm = [2, 2, 2, 2];
-  let chordStepIndex = 0;
-  while (bar < section.barLength) {
-    const stepDur = Math.min(chordRhythm[chordStepIndex % chordRhythm.length] ?? 2, section.barLength - bar);
+  for (let bar = 0; bar < section.barLength; bar += 1) {
     const time = section.barStart - 1 + bar;
     const ctx = buildPunjabiGrooveContext(section.section, bar, section.barLength);
-    const sym = progression[(chordStepIndex % Math.max(1, progression.length))] ?? progression[0] ?? `${key.tonic}m`;
+    const sym = progression[bar % Math.max(1, progression.length)] ?? progression[0] ?? `${key.tonic}m`;
     const ch = parseChordSymbol(sym, key, octave);
     const root = ch[0] ?? getRootMidi(key.tonic, octave);
     const fifth = root + 7;
-    const triad = ch[2] != null ? root + 4 : null;
-    const hold = Math.max(1.5, stepDur * 0.95);
+    const triad = ch[1] ?? null;
+    const hold = 0.95;
     const baseV = 0.42 * state.intensity;
     const v0 = punjabiAccentedVelocity(baseV, 0, ctx) * (ctx.tier === 'drop' || ctx.tier === 'chorus' ? 1.05 : 0.95);
     notes.push(note(clamp(root, 36, 64), time, hold, clamp(v0, 0.1, 0.55)));
@@ -3770,8 +3862,6 @@ function generatePunjabiHarmoniumNotes(
     if (triad != null) {
       notes.push(note(clamp(triad, 36, 64), time + 0.04, hold, clamp(punjabiAccentedVelocity(baseV * 0.78, 0.5, ctx), 0.1, 0.45)));
     }
-    bar += stepDur;
-    chordStepIndex += 1;
   }
   return notes;
 }
@@ -3791,9 +3881,7 @@ function generatePunjabiAlgozaMelody(
 
   for (let bar = 0; bar < section.barLength; bar += 1) {
     const songBar = punjabiSongBarIndex(section, bar);
-    if (punjabiContrastMelodicLayer(songBar) === 'melody') {
-      continue;
-    }
+    const contrastLayer = punjabiContrastMelodicLayer(songBar);
 
     const barInTwo = bar % 2;
     const sym = progression[bar % progression.length] ?? progression[0] ?? `${key.tonic}m`;
@@ -3804,23 +3892,23 @@ function generatePunjabiAlgozaMelody(
     ctx = punjabiMelodicPreDropContext(ctx);
     ctx = punjabiChorusDropImpactContext(ctx);
     ctx = punjabiHookCarrierChorusContext(ctx);
-    if (punjabiContrastMelodicLayer(songBar)) {
+    if (contrastLayer) {
       ctx = {
         ...ctx,
-        participation: ctx.participation * 0.45,
-        noteDensity: ctx.noteDensity * 0.5
+        participation: ctx.participation * (contrastLayer === 'melody' ? 0.34 : 0.45),
+        noteDensity: ctx.noteDensity * (contrastLayer === 'melody' ? 0.28 : 0.5)
       };
     }
-    if (ctx.participation < 0.06 && section.section === 'build') {
-      continue;
-    }
+    const lowParticipationBuild = ctx.participation < 0.06 && section.section === 'build';
 
     const raw = ctx.baseSteps;
     const stretch = 1.32;
-    const maxN = Math.min(
-      5,
-      Math.max(1, Math.ceil(Math.min(slots.length, raw.length) * ctx.participation * ctx.noteDensity * (barInTwo === 1 ? 1.08 : 0.92)))
-    );
+    const maxN = lowParticipationBuild
+      ? 1
+      : Math.min(
+        5,
+        Math.max(1, Math.ceil(Math.min(slots.length, raw.length) * ctx.participation * ctx.noteDensity * (barInTwo === 1 ? 1.08 : 0.92)))
+      );
     const stepsForNotes: { step: number; sync: boolean }[] = [];
     for (let k = 0; k < maxN; k += 1) {
       const s = raw[Math.min(k, raw.length - 1)] ?? raw[0] ?? 0;
@@ -3871,6 +3959,16 @@ function generatePunjabiAlgozaMelody(
         barNoteCount += 1;
       }
     }
+    if (barNoteCount === 0) {
+      const fallbackSlot = slots[0];
+      if (fallbackSlot !== undefined) {
+        const fallbackMidi = clamp(chordRoot + 12 + fallbackSlot.interval, 68, 98);
+        const fallbackVelocity = lowParticipationBuild
+          ? clamp(0.2 + state.intensity * 0.08, 0.14, 0.45)
+          : clamp(0.24 + state.intensity * 0.1, 0.16, 0.5);
+        notes.push(note(fallbackMidi, barTime, 0.35, fallbackVelocity));
+      }
+    }
   }
   return notes.sort((a, b) => a.time - b.time || a.midi - b.midi);
 }
@@ -3893,29 +3991,31 @@ function generatePunjabiCoordinatedPhraseLead(
 
   for (let bar = 0; bar < section.barLength; bar += 1) {
     const songBar = punjabiSongBarIndex(section, bar);
-    if (punjabiContrastMelodicLayer(songBar) === 'melody') {
-      continue;
-    }
+    const contrastLayer = punjabiContrastMelodicLayer(songBar);
 
     let ctx = buildPunjabiGrooveContext(section.section, bar, section.barLength);
     ctx = punjabiMelodicPreDropContext(ctx);
     ctx = punjabiChorusDropImpactContext(ctx);
     ctx = punjabiHookCarrierChorusContext(ctx);
-    if (punjabiContrastMelodicLayer(songBar)) {
-      ctx = { ...ctx, participation: ctx.participation * 0.48, noteDensity: ctx.noteDensity * 0.52 };
+    if (contrastLayer) {
+      ctx = {
+        ...ctx,
+        participation: ctx.participation * (contrastLayer === 'melody' ? 0.34 : 0.48),
+        noteDensity: ctx.noteDensity * (contrastLayer === 'melody' ? 0.32 : 0.52)
+      };
     }
-    if (ctx.participation < 0.06 && section.section === 'build') {
-      continue;
-    }
+    const lowParticipationBuild = ctx.participation < 0.06 && section.section === 'build';
     const barTime = section.barStart - 1 + bar;
     const sym = progression[bar % progression.length] ?? progression[0] ?? `${key.tonic}m7`;
     const chord = parseChordSymbol(sym, key, leadOct);
     const chordRoot = clamp(chord[0] ?? getRootMidi(key.tonic, leadOct), 60, 84);
     const raw = ctx.baseSteps;
-    let n = Math.min(
-      5,
-      Math.max(1, Math.ceil(Math.min(slots.length, raw.length) * ctx.participation * ctx.noteDensity * 0.88))
-    );
+    let n = lowParticipationBuild
+      ? 1
+      : Math.min(
+        5,
+        Math.max(1, Math.ceil(Math.min(slots.length, raw.length) * ctx.participation * ctx.noteDensity * 0.88))
+      );
     if (ctx.tier === 'intro') {
       n = Math.min(n, 3);
     }
@@ -3942,6 +4042,13 @@ function generatePunjabiCoordinatedPhraseLead(
       const pitch = isPhraseEnd ? clamp(midi + 4, 70, 100) : clamp(midi, 66, 98);
       notes.push(note(pitch, mx.t, dur, clamp(mx.v, 0.2, 0.99)));
     }
+    if (n <= 0 || (lowParticipationBuild && n === 1 && raw.length === 0)) {
+      const fallbackSlot = slots[0];
+      if (fallbackSlot !== undefined) {
+        const fallbackPitch = clamp(chordRoot + 12 + fallbackSlot.interval, 66, 98);
+        notes.push(note(fallbackPitch, barTime, 0.32, clamp(0.24 + state.intensity * 0.1, 0.16, 0.52)));
+      }
+    }
   }
   return notes.sort((a, b) => a.time - b.time || a.midi - b.midi);
 }
@@ -3953,6 +4060,34 @@ function applyPunjabiSecondaryThinning(melody: MidiNoteEvent[], isSecondary: boo
   return melody
     .filter((_, index) => index % 3 === 0)
     .map((event) => ({ ...event, velocity: clamp(event.velocity * 0.6, 0.12, 0.72) }));
+}
+
+function generateFallbackNotes(
+  track: Track,
+  role: TrackRole,
+  section: ArrangementSectionConfig,
+  state: TrackGenerationState,
+  key: ReturnType<typeof parseKey>,
+  progression: string[]
+): MidiNoteEvent[] {
+  const resolvedRole = track.role ?? role;
+  switch (resolvedRole) {
+    case 'harmony':
+    case 'texture':
+      return generateFallbackHarmony(section, state, key, progression);
+    case 'melody':
+    case 'lead':
+      return generateFallbackMelody(section, state, key, progression, track.type);
+    case 'rhythm':
+    case 'drums':
+      return track.type === 'percussion'
+        ? generateFallbackPercussion(section, state)
+        : generateFallbackRhythm(section, state, track.type);
+    case 'bass':
+      return generateFallbackBass(section, state, key, progression);
+    default:
+      return generateFxNotes(section, state, key);
+  }
 }
 
 /**
@@ -3969,59 +4104,52 @@ function generatePunjabiTrack(
 ): MidiNoteEvent[] {
   const lower = track.name.toLowerCase();
   const inst = (track.instrumentId ?? '').toLowerCase();
+  let notes: MidiNoteEvent[];
 
   if (isPunjabiDholakTrackName(track.name, track.instrumentId)) {
-    return generatePunjabiDholakSimulation(section, state);
-  }
-  if (isPunjabiDholTrackName(track.name) || track.type === 'drums') {
-    return generatePunjabiDholSimulation(section, state);
-  }
-  if (lower.includes('tabla')) {
-    if (section.section === 'intro') {
-      return [];
-    }
-    return generatePunjabiTablaSimulation(section, state);
-  }
-  if (role === 'rhythm' && track.type === 'percussion') {
-    return generatePunjabiDholakSimulation(section, state);
-  }
-  if (lower.includes('harmonium') || inst.includes('harmonium') || inst.includes('reed_harmonium')) {
-    return generatePunjabiHarmoniumNotes(section, state, key, progression);
-  }
-  if (lower.includes('tumbi') || inst.includes('tumbi') || inst.includes('pluck_tumbi')) {
-    return applyPunjabiSecondaryThinning(
+    notes = generatePunjabiDholakSimulation(section, state);
+  } else if (isPunjabiDholTrackName(track.name) || track.type === 'drums') {
+    notes = generatePunjabiDholSimulation(section, state);
+  } else if (lower.includes('tabla')) {
+    notes = section.section === 'intro' ? [] : generatePunjabiTablaSimulation(section, state);
+  } else if (role === 'rhythm' && track.type === 'percussion') {
+    notes = generatePunjabiDholakSimulation(section, state);
+  } else if (lower.includes('harmonium') || inst.includes('harmonium') || inst.includes('reed_harmonium')) {
+    notes = generatePunjabiHarmoniumNotes(section, state, key, progression);
+  } else if (lower.includes('tumbi') || inst.includes('tumbi') || inst.includes('pluck_tumbi')) {
+    notes = applyPunjabiSecondaryThinning(
       generatePunjabiTumbiSimulation(section, state, key, progression, track.id),
       isSecondary
     );
-  }
-  if (lower.includes('algoza') || inst.includes('algoza') || inst.includes('wind_algoza')) {
-    return applyPunjabiSecondaryThinning(
+  } else if (lower.includes('algoza') || inst.includes('algoza') || inst.includes('wind_algoza')) {
+    notes = applyPunjabiSecondaryThinning(
       generatePunjabiAlgozaMelody(section, state, key, progression, track.id),
       isSecondary
     );
-  }
-  if (role === 'bass' || track.type === 'bass' || track.type === 'sub_bass' || track.type === 'synth_bass') {
-    return generatePunjabiBassNotes(section, state, key, progression, track.id);
-  }
-  if (role === 'melody' || getGeneratorRole(track.type) === 'melody') {
-    return applyPunjabiSecondaryThinning(
+  } else if (role === 'bass' || track.type === 'bass' || track.type === 'sub_bass' || track.type === 'synth_bass') {
+    notes = generatePunjabiBassNotes(section, state, key, progression, track.id);
+  } else if (role === 'melody' || getGeneratorRole(track.type) === 'melody') {
+    notes = applyPunjabiSecondaryThinning(
       generatePunjabiCoordinatedPhraseLead(section, state, key, progression, track.id),
       isSecondary
     );
-  }
-  if (role === 'harmony' || role === 'texture') {
-    if (section.section === 'intro') {
-      return [];
-    }
-    return generateChordNotes(section, state, key, progression, track.type)
+  } else if (role === 'harmony' || role === 'texture') {
+    notes = generateChordNotes(section, state, key, progression, track.type)
       .filter((_, index) => index % 2 === 0)
       .map((ev) => ({
         ...ev,
         duration: Math.max(1.8, ev.duration),
         velocity: clamp(ev.velocity * 0.55, 0.1, 0.56)
       }));
+  } else {
+    notes = generateFxNotes(section, state, key);
   }
-  return generateFxNotes(section, state, key);
+
+  if (notes.length === 0) {
+    console.warn('[EMPTY TRACK FIX]', track.name, section.section);
+    notes = generateFallbackNotes(track, role, section, state, key, progression);
+  }
+  return notes;
 }
 
 function generateGuitarNotes(
@@ -4624,9 +4752,26 @@ function buildSectionClip(
   const notes = humanizeClipNotes(track, section, state, droppedNotes);
 
   console.log(`[MidiGenerator] Generated ${notes.length} notes for "${track.name}" (${track.type}) in ${section.section}`);
+  console.log('[TRACK NOTES]', {
+    track: track.name,
+    section: section.section,
+    notes: notes.length
+  });
 
+  if (isPunjabi) {
+    const clip = createPunjabiSectionClip(track, section, notes, pattern);
+    const existingClips = track.midiData?.clips ?? [];
+    track.midiData = {
+      ...(track.midiData ?? {}),
+      clips: [...existingClips, clip]
+    };
+    track.clips = track.midiData.clips;
+    return clip;
+  }
+
+  const normalizedNotes = notes.map(normalizeGeneratedNoteForClip);
   return syncClipFields({
-    ...createClip(section, pattern, notes),
+    ...createClip(section, pattern, normalizedNotes),
     trackId: track.id
   });
 }
@@ -5142,20 +5287,16 @@ function stripSyntheticEmptyClips(project: MusicProject): MusicProject {
   };
 }
 
-const VALID_DURATIONS = [0.5, 1, 2, 4] as const;
-
-function nearestValidDuration(duration: number): number {
-  return VALID_DURATIONS.reduce((best, candidate) => (
-    Math.abs(candidate - duration) < Math.abs(best - duration) ? candidate : best
-  ), VALID_DURATIONS[0]);
-}
+/** Timeline + piano roll use fractional bar times (not raw beat indices). */
+const MIN_NOTE_DURATION_BARS = 1 / 32;
+const MAX_NOTE_DURATION_BARS = 8;
 
 function quantizeNoteStrict(noteEvent: MidiNoteEvent): MidiNoteEvent {
-  return {
-    ...noteEvent,
-    time: Math.max(0, Math.round(noteEvent.time)),
-    duration: nearestValidDuration(Math.max(0.5, noteEvent.duration))
-  };
+  const time = Number(Math.max(0, noteEvent.time).toFixed(6));
+  const duration = Number(
+    Math.max(MIN_NOTE_DURATION_BARS, Math.min(MAX_NOTE_DURATION_BARS, noteEvent.duration)).toFixed(6)
+  );
+  return { ...noteEvent, time, duration };
 }
 
 function roleForType(type: TrackType): TrackRole {
@@ -5199,8 +5340,49 @@ function ensureClipForSection(track: Track, section: ArrangementSectionConfig): 
   return clip;
 }
 
-function pushAnchorNote(clip: MidiClip, midi: number, beat: number, velocity = 0.72): void {
-  clip.notes.push(quantizeNoteStrict(note(midi, beat, 1, velocity)));
+function pushAnchorNote(clip: MidiClip, midi: number, beatIndex: number, velocity = 0.72): void {
+  const startBars = beatsToBars(beatIndex);
+  const durBars = Math.max(MIN_NOTE_DURATION_BARS, beatsToBars(1) * 0.2);
+  clip.notes.push(quantizeNoteStrict(note(midi, startBars, durBars, velocity)));
+}
+
+/**
+ * Route an enforcement note into the visible section clip that owns this time.
+ *
+ * Priority:
+ *   1. The non-enforced AI/user clip that contains this beat — this is the
+ *      block the user actually clicks on in the timeline, so it must own the
+ *      notes the audio engine plays back.
+ *   2. The matching `enforced-${section}` clip for the section this beat lives
+ *      in (full-section umbrella created by `ensureClipForSection`).
+ *   3. Last resort: create one via `ensureClipForSection`.
+ *
+ * Never writes to `enforced-global` — that clip is hidden from the timeline.
+ */
+function pushNoteIntoSectionClip(
+  track: Track,
+  section: ArrangementSectionConfig,
+  midi: number,
+  barTime: number,
+  durBars: number,
+  velocity: number
+): void {
+  const beat = Math.round(barTime * BEATS_PER_BAR);
+  const clips = track.midiData?.clips ?? [];
+  const isEnforced = (clip: MidiClip) => clip.pattern.startsWith('enforced-');
+
+  const fragmentMatch = clips.find((clip) => !isEnforced(clip) && clipContainsBeat(clip, beat));
+  const sectionEnforcedMatch = clips.find(
+    (clip) =>
+      clip.sectionId === section.id &&
+      isEnforced(clip) &&
+      clip.pattern !== 'enforced-global' &&
+      clipContainsBeat(clip, beat)
+  );
+  const target = fragmentMatch ?? sectionEnforcedMatch ?? ensureClipForSection(track, section);
+  target.notes.push(
+    quantizeNoteStrict(note(midi, barTime, Math.max(MIN_NOTE_DURATION_BARS, durBars), velocity))
+  );
 }
 
 function enforceDrumGridLock(track: Track, arrangement: ArrangementSectionConfig[]): void {
@@ -5233,7 +5415,7 @@ function collectDrumBeats(tracks: Track[]): number[] {
   const beats = new Set<number>();
   for (const clip of drum.midiData?.clips ?? []) {
     for (const noteEvent of clip.notes) {
-      beats.add(Math.round(noteEvent.time));
+      beats.add(Math.round(noteEvent.time * BEATS_PER_BAR));
     }
   }
   return [...beats].sort((a, b) => a - b);
@@ -5243,16 +5425,20 @@ function snapBassToDrums(track: Track, drumBeats: number[]): void {
   if (drumBeats.length === 0) return;
   for (const clip of track.midiData?.clips ?? []) {
     clip.notes = clip.notes.map((noteEvent) => {
+      const noteBeat = noteEvent.time * BEATS_PER_BAR;
       const snapped = drumBeats.reduce((best, beat) => (
-        Math.abs(beat - noteEvent.time) < Math.abs(best - noteEvent.time) ? beat : best
+        Math.abs(beat - noteBeat) < Math.abs(best - noteBeat) ? beat : best
       ), drumBeats[0]!);
-      const delta = Math.abs(snapped - noteEvent.time);
-      return quantizeNoteStrict({ ...noteEvent, time: delta <= 1 ? snapped : noteEvent.time });
+      const delta = Math.abs(snapped - noteBeat);
+      const nextTime = delta <= 1 ? beatsToBars(snapped) : noteEvent.time;
+      return quantizeNoteStrict({ ...noteEvent, time: nextTime });
     });
   }
 }
 
 function enforceMaxGap(track: Track): void {
+  const gapBars = beatsToBars(2);
+  const bridgeDur = Math.max(MIN_NOTE_DURATION_BARS, gapBars * 0.45);
   for (const clip of track.midiData?.clips ?? []) {
     const notes = clip.notes.map(quantizeNoteStrict).sort((a, b) => a.time - b.time);
     const repaired: MidiNoteEvent[] = [];
@@ -5262,9 +5448,9 @@ function enforceMaxGap(track: Track): void {
       const next = notes[i + 1];
       if (!next) continue;
       let t = current.time;
-      while (next.time - t > 2) {
-        t += 2;
-        repaired.push(quantizeNoteStrict(note(current.midi, t, 1, Math.max(0.4, current.velocity * 0.9))));
+      while (next.time - t > gapBars) {
+        t += gapBars;
+        repaired.push(quantizeNoteStrict(note(current.midi, t, bridgeDur, Math.max(0.4, current.velocity * 0.9))));
       }
     }
     clip.notes = repaired.sort((a, b) => a.time - b.time || a.midi - b.midi);
@@ -5272,13 +5458,14 @@ function enforceMaxGap(track: Track): void {
 }
 
 function enforceMaxGapBySection(track: Track, arrangement: ArrangementSectionConfig[]): void {
+  const gapBars = beatsToBars(2);
+  const bridgeDur = Math.max(MIN_NOTE_DURATION_BARS, gapBars * 0.45);
   for (const section of arrangement) {
-    const start = sectionStartBeat(section);
-    const end = sectionEndBeat(section);
-    const clip = ensureClipForSection(track, section);
+    const startBars = beatsToBars(sectionStartBeat(section));
+    const endBars = beatsToBars(sectionEndBeat(section));
     const sectionNotes = (track.midiData?.clips ?? [])
       .flatMap((candidateClip) => candidateClip.notes)
-      .filter((noteEvent) => noteEvent.time >= start && noteEvent.time < end)
+      .filter((noteEvent) => noteEvent.time >= startBars && noteEvent.time < endBars)
       .map(quantizeNoteStrict)
       .sort((a, b) => a.time - b.time || a.midi - b.midi);
 
@@ -5290,9 +5477,9 @@ function enforceMaxGapBySection(track: Track, arrangement: ArrangementSectionCon
       const prev = sectionNotes[i - 1]!;
       const next = sectionNotes[i]!;
       let cursor = prev.time;
-      while (next.time - cursor > 2) {
-        cursor += 2;
-        clip.notes.push(quantizeNoteStrict(note(prev.midi, cursor, 1, Math.max(0.4, prev.velocity * 0.88))));
+      while (next.time - cursor > gapBars) {
+        cursor += gapBars;
+        pushNoteIntoSectionClip(track, section, prev.midi, cursor, bridgeDur, Math.max(0.4, prev.velocity * 0.88));
       }
     }
   }
@@ -5327,26 +5514,47 @@ function ensureGlobalEnforcementClip(track: Track, maxBeatExclusive: number): Mi
   return globalClip;
 }
 
-function enforceGlobalMaxGap(track: Track, maxBeatExclusive: number): void {
+function enforceGlobalMaxGap(
+  track: Track,
+  arrangement: ArrangementSectionConfig[],
+  maxBeatExclusive: number
+): void {
+  const gapBars = beatsToBars(2);
+  const bridgeDur = Math.max(MIN_NOTE_DURATION_BARS, gapBars * 0.45);
   const clips = track.midiData?.clips ?? [];
   const allNotes = clips.flatMap((clip) => clip.notes).map(quantizeNoteStrict).sort((a, b) => a.time - b.time || a.midi - b.midi);
-  const globalClip = ensureGlobalEnforcementClip(track, maxBeatExclusive);
+  ensureGlobalEnforcementClip(track, maxBeatExclusive);
   for (let i = 1; i < allNotes.length; i += 1) {
     const prev = allNotes[i - 1]!;
     const next = allNotes[i]!;
-    if (next.time - prev.time <= 2) continue;
-    const bridgeBeat = prev.time + 2;
-    const targetClip = clips.find((clip) => clipContainsBeat(clip, bridgeBeat)) ?? clips[0];
-    (targetClip ?? globalClip).notes.push(quantizeNoteStrict(note(prev.midi, bridgeBeat, 1, Math.max(0.45, prev.velocity * 0.9))));
+    if (next.time - prev.time <= gapBars) continue;
+    const bridgeTime = prev.time + gapBars;
+    const bridgeBeat = Math.round(bridgeTime * BEATS_PER_BAR);
+    const owningSection = arrangement.find(
+      (section) => bridgeBeat >= sectionStartBeat(section) && bridgeBeat < sectionEndBeat(section)
+    );
+    if (owningSection) {
+      pushNoteIntoSectionClip(track, owningSection, prev.midi, bridgeTime, bridgeDur, Math.max(0.45, prev.velocity * 0.9));
+      continue;
+    }
+    // No section owns this beat — write to the first non-global visible clip if
+    // any, else fall back to the hidden global placeholder.
+    const fallback =
+      clips.find((clip) => clip.pattern !== 'enforced-global' && clipContainsBeat(clip, bridgeBeat)) ??
+      clips.find((clip) => clip.pattern !== 'enforced-global') ??
+      ensureGlobalEnforcementClip(track, maxBeatExclusive);
+    fallback.notes.push(
+      quantizeNoteStrict(note(prev.midi, bridgeTime, bridgeDur, Math.max(0.45, prev.velocity * 0.9)))
+    );
   }
 }
 
 function hasNoteInSection(track: Track, section: ArrangementSectionConfig): boolean {
-  const start = sectionStartBeat(section);
-  const end = sectionEndBeat(section);
+  const startBars = beatsToBars(sectionStartBeat(section));
+  const endBars = beatsToBars(sectionEndBeat(section));
   for (const clip of track.midiData?.clips ?? []) {
     for (const noteEvent of clip.notes) {
-      if (noteEvent.time >= start && noteEvent.time < end) return true;
+      if (noteEvent.time >= startBars && noteEvent.time < endBars) return true;
     }
   }
   return false;
@@ -5408,7 +5616,10 @@ function enforceContinuousWindows(
       const windowEnd = Math.min(end, windowStart + 2);
       const hasNote = (track.midiData?.clips ?? [])
         .flatMap((candidateClip) => candidateClip.notes)
-        .some((noteEvent) => noteEvent.time >= windowStart && noteEvent.time < windowEnd);
+        .some((noteEvent) => {
+          const nb = noteEvent.time * BEATS_PER_BAR;
+          return nb >= windowStart && nb < windowEnd;
+        });
       if (hasNote) continue;
       if (track.type === 'bass' || track.type === 'sub_bass' || track.type === 'synth_bass') {
         const snappedBeat = nearestBeatInWindow(drumBeats, windowStart, windowEnd) ?? windowStart;
@@ -5429,15 +5640,33 @@ function rebuildBassLockedToDrums(
   drumBeats: number[]
 ): void {
   const maxBeatExclusive = arrangement.reduce((maxBeat, section) => Math.max(maxBeat, sectionEndBeat(section)), 8);
-  const globalClip = ensureGlobalEnforcementClip(track, maxBeatExclusive);
+  ensureGlobalEnforcementClip(track, maxBeatExclusive);
+
+  // Wipe only enforced clips — AI/user fragments keep their authored bass line
+  // so the timeline block the user clicks always reflects what is actually
+  // playing back.
   for (const clip of track.midiData?.clips ?? []) {
-    clip.notes = [];
+    if (clip.pattern.startsWith('enforced-')) {
+      clip.notes = [];
+    }
   }
+
   const bassMidi = anchorMidiForTrack(track, key);
+  const stepDur = Math.max(MIN_NOTE_DURATION_BARS, beatsToBars(2));
   for (const section of arrangement) {
     for (let beat = sectionStartBeat(section); beat < sectionEndBeat(section); beat += 2) {
+      // Skip beats already covered by an existing AI/user fragment; we only
+      // need to fill the gaps between fragments.
+      const hasFragmentNote = (track.midiData?.clips ?? []).some((clip) =>
+        !clip.pattern.startsWith('enforced-') &&
+        clip.notes.some((noteEvent) => {
+          const nb = noteEvent.time * BEATS_PER_BAR;
+          return nb >= beat && nb < beat + 2;
+        })
+      );
+      if (hasFragmentNote) continue;
       const snapped = nearestBeatInWindow(drumBeats, beat, beat + 2) ?? beat;
-      globalClip.notes.push(quantizeNoteStrict(note(bassMidi, snapped, 1, 0.8)));
+      pushNoteIntoSectionClip(track, section, bassMidi, beatsToBars(snapped), stepDur, 0.8);
     }
   }
 }
@@ -5505,9 +5734,25 @@ function enforceTimingCorrectness(
     }
     enforceMaxGap(track);
     enforceMaxGapBySection(track, arrangement);
-    enforceGlobalMaxGap(track, maxBeatExclusive);
+    enforceGlobalMaxGap(track, arrangement, maxBeatExclusive);
     for (const clip of track.midiData?.clips ?? []) {
       clip.notes = clip.notes.map(quantizeNoteStrict).sort((a, b) => a.time - b.time || a.midi - b.midi);
+    }
+  }
+
+  // Drop empty enforced section clips so we never leave a ghost block on the
+  // timeline for the user to click into.
+  for (const track of normalized) {
+    const clips = track.midiData?.clips ?? [];
+    const surviving = clips.filter(
+      (clip) =>
+        clip.pattern === 'enforced-global' ||
+        !clip.pattern.startsWith('enforced-') ||
+        clip.notes.length > 0
+    );
+    if (surviving.length !== clips.length) {
+      track.clips = surviving;
+      track.midiData = { ...(track.midiData ?? {}), clips: surviving };
     }
   }
 
@@ -5560,8 +5805,10 @@ function grooveProfileForTrack(
   };
 }
 
-function isDownbeatBeat(time: number): boolean {
-  return Math.round(time) % BEATS_PER_BAR === 0;
+/** `time` is global position in fractional bars (same as `note.time` on clips). */
+function isDownbeatBarTime(timeInBars: number): boolean {
+  const beat = Math.round(timeInBars * BEATS_PER_BAR);
+  return beat % BEATS_PER_BAR === 0;
 }
 
 function applyGrooveFeelLayer(
@@ -5575,12 +5822,13 @@ function applyGrooveFeelLayer(
     const profile = grooveProfileForTrack(track, style, intensity);
     const seedBase = `${_genToken}:groove:${track.id}:${track.type}`;
     const clips = (track.midiData?.clips ?? []).map((clip) => {
-      const bassLagBase = deterministicRange(`${seedBase}:${clip.id}:bass-lag-base`, 0.04, 0.08);
+      const bassLagBeats = deterministicRange(`${seedBase}:${clip.id}:bass-lag-base`, 0.04, 0.08);
+      const bassLagBars = bassLagBeats / BEATS_PER_BAR;
       const notes = clip.notes.map((noteEvent, index) => {
         const seeded = `${seedBase}:${clip.id}:${index}:${noteEvent.midi}:${noteEvent.time}`;
         const randomUnit = deterministicUnit(seeded);
         const velocityScale = 1 + deterministicRange(`${seeded}:vel`, -profile.velocityVar, profile.velocityVar);
-        const downbeatAccent = isDownbeatBeat(noteEvent.time) ? 1.1 : 1;
+        const downbeatAccent = isDownbeatBarTime(noteEvent.time) ? 1.1 : 1;
         let nextTime = noteEvent.time;
         let nextVelocity = clamp(noteEvent.velocity * velocityScale * downbeatAccent, 0.12, 1);
 
@@ -5594,10 +5842,11 @@ function applyGrooveFeelLayer(
             return { ...noteEvent, velocity: nextVelocity };
           }
           if (noteEvent.midi === 42) {
-            const eighthIndex = Math.round(noteEvent.time * 2);
+            const beatTime = noteEvent.time * BEATS_PER_BAR;
+            const eighthIndex = Math.round(beatTime * 2);
             const isSecondEighth = eighthIndex % 2 === 1;
-            const swingDelay = isSecondEighth ? deterministicRange(`${seeded}:swing`, 0.03, 0.08) * profile.swing : 0;
-            nextTime = noteEvent.time + swingDelay;
+            const swingDelayBeats = isSecondEighth ? deterministicRange(`${seeded}:swing`, 0.03, 0.08) * profile.swing : 0;
+            nextTime = noteEvent.time + swingDelayBeats / BEATS_PER_BAR;
             nextVelocity = clamp(nextVelocity * 0.85, 0.12, 1);
             return { ...noteEvent, time: nextTime, velocity: nextVelocity };
           }
@@ -5608,14 +5857,14 @@ function applyGrooveFeelLayer(
         const isBass = track.type === 'bass' || track.type === 'sub_bass' || track.type === 'synth_bass';
         const microMin = isBass ? 0.02 : profile.microMin;
         const microMax = isBass ? 0.06 : profile.microMax;
-        const offsetMagnitude = deterministicRange(`${seeded}:micro`, microMin, microMax);
+        const offsetMagnitudeBeats = deterministicRange(`${seeded}:micro`, microMin, microMax);
         const direction = randomUnit > 0.5 ? 1 : -1;
-        const boundedOffset = isBass ? 0 : direction * offsetMagnitude;
-        nextTime = Math.max(0, noteEvent.time + boundedOffset);
+        const boundedOffsetBars = isBass ? 0 : (direction * offsetMagnitudeBeats) / BEATS_PER_BAR;
+        nextTime = Math.max(0, noteEvent.time + boundedOffsetBars);
 
         // Bass intentionally sits slightly behind kick feel.
         if (isBass) {
-          nextTime = Math.max(0, nextTime + bassLagBase);
+          nextTime = Math.max(0, nextTime + bassLagBars);
         }
 
         return {
@@ -5628,6 +5877,8 @@ function applyGrooveFeelLayer(
       return { ...clip, notes };
     });
 
+    const gapRepairThresholdBars = 2.2 / BEATS_PER_BAR;
+    const gapRepairStepBars = 2 / BEATS_PER_BAR;
     const safetyClips = clips.map((clip) => {
       const sorted = [...clip.notes].sort((a, b) => a.time - b.time || a.midi - b.midi);
       const repaired: MidiNoteEvent[] = [];
@@ -5636,11 +5887,11 @@ function applyGrooveFeelLayer(
         repaired.push(current);
         const next = sorted[i + 1];
         if (!next) continue;
-        if (next.time - current.time > 2.2) {
+        if (next.time - current.time > gapRepairThresholdBars) {
           repaired.push({
             ...current,
             id: crypto.randomUUID(),
-            time: current.time + 2,
+            time: current.time + gapRepairStepBars,
             velocity: clamp(current.velocity * 0.82, 0.12, 1)
           });
         }
@@ -5984,18 +6235,28 @@ const workingProject: MusicProject = {
   const groovedTracks = grooveEnabled
     ? applyGrooveFeelLayer(correctedTracks, arrangement, style, resolvedOptions.grooveIntensity ?? 'medium')
     : correctedTracks;
+  const normalizedTracks = groovedTracks.map((track) => {
+    const clipsInBars = (track.midiData?.clips ?? []).map((clip) => normalizeClipNotesToBars(clip));
+    return normalizeTrackClips({
+      ...track,
+      clips: clipsInBars,
+      midiData: {
+        ...(track.midiData ?? {}),
+        clips: clipsInBars
+      }
+    }, workingProject);
+  });
 
   console.log('Per-track note counts: ' + JSON.stringify(
-    groovedTracks.map((track) => ({
+    normalizedTracks.map((track) => ({
       name: track.name,
       notes: noteCount(track.midiData?.clips ?? []),
       clips: track.midiData?.clips.map((clip) => ({ section: clip.section, pattern: clip.pattern, notes: clip.notes.length }))
     }))
   ));
-
-  return stripSyntheticEmptyClips({
+  const normalizedProject = {
     ...workingProject,
-    tracks: groovedTracks,
+    tracks: normalizedTracks,
     metadata: {
       ...workingProject.metadata,
       style,
@@ -6019,7 +6280,14 @@ const workingProject: MusicProject = {
       ...(typeof (options.recipe?.melodyIdea ?? project.metadata.melodyIdea) === 'string' ? { melodyIdea: (options.recipe?.melodyIdea ?? project.metadata.melodyIdea) as string } : {}),
       melodySeed: _melodySeed
     }
-  });
+  };
+  console.log('[MIDI DEBUG]', normalizedProject.tracks.map((track) => ({
+    track: track.name,
+    clips: track.midiData?.clips?.length ?? 0,
+    notes: track.midiData?.clips?.flatMap((clip) => clip.notes)?.length ?? 0
+  })));
+
+  return stripSyntheticEmptyClips(normalizedProject);
 }
 
 export function generateProjectMidi(project: MusicProject, options: GenerateMidiOptions): MusicProject {
