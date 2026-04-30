@@ -172,6 +172,7 @@ export interface TrackMidiData {
 
 export interface TrackEffectsConfig {
   reverb?: number;
+  delay?: number;
   compression?: number;
   eq?: boolean;
 }
