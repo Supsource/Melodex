@@ -17,6 +17,7 @@ interface TimelineClipsLayerProps {
   visibleBars: VisibleBarRange;
   zoomLevel: number;
   onAddClip: (trackId: string, barStart: number) => Promise<void>;
+  onDrawClip?: ((trackId: string, barStart: number, barLength: number) => Promise<void>) | undefined;
   onClipSelect: (clipId: string, trackId: string) => void;
   onClipDoubleClick: (trackId: string, clipId: string) => void;
   onContextMenu: (event: ReactMouseEvent<HTMLDivElement>, trackId: string, clipId?: string, barStart?: number) => void;
@@ -58,6 +59,7 @@ export const TimelineClipsLayer = memo(function TimelineClipsLayer({
   visibleBars,
   zoomLevel,
   onAddClip,
+  onDrawClip,
   onClipSelect,
   onClipDoubleClick,
   onContextMenu,
@@ -95,6 +97,7 @@ export const TimelineClipsLayer = memo(function TimelineClipsLayer({
               clips={clips}
               laneIndex={startIndex + index}
               onAddClip={onAddClip}
+              onDrawClip={onDrawClip}
               onClipDoubleClick={onClipDoubleClick}
               onClipSelect={onClipSelect}
               onContextMenu={(event, clipId, barStart) => onContextMenu(event, track.id, clipId, barStart)}
