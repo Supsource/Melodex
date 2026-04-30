@@ -226,6 +226,33 @@ export function createManualMidiClip(
   });
 }
 
+/**
+ * A truly empty MIDI clip — no auto-seeded notes. This is the new default for
+ * click-drag-to-draw on a lane and for the auto-seeded clip on a freshly added
+ * MIDI track. Users can either draw notes themselves in the clip editor or hit
+ * the "Generate" pill on the empty clip to ask the AI to fill it in.
+ */
+export function createBlankMidiClip(
+  project: MusicProject,
+  track: Track,
+  barStart: number,
+  barLength: number
+): MidiClip {
+  const section = sectionForBar(project, barStart);
+
+  return syncClipFields({
+    id: crypto.randomUUID(),
+    trackId: track.id,
+    sectionId: section.id,
+    startBar: barStart,
+    length: barLength,
+    section: section.type,
+    pattern: patternForTrack(track),
+    notes: [],
+    updatedAt: new Date().toISOString()
+  });
+}
+
 export function resizeMidiClip(
   project: MusicProject,
   clip: MidiClip,
