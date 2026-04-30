@@ -1,6 +1,7 @@
 import JSZip from 'jszip';
 
 import { ensureProjectArrangement } from '@common/project';
+import { TRACK_COLORS } from '@common/trackColors';
 import type {
   AIResponse,
   AppInfo,
@@ -28,44 +29,7 @@ function createFallbackResult<T>(message: string, data: T): IpcResult<T> {
   };
 }
 
-const DEFAULT_TRACK_COLORS: Record<TrackType, string> = {
-  drums: '#ff7a59',
-  kick: '#ff7a59',
-  snare: '#ff7a59',
-  hihat: '#ff7a59',
-  clap: '#ff7a59',
-  percussion: '#ff9b71',
-  bass: '#58d5ff',
-  sub_bass: '#58d5ff',
-  synth_bass: '#58d5ff',
-  piano: '#ffd166',
-  electric_piano: '#ffd166',
-  organ: '#ffd166',
-  pads: '#b785ff',
-  ambient_pad: '#b785ff',
-  choir_pad: '#b785ff',
-  lead: '#ff9ecf',
-  synth_lead: '#ff9ecf',
-  pluck: '#ff9ecf',
-  guitar: '#ffcf7d',
-  acoustic_guitar: '#ffcf7d',
-  electric_guitar: '#ffcf7d',
-  synth: '#b785ff',
-  strings: '#7fe7c4',
-  violin: '#7fe7c4',
-  cello: '#7fe7c4',
-  ambient: '#62c8a7',
-  vocals: '#ff9ecf',
-  fx: '#45d483',
-  riser: '#45d483',
-  impact: '#45d483',
-  noise: '#45d483',
-  other: '#9aa3b2',
-  audio: '#8b5cf6',
-  bansuri: '#ff9ecf',
-  flute: '#ff9ecf',
-  sitar: '#ffcf7d'
-};
+const DEFAULT_TRACK_COLORS = TRACK_COLORS;
 
 const TRACK_LABELS: Record<TrackType, string> = {
   drums: 'Drums',
