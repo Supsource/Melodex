@@ -17,6 +17,8 @@ interface TimelineClipsLayerProps {
   visibleBars: VisibleBarRange;
   zoomLevel: number;
   onAddClip: (trackId: string, barStart: number) => Promise<void>;
+  onSeekBar: (barStart: number) => void;
+  onLaneClearSelection: () => void;
   onClipSelect: (clipId: string, trackId: string) => void;
   onClipDoubleClick: (trackId: string, clipId: string) => void;
   onContextMenu: (event: ReactMouseEvent<HTMLDivElement>, trackId: string, clipId?: string, barStart?: number) => void;
@@ -32,6 +34,7 @@ interface TimelineClipsLayerProps {
   roleGroupSeparatorTop?: boolean[];
   focusProject: MusicProject | null;
   focusedSectionId: string | null;
+  beatsPerBar: number;
 }
 
 function intersectsVisibleRange(clip: MidiClip, visibleBars: VisibleBarRange): boolean {
@@ -52,6 +55,8 @@ export const TimelineClipsLayer = memo(function TimelineClipsLayer({
   visibleBars,
   zoomLevel,
   onAddClip,
+  onSeekBar,
+  onLaneClearSelection,
   onClipSelect,
   onClipDoubleClick,
   onContextMenu,
@@ -60,7 +65,8 @@ export const TimelineClipsLayer = memo(function TimelineClipsLayer({
   style,
   roleGroupSeparatorTop,
   focusProject,
-  focusedSectionId
+  focusedSectionId,
+  beatsPerBar
 }: TimelineClipsLayerProps) {
   return (
     <div className="absolute left-0 right-0" style={style}>
@@ -87,6 +93,8 @@ export const TimelineClipsLayer = memo(function TimelineClipsLayer({
               clips={clips}
               laneIndex={startIndex + index}
               onAddClip={onAddClip}
+              onSeekBar={onSeekBar}
+              onLaneClearSelection={onLaneClearSelection}
               onClipDoubleClick={onClipDoubleClick}
               onClipSelect={onClipSelect}
               onContextMenu={(event, clipId, barStart) => onContextMenu(event, track.id, clipId, barStart)}
@@ -100,6 +108,7 @@ export const TimelineClipsLayer = memo(function TimelineClipsLayer({
               zoomLevel={zoomLevel}
               focusProject={focusProject}
               focusedSectionId={focusedSectionId}
+              beatsPerBar={beatsPerBar}
             />
           </div>
         );
