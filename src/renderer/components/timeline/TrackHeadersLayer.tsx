@@ -117,15 +117,15 @@ export const TrackHeadersLayer = memo(function TrackHeadersLayer({
               <div className="relative ml-auto h-3 flex-1 max-w-[80px]">
                 <input
                   type="range"
-                  min="0"
-                  max="1"
-                  step="0.01"
-                  value={track.volume ?? 0.8}
+                  min="-24"
+                  max="6"
+                  step="1"
+                  value={track.volume ?? -6}
                   onClick={(e) => e.stopPropagation()}
                   onChange={(e) => handleVolumeChange(track.id, parseFloat(e.target.value))}
                   className="absolute h-1 w-full cursor-pointer appearance-none rounded-full bg-white/[0.1] outline-none"
                   style={{
-                    background: `linear-gradient(to right, ${track.color || '#7C3AED'} 0%, ${track.color || '#7C3AED'} ${(track.volume ?? 0.8) * 100}%, rgba(255,255,255,0.1) ${(track.volume ?? 0.8) * 100}%, rgba(255,255,255,0.1) 100%)`
+                    accentColor: track.color || '#7C3AED'
                   }}
                 />
               </div>
