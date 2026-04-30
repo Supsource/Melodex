@@ -131,7 +131,7 @@ describe('Groove A/B diagnostics', () => {
         expect(maxHat).toBeLessThanOrEqual(0.15);
       } else {
         // Groove micro-shift in bar space can approach ~1 beat on some pairs; cap under 1 beat.
-        expect(stats.maxOffset).toBeLessThanOrEqual(0.28);
+        expect(stats.maxOffset).toBeLessThanOrEqual(0.15);
       }
 
       expect(stats.uniqueVelocityCount).toBeGreaterThan(6);
