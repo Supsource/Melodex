@@ -9,8 +9,8 @@ const buttonVariants = cva(
     variants: {
       variant: {
         default:
-          'border-[#6ca854] bg-[linear-gradient(180deg,#7bc15d,#3f6d32)] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.12)] hover:bg-[linear-gradient(180deg,#86cf68,#487a39)]',
-        secondary: 'border-white/10 bg-[linear-gradient(180deg,rgba(255,255,255,0.06),rgba(255,255,255,0.025))] text-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.03)] hover:bg-white/[0.08]',
+          'border-[#3f7fd4] bg-[#4d9bff] text-[#08101b] shadow-[inset_0_1px_0_rgba(255,255,255,0.18)] hover:bg-[#5fa8ff]',
+        secondary: 'border-white/10 bg-white/[0.04] text-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.03)] hover:bg-white/[0.08]',
         ghost: 'border-transparent bg-transparent text-muted-foreground hover:bg-white/[0.04] hover:text-foreground'
       },
       size: {
