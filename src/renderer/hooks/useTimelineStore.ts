@@ -1,6 +1,16 @@
 import { create } from 'zustand';
 
-import type { MidiClip } from '@common/types';
+import type { MidiClip, MidiNoteEvent } from '@common/types';
+
+/**
+ * Active edit tool inside the clip editor (piano roll & drum roll).
+ * Mirrors a Logic Pro–style tool palette:
+ *  - pointer: select / drag-move / drag-resize existing notes (default)
+ *  - pencil:  click-drag to draw a new note of any length
+ *  - eraser:  click / drag-over notes to delete them
+ *  - marquee: drag a rectangle to multi-select
+ */
+export type EditorTool = 'pointer' | 'pencil' | 'eraser' | 'marquee';
 
 export type GridSize = 1 | 0.5 | 0.25 | 0.125 | 0.0625;
 
@@ -39,6 +49,10 @@ interface TimelineState {
   /** Wall clock when AI edit finished; dims stale clips until TTL */
   lastAiEditAt: number | null;
   focusedSectionId: string | null;
+  /** Active tool in the clip editor (piano / drum roll). */
+  editorTool: EditorTool;
+  /** In-editor copy/paste buffer of MidiNoteEvent (independent from timeline clip clipboard). */
+  editorNoteClipboard: MidiNoteEvent[];
   setSelectedClip: (clipId: string | null, trackId?: string | null) => void;
   setClipboard: (clipboard: TimelineClipboard | null) => void;
   setZoomLevel: (zoomLevel: number) => void;
@@ -52,6 +66,8 @@ interface TimelineState {
   endAiHighlight: () => void;
   clearAiHighlight: () => void;
   setFocusedSection: (sectionId: string | null) => void;
+  setEditorTool: (tool: EditorTool) => void;
+  setEditorNoteClipboard: (notes: MidiNoteEvent[]) => void;
 }
 
 export const useTimelineStore = create<TimelineState>((set) => ({
@@ -71,6 +87,8 @@ export const useTimelineStore = create<TimelineState>((set) => ({
   aiHighlightCutoffIso: null,
   lastAiEditAt: null,
   focusedSectionId: null,
+  editorTool: 'pointer',
+  editorNoteClipboard: [],
   setSelectedClip: (selectedClipId, selectedTrackId = null) => set({ selectedClipId, selectedTrackId }),
   setClipboard: (clipboard) => set({ clipboard }),
   setZoomLevel: (zoomLevel) => set({ zoomLevel }),
@@ -88,4 +106,6 @@ export const useTimelineStore = create<TimelineState>((set) => ({
   endAiHighlight: () => set({ lastAiEditAt: Date.now() }),
   clearAiHighlight: () => set({ aiHighlightCutoffIso: null, lastAiEditAt: null }),
   setFocusedSection: (focusedSectionId) => set({ focusedSectionId }),
+  setEditorTool: (editorTool) => set({ editorTool }),
+  setEditorNoteClipboard: (editorNoteClipboard) => set({ editorNoteClipboard }),
 }));
