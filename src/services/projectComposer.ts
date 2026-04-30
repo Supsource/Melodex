@@ -1526,7 +1526,8 @@ function applyPendingEdits(
           ...edit.parameters,
           addInstrument: edit.type === 'add_instrument',
           key: nextProject.key,
-          progression: resolveTrackProgression(track, nextProject, projectState)
+          progression: resolveTrackProgression(track, nextProject, projectState),
+          timeSignature: nextProject.timeSignature
         };
 
         const patch = generateMidiPatch({
