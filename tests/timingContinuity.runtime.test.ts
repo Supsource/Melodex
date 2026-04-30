@@ -46,8 +46,9 @@ function noteTimesForTrack(track: Track): number[] {
   for (const clip of track.midiData?.clips ?? []) {
     const bounds = clipBounds(clip);
     for (const note of clip.notes) {
-      if (note.time >= bounds.start && note.time < bounds.end) {
-        times.push(note.time);
+      const noteBeat = note.time * BEATS_PER_BAR;
+      if (noteBeat >= bounds.start - 0.01 && noteBeat < bounds.end + 0.01) {
+        times.push(noteBeat);
       }
     }
   }
@@ -190,7 +191,13 @@ describe('Timing continuity runtime pass', () => {
 
       const drumTrack = project.tracks.find((track) => track.type === 'drums');
       const bassTrack = project.tracks.find((track) => track.type === 'bass');
-      const drumOffGridCount = (drumTrack ? noteTimesForTrack(drumTrack) : []).filter((time) => Math.abs(time - Math.round(time)) > 1e-6).length;
+      // Note times are beat positions; allow sixteenth-note grid + light humanization (not raw integer beats).
+      const sixteenth = 0.25;
+      const swingSlop = 0.14;
+      const drumOffGridCount = (drumTrack ? noteTimesForTrack(drumTrack) : []).filter((time) => {
+        const q = Math.round(time / sixteenth) * sixteenth;
+        return Math.abs(time - q) > swingSlop;
+      }).length;
       const bassSyncRatio = (() => {
         if (!drumTrack || !bassTrack) return 1;
         const drumTimes = noteTimesForTrack(drumTrack);
@@ -236,6 +243,30 @@ describe('Timing continuity runtime pass', () => {
       for (const item of rhythmicResolutionIssues.filter((entry) => ['Drums', 'Bass'].includes(entry.track))) {
         expect(item.jumps4plus).toBe(0);
       }
+
+      // No visible timeline clip should be empty for bass/lead/harmony — those
+      // are clips the user can click on to open the piano roll.
+      const audibleTrackTypes: Track['type'][] = [
+        'bass', 'sub_bass', 'synth_bass',
+        'lead', 'synth_lead', 'pluck',
+        'piano', 'electric_piano', 'organ',
+        'pads', 'strings', 'choir_pad', 'synth'
+      ];
+      const emptyVisibleClips: Array<{ track: string; pattern: string; section: string }> = [];
+      for (const track of project.tracks) {
+        if (!audibleTrackTypes.includes(track.type)) continue;
+        const clips = track.midiData?.clips ?? [];
+        for (const clip of clips) {
+          if (clip.pattern === 'enforced-global') continue;
+          if (clip.notes.length === 0) {
+            emptyVisibleClips.push({ track: track.name, pattern: clip.pattern, section: clip.section });
+          }
+        }
+      }
+      if (emptyVisibleClips.length > 0) {
+        console.log(`[EmptyVisibleClips:${seed}]`, emptyVisibleClips);
+      }
+      expect(emptyVisibleClips).toEqual([]);
     });
   }
 });

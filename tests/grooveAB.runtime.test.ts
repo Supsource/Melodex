@@ -20,8 +20,9 @@ function sortedTrackClips(track: Track): Clip[] {
   return [...(track.midiData?.clips ?? [])].sort((a, b) => clipKey(a).localeCompare(clipKey(b)));
 }
 
-function downbeat(time: number): boolean {
-  return Math.round(time) % 4 === 0;
+function downbeat(timeInBars: number): boolean {
+  const beat = Math.round(timeInBars * 4);
+  return beat % 4 === 0;
 }
 
 function compareTrack(before: Track, after: Track): TrackStats {
@@ -56,7 +57,8 @@ function compareTrack(before: Track, after: Track): TrackStats {
           bestIndex = i;
         }
       }
-      if (bestIndex === -1 || bestDelta > 1) continue;
+      // `note.time` is in bars; pairing tolerance was 1 beat in legacy beat units.
+      if (bestIndex === -1 || bestDelta > 1 / 4) continue;
       used.add(bestIndex);
       const aNote = aNotes[bestIndex]!;
       offsets.push(aNote.time - bNote.time);
