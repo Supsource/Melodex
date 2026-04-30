@@ -10,9 +10,8 @@ export interface EffectsChain {
   input: GainNode;
   eq: BiquadFilterNode;
   compressor: DynamicsCompressorNode;
-  reverb: ConvolverNode;
+  saturator: WaveShaperNode;
   output: GainNode;
-  masterGain: GainNode;
   dispose(): void;
 }
 
@@ -233,6 +232,16 @@ function generateReverbImpulse(
   return buffer;
 }
 
+function createSaturationCurve(samples = 1024, drive = 0.08): Float32Array<ArrayBuffer> {
+  const curve = new Float32Array(samples) as Float32Array<ArrayBuffer>;
+  const k = Math.max(1, Math.min(20, 1 + drive * 40));
+  for (let i = 0; i < samples; i += 1) {
+    const x = (i / (samples - 1)) * 2 - 1;
+    curve[i] = Math.tanh(k * x) / Math.tanh(k);
+  }
+  return curve;
+}
+
 let reverbImpulseCache = new Map<number, AudioBuffer>();
 
 function getOrCreateReverbImpulse(context: AudioContext, decaySeconds: number): AudioBuffer {
@@ -270,65 +279,32 @@ export function createEffectsChain(
   compressor.attack.value = preset.compressor.attack;
   compressor.release.value = preset.compressor.release;
 
-  let reverb: ConvolverNode | null = null;
-  let reverbWet: GainNode | null = null;
-  let reverbDry: GainNode | null = null;
-
-  if (preset.reverb.decay > 0) {
-    reverb = audioContext.createConvolver();
-    reverb.buffer = getOrCreateReverbImpulse(audioContext, preset.reverb.decay);
-
-    reverbWet = audioContext.createGain();
-    reverbWet.gain.value = preset.reverb.wet;
-
-    reverbDry = audioContext.createGain();
-    reverbDry.gain.value = 1 - preset.reverb.wet;
-  }
+  const saturator = audioContext.createWaveShaper();
+  saturator.oversample = '4x';
+  saturator.curve = createSaturationCurve(1024, Math.max(0.02, preset.compressor.ratio * 0.025));
 
   const outputGain = audioContext.createGain();
   outputGain.gain.value = 1;
 
-  const masterGain = audioContext.createGain();
-  masterGain.gain.value = 1;
-
   inputGain.connect(eq);
   eq.connect(compressor);
-  compressor.connect(outputGain);
-
-  if (reverb && reverbWet && reverbDry) {
-    outputGain.connect(reverbDry);
-    outputGain.connect(reverb);
-    reverb.connect(reverbWet);
-    reverbWet.connect(masterGain);
-  } else {
-    outputGain.connect(masterGain);
-  }
+  compressor.connect(saturator);
+  saturator.connect(outputGain);
 
   const dispose = () => {
     inputGain.disconnect();
     eq.disconnect();
     compressor.disconnect();
+    saturator.disconnect();
     outputGain.disconnect();
-    masterGain.disconnect();
-
-    if (reverb) {
-      reverb.disconnect();
-    }
-    if (reverbWet) {
-      reverbWet.disconnect();
-    }
-    if (reverbDry) {
-      reverbDry.disconnect();
-    }
   };
 
   return {
     input: inputGain,
     eq,
     compressor,
-    reverb: reverb ?? (audioContext.createConvolver() as ConvolverNode),
+    saturator,
     output: outputGain,
-    masterGain,
     dispose
   };
 }
