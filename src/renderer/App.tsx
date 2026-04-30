@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react';
 import {
   Circle,
+  Clock3,
   Download,
   FolderOpen,
   Library,
   MessageSquarePlus,
+  Timer,
   Pause,
   Play,
   Save,
@@ -103,6 +105,8 @@ export default function App() {
   const setSelectedClip = useTimelineStore((state) => state.setSelectedClip);
   const lastAIResponse = useAppStore((state) => state.lastAIResponse);
   const [isCopilotOpen, setIsCopilotOpen] = useState(readCopilotVisibility);
+  const [isMetronomeOn, setIsMetronomeOn] = useState(false);
+  const [isCountInOn, setIsCountInOn] = useState(false);
   const isLibraryOpen = useLibraryStore((s) => s.isLibraryOpen);
   const setProjectBrowserOpen = useLibraryStore((s) => s.setProjectBrowserOpen);
   const isProjectBrowserOpen = useLibraryStore((s) => s.isProjectBrowserOpen);
@@ -668,7 +672,7 @@ export default function App() {
         return;
       }
 
-      if ((event.key === 'Backspace' || event.key === 'Delete') && !isEditingTarget && selectedClipId && currentProject) {
+      if ((event.key === 'Backspace' || event.key === 'Delete') && !isEditingTarget && !activeClipId && selectedClipId && currentProject) {
         const owningTrack = currentProject.tracks.find((track) =>
           (track.midiData?.clips ?? []).some((clip) => clip.id === selectedClipId)
         );
@@ -680,7 +684,7 @@ export default function App() {
         }
       }
 
-      if (event.key === 's' && !isEditingTarget && !event.metaKey && !event.ctrlKey && selectedClipId && currentProject) {
+      if (event.key === 's' && !isEditingTarget && !activeClipId && !event.metaKey && !event.ctrlKey && selectedClipId && currentProject) {
         const owningTrack = currentProject.tracks.find((track) =>
           (track.midiData?.clips ?? []).some((clip) => clip.id === selectedClipId)
         );
@@ -692,7 +696,7 @@ export default function App() {
         }
       }
 
-      if (event.key === 'd' && !isEditingTarget && !event.metaKey && !event.ctrlKey && selectedClipId && currentProject) {
+      if (event.key === 'd' && !isEditingTarget && !activeClipId && !event.metaKey && !event.ctrlKey && selectedClipId && currentProject) {
         const owningTrack = currentProject.tracks.find((track) =>
           (track.midiData?.clips ?? []).some((clip) => clip.id === selectedClipId)
         );
@@ -720,12 +724,12 @@ export default function App() {
     return () => {
       window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [currentProject, handleSplitClip, redo, selectedClipId, togglePlayback, undo]);
+  }, [activeClipId, currentProject, handleSplitClip, redo, selectedClipId, togglePlayback, undo]);
 
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-background text-foreground">
       <ToastHost />
-      <div className="pointer-events-none absolute inset-0 bg-[linear-gradient(180deg,rgba(255,255,255,0.02),transparent_14%)]" />
+      <div className="pointer-events-none absolute inset-0 bg-white/[0.01]" />
       {typeof navigator !== 'undefined' && /Mac/.test(navigator.platform) && <div className="h-8 shrink-0" style={{ WebkitAppRegion: 'drag' } as React.CSSProperties} />}
       <AppHeader
         appInfo={appInfo}
@@ -765,6 +769,42 @@ export default function App() {
                 className="size-8 rounded-[8px] border-white/8 bg-black/10 px-0 text-foreground/88 hover:bg-white/[0.08]"
               >
                 <Square className="size-3" />
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => {
+                  setIsMetronomeOn((prev) => {
+                    const next = !prev;
+                    setStatusLine(next ? 'Metronome enabled.' : 'Metronome disabled.');
+                    return next;
+                  });
+                }}
+                title={isMetronomeOn ? 'Metronome On' : 'Metronome Off'}
+                aria-label={isMetronomeOn ? 'Metronome On' : 'Metronome Off'}
+                className={`size-8 rounded-[8px] border-white/8 px-0 text-foreground/88 hover:bg-white/[0.08] ${
+                  isMetronomeOn ? 'bg-white/[0.12]' : 'bg-black/10'
+                }`}
+              >
+                <Clock3 className="size-3" />
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => {
+                  setIsCountInOn((prev) => {
+                    const next = !prev;
+                    setStatusLine(next ? 'Count-in enabled.' : 'Count-in disabled.');
+                    return next;
+                  });
+                }}
+                title={isCountInOn ? 'Count-in On' : 'Count-in Off'}
+                aria-label={isCountInOn ? 'Count-in On' : 'Count-in Off'}
+                className={`size-8 rounded-[8px] border-white/8 px-0 text-foreground/88 hover:bg-white/[0.08] ${
+                  isCountInOn ? 'bg-white/[0.12]' : 'bg-black/10'
+                }`}
+              >
+                <Timer className="size-3" />
               </Button>
               <div className="mx-0.5 h-4 w-px bg-white/10" />
               <Button
@@ -876,7 +916,7 @@ export default function App() {
                           onClick={() => setCopilotOpen(true)}
                           className="h-8 rounded-[6px] border-white/8 bg-black/12 px-3 text-[10px] uppercase tracking-[0.18em] text-foreground/88"
                         >
-                          <MessageSquarePlus className="size-3.5 text-[#9ccf74]" />
+                          <MessageSquarePlus className="size-3.5 text-[#4d9bff]" />
                           Prompt
                         </Button>
                       )}
