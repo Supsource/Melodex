@@ -123,6 +123,26 @@ export interface MidiNoteEvent {
   velocity: number;
 }
 
+/** Describes a seeded transition injected at the last bar of `fromSection` before `toSection`. */
+export interface MidiTransition {
+  id: string;
+  fromSection: string;
+  toSection: string;
+  /** 1-based global bar index (last bar of the outgoing section). */
+  bar: number;
+  type: 'drum_fill' | 'silence' | 'riser';
+  notes: MidiNoteEvent[];
+}
+
+/** Compact record for metadata (no duplicate note payloads). */
+export interface MidiTransitionSummary {
+  id: string;
+  fromSection: string;
+  toSection: string;
+  bar: number;
+  type: 'drum_fill' | 'silence' | 'riser';
+}
+
 export interface Clip {
   id: string;
   trackId: string;
@@ -217,6 +237,7 @@ export interface MusicProject {
   timeSignature: string;
   arrangement: Section[];
   tracks: Track[];
+  /** May include `midiTransitions` summaries (`MidiTransitionSummary[]`) JSON from the MIDI generator. */
   metadata: Record<string, JsonValue>;
   durationBars?: number;
   filePath?: string;
