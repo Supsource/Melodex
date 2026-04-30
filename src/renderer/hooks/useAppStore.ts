@@ -465,12 +465,18 @@ function normalizeProjectClips(project: MusicProject | null): MusicProject | nul
     return null;
   }
 
+  const sanitizeClipShape = (clip: Track['clips'][number]) => {
+    const { midiData: _legacyNestedMidiData, ...safeClip } = clip as Track['clips'][number] & { midiData?: unknown };
+    void _legacyNestedMidiData;
+    return safeClip;
+  };
+
   const normalizedTracks = project.tracks.map((track) => {
     const sourceClips = getPrimaryClipsUnmerged(track);
 
     const normalizedClips = sourceClips.map((clip) =>
       normalizeClip(syncClipFields({
-        ...clip,
+        ...sanitizeClipShape(clip),
         trackId: clip.trackId || track.id,
         startBar: typeof clip.startBar === 'number' ? clip.startBar : (clip.barStart ?? 1),
         length: typeof clip.length === 'number' ? clip.length : (clip.lengthBars ?? clip.barLength ?? 1)
