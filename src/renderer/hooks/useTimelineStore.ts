@@ -11,6 +11,21 @@ export const GRID_SIZE_OPTIONS: { value: GridSize; label: string }[] = [
   { value: 0.125, label: '1/8 Bar' },
   { value: 0.0625, label: '1/16 Bar' },
 ];
+const GRID_SIZE_STORAGE_KEY = 'melodex-studio.timeline.grid-size.v1';
+
+function readGridSize(): GridSize {
+  if (typeof window === 'undefined') {
+    return 0.25;
+  }
+
+  try {
+    const value = Number(window.localStorage.getItem(GRID_SIZE_STORAGE_KEY));
+    const option = GRID_SIZE_OPTIONS.find((item) => item.value === value);
+    return option?.value ?? 0.25;
+  } catch {
+    return 0.25;
+  }
+}
 
 /** Half-open bar range [startBar, endBar) for playback loop, 1-based bars. */
 export type PlaybackLoopRegion = { startBar: number; endBar: number };
@@ -52,6 +67,8 @@ interface TimelineState {
   endAiHighlight: () => void;
   clearAiHighlight: () => void;
   setFocusedSection: (sectionId: string | null) => void;
+  /** Selecting a track in the arrangement clears clip selection (DAW-style focus). */
+  setSelectedTrack: (trackId: string | null) => void;
 }
 
 export const useTimelineStore = create<TimelineState>((set) => ({
@@ -61,7 +78,7 @@ export const useTimelineStore = create<TimelineState>((set) => ({
   activeClipTrackId: null,
   clipboard: null,
   zoomLevel: 1.5,
-  gridSize: 1,
+  gridSize: readGridSize(),
   scrollX: 0,
   scrollY: 0,
   viewportWidth: 0,
@@ -74,7 +91,14 @@ export const useTimelineStore = create<TimelineState>((set) => ({
   setSelectedClip: (selectedClipId, selectedTrackId = null) => set({ selectedClipId, selectedTrackId }),
   setClipboard: (clipboard) => set({ clipboard }),
   setZoomLevel: (zoomLevel) => set({ zoomLevel }),
-  setGridSize: (gridSize) => set({ gridSize }),
+  setGridSize: (gridSize) => {
+    try {
+      window.localStorage.setItem(GRID_SIZE_STORAGE_KEY, String(gridSize));
+    } catch {
+      // Grid snap persistence is best-effort only.
+    }
+    set({ gridSize });
+  },
   setViewport: (payload) => set((state) => ({ ...state, ...payload })),
   openClipEditor: (activeClipId, activeClipTrackId) => set({ activeClipId, activeClipTrackId }),
   closeClipEditor: () => set({ activeClipId: null, activeClipTrackId: null }),
@@ -88,4 +112,5 @@ export const useTimelineStore = create<TimelineState>((set) => ({
   endAiHighlight: () => set({ lastAiEditAt: Date.now() }),
   clearAiHighlight: () => set({ aiHighlightCutoffIso: null, lastAiEditAt: null }),
   setFocusedSection: (focusedSectionId) => set({ focusedSectionId }),
+  setSelectedTrack: (selectedTrackId) => set({ selectedTrackId, selectedClipId: null }),
 }));
