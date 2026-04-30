@@ -27,6 +27,7 @@ import { getDesktopApi, hasElectronBridge } from '@/lib/ipc';
 import { audioEngine } from '@/services/audioEngine';
 import { createProject, createProjectFromAITracks, executeAIPlan } from '../../services/aiPlan';
 import { isAITrackObjectList } from '../../services/aiTrackMapping';
+import { createBlankMidiClip } from '../../services/clipEditor';
 import { projectHistory, type ProjectHistoryEntry } from '../../services/projectHistory';
 import { useAudioImportStore } from '@/features/audioImport/useAudioImport';
 import { generateWaveformData } from '@/lib/utils';
@@ -329,6 +330,49 @@ function pushAssistantMessage(response: AIResponse): void {
   useAppStore.setState((state) => ({
     messages: [...state.messages, createAssistantMessage(response)]
   }));
+}
+
+/**
+ * Track types that ship with one ready-to-edit blank MIDI clip on creation,
+ * so the user can immediately draw notes (or hit "Generate") without having
+ * to first figure out how to add a clip.
+ */
+const MIDI_TRACK_TYPES_WITH_AUTO_CLIP = new Set([
+  'drums', 'kick', 'snare', 'hihat', 'clap', 'percussion',
+  'bass', 'sub_bass', 'synth_bass',
+  'piano', 'electric_piano', 'organ',
+  'pads', 'ambient_pad', 'choir_pad',
+  'lead', 'synth_lead', 'pluck',
+  'guitar', 'acoustic_guitar', 'electric_guitar',
+  'synth',
+  'strings', 'violin', 'cello',
+  'ambient',
+  'vocals',
+  'bansuri', 'flute', 'sitar'
+]);
+
+const AUTO_BLANK_CLIP_LENGTH_BARS = 8;
+
+function attachAutoBlankClip(track: Track, project: MusicProject): Track {
+  if (!MIDI_TRACK_TYPES_WITH_AUTO_CLIP.has(track.type)) {
+    return track;
+  }
+  if ((track.midiData?.clips?.length ?? 0) > 0) {
+    return track;
+  }
+
+  const projectLengthBars = Math.max(1, getProjectLength(project));
+  const length = Math.max(1, Math.min(AUTO_BLANK_CLIP_LENGTH_BARS, projectLengthBars));
+  const blank = createBlankMidiClip(project, track, 1, length);
+
+  return {
+    ...track,
+    midiData: {
+      ...(track.midiData ?? {}),
+      clips: [blank]
+    },
+    clips: [blank]
+  };
 }
 
 function createTrack(request: TrackType | AddTrackRequest = 'other'): Track {
@@ -1079,32 +1123,36 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
   async addTrack(request = 'other') {
     const config: AddTrackRequest = typeof request === 'string' ? { type: request } : request;
-    const type = config.type ?? 'other';
-    const nextTrack = createTrack(config);
+    void config.type;
+    const baseTrack = createTrack(config);
 
     if (!get().currentProject) {
       const project = createProject({ name: 'Untitled Project' });
+      const seededTrack = attachAutoBlankClip(baseTrack, project);
       const nextProject = {
         ...project,
-        tracks: [nextTrack]
+        tracks: [seededTrack]
       };
 
       set({
         currentProject: nextProject,
         isDirty: true,
-        statusLine: `Added ${nextTrack.name}.`
+        statusLine: `Added ${seededTrack.name}.`
       });
-      projectHistory.replaceCurrent(nextProject, `Added ${nextTrack.name}`);
+      projectHistory.replaceCurrent(nextProject, `Added ${seededTrack.name}`);
       await reloadAudio(nextProject);
       return;
     }
 
-    await get().updateProject((project) => ({
-      ...project,
-      tracks: [...project.tracks, nextTrack]
-    }), {
-      historyLabel: `Added ${nextTrack.name}`,
-      statusLine: `Added ${nextTrack.name}.`
+    await get().updateProject((project) => {
+      const seededTrack = attachAutoBlankClip(baseTrack, project);
+      return {
+        ...project,
+        tracks: [...project.tracks, seededTrack]
+      };
+    }, {
+      historyLabel: `Added ${baseTrack.name}`,
+      statusLine: `Added ${baseTrack.name}.`
     });
   },
   async removeTrack(trackId) {
