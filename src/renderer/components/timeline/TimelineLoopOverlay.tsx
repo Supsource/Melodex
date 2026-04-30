@@ -1,14 +1,21 @@
 import { useEffect, useRef, useState } from 'react';
 
 import { useTimelineStore } from '@/hooks/useTimelineStore';
-import { LANE_INSET_PX, pixelsPerBar, RULER_HEIGHT_PX } from './timelineMath';
+import { BEATS_PER_BAR, LANE_INSET_PX, pixelsPerBar, RULER_HEIGHT_PX } from './timelineMath';
+
+const DEFAULT_BEATS = BEATS_PER_BAR;
 
 interface TimelineLoopOverlayProps {
   zoomLevel: number;
   trackAreaHeight: number;
+  beatsPerBar?: number;
 }
 
-export function TimelineLoopOverlay({ zoomLevel, trackAreaHeight }: TimelineLoopOverlayProps) {
+export function TimelineLoopOverlay({
+  zoomLevel,
+  trackAreaHeight,
+  beatsPerBar = DEFAULT_BEATS
+}: TimelineLoopOverlayProps) {
   const playbackLoop = useTimelineStore((s) => s.playbackLoop);
   const setPlaybackLoop = useTimelineStore((s) => s.setPlaybackLoop);
 
@@ -26,7 +33,7 @@ export function TimelineLoopOverlay({ zoomLevel, trackAreaHeight }: TimelineLoop
       if (!loop) {
         return;
       }
-      const barW = pixelsPerBar(zoomLevel);
+      const barW = pixelsPerBar(zoomLevel, beatsPerBar);
       const deltaBars = Math.round((e.clientX - dragStartX.current) / barW);
       if (drag === 'start') {
         const next = Math.max(1, loop.startBar + deltaBars);
@@ -52,13 +59,13 @@ export function TimelineLoopOverlay({ zoomLevel, trackAreaHeight }: TimelineLoop
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onUp);
     };
-  }, [drag, zoomLevel, setPlaybackLoop]);
+  }, [beatsPerBar, drag, zoomLevel, setPlaybackLoop]);
 
   if (!playbackLoop || trackAreaHeight <= 0) {
     return null;
   }
 
-  const barW = pixelsPerBar(zoomLevel);
+  const barW = pixelsPerBar(zoomLevel, beatsPerBar);
   const left = LANE_INSET_PX + (playbackLoop.startBar - 1) * barW;
   const width = Math.max(barW, (playbackLoop.endBar - playbackLoop.startBar) * barW);
 
