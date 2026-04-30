@@ -14,6 +14,7 @@ import {
   isElectronicInstrument,
   type SynthesizedInstrument as ElectronicSynth
 } from '../instruments/electronicInstruments';
+import { getSamplerInstrument } from '../instruments/samplerInstruments';
 import { getNativeAudioContext } from './audioContext';
 import { soundfontEngine, type SoundfontEngineInstrument } from './soundfontEngine';
 
@@ -46,7 +47,7 @@ export interface ManagedInstrument extends SoundfontEngineInstrument {
 
 export interface SynthesizedVoice extends ManagedInstrument {
   kind: 'synthesized';
-  synth: SynthesizedInstrument;
+  synth: SynthesizedInstrument | ElectronicSynth;
   channel: number;
   programNumber: number;
   isPercussion: boolean;
@@ -58,6 +59,20 @@ export interface InstrumentRequest {
 }
 
 const loadedInstruments = new WeakMap<BaseAudioContext, Map<string, Promise<ManagedInstrument>>>();
+const PREFER_SAMPLED_INDIAN = true;
+const INDIAN_SAMPLE_FIRST_IDS = new Set([
+  'dhol',
+  'dholak',
+  'tabla',
+  'tumbi',
+  'harmonium',
+  'algoza',
+  'algoza_flute',
+  'percussion_dhol',
+  'percussion_dholak',
+  'reed_harmonium',
+  'wind_algoza'
+]);
 
 function instrumentCacheForContext(context: BaseAudioContext): Map<string, Promise<ManagedInstrument>> {
   const cached = loadedInstruments.get(context);
@@ -254,8 +269,27 @@ class InstrumentManager {
     }
 
     const normalizedId = instrumentId.toLowerCase();
+
+    if (normalizedId === 'grandpiano' || normalizedId === 'drum_acoustic' || normalizedId === 'bass_round') {
+      const sampler = await getSamplerInstrument(instrumentId);
+      if (sampler) {
+        const resolved = resolveInstrumentCategory(instrumentId, request?.trackType);
+        const voice: SynthesizedVoice = {
+          kind: 'synthesized',
+          instrumentId,
+          category: resolved.category,
+          channel,
+          programNumber: resolved.programNumber,
+          isPercussion: resolved.isPercussion,
+          synth: sampler
+        };
+        this.synthesizedVoices.set(cacheKey, voice);
+        cache.set(cacheKey, Promise.resolve(voice));
+        return voice;
+      }
+    }
     
-    if (isIndianInstrument(normalizedId)) {
+    if (isIndianInstrument(normalizedId) && !(PREFER_SAMPLED_INDIAN && INDIAN_SAMPLE_FIRST_IDS.has(normalizedId))) {
       console.info(`[InstrumentManager] Resolving instrument "${instrumentId}" → INDIAN SYNTH (explicit)`, {
         instrumentId,
         normalizedId,
