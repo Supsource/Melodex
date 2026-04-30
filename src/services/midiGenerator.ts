@@ -1,3 +1,4 @@
+import { applyAiQuantizeStrength, DEFAULT_AI_QUANTIZE_STRENGTH, parseBeatsPerBar } from '../common/midiQuantize';
 import { getPrimaryClipsUnmerged, getProjectLength, normalizeArrangement } from '../common/project';
 import type {
   ArrangementSection,
@@ -513,6 +514,8 @@ interface TrackGenerationState {
   registerHint: 'low' | 'mid' | 'high';
   recipe: GenerationRecipe;
   bpm: number;
+  /** Beats per bar from project time signature; used for post-humanize AI quantize. */
+  beatsPerBar: number;
 }
 
 type ArrangementProfile = ArrangementPlan['sections'][number];
@@ -557,19 +560,19 @@ interface GeneratedTrackBlueprint {
 const AUTO_TRACK_ORDER: TrackType[] = ['drums', 'percussion', 'bass', 'piano', 'pads', 'guitar', 'lead', 'strings', 'ambient', 'fx'];
 
 const GENERATED_TRACK_BLUEPRINTS: Partial<Record<TrackType, GeneratedTrackBlueprint>> = {
-  drums: { name: 'Drums', color: '#ff7a59', volume: -3, pan: 0, template: 'hiphop', noteDensity: 0.7, intensity: 0.82, drumComplexity: 0.72, registerHint: 'mid' },
-  percussion: { name: 'Percussion', color: '#ff9b71', volume: -8, pan: 0.12, template: 'hiphop', noteDensity: 0.54, intensity: 0.66, drumComplexity: 0.62, registerHint: 'mid' },
-  bass: { name: 'Bass', color: '#58d5ff', volume: -4, pan: 0, template: 'lofi', noteDensity: 0.54, intensity: 0.72, registerHint: 'low' },
-  piano: { name: 'Piano', color: '#ffd166', volume: -5, pan: -0.12, template: 'lofi', noteDensity: 0.6, intensity: 0.76, registerHint: 'mid' },
-  pads: { name: 'Pads', color: '#b785ff', volume: -7, pan: 0.14, template: 'lofi', noteDensity: 0.42, intensity: 0.66, registerHint: 'mid' },
-  lead: { name: 'Lead', color: '#ff9ecf', volume: -7, pan: 0.02, template: 'hiphop', noteDensity: 0.52, intensity: 0.78, registerHint: 'high' },
-  guitar: { name: 'Guitar', color: '#ffcf7d', volume: -7, pan: -0.18, template: 'lofi', noteDensity: 0.5, intensity: 0.68, registerHint: 'mid' },
-  synth: { name: 'Synth', color: '#b785ff', volume: -7, pan: 0.12, template: 'lofi', noteDensity: 0.48, intensity: 0.68, registerHint: 'mid' },
-  strings: { name: 'Strings', color: '#7fe7c4', volume: -6, pan: 0.1, template: 'cinematic', noteDensity: 0.44, intensity: 0.78, registerHint: 'high' },
-  ambient: { name: 'Ambient', color: '#62c8a7', volume: -11, pan: 0.18, template: 'cinematic', noteDensity: 0.22, intensity: 0.48, registerHint: 'high' },
-  vocals: { name: 'Vocals', color: '#ff9ecf', volume: -5, pan: 0.03, template: 'lofi', noteDensity: 0.4, intensity: 0.64, registerHint: 'high' },
-  fx: { name: 'FX', color: '#45d483', volume: -10, pan: 0.2, template: 'cinematic', noteDensity: 0.24, intensity: 0.46, registerHint: 'high' },
-  other: { name: 'Track', color: '#9aa3b2', volume: -6, pan: 0, template: 'lofi', noteDensity: 0.5, intensity: 0.6, registerHint: 'mid' }
+  drums: { name: 'Drums', color: '#9a8678', volume: -3, pan: 0, template: 'hiphop', noteDensity: 0.7, intensity: 0.82, drumComplexity: 0.72, registerHint: 'mid' },
+  percussion: { name: 'Percussion', color: '#8f7f6f', volume: -8, pan: 0.12, template: 'hiphop', noteDensity: 0.54, intensity: 0.66, drumComplexity: 0.62, registerHint: 'mid' },
+  bass: { name: 'Bass', color: '#6b87a8', volume: -4, pan: 0, template: 'lofi', noteDensity: 0.54, intensity: 0.72, registerHint: 'low' },
+  piano: { name: 'Piano', color: '#979063', volume: -5, pan: -0.12, template: 'lofi', noteDensity: 0.6, intensity: 0.76, registerHint: 'mid' },
+  pads: { name: 'Pads', color: '#7580a8', volume: -7, pan: 0.14, template: 'lofi', noteDensity: 0.42, intensity: 0.66, registerHint: 'mid' },
+  lead: { name: 'Lead', color: '#957fa8', volume: -7, pan: 0.02, template: 'hiphop', noteDensity: 0.52, intensity: 0.78, registerHint: 'high' },
+  guitar: { name: 'Guitar', color: '#97866a', volume: -7, pan: -0.18, template: 'lofi', noteDensity: 0.5, intensity: 0.68, registerHint: 'mid' },
+  synth: { name: 'Synth', color: '#7a84a8', volume: -7, pan: 0.12, template: 'lofi', noteDensity: 0.48, intensity: 0.68, registerHint: 'mid' },
+  strings: { name: 'Strings', color: '#6d978b', volume: -6, pan: 0.1, template: 'cinematic', noteDensity: 0.44, intensity: 0.78, registerHint: 'high' },
+  ambient: { name: 'Ambient', color: '#6a9388', volume: -11, pan: 0.18, template: 'cinematic', noteDensity: 0.22, intensity: 0.48, registerHint: 'high' },
+  vocals: { name: 'Vocals', color: '#8a8298', volume: -5, pan: 0.03, template: 'lofi', noteDensity: 0.4, intensity: 0.64, registerHint: 'high' },
+  fx: { name: 'FX', color: '#6e9684', volume: -10, pan: 0.2, template: 'cinematic', noteDensity: 0.24, intensity: 0.46, registerHint: 'high' },
+  other: { name: 'Track', color: '#798088', volume: -6, pan: 0, template: 'lofi', noteDensity: 0.5, intensity: 0.6, registerHint: 'mid' }
 };
 
 function clamp(value: number, min: number, max: number): number {
@@ -1165,7 +1168,8 @@ function trackGenerationState(track: Track, project: MusicProject, options: Gene
       ? track.midiData.registerHint
       : 'mid',
     recipe: trackRecipe,
-    bpm: project.bpm ?? 120
+    bpm: project.bpm ?? 120,
+    beatsPerBar: parseBeatsPerBar(project.timeSignature)
   };
 }
 
@@ -1197,7 +1201,10 @@ function patchGenerationState(track: Track, changes: Record<string, unknown>): T
       ? track.midiData.registerHint
       : 'mid',
     recipe: trackRecipe,
-    bpm: 120
+    bpm: 120,
+    beatsPerBar: parseBeatsPerBar(
+      typeof changes.timeSignature === 'string' ? changes.timeSignature : undefined
+    )
   };
 }
 
@@ -3425,12 +3432,14 @@ function humanizeClipNotes(track: Track, section: ArrangementSectionConfig, stat
 
   const grooveTemplate: GrooveTemplate = template === 'lofi' ? 'lofi' : template === 'hiphop' ? 'trap' : 'none';
 
-  return humanizeMidi(notes, {
+  const humanized = humanizeMidi(notes, {
     trackType: track.type,
     bpm,
     seed,
     grooveTemplate
   });
+  /** AI paths only: tighten timing toward sixteenth-note grid without killing human feel. */
+  return applyAiQuantizeStrength(humanized, state.beatsPerBar, DEFAULT_AI_QUANTIZE_STRENGTH);
 }
 
 function clipPatternName(track: Track, section: ArrangementSectionConfig, state: TrackGenerationState, profile?: ArrangementProfile): string {
