@@ -75,6 +75,8 @@ import {
 } from '../music/sectionEnergy';
 import { generateMelody as engineGenerateMelody, type Note, clearMotifCache } from '../music/melodyEngine';
 import { generateHookMelody } from '../music/hookEngine';
+import { bassRhythmPatternForBar, shouldAddApproachTone } from './bassEngine';
+import { getDrumVariationTypeForBar } from './drumArrangementEngine';
 import {
   generatePhraseFromMotif as buildPhraseFromMotifEngine,
   generateHook as buildHookFromMotifEngine,
@@ -2110,18 +2112,7 @@ function removeOneStep(steps: number[], seed: string): number[] {
  * This creates predictable but varied drum patterns across the song.
  */
 function getDrumVariationType(bar: number): 'A' | 'B' | 'fill' {
-  // Fill on every 8th bar (bar 8, 16, 24, etc.)
-  if (bar > 0 && bar % 8 === 0) {
-    return 'fill';
-  }
-  
-  // A/B rotation based on 4-bar cycle within each 8-bar block
-  const cyclePosition = bar % 8;
-  if (cyclePosition < 4) {
-    return 'A';
-  } else {
-    return 'B';
-  }
+  return getDrumVariationTypeForBar(bar);
 }
 
 function punjabiGrooveCoreSteps(sectionName: ArrangementSectionConfig['section'], bar: number): number[] {
@@ -2753,7 +2744,8 @@ function generateBassNotes(
   const notes: MidiNoteEvent[] = [];
   const octave = state.registerHint === 'high' ? 2 : 1;
   const velocities = state.recipe.velocityProfile?.bass ?? [0.74, 0.62, 0.54];
-  const simpleBassPattern = section.section === 'chorus' ? [0, 2] : [0];
+  const passingPattern = [7, 12, 4, 10];
+  let previousBass = getRootMidi(key.tonic, octave);
 
   for (let bar = 0; bar < section.barLength; bar += 1) {
     if (section.section === 'intro' && bar < Math.min(2, section.barLength)) {
@@ -2765,20 +2757,56 @@ function generateBassNotes(
     const time = section.barStart - 1 + bar;
     const barVelocityMult = sectionBarVelocityMultiplier(section, time, 'bass');
 
-    const pattern = simpleBassPattern;
+    const pattern = bassRhythmPatternForBar({ section: section.section, bar });
     pattern.forEach((step, index) => {
-      const bassNote = clamp(root, 28, 64);
+      const chordTone = chord[index % Math.max(1, chord.length)] ?? root;
+      const candidate = index === 0
+        ? root
+        : (deterministicUnit(`${_genToken}:bass-pass:${section.section}:${bar}:${index}`) > 0.58
+          ? root + (passingPattern[(bar + index) % passingPattern.length] ?? 7) - 12
+          : chordTone - 12);
+      const distanceToPrev = Math.abs(candidate - previousBass);
+      const bassNote = clamp(
+        distanceToPrev > 7 ? candidate + (candidate < previousBass ? 12 : -12) : candidate,
+        28,
+        64
+      );
+      previousBass = bassNote;
       const velIndex = index === 0 ? 0 : Math.min(2, Math.floor(index / 2));
+      const duration = step === 0
+        ? (section.section === 'verse' ? 1.4 : 0.9)
+        : (section.section === 'chorus' ? 0.48 : 0.62);
       notes.push(note(
         bassNote,
         time + beatStepToBars(step),
-        step === 0 ? 0.9 : 0.7,
+        duration,
         clamp(humanizeVelocity(velocities[velIndex] ?? 0.74, index, 'bass', _genToken) * barVelocityMult, 0.12, 1)
       ));
     });
+
+    // Approach note before chord change.
+    if (bar < section.barLength - 1 && shouldAddApproachTone({ section: section.section, bar })) {
+      const nextChord = parseChordSymbol(
+        progression[(bar + 1) % progression.length] ?? progression[0] ?? `${key.tonic}m7`,
+        key,
+        octave
+      );
+      const nextRoot = nextChord[0] ?? root;
+      const direction = nextRoot >= previousBass ? 1 : -1;
+      const approach = clamp(nextRoot - direction, 28, 64);
+      notes.push(
+        note(
+          approach,
+          time + beatStepToBars(3.5),
+          0.2,
+          clamp(humanizeVelocity(velocities[2] ?? 0.54, 9, 'bass', _genToken) * barVelocityMult, 0.12, 1)
+        )
+      );
+      previousBass = approach;
+    }
   }
 
-  return notes;
+  return notes.sort((a, b) => a.time - b.time || a.midi - b.midi);
 }
 
 function generateChordNotes(
@@ -2992,6 +3020,7 @@ function generateLeadNotes(
   );
   const leadOctaveShift = deterministicRange(`${_genToken}:lead-octave:${section.section}`, -12, 12);
   const useGraceNotes = deterministicUnit(`${_genToken}:grace-notes:${section.section}`) > 0.55;
+  const motifSlot = motifSlotForSection(section.section);
 
   for (let phraseBar = 0; phraseBar < section.barLength; phraseBar += 4) {
     const phraseLength = Math.min(4, section.barLength - phraseBar);
@@ -3009,6 +3038,21 @@ function generateLeadNotes(
       previousPhraseSignatures.some((signature) => phraseSimilarity(signature, builtPhrase.signature) > 0.8) &&
       attempt < 5
     );
+
+    const motifKey = motifSlot === 'A_PRIME' ? 'A' : motifSlot;
+    const cachedMotif = MOTIF_LEDGER.get(motifKey);
+    if (cachedMotif && cachedMotif.length > 0 && deterministicUnit(`${_genToken}:motif-ledger-use:${section.section}:${phraseBar}`) > 0.42) {
+      const phraseStartTime = section.barStart - 1 + phraseBar;
+      const transpose = section.section === 'chorus' ? 5 : section.section === 'bridge' ? -2 : 0;
+      builtPhrase = {
+        ...builtPhrase,
+        notes: transformMotifPhrase(cachedMotif, phraseStartTime, transpose, section.section === 'outro' ? 0.86 : 1),
+        variationKinds: [...builtPhrase.variationKinds, 'motif-ledger']
+      };
+    } else if (builtPhrase.notes.length > 0 && phraseBar === 0) {
+      const storeKey = motifSlot === 'A_PRIME' ? 'A_PRIME' : motifSlot;
+      MOTIF_LEDGER.set(storeKey, builtPhrase.notes.slice(0, 24));
+    }
 
     console.log(
       `[MelodyEngine] seed: ${_melodySeed} variation: ${builtPhrase.variationKinds.join(' + ') || 'motif'} phrase_length: ${phraseLength} bars`
@@ -3092,6 +3136,32 @@ function generateLeadNotes(
 }
 
 const CALL_PHRASE_CACHE = new Map<string, MidiNoteEvent[]>();
+const MOTIF_LEDGER = new Map<'A' | 'A_PRIME' | 'B' | 'C', MidiNoteEvent[]>();
+
+function motifSlotForSection(section: ArrangementSection): 'A' | 'A_PRIME' | 'B' | 'C' {
+  if (section === 'verse') return 'A';
+  if (section === 'chorus') return 'B';
+  if (section === 'bridge') return 'C';
+  return 'A_PRIME';
+}
+
+function transformMotifPhrase(
+  source: MidiNoteEvent[],
+  phraseStart: number,
+  transpose: number,
+  velocityScale: number
+): MidiNoteEvent[] {
+  if (source.length === 0) return [];
+  const earliest = source.reduce((min, n) => Math.min(min, n.time), source[0]?.time ?? phraseStart);
+  return source.map((n) =>
+    note(
+      clamp(n.midi + transpose, 48, 96),
+      phraseStart + (n.time - earliest),
+      clamp(n.duration, 0.08, 2),
+      clamp(n.velocity * velocityScale, 0.12, 1)
+    )
+  );
+}
 
 function captureCallPhrase(section: string, phraseBar: number, notes: MidiNoteEvent[]): void {
   const key = `${section}:${phraseBar}`;
@@ -5934,6 +6004,8 @@ export function generateSongStructure(
   // Fresh token per call — all seed strings get prefixed with this
   // so identical project params produce a different arrangement each time.
   _genToken = options.generationToken ?? createGenerationToken();
+  CALL_PHRASE_CACHE.clear();
+  MOTIF_LEDGER.clear();
   
   // Melody seed derived from token for determinism (same token = same melody variations)
   // Use second half of token hash for additional variation if token is hex
