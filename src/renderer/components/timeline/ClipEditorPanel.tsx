@@ -1,5 +1,6 @@
 import {
   memo,
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -7,7 +8,17 @@ import {
   useState,
   type PointerEvent as ReactPointerEvent
 } from 'react';
-import { Pause, Play, Plus, Sparkles, X } from 'lucide-react';
+import {
+  BoxSelect,
+  Eraser,
+  MousePointer2,
+  Pause,
+  Pencil,
+  Play,
+  Plus,
+  Sparkles,
+  X
+} from 'lucide-react';
 import * as Tone from 'tone';
 
 import {
@@ -30,6 +41,7 @@ import {
 import type { MidiClip, MidiNoteEvent, Track } from '@common/types';
 import { BEATS_PER_BAR, parseTimeSignature, PX_PER_BEAT } from '@/components/timeline/timelineMath';
 import { useAppStore } from '@/hooks/useAppStore';
+import { useTimelineStore, type EditorTool } from '@/hooks/useTimelineStore';
 import { accent, hexToRgba, surface, text, typography } from './timelineTheme';
 
 const VELOCITY_LANE_HEIGHT = 80;
@@ -76,12 +88,16 @@ function clipEndTime(clip: MidiClip): number {
   return clipStart0(clip) + clip.lengthBars;
 }
 
-function clipVisibleNotes(clip: MidiClip): MidiNoteEvent[] {
+function clipVisibleNotesFromList(notes: MidiNoteEvent[], clip: MidiClip): MidiNoteEvent[] {
   const start = clipStart0(clip);
   const end = clipEndTime(clip);
-  return filterValidNotes(clip.notes).filter(
+  return filterValidNotes(notes).filter(
     (note) => note.time >= start - 0.0001 && note.time < end - 0.0001
   );
+}
+
+function clipVisibleNotes(clip: MidiClip): MidiNoteEvent[] {
+  return clipVisibleNotesFromList(clip.notes, clip);
 }
 
 function clampMidiPiano(midi: number): number {
@@ -103,16 +119,20 @@ function buildDrumNote(midi: number, time: number): MidiNoteEvent {
   };
 }
 
-function buildMelodicNote(clip: MidiClip, localBar: number, midi: number): MidiNoteEvent {
-  const t = quantizeBar(localBar) + clipStart0(clip);
+function buildPencilNote(clip: MidiClip, localBar: number, midi: number, durationBars: number = SNAP_BARS): MidiNoteEvent {
+  const t = Number((quantizeBar(localBar) + clipStart0(clip)).toFixed(6));
   return {
     id: crypto.randomUUID(),
     midi: clampMidiPiano(midi),
     pitch: Tone.Frequency(clampMidiPiano(midi), 'midi').toNote(),
     time: t,
-    duration: DEFAULT_MELODIC_DURATION_BARS,
-    velocity: 90
+    duration: Number(Math.max(SNAP_BARS, durationBars).toFixed(6)),
+    velocity: DEFAULT_VELOCITY
   };
+}
+
+function buildMelodicNote(clip: MidiClip, localBar: number, midi: number): MidiNoteEvent {
+  return buildPencilNote(clip, localBar, midi, DEFAULT_MELODIC_DURATION_BARS);
 }
 
 interface ClipEditorPanelProps {
@@ -133,6 +153,50 @@ interface ClipEditorPanelProps {
   tracksForPicker: Track[];
 }
 
+interface MarqueeRect {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+
+interface NoteRect {
+  id: string;
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+}
+
+function selectionFromMarquee(marquee: MarqueeRect, rects: NoteRect[]): Set<string> {
+  const minX = Math.min(marquee.x0, marquee.x1);
+  const maxX = Math.max(marquee.x0, marquee.x1);
+  const minY = Math.min(marquee.y0, marquee.y1);
+  const maxY = Math.max(marquee.y0, marquee.y1);
+  const result = new Set<string>();
+  for (const r of rects) {
+    const intersects =
+      r.right >= minX &&
+      r.left <= maxX &&
+      r.bottom >= minY &&
+      r.top <= maxY;
+    if (intersects) {
+      result.add(r.id);
+    }
+  }
+  return result;
+}
+
+function normalizeClipboardNotes(notes: MidiNoteEvent[]): MidiNoteEvent[] {
+  if (notes.length === 0) return [];
+  const minTime = Math.min(...notes.map((n) => n.time));
+  return notes.map((n) => ({
+    ...n,
+    id: `clipboard:${n.id}`,
+    time: Number((n.time - minTime).toFixed(6))
+  }));
+}
+
 const PianoRoll = memo(function PianoRoll({
   clip,
   onUpdateNotes,
@@ -144,9 +208,15 @@ const PianoRoll = memo(function PianoRoll({
   pixelsPerBar: number;
   beatsPerBar: number;
 }) {
-  const [selectedNoteId, setSelectedNoteId] = useState<string | null>(null);
+  const tool = useTimelineStore((s) => s.editorTool);
+  const noteClipboard = useTimelineStore((s) => s.editorNoteClipboard);
+  const setNoteClipboard = useTimelineStore((s) => s.setEditorNoteClipboard);
+
+  const [selectedNoteIds, setSelectedNoteIds] = useState<Set<string>>(new Set());
   const [hoveredNoteId, setHoveredNoteId] = useState<string | null>(null);
-  const dragNoteRef = useRef<MidiNoteEvent[] | null>(null);
+  /** Live, in-flight notes during a drag/draw — rendered instead of clip.notes while non-null. */
+  const [liveOverlay, setLiveOverlay] = useState<MidiNoteEvent[] | null>(null);
+  const [marqueeRect, setMarqueeRect] = useState<MarqueeRect | null>(null);
 
   const pitches = useMemo(
     () => Array.from({ length: PIANO_MIDI_MAX - PIANO_MIDI_MIN + 1 }, (_, i) => PIANO_MIDI_MAX - i),
@@ -162,13 +232,20 @@ const PianoRoll = memo(function PianoRoll({
     () => getGridLines(Math.ceil(clip.lengthBars) + 1, pixelsPerBar, beatsPerBar),
     [clip.lengthBars, pixelsPerBar, beatsPerBar]
   );
+
+  const renderedNotes = liveOverlay ?? clip.notes;
   const visibleNotes = useMemo(
-    () => clipVisibleNotes(clip).sort((a, b) => a.time - b.time || a.midi - b.midi),
-    [clip]
+    () =>
+      clipVisibleNotesFromList(renderedNotes, clip).sort(
+        (a, b) => a.time - b.time || a.midi - b.midi
+      ),
+    [renderedNotes, clip]
   );
   const maxLocalBar = clip.lengthBars - SNAP_BARS * 0.5;
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const gridRef = useRef<HTMLDivElement | null>(null);
 
+  // Re-center on first open of a clip with notes.
   useLayoutEffect(() => {
     const id = requestAnimationFrame(() => {
       const el = scrollRef.current;
@@ -191,100 +268,469 @@ const PianoRoll = memo(function PianoRoll({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- re-center only when opening a different clip
   }, [clip.id]);
 
+  // Drop selection ids that no longer exist in the clip.
   useEffect(() => {
-    if (selectedNoteId && !visibleNotes.some((note) => note.id === selectedNoteId)) {
-      setSelectedNoteId(null);
-    }
-  }, [selectedNoteId, visibleNotes]);
+    setSelectedNoteIds((prev) => {
+      if (prev.size === 0) return prev;
+      const next = new Set<string>();
+      for (const id of prev) {
+        if (clip.notes.some((n) => n.id === id)) {
+          next.add(id);
+        }
+      }
+      return next.size === prev.size ? prev : next;
+    });
+  }, [clip.notes]);
 
+  const localBarForNote = (note: MidiNoteEvent) => note.time - start0;
+
+  /**
+   * Bounding rectangles for every visible note — used by the marquee tool to
+   * compute selection by box intersection in screen-relative grid coordinates.
+   */
+  const noteRects: NoteRect[] = useMemo(
+    () =>
+      visibleNotes.map((note) => {
+        const left = noteXInClip(note, clip, pixelsPerBar);
+        const w = Math.max(8, durationToWidth(note.duration, pixelsPerBar));
+        const top = midiToY(clampMidiPiano(note.midi));
+        return {
+          id: note.id,
+          left,
+          right: left + w,
+          top,
+          bottom: top + PIANO_ROW_HEIGHT - 2
+        };
+      }),
+    [visibleNotes, clip, pixelsPerBar]
+  );
+
+  const clearSelection = useCallback(() => setSelectedNoteIds(new Set()), []);
+  const selectSingle = useCallback((id: string) => setSelectedNoteIds(new Set([id])), []);
+  const toggleInSelection = useCallback(
+    (id: string) =>
+      setSelectedNoteIds((prev) => {
+        const next = new Set(prev);
+        if (next.has(id)) {
+          next.delete(id);
+        } else {
+          next.add(id);
+        }
+        return next;
+      }),
+    []
+  );
+  const selectAll = useCallback(() => {
+    setSelectedNoteIds(new Set(clip.notes.map((n) => n.id)));
+  }, [clip.notes]);
+
+  const deleteSelection = useCallback(() => {
+    if (selectedNoteIds.size === 0) return;
+    const remaining = clip.notes.filter((n) => !selectedNoteIds.has(n.id));
+    setSelectedNoteIds(new Set());
+    void onUpdateNotes(remaining);
+  }, [clip.notes, onUpdateNotes, selectedNoteIds]);
+
+  const copySelection = useCallback(() => {
+    if (selectedNoteIds.size === 0) return;
+    const picked = clip.notes.filter((n) => selectedNoteIds.has(n.id));
+    if (picked.length === 0) return;
+    setNoteClipboard(normalizeClipboardNotes(picked));
+  }, [clip.notes, selectedNoteIds, setNoteClipboard]);
+
+  const cutSelection = useCallback(() => {
+    if (selectedNoteIds.size === 0) return;
+    const picked = clip.notes.filter((n) => selectedNoteIds.has(n.id));
+    if (picked.length === 0) return;
+    setNoteClipboard(normalizeClipboardNotes(picked));
+    deleteSelection();
+  }, [clip.notes, deleteSelection, selectedNoteIds, setNoteClipboard]);
+
+  const pasteAtBar = useCallback(
+    (anchorLocalBar: number) => {
+      if (noteClipboard.length === 0) return;
+      const cap = Math.max(SNAP_BARS, maxLocalBar);
+      const pasted: MidiNoteEvent[] = [];
+      for (const n of noteClipboard) {
+        const newLocal = quantizeBar(Math.max(0, Math.min(cap, anchorLocalBar + n.time)));
+        const newId = crypto.randomUUID();
+        pasted.push({
+          ...n,
+          id: newId,
+          time: Number((start0 + newLocal).toFixed(6)),
+          midi: clampMidiPiano(n.midi)
+        });
+      }
+      const next = [...clip.notes, ...pasted];
+      setSelectedNoteIds(new Set(pasted.map((p) => p.id)));
+      void onUpdateNotes(next);
+    },
+    [clip.notes, maxLocalBar, noteClipboard, onUpdateNotes, start0]
+  );
+
+  const duplicateSelection = useCallback(() => {
+    if (selectedNoteIds.size === 0) return;
+    const picked = clip.notes.filter((n) => selectedNoteIds.has(n.id));
+    if (picked.length === 0) return;
+    const minLocal = Math.min(...picked.map((n) => n.time - start0));
+    const maxLocalEnd = Math.max(...picked.map((n) => n.time + n.duration - start0));
+    const span = Math.max(SNAP_BARS, maxLocalEnd - minLocal);
+    const cap = Math.max(SNAP_BARS, maxLocalBar);
+    const dups: MidiNoteEvent[] = picked.map((n) => {
+      const local = n.time - start0;
+      const targetLocal = quantizeBar(Math.min(cap, local + span));
+      return {
+        ...n,
+        id: crypto.randomUUID(),
+        time: Number((start0 + targetLocal).toFixed(6))
+      };
+    });
+    setSelectedNoteIds(new Set(dups.map((d) => d.id)));
+    void onUpdateNotes([...clip.notes, ...dups]);
+  }, [clip.notes, maxLocalBar, onUpdateNotes, selectedNoteIds, start0]);
+
+  // Keyboard shortcuts: delete, select all, copy/cut/paste, duplicate, tool keys.
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
-      if ((event.key === 'Backspace' || event.key === 'Delete') && selectedNoteId) {
+      const target = event.target as HTMLElement | null;
+      const isEditingTarget =
+        target instanceof HTMLTextAreaElement ||
+        target instanceof HTMLInputElement ||
+        target?.isContentEditable;
+      if (isEditingTarget) return;
+
+      const meta = event.metaKey || event.ctrlKey;
+      const key = event.key.toLowerCase();
+
+      if (key === 'backspace' || key === 'delete') {
+        if (selectedNoteIds.size > 0) {
+          event.preventDefault();
+          deleteSelection();
+        }
+        return;
+      }
+
+      if (meta && key === 'a') {
         event.preventDefault();
-        void onUpdateNotes(clip.notes.filter((note) => note.id !== selectedNoteId));
-        setSelectedNoteId(null);
+        selectAll();
+        return;
+      }
+
+      if (meta && key === 'c') {
+        event.preventDefault();
+        copySelection();
+        return;
+      }
+
+      if (meta && key === 'x') {
+        event.preventDefault();
+        cutSelection();
+        return;
+      }
+
+      if (meta && key === 'v') {
+        event.preventDefault();
+        // Paste at start of clip (stable, predictable). Selection follows.
+        pasteAtBar(0);
+        return;
+      }
+
+      if (meta && key === 'd') {
+        event.preventDefault();
+        duplicateSelection();
+        return;
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [clip.notes, onUpdateNotes, selectedNoteId]);
+  }, [
+    copySelection,
+    cutSelection,
+    deleteSelection,
+    duplicateSelection,
+    pasteAtBar,
+    selectAll,
+    selectedNoteIds.size
+  ]);
 
-  const localBarForNote = (note: MidiNoteEvent) => note.time - start0;
-
-  const startNoteDrag = (event: ReactPointerEvent<HTMLButtonElement>, note: MidiNoteEvent) => {
+  const startGroupDrag = (
+    event: ReactPointerEvent<HTMLButtonElement>,
+    note: MidiNoteEvent
+  ) => {
     event.preventDefault();
     event.stopPropagation();
-    setSelectedNoteId(note.id);
+
+    // Make sure the clicked note is part of the selection. If shift was held,
+    // toggle membership; otherwise, if not yet selected, replace selection.
+    let selection = new Set(selectedNoteIds);
+    if (event.shiftKey) {
+      if (selection.has(note.id)) {
+        selection.delete(note.id);
+      } else {
+        selection.add(note.id);
+      }
+    } else if (!selection.has(note.id)) {
+      selection = new Set([note.id]);
+    }
+    setSelectedNoteIds(selection);
+    if (selection.size === 0) return;
+
     const startX = event.clientX;
     const startY = event.clientY;
-    const startLocal = localBarForNote(note);
-    const startMidi = note.midi;
-    let currentNotes = clip.notes;
-    let lastPreviewMidi = startMidi;
+    const groupIds = new Set(selection);
+    const groupNotes = clip.notes.filter((n) => groupIds.has(n.id));
+    const minLocal = Math.min(...groupNotes.map((n) => n.time - start0));
+    const maxLocalEnd = Math.max(
+      ...groupNotes.map((n) => n.time + n.duration - start0)
+    );
+    const minMidi = Math.min(...groupNotes.map((n) => n.midi));
+    const maxMidi = Math.max(...groupNotes.map((n) => n.midi));
+
+    let lastPreviewMidi = note.midi;
+    playNotePreview(note.midi, note.duration);
 
     const handlePointerMove = (moveEvent: PointerEvent) => {
       const deltaLocal = (moveEvent.clientX - startX) / pixelsPerBar;
       const deltaPitch = Math.round((moveEvent.clientY - startY) / PIANO_ROW_HEIGHT);
-      const nextLocal = Math.max(0, Math.min(maxLocalBar, quantizeBar(startLocal + deltaLocal)));
-      const nextMidi = clampMidiPiano(startMidi - deltaPitch);
-      if (nextMidi !== lastPreviewMidi) {
-        playNotePreview(nextMidi, note.duration);
-        lastPreviewMidi = nextMidi;
-      }
-      const nextT = start0 + nextLocal;
-      currentNotes = clip.notes.map((c) =>
-        c.id === note.id
-          ? {
-              ...c,
-              midi: nextMidi,
-              pitch: Tone.Frequency(nextMidi, 'midi').toNote(),
-              time: nextT
-            }
-          : c
+
+      // Clamp so the group doesn't slide outside the clip bounds or MIDI range.
+      const minDeltaLocal = -minLocal;
+      const maxDeltaLocal = clip.lengthBars - maxLocalEnd;
+      const clampedDeltaLocal = Math.max(
+        minDeltaLocal,
+        Math.min(maxDeltaLocal, quantizeBar(deltaLocal))
       );
-      dragNoteRef.current = currentNotes;
+
+      const minDeltaPitch = PIANO_MIDI_MIN - minMidi;
+      const maxDeltaPitch = PIANO_MIDI_MAX - maxMidi;
+      const clampedDeltaPitch = Math.max(
+        minDeltaPitch,
+        Math.min(maxDeltaPitch, -deltaPitch)
+      );
+
+      const nextMidiForAnchor = clampMidiPiano(note.midi + clampedDeltaPitch);
+      if (nextMidiForAnchor !== lastPreviewMidi) {
+        playNotePreview(nextMidiForAnchor, note.duration);
+        lastPreviewMidi = nextMidiForAnchor;
+      }
+
+      const nextNotes = clip.notes.map((c) => {
+        if (!groupIds.has(c.id)) return c;
+        const nextMidi = clampMidiPiano(c.midi + clampedDeltaPitch);
+        const nextLocal = c.time - start0 + clampedDeltaLocal;
+        const nextTime = Number((start0 + nextLocal).toFixed(6));
+        return {
+          ...c,
+          midi: nextMidi,
+          pitch: Tone.Frequency(nextMidi, 'midi').toNote(),
+          time: nextTime
+        };
+      });
+      setLiveOverlay(nextNotes);
     };
 
     const handlePointerUp = () => {
       window.removeEventListener('pointermove', handlePointerMove);
       window.removeEventListener('pointerup', handlePointerUp);
-      const nextNotes = dragNoteRef.current ?? currentNotes;
-      dragNoteRef.current = null;
-      if (nextNotes !== clip.notes) {
-        void onUpdateNotes(nextNotes);
-      }
+      setLiveOverlay((overlay) => {
+        if (overlay) {
+          void onUpdateNotes(overlay);
+        }
+        return null;
+      });
     };
+
     window.addEventListener('pointermove', handlePointerMove);
     window.addEventListener('pointerup', handlePointerUp);
   };
 
-  const startResize = (event: ReactPointerEvent<HTMLButtonElement>, note: MidiNoteEvent) => {
+  const startResize = (
+    event: ReactPointerEvent<HTMLButtonElement>,
+    note: MidiNoteEvent
+  ) => {
     event.preventDefault();
     event.stopPropagation();
-    setSelectedNoteId(note.id);
+    selectSingle(note.id);
     const startX = event.clientX;
     const startDur = note.duration;
     const startL = localBarForNote(note);
-    let currentNotes = clip.notes;
+
     const handlePointerMove = (moveEvent: PointerEvent) => {
       const d = (moveEvent.clientX - startX) / pixelsPerBar;
       const nextD = Math.max(SNAP_BARS, quantizeBar(startDur + d));
       const cap = Math.max(SNAP_BARS, maxLocalBar - startL);
       const dur = Math.min(nextD, cap);
-      currentNotes = clip.notes.map((c) => (c.id === note.id ? { ...c, duration: Number(dur.toFixed(4)) } : c));
-      dragNoteRef.current = currentNotes;
+      const next = clip.notes.map((c) =>
+        c.id === note.id ? { ...c, duration: Number(dur.toFixed(4)) } : c
+      );
+      setLiveOverlay(next);
+    };
+
+    const handlePointerUp = () => {
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', handlePointerUp);
+      setLiveOverlay((overlay) => {
+        if (overlay) {
+          void onUpdateNotes(overlay);
+        }
+        return null;
+      });
+    };
+
+    window.addEventListener('pointermove', handlePointerMove);
+    window.addEventListener('pointerup', handlePointerUp);
+  };
+
+  const startPencilDraw = (
+    event: ReactPointerEvent<HTMLDivElement>,
+    localBar: number,
+    midi: number
+  ) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const startX = event.clientX;
+    const startLocal = quantizeBar(localBar);
+    const draft = buildPencilNote(clip, startLocal, midi, SNAP_BARS);
+    selectSingle(draft.id);
+    playNotePreview(midi, 0.2);
+    setLiveOverlay([...clip.notes, draft]);
+
+    const handlePointerMove = (moveEvent: PointerEvent) => {
+      const dx = moveEvent.clientX - startX;
+      const targetDur = SNAP_BARS + dx / pixelsPerBar;
+      const cap = Math.max(SNAP_BARS, maxLocalBar - startLocal);
+      const dur = Math.max(SNAP_BARS, Math.min(cap, quantizeBar(targetDur)));
+      setLiveOverlay((prev) => {
+        if (!prev) return prev;
+        return prev.map((n) =>
+          n.id === draft.id ? { ...n, duration: Number(dur.toFixed(6)) } : n
+        );
+      });
+    };
+
+    const handlePointerUp = () => {
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', handlePointerUp);
+      setLiveOverlay((overlay) => {
+        if (overlay) {
+          void onUpdateNotes(overlay);
+        }
+        return null;
+      });
+    };
+
+    window.addEventListener('pointermove', handlePointerMove);
+    window.addEventListener('pointerup', handlePointerUp);
+  };
+
+  const startMarquee = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (!gridRef.current) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const bounds = gridRef.current.getBoundingClientRect();
+    const x0 = event.clientX - bounds.left;
+    const y0 = event.clientY - bounds.top;
+    const baseSelection = event.shiftKey ? new Set(selectedNoteIds) : new Set<string>();
+    setMarqueeRect({ x0, y0, x1: x0, y1: y0 });
+
+    const handlePointerMove = (moveEvent: PointerEvent) => {
+      if (!gridRef.current) return;
+      const b = gridRef.current.getBoundingClientRect();
+      const x1 = moveEvent.clientX - b.left;
+      const y1 = moveEvent.clientY - b.top;
+      const next: MarqueeRect = { x0, y0, x1, y1 };
+      setMarqueeRect(next);
+      const inMarquee = selectionFromMarquee(next, noteRects);
+      const merged = new Set(baseSelection);
+      for (const id of inMarquee) merged.add(id);
+      setSelectedNoteIds(merged);
+    };
+
+    const handlePointerUp = () => {
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', handlePointerUp);
+      setMarqueeRect(null);
+    };
+
+    window.addEventListener('pointermove', handlePointerMove);
+    window.addEventListener('pointerup', handlePointerUp);
+  };
+
+  const eraseUnderPointer = (clientX: number, clientY: number, idsRemoved: Set<string>) => {
+    if (!gridRef.current) return;
+    const b = gridRef.current.getBoundingClientRect();
+    const x = clientX - b.left;
+    const y = clientY - b.top;
+    for (const r of noteRects) {
+      if (idsRemoved.has(r.id)) continue;
+      if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) {
+        idsRemoved.add(r.id);
+      }
+    }
+  };
+
+  const startEraserDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const idsRemoved = new Set<string>();
+    eraseUnderPointer(event.clientX, event.clientY, idsRemoved);
+
+    const handlePointerMove = (moveEvent: PointerEvent) => {
+      eraseUnderPointer(moveEvent.clientX, moveEvent.clientY, idsRemoved);
     };
     const handlePointerUp = () => {
       window.removeEventListener('pointermove', handlePointerMove);
       window.removeEventListener('pointerup', handlePointerUp);
-      const nextNotes = dragNoteRef.current ?? currentNotes;
-      dragNoteRef.current = null;
-      if (nextNotes !== clip.notes) {
-        void onUpdateNotes(nextNotes);
-      }
+      if (idsRemoved.size === 0) return;
+      const remaining = clip.notes.filter((n) => !idsRemoved.has(n.id));
+      setSelectedNoteIds((prev) => {
+        if (prev.size === 0) return prev;
+        const next = new Set<string>();
+        for (const id of prev) if (!idsRemoved.has(id)) next.add(id);
+        return next;
+      });
+      void onUpdateNotes(remaining);
     };
     window.addEventListener('pointermove', handlePointerMove);
     window.addEventListener('pointerup', handlePointerUp);
+  };
+
+  const handleGridPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.target !== event.currentTarget) return;
+    if (event.button !== 0) return;
+
+    const b = event.currentTarget.getBoundingClientRect();
+    const localX = Math.max(0, event.clientX - b.left);
+    const localY = Math.max(0, event.clientY - b.top);
+    const localBar = quantizeBar(Math.min(maxLocalBar, localX / pixelsPerBar));
+    const rowI = Math.floor(localY / PIANO_ROW_HEIGHT);
+    const midi = pitches[rowI];
+
+    switch (tool) {
+      case 'pointer': {
+        if (!event.shiftKey) clearSelection();
+        return;
+      }
+      case 'pencil': {
+        if (typeof midi !== 'number') return;
+        startPencilDraw(event, localBar, midi);
+        return;
+      }
+      case 'marquee': {
+        startMarquee(event);
+        return;
+      }
+      case 'eraser': {
+        startEraserDrag(event);
+        return;
+      }
+    }
+  };
+
+  const updateNoteVelocity = (noteId: string, velocity: number) => {
+    const clamped = Math.max(1, Math.min(127, Math.round(velocity)));
+    const next = clip.notes.map((n) => (n.id === noteId ? { ...n, velocity: clamped } : n));
+    void onUpdateNotes(next);
   };
 
   const gridW = Math.max(2400, widthPx);
@@ -312,11 +758,18 @@ const PianoRoll = memo(function PianoRoll({
     }
   }, [clipPreviewLocalBar, playheadLeftPx]);
 
-  const updateNoteVelocity = (noteId: string, velocity: number) => {
-    const clamped = Math.max(1, Math.min(127, Math.round(velocity)));
-    const next = clip.notes.map((n) => (n.id === noteId ? { ...n, velocity: clamped } : n));
-    void onUpdateNotes(next);
-  };
+  const gridCursor: string = (() => {
+    switch (tool) {
+      case 'pencil':
+        return 'crosshair';
+      case 'eraser':
+        return 'cell';
+      case 'marquee':
+        return 'crosshair';
+      default:
+        return 'default';
+    }
+  })();
 
   return (
     <div ref={scrollRef} className="h-full min-h-0 w-full overflow-auto" style={{ background: surface.s1 }}>
@@ -354,31 +807,17 @@ const PianoRoll = memo(function PianoRoll({
           })}
         </div>
         <div
+          ref={gridRef}
           className="relative shrink-0"
           style={{
             width: gridW,
             height: heightPx,
             backgroundColor: ED_GRID_BG,
-            backgroundImage: `repeating-linear-gradient(to bottom, transparent 0, transparent ${PIANO_ROW_HEIGHT - 1}px, rgba(255,255,255,0.04) ${PIANO_ROW_HEIGHT - 1}px, rgba(255,255,255,0.04) ${PIANO_ROW_HEIGHT}px)`
+            backgroundImage: `repeating-linear-gradient(to bottom, transparent 0, transparent ${PIANO_ROW_HEIGHT - 1}px, rgba(255,255,255,0.04) ${PIANO_ROW_HEIGHT - 1}px, rgba(255,255,255,0.04) ${PIANO_ROW_HEIGHT}px)`,
+            cursor: gridCursor,
+            touchAction: 'none'
           }}
-          onClick={(e) => {
-            if (e.target !== e.currentTarget) {
-              return;
-            }
-            const b = e.currentTarget.getBoundingClientRect();
-            const localX = Math.max(0, e.clientX - b.left);
-            const localY = Math.max(0, e.clientY - b.top);
-            const localBar = quantizeBar(Math.min(maxLocalBar, localX / pixelsPerBar));
-            const rowI = Math.floor(localY / PIANO_ROW_HEIGHT);
-            const midi = pitches[rowI];
-            if (typeof midi !== 'number') {
-              return;
-            }
-            const next = buildMelodicNote(clip, localBar, midi);
-            setSelectedNoteId(next.id);
-            playNotePreview(midi, 0.2);
-            void onUpdateNotes([...clip.notes, next]);
-          }}
+          onPointerDown={handleGridPointerDown}
         >
           {gridLines.map((line) => (
             <div
@@ -406,9 +845,17 @@ const PianoRoll = memo(function PianoRoll({
             const left = noteXInClip(note, clip, pixelsPerBar);
             const w = Math.max(8, durationToWidth(note.duration, pixelsPerBar));
             const top = midiToY(clampMidiPiano(note.midi));
-            const selected = selectedNoteId === note.id;
+            const selected = selectedNoteIds.has(note.id);
             const velMix = Math.min(1, Math.max(0, note.velocity / 127));
             const face = `rgba(175, 186, 202, ${(0.32 + velMix * 0.28).toFixed(2)})`;
+            const noteCursor =
+              tool === 'pencil'
+                ? 'move'
+                : tool === 'eraser'
+                  ? 'cell'
+                  : tool === 'marquee'
+                    ? 'crosshair'
+                    : 'move';
             return (
               <div
                 key={note.id}
@@ -434,22 +881,59 @@ const PianoRoll = memo(function PianoRoll({
               >
                 <button
                   type="button"
-                  className="absolute inset-0 cursor-move rounded-[3px]"
+                  className="absolute inset-0 rounded-[3px]"
+                  style={{ cursor: noteCursor }}
                   onClick={(e) => {
                     e.stopPropagation();
-                    setSelectedNoteId(note.id);
                   }}
-                  onPointerDown={(e) => startNoteDrag(e, note)}
+                  onPointerDown={(e) => {
+                    if (tool === 'eraser') {
+                      e.stopPropagation();
+                      e.preventDefault();
+                      const remaining = clip.notes.filter((n) => n.id !== note.id);
+                      setSelectedNoteIds((prev) => {
+                        if (!prev.has(note.id)) return prev;
+                        const next = new Set(prev);
+                        next.delete(note.id);
+                        return next;
+                      });
+                      void onUpdateNotes(remaining);
+                      return;
+                    }
+                    if (tool === 'marquee') {
+                      // Let marquee start from the grid background; pass through.
+                      return;
+                    }
+                    // pointer + pencil both drag-move existing notes
+                    startGroupDrag(e, note);
+                  }}
                 />
-                <button
-                  type="button"
-                  className="absolute inset-y-0 right-0 w-2 min-w-[8px] cursor-ew-resize rounded-r-[3px]"
-                  style={{ background: 'rgba(0,0,0,0.25)' }}
-                  onPointerDown={(e) => startResize(e, note)}
-                />
+                {/* Resize handle is only meaningful for pointer / pencil tools. */}
+                {(tool === 'pointer' || tool === 'pencil') ? (
+                  <button
+                    type="button"
+                    className="absolute inset-y-0 right-0 w-2 min-w-[8px] cursor-ew-resize rounded-r-[3px]"
+                    style={{ background: 'rgba(0,0,0,0.25)' }}
+                    onPointerDown={(e) => startResize(e, note)}
+                  />
+                ) : null}
               </div>
             );
           })}
+          {marqueeRect ? (
+            <div
+              className="pointer-events-none absolute"
+              style={{
+                left: Math.min(marqueeRect.x0, marqueeRect.x1),
+                top: Math.min(marqueeRect.y0, marqueeRect.y1),
+                width: Math.abs(marqueeRect.x1 - marqueeRect.x0),
+                height: Math.abs(marqueeRect.y1 - marqueeRect.y0),
+                border: `1px solid ${hexToRgba(accent.blueBright, 0.85)}`,
+                background: hexToRgba(accent.blue, 0.12)
+              }}
+              aria-hidden
+            />
+          ) : null}
         </div>
         </div>
         {/* Velocity lane */}
@@ -489,7 +973,7 @@ const PianoRoll = memo(function PianoRoll({
             ))}
             {visibleNotes.map((note) => {
               const left = noteXInClip(note, clip, pixelsPerBar);
-              const selected = selectedNoteId === note.id;
+              const selected = selectedNoteIds.has(note.id);
               const heightPxBar = Math.max(2, (note.velocity / 127) * (VELOCITY_LANE_HEIGHT - 16));
               return (
                 <div
@@ -514,7 +998,7 @@ const PianoRoll = memo(function PianoRoll({
                     onPointerDown={(event) => {
                       event.preventDefault();
                       event.stopPropagation();
-                      setSelectedNoteId(note.id);
+                      selectSingle(note.id);
                       const startY = event.clientY;
                       const startVel = note.velocity;
                       const onMove = (moveEvent: PointerEvent) => {
@@ -551,8 +1035,14 @@ const DrumRoll = memo(function DrumRoll({
   pixelsPerBar: number;
   beatsPerBar: number;
 }) {
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const tool = useTimelineStore((s) => s.editorTool);
+  const noteClipboard = useTimelineStore((s) => s.editorNoteClipboard);
+  const setNoteClipboard = useTimelineStore((s) => s.setEditorNoteClipboard);
+
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [hoveredId, setHoveredId] = useState<string | null>(null);
+  const [marqueeRect, setMarqueeRect] = useState<MarqueeRect | null>(null);
+
   const rows = useMemo(
     () => [
       ...DEFAULT_DRUM_LANE_MIDIS.map((midi) => ({ midi, name: `GM ${midi}`, fixed: true as const })),
@@ -582,6 +1072,157 @@ const DrumRoll = memo(function DrumRoll({
   const drumLaneW = 160;
   const gridWDrum = Math.max(2400, widthPx);
   const scrollRefDrum = useRef<HTMLDivElement | null>(null);
+  const drumGridRef = useRef<HTMLDivElement | null>(null);
+
+  const noteRects: NoteRect[] = useMemo(
+    () =>
+      vis.map((note) => {
+        const row = rowForMidi(note.midi);
+        const top = drumYFromRow(row, PIANO_ROW_HEIGHT);
+        const left = noteXInClip(note, clip, pixelsPerBar);
+        const w = Math.max(3, durationToWidth(note.duration, pixelsPerBar));
+        return {
+          id: note.id,
+          left,
+          right: left + w,
+          top: top + 1,
+          bottom: top + 1 + PIANO_ROW_HEIGHT - 2
+        };
+      }),
+    [vis, clip, pixelsPerBar]
+  );
+
+  const clearSelection = useCallback(() => setSelectedIds(new Set()), []);
+  const selectAll = useCallback(() => {
+    setSelectedIds(new Set(clip.notes.map((n) => n.id)));
+  }, [clip.notes]);
+  const deleteSelection = useCallback(() => {
+    if (selectedIds.size === 0) return;
+    const remaining = clip.notes.filter((n) => !selectedIds.has(n.id));
+    setSelectedIds(new Set());
+    void onUpdateNotes(remaining);
+  }, [clip.notes, onUpdateNotes, selectedIds]);
+  const copySelection = useCallback(() => {
+    if (selectedIds.size === 0) return;
+    const picked = clip.notes.filter((n) => selectedIds.has(n.id));
+    if (picked.length === 0) return;
+    setNoteClipboard(normalizeClipboardNotes(picked));
+  }, [clip.notes, selectedIds, setNoteClipboard]);
+  const cutSelection = useCallback(() => {
+    if (selectedIds.size === 0) return;
+    const picked = clip.notes.filter((n) => selectedIds.has(n.id));
+    if (picked.length === 0) return;
+    setNoteClipboard(normalizeClipboardNotes(picked));
+    deleteSelection();
+  }, [clip.notes, deleteSelection, selectedIds, setNoteClipboard]);
+  const pasteAtBar = useCallback(
+    (anchorLocalBar: number) => {
+      if (noteClipboard.length === 0) return;
+      const cap = Math.max(SNAP_BARS, maxL);
+      const pasted: MidiNoteEvent[] = [];
+      for (const n of noteClipboard) {
+        const newLocal = quantizeBar(Math.max(0, Math.min(cap, anchorLocalBar + n.time)));
+        pasted.push({
+          ...n,
+          id: crypto.randomUUID(),
+          time: Number((start0 + newLocal).toFixed(6))
+        });
+      }
+      setSelectedIds(new Set(pasted.map((p) => p.id)));
+      void onUpdateNotes([...clip.notes, ...pasted]);
+    },
+    [clip.notes, maxL, noteClipboard, onUpdateNotes, start0]
+  );
+  const duplicateSelection = useCallback(() => {
+    if (selectedIds.size === 0) return;
+    const picked = clip.notes.filter((n) => selectedIds.has(n.id));
+    if (picked.length === 0) return;
+    const minLocal = Math.min(...picked.map((n) => n.time - start0));
+    const maxLocalEnd = Math.max(...picked.map((n) => n.time + n.duration - start0));
+    const span = Math.max(SNAP_BARS, maxLocalEnd - minLocal);
+    const cap = Math.max(SNAP_BARS, maxL);
+    const dups: MidiNoteEvent[] = picked.map((n) => {
+      const local = n.time - start0;
+      const targetLocal = quantizeBar(Math.min(cap, local + span));
+      return {
+        ...n,
+        id: crypto.randomUUID(),
+        time: Number((start0 + targetLocal).toFixed(6))
+      };
+    });
+    setSelectedIds(new Set(dups.map((d) => d.id)));
+    void onUpdateNotes([...clip.notes, ...dups]);
+  }, [clip.notes, maxL, onUpdateNotes, selectedIds, start0]);
+
+  useEffect(() => {
+    setSelectedIds((prev) => {
+      if (prev.size === 0) return prev;
+      const next = new Set<string>();
+      for (const id of prev) {
+        if (clip.notes.some((n) => n.id === id)) {
+          next.add(id);
+        }
+      }
+      return next.size === prev.size ? prev : next;
+    });
+  }, [clip.notes]);
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      const isEditingTarget =
+        target instanceof HTMLTextAreaElement ||
+        target instanceof HTMLInputElement ||
+        target?.isContentEditable;
+      if (isEditingTarget) return;
+
+      const meta = event.metaKey || event.ctrlKey;
+      const key = event.key.toLowerCase();
+
+      if (key === 'backspace' || key === 'delete') {
+        if (selectedIds.size > 0) {
+          event.preventDefault();
+          deleteSelection();
+        }
+        return;
+      }
+      if (meta && key === 'a') {
+        event.preventDefault();
+        selectAll();
+        return;
+      }
+      if (meta && key === 'c') {
+        event.preventDefault();
+        copySelection();
+        return;
+      }
+      if (meta && key === 'x') {
+        event.preventDefault();
+        cutSelection();
+        return;
+      }
+      if (meta && key === 'v') {
+        event.preventDefault();
+        pasteAtBar(0);
+        return;
+      }
+      if (meta && key === 'd') {
+        event.preventDefault();
+        duplicateSelection();
+        return;
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [
+    copySelection,
+    cutSelection,
+    deleteSelection,
+    duplicateSelection,
+    pasteAtBar,
+    selectAll,
+    selectedIds.size
+  ]);
 
   const clipPreviewLocalBarDrum = useAppStore((s) =>
     s.audioState.clipPreviewClipId === clip.id ? s.audioState.currentPlayhead : null
@@ -604,6 +1245,128 @@ const DrumRoll = memo(function DrumRoll({
       el.scrollLeft = playheadScrollX - el.clientWidth + margin;
     }
   }, [clipPreviewLocalBarDrum, playheadLeftPxDrum, drumLaneW]);
+
+  const startMarquee = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (!drumGridRef.current) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const bounds = drumGridRef.current.getBoundingClientRect();
+    const x0 = event.clientX - bounds.left;
+    const y0 = event.clientY - bounds.top;
+    const baseSelection = event.shiftKey ? new Set(selectedIds) : new Set<string>();
+    setMarqueeRect({ x0, y0, x1: x0, y1: y0 });
+
+    const handlePointerMove = (moveEvent: PointerEvent) => {
+      if (!drumGridRef.current) return;
+      const b = drumGridRef.current.getBoundingClientRect();
+      const x1 = moveEvent.clientX - b.left;
+      const y1 = moveEvent.clientY - b.top;
+      const next: MarqueeRect = { x0, y0, x1, y1 };
+      setMarqueeRect(next);
+      const inMarquee = selectionFromMarquee(next, noteRects);
+      const merged = new Set(baseSelection);
+      for (const id of inMarquee) merged.add(id);
+      setSelectedIds(merged);
+    };
+
+    const handlePointerUp = () => {
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', handlePointerUp);
+      setMarqueeRect(null);
+    };
+
+    window.addEventListener('pointermove', handlePointerMove);
+    window.addEventListener('pointerup', handlePointerUp);
+  };
+
+  const eraseUnderPointer = (clientX: number, clientY: number, idsRemoved: Set<string>) => {
+    if (!drumGridRef.current) return;
+    const b = drumGridRef.current.getBoundingClientRect();
+    const x = clientX - b.left;
+    const y = clientY - b.top;
+    for (const r of noteRects) {
+      if (idsRemoved.has(r.id)) continue;
+      if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) {
+        idsRemoved.add(r.id);
+      }
+    }
+  };
+
+  const startEraserDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const idsRemoved = new Set<string>();
+    eraseUnderPointer(event.clientX, event.clientY, idsRemoved);
+
+    const handlePointerMove = (moveEvent: PointerEvent) => {
+      eraseUnderPointer(moveEvent.clientX, moveEvent.clientY, idsRemoved);
+    };
+    const handlePointerUp = () => {
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', handlePointerUp);
+      if (idsRemoved.size === 0) return;
+      const remaining = clip.notes.filter((n) => !idsRemoved.has(n.id));
+      setSelectedIds((prev) => {
+        if (prev.size === 0) return prev;
+        const next = new Set<string>();
+        for (const id of prev) if (!idsRemoved.has(id)) next.add(id);
+        return next;
+      });
+      void onUpdateNotes(remaining);
+    };
+    window.addEventListener('pointermove', handlePointerMove);
+    window.addEventListener('pointerup', handlePointerUp);
+  };
+
+  const handleGridPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.target !== event.currentTarget) return;
+    if (event.button !== 0) return;
+
+    const b = event.currentTarget.getBoundingClientRect();
+    const lx = Math.max(0, event.clientX - b.left);
+    const ly = Math.max(0, event.clientY - b.top);
+    const localB = quantizeBar(Math.min(maxL, lx / pixelsPerBar));
+    const ri = Math.min(rows.length - 1, Math.floor(ly / PIANO_ROW_HEIGHT));
+
+    switch (tool) {
+      case 'pointer': {
+        if (!event.shiftKey) clearSelection();
+        return;
+      }
+      case 'pencil': {
+        if (ri === rows.length - 1) return; // 'Other' row is read-only
+        const midi = DEFAULT_DRUM_LANE_MIDIS[ri] ?? 36;
+        const t = start0 + localB;
+        if (!Number.isFinite(t)) return;
+        const n = buildDrumNote(midi, t);
+        setSelectedIds(new Set([n.id]));
+        playNotePreview(midi, 0.1);
+        void onUpdateNotes([...clip.notes, n]);
+        return;
+      }
+      case 'marquee': {
+        startMarquee(event);
+        return;
+      }
+      case 'eraser': {
+        startEraserDrag(event);
+        return;
+      }
+    }
+  };
+
+  const gridCursor: string = (() => {
+    switch (tool) {
+      case 'pencil':
+        return 'crosshair';
+      case 'eraser':
+        return 'cell';
+      case 'marquee':
+        return 'crosshair';
+      default:
+        return 'default';
+    }
+  })();
 
   return (
     <div
@@ -644,35 +1407,17 @@ const DrumRoll = memo(function DrumRoll({
           })}
         </div>
         <div
+          ref={drumGridRef}
           className="relative shrink-0"
           style={{
             width: gridWDrum,
             height: h,
             backgroundColor: ED_GRID_BG,
-            backgroundImage: `repeating-linear-gradient(to bottom, transparent 0, transparent ${PIANO_ROW_HEIGHT - 1}px, rgba(255,255,255,0.04) ${PIANO_ROW_HEIGHT - 1}px, rgba(255,255,255,0.04) ${PIANO_ROW_HEIGHT}px)`
+            backgroundImage: `repeating-linear-gradient(to bottom, transparent 0, transparent ${PIANO_ROW_HEIGHT - 1}px, rgba(255,255,255,0.04) ${PIANO_ROW_HEIGHT - 1}px, rgba(255,255,255,0.04) ${PIANO_ROW_HEIGHT}px)`,
+            cursor: gridCursor,
+            touchAction: 'none'
           }}
-          onClick={(e) => {
-            if (e.target !== e.currentTarget) {
-              return;
-            }
-            const b = e.currentTarget.getBoundingClientRect();
-            const lx = Math.max(0, e.clientX - b.left);
-            const ly = Math.max(0, e.clientY - b.top);
-            const localB = quantizeBar(Math.min(maxL, lx / pixelsPerBar));
-            const ri = Math.min(rows.length - 1, Math.floor(ly / PIANO_ROW_HEIGHT));
-            if (ri === rows.length - 1) {
-              return;
-            }
-            const midi = DEFAULT_DRUM_LANE_MIDIS[ri] ?? 36;
-            const t = start0 + localB;
-            if (!Number.isFinite(t)) {
-              return;
-            }
-            const n = buildDrumNote(midi, t);
-            setSelectedId(n.id);
-            playNotePreview(midi, 0.1);
-            void onUpdateNotes([...clip.notes, n]);
-          }}
+          onPointerDown={handleGridPointerDown}
         >
           {gridLines.map((line) => (
             <div
@@ -701,7 +1446,7 @@ const DrumRoll = memo(function DrumRoll({
             const top = drumYFromRow(row, PIANO_ROW_HEIGHT);
             const left = noteXInClip(note, clip, pixelsPerBar);
             const w = Math.max(3, durationToWidth(note.duration, pixelsPerBar));
-            const selected = selectedId === note.id;
+            const selected = selectedIds.has(note.id);
             const velMix = Math.min(1, Math.max(0, note.velocity / 127));
             const face = `rgba(175, 186, 202, ${(0.34 + velMix * 0.28).toFixed(2)})`;
             return (
@@ -725,13 +1470,55 @@ const DrumRoll = memo(function DrumRoll({
                 onPointerEnter={() => setHoveredId(note.id)}
                 onPointerLeave={() => setHoveredId((x) => (x === note.id ? null : x))}
                 role="presentation"
-                onClick={(e) => {
+                onPointerDown={(e) => {
+                  if (tool === 'eraser') {
+                    e.stopPropagation();
+                    e.preventDefault();
+                    const remaining = clip.notes.filter((n) => n.id !== note.id);
+                    setSelectedIds((prev) => {
+                      if (!prev.has(note.id)) return prev;
+                      const next = new Set(prev);
+                      next.delete(note.id);
+                      return next;
+                    });
+                    void onUpdateNotes(remaining);
+                    return;
+                  }
+                  if (tool === 'marquee') {
+                    return;
+                  }
+                  // pointer / pencil: select-on-click (toggles with shift)
                   e.stopPropagation();
-                  setSelectedId(note.id);
+                  setSelectedIds((prev) => {
+                    if (e.shiftKey) {
+                      const next = new Set(prev);
+                      if (next.has(note.id)) {
+                        next.delete(note.id);
+                      } else {
+                        next.add(note.id);
+                      }
+                      return next;
+                    }
+                    return new Set([note.id]);
+                  });
                 }}
               />
             );
           })}
+          {marqueeRect ? (
+            <div
+              className="pointer-events-none absolute"
+              style={{
+                left: Math.min(marqueeRect.x0, marqueeRect.x1),
+                top: Math.min(marqueeRect.y0, marqueeRect.y1),
+                width: Math.abs(marqueeRect.x1 - marqueeRect.x0),
+                height: Math.abs(marqueeRect.y1 - marqueeRect.y0),
+                border: `1px solid ${hexToRgba(accent.blueBright, 0.85)}`,
+                background: hexToRgba(accent.blue, 0.12)
+              }}
+              aria-hidden
+            />
+          ) : null}
         </div>
       </div>
     </div>
@@ -762,6 +1549,7 @@ const ClipEmptyGenerateCard = memo(function ClipEmptyGenerateCard({
   onRequestGenerate,
   onAddManually
 }: ClipEmptyGenerateCardProps) {
+  const setEditorTool = useTimelineStore((s) => s.setEditorTool);
   return (
     <div
       className="flex h-full w-full items-center justify-center"
@@ -788,8 +1576,8 @@ const ClipEmptyGenerateCard = memo(function ClipEmptyGenerateCard({
           No notes in this clip
         </div>
         <div className="text-[12px] leading-relaxed" style={{ color: text.muted }}>
-          {track.name} · {clip.section} — generate a {clip.section} variation with AI or paint notes
-          manually on the grid.
+          {track.name} · {clip.section} — generate with AI, or pick the pencil tool and draw your
+          own notes on the grid.
         </div>
         <div className="mt-2 flex items-center gap-2">
           {onRequestGenerate ? (
@@ -809,7 +1597,10 @@ const ClipEmptyGenerateCard = memo(function ClipEmptyGenerateCard({
           ) : null}
           <button
             type="button"
-            onClick={onAddManually}
+            onClick={() => {
+              setEditorTool('pencil');
+              onAddManually();
+            }}
             className="flex items-center gap-1.5 rounded-md border px-3 py-2 text-[11px] font-semibold uppercase tracking-[0.16em] transition"
             style={{
               borderColor: surface.hairlineStrong,
@@ -817,8 +1608,8 @@ const ClipEmptyGenerateCard = memo(function ClipEmptyGenerateCard({
               color: text.primary
             }}
           >
-            <Plus className="size-3.5" />
-            Add manually
+            <Pencil className="size-3.5" />
+            Draw manually
           </button>
         </div>
       </div>
@@ -831,6 +1622,64 @@ function trackPickerList(track: Track, list: Track[]): Track[] {
     return list;
   }
   return [track, ...list];
+}
+
+interface ToolButtonSpec {
+  id: EditorTool;
+  label: string;
+  shortcut: string;
+  Icon: typeof MousePointer2;
+}
+
+const TOOL_BUTTONS: ToolButtonSpec[] = [
+  { id: 'pointer', label: 'Pointer', shortcut: '1', Icon: MousePointer2 },
+  { id: 'pencil', label: 'Pencil', shortcut: '2', Icon: Pencil },
+  { id: 'eraser', label: 'Eraser', shortcut: '3', Icon: Eraser },
+  { id: 'marquee', label: 'Marquee', shortcut: '4', Icon: BoxSelect }
+];
+
+function EditorToolToolbar({
+  tool,
+  onSelect
+}: {
+  tool: EditorTool;
+  onSelect: (tool: EditorTool) => void;
+}) {
+  return (
+    <div
+      className="flex h-8 items-center gap-0.5 rounded-md border p-0.5"
+      style={{
+        borderColor: surface.hairline,
+        background: 'rgba(0,0,0,0.3)'
+      }}
+      role="toolbar"
+      aria-label="Editor tools"
+    >
+      {TOOL_BUTTONS.map(({ id, label, shortcut, Icon }) => {
+        const active = tool === id;
+        return (
+          <button
+            key={id}
+            type="button"
+            onClick={() => onSelect(id)}
+            title={`${label} (${shortcut})`}
+            aria-pressed={active}
+            aria-label={`${label} tool`}
+            className="flex h-7 w-7 items-center justify-center rounded transition"
+            style={{
+              background: active ? hexToRgba(accent.blue, 0.2) : 'transparent',
+              color: active ? accent.blueBright : text.muted,
+              boxShadow: active
+                ? `inset 0 0 0 1px ${hexToRgba(accent.blue, 0.55)}`
+                : undefined
+            }}
+          >
+            <Icon className="size-[15px]" strokeWidth={2.1} />
+          </button>
+        );
+      })}
+    </div>
+  );
 }
 
 export const ClipEditorPanel = memo(function ClipEditorPanel({
@@ -855,6 +1704,45 @@ export const ClipEditorPanel = memo(function ClipEditorPanel({
   const pickable = useMemo(() => trackPickerList(track, tracksForPicker), [track, tracksForPicker]);
   const instrumentLabel = String(track.instrumentId ?? track.type).replace(/_/g, ' ');
   const selectedClip = clip;
+
+  const tool = useTimelineStore((s) => s.editorTool);
+  const setEditorTool = useTimelineStore((s) => s.setEditorTool);
+
+  // Tool shortcut keys: 1/2/3/4 cycle the pointer/pencil/eraser/marquee tools
+  // when the editor is mounted and no input is being edited.
+  useEffect(() => {
+    const handler = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      const isEditingTarget =
+        target instanceof HTMLTextAreaElement ||
+        target instanceof HTMLInputElement ||
+        target?.isContentEditable;
+      if (isEditingTarget) return;
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      switch (event.key) {
+        case '1':
+          event.preventDefault();
+          setEditorTool('pointer');
+          break;
+        case '2':
+          event.preventDefault();
+          setEditorTool('pencil');
+          break;
+        case '3':
+          event.preventDefault();
+          setEditorTool('eraser');
+          break;
+        case '4':
+          event.preventDefault();
+          setEditorTool('marquee');
+          break;
+        default:
+          break;
+      }
+    };
+    window.addEventListener('keydown', handler);
+    return () => window.removeEventListener('keydown', handler);
+  }, [setEditorTool]);
 
   useEffect(() => {
     console.log('[PIANO DEBUG]', {
@@ -895,6 +1783,8 @@ export const ClipEditorPanel = memo(function ClipEditorPanel({
               </option>
             ))}
           </select>
+          <div className="hidden h-5 w-px shrink-0 md:block" style={{ background: surface.hairline }} />
+          <EditorToolToolbar tool={tool} onSelect={setEditorTool} />
           <div className="hidden h-5 w-px shrink-0 md:block" style={{ background: surface.hairline }} />
           <div className="min-w-0 max-md:hidden">
             <div
@@ -996,7 +1886,7 @@ export const ClipEditorPanel = memo(function ClipEditorPanel({
             onRequestGenerate={onRequestGenerate}
             onAddManually={() => {
               // Seed a single quiet placeholder so the user lands on the grid
-              // and can immediately start drawing notes.
+              // and can immediately start drawing notes with the pencil tool.
               const seedTime = clipStart0(clip);
               const seedNote: MidiNoteEvent = {
                 id: crypto.randomUUID(),
@@ -1028,3 +1918,6 @@ export const ClipEditorPanel = memo(function ClipEditorPanel({
     </div>
   );
 });
+
+void Plus;
+void buildMelodicNote;
