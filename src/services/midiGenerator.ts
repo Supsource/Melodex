@@ -34,6 +34,7 @@ import {
   worldPercPatterns
 } from '../musicTheory';
 import { generateSectionInstrumentation } from '../musicEngine/sectionInstrumentation';
+import { applySectionTransitions } from '../musicEngine/sectionTransitions';
 import { pickChordProgression } from '../musicEngine/generationVariation';
 import { getMoodProfile, DEBUG_MUSIC_GENERATION, type Mood } from '../music/moodEngine';
 import { styleMoodToEmotionMood } from '../music/moodMapping';
@@ -369,9 +370,6 @@ let _energyCurve: number[] = [0.72, 0.86, 1.00, 0.84, 0.62];
 
 /** Random melody seed per generation so melodic phrasing diverges across prompts. */
 let _melodySeed = 0;
-
-/** Sections that immediately precede a chorus — receive a drum fill. */
-let _preChorusSections = new Set<ArrangementSection>();
 
 interface ArrangementSectionConfig {
   id: string;
@@ -2123,8 +2121,6 @@ function generateDrumNotes(
 
   const notes: MidiNoteEvent[] = [];
   const velocities = state.recipe.velocityProfile?.drums ?? [0.82, 0.66, 0.54];
-  // Sections that immediately precede a chorus get a transition fill in their last bar
-  const isPreChorus = _preChorusSections.has(section.section);
 
   for (let bar = 0; bar < section.barLength; bar += 1) {
     const barTime = section.barStart - 1 + bar;
@@ -2176,19 +2172,6 @@ function generateDrumNotes(
         velocity
       ));
     });
-
-    // ── Section-transition fill: last bar before a chorus ─────────────────
-    // Escalating snare roll with a kick anchor drives momentum into the chorus.
-    if (isPreChorus && bar === section.barLength - 1) {
-      const fillSteps = [3.0, 3.25, 3.5, 3.75] as const;
-      const baseSnareVel = (velocities[1] ?? 0.66) * clamp(state.intensity + 0.12, 0.1, 1);
-      fillSteps.forEach((step, fillIdx) => {
-        const escalation = fillIdx * 0.08;
-        notes.push(note(38, barTime + beatStepToBars(step), 0.07, clamp(baseSnareVel + escalation, 0.48, 1.0)));
-      });
-      // Kick anchors the fill on beat 3
-      notes.push(note(36, barTime + beatStepToBars(3.0), 0.1, clamp((velocities[0] ?? 0.82) * state.intensity, 0.52, 1.0)));
-    }
   }
 
   return notes;
@@ -2213,10 +2196,6 @@ function generateKickNotes(section: ArrangementSectionConfig, state: TrackGenera
         humanizeVelocity((velocities[0] ?? 0.85) * clamp(state.intensity + 0.1, 0.1, 1), index, 'kick', _genToken)
       ));
     });
-
-    if (_preChorusSections.has(section.section) && bar === section.barLength - 1) {
-      notes.push(note(36, barTime + beatStepToBars(3.0), 0.1, humanizeVelocity((velocities[0] ?? 0.85) * state.intensity, 99, 'kick', _genToken)));
-    }
   }
 
   return notes;
@@ -2252,15 +2231,6 @@ function generateSnareNotes(section: ArrangementSectionConfig, state: TrackGener
         humanizeVelocity((velocities[1] ?? 0.55) * clamp(state.intensity - 0.2, 0.12, 0.65), index, 'percussion', _genToken)
       ));
     });
-
-    if (_preChorusSections.has(section.section) && bar === section.barLength - 1) {
-      const fillSteps = [3.0, 3.25, 3.5, 3.75] as const;
-      const baseSnareVel = (velocities[0] ?? 0.7) * clamp(state.intensity + 0.15, 0.1, 1);
-      fillSteps.forEach((step, fillIdx) => {
-        const escalation = fillIdx * 0.1;
-        notes.push(note(38, barTime + beatStepToBars(step), 0.07, clamp(baseSnareVel + escalation, 0.5, 1.0)));
-      });
-    }
   }
 
   return notes;
@@ -4215,16 +4185,6 @@ const workingProject: MusicProject = {
   const arrangement = ensureArrangement(workingProject);
   const key = parseKey(project.key);
 
-  // Identify which sections immediately precede a chorus so drums can add a fill
-  _preChorusSections = new Set<ArrangementSection>();
-  for (let i = 0; i < arrangement.length - 1; i++) {
-    const current = arrangement[i];
-    const next = arrangement[i + 1];
-    if (current && next?.section === 'chorus') {
-      _preChorusSections.add(current.section);
-    }
-  }
-
   const sections = resolvedOptions.targetSections?.length
     ? arrangement.filter((section) => resolvedOptions.targetSections?.includes(section.section))
     : arrangement;
@@ -4406,6 +4366,20 @@ const workingProject: MusicProject = {
     };
   });
 
+  /** Full timeline only; partial `targetSections` regen skips to avoid injecting on incomplete overlaps. */
+  const partialSectionRegen = Boolean(resolvedOptions.targetSections?.length);
+  const { tracks: tracksWithTransitions, summaries: transitionSummaries } = applySectionTransitions(tracks, arrangement, {
+    genToken: _genToken,
+    beatsPerBar: parseBeatsPerBar(workingProject.timeSignature),
+    intensity:
+      typeof resolvedOptions.intensity === 'number' && Number.isFinite(resolvedOptions.intensity)
+        ? resolvedOptions.intensity
+        : typeof workingProject.metadata.intensity === 'number' && Number.isFinite(workingProject.metadata.intensity)
+          ? workingProject.metadata.intensity
+          : 0.72,
+    skip: partialSectionRegen
+  });
+
   // Use an explicitly requested progression, or derive a fresh one from the
   // current generation token — never copy the stale project metadata value.
   const resolvedProgression = options.recipe?.progression?.length
@@ -4413,7 +4387,7 @@ const workingProject: MusicProject = {
     : getFallbackProgression(key, resolvedOptions.harmonicStyle ?? 'standard', style, mood);
 
   console.log('Per-track note counts: ' + JSON.stringify(
-    tracks.map((track) => ({
+    tracksWithTransitions.map((track) => ({
       name: track.name,
       notes: noteCount(track.midiData?.clips ?? []),
       clips: track.midiData?.clips.map((clip) => ({ section: clip.section, pattern: clip.pattern, notes: clip.notes.length }))
@@ -4422,7 +4396,7 @@ const workingProject: MusicProject = {
 
   return stripSyntheticEmptyClips({
     ...workingProject,
-    tracks,
+    tracks: tracksWithTransitions,
     metadata: {
       ...workingProject.metadata,
       style,
@@ -4444,6 +4418,7 @@ const workingProject: MusicProject = {
       ...(typeof (options.recipe?.chordStyle ?? project.metadata.chordStyle) === 'string' ? { chordStyle: (options.recipe?.chordStyle ?? project.metadata.chordStyle) as string } : {}),
       ...(typeof (options.recipe?.padStyle ?? project.metadata.padStyle) === 'string' ? { padStyle: (options.recipe?.padStyle ?? project.metadata.padStyle) as string } : {}),
       ...(typeof (options.recipe?.melodyIdea ?? project.metadata.melodyIdea) === 'string' ? { melodyIdea: (options.recipe?.melodyIdea ?? project.metadata.melodyIdea) as string } : {}),
+      ...(transitionSummaries.length > 0 ? { midiTransitions: transitionSummaries as unknown as JsonValue } : {}),
       melodySeed: _melodySeed
     }
   });
