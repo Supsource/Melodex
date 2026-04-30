@@ -136,11 +136,11 @@ export function ChatPanel({
   }, [messages.length]);
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-[#111317]">
+    <div className="flex h-full min-h-0 flex-col bg-[#121720]">
       <div className="flex items-center justify-between border-b border-white/[0.06] px-4 py-3">
         <div className="min-w-0">
           <div className="flex items-center gap-2 text-[10px] uppercase tracking-[0.24em] text-muted-foreground/70">
-            <Sparkles className="size-3 text-[#9ccf74]" />
+            <Sparkles className="size-3 text-[#4d9bff]" />
             Melodex
           </div>
           <div className="mt-1 truncate text-sm text-foreground/88">
@@ -184,7 +184,7 @@ export function ChatPanel({
             {entry.result ? (
               <div className="space-y-3">
                 <div className="h-px bg-white/[0.08]" />
-                <div className="text-[10px] uppercase tracking-[0.22em] text-[#9ccf74]/80">
+                <div className="text-[10px] uppercase tracking-[0.22em] text-[#4d9bff]/80">
                   Melodex
                 </div>
                 <p className="whitespace-pre-wrap text-[13px] leading-relaxed text-white/65">
@@ -248,7 +248,7 @@ export function ChatPanel({
                 type="button"
                 disabled={isBusy || draft.trim().length === 0}
                 onClick={() => void onSend()}
-                className="h-8 rounded-md bg-[#22c55e] px-4 text-[11px] font-medium text-black hover:bg-[#16a34a]"
+                className="h-8 rounded-md bg-[#4d9bff] px-4 text-[11px] font-medium text-[#08101b] hover:bg-[#5fa8ff]"
               >
                 <Wand2 className="mr-1.5 size-3" />
                 Run
