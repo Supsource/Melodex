@@ -1,13 +1,13 @@
 import { useMemo } from 'react';
 
 import type { GridSize } from '@/hooks/useTimelineStore';
-import type { Section } from '@common/types';
+import type { ArrangementSection, Section } from '@common/types';
 import {
   BEATS_PER_BAR,
   LANE_INSET_PX,
-  PX_PER_BEAT,
-  RULER_HEIGHT_PX
+  PX_PER_BEAT
 } from './timelineMath';
+import { sectionWash, surface } from './timelineTheme';
 
 interface TimelineGridProps {
   totalBars: number;
@@ -17,22 +17,12 @@ interface TimelineGridProps {
   arrangement: Section[];
 }
 
-const BACKGROUND_COLOR = '#0e0e0e';
+const BACKGROUND_COLOR = surface.s1;
 
-const SECTION_HIGHLIGHT_COLORS: Record<string, string> = {
-  intro: 'rgba(148, 163, 184, 0.1)',
-  verse: 'rgba(96, 165, 250, 0.1)',
-  chorus: 'rgba(74, 222, 128, 0.1)',
-  bridge: 'rgba(251, 191, 36, 0.09)',
-  outro: 'rgba(148, 163, 184, 0.08)',
-  build: 'rgba(251, 146, 60, 0.1)',
-  break: 'rgba(56, 189, 248, 0.09)'
-};
-
-const BAR_LINE = 'rgba(255,255,255,0.22)';
-const BEAT_LINE = 'rgba(255,255,255,0.1)';
-const SUB_LINE = 'rgba(255,255,255,0.045)';
-const SECTION_DIVIDER = 'rgba(255,255,255,0.18)';
+const BAR_LINE = 'rgba(255,255,255,0.10)';
+const BEAT_LINE = 'rgba(255,255,255,0.05)';
+const SUB_LINE = 'rgba(255,255,255,0.025)';
+const SECTION_DIVIDER = 'rgba(255,255,255,0.10)';
 
 function lineColorForBeatPosition(beatPos: number): string {
   const modBar = beatPos % BEATS_PER_BAR;
@@ -99,6 +89,7 @@ export function TimelineGrid({
         const sectionStartBeat = (section.startBar - 1) * BEATS_PER_BAR;
         const sectionLengthBeats = section.length * BEATS_PER_BAR;
         const dimmed = Boolean(focusedSectionId && focusedSectionId !== section.id);
+        const wash = sectionWash[section.type as ArrangementSection] ?? 'rgba(255,255,255,0.04)';
 
         return (
           <div
@@ -106,11 +97,11 @@ export function TimelineGrid({
             className="absolute"
             style={{
               left: `${sectionStartBeat * pixelsPerBeat}px`,
-              top: `${RULER_HEIGHT_PX}px`,
+              top: 0,
               width: `${Math.max(pixelsPerBeat, sectionLengthBeats * pixelsPerBeat)}px`,
               bottom: 0,
-              background: `linear-gradient(180deg, ${SECTION_HIGHLIGHT_COLORS[section.type] || 'rgba(255,255,255,0.06)'}, rgba(0,0,0,0))`,
-              opacity: dimmed ? 0.5 : 1
+              background: wash,
+              opacity: dimmed ? 0.45 : 1
             }}
           />
         );
@@ -134,7 +125,7 @@ export function TimelineGrid({
           className="absolute"
           style={{
             left: `${div.x}px`,
-            top: `${RULER_HEIGHT_PX}px`,
+            top: 0,
             bottom: 0,
             width: '1px',
             backgroundColor: SECTION_DIVIDER

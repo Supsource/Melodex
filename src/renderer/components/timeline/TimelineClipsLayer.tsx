@@ -28,6 +28,7 @@ interface TimelineClipsLayerProps {
     clip: MidiClip,
     clips: MidiClip[]
   ) => void;
+  onRequestGenerate?: (trackId: string, clip: MidiClip) => void;
   style?: CSSProperties;
   roleGroupSeparatorTop?: boolean[];
   focusProject: MusicProject | null;
@@ -39,6 +40,11 @@ function intersectsVisibleRange(clip: MidiClip, visibleBars: VisibleBarRange): b
   const clipEnd = clip.startBar + clip.lengthBars;
 
   return clipStart < visibleBars.endBar + 1 && clipEnd > visibleBars.startBar;
+}
+
+/** Full-song enforcement placeholder with no MIDI — confuses users vs real section clips. */
+function isHiddenTimelinePlaceholder(clip: MidiClip): boolean {
+  return clip.pattern === 'enforced-global' && clip.notes.length === 0;
 }
 
 export const TimelineClipsLayer = memo(function TimelineClipsLayer({
@@ -57,6 +63,7 @@ export const TimelineClipsLayer = memo(function TimelineClipsLayer({
   onContextMenu,
   onMoveClipStart,
   onResizeClipStart,
+  onRequestGenerate,
   style,
   roleGroupSeparatorTop,
   focusProject,
@@ -67,6 +74,7 @@ export const TimelineClipsLayer = memo(function TimelineClipsLayer({
       {tracks.map((track, index) => {
         const clips = [...getTrackClips(track)]
           .sort((a, b) => a.startBar - b.startBar)
+          .filter((clip) => !isHiddenTimelinePlaceholder(clip))
           .filter((clip) => intersectsVisibleRange(clip, visibleBars));
         const visibleGhostClip =
           ghostTrackId === track.id && ghostClip && intersectsVisibleRange(ghostClip, visibleBars)
@@ -93,6 +101,9 @@ export const TimelineClipsLayer = memo(function TimelineClipsLayer({
               onMoveClipStart={(event, clip, laneClips) => onMoveClipStart(event, track.id, clip, laneClips)}
               onResizeClipStart={(edge, event, clip, laneClips) =>
                 onResizeClipStart(edge, event, track.id, clip, laneClips)
+              }
+              onRequestGenerate={
+                onRequestGenerate ? (clip) => onRequestGenerate(track.id, clip) : undefined
               }
               ghostClip={visibleGhostClip}
               projectDurationBars={projectDurationBars}

@@ -1,5 +1,5 @@
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
-import { Grid2X2, Pause, Play, Zap } from 'lucide-react';
+import { Zap } from 'lucide-react';
 
 import { buildTimelineSuggestions } from '@common/timelineSuggestions';
 import { getProjectLength, normalizeArrangement } from '@common/project';
@@ -17,8 +17,9 @@ import { TimelineLoopOverlay } from './TimelineLoopOverlay';
 import { TimelineClipsLayer } from './TimelineClipsLayer';
 import { TimelineGrid } from './TimelineGrid';
 import { TimelinePlayhead } from './TimelinePlayhead';
+import { TimelineTransport } from './TimelineTransport';
 import { TrackHeadersLayer } from './TrackHeadersLayer';
-import { ZoomController } from './ZoomController';
+import { surface, text } from './timelineTheme';
 import {
   BEATS_PER_BAR,
   PX_PER_BEAT,
@@ -555,107 +556,109 @@ export function TimelinePanel({
     };
   }, [hintsOpen]);
 
-  return (
-    <div className="flex h-full min-h-0 flex-col bg-[linear-gradient(180deg,#212429,#141518)]">
-      <div className="flex items-center justify-between border-b border-white/6 px-4 py-3">
-        <div className="min-w-0">
-          <div className="flex items-center gap-2 text-[10px] uppercase tracking-[0.28em] text-muted-foreground">
-            <Grid2X2 className="size-3 text-foreground/45" />
-            Arrangement
-            {toolsRow ? (
-              <>
-                <div className="mx-1 h-3 w-px bg-white/8" />
-                {toolsRow}
-              </>
-            ) : null}
-          </div>
-          <h2 className="mt-1 font-display text-[1.05rem] font-medium text-foreground">
-            {currentProject?.name ?? 'Timeline'}
-          </h2>
-        </div>
-
-        <div className="relative flex items-center gap-2">
-          <div className="relative">
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              className={`h-8 w-8 rounded-[6px] p-0 ${arrangementSuggestions.length > 0 ? 'text-amber-200/90 hover:text-amber-100' : 'text-muted-foreground'}`}
-              title="Arrangement ideas"
-              aria-expanded={hintsOpen}
-              onClick={(e) => {
-                e.stopPropagation();
-                setHintsOpen((open) => !open);
-              }}
-            >
-              <Zap className="size-4" />
-            </Button>
-            {hintsOpen ? (
-              <div
-                className="absolute right-0 top-full z-50 mt-1 w-[min(100vw-2rem,20rem)] rounded-lg border border-white/10 bg-[#1a1d22]/98 p-3 text-left shadow-xl backdrop-blur-md"
-                onClick={(e) => e.stopPropagation()}
-              >
-                <div className="text-[10px] font-semibold uppercase tracking-[0.2em] text-muted-foreground">
-                  Suggestions
-                </div>
-                {arrangementSuggestions.length === 0 ? (
-                  <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
-                    Nothing to flag — your arrangement looks balanced from here.
-                  </p>
-                ) : (
-                  <ul className="mt-2 space-y-2 text-xs leading-relaxed text-foreground/90">
-                    {arrangementSuggestions.map((line) => (
-                      <li key={line} className="flex gap-2">
-                        <span className="mt-1.5 size-1 shrink-0 rounded-full bg-amber-400/80" aria-hidden />
-                        <span>{line}</span>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            ) : null}
-          </div>
-          <ZoomController
-            onZoomIn={() => applyZoom(zoomLevel + 0.25)}
-            onZoomOut={() => applyZoom(zoomLevel - 0.25)}
-            zoomLabel={`${zoomLevel.toFixed(2)}x`}
-          />
-          <BpmField
-            bpm={currentProject?.bpm ?? 120}
-            onChange={(bpm) => {
-              if (currentProject) {
-                useAppStore.getState().updateProject((p) => ({ ...p, bpm }), {
-                  historyLabel: `Changed tempo to ${bpm} BPM`,
-                  statusLine: `Tempo: ${bpm} BPM`
-                });
-              }
-            }}
-          />
-          <Button
-            variant={isPlaying ? 'default' : 'secondary'}
-            size="sm"
-            className="h-8 rounded-[6px] px-3 text-[10px] uppercase tracking-[0.18em]"
-            onClick={onPlayPause}
-            disabled={!currentProject}
+  const suggestionsTrigger = (
+    <div className="relative">
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        className={`h-8 w-8 rounded-[6px] border p-0 ${arrangementSuggestions.length > 0 ? 'text-amber-200/95 hover:text-amber-100' : 'text-muted-foreground'}`}
+        style={{ borderColor: surface.hairline, background: 'rgba(255,255,255,0.03)' }}
+        title="Arrangement ideas"
+        aria-expanded={hintsOpen}
+        onClick={(e) => {
+          e.stopPropagation();
+          setHintsOpen((open) => !open);
+        }}
+      >
+        <Zap className="size-4" />
+      </Button>
+      {hintsOpen ? (
+        <div
+          className="absolute right-0 top-full z-50 mt-1 w-[min(100vw-2rem,20rem)] rounded-lg border p-3 text-left shadow-xl backdrop-blur-md"
+          style={{ borderColor: surface.hairlineStrong, background: 'rgba(19,23,28,0.98)' }}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div
+            className="text-[10px] font-semibold uppercase tracking-[0.2em]"
+            style={{ color: text.muted }}
           >
-            {isPlaying ? <Pause className="size-3.5" /> : <Play className="size-3.5" />}
-            {isPlaying ? 'Pause' : 'Play'}
-          </Button>
-          {headerAction}
+            Suggestions
+          </div>
+          {arrangementSuggestions.length === 0 ? (
+            <p className="mt-2 text-xs leading-relaxed" style={{ color: text.muted }}>
+              Nothing to flag — your arrangement looks balanced from here.
+            </p>
+          ) : (
+            <ul className="mt-2 space-y-2 text-xs leading-relaxed" style={{ color: text.primary }}>
+              {arrangementSuggestions.map((line) => (
+                <li key={line} className="flex gap-2">
+                  <span className="mt-1.5 size-1 shrink-0 rounded-full bg-amber-400/80" aria-hidden />
+                  <span>{line}</span>
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
-      </div>
+      ) : null}
+    </div>
+  );
+
+  return (
+    <div
+      className="flex h-full min-h-0 flex-col"
+      style={{ background: `linear-gradient(180deg, ${surface.s1}, ${surface.s0})` }}
+    >
+      <TimelineTransport
+        project={currentProject ?? null}
+        isPlaying={isPlaying}
+        currentPlayhead={currentPlayhead}
+        zoomLevel={zoomLevel}
+        onPlayPause={onPlayPause}
+        onSeek={onSeek}
+        onBpmChange={(bpm) => {
+          if (currentProject) {
+            useAppStore.getState().updateProject((p) => ({ ...p, bpm }), {
+              historyLabel: `Changed tempo to ${bpm} BPM`,
+              statusLine: `Tempo: ${bpm} BPM`
+            });
+          }
+        }}
+        onZoomIn={() => applyZoom(zoomLevel + 0.25)}
+        onZoomOut={() => applyZoom(zoomLevel - 0.25)}
+        headerAction={headerAction}
+        suggestionsTrigger={suggestionsTrigger}
+      />
+      {toolsRow ? (
+        <div
+          className="flex items-center gap-2 border-b px-4 py-1.5"
+          style={{ borderColor: surface.hairline, background: surface.s0 }}
+        >
+          {toolsRow}
+        </div>
+      ) : null}
 
       <div className="flex min-h-0 flex-1 flex-col">
         <div className="flex min-h-0 flex-1">
           <div
-            className="flex shrink-0 flex-col border-r border-white/6 bg-[linear-gradient(180deg,#31353a,#21242a)]"
-            style={{ width: TRACK_HEADER_WIDTH }}
+            className="flex shrink-0 flex-col border-r"
+            style={{
+              width: TRACK_HEADER_WIDTH,
+              borderRightColor: surface.hairlineStrong,
+              background: `linear-gradient(180deg, ${surface.s2}, ${surface.s1})`
+            }}
           >
             <div
-              className="flex items-center border-b border-white/6 px-3 text-[10px] uppercase tracking-[0.24em] text-muted-foreground shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]"
-              style={{ height: RULER_HEIGHT_PX }}
+              className="flex items-center justify-between border-b px-3 text-[10px] uppercase tracking-[0.24em] shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]"
+              style={{
+                height: RULER_HEIGHT_PX,
+                borderColor: surface.hairline,
+                color: text.muted,
+                background: surface.s2
+              }}
             >
-              Track Headers
+              <span>Tracks</span>
+              <span style={{ color: text.faint }}>{tracks.length}</span>
             </div>
             {hasTracks ? (
               <div className="flex min-h-0 flex-1 flex-col">
@@ -799,10 +802,20 @@ export function TimelinePanel({
                         totalBars={timelineBarCount}
                         visibleBars={visibleBars}
                         zoomLevel={zoomLevel}
+                        currentPlayhead={currentPlayhead}
                         onSeek={onSeek}
                         arrangement={arrangement}
                         focusedSectionId={focusedSectionId}
                         onSectionFocus={setFocusedSection}
+                        onSectionGenerate={(sectionId) => {
+                          // Bridge: focus the section and trigger the prompt
+                          // copilot at the app level. Wired in App.tsx via
+                          // `onStartFromPrompt` which already opens the
+                          // Copilot panel — the section sparkle is the
+                          // entry-point.
+                          setFocusedSection(sectionId);
+                          onStartFromPrompt();
+                        }}
                       />
                       <TimelineLoopOverlay zoomLevel={zoomLevel} trackAreaHeight={trackContentHeight} />
                       <div
@@ -878,6 +891,14 @@ export function TimelinePanel({
                           roleGroupSeparatorTop={roleGroupSeparatorTop}
                           focusProject={currentProject}
                           focusedSectionId={focusedSectionId}
+                          onRequestGenerate={(trackId, clip) => {
+                            onSelectClip(clip.id, trackId);
+                            const sectionId = clip.sectionId ?? null;
+                            if (sectionId) {
+                              setFocusedSection(sectionId);
+                            }
+                            onStartFromPrompt();
+                          }}
                           onResizeClipStart={(edge, pointerEvent, trackId, clip, clips) => {
                             pointerEvent.preventDefault();
                             pointerEvent.stopPropagation();
@@ -995,54 +1016,3 @@ export function TimelinePanel({
   );
 }
 
-interface BpmFieldProps {
-  bpm: number;
-  onChange: (bpm: number) => void;
-}
-
-function BpmField({ bpm, onChange }: BpmFieldProps) {
-  const [isEditing, setIsEditing] = useState(false);
-  const [value, setValue] = useState(String(bpm));
-  const inputRef = useRef<HTMLInputElement>(null);
-
-  const handleBlur = () => {
-    setIsEditing(false);
-    const num = parseInt(value, 10);
-    if (!isNaN(num) && num >= 40 && num <= 240 && num !== bpm) {
-      onChange(num);
-    } else {
-      setValue(String(bpm));
-    }
-  };
-
-  const handleKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'Enter') handleBlur();
-    else if (e.key === 'Escape') { setIsEditing(false); setValue(String(bpm)); }
-  };
-
-  if (isEditing) {
-    return (
-      <input
-        ref={inputRef}
-        type="number"
-        min={40}
-        max={240}
-        value={value}
-        onChange={(e) => setValue(e.target.value)}
-        onBlur={handleBlur}
-        onKeyDown={handleKeyDown}
-        className="h-6 w-12 rounded border border-white/8 bg-black/18 px-1 text-[10px] font-medium text-white outline-none"
-        autoFocus
-      />
-    );
-  }
-
-  return (
-    <button
-      onClick={() => { setIsEditing(true); setValue(String(bpm)); setTimeout(() => inputRef.current?.select(), 0); }}
-      className="flex h-8 items-center rounded-[6px] border border-white/8 bg-black/18 px-3 text-[10px] uppercase tracking-[0.18em] text-muted-foreground hover:border-white/20"
-    >
-      {bpm} BPM
-    </button>
-  );
-}

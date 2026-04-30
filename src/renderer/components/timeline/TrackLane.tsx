@@ -5,6 +5,7 @@ import type { MidiClip, MusicProject, Track } from '@common/types';
 
 import { LANE_INSET_PX, TRACK_ROW_HEIGHT_PX, xToBar } from './timelineMath';
 import { TimelineClipBlock } from './TimelineClipBlock';
+import { surface } from './timelineTheme';
 
 interface TrackLaneProps {
   activeClipId?: string | null;
@@ -23,6 +24,7 @@ interface TrackLaneProps {
     clip: MidiClip,
     clips: MidiClip[]
   ) => void;
+  onRequestGenerate?: ((clip: MidiClip) => void) | undefined;
   projectDurationBars: number;
   track: Track;
   zoomLevel: number;
@@ -42,6 +44,7 @@ export const TrackLane = memo(function TrackLane({
   onContextMenu,
   onMoveClipStart,
   onResizeClipStart,
+  onRequestGenerate,
   projectDurationBars,
   track,
   zoomLevel,
@@ -65,10 +68,7 @@ export const TrackLane = memo(function TrackLane({
     void onAddClip(track.id, barStart);
   };
 
-  const isEven = laneIndex % 2 === 0;
-  const laneBackground = isEven
-    ? 'bg-[rgba(255,255,255,0.012)]'
-    : 'bg-[rgba(0,0,0,0.08)]';
+  void laneIndex; // no zebra striping anymore — section tints carry the rhythm
 
   const clipSectionDimmed = (clip: MidiClip) => {
     if (!focusProject || !focusedSectionId) {
@@ -82,8 +82,8 @@ export const TrackLane = memo(function TrackLane({
     <div
       data-track-lane="true"
       data-track-id={track.id}
-      className={`relative border-b border-white/[0.04] ${laneBackground}`}
-      style={{ height: TRACK_ROW_HEIGHT_PX }}
+      className="relative border-b"
+      style={{ height: TRACK_ROW_HEIGHT_PX, borderColor: surface.hairline, background: 'transparent' }}
       onPointerDown={handleLanePointerDown}
       onDoubleClick={(event) => {
         if (event.target instanceof HTMLElement && event.target.closest('[data-clip-block="true"]')) {
@@ -101,7 +101,7 @@ export const TrackLane = memo(function TrackLane({
         onContextMenu(event, undefined, barStart);
       }}
     >
-      {clips.map((clip, index) => (
+      {clips.map((clip) => (
         <TimelineClipBlock
           key={`${track.id}-${clip.id}`}
           clip={clip}
@@ -114,6 +114,7 @@ export const TrackLane = memo(function TrackLane({
           onSelect={() => onClipSelect(clip.id, track.id)}
           onMoveStart={(event) => onMoveClipStart(event, clip, clips)}
           onResizeStart={(edge, event) => onResizeClipStart(edge, event, clip, clips)}
+          onRequestGenerate={onRequestGenerate}
           zoomLevel={zoomLevel}
         />
       ))}

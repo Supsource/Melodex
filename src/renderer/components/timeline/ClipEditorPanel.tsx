@@ -7,7 +7,7 @@ import {
   useState,
   type PointerEvent as ReactPointerEvent
 } from 'react';
-import { Pause, Play } from 'lucide-react';
+import { Pause, Play, Plus, Sparkles, X } from 'lucide-react';
 import * as Tone from 'tone';
 
 import {
@@ -30,6 +30,15 @@ import {
 import type { MidiClip, MidiNoteEvent, Track } from '@common/types';
 import { BEATS_PER_BAR, parseTimeSignature, PX_PER_BEAT } from '@/components/timeline/timelineMath';
 import { useAppStore } from '@/hooks/useAppStore';
+import { accent, hexToRgba, surface, text, typography } from './timelineTheme';
+
+const VELOCITY_LANE_HEIGHT = 80;
+
+/** Piano / drum note blocks — muted slate fills, blue only when selected (no neon hover). */
+const ED_NOTE_BORDER = 'rgba(0,0,0,0.55)';
+const ED_NOTE_BORDER_HOVER = 'rgba(255,255,255,0.18)';
+/** Grid: single tone + faint row hairlines — no zebra banding in the editing area. */
+const ED_GRID_BG = surface.s1;
 
 const SNAP_BARS = 1 / 16;
 const DEFAULT_VELOCITY = 92;
@@ -116,6 +125,8 @@ interface ClipEditorPanelProps {
   playTitle?: string;
   onSelectTargetTrack: (trackId: string) => void;
   onUpdateNotes: (notes: MidiNoteEvent[]) => Promise<void>;
+  /** Trigger AI copilot scoped to this clip's section. */
+  onRequestGenerate?: ((clip: MidiClip) => void) | undefined;
   timeSignature?: string;
   track: Track;
   /** Tracks with at least one MIDI clip — used for the header track switcher. */
@@ -301,29 +312,54 @@ const PianoRoll = memo(function PianoRoll({
     }
   }, [clipPreviewLocalBar, playheadLeftPx]);
 
+  const updateNoteVelocity = (noteId: string, velocity: number) => {
+    const clamped = Math.max(1, Math.min(127, Math.round(velocity)));
+    const next = clip.notes.map((n) => (n.id === noteId ? { ...n, velocity: clamped } : n));
+    void onUpdateNotes(next);
+  };
+
   return (
-    <div ref={scrollRef} className="h-full min-h-0 w-full overflow-auto bg-[#1A2233]">
-      <div className="flex" style={{ width: 80 + gridW, minWidth: '100%' }}>
+    <div ref={scrollRef} className="h-full min-h-0 w-full overflow-auto" style={{ background: surface.s1 }}>
+      <div className="flex flex-col" style={{ width: 80 + gridW, minWidth: '100%' }}>
+        <div className="flex">
         <div
-          className="sticky left-0 z-20 w-20 shrink-0 border-r border-white/10 bg-[#121a22] shadow-[2px_0_8px_rgba(0,0,0,0.25)]"
-          style={{ height: heightPx }}
+          className="sticky left-0 z-20 w-20 shrink-0 border-r"
+          style={{
+            height: heightPx,
+            borderColor: surface.hairlineStrong,
+            background: surface.s0,
+            boxShadow: '2px 0 8px rgba(0,0,0,0.25)'
+          }}
         >
-          {pitches.map((pitch) => (
-            <div
-              key={pitch}
-              className="flex w-full items-center border-b border-white/[0.05] pl-1.5 pr-1 text-xs tabular-nums text-white/55"
-              style={{ height: PIANO_ROW_HEIGHT }}
-            >
-              {Tone.Frequency(pitch, 'midi').toNote()}
-            </div>
-          ))}
+          {pitches.map((pitch) => {
+            const noteName = Tone.Frequency(pitch, 'midi').toNote();
+            const isC = noteName.startsWith('C') && !noteName.startsWith('C#');
+            const isSharp = noteName.includes('#');
+            return (
+              <div
+                key={pitch}
+                className="relative flex w-full items-center border-b pl-1.5 pr-1 text-[10.5px] leading-none"
+                style={{
+                  height: PIANO_ROW_HEIGHT,
+                  borderColor: 'rgba(0,0,0,0.35)',
+                  background: isSharp ? '#171b22' : '#1f2630',
+                  color: isC ? text.secondary : text.faint,
+                  fontFamily: typography.mono,
+                  fontVariantNumeric: 'tabular-nums'
+                }}
+              >
+                {isC ? noteName : ''}
+              </div>
+            );
+          })}
         </div>
         <div
           className="relative shrink-0"
           style={{
             width: gridW,
             height: heightPx,
-            backgroundImage: `repeating-linear-gradient(to bottom, rgba(255,255,255,0.06) 0, rgba(255,255,255,0.06) 1px, transparent 1px, transparent ${PIANO_ROW_HEIGHT}px)`
+            backgroundColor: ED_GRID_BG,
+            backgroundImage: `repeating-linear-gradient(to bottom, transparent 0, transparent ${PIANO_ROW_HEIGHT - 1}px, rgba(255,255,255,0.04) ${PIANO_ROW_HEIGHT - 1}px, rgba(255,255,255,0.04) ${PIANO_ROW_HEIGHT}px)`
           }}
           onClick={(e) => {
             if (e.target !== e.currentTarget) {
@@ -356,8 +392,13 @@ const PianoRoll = memo(function PianoRoll({
           ))}
           {playheadLeftPx !== null ? (
             <div
-              className="pointer-events-none absolute top-0 bottom-0 z-[6] w-px bg-white/90 shadow-[0_0_6px_rgba(255,255,255,0.45)]"
-              style={{ left: playheadLeftPx }}
+              className="pointer-events-none absolute top-0 bottom-0 z-[6]"
+              style={{
+                left: playheadLeftPx,
+                width: 1,
+                background: accent.blueBright,
+                boxShadow: `0 0 3px ${hexToRgba(accent.blueBright, 0.35)}`
+              }}
               aria-hidden
             />
           ) : null}
@@ -366,28 +407,34 @@ const PianoRoll = memo(function PianoRoll({
             const w = Math.max(8, durationToWidth(note.duration, pixelsPerBar));
             const top = midiToY(clampMidiPiano(note.midi));
             const selected = selectedNoteId === note.id;
+            const velMix = Math.min(1, Math.max(0, note.velocity / 127));
+            const face = `rgba(175, 186, 202, ${(0.32 + velMix * 0.28).toFixed(2)})`;
             return (
               <div
                 key={note.id}
-                className={`absolute rounded-sm border transition-[box-shadow,filter] ${
-                  selected
-                    ? 'z-[2] border-white/60 shadow-[0_0_0_1px_rgba(255,255,255,0.2)]'
-                    : 'border-white/10'
-                } ${hoveredNoteId === note.id && !selected ? 'brightness-110' : ''}`}
+                className="absolute rounded-[2px] border transition-colors"
                 style={{
                   left,
                   top,
                   width: w,
                   height: PIANO_ROW_HEIGHT - 2,
                   opacity: noteOpacityFromVelocity(note.velocity),
-                  backgroundColor: 'rgba(100, 168, 115, 0.65)'
+                  backgroundColor: selected ? hexToRgba(accent.blueBright, 0.42) : face,
+                  borderColor: selected
+                    ? accent.blue
+                    : hoveredNoteId === note.id
+                      ? ED_NOTE_BORDER_HOVER
+                      : ED_NOTE_BORDER,
+                  boxShadow: selected
+                    ? `inset 0 1px 0 ${hexToRgba('#ffffff', 0.08)}`
+                    : `inset 0 1px 0 ${hexToRgba('#ffffff', 0.06)}`
                 }}
                 onPointerEnter={() => setHoveredNoteId(note.id)}
                 onPointerLeave={() => setHoveredNoteId((id) => (id === note.id ? null : id))}
               >
                 <button
                   type="button"
-                  className="absolute inset-0 cursor-move rounded-sm"
+                  className="absolute inset-0 cursor-move rounded-[3px]"
                   onClick={(e) => {
                     e.stopPropagation();
                     setSelectedNoteId(note.id);
@@ -396,12 +443,97 @@ const PianoRoll = memo(function PianoRoll({
                 />
                 <button
                   type="button"
-                  className="absolute inset-y-0 right-0 w-2.5 min-w-[10px] cursor-ew-resize rounded-r-sm bg-black/25"
+                  className="absolute inset-y-0 right-0 w-2 min-w-[8px] cursor-ew-resize rounded-r-[3px]"
+                  style={{ background: 'rgba(0,0,0,0.25)' }}
                   onPointerDown={(e) => startResize(e, note)}
                 />
               </div>
             );
           })}
+        </div>
+        </div>
+        {/* Velocity lane */}
+        <div className="flex border-t" style={{ borderColor: surface.hairlineStrong }}>
+          <div
+            className="sticky left-0 z-20 w-20 shrink-0 border-r flex flex-col items-center justify-center text-[9px] uppercase tracking-[0.2em]"
+            style={{
+              height: VELOCITY_LANE_HEIGHT,
+              borderColor: surface.hairlineStrong,
+              background: surface.s0,
+              color: text.muted,
+              fontFamily: typography.label
+            }}
+          >
+            <span>Velocity</span>
+            <span className="mt-0.5" style={{ color: text.faint }}>
+              1-127
+            </span>
+          </div>
+          <div
+            className="relative shrink-0"
+            style={{
+              width: gridW,
+              height: VELOCITY_LANE_HEIGHT,
+              background: surface.s0
+            }}
+          >
+            {gridLines.map((line) => (
+              <div
+                key={`vel-${line.type}-${line.x.toFixed(2)}`}
+                className="pointer-events-none absolute top-0 bottom-0 w-px"
+                style={{
+                  left: line.x,
+                  background: line.type === 'bar' ? 'rgba(255,255,255,0.07)' : 'rgba(255,255,255,0.03)'
+                }}
+              />
+            ))}
+            {visibleNotes.map((note) => {
+              const left = noteXInClip(note, clip, pixelsPerBar);
+              const selected = selectedNoteId === note.id;
+              const heightPxBar = Math.max(2, (note.velocity / 127) * (VELOCITY_LANE_HEIGHT - 16));
+              return (
+                <div
+                  key={`vel-${note.id}`}
+                  className="absolute bottom-0"
+                  style={{ left, width: 6 }}
+                >
+                  <div
+                    className="absolute bottom-0 rounded-[1px]"
+                    style={{
+                      width: 6,
+                      height: heightPxBar,
+                      background: selected ? accent.blueBright : 'rgba(148,163,184,0.75)',
+                      boxShadow: 'none'
+                    }}
+                  />
+                  <button
+                    type="button"
+                    title={`Velocity ${note.velocity}`}
+                    className="absolute inset-x-0 bottom-0 h-full cursor-ns-resize"
+                    style={{ width: 14, marginLeft: -4 }}
+                    onPointerDown={(event) => {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      setSelectedNoteId(note.id);
+                      const startY = event.clientY;
+                      const startVel = note.velocity;
+                      const onMove = (moveEvent: PointerEvent) => {
+                        const dy = startY - moveEvent.clientY;
+                        const next = startVel + Math.round(dy * 1.6);
+                        updateNoteVelocity(note.id, next);
+                      };
+                      const onUp = () => {
+                        window.removeEventListener('pointermove', onMove);
+                        window.removeEventListener('pointerup', onUp);
+                      };
+                      window.addEventListener('pointermove', onMove);
+                      window.addEventListener('pointerup', onUp);
+                    }}
+                  />
+                </div>
+              );
+            })}
+          </div>
         </div>
       </div>
     </div>
@@ -474,19 +606,35 @@ const DrumRoll = memo(function DrumRoll({
   }, [clipPreviewLocalBarDrum, playheadLeftPxDrum, drumLaneW]);
 
   return (
-    <div ref={scrollRefDrum} className="h-full min-h-0 w-full overflow-auto bg-[#1A2233]">
+    <div
+      ref={scrollRefDrum}
+      className="h-full min-h-0 w-full overflow-auto"
+      style={{ background: surface.s1 }}
+    >
       <div className="flex" style={{ width: drumLaneW + gridWDrum, minWidth: '100%' }}>
         <div
-          className="sticky left-0 z-20 shrink-0 border-r border-white/10 bg-[#121a22] shadow-[2px_0_8px_rgba(0,0,0,0.25)]"
-          style={{ width: drumLaneW, height: h }}
+          className="sticky left-0 z-20 shrink-0 border-r"
+          style={{
+            width: drumLaneW,
+            height: h,
+            borderColor: surface.hairlineStrong,
+            background: surface.s0,
+            boxShadow: '2px 0 8px rgba(0,0,0,0.25)'
+          }}
         >
-          {rows.map((r) => {
+          {rows.map((r, rowIndex) => {
             const key = r.fixed ? `m-${r.midi}` : 'other';
+            const rowTone = rowIndex % 2 === 0 ? '#1f2630' : '#1a2028';
             return (
               <div
                 key={key}
-                className="flex w-full items-center border-b border-white/[0.05] px-2 text-[11px] leading-snug text-white/55"
-                style={{ height: PIANO_ROW_HEIGHT }}
+                className="flex w-full items-center border-b px-2 text-[11px] leading-snug"
+                style={{
+                  height: PIANO_ROW_HEIGHT,
+                  borderColor: 'rgba(0,0,0,0.35)',
+                  background: rowTone,
+                  color: text.muted
+                }}
               >
                 {r.fixed
                   ? `${Tone.Frequency(r.midi, 'midi').toNote()} · ${DRUM_LANE_NAMES[r.midi] ?? r.midi}`
@@ -500,7 +648,8 @@ const DrumRoll = memo(function DrumRoll({
           style={{
             width: gridWDrum,
             height: h,
-            backgroundImage: `repeating-linear-gradient(to bottom, rgba(255,255,255,0.06) 0, rgba(255,255,255,0.06) 1px, transparent 1px, transparent ${PIANO_ROW_HEIGHT}px)`
+            backgroundColor: ED_GRID_BG,
+            backgroundImage: `repeating-linear-gradient(to bottom, transparent 0, transparent ${PIANO_ROW_HEIGHT - 1}px, rgba(255,255,255,0.04) ${PIANO_ROW_HEIGHT - 1}px, rgba(255,255,255,0.04) ${PIANO_ROW_HEIGHT}px)`
           }}
           onClick={(e) => {
             if (e.target !== e.currentTarget) {
@@ -537,8 +686,13 @@ const DrumRoll = memo(function DrumRoll({
           ))}
           {playheadLeftPxDrum !== null ? (
             <div
-              className="pointer-events-none absolute top-0 bottom-0 z-[6] w-px bg-white/90 shadow-[0_0_6px_rgba(255,255,255,0.45)]"
-              style={{ left: playheadLeftPxDrum }}
+              className="pointer-events-none absolute top-0 bottom-0 z-[6]"
+              style={{
+                left: playheadLeftPxDrum,
+                width: 1,
+                background: accent.blueBright,
+                boxShadow: `0 0 3px ${hexToRgba(accent.blueBright, 0.35)}`
+              }}
               aria-hidden
             />
           ) : null}
@@ -548,23 +702,25 @@ const DrumRoll = memo(function DrumRoll({
             const left = noteXInClip(note, clip, pixelsPerBar);
             const w = Math.max(3, durationToWidth(note.duration, pixelsPerBar));
             const selected = selectedId === note.id;
+            const velMix = Math.min(1, Math.max(0, note.velocity / 127));
+            const face = `rgba(175, 186, 202, ${(0.34 + velMix * 0.28).toFixed(2)})`;
             return (
               <div
                 key={note.id}
-                className={`absolute rounded-sm border transition ${
-                  selected
-                    ? 'z-[2] border-white/80'
-                    : hoveredId === note.id
-                      ? 'border-white/35'
-                      : 'border-white/12'
-                }`}
+                className="absolute rounded-[2px] border transition-colors"
                 style={{
                   left,
                   top: top + 1,
                   width: w,
                   height: PIANO_ROW_HEIGHT - 2,
                   opacity: noteOpacityFromVelocity(note.velocity),
-                  backgroundColor: 'rgba(100, 168, 115, 0.7)'
+                  backgroundColor: selected ? hexToRgba(accent.blueBright, 0.42) : face,
+                  borderColor: selected
+                    ? accent.blue
+                    : hoveredId === note.id
+                      ? ED_NOTE_BORDER_HOVER
+                      : ED_NOTE_BORDER,
+                  boxShadow: `inset 0 1px 0 ${hexToRgba('#ffffff', selected ? 0.1 : 0.06)}`
                 }}
                 onPointerEnter={() => setHoveredId(note.id)}
                 onPointerLeave={() => setHoveredId((x) => (x === note.id ? null : x))}
@@ -584,8 +740,88 @@ const DrumRoll = memo(function DrumRoll({
 
 const EmptyEditorState = memo(function EmptyEditorState({ message }: { message: string }) {
   return (
-    <div className="flex h-full min-h-[120px] items-center justify-center border border-dashed border-white/10 bg-[#1A2233] px-4 text-center text-sm text-white/50">
+    <div
+      className="flex h-full min-h-[120px] items-center justify-center border border-dashed px-4 text-center text-sm"
+      style={{ borderColor: surface.hairlineStrong, background: surface.s1, color: text.muted }}
+    >
       {message}
+    </div>
+  );
+});
+
+interface ClipEmptyGenerateCardProps {
+  clip: MidiClip;
+  track: Track;
+  onRequestGenerate?: ((clip: MidiClip) => void) | undefined;
+  onAddManually: () => void;
+}
+
+const ClipEmptyGenerateCard = memo(function ClipEmptyGenerateCard({
+  clip,
+  track,
+  onRequestGenerate,
+  onAddManually
+}: ClipEmptyGenerateCardProps) {
+  return (
+    <div
+      className="flex h-full w-full items-center justify-center"
+      style={{ background: surface.s1 }}
+    >
+      <div
+        className="flex w-[min(420px,90%)] flex-col items-center gap-3 rounded-lg border px-6 py-8 text-center"
+        style={{
+          borderColor: surface.hairlineStrong,
+          background: `linear-gradient(180deg, ${surface.s2}, ${surface.s1})`,
+          boxShadow: '0 4px 24px rgba(0,0,0,0.35)'
+        }}
+      >
+        <div
+          className="flex size-9 items-center justify-center rounded-full"
+          style={{ background: hexToRgba(accent.blue, 0.15), color: accent.blueBright }}
+        >
+          <Sparkles className="size-4" />
+        </div>
+        <div
+          className="text-[13px] font-semibold uppercase tracking-[0.2em]"
+          style={{ color: text.primary }}
+        >
+          No notes in this clip
+        </div>
+        <div className="text-[12px] leading-relaxed" style={{ color: text.muted }}>
+          {track.name} · {clip.section} — generate a {clip.section} variation with AI or paint notes
+          manually on the grid.
+        </div>
+        <div className="mt-2 flex items-center gap-2">
+          {onRequestGenerate ? (
+            <button
+              type="button"
+              onClick={() => onRequestGenerate(clip)}
+              className="flex items-center gap-1.5 rounded-md px-3 py-2 text-[11px] font-semibold uppercase tracking-[0.16em] transition"
+              style={{
+                background: accent.blue,
+                color: '#fff',
+                boxShadow: `inset 0 1px 0 ${hexToRgba('#ffffff', 0.12)}, 0 1px 2px rgba(0,0,0,0.45)`
+              }}
+            >
+              <Sparkles className="size-3.5" />
+              Generate with AI
+            </button>
+          ) : null}
+          <button
+            type="button"
+            onClick={onAddManually}
+            className="flex items-center gap-1.5 rounded-md border px-3 py-2 text-[11px] font-semibold uppercase tracking-[0.16em] transition"
+            style={{
+              borderColor: surface.hairlineStrong,
+              background: 'rgba(255,255,255,0.04)',
+              color: text.primary
+            }}
+          >
+            <Plus className="size-3.5" />
+            Add manually
+          </button>
+        </div>
+      </div>
     </div>
   );
 });
@@ -606,6 +842,7 @@ export const ClipEditorPanel = memo(function ClipEditorPanel({
   playTitle,
   onSelectTargetTrack,
   onUpdateNotes,
+  onRequestGenerate,
   timeSignature = '4/4',
   track,
   tracksForPicker
@@ -617,66 +854,119 @@ export const ClipEditorPanel = memo(function ClipEditorPanel({
   const hasMidi = Boolean(track.midiData?.clips?.length);
   const pickable = useMemo(() => trackPickerList(track, tracksForPicker), [track, tracksForPicker]);
   const instrumentLabel = String(track.instrumentId ?? track.type).replace(/_/g, ' ');
+  const selectedClip = clip;
+
+  useEffect(() => {
+    console.log('[PIANO DEBUG]', {
+      clipId: selectedClip?.id,
+      noteCount: selectedClip?.notes?.length ?? 0
+    });
+  }, [selectedClip?.id, selectedClip?.notes?.length]);
+
+  const isClipEmpty = clip.notes.length === 0;
+  const showEmptyCard = hasMidi && isClipEmpty;
 
   return (
-    <div className="flex h-full w-full min-w-0 flex-col bg-[#0B0F1A]">
-      <header className="grid w-full shrink-0 grid-cols-[1fr_minmax(0,auto)_1fr] items-center gap-2 border-b border-white/10 px-4 py-3 min-h-14 sm:px-5">
+    <div
+      className="flex h-full w-full min-w-0 flex-col"
+      style={{ background: surface.s0 }}
+    >
+      <header
+        className="grid w-full shrink-0 grid-cols-[1fr_minmax(0,auto)_1fr] items-center gap-2 border-b px-4 py-2.5 min-h-12 sm:px-5"
+        style={{
+          borderColor: surface.hairlineStrong,
+          background: `linear-gradient(180deg, ${surface.s2}, ${surface.s0})`
+        }}
+      >
         <div className="flex min-w-0 items-center gap-3 pr-2">
-          <div className="flex min-w-0 items-center gap-2.5 text-sm">
-            <span className="shrink-0 text-sm font-medium text-white/50">Track</span>
-            <select
-              className="max-w-[min(100%,260px)] rounded-md border border-white/12 bg-black/35 py-2 pl-2.5 pr-2 text-base text-white/95 shadow-sm outline-none focus:border-white/25"
-              value={track.id}
-              onChange={(e) => onSelectTargetTrack(e.target.value)}
-            >
-              {pickable.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.name}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="hidden h-5 w-px shrink-0 bg-white/10 md:block" />
+          <select
+            className="max-w-[min(100%,260px)] rounded-md border py-1.5 pl-2 pr-2 text-[12.5px] outline-none"
+            style={{
+              borderColor: surface.hairline,
+              background: 'rgba(0,0,0,0.35)',
+              color: text.primary
+            }}
+            value={track.id}
+            onChange={(e) => onSelectTargetTrack(e.target.value)}
+          >
+            {pickable.map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.name}
+              </option>
+            ))}
+          </select>
+          <div className="hidden h-5 w-px shrink-0 md:block" style={{ background: surface.hairline }} />
           <div className="min-w-0 max-md:hidden">
-            <div className="truncate text-base font-medium text-white/90">
-              {track.name} · {clip.pattern}
+            <div
+              className="truncate text-[13px] font-medium leading-tight"
+              style={{ color: text.primary }}
+            >
+              {track.name} · <span style={{ color: text.muted }}>{clip.pattern}</span>
             </div>
-            <div className="truncate text-sm capitalize text-white/45">{instrumentLabel}</div>
+            <div
+              className="truncate text-[10px] uppercase leading-tight tracking-[0.18em]"
+              style={{ color: text.muted, fontFamily: typography.label }}
+            >
+              {instrumentLabel}
+            </div>
           </div>
         </div>
-        <div className="flex items-center justify-center gap-2.5 text-sm text-white/75">
+        <div className="flex items-center justify-center gap-1.5">
           <button
             type="button"
-            className={`mr-1 flex h-9 w-9 shrink-0 items-center justify-center rounded-md border text-white/90 transition hover:bg-white/[0.1] disabled:pointer-events-none disabled:opacity-40 ${
-              isPreviewPlaying
-                ? 'border-emerald-400/35 bg-emerald-500/15'
-                : 'border-white/12 bg-white/[0.05]'
-            }`}
+            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border transition disabled:pointer-events-none disabled:opacity-40"
+            style={{
+              borderColor: isPreviewPlaying ? accent.blue : surface.hairline,
+              background: isPreviewPlaying ? hexToRgba(accent.blue, 0.18) : 'rgba(255,255,255,0.04)',
+              color: isPreviewPlaying ? '#dbeafe' : text.secondary
+            }}
             onClick={() => void onPlayClipPreview()}
             disabled={playDisabled}
             aria-label={isPreviewPlaying ? 'Pause clip preview' : 'Play clip in isolation'}
             title={playTitle}
           >
             {isPreviewPlaying ? (
-              <Pause className="size-[18px]" strokeWidth={2.25} />
+              <Pause className="size-[15px]" strokeWidth={2.25} />
             ) : (
-              <Play className="size-[18px] pl-0.5" strokeWidth={2.25} />
+              <Play className="size-[15px] pl-0.5" strokeWidth={2.25} />
             )}
           </button>
+          {onRequestGenerate ? (
+            <button
+              type="button"
+              className="ml-1 flex h-8 items-center gap-1 rounded-md border px-2.5 text-[10px] font-semibold uppercase tracking-[0.18em] transition hover:bg-white/5"
+              style={{
+                borderColor: hexToRgba(accent.blue, 0.45),
+                background: hexToRgba(accent.blue, 0.1),
+                color: text.secondary
+              }}
+              onClick={() => onRequestGenerate(clip)}
+              title="Regenerate this clip with AI"
+            >
+              <Sparkles className="size-3" style={{ color: accent.blueBright }} />
+              AI
+            </button>
+          ) : null}
+          <div className="mx-1.5 h-5 w-px" style={{ background: surface.hairline }} />
           <button
             type="button"
-            className="flex h-9 w-9 items-center justify-center rounded-md border border-white/12 bg-white/[0.05] text-lg font-medium text-white/90 transition hover:bg-white/[0.1]"
+            className="flex h-8 w-7 items-center justify-center rounded-md border text-base font-medium transition"
+            style={{ borderColor: surface.hairline, background: 'rgba(255,255,255,0.04)', color: text.secondary }}
             onClick={() => setEditorZoom((z) => Math.max(ZOOM_MIN, z - ZOOM_STEP))}
             aria-label="Zoom out"
           >
             −
           </button>
-          <span className="min-w-[4.5rem] text-center font-mono text-sm tabular-nums text-white/90">
-            {editorZoom.toFixed(2)}x
+          <span
+            className="min-w-[3.5rem] text-center text-[11px] tabular-nums"
+            style={{ color: text.secondary, fontFamily: typography.mono }}
+          >
+            {editorZoom.toFixed(2)}×
           </span>
           <button
             type="button"
-            className="flex h-9 w-9 items-center justify-center rounded-md border border-white/12 bg-white/[0.05] text-lg font-medium text-white/90 transition hover:bg-white/[0.1]"
+            className="flex h-8 w-7 items-center justify-center rounded-md border text-base font-medium transition"
+            style={{ borderColor: surface.hairline, background: 'rgba(255,255,255,0.04)', color: text.secondary }}
             onClick={() => setEditorZoom((z) => Math.min(ZOOM_MAX, z + ZOOM_STEP))}
             aria-label="Zoom in"
           >
@@ -686,11 +976,12 @@ export const ClipEditorPanel = memo(function ClipEditorPanel({
         <div className="flex justify-end pl-2">
           <button
             type="button"
-            className="rounded-md p-1.5 text-2xl leading-none text-white/50 transition hover:bg-white/5 hover:text-white"
+            className="grid h-8 w-8 place-items-center rounded-md transition hover:bg-white/5"
+            style={{ color: text.muted }}
             onClick={onClose}
             aria-label="Close clip editor"
           >
-            ✕
+            <X className="size-4" />
           </button>
         </div>
       </header>
@@ -698,6 +989,26 @@ export const ClipEditorPanel = memo(function ClipEditorPanel({
       <div className="min-h-0 flex-1 overflow-hidden">
         {!hasMidi ? (
           <EmptyEditorState message="No MIDI clips on this track — project data may need normalization." />
+        ) : showEmptyCard ? (
+          <ClipEmptyGenerateCard
+            clip={clip}
+            track={track}
+            onRequestGenerate={onRequestGenerate}
+            onAddManually={() => {
+              // Seed a single quiet placeholder so the user lands on the grid
+              // and can immediately start drawing notes.
+              const seedTime = clipStart0(clip);
+              const seedNote: MidiNoteEvent = {
+                id: crypto.randomUUID(),
+                midi: 60,
+                pitch: Tone.Frequency(60, 'midi').toNote(),
+                time: seedTime,
+                duration: DEFAULT_MELODIC_DURATION_BARS,
+                velocity: 1
+              };
+              void onUpdateNotes([...clip.notes, seedNote]);
+            }}
+          />
         ) : track.type === 'drums' ? (
           <DrumRoll
             clip={clip}

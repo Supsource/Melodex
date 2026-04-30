@@ -1,29 +1,24 @@
-import { memo, useEffect, useRef, type MouseEvent, type PointerEvent } from 'react';
+import { memo, useEffect, useRef, useState, type MouseEvent, type PointerEvent } from 'react';
+import { Sparkles } from 'lucide-react';
 
 import { defaultClipEnergyFromSection } from '@common/timelineRoles';
-import type { MidiClip } from '@common/types';
+import type { ArrangementSection, MidiClip } from '@common/types';
 
 import { useAppStore } from '@/hooks/useAppStore';
-import { useTimelineStore } from '@/hooks/useTimelineStore';
 import { BEATS_PER_BAR, PX_PER_BEAT } from './timelineMath';
-
-function hexToRgba(hex: string | undefined, alpha: number): string {
-  if (!hex) return `rgba(124, 58, 237, ${alpha})`;
-  const cleanHex = hex.replace('#', '');
-  if (cleanHex.length !== 6) return `rgba(124, 58, 237, ${alpha})`;
-  
-  const r = parseInt(cleanHex.substring(0, 2), 16);
-  const g = parseInt(cleanHex.substring(2, 4), 16);
-  const b = parseInt(cleanHex.substring(4, 6), 16);
-  
-  if (Number.isNaN(r) || Number.isNaN(g) || Number.isNaN(b)) {
-    return `rgba(124, 58, 237, ${alpha})`;
-  }
-  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
-}
+import {
+  accent,
+  clipHoverOutline,
+  elevation,
+  hexToRgba,
+  mixHex,
+  sectionTint,
+  surface,
+  text
+} from './timelineTheme';
 
 const useWaveformData = (trackId: string | undefined): number[] | undefined => {
-  return useAppStore((state) => trackId ? state.waveformCache[trackId] : undefined);
+  return useAppStore((state) => (trackId ? state.waveformCache[trackId] : undefined));
 };
 
 interface TimelineClipBlockProps {
@@ -39,29 +34,21 @@ interface TimelineClipBlockProps {
   onSelect: () => void;
   onMoveStart: (event: PointerEvent<HTMLDivElement>) => void;
   onResizeStart: (edge: 'start' | 'end', event: PointerEvent<HTMLButtonElement>) => void;
+  onRequestGenerate?: ((clip: MidiClip) => void) | undefined;
   zoomLevel: number;
 }
 
 function getClipColor(trackColor?: string, section?: MidiClip['section']): string {
-  if (!trackColor) {
-    return '#7C3AED';
-  }
-  if (section === 'intro') {
-    return '#5e7697';
-  }
-  if (section === 'chorus') {
-    return '#6f9460';
-  }
-  if (section === 'bridge') {
-    return '#9a7a57';
-  }
-  if (section === 'outro') {
-    return '#736989';
-  }
-  return trackColor;
+  const fallback = trackColor ?? '#7C3AED';
+  if (!section) return fallback;
+  const sectionColor = sectionTint[section as ArrangementSection];
+  if (!sectionColor) return fallback;
+  // Blend mostly toward the track color so each track stays recognizable, with
+  // ~28% pull toward the section tint so chorus / verse / etc. read at a glance.
+  return mixHex(fallback, sectionColor, 0.28);
 }
 
-const CLIP_PREVIEW_MAX_NOTES = 120;
+const CLIP_PREVIEW_MAX_NOTES = 200;
 
 const ClipMidiPreview = memo(function ClipMidiPreview({
   lengthBars,
@@ -81,30 +68,23 @@ const ClipMidiPreview = memo(function ClipMidiPreview({
   const subset = inClip.slice(0, CLIP_PREVIEW_MAX_NOTES);
 
   if (subset.length === 0) {
-    return (
-      <svg viewBox="0 0 100 32" className="h-full w-full" preserveAspectRatio="none">
-        <path d="M0 16 H100" stroke="rgba(255,255,255,0.1)" strokeWidth="0.6" fill="none" />
-      </svg>
-    );
+    return null;
   }
 
   const midiVals = subset.map((n) => n.midi);
   const minMidi = Math.min(...midiVals);
   const maxMidi = Math.max(...midiVals);
   const pRange = Math.max(1, maxMidi - minMidi);
-  const densityBoost = Math.min(1.4, 1 + subset.length / 80);
 
   return (
     <svg viewBox="0 0 100 32" className="h-full w-full" preserveAspectRatio="none">
-      <path d="M0 16 H100" stroke="rgba(255,255,255,0.08)" strokeWidth="0.5" fill="none" />
       {subset.map((note, index) => {
         const relStart = (note.time - clipStart0) / span;
-        const x1 = Math.max(0.2, Math.min(99.2, relStart * 100));
-        const noteW = Math.max(0.35, Math.min(18, (note.duration / span) * 100));
-        const x2 = Math.min(99.5, x1 + noteW);
-        const ny = 4 + (1 - (note.midi - minMidi) / pRange) * 24;
-        const strokeW = Math.min(1.35, 0.45 * densityBoost);
-        const opacity = Math.min(0.95, 0.28 + (note.velocity / 127) * 0.55);
+        const x1 = Math.max(0.2, Math.min(99.5, relStart * 100));
+        const noteW = Math.max(0.4, Math.min(60, (note.duration / span) * 100));
+        const x2 = Math.min(99.6, x1 + noteW);
+        const ny = 3 + (1 - (note.midi - minMidi) / pRange) * 26;
+        const opacity = Math.min(0.95, 0.4 + (note.velocity / 127) * 0.55);
 
         return (
           <line
@@ -113,8 +93,8 @@ const ClipMidiPreview = memo(function ClipMidiPreview({
             x2={x2}
             y1={ny}
             y2={ny}
-            stroke="rgba(255,255,255,0.92)"
-            strokeWidth={strokeW}
+            stroke="rgba(255,255,255,0.94)"
+            strokeWidth={0.7}
             strokeOpacity={opacity}
             strokeLinecap="round"
           />
@@ -133,15 +113,19 @@ const AudioWaveformPreview = memo(function AudioWaveformPreview({
   trackColor: string | undefined;
   waveformData: number[] | undefined;
 }) {
-  const accent = trackColor || '#8b5cf6';
+  const stroke = trackColor || '#8b5cf6';
   const hash = trackColor?.split('').reduce((a, c) => a + c.charCodeAt(0), 0) || 0;
-  const data = waveformData && waveformData.length > 0 
-    ? waveformData 
-    : Array.from({ length: Math.max(1, Math.ceil(lengthBars)) * 4 }, (_, i) => 0.3 + Math.sin(i * 0.7 + hash) * 0.3 + 0.2);
-  
+  const data =
+    waveformData && waveformData.length > 0
+      ? waveformData
+      : Array.from(
+          { length: Math.max(1, Math.ceil(lengthBars)) * 4 },
+          (_, i) => 0.3 + Math.sin(i * 0.7 + hash) * 0.3 + 0.2
+        );
+
   return (
     <svg viewBox="0 0 100 3" className="h-full w-full" preserveAspectRatio="none">
-      <path d="M0 1.5 H100" stroke="rgba(255,255,255,0.3)" strokeWidth="1" fill="none" />
+      <path d="M0 1.5 H100" stroke="rgba(255,255,255,0.18)" strokeWidth="0.6" fill="none" />
       {data.map((peak, i) => {
         const x = (i / data.length) * 100;
         const height = Math.max(0.15, peak * 1.2);
@@ -154,9 +138,9 @@ const AudioWaveformPreview = memo(function AudioWaveformPreview({
             y1={y1}
             x2={x}
             y2={y2}
-            stroke={accent}
+            stroke={stroke}
             strokeWidth="0.8"
-            strokeOpacity="0.7"
+            strokeOpacity="0.78"
           />
         );
       })}
@@ -197,11 +181,10 @@ export const TimelineClipBlock = memo(function TimelineClipBlock({
   onSelect,
   onMoveStart,
   onResizeStart,
+  onRequestGenerate,
   zoomLevel
 }: TimelineClipBlockProps) {
-  const aiHighlightCutoffIso = useTimelineStore((s) => s.aiHighlightCutoffIso);
-  const lastAiEditAt = useTimelineStore((s) => s.lastAiEditAt);
-
+  const [pointerOverClip, setPointerOverClip] = useState(false);
   const pixelsPerBeat = PX_PER_BEAT * zoomLevel;
   const beatsPerBar = BEATS_PER_BAR;
   const clipLeft = (clip.startBar - 1) * beatsPerBar * pixelsPerBeat;
@@ -210,23 +193,21 @@ export const TimelineClipBlock = memo(function TimelineClipBlock({
   const clickTimerRef = useRef<number | null>(null);
 
   const baseColor = getClipColor(trackColor, clip.section);
-  const lighterColor = hexToRgba(baseColor, 0.35);
-  const gradientColor = hexToRgba(baseColor, 0.45);
+  const headerTone = mixHex(baseColor, '#ffffff', 0.18);
+  const bodyTop = hexToRgba(baseColor, 0.92);
+  const bodyBottom = hexToRgba(mixHex(baseColor, '#000000', 0.4), 0.92);
+  const isEmpty = clip.notes.length === 0 && clip.pattern !== 'audio';
 
   const energy = typeof clip.energy === 'number' ? clip.energy : defaultClipEnergyFromSection(clip.section);
   const energyFilter = isSelected
-    ? `brightness(${0.82 + energy * 0.28}) saturate(${0.88 + energy * 0.42})`
-    : `brightness(${0.72 + energy * 0.32}) saturate(${0.78 + energy * 0.48})`;
+    ? `brightness(${0.92 + energy * 0.18}) saturate(${0.95 + energy * 0.25})`
+    : `brightness(${0.86 + energy * 0.18}) saturate(${0.92 + energy * 0.25})`;
 
-  const aiSessionTtlMs = 90_000;
-  const sessionActive =
-    lastAiEditAt != null && aiHighlightCutoffIso != null && Date.now() - lastAiEditAt < aiSessionTtlMs;
-  const isAiTouched =
-    aiHighlightCutoffIso != null && clip.updatedAt.localeCompare(aiHighlightCutoffIso) >= 0;
+  const isAiGenerated = clip.pattern.startsWith('ai-');
 
   let clipOpacity = 1;
   if (!isGhost && !isSelected) {
-    clipOpacity = isSectionDimmed ? 0.5 : 0.8;
+    clipOpacity = isSectionDimmed ? 0.55 : 0.95;
   }
 
   const transitionStyle = isMoving
@@ -241,16 +222,23 @@ export const TimelineClipBlock = memo(function TimelineClipBlock({
     };
   }, []);
 
+  const boxShadow = (() => {
+    if (isGhost) return 'none';
+    if (isSelected) return elevation.selectedClip;
+    if (pointerOverClip && !isSelected) return `${elevation.clip}, ${clipHoverOutline}`;
+    return elevation.clip;
+  })();
+
   return (
     <div
       data-clip-block="true"
+      onPointerEnter={() => setPointerOverClip(true)}
+      onPointerLeave={() => setPointerOverClip(false)}
       onClick={(event) => {
         event.stopPropagation();
-
         if (isGhost || clickTimerRef.current !== null) {
           return;
         }
-
         clickTimerRef.current = window.setTimeout(() => {
           onSelect();
           clickTimerRef.current = null;
@@ -266,51 +254,76 @@ export const TimelineClipBlock = memo(function TimelineClipBlock({
       }}
       onPointerDown={isGhost ? undefined : onMoveStart}
       onContextMenu={isGhost ? undefined : onContextMenu}
-      className={`absolute z-10 overflow-hidden rounded-[6px] border ${
-        isGhost
-          ? 'pointer-events-none border-white/10'
-          : isSelected
-            ? 'border-sky-400/55 shadow-[0_0_0_1px_rgba(56,189,248,0.35)]'
-            : 'border-white/[0.08] shadow-[0_1px_2px_rgba(0,0,0,0.4)]'
-      } ${
-        isAiTouched && sessionActive && !isGhost
-          ? 'shadow-[0_0_16px_rgba(234,179,8,0.22)]'
-          : ''
-      }`}
+      className="group absolute z-10 overflow-hidden rounded-[5px] border"
       style={{
-        top: '5px',
-        bottom: '5px',
+        top: '4px',
+        bottom: '4px',
         left: `${clipLeft}px`,
         width: `${clipWidth}px`,
-        background: isGhost ? undefined : `linear-gradient(to bottom, ${gradientColor}, ${lighterColor})`,
-        opacity: isGhost ? 0.34 : clipOpacity,
-        borderStyle: isGhost ? 'dashed' : undefined,
+        background: isGhost
+          ? 'rgba(255,255,255,0.04)'
+          : `linear-gradient(180deg, ${bodyTop}, ${bodyBottom})`,
+        borderColor: isSelected ? accent.blue : pointerOverClip ? 'rgba(255,255,255,0.12)' : 'rgba(0,0,0,0.72)',
+        borderStyle: isGhost ? 'dashed' : 'solid',
+        boxShadow,
+        opacity: isGhost ? 0.35 : clipOpacity,
         filter: isGhost ? undefined : energyFilter,
-        transition: transitionStyle,
-        transform: !isGhost && isSelected && !isMoving ? 'scale(1.01)' : undefined
+        transition: transitionStyle
       }}
       title={clip.pattern !== 'audio' ? clip.pattern : undefined}
     >
-      {clip.lengthBars >= 2 ? (
-        <>
-          <div className="flex items-center gap-1 px-[6px] pt-[6px]">
-            <span className="rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-[0.08em] bg-black/30 text-white/90" style={{ opacity: 0.7 }}>
-              {clip.pattern === 'audio' ? '🎵' : clip.section}
+      {/* Top highlight strip — Logic-style "shine" */}
+      <div
+        className="pointer-events-none absolute inset-x-0 top-0 h-[10%]"
+        style={{
+          background: `linear-gradient(180deg, ${hexToRgba(headerTone, 0.6)}, ${hexToRgba(headerTone, 0)})`
+        }}
+      />
+
+      {/* Header pill */}
+      {clipWidth >= 36 ? (
+        <div className="pointer-events-none absolute inset-x-1 top-1 z-10 flex items-center gap-1">
+          <span
+            className="truncate rounded-sm px-1.5 py-[1.5px] text-[9.5px] font-semibold uppercase leading-none tracking-[0.14em]"
+            style={{
+              background: 'rgba(0,0,0,0.45)',
+              color: 'rgba(255,255,255,0.92)',
+              maxWidth: '70%'
+            }}
+          >
+            {clip.pattern === 'audio' ? 'AUDIO' : clip.section?.toUpperCase().slice(0, 8)}
+          </span>
+          {isAiGenerated ? (
+            <span
+              className="shrink-0 rounded px-[3px] py-px text-[8px] font-semibold uppercase leading-none tracking-[0.12em]"
+              style={{
+                background: 'rgba(255,255,255,0.06)',
+                color: text.muted,
+                border: `1px solid ${surface.hairline}`
+              }}
+              title={clip.pattern}
+            >
+              AI
             </span>
-          </div>
-        </>
+          ) : null}
+        </div>
       ) : (
-        <div className="flex h-full items-center justify-center">
-          <span className="rounded bg-black/30 px-1 py-0.5 text-[10px] font-semibold uppercase tracking-[0.08em] text-white/90">
-            {clip.pattern === 'audio' ? '🎵' : clip.section?.slice(0, 1) || '?'}
+        <div className="pointer-events-none flex h-full items-center justify-center">
+          <span
+            className="rounded-sm px-1 py-[1.5px] text-[9px] font-semibold uppercase leading-none tracking-[0.14em]"
+            style={{ background: 'rgba(0,0,0,0.45)', color: 'rgba(255,255,255,0.92)' }}
+          >
+            {clip.pattern === 'audio' ? '~' : clip.section?.slice(0, 1).toUpperCase() || '?'}
           </span>
         </div>
       )}
-      {clipWidth >= 44 ? (
-        <div className="pointer-events-none absolute inset-x-[6px] bottom-1 top-9 overflow-hidden opacity-95">
+
+      {/* Preview */}
+      {clipWidth >= 48 ? (
+        <div className="pointer-events-none absolute inset-x-1.5 bottom-1 top-[22px] overflow-hidden">
           {clip.pattern === 'audio' ? (
-            <AudioWaveformPreviewWithData 
-              lengthBars={clip.lengthBars} 
+            <AudioWaveformPreviewWithData
+              lengthBars={clip.lengthBars}
               trackColor={baseColor}
               trackId={clip.trackId}
               clipWaveformData={clip.waveformData}
@@ -324,6 +337,31 @@ export const TimelineClipBlock = memo(function TimelineClipBlock({
           )}
         </div>
       ) : null}
+
+      {/* Empty-clip "Generate" pill — only shown for MIDI clips with no notes */}
+      {!isGhost && isEmpty && clipWidth >= 60 && onRequestGenerate ? (
+        <div className="absolute inset-0 flex items-center justify-center">
+          <button
+            type="button"
+            onClick={(event) => {
+              event.stopPropagation();
+              onRequestGenerate(clip);
+            }}
+            onPointerDown={(event) => event.stopPropagation()}
+            className="flex items-center gap-1 rounded-full border px-2 py-[3px] text-[9.5px] font-semibold uppercase tracking-[0.18em] transition hover:brightness-110"
+            style={{
+              borderColor: hexToRgba(accent.blue, 0.45),
+              background: 'rgba(59,130,246,0.12)',
+              color: text.secondary
+            }}
+          >
+            <Sparkles className="size-3" />
+            Generate
+          </button>
+        </div>
+      ) : null}
+
+      {/* Resize handles — only show on hover or selection */}
       {!isGhost ? (
         <>
           <button
@@ -336,7 +374,13 @@ export const TimelineClipBlock = memo(function TimelineClipBlock({
               }
               onResizeStart('start', event);
             }}
-            className="absolute inset-y-0 left-0 w-2 cursor-ew-resize border-r border-white/[0.06] bg-black/10"
+            className={`absolute inset-y-0 left-0 w-1 cursor-ew-resize transition ${
+              isSelected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+            }`}
+            style={{
+              background: 'rgba(0,0,0,0.35)',
+              borderRight: `1px solid ${surface.hairlineStrong}`
+            }}
             aria-label={`Resize ${clip.pattern} from start`}
           />
           <button
@@ -349,7 +393,13 @@ export const TimelineClipBlock = memo(function TimelineClipBlock({
               }
               onResizeStart('end', event);
             }}
-            className="absolute inset-y-0 right-0 w-2 cursor-ew-resize border-l border-white/[0.06] bg-black/10"
+            className={`absolute inset-y-0 right-0 w-1 cursor-ew-resize transition ${
+              isSelected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+            }`}
+            style={{
+              background: 'rgba(0,0,0,0.35)',
+              borderLeft: `1px solid ${surface.hairlineStrong}`
+            }}
             aria-label={`Resize ${clip.pattern} from end`}
           />
         </>

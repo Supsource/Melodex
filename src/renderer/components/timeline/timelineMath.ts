@@ -6,8 +6,8 @@ export const PX_PER_BEAT = 40;
 export const BEATS_PER_BAR = 4;
 export const TIMELINE_MIN_ZOOM = 0.5;
 export const TIMELINE_MAX_ZOOM = 4;
-export const TRACK_HEADER_WIDTH = 170;
-export const TRACK_ROW_HEIGHT_PX = 64;
+export const TRACK_HEADER_WIDTH = 220;
+export const TRACK_ROW_HEIGHT_PX = 72;
 /** Total sticky ruler height (section strip + bar row). */
 export const RULER_HEIGHT_PX = 56;
 /** Upper strip for section names (INTRO / VERSE / …). */

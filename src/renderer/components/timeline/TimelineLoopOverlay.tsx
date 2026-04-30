@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 
 import { useTimelineStore } from '@/hooks/useTimelineStore';
 import { LANE_INSET_PX, pixelsPerBar, RULER_HEIGHT_PX } from './timelineMath';
+import { accent, hexToRgba } from './timelineTheme';
 
 interface TimelineLoopOverlayProps {
   zoomLevel: number;
@@ -76,21 +77,26 @@ export function TimelineLoopOverlay({ zoomLevel, trackAreaHeight }: TimelineLoop
       style={{ top: RULER_HEIGHT_PX, height: trackAreaHeight, zIndex: 2 }}
     >
       <div
-        className="pointer-events-none absolute top-0 bottom-0 rounded-[2px] bg-emerald-500/[0.07] ring-1 ring-emerald-400/12"
-        style={{ left: `${left}px`, width: `${width}px` }}
+        className="pointer-events-none absolute top-0 bottom-0 rounded-[2px]"
+        style={{
+          left: `${left}px`,
+          width: `${width}px`,
+          background: hexToRgba(accent.blue, 0.06),
+          boxShadow: `inset 0 0 0 1px ${hexToRgba(accent.blueBright, 0.25)}`
+        }}
       />
       <button
         type="button"
         aria-label="Loop start"
-        className="pointer-events-auto absolute top-0 bottom-0 w-1.5 cursor-ew-resize rounded-sm bg-emerald-400/30 opacity-90 hover:opacity-100"
-        style={{ left: `${left - 2}px` }}
+        className="pointer-events-auto absolute top-0 bottom-0 w-1.5 cursor-ew-resize rounded-sm opacity-90 hover:opacity-100"
+        style={{ left: `${left - 2}px`, background: hexToRgba(accent.blueBright, 0.45) }}
         onPointerDown={(e) => onHandleDown('start', e)}
       />
       <button
         type="button"
         aria-label="Loop end"
-        className="pointer-events-auto absolute top-0 bottom-0 w-1.5 cursor-ew-resize rounded-sm bg-emerald-400/30 opacity-90 hover:opacity-100"
-        style={{ left: `${left + width - 4}px` }}
+        className="pointer-events-auto absolute top-0 bottom-0 w-1.5 cursor-ew-resize rounded-sm opacity-90 hover:opacity-100"
+        style={{ left: `${left + width - 4}px`, background: hexToRgba(accent.blueBright, 0.45) }}
         onPointerDown={(e) => onHandleDown('end', e)}
       />
     </div>

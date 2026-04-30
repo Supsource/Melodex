@@ -4,7 +4,8 @@ import type { MusicProject } from '@common/types';
 
 import { audioEngine } from '@/services/audioEngine';
 
-import { BEATS_PER_BAR, LANE_INSET_PX, PX_PER_BEAT } from './timelineMath';
+import { BEATS_PER_BAR, LANE_INSET_PX, PX_PER_BEAT, RULER_HEIGHT_PX } from './timelineMath';
+import { accent, hexToRgba } from './timelineTheme';
 
 interface TimelinePlayheadProps {
   playheadBars: number;
@@ -65,12 +66,30 @@ export const TimelinePlayhead = memo(function TimelinePlayhead({
     <div
       ref={playheadRef}
       className="pointer-events-none absolute inset-y-0 z-30 will-change-transform"
-      style={{
-        width: 2,
-        backgroundColor: '#22c55e',
-        boxShadow: '0 0 6px rgba(34,197,94,0.6)',
-        borderRadius: 2
-      }}
-    />
+      style={{ width: 2 }}
+    >
+      <div
+        className="absolute inset-y-0"
+        style={{
+          width: 1.5,
+          left: 0,
+          background: accent.blueBright,
+          boxShadow: `0 0 8px ${hexToRgba(accent.blueBright, 0.55)}`
+        }}
+      />
+      {/* Triangle indicator that hooks under the ruler */}
+      <div
+        className="absolute"
+        style={{
+          top: RULER_HEIGHT_PX - 8,
+          left: -5,
+          width: 0,
+          height: 0,
+          borderLeft: '6px solid transparent',
+          borderRight: '6px solid transparent',
+          borderTop: `8px solid ${accent.blueBright}`
+        }}
+      />
+    </div>
   );
 });
