@@ -1,54 +1,48 @@
 import { useTimelineStore } from '@/hooks/useTimelineStore';
-import { barToX, pixelsPerBar } from './timelineMath';
+import { barToX, BEATS_PER_BAR, pixelsPerBar } from './timelineMath';
 
 interface SnapGuidesProps {
   ghostBarStart: number;
   ghostBarLength?: number;
   rawBarStart?: number;
+  beatsPerBar?: number;
 }
 
-export function SnapGuides({ ghostBarStart, ghostBarLength = 1, rawBarStart }: SnapGuidesProps) {
+export function SnapGuides({
+  ghostBarStart,
+  ghostBarLength = 1,
+  rawBarStart,
+  beatsPerBar = BEATS_PER_BAR
+}: SnapGuidesProps) {
   const zoomLevel = useTimelineStore((s) => s.zoomLevel);
-  
-  const ghostX = barToX(ghostBarStart, zoomLevel);
-  const ghostEndX = barToX(ghostBarStart + ghostBarLength, zoomLevel);
-  
-  const rawX = rawBarStart !== undefined ? barToX(rawBarStart, zoomLevel) : undefined;
+
+  const ghostX = barToX(ghostBarStart, zoomLevel, beatsPerBar);
+  const ghostEndX = barToX(ghostBarStart + ghostBarLength, zoomLevel, beatsPerBar);
+
+  const rawX = rawBarStart !== undefined ? barToX(rawBarStart, zoomLevel, beatsPerBar) : undefined;
   
   const showStartGuide = rawX !== undefined && Math.abs(rawX - ghostX) > 2;
   
-  const barWidth = pixelsPerBar(zoomLevel);
+  const barWidth = pixelsPerBar(zoomLevel, beatsPerBar);
   const numGridLines = Math.ceil(ghostBarStart + ghostBarLength) + 2;
   
   return (
     <div className="pointer-events-none absolute inset-0 overflow-hidden">
       {showStartGuide && rawX !== undefined && (
         <div
-          className="absolute top-0 bottom-0 w-px"
-          style={{
-            left: rawX,
-            background: 'repeating-linear-gradient(180deg, #6366f1 0px, #6366f1 4px, transparent 4px, transparent 8px)',
-            opacity: 0.6
-          }}
+          className="absolute top-0 bottom-0 w-px bg-[rgba(148,163,184,0.55)] opacity-75"
+          style={{ left: rawX }}
         />
       )}
       
       <div
-        className="absolute top-0 bottom-0 w-px"
-        style={{
-          left: ghostX,
-          background: '#6366f1',
-          boxShadow: '0 0 6px 1px rgba(99, 102, 241, 0.5)'
-        }}
+        className="absolute top-0 bottom-0 w-px bg-[rgba(226,232,240,0.65)] shadow-[inset_-1px_0_0_rgba(0,0,0,0.2)]"
+        style={{ left: ghostX }}
       />
       
       <div
-        className="absolute top-0 bottom-0 w-px"
-        style={{
-          left: ghostEndX,
-          background: '#6366f1',
-          boxShadow: '0 0 6px 1px rgba(99, 102, 241, 0.5)'
-        }}
+        className="absolute top-0 bottom-0 w-px bg-[rgba(226,232,240,0.65)] shadow-[inset_-1px_0_0_rgba(0,0,0,0.2)]"
+        style={{ left: ghostEndX }}
       />
       
       <svg
@@ -64,7 +58,7 @@ export function SnapGuides({ ghostBarStart, ghostBarLength = 1, rawBarStart }: S
               y1={0}
               x2={x}
               y2="100%"
-              stroke="#6366f1"
+              stroke="rgba(148, 163, 184, 0.35)"
               strokeWidth="1"
               strokeDasharray="4 4"
             />
