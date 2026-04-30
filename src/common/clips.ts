@@ -9,6 +9,24 @@ function withinClipBounds(note: MidiNoteEvent, startBar: number, lengthBars: num
   return note.time >= clipStart && note.time < clipEnd;
 }
 
+/**
+ * One bar of length in beat units (integer), for clips that are bar-quantized.
+ * When bar and beat fields disagree (e.g. merge/patch updated `startBar` but left
+ * stale `startBeat`), bar placement wins — same as DAW section boundaries.
+ */
+function placementFromCanonicalBars(startBarIn: number, lengthBarsIn: number): {
+  startBeat: number;
+  lengthBeats: number;
+  startBar: number;
+  length: number;
+} {
+  const startBar = Math.max(1, Math.round(startBarIn));
+  const length = Math.max(1, Math.round(lengthBarsIn));
+  const startBeat = Math.max(0, (startBar - 1) * BEATS_PER_BAR);
+  const lengthBeats = Math.max(1, length * BEATS_PER_BAR);
+  return { startBeat, lengthBeats, startBar, length };
+}
+
 export function syncClipFields<T extends Omit<Clip, 'barStart' | 'barLength' | 'lengthBars'>>(
   clip: T
 ): T & Pick<Clip, 'barStart' | 'barLength' | 'lengthBars' | 'startBeat' | 'lengthBeats'> {
@@ -28,9 +46,17 @@ export function syncClipFields<T extends Omit<Clip, 'barStart' | 'barLength' | '
     const providedStartBar = Math.round(clip.startBar ?? legacyClip.barStart ?? startBar);
     const providedLengthBars = Math.round(clip.length ?? legacyClip.lengthBars ?? legacyClip.barLength ?? length);
     if (providedStartBar !== startBar || providedLengthBars !== length) {
-      throw new Error(
-        `[syncClipFields] Mixed timing units conflict for clip ${(clip as Partial<Clip>).id ?? 'unknown'}: beat placement does not match bar placement.`
-      );
+      // Common after arrangement shift or copilot patch: `startBar` / `length` were
+      // updated but `startBeat` / `lengthBeats` were still from the old clip.
+      // Prefer explicit bar-based placement instead of failing generation.
+      const canonical = placementFromCanonicalBars(providedStartBar, providedLengthBars);
+      return {
+        ...clip,
+        ...canonical,
+        lengthBars: canonical.length,
+        barStart: canonical.startBar,
+        barLength: canonical.length
+      };
     }
   }
 
