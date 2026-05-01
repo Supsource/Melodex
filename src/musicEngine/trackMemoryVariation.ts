@@ -19,8 +19,11 @@ import {
 } from './trackArrangementActivation';
 import { parseChordRootPc } from './chordIntentUtils';
 import { deterministicBoolean, deterministicRange, deterministicUnit } from './grooveHumanizer';
-import { mergeNotesDedup, midiToPitchShort, stableNoteId } from './sectionTransitions';
+import { arrangementDeterministicNoteKey, mergeNotesDedup, midiToPitchShort, stableNoteId } from './sectionTransitions';
 import { resolveTrackContinuityTier } from './trackContinuity';
+import type { GenreConfig } from './genreEngine';
+import type { GenreArrangementProfile } from './genreArrangementProfile';
+import { isTierActiveInGenreSection } from './genreArrangementProfile';
 
 export type ArrangementSpan = {
   id: string;
@@ -495,7 +498,7 @@ function evolveRhythm(
     out = out.filter(
       (n) =>
         !isKickGm(n.midi)
-        || deterministicUnit(`${seed}:kkeep:${n.id}`) < 0.08 + clamp01(activation) * 1.35
+        || deterministicUnit(`${seed}:kkeep:${arrangementDeterministicNoteKey(n)}`) < 0.08 + clamp01(activation) * 1.35
     );
   }
   if (activation < 0.36) {
@@ -742,9 +745,10 @@ export function evolveTrackFromMemory(
     seed: string;
     activation: number;
     isHeroChorus: boolean;
+    genre?: GenreConfig;
   }
 ): MidiNoteEvent[] {
-  const { intensity, beatsPerBar, projectKey, seed, activation, isHeroChorus } = opts;
+  const { intensity, beatsPerBar, projectKey, seed, activation, isHeroChorus, genre } = opts;
   const scaledIntensity =
     clamp01(intensity) * clamp01(activation) * (isHeroChorus && tier !== 'fx' ? 1.12 : 1);
 
@@ -763,6 +767,14 @@ export function evolveTrackFromMemory(
     );
     if (gated.length === 0 && existingNotes.length > 0) {
       if (tier === 'lead' && clamp01(activation) < 0.085) {
+        return [];
+      }
+      if (tier === 'rhythm' && nextSec.section === 'intro' && clamp01(activation) < 0.15) {
+        return [];
+      }
+      const isBassT =
+        track.type === 'bass' || track.type === 'sub_bass' || track.type === 'synth_bass';
+      if (tier === 'foundation' && isBassT && nextSec.section === 'intro' && clamp01(activation) < 0.18) {
         return [];
       }
       const whisper = 0.34 + clamp01(activation) * 0.28;
@@ -849,7 +861,8 @@ export function evolveTrackFromMemory(
     return [];
   }
 
-  const layerProb = layeredMergeProbability(nextSec.section, clamp01(activation));
+  const layerDensityMul = genre ? 0.82 + 0.18 * clamp01(genre.drumDensity) : 1;
+  const layerProb = clamp01(layeredMergeProbability(nextSec.section, clamp01(activation)) * layerDensityMul);
   if (
     tier === 'foundation'
     && deterministicBoolean(`${seed}:layer`, layerProb)
@@ -880,12 +893,16 @@ export function applyTrackMemorySectionVariation(
     projectKey: string;
     skip?: boolean;
     heroIncomingSectionIndex?: number;
+    genre?: GenreConfig;
+    genreArrangementProfile?: GenreArrangementProfile;
   }
 ): Track[] {
-  const { intensity, beatsPerBar, projectKey, skip, heroIncomingSectionIndex } = options;
+  const { intensity, beatsPerBar, projectKey, skip, heroIncomingSectionIndex, genre, genreArrangementProfile } = options;
   if (skip || arrangement.length === 0) {
     return tracks;
   }
+
+  const memIntensity = genre ? intensity * (0.9 + 0.1 * clamp01(genre.drumDensity)) : intensity;
 
   const trackMemoryMap = createTrackMemoryMap();
   let current = [...tracks];
@@ -904,13 +921,26 @@ export function applyTrackMemorySectionVariation(
 
       act = applyHeroChorusBoost(act, tier, isHeroChorus);
 
+      if (
+        genreArrangementProfile &&
+        !isTierActiveInGenreSection(genreArrangementProfile, sec.section, tier)
+      ) {
+        trackMemoryMap.set(track.id, extractTrackMemory(notesHere, sec, beatsPerBar, `${seedBase}:mem`));
+        return track;
+      }
+
       if (si === 0) {
         let gated = applyArrangementGateToNotes(notesHere, track.type, tier, sec.section, act, `${seedBase}:gate0`);
         gated =
           sec.section === 'intro'
             ? applyIntroSectionEconomy(gated, sec.section, tier, act, `${seedBase}:eco0`)
             : gated;
-        if (gated.length === 0 && tier === 'rhythm' && notesHere.length > 0) {
+        if (
+          gated.length === 0
+          && tier === 'rhythm'
+          && notesHere.length > 0
+          && !(sec.section === 'intro' && act < 0.15)
+        ) {
           gated = minimalRhythmFallback(notesHere, act, `${seedBase}:mf`);
         }
 
@@ -937,12 +967,13 @@ export function applyTrackMemorySectionVariation(
       const prevSec = arrangement[si - 1]!;
 
       let payload = evolveTrackFromMemory(track, tier, memory, prevSec, sec, notesHere, {
-        intensity,
+        intensity: memIntensity,
         beatsPerBar,
         projectKey,
         seed: `${seedBase}:evo`,
         activation: act,
-        isHeroChorus
+        isHeroChorus,
+        ...(genre ? { genre } : {})
       });
 
       if (tier === 'rhythm') {
@@ -956,19 +987,28 @@ export function applyTrackMemorySectionVariation(
         payload = applyHeroChorusSpectralBump(payload, tier, `${seedBase}:spectral`);
       }
 
-      if (tier === 'rhythm' && payload.length === 0 && notesHere.length > 0) {
+      if (
+        tier === 'rhythm'
+        && payload.length === 0
+        && notesHere.length > 0
+        && !(sec.section === 'intro' && act < 0.15)
+      ) {
         payload = minimalRhythmFallback(notesHere, act, `${seedBase}:mf2`);
       }
+
+      const isBassTrack =
+        track.type === 'bass' || track.type === 'sub_bass' || track.type === 'synth_bass';
 
       if (
         tier === 'foundation'
         && payload.length === 0
         && notesHere.length > 0
+        && !(sec.section === 'intro' && isBassTrack && act < 0.18)
       ) {
         payload = notesHere.map((n, idx) => ({
           ...n,
           id: stableNoteId(`${seedBase}:preserve`, idx),
-          velocity: clampVel(n.velocity * clampVel(1 + clamp01(act) * (0.06 + clamp01(intensity) * 0.05))),
+          velocity: clampVel(n.velocity * clampVel(1 + clamp01(act) * (0.06 + clamp01(memIntensity) * 0.05))),
           duration: clampDur(
             n.duration * (1 + clamp01(act) * deterministicRange(`${seedBase}:pd`, 0.02, 0.09)),
             n.time,
