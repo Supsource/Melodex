@@ -145,8 +145,8 @@ function hashSeed(seed: string): number {
  * Guarantees:
  *   • Max 2 harmony instruments (piano/pads/strings/guitar/ambient)
  *   • Max 1 melody instrument (lead/strings/synth)
- *   • Drums only in verse/chorus
- *   • Bass always present
+ *   • Drums in verse+ (intro is harmony-only for non-percussion-forward styles)
+ *   • Bass from verse onward — intro is a single harmonic bed (pad or piano), no bass
  *   • Redundant harmonic combos (pads+ambient+strings etc.) blocked
  *   • Total count capped by `sectionInstrumentLimits[section]`
  */
@@ -165,7 +165,14 @@ export function generateSectionInstrumentation(
 
   // --- 2. Harmony (capped at maxHarmonyLayers) ----------------------------
   const harmonyPool = HARMONY_POOLS[core][section];
-  const selectedHarmony = pickRandom(harmonyPool, maxHarmonyLayers, `${seed}:harmony`);
+  /** Intro: one chordal color only — clear “entry” later when bass + kit land. */
+  const selectedHarmony =
+    section === 'intro'
+      ? (() => {
+          const one = pickOne(harmonyPool, `${seed}:harmony`);
+          return one !== undefined ? [one] : [];
+        })()
+      : pickRandom(harmonyPool, maxHarmonyLayers, `${seed}:harmony`);
 
   // --- 3. Melody (exactly 0 or 1) ----------------------------------------
   const melodyPool = MELODY_POOLS[core][section] ?? [];
@@ -176,7 +183,7 @@ export function generateSectionInstrumentation(
   // --- 4. Optional FX / texture (never stacked) ---------------------------
   let fxInstrument: TrackType | undefined;
 
-  if (section === 'intro' || section === 'outro') {
+  if (section === 'outro') {
     // Ambient texture in quieter sections
     if (style === 'cinematic' || mood === 'emotional') {
       fxInstrument = 'ambient';
@@ -190,11 +197,11 @@ export function generateSectionInstrumentation(
   }
 
   // --- 5. Assemble proposed list (priority order) -------------------------
-  const proposed: TrackType[] = [
-    ...rhythmTracks,
-    'bass',
-    ...selectedHarmony
-  ];
+  const proposed: TrackType[] = [...rhythmTracks];
+  if (section !== 'intro') {
+    proposed.push('bass');
+  }
+  proposed.push(...selectedHarmony);
 
   if (melodyInstrument) {
     proposed.push(melodyInstrument);
