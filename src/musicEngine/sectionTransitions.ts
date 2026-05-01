@@ -53,6 +53,11 @@ export function stableNoteId(seedBase: string, index: number): string {
   return hashStableId(`${seedBase}:${index}`);
 }
 
+/** Seeds for arrangement gates must not use crypto note ids — same gen token must replay identically. */
+export function arrangementDeterministicNoteKey(n: Pick<MidiNoteEvent, 'midi' | 'time' | 'duration'>): string {
+  return `${n.midi}:${n.time.toFixed(6)}:${n.duration.toFixed(6)}`;
+}
+
 /** Skip incoming when an existing hit is too close in time on the same pitch. */
 export function mergeNotesDedup(existing: MidiNoteEvent[], incoming: MidiNoteEvent[]): MidiNoteEvent[] {
   if (incoming.length === 0) {
