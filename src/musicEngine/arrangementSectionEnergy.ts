@@ -3,19 +3,19 @@ import type { ArrangementSection } from '../common/types';
 export function getSectionEnergy(type: string): number {
   switch (type) {
     case 'intro':
-      return 0.3;
+      return 0.18;
     case 'verse':
-      return 0.6;
+      return 0.52;
     case 'chorus':
       return 1.0;
     case 'bridge':
-      return 0.7;
+      return 0.62;
     case 'outro':
-      return 0.4;
+      return 0.36;
     case 'build':
-      return 0.85;
+      return 0.78;
     case 'break':
-      return 0.35;
+      return 0.28;
     default:
       return 0.5;
   }
