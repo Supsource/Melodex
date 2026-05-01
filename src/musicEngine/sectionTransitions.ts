@@ -3,19 +3,11 @@
  */
 
 import { syncClipFields } from '../common/clips';
-import type { ArrangementSection, MidiNoteEvent, MidiTransition, MidiTransitionSummary, Track, TrackType } from '../common/types';
+import type { ArrangementSection, MidiNoteEvent, MidiTransition, MidiTransitionSummary, Track } from '../common/types';
+import { getEnergyJump, transitionStrengthFromJump } from './arrangementSectionEnergy';
 import { deterministicBoolean, deterministicRange, deterministicUnit } from './grooveHumanizer';
 
 const NOTE_TIME_EPSILON = 1 / 64;
-
-const DRUM_LIKE_TRACK_TYPES: TrackType[] = [
-  'drums',
-  'kick',
-  'snare',
-  'hihat',
-  'clap',
-  'percussion'
-];
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), max);
@@ -128,41 +120,6 @@ function pickRiserTargetTrack(tracks: Track[]): Track | undefined {
     tracks.find((t) => t.type === 'fx') ??
     tracks.find((t) => t.type === 'ambient_pad')
   );
-}
-
-/** Remove drum-like hits landing in the last beat of transition bar `bar` (global 1-based). */
-export function thinDrumsLastBeatInBar(
-  tracks: Track[],
-  bar: number,
-  beatsPerBar: number
-): Track[] {
-  const baseTime = bar - 1;
-  const lastBeatStartRel = beatsPerBar > 0 ? (beatsPerBar - 1) / beatsPerBar : 0.75;
-  const t0 = baseTime + lastBeatStartRel;
-  const t1 = baseTime + 1;
-
-  return tracks.map((track) => {
-    if (!DRUM_LIKE_TRACK_TYPES.includes(track.type)) {
-      return track;
-    }
-
-    const clips = (track.midiData?.clips ?? track.clips).map((clip) => {
-      const inBar = clip.startBar <= bar && bar < clip.startBar + clip.lengthBars;
-      if (!inBar) {
-        return clip;
-      }
-
-      const nextNotes = clip.notes.filter((n) => !(n.time >= t0 && n.time < t1 - 1e-6));
-
-      return { ...clip, notes: nextNotes };
-    });
-
-    return {
-      ...track,
-      clips,
-      midiData: { ...(track.midiData ?? {}), clips }
-    };
-  });
 }
 
 /** Merge keyed notes into the best single clip covering global bar `bar` (prefer longest overlapping span to avoid doubling into phrase slices). */
@@ -421,7 +378,14 @@ export function generateTransition(params: GenerateTransitionParams): MidiTransi
   });
 
   if (toSection === 'chorus') {
-    return makeChorusFill();
+    const strength = transitionStrengthFromJump(getEnergyJump(fromSection, toSection));
+    if (strength === 'strong') {
+      return makeChorusFill();
+    }
+    if (strength === 'light') {
+      return makeLightFill();
+    }
+    return makeSilence();
   }
 
   const branch = deterministicUnit(`${baseSeed}:branch`);
@@ -457,24 +421,6 @@ export interface ApplyTransitionsOptions {
   skip?: boolean;
 }
 
-export function maybeThinChorusLastBeat(
-  tracks: Track[],
-  transition: MidiTransition,
-  genToken: string,
-  beatsPerBar: number
-): Track[] {
-  if (transition.toSection !== 'chorus' || transition.type !== 'drum_fill') {
-    return tracks;
-  }
-
-  const thin = deterministicBoolean(`${genToken}:thin-last-beat:${transition.bar}`, 0.35);
-  if (!thin) {
-    return tracks;
-  }
-
-  return thinDrumsLastBeatInBar(tracks, transition.bar, beatsPerBar);
-}
-
 /** Apply transitions for each adjacent arrangement pair and merge routed notes into clips. */
 export function applySectionTransitions(
   tracks: Track[],
@@ -505,8 +451,6 @@ export function applySectionTransitions(
         : {})
     });
     transitions.push(t);
-
-    nextTracks = maybeThinChorusLastBeat(nextTracks, t, options.genToken, options.beatsPerBar);
 
     if (t.type === 'silence') {
       continue;

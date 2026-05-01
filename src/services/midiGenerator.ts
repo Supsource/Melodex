@@ -34,6 +34,7 @@ import {
   worldPercPatterns
 } from '../musicTheory';
 import { generateSectionInstrumentation } from '../musicEngine/sectionInstrumentation';
+import { applyMusicalBrain, buildSongIntent } from '../musicEngine/musicalBrain';
 import { applySectionTransitions } from '../musicEngine/sectionTransitions';
 import { pickChordProgression } from '../musicEngine/generationVariation';
 import { getMoodProfile, DEBUG_MUSIC_GENERATION, type Mood } from '../music/moodEngine';
@@ -67,6 +68,8 @@ import {
   selectAmbientPattern
 } from '../music/generators/patternLibrary';
 import { generateGlobalMotif, getMotifPitch, getMotifRhythm, type GlobalMotif } from '../music/globalMotif';
+import { resolveTrackContinuityTier } from '../musicEngine/trackContinuity';
+import { applyTrackMemorySectionVariation } from '../musicEngine/trackMemoryVariation';
 
 /**
  * Role mapping for track types to generator categories.
@@ -1235,10 +1238,11 @@ function applySectionInstrumentVariation(
 
   if (section.barLength >= 8) {
     const optionalPool = sectionOptionalInstruments(section.section).filter((trackType) => varied.includes(trackType));
+    const droppablePool = optionalPool.filter((trackType) => resolveTrackContinuityTier({ type: trackType }) !== 'foundation');
 
-    if (optionalPool.length > 0) {
-      const dropIndex = Math.floor(deterministicRange(`${seed}:drop`, 0, optionalPool.length - 0.001));
-      const toDrop = optionalPool[dropIndex];
+    if (droppablePool.length > 0) {
+      const dropIndex = Math.floor(deterministicRange(`${seed}:drop`, 0, droppablePool.length - 0.001));
+      const toDrop = droppablePool[dropIndex];
 
       if (toDrop) {
         return varied.filter((trackType) => trackType !== toDrop);
@@ -3463,8 +3467,14 @@ function buildSectionClip(
   const isPrimary = tracker ? isTrackPrimaryForRole(track.type, tracker) : true;
   const isSecondary = tracker ? isTrackSecondaryForRole(track.type, tracker) : false;
 
-  if (role === 'texture' && rule.minTracks && tracker && !tracker.hasMelodyTrack) {
-    console.log(`[buildSectionClip] ${track.name}: texture skipped (no melody track in section)`);
+  if (
+    role === 'texture'
+    && resolveTrackContinuityTier(track) !== 'foundation'
+    && rule.minTracks
+    && tracker
+    && !tracker.hasMelodyTrack
+  ) {
+    console.log(`[buildSectionClip] ${track.name}: decorative texture skipped (no melody track in section)`);
     return null;
   }
 
@@ -3563,7 +3573,7 @@ function buildSectionClip(
 
   const loopBars = getLoopLength(`${realismSeed}:loop`);
   const loopedNotes = buildLoopedSectionNotes(rawNotes, section, loopBars);
-  const droppedNotes = applyDropouts(loopedNotes, section.section, `${realismSeed}:dropout`);
+  const droppedNotes = applyDropouts(loopedNotes, section.section, `${realismSeed}:dropout`, track.type);
   const notes = humanizeClipNotes(track, section, state, droppedNotes);
 
   console.log(`[MidiGenerator] Generated ${notes.length} notes for "${track.name}" (${track.type}) in ${section.section}`);
@@ -3598,13 +3608,17 @@ function generateClipsForSection(
   const sectionEndExclusive = section.barStart + section.barLength;
   let currentBar = sectionStart;
 
+  const backboneTier = resolveTrackContinuityTier(track);
+  const sparseClipPlacement = backboneTier === 'lead' || backboneTier === 'fx';
+
   while (currentBar < sectionEndExclusive) {
     const loopBars = Math.min(
       sectionEndExclusive - currentBar,
       Math.max(1, getLoopLength(`${sectionSeed}:loop:${currentBar}`))
     );
-    const shouldPlace =
-      deterministicRange(`${sectionSeed}:place:${currentBar}`, 0, 1) > 0.35;
+    const shouldPlace = sparseClipPlacement
+      ? deterministicRange(`${sectionSeed}:place:${currentBar}`, 0, 1) > 0.38
+      : true;
 
     if (shouldPlace) {
       const fragment: ArrangementSectionConfig = {
@@ -4368,15 +4382,53 @@ const workingProject: MusicProject = {
 
   /** Full timeline only; partial `targetSections` regen skips to avoid injecting on incomplete overlaps. */
   const partialSectionRegen = Boolean(resolvedOptions.targetSections?.length);
-  const { tracks: tracksWithTransitions, summaries: transitionSummaries } = applySectionTransitions(tracks, arrangement, {
+  const beatsPerBar = parseBeatsPerBar(workingProject.timeSignature);
+  const brainIntensity =
+    typeof resolvedOptions.intensity === 'number' && Number.isFinite(resolvedOptions.intensity)
+      ? resolvedOptions.intensity
+      : typeof workingProject.metadata.intensity === 'number' && Number.isFinite(workingProject.metadata.intensity)
+        ? workingProject.metadata.intensity
+        : 0.72;
+
+  let tracksForTransitions = tracks;
+  if (!partialSectionRegen) {
+    const arrangementForIntent = arrangement.map((s) => ({
+      id: s.id,
+      section: s.section,
+      barStart: s.barStart,
+      barLength: s.barLength
+    }));
+    const songIntent = buildSongIntent(arrangementForIntent, _genToken, brain.chordProgression);
+    const primaryChorusSlot =
+      songIntent &&
+      songIntent.primaryMomentIndex + 1 < arrangement.length &&
+      arrangement[songIntent.primaryMomentIndex + 1]!.section === 'chorus'
+        ? songIntent.primaryMomentIndex + 1
+        : undefined;
+
+    tracksForTransitions = applyTrackMemorySectionVariation(tracks, arrangement, _genToken, {
+      intensity: brainIntensity,
+      beatsPerBar,
+      projectKey: project.key ?? 'C Major',
+      skip: false,
+      ...(primaryChorusSlot !== undefined ? { heroIncomingSectionIndex: primaryChorusSlot } : {})
+    });
+  }
+
+  const { tracks: tracksWithTransitions, summaries: transitionSummaries } = applySectionTransitions(tracksForTransitions, arrangement, {
     genToken: _genToken,
-    beatsPerBar: parseBeatsPerBar(workingProject.timeSignature),
-    intensity:
-      typeof resolvedOptions.intensity === 'number' && Number.isFinite(resolvedOptions.intensity)
-        ? resolvedOptions.intensity
-        : typeof workingProject.metadata.intensity === 'number' && Number.isFinite(workingProject.metadata.intensity)
-          ? workingProject.metadata.intensity
-          : 0.72,
+    beatsPerBar,
+    intensity: brainIntensity,
+    skip: partialSectionRegen
+  });
+
+  workingProject.tracks = tracksWithTransitions;
+  applyMusicalBrain({
+    project: workingProject,
+    arrangement,
+    genToken: _genToken,
+    beatsPerBar,
+    intensity: brainIntensity,
     skip: partialSectionRegen
   });
 
@@ -4387,7 +4439,7 @@ const workingProject: MusicProject = {
     : getFallbackProgression(key, resolvedOptions.harmonicStyle ?? 'standard', style, mood);
 
   console.log('Per-track note counts: ' + JSON.stringify(
-    tracksWithTransitions.map((track) => ({
+    workingProject.tracks.map((track) => ({
       name: track.name,
       notes: noteCount(track.midiData?.clips ?? []),
       clips: track.midiData?.clips.map((clip) => ({ section: clip.section, pattern: clip.pattern, notes: clip.notes.length }))
@@ -4396,7 +4448,7 @@ const workingProject: MusicProject = {
 
   return stripSyntheticEmptyClips({
     ...workingProject,
-    tracks: tracksWithTransitions,
+    tracks: workingProject.tracks,
     metadata: {
       ...workingProject.metadata,
       style,
