@@ -196,8 +196,10 @@ function applyTimingHumanization(
 
   return notes.map((note, index) => {
     const noteSeed = `${seed}:timing:${index}:${note.midi}`;
-    const offset = deterministicRange(noteSeed, minBeats, maxBeats) * (Math.random() - 0.5) * 2;
-    
+    const u = deterministicUnit(`${noteSeed}:u`) * 2 - 1;
+    const r = deterministicRange(`${noteSeed}:r`, minBeats, maxBeats);
+    const offset = r * u;
+
     return {
       ...note,
       time: Math.max(0, note.time + offset)
@@ -365,7 +367,7 @@ export function applyHumanization(
   template?: string,
   seed?: string
 ): MidiNoteEvent[] {
-  const effectiveSeed = seed ?? `humanize:${Date.now()}:${Math.random()}`;
+  const effectiveSeed = seed ?? `humanize:default:${notes.length}:${trackType}`;
   const templateGroove: GrooveTemplate = template === 'lofi' ? 'lofi' : template === 'hiphop' ? 'trap' : 'none';
   
   return humanizeMidi(notes, {
