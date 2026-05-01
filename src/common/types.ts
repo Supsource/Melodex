@@ -93,6 +93,12 @@ export type TrackRole =
   | 'lead'
   | 'fx';
 
+/** Arrangement backbone: foundation + rhythm persist; lead / FX breathe. */
+export type TrackContinuityTier = 'foundation' | 'rhythm' | 'lead' | 'fx';
+
+/** Optional per-section activation 0–1 (layer depth); defaults come from tier + instrument. */
+export type TrackSectionActivationWeights = Partial<Record<ArrangementSection, number>>;
+
 export type InstrumentMode = 'exclusive' | 'additive';
 
 export type AudioInstrumentId = RegistryInstrumentId;
@@ -121,6 +127,34 @@ export interface MidiNoteEvent {
   time: number;
   duration: number;
   velocity: number;
+}
+
+/** Per-pass memory for section-to-section variation (MidiGenerator post-pass). */
+export interface TrackMemory {
+  lastNotes: MidiNoteEvent[];
+  motif: MidiNoteEvent[];
+  rhythmPattern: number[];
+  sectionSnapshot: MidiNoteEvent[];
+}
+
+/** Describes a seeded transition injected at the last bar of `fromSection` before `toSection`. */
+export interface MidiTransition {
+  id: string;
+  fromSection: string;
+  toSection: string;
+  /** 1-based global bar index (last bar of the outgoing section). */
+  bar: number;
+  type: 'drum_fill' | 'silence' | 'riser';
+  notes: MidiNoteEvent[];
+}
+
+/** Compact record for metadata (no duplicate note payloads). */
+export interface MidiTransitionSummary {
+  id: string;
+  fromSection: string;
+  toSection: string;
+  bar: number;
+  type: 'drum_fill' | 'silence' | 'riser';
 }
 
 export interface Clip {
@@ -177,6 +211,11 @@ export interface Track {
   name: string;
   type: TrackType;
   role?: TrackRole;
+  continuityTier?: TrackContinuityTier;
+  /** Per-section activation 0–1; overrides activationProfile slot-for-slot where set. */
+  activation?: TrackSectionActivationWeights;
+  /** Arrangement blueprint: intro minimal → chorus full. Merged behind `activation`. */
+  activationProfile?: TrackSectionActivationWeights;
   clips: Clip[];
   instrumentId?: AudioInstrumentId;
   color: string;
@@ -217,6 +256,7 @@ export interface MusicProject {
   timeSignature: string;
   arrangement: Section[];
   tracks: Track[];
+  /** May include `midiTransitions` summaries (`MidiTransitionSummary[]`) JSON from the MIDI generator. */
   metadata: Record<string, JsonValue>;
   durationBars?: number;
   filePath?: string;

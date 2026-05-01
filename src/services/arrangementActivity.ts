@@ -1,31 +1,92 @@
 import type { ArrangementSection, TrackType } from '../common/types';
 import { deterministicRange } from '../musicEngine/grooveHumanizer';
+import { resolveTrackContinuityTier } from '../musicEngine/trackContinuity';
 
+/** Legacy coarse bucket for stochastic lead/FX thinning (tier-specific rules win first). */
 type ActivityTrack = 'drums' | 'bass' | 'piano' | 'pads' | 'lead' | 'fx';
 
 function normalizeTrackType(trackType: TrackType): ActivityTrack {
-  if (trackType === 'kick' || trackType === 'snare' || trackType === 'hihat' || trackType === 'clap') return 'drums';
-  if (trackType === 'sub_bass' || trackType === 'synth_bass') return 'bass';
-  if (trackType === 'electric_piano' || trackType === 'organ' || trackType === 'guitar' || trackType === 'acoustic_guitar' || trackType === 'electric_guitar') return 'piano';
-  if (trackType === 'strings' || trackType === 'synth' || trackType === 'choir_pad' || trackType === 'ambient' || trackType === 'ambient_pad') return 'pads';
-  if (trackType === 'synth_lead' || trackType === 'pluck' || trackType === 'vocals' || trackType === 'violin' || trackType === 'cello' || trackType === 'bansuri' || trackType === 'flute' || trackType === 'sitar') return 'lead';
-  if (trackType === 'riser' || trackType === 'impact' || trackType === 'noise' || trackType === 'percussion') return 'fx';
-  if (trackType === 'audio' || trackType === 'other') return 'pads';
+  if (trackType === 'kick' || trackType === 'snare' || trackType === 'hihat' || trackType === 'clap') {
+    return 'drums';
+  }
+  if (trackType === 'sub_bass' || trackType === 'synth_bass') {
+    return 'bass';
+  }
+  if (
+    trackType === 'electric_piano'
+    || trackType === 'organ'
+    || trackType === 'guitar'
+    || trackType === 'acoustic_guitar'
+    || trackType === 'electric_guitar'
+  ) {
+    return 'piano';
+  }
+  if (
+    trackType === 'strings'
+    || trackType === 'synth'
+    || trackType === 'choir_pad'
+    || trackType === 'ambient'
+    || trackType === 'ambient_pad'
+  ) {
+    return 'pads';
+  }
+  if (
+    trackType === 'synth_lead'
+    || trackType === 'pluck'
+    || trackType === 'vocals'
+    || trackType === 'violin'
+    || trackType === 'cello'
+    || trackType === 'bansuri'
+    || trackType === 'flute'
+    || trackType === 'sitar'
+  ) {
+    return 'lead';
+  }
+  if (trackType === 'riser' || trackType === 'impact' || trackType === 'noise' || trackType === 'percussion') {
+    return 'fx';
+  }
+  if (trackType === 'audio' || trackType === 'other') {
+    return 'pads';
+  }
   return trackType as ActivityTrack;
 }
 
-export function shouldTrackPlay(
-  trackType: TrackType,
-  section: ArrangementSection,
-  seed: string
-): boolean {
+/**
+ * Whether a track participates in this section — tier-first so bass/pads/chords aren't
+ * diced by random omission (foundation), rhythm stays mostly on, melody/FX can drop.
+ */
+export function shouldTrackPlay(trackType: TrackType, section: ArrangementSection, seed: string): boolean {
+  const tier = resolveTrackContinuityTier({ type: trackType });
+  const r = deterministicRange(`${seed}:${tier}:${normalizeTrackType(trackType)}:${section}`, 0, 1);
+
+  if (tier === 'foundation') {
+    if (section === 'break') {
+      return r > 0.35;
+    }
+    return true;
+  }
+
+  if (tier === 'rhythm') {
+    switch (section) {
+      case 'intro':
+        return r > 0.35;
+      case 'outro':
+        return r > 0.38;
+      case 'break':
+        return r > 0.42;
+      case 'bridge':
+        return true;
+      default:
+        return true;
+    }
+  }
+
   const t = normalizeTrackType(trackType);
-  const r = deterministicRange(`${seed}:${t}:${section}`, 0, 1);
 
   const rules: Partial<Record<ArrangementSection, Record<ActivityTrack, boolean>>> = {
     intro: {
-      drums: r > 0.6,
-      bass: r > 0.7,
+      drums: r > 0.55,
+      bass: true,
       piano: true,
       pads: true,
       lead: false,
@@ -34,26 +95,50 @@ export function shouldTrackPlay(
     verse: {
       drums: true,
       bass: true,
-      piano: r > 0.2,
-      pads: r > 0.4,
-      lead: r > 0.7,
-      fx: r > 0.3
+      piano: true,
+      pads: true,
+      lead: r > 0.62,
+      fx: r > 0.38
     },
     chorus: {
       drums: true,
       bass: true,
       piano: true,
       pads: true,
-      lead: r > 0.4,
+      lead: r > 0.48,
+      fx: true
+    },
+    bridge: {
+      drums: true,
+      bass: true,
+      piano: true,
+      pads: true,
+      lead: r > 0.55,
+      fx: r > 0.42
+    },
+    build: {
+      drums: true,
+      bass: true,
+      piano: true,
+      pads: true,
+      lead: r > 0.58,
       fx: true
     },
     outro: {
-      drums: r > 0.5,
-      bass: r > 0.6,
+      drums: r > 0.48,
+      bass: true,
       piano: true,
       pads: true,
       lead: false,
       fx: r > 0.5
+    },
+    break: {
+      drums: r > 0.45,
+      bass: true,
+      piano: r > 0.5,
+      pads: r > 0.52,
+      lead: r > 0.72,
+      fx: true
     }
   };
 
