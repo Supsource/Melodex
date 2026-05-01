@@ -1877,6 +1877,7 @@ export function applyActionsToProject(
       drumComplexity: projectState.drumComplexity,
       recipe: projectState.recipe,
       generationToken,
+      ...(options.userPrompt !== undefined ? { userPrompt: options.userPrompt } : {}),
       ...(regenerateAll ? {} : targetTrackIds.size > 0 ? { targetTrackIds: [...targetTrackIds] } : {}),
       ...(regenerateAll ? {} : targetSections.size > 0 ? { targetSections: [...targetSections] } : {})
     })

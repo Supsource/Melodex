@@ -45,7 +45,7 @@ const SECTION_MINIMUMS: Record<ArrangementSection, number> = {
 // final instrumentation comes from generateSectionInstrumentation().
 const BASE_ARRANGEMENTS: Record<CoreStyle, Record<ArrangementSection, Omit<ArrangementSectionPlan, 'section'>>> = {
   lofi: {
-    intro:  { intensity: 0.32, noteDensity: 0.25,  drumComplexity: 0.08, instrumentation: ['bass', 'piano', 'pads'] },
+    intro:  { intensity: 0.22, noteDensity: 0.2,   drumComplexity: 0,    instrumentation: ['piano', 'pads'] },
     verse:  { intensity: 0.58, noteDensity: 0.48, drumComplexity: 0.42, instrumentation: ['drums', 'bass', 'piano'] },
     chorus: { intensity: 0.94, noteDensity: 0.86, drumComplexity: 0.88, instrumentation: ['drums', 'bass', 'piano', 'pads', 'guitar'] },
     bridge: { intensity: 0.68, noteDensity: 0.52, drumComplexity: 0.32, instrumentation: ['bass', 'pads', 'guitar'] },
@@ -54,7 +54,7 @@ const BASE_ARRANGEMENTS: Record<CoreStyle, Record<ArrangementSection, Omit<Arran
     break:  { intensity: 0.4,  noteDensity: 0.3,  drumComplexity: 0.15, instrumentation: ['bass', 'ambient', 'pads'] }
   },
   hiphop: {
-    intro:  { intensity: 0.38, noteDensity: 0.22, drumComplexity: 0.12, instrumentation: ['bass', 'piano', 'pad'] },
+    intro:  { intensity: 0.24, noteDensity: 0.2,  drumComplexity: 0,    instrumentation: ['piano', 'pads'] },
     verse:  { intensity: 0.66, noteDensity: 0.52, drumComplexity: 0.58, instrumentation: ['drums', 'bass', 'piano'] },
     chorus: { intensity: 0.98, noteDensity: 0.92, drumComplexity: 0.96, instrumentation: ['drums', 'bass', 'piano', 'pads', 'lead'] },
     bridge: { intensity: 0.72, noteDensity: 0.48, drumComplexity: 0.36, instrumentation: ['bass', 'guitar', 'pad'] },
@@ -63,7 +63,7 @@ const BASE_ARRANGEMENTS: Record<CoreStyle, Record<ArrangementSection, Omit<Arran
     break:  { intensity: 0.35, noteDensity: 0.25, drumComplexity: 0.1,  instrumentation: ['bass', 'ambient'] }
   },
   cinematic: {
-    intro:  { intensity: 0.36, noteDensity: 0.22, drumComplexity: 0.06, instrumentation: ['bass', 'piano', 'strings', 'pad'] },
+    intro:  { intensity: 0.26, noteDensity: 0.2,  drumComplexity: 0,    instrumentation: ['piano', 'strings'] },
     verse:  { intensity: 0.6,  noteDensity: 0.44, drumComplexity: 0.38, instrumentation: ['bass', 'piano', 'strings'] },
     chorus: { intensity: 0.98, noteDensity: 0.88, drumComplexity: 0.86, instrumentation: ['drums', 'bass', 'strings', 'brass', 'choir'] },
     bridge: { intensity: 0.72, noteDensity: 0.4,  drumComplexity: 0.18, instrumentation: ['bass', 'ambient', 'strings', 'pad'] },
