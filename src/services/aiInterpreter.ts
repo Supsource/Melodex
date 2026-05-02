@@ -81,7 +81,8 @@ IMPORTANT — EVERY create_song MUST set parameters.musicPlan (strict JSON valid
 - mood (exactly one of chill | focused | emotional | energetic),
 - optional durationMinutes (number): when the user asks for runtime (e.g. 3–4 minutes, two minutes). If omitted and the sketch is tiny, bar counts are stretched toward ~3 minutes of material at this tempo — still provide a sane section blueprint.
 - structure: ordered array of { "section": "intro|verse|chorus|bridge|outro|build|break", "bars": number, optional "behavior": "minimal|full|groove|empty..." },
-- harmony: { "progression": string[] chord symbols — min length 1, "rhythmPattern": short rhythm label e.g. "syncopated" },
+- harmony: { "progression": string[] chord symbols — min length 1, "rhythmPattern": short rhythm label e.g. "syncopated", optional "voicingMotion": "smooth" | "open" | "cluster" (piano chord spacing / voice-leading feel) },
+- optional expressive: { optional "melodicContour": "ascending"|"descending"|"arch"|"wave", "melodicRole": "hook"|"answer"|"counter"|"ambient", "chordToneBias": 0–1, "phraseLengthBars": 2 or 4, "repetitionVsVariation": 0–1 (high = return verse hook in chorus), "dynamicArc": "lift_to_chorus"|"flat"|"crescendo" } — use for memorable, beautiful MIDI (hooks, contour, dynamics).
 - tracks: non-empty array; each element is ONE of:
     { "type": "drums", optional "pattern" string, optional "density" 0–1 },
     { "type": "bass", optional "style" string, optional "sync" string (e.g. "kick") },
@@ -101,12 +102,20 @@ CORRECT sketch:
     { "section": "verse", "bars": 12, "behavior": "groove" },
     { "section": "chorus", "bars": 12, "behavior": "full" }
   ],
-  "harmony": { "progression": ["Am9", "Dm9", "G13", "Cmaj7"], "rhythmPattern": "syncopated" },
+  "harmony": { "progression": ["Am9", "Dm9", "G13", "Cmaj7"], "rhythmPattern": "syncopated", "voicingMotion": "smooth" },
+  "expressive": {
+    "melodicContour": "arch",
+    "melodicRole": "hook",
+    "chordToneBias": 0.72,
+    "phraseLengthBars": 4,
+    "repetitionVsVariation": 0.75,
+    "dynamicArc": "lift_to_chorus"
+  },
   "tracks": [
     { "type": "drums", "pattern": "boom-bip pocket", "density": 0.55 },
     { "type": "bass", "style": "groovy", "sync": "kick" },
     { "type": "chords", "voicing": "jazzy" },
-    { "type": "melody", "presence": "sparse", "target": "chord tones" }
+    { "type": "melody", "presence": "present in verse and chorus", "target": "chord tones" }
   ]
 } } }
 
