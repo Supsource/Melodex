@@ -228,7 +228,7 @@ export function pickMelodicPitchForTime(params: PickMelodicPitchParams): number 
   const activeChord = getActiveChordAtTime(chordProgression, time, barsPerChord);
   const chordPitchClasses = getChordTones(activeChord, tonic, isMinor);
   const strongBeat = isStrongBeat(time);
-  const chordToneProbability = strongBeat ? 0.8 : 0.3;
+  const chordToneProbability = strongBeat ? 0.92 : 0.36;
   const useChordTones = deterministicUnit(`${seed}:tone-source`) < chordToneProbability;
   const diatonicPassingClasses = scalePitchClasses.filter((entry) => !chordPitchClasses.includes(entry));
   const sourcePitchClasses = useChordTones
