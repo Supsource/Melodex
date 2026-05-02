@@ -8,6 +8,7 @@ import type { ArrangementSection, MidiNoteEvent, MusicProject, Track, TrackType 
 import { getEnergyJump, transitionStrengthFromJump } from './arrangementSectionEnergy';
 import { deterministicBoolean, deterministicRange, deterministicUnit } from './grooveHumanizer';
 import {
+  arrangementDeterministicNoteKey,
   injectNotesIntoClipsAtBar,
   mergeNotesDedup,
   midiToPitchShort,
@@ -21,6 +22,7 @@ import {
   pitchClassFromMidi
 } from './chordIntentUtils';
 import { buildSongIntent, pickPrimaryTransition, type HarmonicIntent, type SongIntent } from './songIntent';
+import type { GenreConfig } from './genreEngine';
 
 export { getEnergyJump, getSectionEnergy } from './arrangementSectionEnergy';
 export { buildSongIntent, pickPrimaryTransition } from './songIntent';
@@ -353,13 +355,13 @@ function applyPrimaryChorusHarmonicLift(
         const pc = pitchClassFromMidi(n.midi);
         let v = n.velocity;
         if (parsed.pcs.has(pc)) {
-          v *= chordMul + deterministicUnit(`${seed}:cht:${track.id}:${n.id}`) * 0.04;
+          v *= chordMul + deterministicUnit(`${seed}:cht:${track.id}:${arrangementDeterministicNoteKey(n)}`) * 0.04;
         }
         if (pc === parsed.rootPc % 12) {
           v *= rootMul;
         }
         if (thirdPc !== undefined && pc === thirdPc % 12) {
-          v *= strong ? 1.05 + deterministicUnit(`${seed}:3:${n.id}`) * 0.04 : 1.025;
+          v *= strong ? 1.05 + deterministicUnit(`${seed}:3:${arrangementDeterministicNoteKey(n)}`) * 0.04 : 1.025;
         }
         return {
           ...n,
@@ -1037,7 +1039,7 @@ function applySubtleHatVariation(tracks: Track[], bar: number, beatsPerBar: numb
       if (!(n.time >= t0 && n.time < t1 - 1e-9)) {
         return n;
       }
-      const delta = deterministicRange(`${seed}:hat:${n.id}`, -0.06, 0.06);
+      const delta = deterministicRange(`${seed}:hat:${arrangementDeterministicNoteKey(n)}`, -0.06, 0.06);
       return { ...n, velocity: clamp(n.velocity + delta, 0.1, 1) };
     });
     return { ...clip, notes };
@@ -1052,7 +1054,8 @@ export function applyMusicalBrain({
   genToken,
   beatsPerBar,
   intensity,
-  skip
+  skip,
+  genre
 }: {
   project: MusicProject;
   arrangement: MusicalBrainArrangementSection[];
@@ -1060,10 +1063,13 @@ export function applyMusicalBrain({
   beatsPerBar: number;
   intensity: number;
   skip?: boolean;
+  genre?: GenreConfig;
 }): void {
   if (skip || arrangement.length < 2) {
     return;
   }
+
+  const chorusAmpGenre = genre ? 0.88 + 0.12 * Math.min(1, Math.max(0, genre.chorusDensity)) : 1;
 
   let tracks = project.tracks;
   const chordProg = resolveChordProgression(project);
@@ -1132,7 +1138,7 @@ export function applyMusicalBrain({
         beatsPerBar,
         `${genToken}:chorusAmp:${from.section}:${to.section}:${bar}`,
         intensity,
-        primaryAmp
+        primaryAmp * chorusAmpGenre
       );
       tracks = applyMicroSilenceSpike(tracks, bar, genToken, to.section, {
         forcePrimaryLeadIn: isPrimaryTransition
