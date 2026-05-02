@@ -2631,9 +2631,6 @@ function generateLofiBassNotes(
   const notes: MidiNoteEvent[] = [];
   const octave = state.registerHint === 'high' ? 2 : 1;
   const velocities = state.recipe.velocityProfile?.bass ?? [0.74, 0.62, 0.54];
-  const bassStyleLc = state.recipe.bassStyle?.toLowerCase() ?? '';
-  const lockBassRootToKick =
-    bassStyleLc.includes('kick') || bassStyleLc.includes('sync') || bassStyleLc.includes('pocket');
 
   for (let bar = 0; bar < section.barLength; bar += 1) {
     if (section.section === 'intro' && bar < Math.min(2, section.barLength)) {
@@ -2651,35 +2648,13 @@ function generateLofiBassNotes(
       humanizeVelocity((velocities[0] ?? 0.74) * clamp(state.intensity * 0.9 + 0.08, 0.2, 0.88), bar, 'bass', _genToken)
     ));
 
-    bassPattern.forEach((step, index) => {
-      if (index > 0 && deterministicUnit(`${_genToken}:bass-omit:${section.section}:${bar}:${step}`) > 0.78) {
-        return;
-      }
-
-      let bassNote: number;
-      if (index === 0) {
-        bassNote = root;
-      } else {
-        const motifInterval = motifIntervals[index % motifIntervals.length] ?? 0;
-        const useMotifNote = deterministicUnit(`${_genToken}:bass-motif:${section.section}:${bar}:${index}`) > 0.5;
-        bassNote = useMotifNote && motifInterval > 0 ? root + motifInterval : root;
-        bassNote = clamp(bassNote, 28, 64);
-      }
-
-      let stepOut = step;
-      if (lockBassRootToKick && index === 0) {
-        const merged = { ...drumPatternForBar(section, bar, state), ...(state.recipe.drumPattern ?? {}) };
-        const swing = typeof merged.swing === 'number' ? merged.swing : 0.08;
-        const kick0 = normalizePatternSteps(merged.kick ?? [0])[0] ?? 0;
-        stepOut = swingTime(kick0, swing);
-      }
-
-      const velIndex = index === 0 ? 0 : Math.min(2, Math.floor(index / 2));
+    if (section.section === 'chorus' && deterministicUnit(`${_genToken}:lofi-bass5:${bar}`) > 0.55) {
+      const fifth = root + 7;
       notes.push(note(
-        bassNote,
-        time + beatStepToBars(stepOut),
-        0.25,
-        humanizeVelocity(velocities[velIndex] ?? 0.74, index, 'bass', _genToken)
+        clamp(fifth, 28, 64),
+        time + 0.5,
+        0.35,
+        humanizeVelocity((velocities[1] ?? 0.55) * 0.85, bar, 'bass', _genToken)
       ));
     }
   }
