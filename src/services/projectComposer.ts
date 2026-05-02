@@ -1720,6 +1720,16 @@ export function applyActionsToProject(
           }
         }
 
+        const musicalIntentParam = parameters.musicalIntent;
+        if (
+          musicalIntentParam !== undefined &&
+          typeof musicalIntentParam === 'object' &&
+          musicalIntentParam !== null &&
+          Object.keys(musicalIntentParam as object).length > 0
+        ) {
+          nextProject.metadata.musicalIntent = musicalIntentParam as JsonValue;
+        }
+
         const explicitOrchestration = coerceExplicitOrchestration(parameters.explicitOrchestration);
 
         const orchestratedTracks = createOrchestratedTrackList({
