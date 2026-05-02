@@ -6,12 +6,15 @@ import { generateSectionInstrumentation } from './sectionInstrumentation';
 type GeneratorStyle = MusicStyle;
 type GeneratorMood = 'chill' | 'focused' | 'emotional' | 'energetic';
 
-interface ArrangementSectionPlan {
+export interface ArrangementSectionPlan {
   section: ArrangementSection;
   intensity: number;
   noteDensity: number;
   drumComplexity: number;
   instrumentation: string[];
+  /** When present, aligns the profile row to `normalizeArrangement` segments (supports duplicate section types). */
+  barStart?: number;
+  barLength?: number;
 }
 
 export interface ArrangementPlan {
@@ -142,6 +145,55 @@ export function generateSectionLengths(durationBars: number): Record<Arrangement
     });
 
   return lengths;
+}
+
+/**
+ * Build an ArrangementPlan in **timeline order** (matches `MusicProject.arrangement`).
+ * Filters instrumentation down to instruments the AI/user actually created (`allowedTrackTypes`).
+ */
+export function arrangementPlanFromTimeline(
+  timeline: readonly { section: ArrangementSection; barStart: number; barLength: number }[],
+  style: GeneratorStyle,
+  mood: GeneratorMood,
+  genToken: string,
+  allowedTrackTypes: TrackType[]
+): ArrangementPlan {
+  const basePlan = BASE_ARRANGEMENTS[coreStyleFor(style)];
+  const bias = moodBias(mood);
+  const allow = new Set(allowedTrackTypes.map((t) => String(t)));
+
+  return {
+    sections: timeline.map((seg, index) => {
+      const profile = basePlan[seg.section];
+      const rawPool = generateSectionInstrumentation(
+        seg.section,
+        style,
+        mood,
+        `${genToken}:${seg.barStart}:${index}`
+      ).filter((t): t is TrackType => typeof t === 'string');
+      let instrumentation = rawPool.filter((t) => allow.has(String(t))).map(String);
+      if (instrumentation.length === 0) {
+        instrumentation = unique(allowedTrackTypes.map(String));
+      } else {
+        instrumentation = unique(
+          applyDensityLimits(
+            instrumentation as unknown as TrackType[],
+            `${genToken}:${seg.section}:${seg.barStart}`
+          ).map(String)
+        );
+      }
+
+      return {
+        section: seg.section,
+        barStart: seg.barStart,
+        barLength: seg.barLength,
+        intensity: clamp(profile.intensity + bias.intensity, 0.2, 1),
+        noteDensity: clamp(profile.noteDensity + bias.density, 0.16, 1),
+        drumComplexity: clamp(profile.drumComplexity + bias.drum, 0.08, 1),
+        instrumentation
+      };
+    })
+  };
 }
 
 export function generateArrangementPlan(
