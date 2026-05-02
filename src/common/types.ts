@@ -198,6 +198,8 @@ export interface TrackMidiData {
   padStyle?: string;
   chordStyle?: string;
   melodyIdea?: string;
+  /** Harmonic rhythm from AI musicPlan (syncopated, on-the-beat, etc.). */
+  harmonyRhythmPattern?: string;
 }
 
 export interface TrackEffectsConfig {
@@ -339,9 +341,11 @@ export interface AIResponse {
   affectedTracks: string[];
   changes: string[];
   explanation: string;
-  provider: 'anthropic' | 'gemini' | 'fallback';
+  provider: 'anthropic' | 'gemini';
   model?: string;
   warnings?: string[];
+  /** Human-readable recap of the validated musicPlan (shown in chat). */
+  thinkingSummary?: string;
 }
 
 export interface AudioPlaybackState {
@@ -385,6 +389,8 @@ export interface ChatMessage {
   affectedTracks?: string[];
   changes?: string[];
   explanation?: string;
+  /** Validates musicPlan summary line for transparency. */
+  thinkingSummary?: string;
 }
 
 export interface AppInfo {
