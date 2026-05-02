@@ -190,6 +190,16 @@ export function ChatPanel({
                 <p className="whitespace-pre-wrap text-[13px] leading-relaxed text-white/65">
                   {entry.result.explanation ?? entry.result.content}
                 </p>
+                {entry.result.thinkingSummary ? (
+                  <div className="rounded-md border border-white/[0.08] bg-black/25 px-2.5 py-2">
+                    <div className="text-[10px] font-medium uppercase tracking-[0.14em] text-muted-foreground/65">
+                      What the AI decided
+                    </div>
+                    <p className="mt-1 text-[12px] leading-relaxed text-white/72">
+                      {entry.result.thinkingSummary}
+                    </p>
+                  </div>
+                ) : null}
                 {entry.result.changes && entry.result.changes.length > 0 && (
                   <div className="space-y-1.5 pt-1">
                     <div className="text-[11px] font-medium uppercase tracking-[0.14em] text-muted-foreground/60">
@@ -197,7 +207,7 @@ export function ChatPanel({
                     </div>
                     <div className="space-y-0.5 text-[12px] leading-relaxed text-white/60">
                       {entry.result.changes.map((change, index) => (
-                        <div key={`${entry.result?.id}-change-${index}`}>• {change}</div>
+                        <div key={`${entry.result?.id}-change-${index}`}>{`Δ ${change}`}</div>
                       ))}
                     </div>
                   </div>
