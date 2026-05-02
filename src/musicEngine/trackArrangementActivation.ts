@@ -5,7 +5,7 @@
 
 import type { ArrangementSection, MidiNoteEvent, Track, TrackContinuityTier, TrackType } from '../common/types';
 import { deterministicBoolean, deterministicRange, deterministicUnit } from './grooveHumanizer';
-import { midiToPitchShort, stableNoteId } from './sectionTransitions';
+import { arrangementDeterministicNoteKey, midiToPitchShort, stableNoteId } from './sectionTransitions';
 import { resolveTrackContinuityTier } from './trackContinuity';
 
 export function clamp01(v: number): number {
@@ -84,23 +84,23 @@ const FALLBACK: ArrangementSection[] = ['verse', 'intro', 'chorus', 'bridge', 'b
 
 /** Staged arrival: hats → backbeat → full kit → release. Defaults; `activation` / `activationProfile` override. */
 const RHYTHM_ACTIVATION: Partial<Record<ArrangementSection, number>> = {
-  intro: 0.2,
-  verse: 0.58,
+  intro: 0,
+  verse: 0.44,
   chorus: 1,
-  bridge: 0.6,
-  build: 0.88,
-  break: 0.32,
-  outro: 0.42
+  bridge: 0.52,
+  build: 0.72,
+  break: 0.28,
+  outro: 0.38
 };
 
 const LEAD_ACTIVATION: Partial<Record<ArrangementSection, number>> = {
   intro: 0,
-  verse: 0.48,
+  verse: 0.32,
   chorus: 1,
-  bridge: 0.52,
-  build: 0.58,
-  break: 0.18,
-  outro: 0.12
+  bridge: 0.48,
+  build: 0.42,
+  break: 0.14,
+  outro: 0.1
 };
 
 const FX_ACTIVATION: Partial<Record<ArrangementSection, number>> = {
@@ -114,33 +114,33 @@ const FX_ACTIVATION: Partial<Record<ArrangementSection, number>> = {
 };
 
 const FOUNDATION_DEFAULT: Partial<Record<ArrangementSection, number>> = {
-  intro: 0.28,
-  verse: 0.62,
+  intro: 0.48,
+  verse: 0.64,
   chorus: 1,
-  bridge: 0.72,
-  build: 0.86,
-  break: 0.28,
-  outro: 0.46
+  bridge: 0.7,
+  build: 0.78,
+  break: 0.26,
+  outro: 0.44
 };
 
 const FOUNDATION_BASS: Partial<Record<ArrangementSection, number>> = {
-  intro: 0.14,
-  verse: 0.55,
+  intro: 0,
+  verse: 0.52,
   chorus: 1,
-  bridge: 0.68,
-  build: 0.72,
-  break: 0.16,
-  outro: 0.38
+  bridge: 0.62,
+  build: 0.58,
+  break: 0.12,
+  outro: 0.36
 };
 
 const FOUNDATION_CHORDAL: Partial<Record<ArrangementSection, number>> = {
-  intro: 0.12,
-  verse: 0.54,
+  intro: 0.52,
+  verse: 0.58,
   chorus: 1,
-  bridge: 0.7,
-  build: 0.84,
-  break: 0.22,
-  outro: 0.46
+  bridge: 0.68,
+  build: 0.8,
+  break: 0.2,
+  outro: 0.44
 };
 
 function pickTierTable(
@@ -271,7 +271,15 @@ export function applyArrangementGateToNotes(
   }
 
   if (tier === 'rhythm') {
+    /** Intro: no kit — bass and drums “arrive” in the verse. */
+    if (section === 'intro' && activation < 0.14) {
+      return [];
+    }
     let kept = out;
+    /** Pre-chorus / lift: tension without four-on-the-floor (kick stripped). */
+    if (section === 'build') {
+      kept = kept.filter((n) => !isKick(n.midi));
+    }
     /** Intro-first: cymbal/hat lattice only — no backbeat shells. */
     if (section === 'intro' && activation < 0.28) {
       kept = kept.filter((n) => introStrictPercussionWhitelist(n.midi));
@@ -279,7 +287,10 @@ export function applyArrangementGateToNotes(
       kept = kept.filter((n) => !isKickSnareOrTomShell(n.midi));
     }
     if (activation < 0.42) {
-      kept = kept.filter((n) => !(isKick(n.midi) && deterministicUnit(`${seed}:kr:${n.id}`) > 0.12 + activation * 2));
+      kept = kept.filter(
+        (n) =>
+          !(isKick(n.midi) && deterministicUnit(`${seed}:kr:${arrangementDeterministicNoteKey(n)}`) > 0.12 + activation * 2)
+      );
       /* Hard strip remaining kicks below threshold intro-hat feel */
       if (activation < 0.38) {
         kept = kept.filter((n) => !isKick(n.midi));
@@ -287,10 +298,12 @@ export function applyArrangementGateToNotes(
     }
     if (activation < 0.36) {
       kept = kept.filter(
-        (n) => !isSnareClap(n.midi) || deterministicUnit(`${seed}:sn:${n.id}`) < 0.15 + activation * 1.4
+        (n) =>
+          !isSnareClap(n.midi)
+          || deterministicUnit(`${seed}:sn:${arrangementDeterministicNoteKey(n)}`) < 0.15 + activation * 1.4
       );
     }
-    if (kept.length === 0 && notes.length > 0) {
+    if (kept.length === 0 && notes.length > 0 && !(section === 'intro' && activation < 0.14)) {
       kept = salvageAudibleSubset(notes, `${seed}:rhSal`, 'rhythm', activation);
     }
     out = kept.map((n, idx) => ({
@@ -312,6 +325,10 @@ export function applyArrangementGateToNotes(
   }
 
   /** foundation */
+  if (tier === 'foundation' && isBassType(trackType) && section === 'intro' && activation < 0.12) {
+    return [];
+  }
+
   const introChoke = section === 'intro' && isChordalBed(trackType);
   const bassChoke = isBassType(trackType) && section === 'intro';
 
@@ -336,8 +353,8 @@ export function applyArrangementGateToNotes(
       Math.floor(sorted.length * (0.35 + (0.52 - activation) * 1.15)),
       Math.max(sorted.length - 1, 0)
     );
-    const drop = new Set(sorted.slice(0, Math.max(0, dropCount)).map((n) => n.id));
-    out = out.filter((n) => !drop.has(n.id));
+    const drop = new Set(sorted.slice(0, Math.max(0, dropCount)).map((n) => arrangementDeterministicNoteKey(n)));
+    out = out.filter((n) => !drop.has(arrangementDeterministicNoteKey(n)));
   }
 
   if (tier === 'foundation') {
@@ -346,7 +363,7 @@ export function applyArrangementGateToNotes(
         const keep =
           activation > 0.55
             ? true
-            : deterministicUnit(`${seed}:fdn:${n.id}`) < 0.18 + activation * 1.1;
+            : deterministicUnit(`${seed}:fdn:${arrangementDeterministicNoteKey(n)}`) < 0.18 + activation * 1.1;
         if (!keep) {
           return null;
         }

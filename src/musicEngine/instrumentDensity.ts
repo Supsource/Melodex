@@ -284,7 +284,9 @@ export function buildDensityControlledInstrumentation(
     proposed.push('drums');
   }
 
-  proposed.push('bass');
+  if (section !== 'intro') {
+    proposed.push('bass');
+  }
   proposed.push(...selectedHarmony);
 
   if (melodyInstrument) {
