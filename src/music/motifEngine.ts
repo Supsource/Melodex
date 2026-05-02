@@ -38,6 +38,10 @@ export interface MotifConfig {
   density: Density;
   octaveRange: [number, number];
   token: string;
+  /** 0–1: higher = prefer chord tones when revoicing (from musicPlan.expressive). */
+  chordToneBias?: number;
+  /** From musicPlan.expressive.melodicContour — biases stepwise motion in pickMelodicPitchForTime. */
+  melodicContour?: 'ascending' | 'descending' | 'arch' | 'wave';
 }
 
 export interface SectionConfig {
@@ -265,8 +269,10 @@ function revoicePitchToPhraseHarmony(
   const scalePitchClasses = getScalePitchClasses(config.key, config.scale);
   const activeChord = getActiveChordAtTime(config.chordProgression, absoluteBarTime, 1);
   const chordPitchClasses = getChordTones(activeChord, config.key, usesMinorHarmony);
+  const bias = config.chordToneBias ?? 0.5;
+  const chordToneThreshold = 0.12 + bias * 0.86;
   const useChordTones = forceChordTone || Math.abs(absoluteBarTime - Math.round(absoluteBarTime)) < 0.0001
-    || deterministicUnit(`${seed}:tone-source`) < 0.3;
+    || deterministicUnit(`${seed}:tone-source`) < chordToneThreshold;
   const sourcePitchClasses = useChordTones ? chordPitchClasses : scalePitchClasses;
   return choosePitchNearReference(sourcePitchClasses, referencePitch, `${seed}:revoice`);
 }
@@ -307,7 +313,7 @@ export function getPhrases(sectionStart: number, sectionLength: number): PhraseW
 }
 
 export function generateMotif(config: MotifConfig): MotifNote[] {
-  const { key, scale, chordProgression, bars, density, octaveRange, token } = config;
+  const { key, scale, chordProgression, bars, density, octaveRange, token, chordToneBias, melodicContour } = config;
   const usesMinorHarmony = scale === 'minor' || scale === 'dorian' || scale === 'phrygian';
   const parsedKey = parseProjectKey(`${key} ${usesMinorHarmony ? 'Minor' : 'Major'}`);
   const scaleNotes = getScaleNotes(key, scale, octaveRange, MIN_MIDI, MAX_MIDI);
@@ -354,7 +360,9 @@ export function generateMotif(config: MotifConfig): MotifNote[] {
         seed: `${token}:pitch:${i}`,
         barsPerChord: 1,
         minMidi: MIN_MIDI,
-        maxMidi: MAX_MIDI
+        maxMidi: MAX_MIDI,
+        ...(chordToneBias !== undefined ? { chordTonePreference: chordToneBias } : {}),
+        ...(melodicContour !== undefined ? { melodicContourHint: melodicContour } : {})
       });
     }
 
