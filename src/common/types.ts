@@ -83,6 +83,17 @@ export type MusicStyle = CoreStyle | 'bollywood' | 'edm' | 'jazz' | 'rock' | 'am
 
 export type ArrangementSection = 'intro' | 'verse' | 'chorus' | 'bridge' | 'outro' | 'build' | 'break';
 
+/** Optional expressive targets from `musicPlan.expressive` + harmony voicing (AI-led generation). */
+export interface MusicalIntent {
+  melodicContour?: 'ascending' | 'descending' | 'arch' | 'wave';
+  melodicRole?: 'hook' | 'answer' | 'counter' | 'ambient';
+  chordToneBias?: number;
+  phraseLengthBars?: 2 | 4;
+  repetitionVsVariation?: number;
+  dynamicArc?: 'lift_to_chorus' | 'flat' | 'crescendo';
+  voicingMotion?: 'smooth' | 'open' | 'cluster';
+}
+
 export type TrackRole =
   | 'melody'
   | 'harmony'
