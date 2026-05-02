@@ -4,7 +4,7 @@
 
 import { z } from 'zod';
 
-import type { JsonValue, MusicAction, MusicStyle, Section } from '../common/types';
+import type { JsonValue, MusicAction, MusicStyle, MusicalIntent, Section } from '../common/types';
 import { orchestratedTracksFromMusicPlanDescriptors } from './projectComposer';
 
 const SECTION_IDS = ['intro', 'verse', 'chorus', 'bridge', 'outro', 'build', 'break'] as const;
@@ -18,7 +18,18 @@ const structureEntrySchema = z.object({
 
 const harmonySchema = z.object({
   progression: z.array(z.string().min(1)).min(1),
-  rhythmPattern: z.string().min(1)
+  rhythmPattern: z.string().min(1),
+  /** Biases chord voicing: smooth voice-leading, wide spread, or tight clusters. */
+  voicingMotion: z.enum(['smooth', 'open', 'cluster']).optional()
+});
+
+const expressiveSchema = z.object({
+  melodicContour: z.enum(['ascending', 'descending', 'arch', 'wave']).optional(),
+  melodicRole: z.enum(['hook', 'answer', 'counter', 'ambient']).optional(),
+  chordToneBias: z.number().min(0).max(1).optional(),
+  phraseLengthBars: z.union([z.literal(2), z.literal(4)]).optional(),
+  repetitionVsVariation: z.number().min(0).max(1).optional(),
+  dynamicArc: z.enum(['lift_to_chorus', 'flat', 'crescendo']).optional()
 });
 
 const drumTrackSchema = z.object({
@@ -60,10 +71,66 @@ export const MUSIC_PLAN_SCHEMA = z.object({
   durationMinutes: z.number().positive().max(45).optional(),
   structure: z.array(structureEntrySchema).min(1),
   harmony: harmonySchema,
-  tracks: z.array(musicPlanTrackSchema).min(1)
+  tracks: z.array(musicPlanTrackSchema).min(1),
+  expressive: expressiveSchema.optional()
 });
 
 export type MusicPlan = z.infer<typeof MUSIC_PLAN_SCHEMA>;
+
+/** Merges `expressive` + harmony `voicingMotion` into a single metadata payload for the MIDI engine. */
+export function buildMusicalIntentFromPlan(plan: MusicPlan): MusicalIntent | undefined {
+  const ex = plan.expressive;
+  const voicingMotion = plan.harmony.voicingMotion;
+  if (!ex && voicingMotion === undefined) {
+    return undefined;
+  }
+  const out: MusicalIntent = {};
+  if (ex?.melodicContour !== undefined) out.melodicContour = ex.melodicContour;
+  if (ex?.melodicRole !== undefined) out.melodicRole = ex.melodicRole;
+  if (ex?.chordToneBias !== undefined) out.chordToneBias = ex.chordToneBias;
+  if (ex?.phraseLengthBars !== undefined) out.phraseLengthBars = ex.phraseLengthBars;
+  if (ex?.repetitionVsVariation !== undefined) out.repetitionVsVariation = ex.repetitionVsVariation;
+  if (ex?.dynamicArc !== undefined) out.dynamicArc = ex.dynamicArc;
+  if (voicingMotion !== undefined) {
+    out.voicingMotion = voicingMotion;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+/** Best-effort parse for metadata / IPC (does not throw). */
+export function parseMusicalIntentFromUnknown(raw: unknown): MusicalIntent | undefined {
+  if (!raw || typeof raw !== 'object' || raw === null) {
+    return undefined;
+  }
+  const o = raw as Record<string, unknown>;
+  const out: MusicalIntent = {};
+  const contour = o.melodicContour;
+  if (contour === 'ascending' || contour === 'descending' || contour === 'arch' || contour === 'wave') {
+    out.melodicContour = contour;
+  }
+  const role = o.melodicRole;
+  if (role === 'hook' || role === 'answer' || role === 'counter' || role === 'ambient') {
+    out.melodicRole = role;
+  }
+  if (typeof o.chordToneBias === 'number' && Number.isFinite(o.chordToneBias)) {
+    out.chordToneBias = Math.min(1, Math.max(0, o.chordToneBias));
+  }
+  if (o.phraseLengthBars === 2 || o.phraseLengthBars === 4) {
+    out.phraseLengthBars = o.phraseLengthBars;
+  }
+  if (typeof o.repetitionVsVariation === 'number' && Number.isFinite(o.repetitionVsVariation)) {
+    out.repetitionVsVariation = Math.min(1, Math.max(0, o.repetitionVsVariation));
+  }
+  const arc = o.dynamicArc;
+  if (arc === 'lift_to_chorus' || arc === 'flat' || arc === 'crescendo') {
+    out.dynamicArc = arc;
+  }
+  const vm = o.voicingMotion;
+  if (vm === 'smooth' || vm === 'open' || vm === 'cluster') {
+    out.voicingMotion = vm;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
 
 /** 4/4: bars ≈ minutes × BPM ÷ 4 (one bar = four quarter-note beats). */
 export function barsForDurationMinutesFourFour(bpm: number, minutes: number): number {
@@ -243,7 +310,19 @@ export function buildThinkingSummary(plan: MusicPlan): string {
     plan.durationMinutes !== undefined
       ? ` Target ~${plan.durationMinutes} min → ${bars} bars (4/4).`
       : ` ${bars} bars (4/4).`;
-  return `${plan.genre} at ${plan.tempo} BPM, ${plan.key}. ${prog}. Tracks: ${roles}. Harmony rhythm: ${plan.harmony.rhythmPattern}.${lengthHint}`;
+  const intent = buildMusicalIntentFromPlan(plan);
+  const intentHint = intent
+    ? ` Expressive: ${[
+        intent.melodicContour && `contour=${intent.melodicContour}`,
+        intent.melodicRole && `role=${intent.melodicRole}`,
+        intent.chordToneBias !== undefined && `chordToneBias=${intent.chordToneBias}`,
+        intent.voicingMotion && `voicing=${intent.voicingMotion}`,
+        intent.dynamicArc && `dynamics=${intent.dynamicArc}`
+      ]
+        .filter(Boolean)
+        .join(', ')}.`
+    : '';
+  return `${plan.genre} at ${plan.tempo} BPM, ${plan.key}. ${prog}. Tracks: ${roles}. Harmony rhythm: ${plan.harmony.rhythmPattern}.${lengthHint}${intentHint ? ` ${intentHint}` : ''}`;
 }
 
 function clampNum(value: number, min: number, max: number): number {
@@ -297,6 +376,7 @@ export function validateAndExpandMusicPlansActions(actions: MusicAction[]): void
 
     const folded = foldTrackDescriptors(expandedPlan);
     const sectionRecipe = buildSectionsRecipe(structure);
+    const musicalIntent = buildMusicalIntentFromPlan(expandedPlan);
 
     const orchestrationSeed = `${genre}:${musicPlan.tempo}:${musicPlan.key}`;
     const explicitOrchestration = orchestratedTracksFromMusicPlanDescriptors(musicPlan.tracks, genre, orchestrationSeed);
@@ -316,7 +396,8 @@ export function validateAndExpandMusicPlansActions(actions: MusicAction[]): void
       useAiMusicPlan: true,
       thinkingSummary: buildThinkingSummary(expandedPlan),
       explicitOrchestration: explicitOrchestration as unknown as JsonValue,
-      ...(Object.keys(sectionRecipe).length > 0 ? { sections: sectionRecipe as JsonValue } : {})
+      ...(Object.keys(sectionRecipe).length > 0 ? { sections: sectionRecipe as JsonValue } : {}),
+      ...(musicalIntent ? { musicalIntent: musicalIntent as unknown as JsonValue } : {})
     };
 
     if (folded.bassStyle) nextParams.bassStyle = folded.bassStyle;
