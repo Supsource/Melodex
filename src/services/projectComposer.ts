@@ -43,6 +43,8 @@ interface GenerationRecipe {
   melodyIdea?: string;
   velocityProfile?: VelocityProfileRecipe;
   sections?: Partial<Record<ArrangementSection, SectionRecipe>>;
+  /** Harmonic rhythm hint from AI music plan (e.g. syncopated). */
+  harmonyRhythmPattern?: string;
 }
 
 interface GenerationState {
@@ -64,23 +66,8 @@ interface PendingEditAction {
 export interface ApplyActionsOptions {
   historyLabel?: string;
   recordHistory?: boolean;
-  /**
-   * The raw text the user typed. When provided, chord progressions from the AI
-   * plan are only honoured if the user explicitly named chord symbols in their
-   * prompt (e.g. "Am7 Dm9 G13 Cmaj7"). Otherwise the MIDI engine picks the
-   * progression from its library so every song sounds harmonically unique.
-   */
+  /** User prompt for logging and instrument selection seed only. */
   userPrompt?: string;
-}
-
-/**
- * Returns true when the prompt contains explicit chord-symbol notation
- * such as "Am7", "Dm9", "G13", "Cmaj7", "F#m7", etc.
- * Requires at least one numeric extension so bare key references like
- * "key of Am" or "in G minor" are NOT treated as explicit chord requests.
- */
-function promptContainsExplicitChords(prompt: string): boolean {
-  return /[A-G][#b]?(?:m(?:aj)?|M(?:aj)?|dim|aug|sus[24]?)?\d+/.test(prompt);
 }
 
 interface TrackDirective {
@@ -652,9 +639,14 @@ function normalizeRecipePatch(parameters: Record<string, unknown>, trackType?: T
   const drumPattern = normalizeDrumPattern(parameters.drumPattern);
   const velocityProfile = normalizeVelocityProfile(parameters.velocityProfile, trackType);
   const sections = normalizeSections(parameters.sections);
+  const rhythm =
+    typeof parameters.harmonyRhythmPattern === 'string' && parameters.harmonyRhythmPattern.trim().length > 0
+      ? parameters.harmonyRhythmPattern.trim()
+      : undefined;
 
   return {
     ...(progression ? { progression } : {}),
+    ...(rhythm ? { harmonyRhythmPattern: rhythm } : {}),
     ...(typeof parameters.chordStyle === 'string' && parameters.chordStyle.trim() ? { chordStyle: parameters.chordStyle } : {}),
     ...(typeof parameters.bassStyle === 'string' && parameters.bassStyle.trim() ? { bassStyle: parameters.bassStyle } : {}),
     ...(typeof parameters.padStyle === 'string' && parameters.padStyle.trim() ? { padStyle: parameters.padStyle } : {}),
@@ -977,6 +969,50 @@ interface OrchestratedTrack {
   isSecondaryMelody?: boolean;
 }
 
+export function orchestratedTracksFromMusicPlanDescriptors(
+  descriptors: readonly { type: 'drums' | 'bass' | 'chords' | 'melody' }[],
+  genre: MusicStyle,
+  seed: string
+): OrchestratedTrack[] {
+  return descriptors.map((descriptor, index) => {
+    const trackType: TrackType =
+      descriptor.type === 'chords' ? 'piano' : descriptor.type === 'melody' ? 'lead' : descriptor.type;
+    const selected = convertTrackTypeToInstrument(trackType, genre, `${seed}:${index}`);
+    return {
+      name: selected.name,
+      trackType,
+      instrumentId: selected.instrument,
+      ...(trackType === 'lead' ? { isPrimaryMelody: true as const } : {})
+    };
+  });
+}
+
+function coerceExplicitOrchestration(value: unknown): OrchestratedTrack[] | undefined {
+  if (!Array.isArray(value)) {
+    return undefined;
+  }
+  const out: OrchestratedTrack[] = [];
+  for (const item of value) {
+    if (!item || typeof item !== 'object') {
+      continue;
+    }
+    const o = item as Record<string, unknown>;
+    const trackType = normalizeTrackType(o.trackType);
+    const instrumentId = typeof o.instrumentId === 'string' ? o.instrumentId : '';
+    const name = typeof o.name === 'string' ? o.name : humanizeLabel(trackType);
+    if (!instrumentId) {
+      continue;
+    }
+    out.push({
+      trackType,
+      instrumentId,
+      name,
+      ...(o.isPrimaryMelody === true ? { isPrimaryMelody: true as const } : {})
+    });
+  }
+  return out.length > 0 ? out : undefined;
+}
+
 function createOrchestratedTrackList(config: {
   genre: MusicStyle;
   mood: 'chill' | 'focused' | 'emotional' | 'energetic';
@@ -984,7 +1020,17 @@ function createOrchestratedTrackList(config: {
   prompt: string;
   instrumentMode?: 'exclusive' | 'additive';
   allowedInstruments?: TrackType[];
+  explicitOrchestration?: OrchestratedTrack[];
 }): OrchestratedTrack[] {
+  if (config.explicitOrchestration && config.explicitOrchestration.length > 0) {
+    if (config.instrumentMode === 'exclusive' && config.allowedInstruments && config.allowedInstruments.length > 0) {
+      const allowed = new Set(config.allowedInstruments);
+      const narrowed = config.explicitOrchestration.filter((track) => allowed.has(track.trackType));
+      return narrowed.length > 0 ? narrowed : config.explicitOrchestration;
+    }
+    return config.explicitOrchestration;
+  }
+
   const seed = `${config.genre}:${Date.now()}:${Math.random().toString(36).slice(2)}`;
   
   console.log('[createOrchestratedTrackList] INPUT config:', {
@@ -1226,6 +1272,7 @@ function ensureTrack(
 function recipeFromTrackMidiData(midiData?: TrackMidiData): GenerationRecipe {
   return {
     ...(Array.isArray(midiData?.chordProgression) ? { progression: midiData.chordProgression } : {}),
+    ...(typeof midiData?.harmonyRhythmPattern === 'string' ? { harmonyRhythmPattern: midiData.harmonyRhythmPattern } : {}),
     ...(typeof midiData?.chordStyle === 'string' ? { chordStyle: midiData.chordStyle } : {}),
     ...(typeof midiData?.bassStyle === 'string' ? { bassStyle: midiData.bassStyle } : {}),
     ...(typeof midiData?.padStyle === 'string' ? { padStyle: midiData.padStyle } : {}),
@@ -1243,6 +1290,7 @@ function recipeFromProject(project: MusicProject): GenerationRecipe {
     ...(typeof project.metadata.bassStyle === 'string' ? { bassStyle: project.metadata.bassStyle } : {}),
     ...(typeof project.metadata.padStyle === 'string' ? { padStyle: project.metadata.padStyle } : {}),
     ...(typeof project.metadata.melodyIdea === 'string' ? { melodyIdea: project.metadata.melodyIdea } : {}),
+    ...(typeof project.metadata.harmonyRhythmPattern === 'string' ? { harmonyRhythmPattern: project.metadata.harmonyRhythmPattern } : {}),
     ...(project.metadata.drumPattern && typeof project.metadata.drumPattern === 'object' ? { drumPattern: project.metadata.drumPattern as DrumPatternRecipe } : {}),
     ...(project.metadata.velocityProfile && typeof project.metadata.velocityProfile === 'object' ? { velocityProfile: project.metadata.velocityProfile as VelocityProfileRecipe } : {}),
     ...(project.metadata.sections && typeof project.metadata.sections === 'object' ? { sections: project.metadata.sections as Partial<Record<ArrangementSection, SectionRecipe>> } : {})
@@ -1324,6 +1372,7 @@ function persistStateIntoTrack(track: Track, state: GenerationState): void {
     ...(state.recipe.padStyle ? { padStyle: state.recipe.padStyle } : {}),
     ...(state.recipe.chordStyle ? { chordStyle: state.recipe.chordStyle } : {}),
     ...(state.recipe.melodyIdea ? { melodyIdea: state.recipe.melodyIdea } : {}),
+    ...(state.recipe.harmonyRhythmPattern ? { harmonyRhythmPattern: state.recipe.harmonyRhythmPattern } : {}),
     ...(state.recipe.sections ? { sections: state.recipe.sections as JsonValue } : {})
   };
   track.clips = track.midiData.clips;
@@ -1345,6 +1394,7 @@ function stateToMetadata(state: GenerationState): Record<string, JsonValue> {
     ...(state.recipe.padStyle ? { padStyle: state.recipe.padStyle } : {}),
     ...(state.recipe.chordStyle ? { chordStyle: state.recipe.chordStyle } : {}),
     ...(state.recipe.melodyIdea ? { melodyIdea: state.recipe.melodyIdea } : {}),
+    ...(state.recipe.harmonyRhythmPattern ? { harmonyRhythmPattern: state.recipe.harmonyRhythmPattern } : {}),
     ...(state.recipe.sections ? { sections: state.recipe.sections as JsonValue } : {})
   };
 }
@@ -1662,14 +1712,34 @@ export function applyActionsToProject(
           instrumentMode,
           allowedInstruments
         });
-        
+
+        if (parameters.useAiMusicPlan === true) {
+          nextProject.metadata.aiMusicPlanApplied = true as JsonValue;
+          if (typeof parameters.thinkingSummary === 'string' && parameters.thinkingSummary.trim()) {
+            nextProject.metadata.thinkingSummary = parameters.thinkingSummary.trim() as JsonValue;
+          }
+        }
+
+        const musicalIntentParam = parameters.musicalIntent;
+        if (
+          musicalIntentParam !== undefined &&
+          typeof musicalIntentParam === 'object' &&
+          musicalIntentParam !== null &&
+          Object.keys(musicalIntentParam as object).length > 0
+        ) {
+          nextProject.metadata.musicalIntent = musicalIntentParam as JsonValue;
+        }
+
+        const explicitOrchestration = coerceExplicitOrchestration(parameters.explicitOrchestration);
+
         const orchestratedTracks = createOrchestratedTrackList({
           genre: projectState.style,
           mood: projectState.mood,
           intensity: projectState.intensity,
           prompt: options.userPrompt ?? '',
           ...(instrumentMode !== undefined ? { instrumentMode } : {}),
-          ...(allowedInstruments !== undefined ? { allowedInstruments } : {})
+          ...(allowedInstruments !== undefined ? { allowedInstruments } : {}),
+          ...(explicitOrchestration ? { explicitOrchestration } : {})
         });
         
         console.log('[TRACE:applyActionsToProject] Creating', orchestratedTracks.length, 'tracks from orchestrator');
@@ -1840,33 +1910,6 @@ export function applyActionsToProject(
     clearMidiForTracks(normalizedProject, affectedTrackIds);
   }
 
-  // Only honour an AI-suggested chord progression when the user explicitly named
-  // chord symbols in the prompt (e.g. "use Am7 Dm9 G13 Cmaj7").
-  // Gemini tends to output the same common lo-fi progression for every request,
-  // so we strip it here unless the user specifically asked for it.
-  const hasUserSpecifiedChords =
-    options.userPrompt ? promptContainsExplicitChords(options.userPrompt) : false;
-
-  if (!hasUserSpecifiedChords && projectState.recipe.progression?.length) {
-    console.log(
-      `[ProjectComposer] Using generated chord progression instead of AI suggestion` +
-      ` (AI proposed: ${projectState.recipe.progression.join(' → ')}).` +
-      ' Include chord names like "Am7 Dm9 G13" in the prompt to lock a specific progression.'
-    );
-    const { progression: _stripped, ...recipeWithoutProgression } = projectState.recipe;
-    void _stripped;
-    projectState = {
-      ...projectState,
-      recipe: recipeWithoutProgression
-    };
-    // Re-apply clean state to project metadata so the stripped progression
-    // is not persisted and re-injected on the next generation.
-    normalizedProject.metadata = {
-      ...normalizedProject.metadata,
-      ...stateToMetadata(projectState)
-    };
-  }
-
   const baseProject = shouldGenerateMidi
     ? generateProjectMidi(normalizedProject, {
       style: projectState.style,
@@ -1922,6 +1965,8 @@ export function applyActionsToProject(
       aiDebugSummary: {
         appliedActionCount: actions.length,
         progression: generatedProject.metadata.chordProgression ?? [],
+        thinkingSummary: generatedProject.metadata.thinkingSummary ?? '',
+        harmonyRhythmPattern: generatedProject.metadata.harmonyRhythmPattern ?? '',
         regeneratedTracks: regenerateAll
           ? generatedProject.tracks.map((track) => track.name)
           : generatedProject.tracks.filter((track) => targetTrackIds.has(track.id)).map((track) => track.name),

@@ -83,6 +83,17 @@ export type MusicStyle = CoreStyle | 'bollywood' | 'edm' | 'jazz' | 'rock' | 'am
 
 export type ArrangementSection = 'intro' | 'verse' | 'chorus' | 'bridge' | 'outro' | 'build' | 'break';
 
+/** Optional expressive targets from `musicPlan.expressive` + harmony voicing (AI-led generation). */
+export interface MusicalIntent {
+  melodicContour?: 'ascending' | 'descending' | 'arch' | 'wave';
+  melodicRole?: 'hook' | 'answer' | 'counter' | 'ambient';
+  chordToneBias?: number;
+  phraseLengthBars?: 2 | 4;
+  repetitionVsVariation?: number;
+  dynamicArc?: 'lift_to_chorus' | 'flat' | 'crescendo';
+  voicingMotion?: 'smooth' | 'open' | 'cluster';
+}
+
 export type TrackRole =
   | 'melody'
   | 'harmony'
@@ -198,6 +209,8 @@ export interface TrackMidiData {
   padStyle?: string;
   chordStyle?: string;
   melodyIdea?: string;
+  /** Harmonic rhythm from AI musicPlan (syncopated, on-the-beat, etc.). */
+  harmonyRhythmPattern?: string;
 }
 
 export interface TrackEffectsConfig {
@@ -339,9 +352,11 @@ export interface AIResponse {
   affectedTracks: string[];
   changes: string[];
   explanation: string;
-  provider: 'anthropic' | 'gemini' | 'fallback';
+  provider: 'anthropic' | 'gemini';
   model?: string;
   warnings?: string[];
+  /** Human-readable recap of the validated musicPlan (shown in chat). */
+  thinkingSummary?: string;
 }
 
 export interface AudioPlaybackState {
@@ -385,6 +400,8 @@ export interface ChatMessage {
   affectedTracks?: string[];
   changes?: string[];
   explanation?: string;
+  /** Validates musicPlan summary line for transparency. */
+  thinkingSummary?: string;
 }
 
 export interface AppInfo {

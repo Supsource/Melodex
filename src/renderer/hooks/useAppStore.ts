@@ -248,9 +248,13 @@ function finalizeAIResponse(
     }
     | undefined;
   const explanation = `${response.explanation?.trim() || buildFallbackExplanation(response.actions)}${rejectionNote}`;
-  const changes = uniqueStrings(
+  const baseChanges = uniqueStrings(
     response.changes.length > 0 ? response.changes : response.actions.map((action) => describeActionChange(action))
   );
+  const changes =
+    response.thinkingSummary && response.thinkingSummary.trim().length > 0
+      ? uniqueStrings([`Plan recap: ${response.thinkingSummary}`, ...baseChanges])
+      : baseChanges;
   const affectedTracks = uniqueStrings([
     ...response.affectedTracks,
     ...(Array.isArray(debugSummary?.regeneratedTracks) ? debugSummary.regeneratedTracks : []),
@@ -279,7 +283,8 @@ function createAssistantMessage(response: AIResponse): ChatMessage {
     affectedBars: response.affectedBars,
     affectedTracks: response.affectedTracks,
     changes: response.changes,
-    explanation: response.explanation
+    explanation: response.explanation,
+    ...(response.thinkingSummary ? { thinkingSummary: response.thinkingSummary } : {})
   };
 }
 
@@ -656,7 +661,7 @@ async function executePrompt(prompt: string): Promise<void> {
         ...nextMessages,
         createMessage(
           'assistant',
-          `I hit a problem while generating that idea.\n\n${error instanceof Error ? error.message : 'Unknown error.'}`
+          `AI failed to generate track.\n\n${error instanceof Error ? error.message : 'Unknown error.'}`
         )
       ],
       statusLine: error instanceof Error ? error.message : 'Unable to generate music right now.'

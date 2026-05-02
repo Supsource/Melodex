@@ -295,11 +295,10 @@ async function handleInterpretPrompt(
 
   try {
     const response = await interpretPrompt(prompt, targetProject);
-    const providerLabel = response.provider === 'gemini'
-      ? `Gemini (${response.model ?? 'model unknown'})`
-      : response.provider === 'anthropic'
-        ? `Anthropic (${response.model ?? 'model unknown'})`
-        : `Fallback (${response.model ?? 'rule-based'})`;
+    const providerLabel =
+      response.provider === 'gemini'
+        ? `Gemini (${response.model ?? 'model unknown'})`
+        : `Anthropic (${response.model ?? 'model unknown'})`;
     return ok(response, `Interpreted with ${providerLabel}.`);
   } catch (error) {
     return failure(
