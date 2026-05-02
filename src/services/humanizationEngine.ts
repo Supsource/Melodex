@@ -1,4 +1,4 @@
-import type { MidiNoteEvent, TrackType } from '../common/types';
+import type { ArrangementSection, MidiNoteEvent, MusicalIntent, TrackType } from '../common/types';
 import {
   applyGrooveHumanization,
   applySwing,
@@ -16,6 +16,9 @@ export interface HumanizeOptions {
   bpm: number;
   seed: string;
   grooveTemplate: GrooveTemplate;
+  /** From project metadata — phrase shaping and dynamic arc. */
+  musicalIntent?: MusicalIntent;
+  arrangementSection?: ArrangementSection;
 }
 
 interface TimingConfig {
@@ -326,11 +329,77 @@ function applyTrapHiHatRamps(
   return processedNotes.sort((a, b) => a.time - b.time || a.midi - b.midi);
 }
 
+function applyPhraseFinalBreath(
+  notes: MidiNoteEvent[],
+  trackType: string,
+  intent: MusicalIntent | undefined,
+  seed: string
+): MidiNoteEvent[] {
+  if (!intent?.melodicRole || notes.length < 2) {
+    return notes;
+  }
+  const isMelodic =
+    trackType === 'lead' ||
+    trackType === 'synth_lead' ||
+    trackType === 'pluck' ||
+    trackType === 'piano' ||
+    trackType === 'electric_piano';
+  if (!isMelodic) {
+    return notes;
+  }
+  const sorted = [...notes].sort((a, b) => a.time - b.time || a.midi - b.midi);
+  const last = sorted[sorted.length - 1];
+  if (!last) {
+    return notes;
+  }
+  const taper = 0.06 + deterministicUnit(`${seed}:phrase-end`) * 0.06;
+  return notes.map((n) =>
+    n.id === last.id
+      ? {
+          ...n,
+          duration: clamp(n.duration * (1.06 + taper * 0.5), 0.1, 4),
+          velocity: clamp(n.velocity * (1 - taper * 0.4), 0.12, 1)
+        }
+      : n
+  );
+}
+
+function applyMusicalIntentExpressive(
+  notes: MidiNoteEvent[],
+  trackType: string,
+  section: ArrangementSection | undefined,
+  intent: MusicalIntent | undefined,
+  seed: string
+): MidiNoteEvent[] {
+  if (!intent?.dynamicArc || !section || notes.length === 0) {
+    return notes;
+  }
+  const arc = intent.dynamicArc;
+  if (arc === 'lift_to_chorus' && section === 'chorus') {
+    const bump = 0.04 + deterministicUnit(`${seed}:lift`) * 0.05;
+    return notes.map((n) => ({
+      ...n,
+      velocity: clamp(n.velocity * (1.06 + bump), 0.12, 1)
+    }));
+  }
+  if (arc === 'crescendo' && (section === 'chorus' || section === 'build')) {
+    const sorted = [...notes].sort((a, b) => a.time - b.time);
+    const t0 = sorted[0]?.time ?? 0;
+    const t1 = sorted[sorted.length - 1]?.time ?? t0 + 1;
+    return notes.map((n) => {
+      const w = t1 > t0 ? (n.time - t0) / (t1 - t0) : 0;
+      const bump = w * 0.1;
+      return { ...n, velocity: clamp(n.velocity * (1 + bump * 0.45), 0.12, 1) };
+    });
+  }
+  return notes;
+}
+
 export function humanizeMidi(
   notes: MidiNoteEvent[],
   options: HumanizeOptions
 ): MidiNoteEvent[] {
-  const { trackType, bpm, seed, grooveTemplate } = options;
+  const { trackType, bpm, seed, grooveTemplate, musicalIntent, arrangementSection } = options;
   const seedBase = seed ?? `humanize:anon:${trackType}:${bpm}:${notes.length}`;
 
   if (notes.length === 0) {
@@ -356,6 +425,9 @@ export function humanizeMidi(
   if (template === 'trap') {
     processed = applyTrapHiHatRamps(processed, trackType, seedBase);
   }
+
+  processed = applyPhraseFinalBreath(processed, trackType, musicalIntent, seedBase);
+  processed = applyMusicalIntentExpressive(processed, trackType, arrangementSection, musicalIntent, seedBase);
 
   return processed;
 }
