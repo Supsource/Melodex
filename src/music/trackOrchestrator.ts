@@ -27,6 +27,8 @@ export interface TrackPlan {
   density: number;
   intensity: number;
   midiRange: [number, number];
+  /** When set by GM catalog binding, matches SF3 program change for melodic tracks (0 for drums). */
+  gmProgram?: number;
   fadeInSection?: ArrangementSection | undefined;
   fadeOutSection?: ArrangementSection | undefined;
   isPrimaryMelody?: boolean;
