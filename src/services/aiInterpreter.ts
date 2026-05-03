@@ -1290,3 +1290,5 @@ export async function interpretPrompt(prompt: string, currentProject: MusicProje
   console.error('[AI Interpreter] All LLM providers failed or no keys:', errors.join(' | '));
   throw new Error(`AI failed to interpret prompt. ${errors.join(' ')}`);
 }
+
+export { buildProjectSnapshot, clipCountForTrack, DAW_TOOLS, inferScaleFromKey } from '../common/aiCopilotShared';
