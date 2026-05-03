@@ -1,10 +1,11 @@
 import { defaultInstrumentForTrackType } from '../common/audio';
 import { shiftClipNotes, syncClipFields } from '../common/clips';
-import { arrangementFromUnknown, ensureProjectArrangement } from '../common/project';
+import { arrangementFromUnknown, ensureProjectArrangement, getClipLength } from '../common/project';
 import { cleanupProjectTracks, getTrackClips, setTrackClips, syncProjectTracks } from '../common/tracks';
 import type { ArrangementSection, AudioInstrumentId, JsonValue, MusicAction, MusicProject, MusicStyle, Section, Track, TrackMidiData, TrackType } from '../common/types';
 import { applyMidiPatchWithStats, ensureArrangement, generateMidiPatch, generateProjectMidi } from './midiGenerator';
 import { coreStyleFor, createGenerationToken, pickStyleInstruments, type SelectedInstrument } from '../musicEngine/generationVariation';
+import { applyGmCatalogToTrackPlans } from '../composition/instrumentSelector';
 import { orchestrateTracks, type TrackPlan } from '../music/trackOrchestrator';
 import { selectInstrumentsForSong, getInstrumentIds } from '../music/instrumentSelector';
 import type { InstrumentId } from '../audio/instruments/instrumentRegistry';
@@ -965,6 +966,9 @@ interface OrchestratedTrack {
   name: string;
   trackType: TrackType;
   instrumentId: string;
+  gmProgram?: number;
+  noteRangeMin?: number;
+  noteRangeMax?: number;
   isPrimaryMelody?: boolean;
   isSecondaryMelody?: boolean;
 }
@@ -1007,6 +1011,9 @@ function coerceExplicitOrchestration(value: unknown): OrchestratedTrack[] | unde
       trackType,
       instrumentId,
       name,
+      ...(typeof o.gmProgram === 'number' ? { gmProgram: o.gmProgram } : {}),
+      ...(typeof o.noteRangeMin === 'number' ? { noteRangeMin: o.noteRangeMin } : {}),
+      ...(typeof o.noteRangeMax === 'number' ? { noteRangeMax: o.noteRangeMax } : {}),
       ...(o.isPrimaryMelody === true ? { isPrimaryMelody: true as const } : {})
     });
   }
@@ -1018,6 +1025,7 @@ function createOrchestratedTrackList(config: {
   mood: 'chill' | 'focused' | 'emotional' | 'energetic';
   intensity: number;
   prompt: string;
+  tempo?: number;
   instrumentMode?: 'exclusive' | 'additive';
   allowedInstruments?: TrackType[];
   explicitOrchestration?: OrchestratedTrack[];
@@ -1060,17 +1068,31 @@ function createOrchestratedTrackList(config: {
   }
   
   const orchestration = orchestrateTracks(orchestrationParams);
+
+  const tempo =
+    typeof config.tempo === 'number' && Number.isFinite(config.tempo) ? Math.round(config.tempo) : 120;
+
+  const boundPlans: TrackPlan[] = applyGmCatalogToTrackPlans(
+    orchestration.tracks,
+    config.genre,
+    config.mood,
+    tempo
+  );
   
-  console.log('[TrackOrchestrator] Generated tracks:', orchestration.tracks.length);
-  for (const track of orchestration.tracks) {
-    console.log(`  - ${track.name} (type: ${track.type}, instrument: ${track.instrumentId})`);
+  console.log('[TrackOrchestrator] Generated tracks:', boundPlans.length);
+  for (const track of boundPlans) {
+    console.log(`  - ${track.name} (type: ${track.type}, instrument: ${track.instrumentId}, gm: ${track.gmProgram ?? 'n/a'})`);
   }
   
-  return orchestration.tracks.map(t => ({
+  return boundPlans.map((t) => ({
     name: t.name,
     trackType: t.type,
     instrumentId: t.instrumentId,
-    ...(t.isPrimaryMelody ? { isPrimaryMelody: true } : {})
+    ...(typeof t.gmProgram === 'number' ? { gmProgram: t.gmProgram } : {}),
+    noteRangeMin: t.midiRange[0],
+    noteRangeMax: t.midiRange[1],
+    ...(t.isPrimaryMelody ? { isPrimaryMelody: true } : {}),
+    ...(t.isSecondaryMelody ? { isSecondaryMelody: true } : {})
   }));
 }
 
@@ -1194,7 +1216,8 @@ function inferCreateSongTrackTypes(
       genre: requestedStyle,
       mood,
       intensity,
-      prompt
+      prompt,
+      ...(typeof parameters.bpm === 'number' ? { tempo: parameters.bpm } : {})
     });
     console.log('[TRACE:inferCreateSongTrackTypes] Orchestrator generated:', orchestratedTracks.length, 'tracks');
     
@@ -1356,6 +1379,7 @@ function applyActionToState(base: GenerationState, parameters: Record<string, un
 }
 
 function persistStateIntoTrack(track: Track, state: GenerationState): void {
+  const prev = track.midiData;
   track.midiData = {
     clips: getTrackClips(track),
     template: coreStyleFor(state.style),
@@ -1365,6 +1389,10 @@ function persistStateIntoTrack(track: Track, state: GenerationState): void {
     registerHint: state.registerHint,
     mood: state.mood,
     harmonicStyle: state.harmonicStyle,
+    ...(typeof track.gmProgram === 'number' ? { gmProgram: track.gmProgram } : {}),
+    ...(typeof prev?.noteRangeMin === 'number' ? { noteRangeMin: prev.noteRangeMin } : {}),
+    ...(typeof prev?.noteRangeMax === 'number' ? { noteRangeMax: prev.noteRangeMax } : {}),
+    ...(typeof prev?.gmProgram === 'number' && track.gmProgram === undefined ? { gmProgram: prev.gmProgram } : {}),
     ...(state.recipe.progression ? { chordProgression: state.recipe.progression } : {}),
     ...(state.recipe.drumPattern ? { drumPattern: state.recipe.drumPattern as JsonValue } : {}),
     ...(state.recipe.velocityProfile ? { velocityProfile: state.recipe.velocityProfile as JsonValue } : {}),
@@ -1737,6 +1765,7 @@ export function applyActionsToProject(
           mood: projectState.mood,
           intensity: projectState.intensity,
           prompt: options.userPrompt ?? '',
+          tempo: nextProject.bpm,
           ...(instrumentMode !== undefined ? { instrumentMode } : {}),
           ...(allowedInstruments !== undefined ? { allowedInstruments } : {}),
           ...(explicitOrchestration ? { explicitOrchestration } : {})
@@ -1756,6 +1785,18 @@ export function applyActionsToProject(
           if (orchestrated.instrumentId) {
             track.instrumentId = orchestrated.instrumentId as AudioInstrumentId;
           }
+          if (typeof orchestrated.gmProgram === 'number') {
+            track.gmProgram = orchestrated.gmProgram;
+          }
+          const priorClips = track.midiData?.clips ?? [];
+          track.midiData = {
+            ...(track.midiData ?? { clips: [] }),
+            clips: priorClips,
+            ...(typeof orchestrated.noteRangeMin === 'number' && typeof orchestrated.noteRangeMax === 'number'
+              ? { noteRangeMin: orchestrated.noteRangeMin, noteRangeMax: orchestrated.noteRangeMax }
+              : {}),
+            ...(typeof orchestrated.gmProgram === 'number' ? { gmProgram: orchestrated.gmProgram } : {})
+          };
           if (orchestrated.isPrimaryMelody) {
             track.isPrimaryMelody = true;
           }
@@ -1928,6 +1969,33 @@ export function applyActionsToProject(
 
   const editedProject = applyPendingEdits(baseProject, pendingEdits, projectState);
   const generatedProject = cleanupProjectTracks(syncProjectTracks(editedProject));
+
+  for (const tr of generatedProject.tracks) {
+    if (
+      tr.type === 'bass' ||
+      tr.type === 'sub_bass' ||
+      tr.type === 'synth_bass' ||
+      /\bbass\b/i.test(tr.name)
+    ) {
+      const clips = getTrackClips(tr);
+      const n = clips.reduce((a, c) => a + c.notes.length, 0);
+      console.log(
+        `[MidiPipeline] projectComposer:committed | "${tr.name}" (${tr.type}) | clips=${clips.length} notes=${n}`
+      );
+      const introTiles = clips
+        .filter((c) => c.section === 'intro')
+        .sort((a, b) => a.startBar - b.startBar)
+        .map((c) => ({
+          id: `${c.id.slice(0, 8)}…`,
+          startBar: c.startBar,
+          lengthBars: getClipLength(c),
+          notes: c.notes.length
+        }));
+      if (introTiles.length > 0) {
+        console.log(`[MidiPipeline] projectComposer:introTiles | "${tr.name}"`, introTiles);
+      }
+    }
+  }
 
   const afterDrumTrack = findTrack(generatedProject, 'drums');
   const afterDrumNoteCount = noteCountForTrack(afterDrumTrack);
