@@ -218,3 +218,90 @@ export function visibleTrackRange(
 export function snapToGrid(position: number, gridSizeBars: number): number {
   return Math.round(position / gridSizeBars) * gridSizeBars;
 }
+
+/** Timeline zoom presets: bar overview, beat-level, sixteenth-level (approx). */
+export const TIMELINE_ZOOM_LEVELS = [0.65, 1.55, 3.35] as const;
+
+export type TimelineZoomPreset = (typeof TIMELINE_ZOOM_LEVELS)[number];
+
+/** 0-based timeline origin: first beat index of a clip (for alignment with playhead in bars*beats space). */
+export function clipStartBeat(
+  startBar: number,
+  beatsPerBar: number = BEATS_PER_BAR
+): number {
+  const b = Math.max(1, beatsPerBar);
+  return Math.max(0, (startBar - 1) * b);
+}
+
+export function clipDurationBeats(lengthBars: number, beatsPerBar: number = BEATS_PER_BAR): number {
+  const b = Math.max(1, beatsPerBar);
+  return Math.max(0, lengthBars * b);
+}
+
+/** Pixels from timeline origin (x=0 at bar 1) to the clip's left edge. */
+export function clipLeftPx(
+  startBar: number,
+  zoomLevel: number,
+  beatsPerBar: number = BEATS_PER_BAR
+): number {
+  return clipStartBeat(startBar, beatsPerBar) * PX_PER_BEAT * zoomLevel;
+}
+
+/** Clip block width in px from bar length. */
+export function clipWidthPx(
+  lengthBars: number,
+  zoomLevel: number,
+  beatsPerBar: number = BEATS_PER_BAR
+): number {
+  return Math.max(PX_PER_BEAT * zoomLevel, clipDurationBeats(lengthBars, beatsPerBar) * PX_PER_BEAT * zoomLevel);
+}
+
+/** Playhead X in timeline content space; `playheadOffsetBars` is 0-based bars from project start. */
+export function playheadXPx(
+  playheadOffsetBars: number,
+  zoomLevel: number,
+  beatsPerBar: number = BEATS_PER_BAR
+): number {
+  const b = Math.max(1, beatsPerBar);
+  return Math.max(0, playheadOffsetBars * b * PX_PER_BEAT * zoomLevel);
+}
+
+/**
+ * Bar seconds for one bar at BPM (4/4 quarter = one beat = 60/bpm s).
+ */
+export function barDurationSecondsAtBpm(bpm: number): number {
+  return 240 / Math.max(bpm, 1);
+}
+
+/**
+ * 0-based playhead position in bars from transport time and BPM (no lookup — derive from seconds).
+ */
+export function playheadBarsFromSeconds(seconds: number, bpm: number): number {
+  const barSec = barDurationSecondsAtBpm(bpm);
+  return barSec > 0 ? seconds / barSec : 0;
+}
+
+/** Half-open loop region [startBar, endBar) in 1-based bars; clamped to project. */
+export function clampPlaybackLoopRegion(
+  startBar: number,
+  endBar: number,
+  totalBars: number
+): { startBar: number; endBar: number } {
+  const safeTotal = Math.max(2, Math.floor(totalBars));
+  let lo = Math.max(1, Math.min(Math.floor(startBar), safeTotal));
+  let hi = Math.max(lo + 1, Math.min(Math.ceil(endBar), safeTotal + 1));
+  if (hi <= lo) {
+    hi = Math.min(lo + 1, safeTotal + 1);
+  }
+  return { startBar: lo, endBar: hi };
+}
+
+export function nearestZoomPreset(currentZoom: number, direction: 1 | -1): number {
+  const levels = [...TIMELINE_ZOOM_LEVELS];
+  if (direction > 0) {
+    const next = levels.find((z) => z > currentZoom + 0.02);
+    return next ?? levels[levels.length - 1]!;
+  }
+  const prev = [...levels].reverse().find((z) => z < currentZoom - 0.02);
+  return prev ?? levels[0]!;
+}

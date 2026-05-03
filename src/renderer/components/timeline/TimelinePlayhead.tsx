@@ -4,26 +4,26 @@ import type { MusicProject } from '@common/types';
 
 import { audioEngine } from '@/services/audioEngine';
 
-import { LANE_INSET_PX, projectBeatsPerBar, PX_PER_BEAT } from './timelineMath';
+import { LANE_INSET_PX, playheadXPx, projectBeatsPerBar } from './timelineMath';
 
 interface TimelinePlayheadProps {
   playheadBars: number;
   project: MusicProject;
   zoomLevel: number;
   isPlaying: boolean;
+  /** Total timeline content width in px (for clamping the head). */
+  contentWidthPx: number;
 }
 
 export const TimelinePlayhead = memo(function TimelinePlayhead({
   playheadBars,
   project,
   zoomLevel,
-  isPlaying
+  isPlaying,
+  contentWidthPx
 }: TimelinePlayheadProps) {
   const playheadRef = useRef<HTMLDivElement | null>(null);
-  const pixelsPerBeat = PX_PER_BEAT * zoomLevel;
   const beatsPerBar = projectBeatsPerBar(project);
-  const maxBeats = (project.durationBars ?? 16) * beatsPerBar;
-  const maxPosition = maxBeats * pixelsPerBeat;
 
   useEffect(() => {
     const element = playheadRef.current;
@@ -32,13 +32,9 @@ export const TimelinePlayhead = memo(function TimelinePlayhead({
       return;
     }
 
-    const renderPosition = (bars: number) => {
-      const beats = bars * beatsPerBar;
-      const left = Math.max(
-        LANE_INSET_PX,
-        Math.min(LANE_INSET_PX + maxPosition, LANE_INSET_PX + beats * pixelsPerBeat)
-      );
-
+    const renderPosition = (offsetBars: number) => {
+      const raw = playheadXPx(offsetBars, zoomLevel, beatsPerBar);
+      const left = LANE_INSET_PX + Math.max(0, Math.min(raw, Math.max(0, contentWidthPx - 1)));
       element.style.transform = `translateX(${left}px)`;
     };
 
@@ -60,7 +56,7 @@ export const TimelinePlayhead = memo(function TimelinePlayhead({
     return () => {
       window.cancelAnimationFrame(frameId);
     };
-  }, [beatsPerBar, isPlaying, maxPosition, pixelsPerBeat, playheadBars, project, zoomLevel]);
+  }, [beatsPerBar, contentWidthPx, isPlaying, playheadBars, zoomLevel]);
 
   return (
     <div

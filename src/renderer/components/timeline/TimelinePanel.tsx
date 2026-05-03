@@ -22,6 +22,9 @@ import { ZoomController } from './ZoomController';
 import { GridSizeSelector } from './GridSizeSelector';
 import {
   BEATS_PER_BAR,
+  nearestZoomPreset,
+  pixelsPerBar,
+  playheadXPx,
   projectBeatsPerBar,
   PX_PER_BEAT,
   RULER_HEIGHT_PX,
@@ -190,6 +193,15 @@ export function TimelinePanel({
 
   const applyZoom = (nextZoom: number) => {
     const safeZoom = clampZoomLevel(nextZoom);
+    const el = scrollRef.current;
+    if (el && currentProject) {
+      const bpb = beatsPerBar;
+      const twNew = totalTimelineWidth(currentProject, safeZoom, timelineBarCount);
+      const playheadXNew = playheadXPx(currentPlayhead, safeZoom, bpb);
+      const center = el.clientWidth / 2;
+      const nextScroll = playheadXNew - center;
+      el.scrollLeft = Math.max(0, Math.min(nextScroll, twNew - el.clientWidth));
+    }
     setZoomLevel(safeZoom);
     persistZoomLevel(safeZoom);
   };
@@ -393,7 +405,7 @@ export function TimelinePanel({
       const scrollEl = scrollRef.current;
       if (!scrollEl || !currentProject) return;
 
-      const playheadX = currentPlayhead * (timelineWidth / timelineBarCount);
+      const playheadX = playheadXPx(currentPlayhead, zoomLevel, beatsPerBar);
       const visibleStart = scrollEl.scrollLeft;
       const visibleEnd = visibleStart + viewportWidth;
       const margin = 50;
@@ -417,7 +429,7 @@ export function TimelinePanel({
     return () => {
       cancelAnimationFrame(animationFrameId);
     };
-  }, [isPlaying, currentPlayhead, currentProject, timelineWidth, timelineBarCount, viewportWidth]);
+  }, [isPlaying, currentPlayhead, currentProject, timelineWidth, timelineBarCount, viewportWidth, zoomLevel, beatsPerBar]);
 
   useEffect(() => {
     if (!moveState || !currentProject) {
@@ -434,7 +446,7 @@ export function TimelinePanel({
         return;
       }
 
-      const barWidth = timelineWidth / Math.max(timelineBarCount, 1);
+      const barWidth = pixelsPerBar(zoomLevel, beatsPerBar);
       const rawBar = moveState.startBarStart + deltaX / Math.max(barWidth, 1);
       const snappedBar = snapBar(rawBar, gridSize);
       const ghostStartBar = Math.max(moveState.minBarStart, Math.min(moveState.maxBarStart, snappedBar));
@@ -478,7 +490,7 @@ export function TimelinePanel({
       window.removeEventListener('pointermove', handlePointerMove);
       window.removeEventListener('pointerup', handlePointerUp);
     };
-  }, [currentProject, gridSize, moveState, onMoveClip, scrollY, timelineBarCount, timelineWidth, tracks]);
+  }, [currentProject, gridSize, moveState, onMoveClip, scrollY, timelineBarCount, timelineWidth, tracks, beatsPerBar, zoomLevel]);
 
   useEffect(() => {
     if (!resizeState || !currentProject) {
@@ -486,7 +498,7 @@ export function TimelinePanel({
     }
 
     const handlePointerMove = (event: PointerEvent) => {
-      const barWidth = timelineWidth / Math.max(timelineBarCount, 1);
+      const barWidth = pixelsPerBar(zoomLevel, beatsPerBar);
       const rawBarDelta = (event.clientX - resizeState.startPointerX) / Math.max(barWidth, 1);
       const deltaBars = snapBar(rawBarDelta, gridSize);
       const rawPreviewBarStart =
@@ -539,7 +551,7 @@ export function TimelinePanel({
       window.removeEventListener('pointermove', handlePointerMove);
       window.removeEventListener('pointerup', handlePointerUp);
     };
-  }, [currentProject, gridSize, onResizeClip, resizeState, timelineBarCount, timelineWidth]);
+  }, [currentProject, gridSize, onResizeClip, resizeState, timelineBarCount, timelineWidth, beatsPerBar, zoomLevel]);
 
   useEffect(() => {
     const dismissMenu = () => setContextMenu(null);
@@ -627,9 +639,9 @@ export function TimelinePanel({
             ) : null}
           </div>
           <ZoomController
-            onZoomIn={() => applyZoom(zoomLevel + 0.25)}
-            onZoomOut={() => applyZoom(zoomLevel - 0.25)}
-            zoomLabel={`${zoomLevel.toFixed(2)}x`}
+            onZoomIn={() => applyZoom(nearestZoomPreset(zoomLevel, 1))}
+            onZoomOut={() => applyZoom(nearestZoomPreset(zoomLevel, -1))}
+            zoomLabel={`${zoomLevel.toFixed(2)}×`}
           />
           <BpmField
             bpm={currentProject?.bpm ?? 120}
@@ -852,7 +864,7 @@ export function TimelinePanel({
                           visibleBars={visibleBars}
                           zoomLevel={zoomLevel}
                           onAddClip={onAddClip}
-                          onSeekBar={(barStart) => onSeek(Math.max(0, Math.round(barStart - 1)))}
+                          onSeekBar={(barStart) => onSeek(Math.max(0, barStart - 1))}
                           onLaneClearSelection={() => onSelectClip(null)}
                           onClipDoubleClick={(trackId, clipId) => {
                             onSelectClip(clipId, trackId);
@@ -945,6 +957,7 @@ export function TimelinePanel({
                         project={currentProject}
                         zoomLevel={zoomLevel}
                         isPlaying={isPlaying}
+                        contentWidthPx={timelineWidth}
                       />
                     </>
                   ) : null}

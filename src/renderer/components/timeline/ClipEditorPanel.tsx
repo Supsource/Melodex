@@ -27,6 +27,8 @@ import {
   noteOpacityFromVelocity,
   noteXInClip
 } from '@common/midiViewLayout';
+import { getClipLength } from '@common/project';
+import { isMidiNoteAudibleInClip } from '@common/midiSchedule';
 
 /** Horizontal rules only once per octave to reduce striped visual noise vs every semitone. */
 const PIANO_ROLL_H_CYCLE_PX = 12 * PIANO_ROW_HEIGHT;
@@ -66,16 +68,8 @@ function playNotePreview(midi: number, duration: number = 0.3): void {
   synth.triggerAttackRelease(n, duration);
 }
 
-function clipEndTime(clip: MidiClip): number {
-  return clipStart0(clip) + clip.lengthBars;
-}
-
 function clipVisibleNotes(clip: MidiClip): MidiNoteEvent[] {
-  const start = clipStart0(clip);
-  const end = clipEndTime(clip);
-  return filterValidNotes(clip.notes).filter(
-    (note) => note.time >= start - 0.0001 && note.time < end - 0.0001
-  );
+  return filterValidNotes(clip.notes).filter((note) => isMidiNoteAudibleInClip(clip, note));
 }
 
 function clampMidiPiano(midi: number): number {
@@ -131,13 +125,20 @@ const PianoRoll = memo(function PianoRoll({
   onUpdateNotes,
   pixelsPerBar,
   beatsPerBar,
-  snapBars
+  snapBars,
+  catalogLo,
+  catalogHi,
+  debugLabel = ''
 }: {
   clip: MidiClip;
   onUpdateNotes: (notes: MidiNoteEvent[]) => Promise<void>;
   pixelsPerBar: number;
   beatsPerBar: number;
   snapBars: number;
+  /** GM / track register hints — used to scroll the view to the right octave when opening the editor. */
+  catalogLo?: number;
+  catalogHi?: number;
+  debugLabel?: string;
 }) {
   const [selectedNoteIds, setSelectedNoteIds] = useState<string[]>([]);
   const [hoveredNoteId, setHoveredNoteId] = useState<string | null>(null);
@@ -147,21 +148,30 @@ const PianoRoll = memo(function PianoRoll({
     () => Array.from({ length: PIANO_MIDI_MAX - PIANO_MIDI_MIN + 1 }, (_, i) => PIANO_MIDI_MAX - i),
     []
   );
+  const clipLen = getClipLength(clip);
   const start0 = clipStart0(clip);
-  const widthPx = useMemo(
-    () => barToX(clip.lengthBars, pixelsPerBar),
-    [clip.lengthBars, pixelsPerBar]
-  );
+  const widthPx = useMemo(() => barToX(clipLen, pixelsPerBar), [clipLen, pixelsPerBar]);
   const heightPx = pitches.length * PIANO_ROW_HEIGHT;
   const gridLines = useMemo(
-    () => getGridLines(Math.ceil(clip.lengthBars) + 1, pixelsPerBar, beatsPerBar),
-    [clip.lengthBars, pixelsPerBar, beatsPerBar]
+    () => getGridLines(Math.ceil(clipLen) + 1, pixelsPerBar, beatsPerBar),
+    [clipLen, pixelsPerBar, beatsPerBar]
   );
-  const visibleNotes = useMemo(
-    () => clipVisibleNotes(clip).sort((a, b) => a.time - b.time || a.midi - b.midi),
-    [clip]
-  );
-  const maxLocalBar = clip.lengthBars - snapBars * 0.5;
+  const visibleNotes = useMemo(() => {
+    const sorted = clipVisibleNotes(clip).sort((a, b) => a.time - b.time || a.midi - b.midi);
+    const bassLike =
+      /\bbass\b/i.test(debugLabel) ||
+      debugLabel.toLowerCase().includes('warm') ||
+      debugLabel.toLowerCase().includes('tape');
+    if (bassLike) {
+      console.log(
+        `[MidiPipeline] pianoRoll:read | ${debugLabel || clip.id} clip=${clip.id.slice(0, 8)}… raw=${
+          clip.notes.length
+        } visible=${sorted.length} getClipLength=${clipLen}`
+      );
+    }
+    return sorted;
+  }, [clip, clipLen, debugLabel]);
+  const maxLocalBar = clipLen - snapBars * 0.5;
   const scrollRef = useRef<HTMLDivElement | null>(null);
 
   useLayoutEffect(() => {
@@ -170,21 +180,22 @@ const PianoRoll = memo(function PianoRoll({
       if (!el || el.clientHeight < 32) {
         return;
       }
-      const toShow = clipVisibleNotes(clip);
-      if (toShow.length === 0) {
-        return;
+      const raw = filterValidNotes(clip.notes);
+      let midMidi: number;
+      if (raw.length > 0) {
+        const midis = raw.map((n) => clampMidiPiano(n.midi));
+        midMidi = (Math.min(...midis) + Math.max(...midis)) / 2;
+      } else if (typeof catalogLo === 'number' && typeof catalogHi === 'number' && catalogHi >= catalogLo) {
+        midMidi = (catalogLo + catalogHi) / 2;
+      } else {
+        midMidi = 64;
       }
-      const midis = toShow.map((n) => clampMidiPiano(n.midi));
-      const low = Math.min(...midis);
-      const high = Math.max(...midis);
-      const mid = (low + high) / 2;
-      const centerY = midiToY(mid) + PIANO_ROW_HEIGHT / 2;
+      const centerY = midiToY(midMidi) + PIANO_ROW_HEIGHT / 2;
       const top = Math.max(0, centerY - el.clientHeight / 2);
       el.scrollTo({ top, left: el.scrollLeft });
     });
     return () => cancelAnimationFrame(id);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- re-center only when opening a different clip
-  }, [clip.id]);
+  }, [clip, catalogLo, catalogHi]);
 
   useEffect(() => {
     setSelectedNoteIds((prev) => prev.filter((id) => visibleNotes.some((note) => note.id === id)));
@@ -510,17 +521,15 @@ const DrumRoll = memo(function DrumRoll({
     return DRUM_OTHER_ROW;
   };
   const start0 = clipStart0(clip);
-  const widthPx = useMemo(
-    () => barToX(clip.lengthBars, pixelsPerBar),
-    [clip.lengthBars, pixelsPerBar]
-  );
+  const clipLenDrum = getClipLength(clip);
+  const widthPx = useMemo(() => barToX(clipLenDrum, pixelsPerBar), [clipLenDrum, pixelsPerBar]);
   const h = rows.length * PIANO_ROW_HEIGHT;
   const gridLines = useMemo(
-    () => getGridLines(Math.ceil(clip.lengthBars) + 1, pixelsPerBar, beatsPerBar),
-    [clip.lengthBars, pixelsPerBar, beatsPerBar]
+    () => getGridLines(Math.ceil(clipLenDrum) + 1, pixelsPerBar, beatsPerBar),
+    [clipLenDrum, pixelsPerBar, beatsPerBar]
   );
   const vis = useMemo(() => clipVisibleNotes(clip), [clip]);
-  const maxL = clip.lengthBars - 0.001;
+  const maxL = clipLenDrum - 0.001;
   const dragRef = useRef<MidiNoteEvent[] | null>(null);
 
   useEffect(() => {
@@ -544,7 +553,7 @@ const DrumRoll = memo(function DrumRoll({
   const playheadLeftPxDrum =
     clipPreviewLocalBarDrum === null
       ? null
-      : barToX(Math.min(Math.max(0, clipPreviewLocalBarDrum), clip.lengthBars), pixelsPerBar);
+      : barToX(Math.min(Math.max(0, clipPreviewLocalBarDrum), clipLenDrum), pixelsPerBar);
 
   useEffect(() => {
     if (clipPreviewLocalBarDrum === null || playheadLeftPxDrum === null || !scrollRefDrum.current) {
@@ -720,6 +729,37 @@ function trackPickerList(track: Track, list: Track[]): Track[] {
   return [track, ...list];
 }
 
+/** When `midiData.noteRange*` is missing, infer a sensible roll band so the editor does not open scrolled to C8. */
+function catalogRangeForMelodicTrack(track: Track): { catalogLo: number; catalogHi: number } {
+  const mn = track.midiData?.noteRangeMin;
+  const mx = track.midiData?.noteRangeMax;
+  if (typeof mn === 'number' && typeof mx === 'number' && mx >= mn) {
+    return { catalogLo: mn, catalogHi: mx };
+  }
+  const t = track.type;
+  const name = track.name.toLowerCase();
+  if (t === 'bass' || t === 'sub_bass' || t === 'synth_bass' || /\bbass\b/.test(name) || name.includes('warmtape')) {
+    return { catalogLo: 28, catalogHi: 55 };
+  }
+  if (t === 'electric_piano' || t === 'piano' || t === 'organ' || name.includes('rhodes') || name.includes('wurlitzer')) {
+    return { catalogLo: 48, catalogHi: 90 };
+  }
+  if (t === 'strings' || t === 'cello' || t === 'violin' || /\bpad\b/.test(name)) {
+    return { catalogLo: 48, catalogHi: 84 };
+  }
+  if (
+    t === 'lead' ||
+    t === 'synth_lead' ||
+    t === 'pluck' ||
+    t === 'flute' ||
+    t === 'bansuri' ||
+    name.includes('lead')
+  ) {
+    return { catalogLo: 55, catalogHi: 96 };
+  }
+  return { catalogLo: 52, catalogHi: 78 };
+}
+
 export const ClipEditorPanel = memo(function ClipEditorPanel({
   clip,
   isPreviewPlaying,
@@ -854,6 +894,8 @@ export const ClipEditorPanel = memo(function ClipEditorPanel({
             pixelsPerBar={pixelsPerBar}
             beatsPerBar={beatsPerBar}
             snapBars={snapBars}
+            {...catalogRangeForMelodicTrack(track)}
+            debugLabel={`${track.name}:${track.type}`}
           />
         )}
       </div>
