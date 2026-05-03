@@ -14,25 +14,32 @@ import type {
   ArrangementSection,
   AudioPlaybackState,
   ChatMessage,
-  ExportProjectResult,
+  CopilotApiMessage,
+  CopilotToolCard,
   GenerationStage,
   MenuAction,
   MidiClip,
+  MidiCopilotSettings,
+  MissingAssetRef,
   MusicAction,
   MusicProject,
   Track,
   TrackType
 } from '@common/types';
+import { buildPromptWithWebResults, parseAtWebDirective } from '@common/webSearchTrigger';
 import { getDesktopApi, hasElectronBridge } from '@/lib/ipc';
 import { audioEngine } from '@/services/audioEngine';
 import { copilotCapabilityHint, routeUserCommand } from '../../services/aiCommandRouter';
 import { runLocalAiCommand } from '../../services/aiLocalCommandRunner';
 import { createProject, executeAIPlan } from '../../services/aiPlan';
 import { summarizeProjectDelta } from '../../services/projectDiffSummary';
-import { projectHistory, type ProjectHistoryEntry } from '../../services/projectHistory';
+import { projectHistory, snapshotCommand, type ProjectHistoryEntry } from '../../services/projectHistory';
 import { useAudioImportStore } from '@/features/audioImport/useAudioImport';
 import { generateWaveformData } from '@/lib/utils';
+import { projectThumbnailToUint8Array } from '@/lib/projectThumbnail';
 import { useTimelineStore } from '@/hooks/useTimelineStore';
+import { executeDawTool, toolResultsForInvocations } from '@/services/dawToolExecutor';
+import type { DawToolContext } from '@/services/dawToolExecutor';
 
 function stripTrackMixerFields(track: Track): Omit<Track, 'volume' | 'pan' | 'muted' | 'solo' | 'color'> {
   const { volume: _v, pan: _p, muted: _m, solo: _s, color: _c, ...rest } = track;
@@ -93,6 +100,9 @@ interface AppState {
   messages: ChatMessage[];
   statusLine: string;
   waveformCache: Record<string, number[]>;
+  missingAssets: MissingAssetRef[] | null;
+  versionHistoryOpen: boolean;
+  exportDialogOpen: boolean;
   initializeApp: () => Promise<void>;
   runProjectAction: (action: MenuAction) => Promise<void>;
   sendChatMessage: () => Promise<void>;
@@ -118,11 +128,29 @@ interface AppState {
   seekPlayback: (bar: number) => void;
   undo: () => Promise<void>;
   redo: () => Promise<void>;
+  setVersionHistoryOpen: (open: boolean) => void;
+  setExportDialogOpen: (open: boolean) => void;
+  dismissMissingAssets: () => void;
   subscribeToMenu: () => () => void;
+  selectedClipIds: ReadonlySet<string>;
+  selectOneClip: (clipId: string | null, trackId?: string | null) => void;
+  toggleClipInSelection: (clipId: string) => void;
+  clearClipSelection: () => void;
+  applyMarqueeClipSelection: (clipIds: string[], additive: boolean) => void;
   getWaveformForTrack: (trackId: string) => number[] | undefined;
+  copilotStreamText: string | null;
+  copilotAwaitingFirstToken: boolean;
+  copilotToolsWorking: boolean;
+  copilotActiveToolCards: CopilotToolCard[];
+  midiCopilotSettings: MidiCopilotSettings;
+  setMidiCopilotSettings: (partial: Partial<MidiCopilotSettings>) => Promise<void>;
+  isMixerOpen: boolean;
+  toggleMixer: () => void;
 }
 
 const DEFAULT_TRACK_COLORS = TRACK_COLORS;
+
+let copilotAnthropicMessages: CopilotApiMessage[] = [];
 
 const INITIAL_MESSAGES: ChatMessage[] = [
   {
@@ -137,14 +165,56 @@ const INITIAL_MESSAGES: ChatMessage[] = [
 let hasAudioSubscription = false;
 let hasExportProgressSubscription = false;
 let hasHistorySubscription = false;
+let hasAssetsMissingSubscription = false;
+let autoSaveTimer: number | null = null;
+
+function scheduleDebouncedAutosave(project: MusicProject): void {
+  if (!hasElectronBridge() || !project.filePath) {
+    return;
+  }
+
+  if (autoSaveTimer !== null) {
+    window.clearTimeout(autoSaveTimer);
+  }
+
+  autoSaveTimer = window.setTimeout(() => {
+    autoSaveTimer = null;
+    const latest = useAppStore.getState().currentProject;
+
+    if (!latest?.filePath) {
+      return;
+    }
+
+    void getDesktopApi().project.autoSave(latest);
+  }, 60_000);
+}
+
+async function pushProjectThumbnail(project: MusicProject): Promise<void> {
+  if (!hasElectronBridge()) {
+    return;
+  }
+
+  try {
+    const bytes = await projectThumbnailToUint8Array(project);
+    await getDesktopApi().project.saveThumbnail(project.id, bytes);
+  } catch {
+    /* optional */
+  }
+}
+
 let lastAudioNotice: string | null = null;
 
-function createMessage(role: ChatMessage['role'], content: string): ChatMessage {
+function createMessage(
+  role: ChatMessage['role'],
+  content: string,
+  extras?: Partial<Pick<ChatMessage, 'webSearchResults' | 'webSearchQuery' | 'webSearchError'>>
+): ChatMessage {
   return {
     id: crypto.randomUUID(),
     role,
     content,
-    createdAt: new Date().toISOString()
+    createdAt: new Date().toISOString(),
+    ...(extras ?? {})
   };
 }
 
@@ -475,7 +545,7 @@ function normalizeProjectClips(project: MusicProject | null): MusicProject | nul
         trackId: clip.trackId || track.id,
         startBar: typeof clip.startBar === 'number' ? clip.startBar : (clip.barStart ?? 1),
         length: typeof clip.length === 'number' ? clip.length : (clip.lengthBars ?? clip.barLength ?? 1)
-      }), track.id, project)
+      }), track, project)
     );
 
     const updatedTrack: Track = {
@@ -570,9 +640,256 @@ async function ensureProject(): Promise<MusicProject> {
   return newProjectResult.data;
 }
 
+const COPILOT_DISPLAY_MODEL = 'claude-3-5-haiku-latest';
+
+function formatCopilotToolLabel(
+  tool: { name: string; input: Record<string, unknown> },
+  project: MusicProject | null
+): string {
+  const trName = (id: string) => project?.tracks.find((t) => t.id === id)?.name ?? 'track';
+  switch (tool.name) {
+    case 'generateMIDI': {
+      const sb = Number(tool.input.startBar ?? 1);
+      const lb = Number(tool.input.lengthBars ?? 1);
+      const end = sb + Math.max(1, lb) - 1;
+      return `${tool.name} on "${trName(String(tool.input.trackId ?? ''))}" (bars ${sb}–${end})`;
+    }
+    case 'createTrack':
+      return `${tool.name}: "${String(tool.input.name ?? '')}" (${String(tool.input.type ?? '')})`;
+    case 'setTempo':
+      return `${tool.name}: ${String(tool.input.bpm ?? '')} BPM`;
+    case 'setKey':
+      return `${tool.name}: ${String(tool.input.key ?? '')} ${String(tool.input.scale ?? '')}`;
+    case 'muteTrack':
+      return `${tool.name}: "${trName(String(tool.input.trackId ?? ''))}"`;
+    case 'applyEffect':
+      return `${tool.name}: ${String(tool.input.effect ?? '')} on "${trName(String(tool.input.trackId ?? ''))}"`;
+    case 'duplicateSection':
+      return `${tool.name}: bars ${String(tool.input.startBar ?? '')}–${String(tool.input.endBar ?? '')} → ${String(tool.input.toBar ?? '')}`;
+    case 'exportStems':
+      return `${tool.name} (${String(tool.input.format ?? 'wav')})`;
+    case 'searchWeb': {
+      const q = String(tool.input.query ?? '');
+      return `${tool.name}: "${q.length > 48 ? `${q.slice(0, 48)}…` : q}"`;
+    }
+    case 'explainSelection':
+      return tool.name;
+    default:
+      return tool.name;
+  }
+}
+
+function buildDawToolContext(): DawToolContext {
+  return {
+    getProject: () => useAppStore.getState().currentProject,
+    updateProject: (updater, options) => useAppStore.getState().updateProject(updater, options),
+    addTrack: (request) => useAppStore.getState().addTrack(request),
+    exportStems: async (format) => {
+      const project = useAppStore.getState().currentProject;
+      if (!project) return 'No project loaded.';
+      const stemFmt: 'wav24' | 'mp3' | 'flac' =
+        format === 'mp3' ? 'mp3' : format === 'flac' ? 'flac' : 'wav24';
+      const masterFmt: 'wav' | 'mp3' | 'flac' =
+        format === 'mp3' ? 'mp3' : format === 'flac' ? 'flac' : 'wav';
+
+      const result = await getDesktopApi().project.exportProject(project, {
+        stems: true,
+        master: true,
+        stemFormat: stemFmt,
+        masterFormat: masterFmt
+      });
+      return result.success ? `${result.message}` : result.error ?? 'Export failed';
+    },
+    getSelectedClipIds: () => useAppStore.getState().selectedClipIds
+  };
+}
+
+async function tryAnthropicCopilotWithTools(
+  displayPrompt: string,
+  snapshot: MusicProject,
+  nextMessages: ChatMessage[],
+  copilotFirstUserTurn: string = displayPrompt
+): Promise<boolean> {
+  const api = getDesktopApi();
+  if (!hasElectronBridge() || typeof api.ai.copilotRound !== 'function') {
+    return false;
+  }
+
+  const userIdx = copilotAnthropicMessages.length;
+  copilotAnthropicMessages.push({ role: 'user', content: copilotFirstUserTurn });
+
+  let streamUnsub: (() => void) | undefined;
+  let fullExplanation = '';
+  try {
+    let roundStreamBuf = '';
+
+    streamUnsub = api.ai.onCopilotStream((ev) => {
+      if (ev.type === 'text_delta') {
+        roundStreamBuf += ev.text;
+        const merged = [fullExplanation, roundStreamBuf].filter(Boolean).join('\n\n').trim();
+        useAppStore.setState({
+          copilotStreamText: merged || null,
+          copilotAwaitingFirstToken: false
+        });
+      }
+    });
+
+    let lastModel = COPILOT_DISPLAY_MODEL;
+    const allToolCards: CopilotToolCard[] = [];
+    const maxRounds = 18;
+
+    for (let round = 0; round < maxRounds; round += 1) {
+      const projectNow = useAppStore.getState().currentProject ?? snapshot;
+
+      roundStreamBuf = '';
+      useAppStore.setState({
+        generationStage: 'interpreting',
+        copilotToolsWorking: true,
+        copilotAwaitingFirstToken: true,
+        copilotStreamText: fullExplanation || null,
+        statusLine: round === 0 ? 'Copilot is thinking…' : 'Copilot is continuing…'
+      });
+
+      const roundResult = await api.ai.copilotRound(projectNow, copilotAnthropicMessages);
+
+      if (!roundResult.success || !roundResult.data) {
+        copilotAnthropicMessages.splice(userIdx);
+        return false;
+      }
+
+      const { stopReason, assistantText, toolUses, model } = roundResult.data;
+      if (typeof model === 'string' && model.length > 0) {
+        lastModel = model;
+      }
+
+      const mergedAssistant = [assistantText, roundStreamBuf].filter(Boolean).join('\n\n').trim();
+      fullExplanation = [fullExplanation, mergedAssistant].filter(Boolean).join('\n\n').trim();
+
+      useAppStore.setState({
+        copilotStreamText: fullExplanation || null,
+        copilotAwaitingFirstToken: false,
+        copilotActiveToolCards: [...allToolCards]
+      });
+
+      copilotAnthropicMessages.push({ role: 'assistant', content: roundResult.data.content });
+
+      if (stopReason === 'tool_use' && toolUses.length > 0) {
+        const ctx = buildDawToolContext();
+
+        for (const tu of toolUses) {
+          allToolCards.push({
+            id: tu.id,
+            toolName: tu.name,
+            label: formatCopilotToolLabel(tu, useAppStore.getState().currentProject ?? projectNow),
+            status: 'running'
+          });
+        }
+        useAppStore.setState({ copilotActiveToolCards: [...allToolCards], copilotToolsWorking: true });
+
+        const strings: string[] = [];
+        for (const tu of toolUses) {
+          try {
+            strings.push(await executeDawTool(tu.name, tu.input, ctx));
+            const card = allToolCards.find((c) => c.id === tu.id);
+            if (card) card.status = 'done';
+          } catch (err) {
+            strings.push(err instanceof Error ? err.message : 'Tool error');
+            const card = allToolCards.find((c) => c.id === tu.id);
+            if (card) card.status = 'error';
+          }
+          useAppStore.setState({ copilotActiveToolCards: [...allToolCards] });
+        }
+
+        copilotAnthropicMessages.push({ role: 'user', content: toolResultsForInvocations(toolUses, strings) });
+        continue;
+      }
+
+      break;
+    }
+
+    const projectAfter = useAppStore.getState().currentProject ?? snapshot;
+    const diffLines = summarizeProjectDelta(snapshot, projectAfter);
+
+    projectHistory.execute(
+      snapshotCommand(createHistoryLabelFromPrompt(displayPrompt), snapshot, projectAfter),
+      snapshot
+    );
+
+    useAppStore.setState((state) => ({
+      messages: [
+        ...nextMessages,
+        {
+          id: crypto.randomUUID(),
+          role: 'assistant',
+          content: fullExplanation || 'Done.',
+          createdAt: new Date().toISOString(),
+          ...(allToolCards.length > 0 ? { copilotToolCards: [...allToolCards] } : {}),
+          ...(diffLines.length > 0 ? { projectDiffSummary: diffLines } : {})
+        }
+      ],
+      isDirty: true,
+      generationStage: 'ready',
+      lastPrompt: displayPrompt,
+      lastAIResponse: {
+        actions: [],
+        affectedBars: [],
+        affectedTracks: [],
+        changes: [],
+        explanation: fullExplanation || 'Done.',
+        provider: 'anthropic',
+        model: lastModel
+      },
+      statusLine: 'Copilot finished.'
+    }));
+
+    return true;
+  } catch {
+    copilotAnthropicMessages.splice(userIdx);
+    return false;
+  } finally {
+    streamUnsub?.();
+    useAppStore.setState({
+      copilotStreamText: null,
+      copilotAwaitingFirstToken: false,
+      copilotToolsWorking: false,
+      copilotActiveToolCards: []
+    });
+  }
+}
+
 async function executePrompt(prompt: string): Promise<void> {
   const api = getDesktopApi();
-  const nextMessages = [...useAppStore.getState().messages, createMessage('user', prompt)];
+
+  const webDirectiveQuery = parseAtWebDirective(prompt);
+  let augmentedPromptForLlm = prompt;
+  const webExtras: Partial<Pick<ChatMessage, 'webSearchResults' | 'webSearchQuery' | 'webSearchError'>> = {};
+
+  if (webDirectiveQuery) {
+    const searchRes = await api.webSearch(webDirectiveQuery);
+    webExtras.webSearchQuery = webDirectiveQuery;
+    webExtras.webSearchResults = searchRes.results ?? [];
+    if (typeof searchRes.error === 'string' && searchRes.error.length > 0) {
+      webExtras.webSearchError = searchRes.error;
+    }
+
+    const passError =
+      typeof searchRes.error === 'string' &&
+      searchRes.error.length > 0 &&
+      (searchRes.results?.length ?? 0) === 0
+        ? searchRes.error
+        : undefined;
+    augmentedPromptForLlm = buildPromptWithWebResults(
+      prompt,
+      webDirectiveQuery,
+      searchRes.results ?? [],
+      passError
+    );
+  }
+
+  const nextMessages = [
+    ...useAppStore.getState().messages,
+    createMessage('user', prompt, webDirectiveQuery ? webExtras : undefined)
+  ];
   let snapshotForUndo: MusicProject | null = null;
 
   useAppStore.setState({
@@ -588,7 +905,7 @@ async function executePrompt(prompt: string): Promise<void> {
 
     if (!useAppStore.getState().currentProject) {
       await useAppStore.getState().setCurrentProject(project);
-      projectHistory.reset(project, 'New project');
+      projectHistory.reset();
     }
 
     const snapshot = useAppStore.getState().currentProject;
@@ -610,7 +927,6 @@ async function executePrompt(prompt: string): Promise<void> {
     }
 
     if (route.kind !== 'delegate_llm') {
-      projectHistory.pushState(snapshot);
       useTimelineStore.getState().beginAiHighlight();
       useAppStore.setState({
         generationStage: 'applying',
@@ -633,7 +949,6 @@ async function executePrompt(prompt: string): Promise<void> {
         });
 
         await useAppStore.getState().setCurrentProject(result.project);
-        projectHistory.replaceCurrent(result.project, createHistoryLabelFromPrompt(prompt));
         useTimelineStore.getState().endAiHighlight();
 
         if (result.transport === 'play' && !useAppStore.getState().audioState.isPlaying) {
@@ -657,7 +972,6 @@ async function executePrompt(prompt: string): Promise<void> {
         });
         return;
       } catch (localErr) {
-        projectHistory.discardLastUndoPointIfUnchanged();
         useTimelineStore.getState().clearAiHighlight();
         const msg = localErr instanceof Error ? localErr.message : 'Command failed.';
         const retryable = route.kind === 'regenerate_bass' || route.kind === 'add_melody_instrument';
@@ -699,9 +1013,17 @@ async function executePrompt(prompt: string): Promise<void> {
       }
     }
 
-    projectHistory.pushState(snapshot);
+    if (route.kind === 'delegate_llm') {
+      useTimelineStore.getState().beginAiHighlight();
+      const copilotHandled = await tryAnthropicCopilotWithTools(prompt, snapshot, nextMessages, augmentedPromptForLlm);
+      if (copilotHandled) {
+        useTimelineStore.getState().endAiHighlight();
+        return;
+      }
+      useTimelineStore.getState().clearAiHighlight();
+    }
 
-    const interpretation = await api.ai.interpretPrompt(prompt, project);
+    const interpretation = await api.ai.interpretPrompt(augmentedPromptForLlm, project);
 
     if (!interpretation.success || interpretation.data === null) {
       projectHistory.discardLastUndoPointIfUnchanged();
@@ -754,7 +1076,6 @@ async function executePrompt(prompt: string): Promise<void> {
       console.log('[AI Pipeline] createProject called', createdProject);
       console.log('[AI Pipeline] createProject track count:', createdProject.tracks.length);
       await useAppStore.getState().setCurrentProject(createdProject);
-      projectHistory.replaceCurrent(createdProject, 'AI song project');
       project = createdProject;
     } else {
       useTimelineStore.getState().beginAiHighlight();
@@ -762,7 +1083,8 @@ async function executePrompt(prompt: string): Promise<void> {
 
     const execution = executeAIPlan(project, validated.actions, {
       historyLabel: createHistoryLabelFromPrompt(prompt),
-      userPrompt: prompt
+      userPrompt: prompt,
+      recordHistory: false
     });
     const nextProject = execution.project;
     console.log('[AppStore] executeAIPlan result:');
@@ -771,7 +1093,6 @@ async function executePrompt(prompt: string): Promise<void> {
     for (const track of (nextProject?.tracks ?? [])) {
       console.log(`    - ${track.name} (${track.type})`);
     }
-    projectHistory.replaceCurrent(nextProject, createHistoryLabelFromPrompt(prompt));
 
     useAppStore.setState({
       generationStage: 'generating',
@@ -786,6 +1107,10 @@ async function executePrompt(prompt: string): Promise<void> {
     });
 
     await useAppStore.getState().setCurrentProject(project);
+    projectHistory.execute(
+      snapshotCommand(createHistoryLabelFromPrompt(prompt), snapshot, project),
+      snapshot
+    );
     useTimelineStore.getState().endAiHighlight();
 
     const finalizedResponse = finalizeAIResponse(interpretation.data, project, rejectionNote);
@@ -818,7 +1143,13 @@ async function executePrompt(prompt: string): Promise<void> {
       statusLine: errMsg
     });
   } finally {
-    useAppStore.setState({ isGenerating: false });
+    useAppStore.setState({
+      isGenerating: false,
+      copilotStreamText: null,
+      copilotAwaitingFirstToken: false,
+      copilotToolsWorking: false,
+      copilotActiveToolCards: []
+    });
   }
 }
 
@@ -850,8 +1181,35 @@ export const useAppStore = create<AppState>((set, get) => ({
   lastAIResponse: null,
   lastPrompt: null,
   messages: INITIAL_MESSAGES,
+  selectedClipIds: new Set<string>(),
   statusLine: 'Ready for the first prompt.',
   waveformCache: {},
+  missingAssets: null,
+  versionHistoryOpen: false,
+  exportDialogOpen: false,
+  copilotStreamText: null,
+  copilotAwaitingFirstToken: false,
+  copilotToolsWorking: false,
+  copilotActiveToolCards: [],
+  midiCopilotSettings: {
+    enabled: true,
+    aggressiveness: 'balanced'
+  },
+  isMixerOpen: false,
+  toggleMixer: () => {
+    set((s) => ({ isMixerOpen: !s.isMixerOpen }));
+  },
+  async setMidiCopilotSettings(partial) {
+    if (hasElectronBridge()) {
+      await getDesktopApi().features.setMidiCopilot(partial);
+    }
+    set((state) => ({
+      midiCopilotSettings: {
+        ...state.midiCopilotSettings,
+        ...partial
+      }
+    }));
+  },
   async initializeApp() {
     set({ isInitializing: true });
 
@@ -906,6 +1264,15 @@ export const useAppStore = create<AppState>((set, get) => ({
       });
     }
 
+    if (hasElectronBridge()) {
+      if (!hasAssetsMissingSubscription) {
+        hasAssetsMissingSubscription = true;
+        getDesktopApi().project.onAssetsMissing((items) => {
+          set({ missingAssets: items });
+        });
+      }
+    }
+
     try {
       const info = await getDesktopApi().app.getInfo();
       set({
@@ -914,6 +1281,39 @@ export const useAppStore = create<AppState>((set, get) => ({
           ? 'Electron bridge connected.'
           : 'Browser fallback mode.'
       });
+
+      if (hasElectronBridge()) {
+        try {
+          const mc = await getDesktopApi().features.getMidiCopilot();
+          set({ midiCopilotSettings: mc });
+        } catch {
+          /* keep defaults */
+        }
+      }
+
+      if (hasElectronBridge()) {
+        const recovery = await getDesktopApi().project.checkAutosaveRecovery();
+
+        if (recovery.success && recovery.data) {
+          const candidate = recovery.data;
+          const yes = window.confirm(
+            `Restore from auto-save for "${candidate.projectName}"?\n\nA newer autosave recovery file was found next to your saved project.`
+          );
+
+          if (yes) {
+            const restored = await getDesktopApi().project.restoreAutosave(candidate.projectPath);
+
+            if (restored.success && restored.data) {
+              await get().setCurrentProject(restored.data);
+              projectHistory.reset(restored.data, 'Restored from autosave');
+              set({
+                isDirty: true,
+                statusLine: 'Project restored from autosave.'
+              });
+            }
+          }
+        }
+      }
     } finally {
       set({ isInitializing: false });
     }
@@ -932,45 +1332,72 @@ export const useAppStore = create<AppState>((set, get) => ({
     const api = getDesktopApi();
     const currentProject = get().currentProject;
 
+    if (action === 'project:export') {
+      if (!currentProject) {
+        set({
+          lastAction: action,
+          statusLine: 'Create or open a project before exporting.'
+        });
+        return;
+      }
+
+      if (!hasElectronBridge()) {
+        set({
+          lastAction: action,
+          isExporting: true,
+          statusLine: 'Browser preview only — exporting a ZIP placeholder.'
+        });
+        try {
+          const result = await api.project.exportProject(currentProject);
+
+          if (result.success) {
+            set({
+              statusLine: result.message
+            });
+
+            if (result.data !== null) {
+              const files = result.data.files;
+              set((state) => ({
+                messages: [
+                  ...state.messages,
+                  createMessage(
+                    'assistant',
+                    `Export complete.\n\n${files.map((filePath) => `- ${filePath}`).join('\n')}`
+                  )
+                ]
+              }));
+            }
+          } else {
+            set({
+              statusLine: result.message
+            });
+          }
+        } catch (error) {
+          set({
+            statusLine: error instanceof Error ? error.message : 'Unexpected desktop bridge error.'
+          });
+        } finally {
+          set({ isExporting: false });
+        }
+        return;
+      }
+
+      set({
+        lastAction: action,
+        exportDialogOpen: true,
+        statusLine: 'Configure audio export.'
+      });
+      return;
+    }
+
     set({
       lastAction: action,
       ...(action === 'project:open' ? { isLoading: true } : {}),
       ...(action === 'project:save' ? { isSaving: true } : {}),
-      ...(action === 'project:export' ? { isExporting: true } : {}),
       statusLine: `Running ${action.replace('project:', '').replace('-', ' ')}...`
     });
 
     try {
-      if (action === 'project:export') {
-        const result = await api.project.exportProject(currentProject as MusicProject);
-
-        if (result.success) {
-          set({
-            statusLine: result.message
-          });
-
-          if (result.data !== null) {
-            const exportResult: ExportProjectResult = result.data;
-
-            set((state) => ({
-              messages: [
-                ...state.messages,
-                createMessage(
-                  'assistant',
-                  `Export complete.\n\n${exportResult.files.map((filePath) => `- ${filePath}`).join('\n')}`
-                )
-              ]
-            }));
-          }
-        } else {
-          set({
-            statusLine: result.message
-          });
-        }
-
-        return;
-      }
-
       if (action === 'audio:import') {
         const importResult = await useAudioImportStore.getState().importAudio();
 
@@ -1002,11 +1429,11 @@ export const useAppStore = create<AppState>((set, get) => ({
         });
 
         if (action === 'project:new') {
-          projectHistory.reset(result.data, 'New project');
+          projectHistory.reset();
         }
 
         if (action === 'project:open') {
-          projectHistory.reset(result.data, `Opened ${result.data.name}`);
+          projectHistory.reset();
         }
 
         if (action === 'project:save') {
@@ -1014,6 +1441,7 @@ export const useAppStore = create<AppState>((set, get) => ({
             result.data,
             projectHistory.getState().current?.label ?? `Saved ${result.data.name}`
           );
+          void pushProjectThumbnail(result.data);
         }
       } else {
         set({
@@ -1099,7 +1527,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       }
     }
     set({
-      currentProject: structuredClone(normalizedProject) as MusicProject
+      currentProject: structuredClone(normalizedProject) as MusicProject,
+      selectedClipIds: new Set()
     });
     
     console.log('[AppStore] Final state verification:');
@@ -1153,10 +1582,10 @@ export const useAppStore = create<AppState>((set, get) => ({
       ...updatedProject,
       updatedAt: new Date().toISOString()
     };
-
+    
     if (!(options?.skipHistory ?? false)) {
-      projectHistory.pushState(project);
-      projectHistory.replaceCurrent(nextProject, options?.historyLabel ?? 'Project updated');
+      const cmd = snapshotCommand(options?.historyLabel ?? 'Project updated', baseProject, nextProject);
+      projectHistory.execute(cmd, baseProject);
     }
 
     set({
@@ -1167,7 +1596,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         : { statusLine: options?.statusLine ?? 'Project updated.' })
     });
 
-    const audioReady =
+      const audioReady =
       get().audioState.isReady && get().audioState.lastLoadedProjectId === nextProject.id;
     const mixerOnly = audioReady && isMixerOnlyProjectChange(baseProject, nextProject);
 
@@ -1176,6 +1605,9 @@ export const useAppStore = create<AppState>((set, get) => ({
     } else {
       await reloadAudio(nextProject);
     }
+
+    scheduleDebouncedAutosave(nextProject);
+
     return true;
   },
   async addTrack(request = 'other') {
@@ -1184,19 +1616,21 @@ export const useAppStore = create<AppState>((set, get) => ({
     const nextTrack = createTrack(config);
 
     if (!get().currentProject) {
-      const project = createProject({ name: 'Untitled Project' });
+      const blueprint = createProject({ name: 'Untitled Project' });
       const nextProject = {
-        ...project,
+        ...blueprint,
         tracks: [nextTrack]
       };
 
+      const cmd = snapshotCommand(`Added ${nextTrack.name}`, blueprint, nextProject);
+      const after = projectHistory.execute(cmd, blueprint);
+
       set({
-        currentProject: nextProject,
+        currentProject: after,
         isDirty: true,
         statusLine: `Added ${nextTrack.name}.`
       });
-      projectHistory.replaceCurrent(nextProject, `Added ${nextTrack.name}`);
-      await reloadAudio(nextProject);
+      await reloadAudio(after);
       return;
     }
 
@@ -1334,6 +1768,10 @@ export const useAppStore = create<AppState>((set, get) => ({
           statusLine: options?.silent ? 'Autosave complete.' : result.message
         });
 
+        if (!options?.silent) {
+          void pushProjectThumbnail(result.data);
+        }
+
         return true;
       }
 
@@ -1389,9 +1827,6 @@ export const useAppStore = create<AppState>((set, get) => ({
   async toggleClipEditorPlayback(project, track, clip) {
     try {
       await audioEngine.init();
-      if (!get().audioState.isReady) {
-        await reloadAudio(project);
-      }
       if (!get().audioState.isPlaying && audioEngine.canResumeClipPreview(clip.id)) {
         set({ statusLine: 'Resuming clip preview...' });
         await audioEngine.resumeContext();
@@ -1425,7 +1860,12 @@ export const useAppStore = create<AppState>((set, get) => ({
     audioEngine.seek(bar);
   },
   async undo() {
-    const previousProject = projectHistory.undo();
+    const cur = get().currentProject;
+    if (!cur) {
+      set({ statusLine: 'Nothing to undo.' });
+      return;
+    }
+    const previousProject = projectHistory.undo(cur);
 
     if (!previousProject) {
       set({ statusLine: 'Nothing to undo.' });
@@ -1435,11 +1875,17 @@ export const useAppStore = create<AppState>((set, get) => ({
     await get().setCurrentProject(previousProject);
     set({
       isDirty: true,
+      selectedClipIds: new Set(),
       statusLine: `Undid change. ${projectHistory.getState().current?.label ?? 'Previous state restored.'}`
     });
   },
   async redo() {
-    const nextProject = projectHistory.redo();
+    const cur = get().currentProject;
+    if (!cur) {
+      set({ statusLine: 'Nothing to redo.' });
+      return;
+    }
+    const nextProject = projectHistory.redo(cur);
 
     if (!nextProject) {
       set({ statusLine: 'Nothing to redo.' });
@@ -1449,6 +1895,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     await get().setCurrentProject(nextProject);
     set({
       isDirty: true,
+      selectedClipIds: new Set(),
       statusLine: `Redid change. ${projectHistory.getState().current?.label ?? 'Next state restored.'}`
     });
   },
@@ -1464,7 +1911,48 @@ export const useAppStore = create<AppState>((set, get) => ({
         return;
       }
 
+      if (action === 'project:version-history') {
+        set({ versionHistoryOpen: true });
+        return;
+      }
+
       void get().runProjectAction(action);
+    });
+  },
+  setVersionHistoryOpen(open) {
+    set({ versionHistoryOpen: open });
+  },
+  setExportDialogOpen(open) {
+    set({ exportDialogOpen: open });
+  },
+  dismissMissingAssets() {
+    set({ missingAssets: null });
+  },
+  selectOneClip(clipId, trackId = null) {
+    useTimelineStore.setState({ selectedTrackId: trackId });
+    set({
+      selectedClipIds: clipId ? new Set([clipId]) : new Set()
+    });
+  },
+  toggleClipInSelection(clipId) {
+    set((s) => {
+      const next = new Set(s.selectedClipIds);
+      if (next.has(clipId)) {
+        next.delete(clipId);
+      } else {
+        next.add(clipId);
+      }
+      return { selectedClipIds: next };
+    });
+  },
+  clearClipSelection() {
+    set({ selectedClipIds: new Set() });
+  },
+  applyMarqueeClipSelection(clipIds, additive) {
+    set((s) => {
+      const next = additive ? new Set(s.selectedClipIds) : new Set<string>();
+      clipIds.forEach((id) => next.add(id));
+      return { selectedClipIds: next };
     });
   },
   getWaveformForTrack(trackId) {
