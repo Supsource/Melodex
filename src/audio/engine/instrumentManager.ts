@@ -1,3 +1,4 @@
+import { GM_DRUM_CHANNEL_ENTRY, resolveSf3MelodicProgram } from '@common/instruments';
 import type { TrackType } from '@common/types';
 import {
   getInstrumentDefinition,
@@ -55,6 +56,8 @@ export interface SynthesizedVoice extends ManagedInstrument {
 export interface InstrumentRequest {
   channel?: number;
   trackType?: TrackType;
+  /** When set (melodic), overrides registry program for soundfont program change. */
+  gmProgram?: number;
 }
 
 const loadedInstruments = new WeakMap<BaseAudioContext, Map<string, Promise<ManagedInstrument>>>();
@@ -246,7 +249,7 @@ class InstrumentManager {
     const context = getNativeAudioContext();
     const cache = instrumentCacheForContext(context);
     const channel = request?.channel ?? 0;
-    const cacheKey = `${channel}:${instrumentId}:${request?.trackType ?? 'track'}`;
+    const cacheKey = `${channel}:${instrumentId}:${request?.trackType ?? 'track'}:${request?.gmProgram ?? 'x'}`;
 
     const cached = cache.get(cacheKey);
     if (cached) {
@@ -306,16 +309,31 @@ class InstrumentManager {
     }
 
     const resolved = resolveInstrumentCategory(instrumentId, request?.trackType);
+    const soundfontProgramNumber = resolved.isPercussion
+      ? GM_DRUM_CHANNEL_ENTRY.gmProgram
+      : resolveSf3MelodicProgram(request?.gmProgram ?? resolved.programNumber);
+
+    if (resolved.isPercussion && resolved.programNumber !== GM_DRUM_CHANNEL_ENTRY.gmProgram) {
+      if (import.meta.env?.DEV) {
+        console.warn('[InstrumentManager] Percussion registry programNumber != GM drum entry; using GM channel kit', {
+          instrumentId,
+          registryProgram: resolved.programNumber,
+          gmDrumProgram: GM_DRUM_CHANNEL_ENTRY.gmProgram
+        });
+      }
+    }
+
     console.info(`[InstrumentManager] Resolving instrument "${instrumentId}" → SOUNDFONT`, {
       instrumentId,
       channel,
       trackType: request?.trackType,
       category: resolved.category,
-      programNumber: resolved.programNumber,
+      programNumber: soundfontProgramNumber,
+      registryProgramNumber: resolved.programNumber,
       isPercussion: resolved.isPercussion
     });
     const nextInstrument = soundfontEngine
-      .getInstrument(resolved.programNumber, {
+      .getInstrument(soundfontProgramNumber, {
         channel,
         isPercussion: resolved.isPercussion
       })
@@ -335,7 +353,7 @@ class InstrumentManager {
 
   private getCacheKey(instrumentId: InstrumentId, request?: InstrumentRequest): string {
     const channel = request?.channel ?? 0;
-    return `${channel}:${instrumentId}:${request?.trackType ?? 'track'}`;
+    return `${channel}:${instrumentId}:${request?.trackType ?? 'track'}:${request?.gmProgram ?? 'x'}`;
   }
 
   private disposeSynthesized(cacheKey: string): void {
