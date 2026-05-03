@@ -1,6 +1,6 @@
-import { clipStart0 } from './midiViewLayout';
+import { clipStart0, filterValidNotes } from './midiViewLayout';
 import { getClipLength } from './project';
-import type { Clip, MidiNoteEvent } from './types';
+import type { Clip, MidiClip, MidiNoteEvent } from './types';
 
 /** Aligns with `clipVisibleNotes` / clip editor visibility (half-open clip window on the timeline bar axis). */
 const CLIP_TIME_EPS = 1e-4;
@@ -35,4 +35,9 @@ export function attackReleaseBarsInClipWindow(
     return null;
   }
   return { attackBars, releaseBars };
+}
+
+/** True if the clip has at least one valid note whose onset lies inside the clip window (same rule as the piano roll / audio schedule). */
+export function clipHasTimelineNotes(clip: MidiClip): boolean {
+  return filterValidNotes(clip.notes).some((n) => isMidiNoteAudibleInClip(clip, n));
 }
