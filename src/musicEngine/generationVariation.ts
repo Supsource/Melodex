@@ -15,6 +15,7 @@ import type { ArrangementSection, AudioInstrumentId, CoreStyle, MusicStyle, Trac
 import { createInstrumentPlan, getInstrumentById, type InstrumentEntry } from './instrumentPlanner';
 import { getChordStyle } from '../music/genreTemplates';
 import { selectProgression, convertRomanToChord, type ChordQuality } from '../music/chordLibrary';
+import { generateChordProgression as buildSymbolicRichProgression } from '../music/productionMidi';
 
 export type GenerationStyle = MusicStyle;
 
@@ -126,6 +127,33 @@ export function pickChordProgression(
   token: string,
   style: GenerationStyle
 ): string[] {
+  const richRoll = (hashStr(`${token}:rich-symbolic-prog`) >>> 0) / 4294967296;
+  if (
+    richRoll < 0.36 &&
+    (style === 'lofi' ||
+      style === 'ambient' ||
+      style === 'jazz' ||
+      style === 'edm' ||
+      style === 'cinematic' ||
+      style === 'hiphop')
+  ) {
+    const pool =
+      style === 'cinematic' || style === 'jazz'
+        ? isMinor
+          ? 'lofi'
+          : 'emotional'
+        : 'auto';
+    const rich = buildSymbolicRichProgression(
+      tonicNote,
+      isMinor,
+      `${token}:sym-prog:${style}`,
+      pool === 'auto' ? 'auto' : pool
+    );
+    if (rich.length > 0) {
+      return [...rich];
+    }
+  }
+
   const useTemplateSystem = makeChordSourceDecision(token);
 
   if (useTemplateSystem) {
