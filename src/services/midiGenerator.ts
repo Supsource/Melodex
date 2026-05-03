@@ -14,7 +14,7 @@ import type {
   TrackType,
   TrackMidiData
 } from '../common/types';
-import { syncClipFields } from '../common/clips';
+import { barsToTicks, midiChannelForTrackType, rebaseClipNotesToClipStart, rebaseNoteTicksToClip, syncClipFields } from '../common/clips';
 import { getTrackClips } from '../common/tracks';
 import { defaultInstrumentForTrackType } from '../common/audio';
 import {
@@ -985,7 +985,17 @@ function nextStableNoteEntityId(kind: string, ...keyParts: Array<string | number
 
 function note(midi: number, time: number, duration: number, velocity: number): MidiNoteEvent {
   const stable = nextStableNoteEntityId('n', midi, time, velocity);
-  return { id: stable, midi, pitch: midiToPitch(midi), time, duration, velocity: clamp(velocity, 0.12, 1) };
+  return {
+    id: stable,
+    midi,
+    pitch: midi,
+    time,
+    duration,
+    velocity: clamp(velocity, 0.12, 1),
+    startTick: barsToTicks(time),
+    durationTicks: Math.max(1, barsToTicks(duration)),
+    channel: 0
+  };
 }
 
 export function clampGeneratedClipsNoteRange(
@@ -1000,7 +1010,7 @@ export function clampGeneratedClipsNoteRange(
     ...clip,
     notes: clip.notes.map((n) => {
       const midi = clamp(n.midi, minNote, maxNote);
-      return midi === n.midi ? n : { ...n, midi, pitch: midiToPitch(midi) };
+      return midi === n.midi ? n : { ...n, midi, pitch: midi };
     })
   }));
 }
@@ -1801,8 +1811,14 @@ function sectionState(base: TrackGenerationState, section: ArrangementSection, p
   };
 }
 
-function createClip(section: ArrangementSectionConfig, pattern: string, notes: MidiNoteEvent[]): MidiClip {
+function createClip(
+  section: ArrangementSectionConfig,
+  pattern: string,
+  notes: MidiNoteEvent[],
+  midiChannel: number
+): MidiClip {
   _midiClipUid += 1;
+  const rebased = rebaseClipNotesToClipStart(notes, section.barStart, midiChannel);
   return syncClipFields({
     id: hashStableMidiId(`${_genToken}:clip:${_midiClipUid}:${section.barStart}:${section.section}:${pattern}`),
     trackId: '',
@@ -1811,7 +1827,7 @@ function createClip(section: ArrangementSectionConfig, pattern: string, notes: M
     lengthBars: section.barLength,
     section: section.section,
     pattern,
-    notes,
+    notes: rebased,
     updatedAt: '1970-01-01T00:00:00.000Z'
   });
 }
@@ -1839,11 +1855,16 @@ function anchorStripLocalNotesToTimeline(section: ArrangementSectionConfig, note
   if (mx + delta > anchorBar + section.barLength + tol) {
     return notes;
   }
-  return notes.map((n, i) => ({
-    ...n,
-    id: nextStableNoteEntityId('anch', Number((n.time + delta).toFixed(5)), n.midi, i),
-    time: Number((n.time + delta).toFixed(5))
-  }));
+  return notes.map((n, i) =>
+    rebaseNoteTicksToClip(
+      {
+        ...n,
+        id: nextStableNoteEntityId('anch', Number((n.time + delta).toFixed(5)), n.midi, i),
+        time: Number((n.time + delta).toFixed(5))
+      },
+      section.barStart
+    )
+  );
 }
 
 function tileLoopPatternAcrossSection(
@@ -1866,12 +1887,17 @@ function tileLoopPatternAcrossSection(
       }
 
       const maxDuration = Math.max(0.05, sectionEnd - nextTime);
-      result.push({
-        ...src,
-        id: nextStableNoteEntityId('tile', nextTime, src.midi, loopStart),
-        time: nextTime,
-        duration: Math.max(0.05, Math.min(src.duration, maxDuration))
-      });
+      result.push(
+        rebaseNoteTicksToClip(
+          {
+            ...src,
+            id: nextStableNoteEntityId('tile', nextTime, src.midi, loopStart),
+            time: nextTime,
+            duration: Math.max(0.05, Math.min(src.duration, maxDuration))
+          },
+          section.barStart
+        )
+      );
     }
   }
 
@@ -2577,7 +2603,7 @@ function buildLeadPhrase(
         60,
         84
       );
-      lastNote.pitch = midiToPitch(lastNote.midi);
+      lastNote.pitch = lastNote.midi;
       if (phraseLength >= 2) {
         lastNote.duration = clamp(lastNote.duration * 1.35, 0.18, 2.75);
       }
@@ -4842,7 +4868,7 @@ function humanizeClipNotes(track: Track, section: ArrangementSectionConfig, stat
               ? 'trap'
               : 'none';
 
-  const humanized = humanizeMidi(notes, {
+  const humanized = humanizeMidi(notes as any, {
     trackType: track.type,
     bpm,
     seed,
@@ -4851,7 +4877,7 @@ function humanizeClipNotes(track: Track, section: ArrangementSectionConfig, stat
     arrangementSection: section.section
   });
   const grooveSeed = `${_genToken}:${track.id}:${section.section}`;
-  const swung = applyGroove(humanized, state.genre, grooveSeed);
+  const swung = applyGroove(humanized as any, state.genre, grooveSeed) as unknown as MidiNoteEvent[];
   /** AI paths only: tighten timing toward sixteenth-note grid without killing human feel. */
   return applyAiQuantizeStrength(swung, state.beatsPerBar, DEFAULT_AI_QUANTIZE_STRENGTH);
 }
@@ -5071,7 +5097,7 @@ function buildSectionClip(
 
   const loopBars = getLoopLength(`${realismSeed}:loop`);
   const loopedNotes = buildLoopedSectionNotes(rawNotes, section, loopBars);
-  const droppedNotes = applyDropouts(loopedNotes, section.section, `${realismSeed}:dropout`, track.type);
+  const droppedNotes = applyDropouts(loopedNotes as any, section.section, `${realismSeed}:dropout`, track.type) as unknown as MidiNoteEvent[];
   let notes = humanizeClipNotes(track, section, state, droppedNotes);
 
   if (notes.length === 0) {
@@ -5092,7 +5118,7 @@ function buildSectionClip(
   console.log(`[MidiGenerator] Generated ${notes.length} notes for "${track.name}" (${track.type}) in ${section.section}`);
 
   return syncClipFields({
-    ...createClip(section, pattern, notes),
+    ...createClip(section, pattern, notes, midiChannelForTrackType(track.type)),
     trackId: track.id
   });
   } finally {
@@ -5425,8 +5451,10 @@ function applyMidiPatchDetailed(
     }
   }
 
+  const sorted = sortPatchedNotes(notes);
+  const tickAligned = sorted.map((n) => rebaseNoteTicksToClip(n, bounds.startBar));
   return {
-    notes: sortPatchedNotes(notes),
+    notes: tickAligned,
     stats: {
       notesAdded,
       notesRemoved,

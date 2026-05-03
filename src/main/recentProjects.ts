@@ -7,6 +7,7 @@ import type { ProjectMeta } from '../common/types';
 
 const RECENT_PROJECTS_FILE = 'recent-projects.json';
 const MAX_RECENT_PROJECTS = 10;
+const THUMBNAILS_SUBDIR = 'thumbnails';
 
 interface RecentProjectsData {
   projects: ProjectMeta[];
@@ -62,6 +63,27 @@ export async function addRecentProject(project: ProjectMeta): Promise<ProjectMet
 export async function removeRecentProject(projectId: string): Promise<ProjectMeta[]> {
   const recent = await loadRecentProjects();
   const updated = recent.filter((p) => p.id !== projectId);
+  await saveRecentProjects(updated);
+  return updated;
+}
+
+export async function saveThumbnailBuffer(projectId: string, buffer: Buffer): Promise<string> {
+  const dir = join(app.getPath('userData'), THUMBNAILS_SUBDIR);
+  await mkdir(dir, { recursive: true });
+  const filename = `${projectId}_thumb.png`;
+  const fullPath = join(dir, filename);
+  await writeFile(fullPath, buffer);
+  return fullPath;
+}
+
+export async function attachThumbnailToRecent(projectId: string, thumbnailPath: string): Promise<ProjectMeta[]> {
+  const recent = await loadRecentProjects();
+  const ix = recent.findIndex((p) => p.id === projectId);
+  if (ix === -1) {
+    return recent;
+  }
+  const updated = [...recent];
+  updated[ix] = { ...updated[ix]!, thumbnailPath };
   await saveRecentProjects(updated);
   return updated;
 }

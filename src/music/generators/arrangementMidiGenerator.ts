@@ -5,7 +5,8 @@
  * Generates clips for each section with variations, transitions, and automation.
  */
 
-import type { ArrangementSection, Clip, JsonValue, MidiNoteEvent, Track, MusicProject } from '../../common/types';
+import { genNotesToClipTickNotes, midiChannelForTrackType } from '../../common/clips';
+import type { ArrangementSection, Clip, JsonValue, MidiGenNote, Track, MusicProject } from '../../common/types';
 import type { RuleNote, TheoryChord } from '../musicTheory';
 import {
   generateArrangement,
@@ -158,7 +159,7 @@ function generateDrumsClip(
   const variationType = selectVariation(blockIndex % 4, 4, block.section, `${seed}:${blockIndex}`);
   const variation = getDrumVariation(variationType, `${seed}:var:${blockIndex}`);
   
-  const notes: MidiNoteEvent[] = [];
+  const notes: MidiGenNote[] = [];
   const { kick, snare, hat } = getDrumPatterns(variationType, genre);
   
   // Generate kick
@@ -167,7 +168,6 @@ function generateDrumsClip(
       const time = block.startBar + beat.position + i * beat.spacing + variation.timing;
       notes.push({
         id: `kick:${time}`,
-        pitch: 'C1',
         midi: 36,
         time,
         duration: 0.1,
@@ -182,7 +182,6 @@ function generateDrumsClip(
       const time = block.startBar + beat.position + i * beat.spacing + variation.timing;
       notes.push({
         id: `snare:${time}`,
-        pitch: 'D1',
         midi: 38,
         time,
         duration: 0.1,
@@ -197,7 +196,6 @@ function generateDrumsClip(
       const time = block.startBar + beat.position + i * beat.spacing + variation.timing;
       notes.push({
         id: `hat:${time}`,
-        pitch: 'F#1',
         midi: 42,
         time,
         duration: 0.05,
@@ -216,7 +214,7 @@ function generateDrumsClip(
     barStart: block.startBar,
     barLength: block.bars,
     pattern: `${variationType}`,
-    notes,
+    notes: genNotesToClipTickNotes(notes, block.startBar, midiChannelForTrackType('drums')),
     updatedAt: new Date().toISOString()
   };
 }
@@ -304,7 +302,7 @@ function generateBassClip(
   const variation = getBassVariation(variationType, `${seed}:var`);
   
   const progression = getChordProgression(key, genre, seed);
-  const notes: MidiNoteEvent[] = [];
+  const notes: MidiGenNote[] = [];
   
   let chordIndex = 0;
   const barsPerChord = Math.max(1, Math.floor(block.bars / progression.length));
@@ -322,7 +320,6 @@ function generateBassClip(
       const time = block.startBar + bar + hit;
       notes.push({
         id: `bass:${time}`,
-        pitch: midiToNoteName(root),
         midi: root,
         time,
         duration: 0.25,
@@ -345,7 +342,7 @@ function generateBassClip(
     barStart: block.startBar,
     barLength: block.bars,
     pattern: `${variationType}`,
-    notes,
+    notes: genNotesToClipTickNotes(notes, block.startBar, midiChannelForTrackType('bass')),
     updatedAt: new Date().toISOString()
   };
 }
@@ -363,7 +360,7 @@ function generatePadsClip(
   const intensity = getSectionIntensity(block.section, 0.8, 'medium');
   
   const progression = getChordProgression(key, genre, seed);
-  const notes: MidiNoteEvent[] = [];
+  const notes: MidiGenNote[] = [];
   
   const sustainBars = variationType === 'A' ? 2 : variationType === 'B' ? 1 : variationType === 'C' ? 0.5 : 2;
   
@@ -379,7 +376,6 @@ function generatePadsClip(
       const time = block.startBar + bar;
       notes.push({
         id: `pad:${midi}:${time}`,
-        pitch: midiToNoteName(midi),
         midi,
         time,
         duration: sustainBars,
@@ -400,7 +396,7 @@ function generatePadsClip(
     barStart: block.startBar,
     barLength: block.bars,
     pattern: `${variationType}`,
-    notes,
+    notes: genNotesToClipTickNotes(notes, block.startBar, midiChannelForTrackType('pads')),
     updatedAt: new Date().toISOString()
   };
 }
@@ -418,7 +414,7 @@ function generateLeadClip(
   const intensity = getSectionIntensity(block.section, 0.8, 'medium');
   
   const scale = getScale(key).map(n => n + 12);
-  const notes: MidiNoteEvent[] = [];
+  const notes: MidiGenNote[] = [];
   
   // Generate melody based on variation
   const density = variationType === 'A' ? 0.8 : variationType === 'B' ? 0.6 : variationType === 'C' ? 1.0 : 0.4;
@@ -432,7 +428,6 @@ function generateLeadClip(
       
       notes.push({
         id: `lead:${time}`,
-        pitch: midiToNoteName(midi),
         midi,
         time,
         duration: beatsPerNote * 0.9,
@@ -451,7 +446,7 @@ function generateLeadClip(
     barStart: block.startBar,
     barLength: block.bars,
     pattern: `${variationType}`,
-    notes,
+    notes: genNotesToClipTickNotes(notes, block.startBar, midiChannelForTrackType('lead')),
     updatedAt: new Date().toISOString()
   };
 }
@@ -469,7 +464,7 @@ function generatePianoClip(
   const intensity = getSectionIntensity(block.section, 0.8, 'medium');
   
   const progression = getChordProgression(key, genre, seed);
-  const notes: MidiNoteEvent[] = [];
+  const notes: MidiGenNote[] = [];
   
   let chordIndex = 0;
   const barsPerChord = Math.max(1, Math.floor(block.bars / progression.length));
@@ -491,7 +486,6 @@ function generatePianoClip(
       
       notes.push({
         id: `piano:${time}`,
-        pitch: midiToNoteName(midi),
         midi,
         time,
         duration: 0.4,
@@ -512,7 +506,7 @@ function generatePianoClip(
     barStart: block.startBar,
     barLength: block.bars,
     pattern: `${variationType}`,
-    notes,
+    notes: genNotesToClipTickNotes(notes, block.startBar, midiChannelForTrackType('piano')),
     updatedAt: new Date().toISOString()
   };
 }

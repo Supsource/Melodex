@@ -37,6 +37,10 @@ export function createAppMenu(getWindow: () => BrowserWindow | null): void {
           accelerator: 'CmdOrCtrl+S',
           click: () => dispatchMenuAction('project:save', getWindow())
         },
+        {
+          label: 'Version History…',
+          click: () => dispatchMenuAction('project:version-history', getWindow())
+        },
         { type: 'separator' },
         {
           label: 'Export Stems & Master…',

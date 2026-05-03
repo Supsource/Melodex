@@ -11,14 +11,24 @@ import {
   type ExportRendererProgressPayload,
   type ExportRendererRequest,
   type ExportWriteFileRequest,
+  type ExportRunFffmpegRequest,
+  type ExportRunFffmpegResult,
   IPC_CHANNELS,
   type ElectronBridge,
   type ExportJobProgress,
   type MenuAction,
+  type MissingAssetRef,
   type MusicProject,
   type ProjectMeta,
   type RemixProgressEvent,
-  type AudioImportResult
+  type AudioImportResult,
+  type CopilotApiMessage,
+  type CopilotStreamEvent,
+  type MidiCopilotPredictPayload,
+  type MidiCopilotPredictResult,
+  type MidiCopilotSettings,
+  type WebSearchResponse,
+  type ExportStemTrackProgress
 } from '../src/common/types';
 
 const PRELOAD_DIR = dirname(fileURLToPath(import.meta.url));
@@ -58,17 +68,34 @@ const bridge: ElectronBridge = {
       return new Uint8Array(file);
     }
   },
+  dialog: {
+    openDirectory: (defaultPath?: string | null) =>
+      ipcRenderer.invoke(IPC_CHANNELS.dialogOpenDirectory, defaultPath ?? null) as Promise<string | null>
+  },
   ai: {
     interpretPrompt: (prompt: string, project?: MusicProject) =>
-      ipcRenderer.invoke(IPC_CHANNELS.aiInterpretPrompt, prompt, project)
+      ipcRenderer.invoke(IPC_CHANNELS.aiInterpretPrompt, prompt, project),
+    copilotRound: (project: MusicProject, messages: CopilotApiMessage[]) =>
+      ipcRenderer.invoke(IPC_CHANNELS.aiCopilotRound, project, messages),
+    onCopilotStream: (listener: (event: CopilotStreamEvent) => void) => {
+      const handler = (_event: Electron.IpcRendererEvent, payload: CopilotStreamEvent) => {
+        listener(payload);
+      };
+      ipcRenderer.on(IPC_CHANNELS.aiCopilotStream, handler);
+      return () => {
+        ipcRenderer.removeListener(IPC_CHANNELS.aiCopilotStream, handler);
+      };
+    }
   },
   project: {
     newProject: () => ipcRenderer.invoke(IPC_CHANNELS.projectNew),
     openProject: () => ipcRenderer.invoke(IPC_CHANNELS.projectOpen),
     saveProject: (project: MusicProject) => ipcRenderer.invoke(IPC_CHANNELS.projectSave, project),
+    autoSave: (project: MusicProject) => ipcRenderer.invoke(IPC_CHANNELS.projectAutoSave, project),
     exportProject: (project: MusicProject, options?: Partial<ExportProjectOptions>) =>
       ipcRenderer.invoke(IPC_CHANNELS.projectExport, project, options),
     listRecent: () => ipcRenderer.invoke(IPC_CHANNELS.projectListRecent),
+    removeRecent: (projectId: string) => ipcRenderer.invoke(IPC_CHANNELS.projectRemoveRecent, projectId),
     openProjectPath: (filePath: string) => ipcRenderer.invoke(IPC_CHANNELS.projectOpenPath, filePath),
     openProjectById: (projectId: string) => ipcRenderer.invoke(IPC_CHANNELS.projectOpenById, projectId),
     onExportProgress: (listener: (progress: ExportJobProgress) => void) => {
@@ -81,7 +108,41 @@ const bridge: ElectronBridge = {
       return () => {
         ipcRenderer.removeListener(IPC_CHANNELS.exportProgress, handler);
       };
-    }
+    },
+    onExportStemTrackProgress: (listener: (progress: ExportStemTrackProgress) => void) => {
+      const handler = (_event: Electron.IpcRendererEvent, progress: ExportStemTrackProgress) => {
+        listener(progress);
+      };
+
+      ipcRenderer.on(IPC_CHANNELS.exportStemTrackProgress, handler);
+
+      return () => {
+        ipcRenderer.removeListener(IPC_CHANNELS.exportStemTrackProgress, handler);
+      };
+    },
+    onAssetsMissing: (listener: (items: MissingAssetRef[]) => void) => {
+      const handler = (_event: Electron.IpcRendererEvent, items: MissingAssetRef[]) => {
+        listener(items);
+      };
+
+      ipcRenderer.on(IPC_CHANNELS.projectAssetsMissing, handler);
+
+      return () => {
+        ipcRenderer.removeListener(IPC_CHANNELS.projectAssetsMissing, handler);
+      };
+    },
+    relinkAsset: (projectPath: string, clipId: string, newFilePath: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.projectRelinkAsset, projectPath, clipId, newFilePath),
+    listZipHistory: (projectPath: string) => ipcRenderer.invoke(IPC_CHANNELS.projectListHistory, projectPath),
+    readHistorySnapshot: (projectPath: string, historyFileName: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.projectReadHistorySnapshot, projectPath, historyFileName),
+    saveThumbnail: (projectId: string, pngBytes: Uint8Array) =>
+      ipcRenderer.invoke(IPC_CHANNELS.projectSaveThumbnail, projectId, pngBytes),
+    getThumbnailDataUrl: (absolutePath: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.projectThumbnailDataUrl, absolutePath),
+    checkAutosaveRecovery: () => ipcRenderer.invoke(IPC_CHANNELS.projectCheckAutosaveRecovery),
+    restoreAutosave: (projectPath: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.projectRestoreAutosave, projectPath)
   },
   menu: {
     onAction: (listener: (action: MenuAction) => void) => {
@@ -121,7 +182,9 @@ const bridge: ElectronBridge = {
       ipcRenderer.send(IPC_CHANNELS.exportRendererError, { jobId, message });
     },
     writeFile: (request: ExportWriteFileRequest) =>
-      ipcRenderer.invoke(IPC_CHANNELS.exportWriteFile, request) as Promise<string>
+      ipcRenderer.invoke(IPC_CHANNELS.exportWriteFile, request) as Promise<string>,
+    runFfmpegJob: (request: ExportRunFffmpegRequest) =>
+      ipcRenderer.invoke(IPC_CHANNELS.exportRunFffmpeg, request) as Promise<ExportRunFffmpegResult>
   },
   audio: {
     importFile: () => ipcRenderer.invoke(IPC_CHANNELS.audioImportFile),
@@ -153,7 +216,19 @@ const bridge: ElectronBridge = {
       ipcRenderer.invoke(IPC_CHANNELS.audioResolvePath, relativePath),
     readAudioFile: (relativePath: string) =>
       ipcRenderer.invoke(IPC_CHANNELS.audioReadFile, relativePath)
-  }
+  },
+  midiCopilot: {
+    predict: (payload: MidiCopilotPredictPayload) =>
+      ipcRenderer.invoke(IPC_CHANNELS.midiCopilotPredict, payload) as Promise<MidiCopilotPredictResult>
+  },
+  features: {
+    getMidiCopilot: () =>
+      ipcRenderer.invoke(IPC_CHANNELS.featuresGetMidiCopilot) as Promise<MidiCopilotSettings>,
+    setMidiCopilot: (partial: Partial<MidiCopilotSettings>) =>
+      ipcRenderer.invoke(IPC_CHANNELS.featuresSetMidiCopilot, partial) as Promise<void>
+  },
+  webSearch: (query: string) =>
+    ipcRenderer.invoke(IPC_CHANNELS.webSearch, query) as Promise<WebSearchResponse>
 };
 
 contextBridge.exposeInMainWorld('electron', bridge);

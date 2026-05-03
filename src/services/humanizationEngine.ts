@@ -1,4 +1,4 @@
-import type { ArrangementSection, MidiNoteEvent, MusicalIntent, TrackType } from '../common/types';
+import type { ArrangementSection, MidiGenNote, MusicalIntent, TrackType } from '../common/types';
 import {
   applyGrooveHumanization,
   applySwing,
@@ -123,7 +123,7 @@ function getBeatPosition(time: number): number {
   return eighthNote % 8;
 }
 
-function applyLofiGroove(notes: MidiNoteEvent[], seed: string): MidiNoteEvent[] {
+function applyLofiGroove(notes: MidiGenNote[], seed: string): MidiGenNote[] {
   return notes.map((note, index) => {
     if (isOffbeat(note.time)) {
       const noteSeed = `${seed}:lofi:${index}:${note.midi}`;
@@ -134,11 +134,11 @@ function applyLofiGroove(notes: MidiNoteEvent[], seed: string): MidiNoteEvent[] 
   }).sort((a, b) => a.time - b.time || a.midi - b.midi);
 }
 
-function applyHouseGroove(notes: MidiNoteEvent[], seed: string): MidiNoteEvent[] {
+function applyHouseGroove(notes: MidiGenNote[], seed: string): MidiGenNote[] {
   return applySwing(notes, 0.54, seed);
 }
 
-function applyTrapGroove(notes: MidiNoteEvent[], trackType: string, seed: string): MidiNoteEvent[] {
+function applyTrapGroove(notes: MidiGenNote[], trackType: string, seed: string): MidiGenNote[] {
   if (trackType !== 'hihat' && trackType !== 'percussion') {
     return notes;
   }
@@ -188,11 +188,11 @@ function applyTrapGroove(notes: MidiNoteEvent[], trackType: string, seed: string
 }
 
 function applyTimingHumanization(
-  notes: MidiNoteEvent[],
+  notes: MidiGenNote[],
   trackType: string,
   bpm: number,
   seed: string
-): MidiNoteEvent[] {
+): MidiGenNote[] {
   const config = getTimingConfig(trackType);
   const minBeats = msToBeats(config.minMs, bpm);
   const maxBeats = msToBeats(config.maxMs, bpm);
@@ -211,10 +211,10 @@ function applyTimingHumanization(
 }
 
 function applyVelocityShaping(
-  notes: MidiNoteEvent[],
+  notes: MidiGenNote[],
   trackType: string,
   seed: string
-): MidiNoteEvent[] {
+): MidiGenNote[] {
   const isPercussive = ['drums', 'kick', 'snare', 'hihat', 'clap', 'percussion'].includes(trackType);
   const baseVariation = isPercussive ? 0.08 : 0.06;
 
@@ -240,10 +240,10 @@ function applyVelocityShaping(
 }
 
 function applyDurationAdjustment(
-  notes: MidiNoteEvent[],
+  notes: MidiGenNote[],
   trackType: string,
   seed: string
-): MidiNoteEvent[] {
+): MidiGenNote[] {
   const config = getDurationConfig(trackType);
   
   if (!config) {
@@ -275,10 +275,10 @@ function applyDurationAdjustment(
 }
 
 function applyTrapHiHatRamps(
-  notes: MidiNoteEvent[],
+  notes: MidiGenNote[],
   trackType: string,
   seed: string
-): MidiNoteEvent[] {
+): MidiGenNote[] {
   if (trackType !== 'hihat') {
     return notes;
   }
@@ -289,7 +289,7 @@ function applyTrapHiHatRamps(
     return notes;
   }
 
-  const rollPatterns = new Map<number, MidiNoteEvent[]>();
+  const rollPatterns = new Map<number, MidiGenNote[]>();
   
   for (const note of sortedNotes) {
     const barStart = Math.floor(note.time);
@@ -330,11 +330,11 @@ function applyTrapHiHatRamps(
 }
 
 function applyPhraseFinalBreath(
-  notes: MidiNoteEvent[],
+  notes: MidiGenNote[],
   trackType: string,
   intent: MusicalIntent | undefined,
   seed: string
-): MidiNoteEvent[] {
+): MidiGenNote[] {
   if (!intent?.melodicRole || notes.length < 2) {
     return notes;
   }
@@ -365,12 +365,12 @@ function applyPhraseFinalBreath(
 }
 
 function applyMusicalIntentExpressive(
-  notes: MidiNoteEvent[],
+  notes: MidiGenNote[],
   trackType: string,
   section: ArrangementSection | undefined,
   intent: MusicalIntent | undefined,
   seed: string
-): MidiNoteEvent[] {
+): MidiGenNote[] {
   if (!intent?.dynamicArc || !section || notes.length === 0) {
     return notes;
   }
@@ -396,9 +396,9 @@ function applyMusicalIntentExpressive(
 }
 
 export function humanizeMidi(
-  notes: MidiNoteEvent[],
+  notes: MidiGenNote[],
   options: HumanizeOptions
-): MidiNoteEvent[] {
+): MidiGenNote[] {
   const { trackType, bpm, seed, grooveTemplate, musicalIntent, arrangementSection } = options;
   const seedBase = seed ?? `humanize:anon:${trackType}:${bpm}:${notes.length}`;
 
@@ -434,11 +434,11 @@ export function humanizeMidi(
 
 export function applyHumanization(
   trackType: TrackType,
-  notes: MidiNoteEvent[],
+  notes: MidiGenNote[],
   bpm: number,
   template?: string,
   seed?: string
-): MidiNoteEvent[] {
+): MidiGenNote[] {
   const effectiveSeed = seed ?? `humanize:apply:${trackType}:${bpm}:${notes.length}`;
   const templateGroove: GrooveTemplate = template === 'lofi' ? 'lofi' : template === 'hiphop' ? 'trap' : 'none';
   

@@ -9,7 +9,7 @@ import { applyGmCatalogToTrackPlans } from '../composition/instrumentSelector';
 import { orchestrateTracks, type TrackPlan } from '../music/trackOrchestrator';
 import { selectInstrumentsForSong, getInstrumentIds } from '../music/instrumentSelector';
 import type { InstrumentId } from '../audio/instruments/instrumentRegistry';
-import { projectHistory } from './projectHistory';
+import { projectHistory, snapshotCommand } from './projectHistory';
 
 interface DrumPatternRecipe {
   kick?: number[];
@@ -1684,10 +1684,7 @@ export function applyActionsToProject(
   options: ApplyActionsOptions = {}
 ): MusicProject {
   const shouldRecordHistory = options.recordHistory ?? true;
-
-  if (shouldRecordHistory) {
-    projectHistory.pushState(project);
-  }
+  const historyBefore = shouldRecordHistory ? cloneProject(project) : null;
 
   const nextProject = cloneProject(project);
   ensureArrangement(nextProject);
@@ -2047,8 +2044,11 @@ export function applyActionsToProject(
     updatedAt: regenerationTimestamp
   };
 
-  if (shouldRecordHistory) {
-    projectHistory.replaceCurrent(committedProject, options.historyLabel ?? 'AI composition update');
+  if (shouldRecordHistory && historyBefore) {
+    projectHistory.execute(
+      snapshotCommand(options.historyLabel ?? 'AI composition update', historyBefore, committedProject),
+      historyBefore
+    );
   }
 
   return committedProject;
