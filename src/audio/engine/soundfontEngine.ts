@@ -53,7 +53,6 @@ interface WorkletResponse {
 interface SoundfontRuntime {
   context: WorkletCapableContext;
   node: AudioWorkletNode;
-  masterGain: GainNode;
   configuredChannels: Map<number, SoundfontEngineInstrument>;
   pendingRequests: Map<string, PendingRequest>;
   readyPromise: Promise<void>;
@@ -152,10 +151,10 @@ function createWorkletNode(context: BaseAudioContext): AudioWorkletNode {
   try {
     const node = new AudioWorkletNode(context, WORKLET_PROCESSOR_NAME, {
       numberOfInputs: 0,
-      numberOfOutputs: 1,
-      outputChannelCount: [2],
+      numberOfOutputs: 16,
+      outputChannelCount: [2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2],
       processorOptions: {
-        enableEffects: true,
+        enableEffects: false,
         initialTime: context.currentTime
       }
     });
@@ -319,14 +318,10 @@ function runtimeForContext(context: WorkletCapableContext): Promise<SoundfontRun
     await ensureWorkletModule(context);
 
     const node = createWorkletNode(context);
-    const masterGain = context.createGain();
-    masterGain.gain.value = 1.8;
-    node.connect(masterGain);
 
     const masterBus = getMasterBus(context);
-    masterGain.connect(masterBus.input);
-    masterBus.finalGain.connect(context.destination);
-    console.info('[SoundfontEngine] Connected worklet to masterBus');
+    void masterBus;
+    console.info('[SoundfontEngine] Worklet 16-out; track strips sum into master bus.');
 
     let resolveReady = () => {};
     let rejectReady = (_reason?: unknown) => {};
@@ -338,7 +333,6 @@ function runtimeForContext(context: WorkletCapableContext): Promise<SoundfontRun
     const runtime: SoundfontRuntime = {
       context,
       node,
-      masterGain,
       configuredChannels: new Map<number, SoundfontEngineInstrument>(),
       pendingRequests: new Map<string, PendingRequest>(),
       readyPromise,
@@ -406,6 +400,11 @@ class SoundfontEngine {
       failed: this.loadFailed,
       error: this.loadError
     };
+  }
+
+  async getWorkletNode(): Promise<AudioWorkletNode> {
+    const rt = await this.getRuntime();
+    return rt.node;
   }
 
   async getInstrument(

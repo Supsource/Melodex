@@ -1,4 +1,4 @@
-import type { MidiNoteEvent } from '../common/types';
+import type { MidiGenNote } from '../common/types';
 import { deterministicRange } from './grooveHumanizer';
 import { applyGroove as applyProductionGroove } from '../music/productionMidi';
 
@@ -71,7 +71,7 @@ export function resolveGenre(prompt: string): GenreConfig {
 /**
  * Post-generation swing + micro-timing + velocity humanization (deterministic).
  */
-export function applyGroove(notes: MidiNoteEvent[], genre: GenreConfig, seedBase: string): MidiNoteEvent[] {
+export function applyGroove(notes: MidiGenNote[], genre: GenreConfig, seedBase: string): MidiGenNote[] {
   return applyProductionGroove(notes, genre, seedBase);
 }
 

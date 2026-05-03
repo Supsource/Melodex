@@ -1,10 +1,115 @@
 import { getClipLength, getClipStartBar } from './project';
-import type { Clip, MidiClip, MidiNoteEvent } from './types';
+import type { Clip, MidiClip, MidiGenNote, MidiNoteEvent, TrackType } from './types';
+import { PPQ } from './types';
 
-function withinClipBounds(note: MidiNoteEvent, startBar: number, lengthBars: number): boolean {
-  const clipStart = startBar - 1;
-  const clipEnd = clipStart + lengthBars;
-  return note.time >= clipStart && note.time < clipEnd;
+export const barsToTicks = (bars: number, ppq = PPQ): number => Math.round(bars * 4 * ppq);
+
+export const ticksToBars = (ticks: number, ppq = PPQ): number => ticks / (4 * ppq);
+
+/** MIDI note velocity: UI + audio expect 1–127; generators may still emit 0–1. */
+export function normalizeNoteVelocity(velocity: unknown): number {
+  if (typeof velocity !== 'number' || !Number.isFinite(velocity)) {
+    return 100;
+  }
+  if (velocity > 0 && velocity <= 1) {
+    return Math.max(1, Math.min(127, Math.round(velocity * 127)));
+  }
+  return Math.max(1, Math.min(127, Math.round(velocity)));
+}
+
+/**
+ * Clip notes use `startTick` / `durationTicks` relative to clip start. During generation, `time` /
+ * `duration` are timeline-local bars; `note()` incorrectly set ticks from absolute bar indices.
+ */
+export function rebaseNoteTicksToClip(note: MidiNoteEvent, clipStartBar: number): MidiNoteEvent {
+  const t0 = Math.max(0, Math.round(clipStartBar) - 1);
+  const timeAbs =
+    typeof note.time === 'number' && Number.isFinite(note.time) ? note.time : t0 + ticksToBars(note.startTick);
+  const durationBars =
+    typeof note.duration === 'number' && Number.isFinite(note.duration)
+      ? note.duration
+      : Math.max(1 / (4 * PPQ), ticksToBars(note.durationTicks));
+  const rel = timeAbs - t0;
+  return {
+    ...note,
+    startTick: Math.max(0, barsToTicks(rel)),
+    durationTicks: Math.max(1, barsToTicks(durationBars)),
+    velocity: normalizeNoteVelocity(note.velocity)
+  };
+}
+
+export function rebaseClipNotesToClipStart(
+  notes: MidiNoteEvent[],
+  clipStartBar: number,
+  channelOverride?: number
+): MidiNoteEvent[] {
+  return notes.map((n) => {
+    const r = rebaseNoteTicksToClip(n, clipStartBar);
+    return channelOverride !== undefined ? { ...r, channel: channelOverride } : r;
+  });
+}
+
+/** Fix in-memory clips where `time` is correct but `startTick` was derived from absolute bars. */
+export function healMidiNoteTimingForClip(
+  note: MidiNoteEvent,
+  clip: Pick<Clip, 'startBar' | 'barStart' | 'length' | 'lengthBars' | 'barLength'>
+): MidiNoteEvent {
+  const t0 = getClipStartBar(clip) - 1;
+  const len = getClipLength(clip);
+  const t1 = t0 + len;
+  const absFromTicks = t0 + ticksToBars(note.startTick);
+  const absTime = typeof note.time === 'number' && Number.isFinite(note.time) ? note.time : Number.NaN;
+  const tickLooksWrong = absFromTicks < t0 - 1e-3 || absFromTicks >= t1 - 1e-3;
+  const timeLooksInClip = absTime >= t0 - 1e-3 && absTime < t1 - 1e-3;
+  if (Number.isFinite(absTime) && tickLooksWrong && timeLooksInClip) {
+    const dur =
+      typeof note.duration === 'number' && Number.isFinite(note.duration)
+        ? note.duration
+        : ticksToBars(note.durationTicks);
+    return {
+      ...note,
+      startTick: Math.max(0, barsToTicks(absTime - t0)),
+      durationTicks: Math.max(1, barsToTicks(dur)),
+      velocity: normalizeNoteVelocity(note.velocity)
+    };
+  }
+  return { ...note, velocity: normalizeNoteVelocity(note.velocity) };
+}
+
+export const ticksToSeconds = (ticks: number, bpm: number, ppq = PPQ): number => (ticks / ppq) * (60 / bpm);
+
+function clipStart0(clip: Pick<Clip, 'startBar' | 'barStart'>): number {
+  return getClipStartBar(clip) - 1;
+}
+
+export function noteTimelineStartBars(clip: Pick<Clip, 'startBar' | 'barStart'>, note: Pick<MidiNoteEvent, 'startTick'>): number {
+  return clipStart0(clip) + ticksToBars(note.startTick);
+}
+
+export function midiChannelForTrackType(type: TrackType): number {
+  return ['drums', 'kick', 'snare', 'hihat', 'clap', 'percussion'].includes(type) ? 9 : 0;
+}
+
+export function genNotesToClipTickNotes(notes: MidiGenNote[], clipStartBar: number, channel: number): MidiNoteEvent[] {
+  const t0 = clipStartBar - 1;
+  return notes.map((n) => ({
+    id: n.id.slice(0, 16),
+    midi: Math.max(0, Math.min(127, Math.round(n.midi))),
+    pitch: Math.max(0, Math.min(127, Math.round(n.midi))),
+    startTick: Math.max(0, barsToTicks(n.time - t0)),
+    durationTicks: Math.max(1, barsToTicks(n.duration)),
+    time: n.time,
+    duration: n.duration,
+    velocity: Math.max(1, Math.min(127, Math.round(n.velocity * 127))),
+    channel
+  }));
+}
+
+const CLIP_TICK_EPS = 2;
+
+function withinClipTickBounds(note: MidiNoteEvent, lengthBars: number): boolean {
+  const clipLen = barsToTicks(lengthBars);
+  return note.startTick >= -CLIP_TICK_EPS && note.startTick < clipLen - CLIP_TICK_EPS;
 }
 
 export function syncClipFields<T extends Omit<Clip, 'barStart' | 'barLength' | 'lengthBars'>>(
@@ -24,15 +129,24 @@ export function syncClipFields<T extends Omit<Clip, 'barStart' | 'barLength' | '
   };
 }
 
-export function shiftClipNotes(notes: MidiNoteEvent[], deltaBars: number): MidiNoteEvent[] {
-  return notes.map((note) => ({
-    ...note,
-    time: Number((note.time + deltaBars).toFixed(3))
-  }));
+/** Clip notes are stored relative to the clip start; moving the clip does not change note ticks. */
+export function shiftClipNotes(notes: MidiNoteEvent[], _deltaBars: number): MidiNoteEvent[] {
+  return notes;
 }
 
-export function trimClipNotes(notes: MidiNoteEvent[], startBar: number, lengthBars: number): MidiNoteEvent[] {
-  return notes.filter((note) => withinClipBounds(note, startBar, lengthBars));
+export function trimClipNotes(notes: MidiNoteEvent[], _startBar: number, lengthBars: number): MidiNoteEvent[] {
+  return notes.filter((note) => withinClipTickBounds(note, lengthBars));
+}
+
+/** Right-hand clip after split: subtract the left clip length in ticks. */
+export function rebaseClipNotesForSplitRight(notes: MidiNoteEvent[], leftLengthBars: number): MidiNoteEvent[] {
+  const delta = barsToTicks(leftLengthBars);
+  return notes
+    .map((n) => ({
+      ...n,
+      startTick: n.startTick - delta
+    }))
+    .filter((n) => n.startTick >= -CLIP_TICK_EPS);
 }
 
 export function withClipPlacement(clip: MidiClip, startBar: number, length: number): MidiClip {

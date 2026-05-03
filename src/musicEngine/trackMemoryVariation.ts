@@ -3,8 +3,10 @@
  * Deterministic seeds: `${genToken}:${track.id}:${sectionIndex}`.
  */
 
+import { ticksToBars } from '../common/clips';
 import { getClipLength, getPrimaryClipsUnmerged } from '../common/project';
 import type { ArrangementSection, MidiClip, MidiNoteEvent, Track, TrackMemory } from '../common/types';
+import { clipStart0 } from '../common/midiViewLayout';
 import {
   applyArrangementGateToNotes,
   applyHeroChorusBoost,
@@ -42,23 +44,34 @@ export function sectionTimeRange(sec: { barStart: number; barLength: number }): 
 
 export function getNotesInSection(track: Track, sec: { barStart: number; barLength: number }): MidiNoteEvent[] {
   const { t0, t1 } = sectionTimeRange(sec);
-  const out: MidiNoteEvent[] = [];
+  const paired: { note: MidiNoteEvent; abs: number }[] = [];
   for (const clip of getPrimaryClipsUnmerged(track)) {
+    const c0 = clipStart0(clip);
     for (const n of clip.notes) {
-      if (n.time >= t0 && n.time < t1 - T_EPS) {
-        out.push(n);
+      const abs =
+        typeof n.startTick === 'number' && Number.isFinite(n.startTick)
+          ? c0 + ticksToBars(n.startTick)
+          : typeof n.time === 'number' && Number.isFinite(n.time)
+            ? n.time
+            : Number.NaN;
+      if (!Number.isFinite(abs)) {
+        continue;
+      }
+      if (abs >= t0 && abs < t1 - T_EPS) {
+        paired.push({ note: n, abs });
       }
     }
   }
-  return out.sort((a, b) => a.time - b.time || a.midi - b.midi);
+  paired.sort((a, b) => a.abs - b.abs || a.note.pitch - b.note.pitch);
+  return paired.map((p) => p.note);
 }
 
 export function getLastNotes(notes: MidiNoteEvent[], count: number): MidiNoteEvent[] {
   if (notes.length === 0) {
     return [];
   }
-  const sorted = [...notes].sort((a, b) => b.time - a.time);
-  return sorted.slice(0, Math.max(1, count)).reverse();
+  const n = Math.max(1, count);
+  return notes.slice(-n);
 }
 
 export function getMotif(notes: MidiNoteEvent[], max = 5): MidiNoteEvent[] {
@@ -66,21 +79,24 @@ export function getMotif(notes: MidiNoteEvent[], max = 5): MidiNoteEvent[] {
     return [];
   }
   const scored = [...notes]
-    .map((n) => ({ n, s: n.velocity * Math.sqrt(Math.max(0.04, n.duration)) }))
-    .sort((a, b) => b.s - a.s || b.n.duration - a.n.duration);
+    .map((n) => ({
+      n,
+      s: n.velocity * Math.sqrt(Math.max(0.04, ticksToBars(n.durationTicks)))
+    }))
+    .sort((a, b) => b.s - a.s || b.n.durationTicks - a.n.durationTicks);
   const picked: MidiNoteEvent[] = [];
   const seen = new Set<number>();
   for (const { n } of scored) {
     if (picked.length >= max) {
       break;
     }
-    if (seen.has(n.midi)) {
+    if (seen.has(n.pitch)) {
       continue;
     }
-    seen.add(n.midi);
+    seen.add(n.pitch);
     picked.push(n);
   }
-  return picked.sort((a, b) => a.time - b.time);
+  return picked.sort((a, b) => a.startTick - b.startTick);
 }
 
 export function extractRhythm(notes: MidiNoteEvent[], sectionT0: number, beatsPerBar: number): number[] {
@@ -279,7 +295,7 @@ function accentFoundationArrivalPhrase(
         n.time,
         t1
       ),
-      pitch: midiToPitchShort(n.midi)
+      pitch: n.midi
     })
   );
 }
@@ -375,7 +391,7 @@ function shiftSnapshot(
       ...n,
       id: stableNoteId(`${seed}:mv`, idx),
       midi,
-      pitch: midiToPitchShort(midi),
+      pitch: midi,
       time: rawT,
       duration: maxDur,
       velocity: v
@@ -408,14 +424,14 @@ function addFoundationExtras(
     t = nextT1 - 0.22;
   }
   const midi = snapToScale(src.midi + (deterministicBoolean(`${seed}:up`, 0.5) ? 2 : -2), scale);
-  const ghost: MidiNoteEvent = {
+  const ghost = {
     id: stableNoteId(`${seed}:x`, 0),
     midi,
-    pitch: midiToPitchShort(midi),
+    pitch: midi,
     time: clampT(t),
     duration: clampDur(src.duration * 0.85, t, nextT1),
     velocity: clampVel(src.velocity * deterministicRange(`${seed}:vx`, 0.72, 0.94))
-  };
+  } as unknown as MidiNoteEvent;
   return mergeNotesDedup(notes, [ghost]);
 }
 
@@ -524,11 +540,11 @@ function evolveRhythm(
       hatAdds.push({
         id: stableNoteId(`${seed}:hh`, hi),
         midi: n.midi,
-        pitch: midiToPitchShort(n.midi),
+        pitch: n.midi,
         time: tn,
         duration: clampDur(Math.min(n.duration * 0.55, n1 - tn), tn, n1),
         velocity: clampVel(n.velocity * deterministicRange(`${seed}:hv`, 0.38, 0.62))
-      });
+      } as unknown as MidiNoteEvent);
       hi += 1;
     });
   }
@@ -545,11 +561,11 @@ function evolveRhythm(
         {
           id: stableNoteId(`${seed}:gs`, 0),
           midi: 38,
-          pitch: midiToPitchShort(38),
+          pitch: 38,
           time: tGhost,
           duration: clampDur(0.08, tGhost, n1),
           velocity: clampVel(deterministicRange(`${seed}:gv`, 0.22, 0.42))
-        }
+        } as unknown as MidiNoteEvent
       ]);
     }
   }
@@ -564,11 +580,11 @@ function evolveRhythm(
         {
           id: stableNoteId(`${seed}:fk`, 0),
           midi: 36,
-          pitch: midiToPitchShort(36),
+          pitch: 36,
           time: tFill,
           duration: clampDur(0.12, tFill, n1),
           velocity: clampVel(deterministicRange(`${seed}:kv`, 0.55, 0.82))
-        }
+        } as unknown as MidiNoteEvent
       ]);
     }
   }
@@ -629,13 +645,13 @@ function evolveLead(
       return {
         id: stableNoteId(`${seed}:mot`, idx),
         midi,
-        pitch: midiToPitchShort(midi),
+        pitch: midi,
         time: tn,
         duration: clampDur(Math.max(0.08, n.duration * deterministicRange(`${seed}:du`, 0.9, 1.16)), tn, n1),
         velocity: clampVel(
           n.velocity * deterministicRange(`${seed}:vm`, 0.88, 1.06) * (0.65 + clamp01(activation) * 0.5)
         )
-      };
+      } as unknown as MidiNoteEvent;
     });
 
     let merged = mergeNotesDedup(built.sort((a, b) => a.time - b.time), []);
@@ -652,11 +668,11 @@ function evolveLead(
           {
             id: stableNoteId(`${seed}:rep`, 99),
             midi: last.midi,
-            pitch: midiToPitchShort(last.midi),
+            pitch: last.midi,
             time: t2,
             duration: clampDur(last.duration * 0.88, t2, n1),
             velocity: clampVel(last.velocity * deterministicRange(`${seed}:rv`, 0.78, 0.92))
-          }
+          } as unknown as MidiNoteEvent
         ]);
       }
     }
@@ -669,11 +685,11 @@ function evolveLead(
         {
           id: stableNoteId(`${seed}:acc`, 0),
           midi: mid,
-          pitch: midiToPitchShort(mid),
+          pitch: mid,
           time: tt,
           duration: clampDur(0.1, tt, n1),
           velocity: clampVel(deterministicRange(`${seed}:av`, 0.42, 0.74))
-        }
+        } as unknown as MidiNoteEvent
       ]);
     }
 
@@ -707,7 +723,7 @@ function evolveLead(
       time: tn,
       duration: clampDur(n.duration * deterministicRange(`${seed}:dlt`, 0.92, 1.08), tn, n1),
       velocity: clampVel(n.velocity * deterministicRange(`${seed}:vlt`, 0.9, 1.05)),
-      pitch: midiToPitchShort(n.midi)
+      pitch: n.midi
     };
   });
 }
@@ -726,7 +742,7 @@ function tweakFx(
     ...n,
     id: stableNoteId(`${seed}:fx`, idx),
     velocity: clampVel(n.velocity * (1 + deterministicRange(`${seed}:f`, -0.12, 0.12) * si)),
-    pitch: midiToPitchShort(n.midi)
+    pitch: n.midi
   }));
 }
 
@@ -783,7 +799,7 @@ export function evolveTrackFromMemory(
         id: stableNoteId(`${seed}:morphLite`, idx),
         velocity: clampVel(n.velocity * whisper),
         duration: clampDur(n.duration * 0.94, n.time, sectionTimeRange(nextSec).t1),
-        pitch: midiToPitchShort(n.midi)
+        pitch: n.midi
       }));
     }
     return gated;
@@ -853,7 +869,7 @@ export function evolveTrackFromMemory(
         n.time,
         nest1
       ),
-      pitch: midiToPitchShort(n.midi)
+      pitch: n.midi
     }));
   }
 
@@ -1014,7 +1030,7 @@ export function applyTrackMemorySectionVariation(
             n.time,
             sectionTimeRange(sec).t1
           ),
-          pitch: midiToPitchShort(n.midi)
+          pitch: n.midi
         }));
       }
 

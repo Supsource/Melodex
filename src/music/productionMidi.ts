@@ -4,7 +4,7 @@
  */
 
 import { deterministicRange, deterministicUnit } from '../musicEngine/grooveHumanizer';
-import type { ArrangementSection, MusicStyle } from '../common/types';
+import type { ArrangementSection, MidiGenNote, MusicStyle } from '../common/types';
 
 import { pickSymbolicPresetProgression } from './harmonicTransform';
 
@@ -607,7 +607,7 @@ export function generateDrums(
 /**
  * Swing + micro-timing + per-note velocity humanization (deterministic).
  */
-export function applyGroove<T extends { time: number; velocity?: number; duration?: number }>(
+export function applyGroove<T extends MidiGenNote>(
   notes: T[],
   genre: GrooveGenreLike,
   seedBase: string

@@ -1,9 +1,12 @@
 import { ensureProjectArrangement, getPrimaryClipsUnmerged, normalizeTrackClips } from './project';
 import type { Clip, MusicProject, Track } from './types';
 
-/** Single source of truth for MIDI: `track.midiData.clips` only (use normalization to migrate legacy `track.clips`). */
+/**
+ * Clips used for playback and editing: prefer `midiData.clips` when non-empty, else legacy `track.clips`
+ * (must match timeline / `getPrimaryClipsUnmerged` or the engine schedules zero notes while blocks still render).
+ */
 export function getTrackClips(track: Pick<Track, 'clips' | 'midiData'>): Clip[] {
-  return track.midiData?.clips ?? [];
+  return getPrimaryClipsUnmerged(track);
 }
 
 export function setTrackClips(track: Track, clips: Clip[]): Track {

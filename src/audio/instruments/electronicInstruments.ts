@@ -1,9 +1,15 @@
 import * as Tone from 'tone';
 
+function bridgeSynthOutput(tail: Tone.ToneAudioNode, dest: AudioNode): void {
+  tail.disconnect();
+  tail.connect(dest);
+}
+
 export interface SynthesizedInstrument {
   noteOn: (midi: number, velocity: number, time: number) => void;
   noteOff: (midi: number, time: number) => void;
   dispose: () => void;
+  connectMixerOutput?(dest: AudioNode): void;
 }
 
 interface SynthVoice {
@@ -83,6 +89,10 @@ export class SubBass808Synthesizer implements SynthesizedInstrument {
     }
   }
 
+  connectMixerOutput(dest: AudioNode): void {
+    bridgeSynthOutput(this.compressor, dest);
+  }
+
   dispose(): void {
     for (const voice of this.voices.values()) {
       voice.synth.dispose();
@@ -149,6 +159,10 @@ export class SynthLeadSynthesizer implements SynthesizedInstrument {
     }
   }
 
+  connectMixerOutput(dest: AudioNode): void {
+    bridgeSynthOutput(this.masterGain, dest);
+  }
+
   dispose(): void {
     for (const voice of this.voices.values()) {
       voice.synth.dispose();
@@ -210,6 +224,10 @@ export class SupersawLeadSynthesizer implements SynthesizedInstrument {
     }
   }
 
+  connectMixerOutput(dest: AudioNode): void {
+    bridgeSynthOutput(this.reverb, dest);
+  }
+
   dispose(): void {
     for (const voice of this.voices.values()) {
       voice.synth.dispose();
@@ -228,7 +246,7 @@ export class SynthPadSynthesizer implements SynthesizedInstrument {
   private chorus: Tone.Chorus;
 
   constructor() {
-    this.chorus = new Tone.Chorus(4, 2.5, 0.5).start().toDestination();
+    this.chorus = new Tone.Chorus(4, 2.5, 0.5).start();
     this.reverb = new Tone.Reverb({ decay: 4, wet: 0.4 }).toDestination();
     this.masterGain = new Tone.Gain(0.4).connect(this.chorus).connect(this.reverb);
   }
@@ -271,6 +289,10 @@ export class SynthPadSynthesizer implements SynthesizedInstrument {
       voice.activeNotes.delete(midi);
       voice.synth.triggerRelease(time);
     }
+  }
+
+  connectMixerOutput(dest: AudioNode): void {
+    bridgeSynthOutput(this.reverb, dest);
   }
 
   dispose(): void {
@@ -332,6 +354,10 @@ export class PluckySynthesizer implements SynthesizedInstrument {
     }
   }
 
+  connectMixerOutput(dest: AudioNode): void {
+    bridgeSynthOutput(this.masterGain, dest);
+  }
+
   dispose(): void {
     for (const voice of this.voices.values()) {
       voice.synth.dispose();
@@ -390,6 +416,10 @@ export class WarmPadSynthesizer implements SynthesizedInstrument {
       voice.activeNotes.delete(midi);
       voice.synth.triggerRelease(time);
     }
+  }
+
+  connectMixerOutput(dest: AudioNode): void {
+    bridgeSynthOutput(this.reverb, dest);
   }
 
   dispose(): void {
@@ -473,6 +503,10 @@ export class FutureBassSynthesizer implements SynthesizedInstrument {
     }
   }
 
+  connectMixerOutput(dest: AudioNode): void {
+    bridgeSynthOutput(this.compressor, dest);
+  }
+
   dispose(): void {
     for (const voice of this.voices.values()) {
       voice.synth.dispose();
@@ -535,6 +569,10 @@ export class ElectricPianoSynthesizer implements SynthesizedInstrument {
       voice.activeNotes.delete(midi);
       voice.synth.triggerRelease(time);
     }
+  }
+
+  connectMixerOutput(dest: AudioNode): void {
+    bridgeSynthOutput(this.reverb, dest);
   }
 
   dispose(): void {

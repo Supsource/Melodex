@@ -1,3 +1,4 @@
+import { barsToTicks } from '@common/clips';
 import type { MidiNoteEvent, TrackType } from '@common/types';
 
 export interface MidiPattern {
@@ -253,20 +254,21 @@ export function getPatternsForTrackType(trackType: TrackType): MidiPattern[] {
   }
 }
 
-export function createMidiNotesFromPattern(pattern: MidiPattern, startBar: number): MidiNoteEvent[] {
-  return pattern.notes.map(note => ({
-    id: crypto.randomUUID(),
-    midi: note.midi,
-    pitch: midiToPitch(note.midi),
-    time: startBar - 1 + note.timeOffset,
-    duration: note.duration,
-    velocity: note.velocity
+export function createMidiNotesFromPattern(
+  pattern: MidiPattern,
+  startBar: number,
+  channel: number = 0
+): MidiNoteEvent[] {
+  void startBar;
+  return pattern.notes.map((note) => ({
+    id: crypto.randomUUID().replace(/-/g, '').slice(0, 12),
+    pitch: note.midi,
+    startTick: Math.max(0, barsToTicks(note.timeOffset)),
+    durationTicks: Math.max(1, barsToTicks(note.duration)),
+    velocity:
+      note.velocity <= 1 && note.velocity > 0
+        ? Math.max(1, Math.min(127, Math.round(note.velocity * 127)))
+        : Math.max(1, Math.min(127, Math.round(note.velocity))),
+    channel
   }));
-}
-
-function midiToPitch(midi: number): string {
-  const noteNames = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
-  const octave = Math.floor(midi / 12) - 1;
-  const noteName = noteNames[midi % 12];
-  return `${noteName}${octave}`;
 }

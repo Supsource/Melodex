@@ -2,12 +2,12 @@
  * Arrangement-boundary transitions: deterministic drum fills / risers, merged into existing clips without replacing notes.
  */
 
-import { syncClipFields } from '../common/clips';
-import type { ArrangementSection, MidiNoteEvent, MidiTransition, MidiTransitionSummary, Track } from '../common/types';
+import { barsToTicks, genNotesToClipTickNotes, midiChannelForTrackType, syncClipFields } from '../common/clips';
+import type { ArrangementSection, MidiGenNote, MidiNoteEvent, MidiTransition, MidiTransitionSummary, Track } from '../common/types';
 import { getEnergyJump, transitionStrengthFromJump } from './arrangementSectionEnergy';
 import { deterministicBoolean, deterministicRange, deterministicUnit } from './grooveHumanizer';
 
-const NOTE_TIME_EPSILON = 1 / 64;
+const NOTE_TICK_EPS = Math.max(1, Math.round((1 / 64) * 4 * 480));
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), max);
@@ -33,11 +33,10 @@ export function midiToPitchShort(midi: number): string {
   return `${names[((midi % 12) + 12) % 12]}${Math.floor(midi / 12) - 1}`;
 }
 
-function buildMidiNote(seed: string, index: number, midi: number, time: number, duration: number, velocity: number): MidiNoteEvent {
+function buildMidiNote(seed: string, index: number, midi: number, time: number, duration: number, velocity: number): MidiGenNote {
   return {
     id: stableNoteId(seed, index),
     midi,
-    pitch: midiToPitchShort(midi),
     time,
     duration,
     velocity: clamp(velocity, 0.12, 1)
@@ -54,27 +53,37 @@ export function stableNoteId(seedBase: string, index: number): string {
 }
 
 /** Seeds for arrangement gates must not use crypto note ids — same gen token must replay identically. */
-export function arrangementDeterministicNoteKey(n: Pick<MidiNoteEvent, 'midi' | 'time' | 'duration'>): string {
-  return `${n.midi}:${n.time.toFixed(6)}:${n.duration.toFixed(6)}`;
+export function arrangementDeterministicNoteKey(n: Pick<MidiNoteEvent, 'pitch' | 'startTick' | 'durationTicks'>): string {
+  return `${n.pitch}:${n.startTick}:${n.durationTicks}`;
 }
 
-/** Skip incoming when an existing hit is too close in time on the same pitch. */
 export function mergeNotesDedup(existing: MidiNoteEvent[], incoming: MidiNoteEvent[]): MidiNoteEvent[] {
   if (incoming.length === 0) {
     return existing;
   }
 
+  const pitchOf = (n: MidiNoteEvent): number => {
+    if (typeof n.pitch === 'number') return n.pitch;
+    if (typeof n.midi === 'number') return n.midi;
+    return 60;
+  };
+  const startTickOf = (n: MidiNoteEvent): number => {
+    if (typeof n.startTick === 'number' && Number.isFinite(n.startTick)) return n.startTick;
+    if (typeof n.time === 'number' && Number.isFinite(n.time)) return barsToTicks(n.time);
+    return 0;
+  };
+
   const out = [...existing];
   incoming.forEach((n) => {
     const overlaps = existing.some(
-      (e) => Math.abs(e.time - n.time) < NOTE_TIME_EPSILON && e.midi === n.midi
+      (e) => Math.abs(startTickOf(e) - startTickOf(n)) < NOTE_TICK_EPS && pitchOf(e) === pitchOf(n)
     );
     if (!overlaps) {
       out.push(n);
     }
   });
 
-  return out.sort((a, b) => a.time - b.time || a.midi - b.midi);
+  return out.sort((a, b) => startTickOf(a) - startTickOf(b) || pitchOf(a) - pitchOf(b));
 }
 
 /** Route GM drum pitches to consolidated `drums` or kick/snare/hihat tracks. */
@@ -97,11 +106,11 @@ export function routeCompositeDrumNotes(notes: MidiNoteEvent[], tracks: Track[])
   for (const n of notes) {
     let targetId: string | undefined;
 
-    if (kick && [35, 36].includes(n.midi)) {
+    if (kick && [35, 36].includes(n.pitch)) {
       targetId = kick.id;
-    } else if (snare && (n.midi >= 37 && n.midi <= 40)) {
+    } else if (snare && (n.pitch >= 37 && n.pitch <= 40)) {
       targetId = snare.id;
-    } else if (hihat && ((n.midi >= 41 && n.midi <= 46) || n.midi === 54)) {
+    } else if (hihat && ((n.pitch >= 41 && n.pitch <= 46) || n.pitch === 54)) {
       targetId = hihat.id;
     } else if (fallbackPerc) {
       targetId = fallbackPerc.id;
@@ -128,7 +137,7 @@ function pickRiserTargetTrack(tracks: Track[]): Track | undefined {
 }
 
 /** Merge keyed notes into the best single clip covering global bar `bar` (prefer longest overlapping span to avoid doubling into phrase slices). */
-export function injectNotesIntoClipsAtBar(track: Track, bar: number, notes: MidiNoteEvent[]): Track {
+export function injectNotesIntoClipsAtBar(track: Track, bar: number, notes: Array<MidiNoteEvent | MidiGenNote>): Track {
   const { track: next } = injectNotesIntoClipsAtBarWithOverlap(track, bar, notes);
   return next;
 }
@@ -136,13 +145,14 @@ export function injectNotesIntoClipsAtBar(track: Track, bar: number, notes: Midi
 export function injectNotesIntoClipsAtBarWithOverlap(
   track: Track,
   bar: number,
-  notes: MidiNoteEvent[]
+  notes: Array<MidiNoteEvent | MidiGenNote>
 ): { track: Track; didOverlap: boolean } {
   if (notes.length === 0) {
     return { track, didOverlap: false };
   }
 
   const clips = [...(track.midiData?.clips ?? track.clips)];
+  const channel = midiChannelForTrackType(track.type);
   const overlappingIndices = clips
     .map((clip, idx) =>
       clip.startBar <= bar && bar < clip.startBar + clip.lengthBars ? idx : -1
@@ -157,7 +167,12 @@ export function injectNotesIntoClipsAtBarWithOverlap(
 
   const targetIdx = overlappingIndices[0]!;
   const target = clips[targetIdx]!;
-  const merged = mergeNotesDedup(target.notes, notes);
+  const tickNotes: MidiNoteEvent[] = notes.flatMap((n) =>
+    'startTick' in n && typeof (n as MidiNoteEvent).startTick === 'number'
+      ? [n as MidiNoteEvent]
+      : genNotesToClipTickNotes([n as MidiGenNote], target.startBar, channel)
+  );
+  const merged = mergeNotesDedup(target.notes, tickNotes);
   clips[targetIdx] = { ...target, notes: merged, trackId: target.trackId || track.id };
 
   return {
@@ -176,13 +191,20 @@ export function ensureTransitionClip(
   bar: number,
   section: ArrangementSection,
   sectionId: string | undefined,
-  notes: MidiNoteEvent[],
+  notes: Array<MidiNoteEvent | MidiGenNote>,
   clipSeed: string,
   pattern: string
 ): Track {
   if (notes.length === 0) {
     return track;
   }
+
+  const channel = midiChannelForTrackType(track.type);
+  const tickNotes: MidiNoteEvent[] = notes.flatMap((n) =>
+    'startTick' in n && typeof (n as MidiNoteEvent).startTick === 'number'
+      ? [n as MidiNoteEvent]
+      : genNotesToClipTickNotes([n as MidiGenNote], bar, channel)
+  );
 
   const clipId = hashStableId(`transition-clip:${clipSeed}:${track.id}:${bar}`);
   const synced = syncClipFields({
@@ -193,7 +215,7 @@ export function ensureTransitionClip(
     startBar: bar,
     length: 1,
     pattern,
-    notes: [...notes],
+    notes: [...tickNotes],
     updatedAt: new Date().toISOString()
   });
 
@@ -212,7 +234,7 @@ function injectOrEnsureBridgeClip(
   transitionBar: number,
   section: ArrangementSection,
   sectionId: string | undefined,
-  notes: MidiNoteEvent[],
+  notes: Array<MidiNoteEvent | MidiGenNote>,
   clipSeed: string
 ): Track {
   if (notes.length === 0) {
@@ -259,7 +281,7 @@ export function generateTransition(params: GenerateTransitionParams): MidiTransi
 
   const makeChorusFill = (): MidiTransition => {
     const noteSeed = `${baseSeed}:drum-fill:chorus`;
-    const notes: MidiNoteEvent[] = [];
+    const notes: MidiGenNote[] = [];
     let idx = 0;
 
     /** Quarter-note step indices within the bar [0–4); convert with beatStepToBars. */
@@ -317,7 +339,7 @@ export function generateTransition(params: GenerateTransitionParams): MidiTransi
 
   const makeLightFill = (): MidiTransition => {
     const noteSeed = `${baseSeed}:drum-fill:light`;
-    const notes: MidiNoteEvent[] = [];
+    const notes: MidiGenNote[] = [];
 
     /** Build from midpoint vs earlier pickups in transition bar only. */
     if (bridgeFromHalfBar) {
@@ -476,7 +498,8 @@ export function applySectionTransitions(
     }
 
     if (t.type === 'drum_fill' && t.notes.length > 0) {
-      const byTrack = routeCompositeDrumNotes(t.notes, nextTracks);
+      const bridgeNotes = genNotesToClipTickNotes(t.notes, bar, 9);
+      const byTrack = routeCompositeDrumNotes(bridgeNotes, nextTracks);
 
       nextTracks = nextTracks.map((tr) => {
         const add = byTrack.get(tr.id);

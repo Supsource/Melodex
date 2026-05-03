@@ -1,10 +1,13 @@
 import type { ArrangementSection, MidiNoteEvent, Track, TrackContinuityTier } from '../common/types';
+import { barsToTicks, ticksToBars } from '../common/clips';
+import { getPrimaryClipsUnmerged } from '../common/project';
+import { clipStart0 } from '../common/midiViewLayout';
 import { deterministicRange } from './grooveHumanizer';
 import { getGenreArrangement, resolveSectionRule } from './genreArrangementProfile';
 import type { SectionArrangementRule } from './genreArrangementProfile';
 import { resolveTrackContinuityTier } from './trackContinuity';
 import { getNotesInSection, replaceNotesInSectionRange, sectionTimeRange, type ArrangementSpan } from './trackMemoryVariation';
-import { midiToPitchShort, stableNoteId } from './sectionTransitions';
+import { stableNoteId } from './sectionTransitions';
 
 export type { GenreArrangementProfile, SectionArrangementRule } from './genreArrangementProfile';
 export {
@@ -19,13 +22,24 @@ function clamp01(x: number): number {
   return Math.min(1, Math.max(0, x));
 }
 
-function clampVel(v: number): number {
-  return Math.min(1, Math.max(0.08, v));
+function clampVelMidi(v: number): number {
+  return Math.min(127, Math.max(1, v));
 }
 
-function clampDur(d: number, t: number, t1: number): number {
-  const maxD = Math.max(0.04, t1 - t - 1e-6);
-  return Math.min(maxD, Math.max(0.04, d));
+function clampDurTicks(durTicks: number, absStartBars: number, t1Bars: number): number {
+  const maxDurBars = Math.max(4 / 480, t1Bars - absStartBars - 1e-6);
+  const durBars = ticksToBars(durTicks);
+  const next = Math.min(maxDurBars, Math.max(4 / 480, durBars));
+  return Math.max(1, barsToTicks(next));
+}
+
+function absStartForNoteOnTrack(track: Track, note: MidiNoteEvent): number | null {
+  for (const clip of getPrimaryClipsUnmerged(track)) {
+    if (clip.notes.some((x) => x === note)) {
+      return clipStart0(clip) + ticksToBars(note.startTick);
+    }
+  }
+  return null;
 }
 
 function roleActive(rule: SectionArrangementRule, tier: TrackContinuityTier): boolean {
@@ -33,7 +47,9 @@ function roleActive(rule: SectionArrangementRule, tier: TrackContinuityTier): bo
 }
 
 function sortNotesDeterministic(notes: MidiNoteEvent[]): MidiNoteEvent[] {
-  return [...notes].sort((a, b) => a.time - b.time || a.midi - b.midi || a.id.localeCompare(b.id));
+  return [...notes].sort(
+    (a, b) => a.startTick - b.startTick || a.pitch - b.pitch || a.id.localeCompare(b.id)
+  );
 }
 
 function applyDensityScaling(
@@ -55,12 +71,18 @@ function applyDensityScaling(
   return kept.map((n, i) => ({
     ...n,
     id: stableNoteId(`${seedBase}:dens:${trackId}:${i}`, i),
-    velocity: clampVel(n.velocity * velMul),
-    pitch: n.pitch ?? midiToPitchShort(n.midi)
+    velocity: clampVelMidi(n.velocity * velMul),
+    pitch: n.pitch
   }));
 }
 
-function boostFirstNotes(notes: MidiNoteEvent[], sec: ArrangementSpan, genToken: string, trackId: string): MidiNoteEvent[] {
+function boostFirstNotes(
+  track: Track,
+  notes: MidiNoteEvent[],
+  sec: ArrangementSpan,
+  genToken: string,
+  trackId: string
+): MidiNoteEvent[] {
   if (notes.length === 0) {
     return [];
   }
@@ -69,6 +91,7 @@ function boostFirstNotes(notes: MidiNoteEvent[], sec: ArrangementSpan, genToken:
   const { t1 } = sectionTimeRange(sec);
 
   return sorted.map((n, i) => {
+    const absStart = absStartForNoteOnTrack(track, n) ?? 0;
     const boosted = i < take;
     const mul = boosted
       ? deterministicRange(`${genToken}:boost:${sec.section}:${trackId}:${i}`, 1.2, 1.38)
@@ -76,9 +99,11 @@ function boostFirstNotes(notes: MidiNoteEvent[], sec: ArrangementSpan, genToken:
     return {
       ...n,
       id: stableNoteId(`${genToken}:b1:${trackId}:${i}`, i),
-      velocity: clampVel(n.velocity * mul),
-      duration: boosted ? clampDur(n.duration * 1.1, n.time, t1) : clampDur(n.duration, n.time, t1),
-      pitch: n.pitch ?? midiToPitchShort(n.midi)
+      velocity: clampVelMidi(n.velocity * mul),
+      durationTicks: boosted
+        ? clampDurTicks(Math.round(n.durationTicks * 1.1), absStart, t1)
+        : clampDurTicks(n.durationTicks, absStart, t1),
+      pitch: n.pitch
     };
   });
 }
@@ -140,7 +165,7 @@ export function applyGenreArrangement(
       const notes = getNotesInSection(track, sec);
       let next = applyDensityScaling(notes, rule.density, sec.section, seedBase, track.id);
       if (rule.introduceRoles?.includes(tier)) {
-        next = boostFirstNotes(next, sec, genToken, track.id);
+        next = boostFirstNotes(track, next, sec, genToken, track.id);
       }
       return replaceNotesInSectionRange(track, sec, next, {
         allowEmptyClear: tier === 'lead' && next.length === 0
