@@ -127,6 +127,13 @@ export function applyGenreArrangement(
           const thinned = applyDensityScaling(getNotesInSection(track, sec), 0.28, sec.section, seedBase, track.id);
           return replaceNotesInSectionRange(track, sec, thinned, { allowEmptyClear: thinned.length === 0 });
         }
+        // Intro: do not fully wipe a foundation layer just because another foundation (e.g. bass) is present —
+        // that leaves clips on the timeline with zero MIDI. Thin instead; full mutes belong in mix, not data loss.
+        if (tier === 'foundation' && sec.section === 'intro' && mine > 0) {
+          const thinFactor = others > 0 ? 0.18 : 0.28;
+          const thinned = applyDensityScaling(getNotesInSection(track, sec), thinFactor, sec.section, seedBase, track.id);
+          return replaceNotesInSectionRange(track, sec, thinned, { allowEmptyClear: false });
+        }
         return clearSection(track, sec);
       }
 

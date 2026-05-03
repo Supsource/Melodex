@@ -3,7 +3,7 @@ import { memo, type CSSProperties, type MouseEvent, type PointerEvent } from 're
 import { findSectionAtBar } from '@common/project';
 import type { MidiClip, MusicProject, Track } from '@common/types';
 
-import { LANE_INSET_PX, TRACK_ROW_HEIGHT_PX, xToBar } from './timelineMath';
+import { LANE_INSET_PX, TRACK_ROW_HEIGHT_PX, xToBar, xToBarPosition } from './timelineMath';
 import { TimelineClipBlock } from './TimelineClipBlock';
 
 interface TrackLaneProps {
@@ -66,10 +66,8 @@ export const TrackLane = memo(function TrackLane({
     }
 
     const bounds = event.currentTarget.getBoundingClientRect();
-    const barStart = Math.max(
-      1,
-      Math.min(projectDurationBars, xToBar(event.clientX - bounds.left - LANE_INSET_PX, zoomLevel, beatsPerBar))
-    );
+    const rawBar = xToBarPosition(event.clientX - bounds.left - LANE_INSET_PX, zoomLevel, beatsPerBar);
+    const barStart = Math.max(1, Math.min(projectDurationBars, rawBar));
 
     onLaneClearSelection();
     onSeekBar(barStart);
@@ -126,6 +124,12 @@ export const TrackLane = memo(function TrackLane({
           key={`${track.id}-${clip.id}`}
           clip={clip}
           beatsPerBar={beatsPerBar}
+          {...(typeof track.midiData?.noteRangeMin === 'number'
+            ? { noteRangeMin: track.midiData.noteRangeMin }
+            : {})}
+          {...(typeof track.midiData?.noteRangeMax === 'number'
+            ? { noteRangeMax: track.midiData.noteRangeMax }
+            : {})}
           trackColor={track.color}
           isMoving={activeClipId === clip.id}
           isSelected={selectedClipId === clip.id}

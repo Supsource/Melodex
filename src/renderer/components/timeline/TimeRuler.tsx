@@ -11,6 +11,7 @@ import {
   RULER_BAR_ROW_PX,
   RULER_HEIGHT_PX,
   RULER_SECTION_STRIP_PX,
+  clampPlaybackLoopRegion,
   xToBar,
   xToBarPosition,
   type VisibleBarRange
@@ -48,7 +49,10 @@ export function TimeRuler({
 
   const pointerActive = useRef(false);
   const loopDragging = useRef(false);
+  const shiftEndOnly = useRef(false);
+  const loopFixedStart = useRef(1);
   const anchorBar = useRef(1);
+  const anchorBarFloat = useRef(1);
   const startClientX = useRef(0);
 
   const pixelsPerBeat = PX_PER_BEAT * zoomLevel;
@@ -90,9 +94,14 @@ export function TimeRuler({
       pointerActive.current = false;
 
       if (loopDragging.current && dragPreviewRef.current) {
-        setPlaybackLoop(dragPreviewRef.current);
+        const clamped = clampPlaybackLoopRegion(
+          dragPreviewRef.current.startBar,
+          dragPreviewRef.current.endBar,
+          totalBars
+        );
+        setPlaybackLoop(clamped);
       } else if (!loopDragging.current) {
-        onSeek(anchorBar.current - 1);
+        onSeek(Math.max(0, anchorBarFloat.current - 1));
       }
 
       loopDragging.current = false;
@@ -110,13 +119,27 @@ export function TimeRuler({
         loopDragging.current = true;
       }
       if (loopDragging.current) {
-        const b = clientXToBar(e.clientX, rect);
-        const a = anchorBar.current;
-        const lo = Math.min(a, b);
-        const hi = Math.max(a, b);
-        const region: PlaybackLoopRegion = { startBar: lo, endBar: Math.min(totalBars + 1, hi + 1) };
-        dragPreviewRef.current = region;
-        setDragPreview(region);
+        const b = clientXToBarFloat(e.clientX, rect);
+        if (shiftEndOnly.current) {
+          const lo = loopFixedStart.current;
+          const endBar = Math.max(lo + 1, Math.ceil(b));
+          const region: PlaybackLoopRegion = { startBar: lo, endBar: Math.min(totalBars + 1, endBar) };
+          const clamped = clampPlaybackLoopRegion(region.startBar, region.endBar, totalBars);
+          dragPreviewRef.current = clamped;
+          setDragPreview(clamped);
+        } else {
+          const a = anchorBarFloat.current;
+          const lo = Math.min(a, b);
+          const hi = Math.max(a, b);
+          const raw: PlaybackLoopRegion = { startBar: Math.floor(lo), endBar: Math.min(totalBars + 1, Math.ceil(hi)) };
+          const region =
+            raw.endBar <= raw.startBar
+              ? { startBar: raw.startBar, endBar: Math.min(totalBars + 1, raw.startBar + 1) }
+              : raw;
+          const clamped = clampPlaybackLoopRegion(region.startBar, region.endBar, totalBars);
+          dragPreviewRef.current = clamped;
+          setDragPreview(clamped);
+        }
       }
     };
 
@@ -128,7 +151,7 @@ export function TimeRuler({
       window.removeEventListener('pointercancel', onUp);
       window.removeEventListener('pointermove', onMove);
     };
-  }, [clientXToBar, clientXToBarFloat, onSeek, setPlaybackLoop, totalBars]);
+  }, [clientXToBar, clientXToBarFloat, onSeek, playbackLoop, setPlaybackLoop, totalBars]);
 
   const handleBarRowPointerDown = (e: React.PointerEvent) => {
     e.stopPropagation();
@@ -143,7 +166,16 @@ export function TimeRuler({
     pointerActive.current = true;
     loopDragging.current = false;
     startClientX.current = e.clientX;
-    anchorBar.current = Math.round(clientXToBarFloat(e.clientX, rect));
+    const at = Math.max(1, Math.min(totalBars + 1, clientXToBarFloat(e.clientX, rect)));
+    anchorBarFloat.current = at;
+
+    if (e.shiftKey && playbackLoop) {
+      shiftEndOnly.current = true;
+      loopFixedStart.current = playbackLoop.startBar;
+    } else {
+      shiftEndOnly.current = false;
+      anchorBar.current = Math.round(at);
+    }
   };
 
   const handleBarRowDoubleClick = (e: React.MouseEvent) => {
@@ -213,7 +245,7 @@ export function TimeRuler({
         }}
         onPointerDown={handleBarRowPointerDown}
         onDoubleClick={handleBarRowDoubleClick}
-        title="Click to seek · drag to set loop · Alt-click or double-click to clear loop"
+        title="Click to seek · drag to set loop · Shift+drag adjusts loop end · Alt-click or double-click to clear loop"
       >
         {loopDraw ? (
           <div

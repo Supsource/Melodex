@@ -17,8 +17,30 @@ export function barsToTransportTime(bars: number): string {
   return `${wholeBars}:${beats}:${sixteenths}`;
 }
 
+/**
+ * Tone `Transport.position` string for fractional bar offsets with an arbitrary meter.
+ * Uses sixteenth subdivisions within each beat (same convention as `barsToTransportTime`).
+ */
+export function barsToTransportTimeWithMeter(bars: number, beatsPerBar: number): string {
+  const b = Math.max(1, Math.round(beatsPerBar));
+  const safeBars = Math.max(0, bars);
+  const wholeBars = Math.floor(safeBars);
+  const beatRemainder = (safeBars - wholeBars) * b;
+  const beats = Math.min(b - 1, Math.floor(beatRemainder));
+  const fracBeat = beatRemainder - beats;
+  const sixteenths = Math.round(clamp(fracBeat * 4, 0, 3));
+  return `${wholeBars}:${beats}:${sixteenths}`;
+}
+
 export function dbToGain(db: number): number {
   return Math.pow(10, db / 20);
+}
+
+export function beatsPerBarFromProject(project: Pick<MusicProject, 'timeSignature'> | null | undefined): number {
+  const raw = project?.timeSignature?.trim();
+  const m = raw?.match(/^(\d+)\s*\/\s*(\d+)$/);
+  const n = Number(m?.[1] ?? 4);
+  return Number.isFinite(n) && n > 0 ? n : 4;
 }
 
 export function getAudibleTracks(project: MusicProject): Track[] {

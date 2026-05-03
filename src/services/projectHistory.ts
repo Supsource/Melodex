@@ -95,6 +95,23 @@ class ProjectHistory {
     this.notify();
   }
 
+  /**
+   * When a Copilot command fails before mutating the project, remove the last past
+   * entry if it still matches `current` (undo would otherwise be a no-op clutter).
+   */
+  discardLastUndoPointIfUnchanged(): void {
+    if (this.past.length === 0 || !this.current) {
+      return;
+    }
+
+    const last = this.past[this.past.length - 1] ?? null;
+
+    if (last && sameProject(last.project, this.current.project)) {
+      this.past = this.past.slice(0, -1);
+      this.notify();
+    }
+  }
+
   undo(): MusicProject | null {
     if (!this.current || this.past.length === 0) {
       return null;

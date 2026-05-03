@@ -20,6 +20,8 @@ export interface TrackVoice {
   channel: number;
   pan: number;
   velocityScale: number;
+  /** GM program from composition catalog; passed through to soundfont program change. */
+  gmProgram?: number;
   panNode?: StereoPannerNode;
   voiceGain: GainNode;
   effectsChain?: EffectsChain;
@@ -48,6 +50,7 @@ function createTrackVoice(
     channel,
     pan: clamp(track.pan, -1, 1),
     velocityScale: clamp(dbToGain(track.volume), 0.05, 1.5),
+    ...(typeof track.gmProgram === 'number' ? { gmProgram: track.gmProgram } : {}),
     panNode,
     voiceGain
   };
@@ -69,7 +72,8 @@ function ensureVoiceInstrument(voice: TrackVoice) {
   if (!voice.instrumentPromise) {
     voice.instrumentPromise = instrumentManager.getInstrument(voice.instrumentId, {
       channel: voice.channel,
-      trackType: voice.trackType
+      trackType: voice.trackType,
+      ...(typeof voice.gmProgram === 'number' ? { gmProgram: voice.gmProgram } : {})
     });
   }
 
@@ -80,7 +84,8 @@ export async function prepareVoiceInstrument(voice: TrackVoice): Promise<void> {
   if (!voice.instrumentPromise) {
     voice.instrumentPromise = instrumentManager.getInstrument(voice.instrumentId, {
       channel: voice.channel,
-      trackType: voice.trackType
+      trackType: voice.trackType,
+      ...(typeof voice.gmProgram === 'number' ? { gmProgram: voice.gmProgram } : {})
     });
   }
 
@@ -100,7 +105,8 @@ export function disposeVoice(voice: TrackVoice): void {
 
   instrumentManager.releaseInstrument(voice.instrumentId, {
     channel: voice.channel,
-    trackType: voice.trackType
+    trackType: voice.trackType,
+    ...(typeof voice.gmProgram === 'number' ? { gmProgram: voice.gmProgram } : {})
   });
 }
 

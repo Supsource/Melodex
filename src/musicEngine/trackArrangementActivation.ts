@@ -360,11 +360,12 @@ export function applyArrangementGateToNotes(
   if (tier === 'foundation') {
     out = out
       .map((n, idx) => {
-        const keep =
-          activation > 0.55
-            ? true
-            : deterministicUnit(`${seed}:fdn:${arrangementDeterministicNoteKey(n)}`) < 0.18 + activation * 1.1;
-        if (!keep) {
+        const allowRandomThin =
+          section !== 'verse' &&
+          section !== 'chorus' &&
+          activation <= 0.55 &&
+          deterministicUnit(`${seed}:fdn:${arrangementDeterministicNoteKey(n)}`) >= 0.18 + activation * 1.1;
+        if (allowRandomThin) {
           return null;
         }
         return {

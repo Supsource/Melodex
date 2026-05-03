@@ -1,17 +1,18 @@
 import { clipStart0 } from './midiViewLayout';
+import { getClipLength } from './project';
 import type { Clip, MidiNoteEvent } from './types';
 
 /** Aligns with `clipVisibleNotes` / clip editor visibility (half-open clip window on the timeline bar axis). */
 const CLIP_TIME_EPS = 1e-4;
 
-export type TimelineClipPick = Pick<Clip, 'startBar' | 'barStart' | 'lengthBars' | 'barLength'>;
+export type TimelineClipPick = Pick<Clip, 'startBar' | 'barStart' | 'lengthBars' | 'barLength' | 'length'>;
 
 /**
  * True iff the note onset lies inside the clip’s timeline bounds [clipStart0, clipStart0 + lengthBars).
  */
 export function isMidiNoteAudibleInClip(clip: TimelineClipPick, note: Pick<MidiNoteEvent, 'time'>): boolean {
   const t0 = clipStart0(clip);
-  const t1 = t0 + clip.lengthBars;
+  const t1 = t0 + getClipLength(clip);
   return note.time >= t0 - CLIP_TIME_EPS && note.time < t1 - CLIP_TIME_EPS;
 }
 
@@ -26,7 +27,7 @@ export function attackReleaseBarsInClipWindow(
   if (!isMidiNoteAudibleInClip(clip, note)) {
     return null;
   }
-  const t1 = clipStart0(clip) + clip.lengthBars;
+  const t1 = clipStart0(clip) + getClipLength(clip);
   const attackBars = note.time;
   const naturalEnd = note.time + note.duration;
   const releaseBars = Math.min(naturalEnd, t1);

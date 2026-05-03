@@ -30,6 +30,8 @@ interface TimelineClipBlockProps {
   clip: MidiClip;
   trackColor?: string;
   beatsPerBar?: number;
+  noteRangeMin?: number;
+  noteRangeMax?: number;
   isGhost?: boolean;
   isMoving: boolean;
   isSelected: boolean;
@@ -55,11 +57,15 @@ const CLIP_PREVIEW_MAX_NOTES = 120;
 const ClipMidiPreview = memo(function ClipMidiPreview({
   lengthBars,
   notes,
-  startBar
+  startBar,
+  noteRangeMin,
+  noteRangeMax
 }: {
   lengthBars: number;
   notes: MidiClip['notes'];
   startBar: number;
+  noteRangeMin?: number;
+  noteRangeMax?: number;
 }) {
   const span = Math.max(0.05, lengthBars);
   const clipStart0 = startBar - 1;
@@ -78,10 +84,19 @@ const ClipMidiPreview = memo(function ClipMidiPreview({
   }
 
   const midiVals = subset.map((n) => n.midi);
-  const minMidi = Math.min(...midiVals);
-  const maxMidi = Math.max(...midiVals);
+  const dataMin = Math.min(...midiVals);
+  const dataMax = Math.max(...midiVals);
+  const lo = typeof noteRangeMin === 'number' ? noteRangeMin : dataMin;
+  const hi = typeof noteRangeMax === 'number' ? noteRangeMax : dataMax;
+  const minMidi = Math.min(lo, dataMin);
+  const maxMidi = Math.max(hi, dataMax);
   const pRange = Math.max(1, maxMidi - minMidi);
   const densityBoost = Math.min(1.4, 1 + subset.length / 80);
+
+  const velOpacity = (velocity: number) => {
+    const n01 = velocity > 1 ? velocity / 127 : velocity;
+    return Math.min(0.95, 0.28 + n01 * 0.55);
+  };
 
   return (
     <svg viewBox="0 0 100 32" className="h-full w-full" preserveAspectRatio="none">
@@ -93,7 +108,7 @@ const ClipMidiPreview = memo(function ClipMidiPreview({
         const x2 = Math.min(99.5, x1 + noteW);
         const ny = 4 + (1 - (note.midi - minMidi) / pRange) * 24;
         const strokeW = Math.min(1.35, 0.45 * densityBoost);
-        const opacity = Math.min(0.95, 0.28 + (note.velocity / 127) * 0.55);
+        const opacity = velOpacity(note.velocity);
 
         return (
           <line
@@ -188,7 +203,9 @@ export const TimelineClipBlock = memo(function TimelineClipBlock({
   onSelect,
   onMoveStart,
   onResizeStart,
-  zoomLevel
+  zoomLevel,
+  noteRangeMin,
+  noteRangeMax
 }: TimelineClipBlockProps) {
   const aiHighlightCutoffIso = useTimelineStore((s) => s.aiHighlightCutoffIso);
   const lastAiEditAt = useTimelineStore((s) => s.lastAiEditAt);
@@ -306,6 +323,8 @@ export const TimelineClipBlock = memo(function TimelineClipBlock({
               lengthBars={clip.lengthBars}
               notes={clip.notes}
               startBar={clip.startBar}
+              {...(typeof noteRangeMin === 'number' ? { noteRangeMin } : {})}
+              {...(typeof noteRangeMax === 'number' ? { noteRangeMax } : {})}
             />
           )}
         </div>

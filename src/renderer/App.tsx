@@ -22,7 +22,7 @@ import { getTrackClips, shouldDisplayTrack } from '@common/tracks';
 import type { MenuAction, MidiClip, TrackType } from '@common/types';
 import { AppHeader } from '@/components/layout/AppHeader';
 import { PanelSurface } from '@/components/layout/PanelSurface';
-import { ChatPanel } from '@/components/chat/ChatPanel';
+import { AiChatPanel } from '@/components/AiChatPanel';
 import { ClipEditorPanel } from '@/components/timeline/ClipEditorPanel';
 import { TimelinePanel } from '@/components/timeline/TimelinePanel';
 import { Button } from '@/components/ui/button';
@@ -85,6 +85,7 @@ export default function App() {
   const saveCurrentProject = useAppStore((state) => state.saveCurrentProject);
   const seekPlayback = useAppStore((state) => state.seekPlayback);
   const sendChatMessage = useAppStore((state) => state.sendChatMessage);
+  const sendMutationPrompt = useAppStore((state) => state.sendMutationPrompt);
   const setDraft = useAppStore((state) => state.setDraft);
   const setStatusLine = useAppStore((state) => state.setStatusLine);
   const statusLine = useAppStore((state) => state.statusLine);
@@ -139,9 +140,10 @@ export default function App() {
   const activeClipTrack = activeClipTrackId
     ? currentProject?.tracks.find((track) => track.id === activeClipTrackId) ?? null
     : null;
-  const activeClip = activeClipId && activeClipTrack
-    ? activeClipTrack.midiData?.clips.find((clip) => clip.id === activeClipId) ?? null
-    : null;
+  const activeClip =
+    activeClipId && activeClipTrack
+      ? getTrackClips(activeClipTrack).find((c) => c.id === activeClipId) ?? null
+      : null;
 
   const selectEditorTargetTrack = (trackId: string) => {
     if (trackId === activeClipTrackId) {
@@ -947,16 +949,19 @@ export default function App() {
 
           {isCopilotOpen && (
             <div className="flex h-full w-[360px] shrink-0 flex-col">
-              <ChatPanel
+              <AiChatPanel
                 draft={draft}
                 generationStage={generationStage}
                 isBusy={isBusy}
+                isGenerating={isGenerating}
                 lastAIResponse={lastAIResponse}
                 messages={messages}
+                currentProject={currentProject}
                 onClose={() => setCopilotOpen(false)}
                 onDraftChange={setDraft}
                 onRegenerate={regenerateLastPrompt}
                 onSend={sendChatMessage}
+                onRetryPrompt={sendMutationPrompt}
                 {...(currentProject?.name ? { projectName: currentProject.name } : {})}
               />
             </div>

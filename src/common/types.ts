@@ -138,6 +138,10 @@ export interface MidiNoteEvent {
   time: number;
   duration: number;
   velocity: number;
+  /** Optional stereo pan hint for the note (-1 left … 1 right); playback may ignore if unsupported. */
+  pan?: number;
+  /** Optional portamento / slide hint in semitones toward the next melodic note. */
+  bendSemitones?: number;
 }
 
 /** Per-pass memory for section-to-section variation (MidiGenerator post-pass). */
@@ -211,6 +215,11 @@ export interface TrackMidiData {
   melodyIdea?: string;
   /** Harmonic rhythm from AI musicPlan (syncopated, on-the-beat, etc.). */
   harmonyRhythmPattern?: string;
+  /** When set, generated MIDI note pitches are clamped to [noteRangeMin, noteRangeMax] (inclusive). */
+  noteRangeMin?: number;
+  noteRangeMax?: number;
+  /** GM program from catalog; mirrored on `Track.gmProgram` for playback. */
+  gmProgram?: number;
 }
 
 export interface TrackEffectsConfig {
@@ -231,6 +240,8 @@ export interface Track {
   activationProfile?: TrackSectionActivationWeights;
   clips: Clip[];
   instrumentId?: AudioInstrumentId;
+  /** Optional GM program override from composition catalog; passed to the audio engine for program change. */
+  gmProgram?: number;
   color: string;
   volume: number;
   pan: number;
@@ -402,6 +413,15 @@ export interface ChatMessage {
   explanation?: string;
   /** Validates musicPlan summary line for transparency. */
   thinkingSummary?: string;
+  /** One-line bullets: what changed in the project (Copilot diff). */
+  projectDiffSummary?: string[];
+  /** Recoverable generation failure with optional retry. */
+  copilotError?: {
+    message: string;
+    retryable?: boolean;
+    failedTrackName?: string;
+    retryPrompt?: string;
+  };
 }
 
 export interface AppInfo {
