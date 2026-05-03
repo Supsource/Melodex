@@ -1,10 +1,18 @@
 import * as Tone from 'tone';
 
 import { defaultInstrumentForTrackType } from '@common/audio';
-import { barsToSeconds, barsToTransportTime } from '@common/audioRender';
-import { getProjectLength } from '@common/project';
+import {
+  barsToSeconds,
+  barsToTransportTime,
+  barsToTransportTimeWithMeter,
+  beatsPerBarFromProject,
+  clamp,
+  dbToGain
+} from '@common/audioRender';
+import { getClipLength, getProjectLength } from '@common/project';
 import { attackReleaseBarsInClipWindow } from '@common/midiSchedule';
 import { clipStart0, filterValidNotes } from '@common/midiViewLayout';
+import { getTrackClips } from '@common/tracks';
 import type {
   AudioEngineMode,
   AudioInstrumentId,
@@ -363,7 +371,7 @@ class AudioEngine {
       }
 
       let trackNoteCount = 0;
-      for (const clip of track.midiData?.clips ?? []) {
+      for (const clip of getTrackClips(track)) {
         for (const noteEvent of filterValidNotes(clip.notes)) {
           const windowed = attackReleaseBarsInClipWindow(clip, noteEvent);
           if (!windowed) {
@@ -386,6 +394,36 @@ class AudioEngine {
       
       if (trackNoteCount > 0) {
         trackNoteCounts[track.name] = trackNoteCount;
+      }
+      const bassLike =
+        track.type === 'bass' ||
+        track.type === 'sub_bass' ||
+        track.type === 'synth_bass' ||
+        /\bbass\b/i.test(track.name);
+      if (bassLike) {
+        const introClips = getTrackClips(track)
+          .filter((c) => c.section === 'intro')
+          .sort((a, b) => a.startBar - b.startBar);
+        const introTiles = introClips.map((c) => {
+          const vals = filterValidNotes(c.notes);
+          let windowed = 0;
+          for (const noteEvent of vals) {
+            if (attackReleaseBarsInClipWindow(c, noteEvent)) {
+              windowed += 1;
+            }
+          }
+          return {
+            id: `${c.id.slice(0, 8)}…`,
+            startBar: c.startBar,
+            lengthBars: getClipLength(c),
+            raw: vals.length,
+            windowed
+          };
+        });
+        console.log(
+          `[MidiPipeline] audioEngine:scheduled | "${track.name}" (${track.type}) notes=${trackNoteCount}`,
+          introTiles.length > 0 ? { introTiles } : {}
+        );
       }
     }
 
@@ -828,13 +866,43 @@ class AudioEngine {
   }
 
   seek(bar: number): void {
-    const targetBar = Math.max(0, Math.min(bar, this.currentProject ? getProjectLength(this.currentProject) : bar));
-    this.transport.position = `${Math.floor(targetBar)}:0:0`;
+    if (!this.currentProject) {
+      return;
+    }
+    const project = this.currentProject;
+    const maxBar = getProjectLength(project);
+    const targetBar = clamp(bar, 0, Math.max(0, maxBar));
+    const bpb = beatsPerBarFromProject(project);
+    this.transport.position = barsToTransportTimeWithMeter(targetBar, bpb);
+    const seconds = barsToSeconds(targetBar, project.bpm);
     this.publish({
       ...this.state,
       currentPlayhead: targetBar,
-      currentTimeSeconds: barsToSeconds(targetBar, this.currentProject?.bpm ?? 120)
+      currentTimeSeconds: seconds
     });
+    if (this.transport.state === 'started') {
+      this.syncPlayhead(project);
+    }
+  }
+
+  /**
+   * Update per-track gain/pan on live voices (no reschedule). Use when only mixer fields change.
+   */
+  syncTrackMixerFromProject(project: MusicProject): void {
+    for (const track of project.tracks) {
+      const voice = this.voices.get(track.id);
+      if (!voice) {
+        continue;
+      }
+      const routeGain = this.calculateTrackGain(track, project);
+      const linear = clamp(dbToGain(track.volume), 0.05, 1.5);
+      const combined = clamp(routeGain * linear, 0.001, 2);
+      voice.velocityScale = clamp(routeGain * linear, 0.05, 1.5);
+      voice.voiceGain.gain.value = combined;
+      if (voice.panNode) {
+        voice.panNode.pan.value = clamp(track.pan, -1, 1);
+      }
+    }
   }
 
   getPlayheadBars(): number {
@@ -920,17 +988,18 @@ class AudioEngine {
     await prepareVoiceInstrument(voice);
 
     const t0 = clipStart0(clip);
+    const clipLenPx = getClipLength(clip);
     const trackGain = 1;
     for (const note of filterValidNotes(clip.notes)) {
       const relStart = note.time - t0;
       if (relStart < -0.0001) {
         continue;
       }
-      if (relStart > clip.lengthBars + 0.01) {
+      if (relStart > clipLenPx + 0.01) {
         continue;
       }
       const startAt = Math.max(0, relStart);
-      const endRel = Math.min(startAt + note.duration, clip.lengthBars);
+      const endRel = Math.min(startAt + note.duration, clipLenPx);
       const attackEventId = this.transport.schedule(
         (time) => {
           triggerVoiceAttack(voice, note, project.bpm, time, trackGain);
