@@ -21,10 +21,12 @@ import type {
   MusicProject,
   Track
 } from '@common/types';
-import { getToneTransport, resumeNativeAudioContext } from '../../audio/engine/audioContext';
+import { getMasterBus } from '../audio/masterBus';
+import type { DynamicTrackFxChain } from '../audio/effectsChain';
+import { getNativeAudioContext, getToneTransport, resumeNativeAudioContext } from '../../audio/engine/audioContext';
 import { instrumentManager } from '../../audio/engine/instrumentManager';
 import { transportPositionToBars } from '@common/timeCoordinates';
-import { buildVoiceMap, disposeVoice, prepareVoiceInstrument, triggerVoiceAttack, triggerVoiceRelease, type TrackVoice } from './audioGraph';
+import { buildVoiceMap, disposeVoice, prepareVoiceInstrument, triggerVoiceAttack, triggerVoiceRelease, wireVoicesToMasterBus, type TrackVoice } from './audioGraph';
 import { getDesktopApi } from '../lib/ipc';
 
 function voiceMode(voices: Iterable<TrackVoice>): AudioEngineMode {
@@ -80,6 +82,10 @@ class AudioEngine {
 
   private loadToken = 0;
 
+  private masterAnalyserL: AnalyserNode | null = null;
+
+  private masterAnalyserR: AnalyserNode | null = null;
+
   private clearErrorState(): AudioPlaybackState {
     const { error: _error, ...nextState } = this.state;
     return nextState;
@@ -115,6 +121,15 @@ class AudioEngine {
     return buildVoiceMap(project, tracks);
   }
 
+  private async buildSingleTrackVoice(project: MusicProject, track: Track): Promise<TrackVoice | null> {
+    const resolved: Track = {
+      ...track,
+      instrumentId: this.resolveTrackInstrument(track)
+    };
+    const voices = await buildVoiceMap(project, [resolved]);
+    return voices.get(track.id) ?? null;
+  }
+
   private async buildPreferredVoices(project: MusicProject): Promise<Map<string, TrackVoice>> {
     return this.buildTrackVoices(project);
   }
@@ -122,9 +137,16 @@ class AudioEngine {
   private syncPlayhead(project: MusicProject): void {
     this.clearPlayheadInterval();
     const endBar = this.clipPreviewEndBars ?? getProjectLength(project);
+    let clipPreviewPublishStride = 0;
 
     const tick = () => {
       if (this.transport.state !== 'started') {
+        // Clip preview calls syncPlayhead before transport.start(); poll only while the transport
+        // is fully stopped (not paused). Polling through pause() would spin RAF forever and can
+        // starve the main thread, which breaks AudioWorklet / clip preview output on some builds.
+        if (this.clipPreview !== null && this.transport.state !== 'paused') {
+          this.playheadRafId = requestAnimationFrame(tick);
+        }
         return;
       }
 
@@ -140,21 +162,20 @@ class AudioEngine {
         return;
       }
 
-      this.publish({
-        ...this.state,
-        currentPlayhead,
-        currentTimeSeconds,
-        isPlaying: true
-      });
-
-      if (this.transport.state === 'started') {
-        this.playheadRafId = requestAnimationFrame(tick);
+      const isClipPreview = Boolean(this.clipPreview);
+      if (!isClipPreview || ++clipPreviewPublishStride % 2 === 0) {
+        this.publish({
+          ...this.state,
+          currentPlayhead,
+          currentTimeSeconds,
+          isPlaying: true
+        });
       }
+
+      this.playheadRafId = requestAnimationFrame(tick);
     };
 
-    if (this.transport.state === 'started') {
-      this.playheadRafId = requestAnimationFrame(tick);
-    }
+    this.playheadRafId = requestAnimationFrame(tick);
   }
 
   private clearPlayheadInterval(): void {
@@ -302,6 +323,22 @@ class AudioEngine {
   }
 
   private async scheduleProject(project: MusicProject, voices: Map<string, TrackVoice>, disposeAndResetVoices: boolean = true): Promise<void> {
+    const { useAppStore } = await import('../hooks/useAppStore');
+    const live = useAppStore.getState().currentProject;
+    if (live && live.id === project.id) {
+      project = live;
+      this.currentProject = live;
+    }
+
+    console.log('[AUDIO] scheduling project, tracks:', project.tracks.length);
+    for (const t of project.tracks) {
+      const clips = getTrackClips(t);
+      console.log(`[AUDIO]   track "${t.name}": ${clips.length} clips`);
+      for (const c of clips) {
+        console.log(`[AUDIO]     clip "${c.id}": ${c.notes?.length ?? 0} notes`);
+      }
+    }
+
     console.log('[AudioEngine] Scheduling notes for project:', project.name, {
       id: project.id,
       tracks: project.tracks.length,
@@ -316,7 +353,7 @@ class AudioEngine {
     
     if (disposeAndResetVoices) {
       this.disposeVoices();
-      void instrumentManager.stopAll(true);
+      await instrumentManager.stopAll(true);
     }
 
     this.transport.bpm.value = project.bpm;
@@ -432,6 +469,9 @@ class AudioEngine {
       totalNotesScheduled,
       trackNoteCounts
     });
+
+    await Promise.all([...this.voices.values()].map((voice) => prepareVoiceInstrument(voice)));
+    await wireVoicesToMasterBus(this.voices);
 
     const boundedSeconds = Math.min(
       Math.max(0, resumeSeconds),
@@ -583,6 +623,12 @@ class AudioEngine {
     try {
       await this.init();
 
+      const { useAppStore } = await import('../hooks/useAppStore');
+      const live = useAppStore.getState().currentProject;
+      if (live && (!this.currentProject || live.id === this.currentProject.id)) {
+        this.currentProject = live;
+      }
+
       if (this.clipPreview && this.currentProject) {
         this.clearPlayheadInterval();
         this.clipPreview = null;
@@ -591,11 +637,12 @@ class AudioEngine {
         this.cancelScheduledEvents();
         this.disposeAudioPlayers();
         this.disposeVoices();
-        void instrumentManager.stopAll(true);
+        await instrumentManager.stopAll(true);
         await this.loadProject(this.currentProject);
       }
 
-      if (this.transport.state === 'started') {
+      const transportStateBeforePlay = this.transport.state;
+      if (transportStateBeforePlay === 'started') {
         return;
       }
 
@@ -649,6 +696,7 @@ class AudioEngine {
           await prepareVoiceInstrument(voice);
         })
       );
+      await wireVoicesToMasterBus(this.voices);
 
       const context = await resumeNativeAudioContext();
 
@@ -722,10 +770,12 @@ class AudioEngine {
         audioTracks: audioTracksCount
       });
 
-      await Tone.start();
-      console.info('[AudioEngine] Tone context state:', Tone.context.state);
-
-      this.transport.start();
+      if (this.transport.state !== 'started') {
+        await Tone.start();
+        await resumeNativeAudioContext();
+        console.info('[AudioEngine] Tone context state:', Tone.context.state);
+        this.transport.start();
+      }
       this.publish({
         ...this.clearErrorState(),
         isPlaying: true,
@@ -752,6 +802,8 @@ class AudioEngine {
       console.log('[AudioEngine] Transport not started, skipping pause');
       return;
     }
+
+    this.clearPlayheadInterval();
 
     for (const player of this.audioPlayers.values()) {
       try {
@@ -844,6 +896,12 @@ class AudioEngine {
   }
 
   private async rescheduleWithCurrentState(): Promise<void> {
+    const { useAppStore } = await import('../hooks/useAppStore');
+    const live = useAppStore.getState().currentProject;
+    if (live && this.currentProject && live.id === this.currentProject.id) {
+      this.currentProject = live;
+    }
+
     if (!this.currentProject) {
       return;
     }
@@ -953,13 +1011,14 @@ class AudioEngine {
     }
     this.clearPlayheadInterval();
     this.clipPreview = { trackId: track.id, clipId: clip.id };
-    this.clipPreviewEndBars = Math.max(0.0001, clip.lengthBars);
+    const clipLenBars = getClipLength(clip);
+    this.clipPreviewEndBars = Math.max(0.0001, clipLenBars);
 
     this.transport.stop();
     this.cancelScheduledEvents();
     this.disposeAudioPlayers();
     this.disposeVoices();
-    void instrumentManager.stopAll(true);
+    await instrumentManager.stopAll(true);
 
     this.currentProject = project;
     this.transport.bpm.value = project.bpm;
@@ -967,13 +1026,19 @@ class AudioEngine {
     this.applyTransportLoopInternal(project);
     this.transport.loop = false;
 
-    const allVoices = await this.buildTrackVoices(project);
-    const voice = allVoices.get(track.id);
-    for (const [id, v] of allVoices) {
-      if (id !== track.id) {
-        disposeVoice(v);
-      }
+    const trackGain = this.calculateTrackGain(track, project);
+    if (trackGain <= 0) {
+      this.clipPreview = null;
+      this.clipPreviewEndBars = null;
+      this.publish({
+        ...this.state,
+        error: 'This track is muted or inactive while another track is soloed.',
+        isPlaying: false
+      });
+      return;
     }
+
+    const voice = await this.buildSingleTrackVoice(project, track);
     if (!voice) {
       this.clipPreview = null;
       this.clipPreviewEndBars = null;
@@ -986,43 +1051,57 @@ class AudioEngine {
     }
     this.voices.set(track.id, voice);
     await prepareVoiceInstrument(voice);
+    await wireVoicesToMasterBus(new Map([[track.id, voice]]));
 
     const t0 = clipStart0(clip);
-    const clipLenPx = getClipLength(clip);
-    const trackGain = 1;
+    let scheduledAny = false;
     for (const note of filterValidNotes(clip.notes)) {
-      const relStart = note.time - t0;
-      if (relStart < -0.0001) {
+      const windowed = attackReleaseBarsInClipWindow(clip, note);
+      if (!windowed) {
         continue;
       }
-      if (relStart > clipLenPx + 0.01) {
+      const attackLocal = windowed.attackBars - t0;
+      const releaseLocal = Math.min(windowed.releaseBars - t0, clipLenBars);
+      if (releaseLocal <= attackLocal + 1e-6) {
         continue;
       }
-      const startAt = Math.max(0, relStart);
-      const endRel = Math.min(startAt + note.duration, clipLenPx);
       const attackEventId = this.transport.schedule(
         (time) => {
           triggerVoiceAttack(voice, note, project.bpm, time, trackGain);
         },
-        barsToTransportTime(startAt)
+        barsToTransportTime(attackLocal)
       );
       const releaseEventId = this.transport.schedule(
         (time) => {
           triggerVoiceRelease(voice, note, time);
         },
-        barsToTransportTime(endRel)
+        barsToTransportTime(releaseLocal)
       );
       this.scheduledEventIds.push(attackEventId, releaseEventId);
+      scheduledAny = true;
+    }
+    if (!scheduledAny) {
+      this.clipPreview = null;
+      this.clipPreviewEndBars = null;
+      this.disposeVoices();
+      void instrumentManager.stopAll(true);
+      this.publish({
+        ...this.state,
+        error: 'No playable notes in this clip for preview.',
+        isPlaying: false
+      });
+      return;
     }
     if (this.clipPreview) {
       const endEventId = this.transport.schedule(
         () => {
           void this.finishClipPreviewNaturalEnd();
         },
-        barsToTransportTime(clip.lengthBars)
+        barsToTransportTime(clipLenBars)
       );
       this.scheduledEventIds.push(endEventId);
     }
+    await resumeNativeAudioContext();
     this.syncPlayhead(project);
     this.transport.start();
     this.publish({
@@ -1045,12 +1124,54 @@ class AudioEngine {
         await prepareVoiceInstrument(voice);
       })
     );
+    await wireVoicesToMasterBus(this.voices);
+    await resumeNativeAudioContext();
     this.transport.start();
     this.syncPlayhead(this.currentProject!);
     this.publish({
       ...this.clearErrorState(),
       isPlaying: true
     });
+  }
+
+  ensureMasterMeters(): void {
+    if (this.masterAnalyserL && this.masterAnalyserR) {
+      return;
+    }
+    const ctx = getNativeAudioContext();
+    const bus = getMasterBus();
+    const split = ctx.createChannelSplitter(2);
+    const l = ctx.createAnalyser();
+    const r = ctx.createAnalyser();
+    l.fftSize = 256;
+    r.fftSize = 256;
+    l.smoothingTimeConstant = 0.8;
+    r.smoothingTimeConstant = 0.8;
+    bus.meterTap.connect(split);
+    split.connect(l, 0, 0);
+    split.connect(r, 1, 0);
+    this.masterAnalyserL = l;
+    this.masterAnalyserR = r;
+  }
+
+  getTrackMeters(trackId: string): { l: AnalyserNode; r: AnalyserNode } | null {
+    const v = this.voices.get(trackId);
+    if (!v?.meterAnalyserL || !v?.meterAnalyserR) {
+      return null;
+    }
+    return { l: v.meterAnalyserL, r: v.meterAnalyserR };
+  }
+
+  getMasterMeters(): { l: AnalyserNode; r: AnalyserNode } | null {
+    this.ensureMasterMeters();
+    if (!this.masterAnalyserL || !this.masterAnalyserR) {
+      return null;
+    }
+    return { l: this.masterAnalyserL, r: this.masterAnalyserR };
+  }
+
+  getTrackFxChain(trackId: string): DynamicTrackFxChain | null {
+    return this.voices.get(trackId)?.fxChain ?? null;
   }
 
   private async finishClipPreviewNaturalEnd(): Promise<void> {

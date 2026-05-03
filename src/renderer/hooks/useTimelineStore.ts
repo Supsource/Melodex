@@ -36,7 +36,6 @@ interface TimelineClipboard {
 }
 
 interface TimelineState {
-  selectedClipId: string | null;
   selectedTrackId: string | null;
   activeClipId: string | null;
   activeClipTrackId: string | null;
@@ -54,7 +53,6 @@ interface TimelineState {
   /** Wall clock when AI edit finished; dims stale clips until TTL */
   lastAiEditAt: number | null;
   focusedSectionId: string | null;
-  setSelectedClip: (clipId: string | null, trackId?: string | null) => void;
   setClipboard: (clipboard: TimelineClipboard | null) => void;
   setZoomLevel: (zoomLevel: number) => void;
   setGridSize: (gridSize: GridSize) => void;
@@ -72,7 +70,6 @@ interface TimelineState {
 }
 
 export const useTimelineStore = create<TimelineState>((set) => ({
-  selectedClipId: null,
   selectedTrackId: null,
   activeClipId: null,
   activeClipTrackId: null,
@@ -88,7 +85,6 @@ export const useTimelineStore = create<TimelineState>((set) => ({
   aiHighlightCutoffIso: null,
   lastAiEditAt: null,
   focusedSectionId: null,
-  setSelectedClip: (selectedClipId, selectedTrackId = null) => set({ selectedClipId, selectedTrackId }),
   setClipboard: (clipboard) => set({ clipboard }),
   setZoomLevel: (zoomLevel) => set({ zoomLevel }),
   setGridSize: (gridSize) => {
@@ -112,5 +108,5 @@ export const useTimelineStore = create<TimelineState>((set) => ({
   endAiHighlight: () => set({ lastAiEditAt: Date.now() }),
   clearAiHighlight: () => set({ aiHighlightCutoffIso: null, lastAiEditAt: null }),
   setFocusedSection: (focusedSectionId) => set({ focusedSectionId }),
-  setSelectedTrack: (selectedTrackId) => set({ selectedTrackId, selectedClipId: null }),
+  setSelectedTrack: (selectedTrackId) => set({ selectedTrackId }),
 }));

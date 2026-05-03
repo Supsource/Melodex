@@ -2,6 +2,12 @@ import type { MusicProject } from '../common/types';
 
 const MAX_HISTORY_ENTRIES = 30;
 
+export interface Command {
+  label: string;
+  apply: (project: MusicProject) => MusicProject;
+  undo: (project: MusicProject) => MusicProject;
+}
+
 export interface ProjectHistoryEntry {
   id: string;
   label: string;
@@ -23,29 +29,41 @@ function cloneProject<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
 }
 
-function createEntry(project: MusicProject, label: string): ProjectHistoryEntry {
-  return {
-    id: crypto.randomUUID(),
-    label,
-    project: cloneProject(project),
-    timestamp: new Date().toISOString()
-  };
-}
-
 function sameProject(left: MusicProject | null, right: MusicProject | null): boolean {
   if (!left || !right) {
     return left === right;
   }
-
   return JSON.stringify(left) === JSON.stringify(right);
 }
 
-class ProjectHistory {
-  private current: ProjectHistoryEntry | null = null;
+function nowIso(): string {
+  return new Date().toISOString();
+}
 
-  private future: ProjectHistoryEntry[] = [];
+/** Pair of snapshots — used for generic edits, AI, save, and timeline ops. */
+export function snapshotCommand(label: string, before: MusicProject, after: MusicProject): Command {
+  const prev = cloneProject(before);
+  const next = cloneProject(after);
+  return {
+    label,
+    apply: () => cloneProject(next),
+    undo: () => cloneProject(prev)
+  };
+}
 
-  private past: ProjectHistoryEntry[] = [];
+interface StackEntry {
+  label: string;
+  command: Command;
+  /** State before this command ran (for list / past preview). */
+  before: MusicProject;
+  /** State after this command ran. */
+  after: MusicProject;
+}
+
+export class CommandHistory {
+  private stack: StackEntry[] = [];
+
+  private cursor = -1;
 
   private listeners = new Set<HistoryListener>();
 
@@ -54,121 +72,162 @@ class ProjectHistory {
     this.listeners.forEach((listener) => listener(state));
   }
 
-  reset(project: MusicProject | null, label = 'Project loaded'): void {
-    this.past = [];
-    this.future = [];
-    this.current = project ? createEntry(project, label) : null;
+  execute(cmd: Command, current: MusicProject): MusicProject {
+    const before = cloneProject(current);
+    const applied = cmd.apply(current);
+    const after = cloneProject(applied);
+
+    this.stack = this.stack.slice(0, this.cursor + 1);
+    this.stack.push({ label: cmd.label, command: cmd, before, after });
+    this.cursor = this.stack.length - 1;
+    if (this.stack.length > MAX_HISTORY_ENTRIES) {
+      const overflow = this.stack.length - MAX_HISTORY_ENTRIES;
+      this.stack = this.stack.slice(overflow);
+      this.cursor = Math.max(0, this.cursor - overflow);
+    }
+    this.notify();
+    return after;
+  }
+
+  undo(current: MusicProject): MusicProject | null {
+    if (this.cursor < 0) {
+      return null;
+    }
+    const entry = this.stack[this.cursor];
+    if (!entry) {
+      return null;
+    }
+    const prev = entry.command.undo(current);
+    this.cursor -= 1;
+    this.notify();
+    return cloneProject(prev);
+  }
+
+  redo(current: MusicProject): MusicProject | null {
+    if (this.cursor >= this.stack.length - 1) {
+      return null;
+    }
+    this.cursor += 1;
+    const entry = this.stack[this.cursor];
+    if (!entry) {
+      this.cursor -= 1;
+      return null;
+    }
+    const next = entry.command.apply(current);
+    this.notify();
+    return cloneProject(next);
+  }
+
+  canUndo(): boolean {
+    return this.cursor >= 0;
+  }
+
+  canRedo(): boolean {
+    return this.cursor < this.stack.length - 1;
+  }
+
+  /** Clears undo/redo. Project baseline lives only in the app store until the first execute(). */
+  reset(_project: MusicProject | null = null, _label = 'Project loaded'): void {
+    this.stack = [];
+    this.cursor = -1;
     this.notify();
   }
 
   clear(): void {
-    this.reset(null);
-  }
-
-  pushState(project: MusicProject, _label = 'Edit project'): void {
-    if (!this.current) {
-      this.current = createEntry(project, 'Initial state');
-      this.notify();
-      return;
-    }
-
-    if (!sameProject(this.current.project, project)) {
-      this.current = createEntry(project, this.current.label);
-      this.future = [];
-      this.notify();
-      return;
-    }
-
-    const lastPast = this.past[this.past.length - 1] ?? null;
-
-    if (lastPast && sameProject(lastPast.project, project)) {
-      return;
-    }
-
-    this.past = [...this.past, createEntry(project, this.current.label)].slice(-MAX_HISTORY_ENTRIES);
-    this.future = [];
+    this.stack = [];
+    this.cursor = -1;
     this.notify();
   }
+
+  discardLastUndoPointIfUnchanged(): void {
+    if (this.cursor < 0) {
+      return;
+    }
+    const entry = this.stack[this.cursor];
+    if (!entry) {
+      return;
+    }
+    if (sameProject(entry.before, entry.after)) {
+      this.stack = this.stack.slice(0, -1);
+      this.cursor = Math.min(this.cursor, this.stack.length - 1);
+      this.notify();
+    }
+  }
+
+  /** @deprecated No-op — use execute(snapshotCommand(before, after)). */
+  pushState(_project: MusicProject): void {}
 
   replaceCurrent(project: MusicProject, label = 'Project updated'): void {
-    this.current = createEntry(project, label);
-    this.notify();
-  }
-
-  /**
-   * When a Copilot command fails before mutating the project, remove the last past
-   * entry if it still matches `current` (undo would otherwise be a no-op clutter).
-   */
-  discardLastUndoPointIfUnchanged(): void {
-    if (this.past.length === 0 || !this.current) {
+    if (this.cursor < 0) {
       return;
     }
-
-    const last = this.past[this.past.length - 1] ?? null;
-
-    if (last && sameProject(last.project, this.current.project)) {
-      this.past = this.past.slice(0, -1);
-      this.notify();
+    const entry = this.stack[this.cursor];
+    if (!entry) {
+      return;
     }
-  }
-
-  undo(): MusicProject | null {
-    if (!this.current || this.past.length === 0) {
-      return null;
-    }
-
-    const previous = this.past[this.past.length - 1] ?? null;
-
-    if (!previous) {
-      return null;
-    }
-
-    this.past = this.past.slice(0, -1);
-    this.future = [createEntry(this.current.project, this.current.label), ...this.future].slice(0, MAX_HISTORY_ENTRIES);
-    this.current = previous;
+    const next = cloneProject(project);
+    const beforeSnap = cloneProject(entry.before);
+    entry.after = next;
+    entry.label = label;
+    entry.command = {
+      label,
+      apply: () => cloneProject(next),
+      undo: () => cloneProject(beforeSnap)
+    };
     this.notify();
-
-    return cloneProject(previous.project);
-  }
-
-  redo(): MusicProject | null {
-    if (!this.current || this.future.length === 0) {
-      return null;
-    }
-
-    const [next, ...remainingFuture] = this.future;
-
-    if (!next) {
-      return null;
-    }
-
-    this.future = remainingFuture;
-    this.past = [...this.past, createEntry(this.current.project, this.current.label)].slice(-MAX_HISTORY_ENTRIES);
-    this.current = next;
-    this.notify();
-
-    return cloneProject(next.project);
   }
 
   getState(): ProjectHistoryState {
+    const past: ProjectHistoryEntry[] = [];
+    for (let i = 0; i < this.cursor; i += 1) {
+      const e = this.stack[i];
+      if (!e) continue;
+      past.push({
+        id: `past-${i}`,
+        label: e.label,
+        project: cloneProject(e.before),
+        timestamp: nowIso()
+      });
+    }
+
+    const tip = this.cursor >= 0 ? this.stack[this.cursor] : null;
+    const current: ProjectHistoryEntry | null = tip
+      ? {
+          id: 'current',
+          label: tip.label,
+          project: cloneProject(tip.after),
+          timestamp: nowIso()
+        }
+      : null;
+
+    const future: ProjectHistoryEntry[] = [];
+    for (let i = this.cursor + 1; i < this.stack.length; i += 1) {
+      const e = this.stack[i];
+      if (!e) continue;
+      future.push({
+        id: `future-${i}`,
+        label: e.label,
+        project: cloneProject(e.after),
+        timestamp: nowIso()
+      });
+    }
+
     return {
-      canUndo: this.past.length > 0,
-      canRedo: this.future.length > 0,
-      current: this.current ? { ...this.current, project: cloneProject(this.current.project) } : null,
-      past: this.past.map((entry) => ({ ...entry, project: cloneProject(entry.project) })),
-      future: this.future.map((entry) => ({ ...entry, project: cloneProject(entry.project) }))
+      canUndo: this.canUndo(),
+      canRedo: this.canRedo(),
+      current,
+      past,
+      future
     };
   }
 
   subscribe(listener: HistoryListener): () => void {
     this.listeners.add(listener);
     listener(this.getState());
-
     return () => {
       this.listeners.delete(listener);
     };
   }
 }
 
-// Future: switch to efficient delta-based history instead of full snapshots.
-export const projectHistory = new ProjectHistory();
+export const projectHistory = new CommandHistory();

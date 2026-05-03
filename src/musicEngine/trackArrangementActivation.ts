@@ -5,7 +5,7 @@
 
 import type { ArrangementSection, MidiNoteEvent, Track, TrackContinuityTier, TrackType } from '../common/types';
 import { deterministicBoolean, deterministicRange, deterministicUnit } from './grooveHumanizer';
-import { arrangementDeterministicNoteKey, midiToPitchShort, stableNoteId } from './sectionTransitions';
+import { arrangementDeterministicNoteKey, stableNoteId } from './sectionTransitions';
 import { resolveTrackContinuityTier } from './trackContinuity';
 
 export function clamp01(v: number): number {
@@ -30,7 +30,7 @@ function salvageAudibleSubset(
     velocity: clamp01(
       n.velocity * (kind === 'foundation' ? 0.4 : 0.5) * (0.48 + clamp01(activation) * 0.44)
     ),
-    pitch: midiToPitchShort(n.midi)
+    pitch: n.midi
   }));
 }
 
@@ -265,7 +265,7 @@ export function applyArrangementGateToNotes(
         0.06,
         n.duration * (0.92 + deterministicUnit(`${seed}:ld:${idx}`) * 0.08 * activation)
       ),
-      pitch: midiToPitchShort(n.midi)
+      pitch: n.midi
     }));
     return out;
   }
@@ -310,7 +310,7 @@ export function applyArrangementGateToNotes(
       ...n,
       id: stableNoteId(`${seed}:rh`, idx),
       velocity: clamp01(n.velocity * (0.68 + activation * 0.34)),
-      pitch: midiToPitchShort(n.midi)
+      pitch: n.midi
     }));
     return out;
   }
@@ -320,7 +320,7 @@ export function applyArrangementGateToNotes(
       ...n,
       id: stableNoteId(`${seed}:fxg`, idx),
       velocity: clamp01(n.velocity * (0.78 + activation * 0.24)),
-      pitch: midiToPitchShort(n.midi)
+      pitch: n.midi
     }));
   }
 
@@ -343,7 +343,7 @@ export function applyArrangementGateToNotes(
         0.06,
         n.duration * (bassChoke ? 0.88 + activation * 0.12 : 0.9 + activation * 0.1)
       ),
-      pitch: midiToPitchShort(n.midi)
+      pitch: n.midi
     }));
   }
 
@@ -373,10 +373,10 @@ export function applyArrangementGateToNotes(
           id: stableNoteId(`${seed}:fnd`, idx),
           velocity: clamp01(n.velocity * (0.62 + activation * 0.38)),
           duration: Math.max(0.06, n.duration * (0.92 + activation * 0.1)),
-          pitch: midiToPitchShort(n.midi)
+          pitch: n.midi
         };
       })
-      .filter((n): n is MidiNoteEvent => n !== null);
+      .filter(Boolean) as MidiNoteEvent[];
   }
 
   if (out.length === 0 && notes.length > 0) {
@@ -412,7 +412,7 @@ export function applyIntroSectionEconomy(
     ...n,
     id: stableNoteId(`${seed}:eco`, idx),
     velocity: clamp01(Math.min(n.velocity * (0.86 + deterministicUnit(`${seed}:ec:${idx}`) * 0.12), velCap)),
-    pitch: midiToPitchShort(n.midi)
+    pitch: n.midi
   }));
 }
 
@@ -435,8 +435,8 @@ export function applyHeroChorusSpectralBump(
     ...n,
     id: stableNoteId(`${seed}:hb:${idx}`, idx),
     velocity: clamp01(n.velocity * velMul),
-    pitch: midiToPitchShort(n.midi)
-  }));
+    pitch: n.midi
+  })) as MidiNoteEvent[];
 
   const extras: MidiNoteEvent[] = [];
   let x = 0;
@@ -451,7 +451,7 @@ export function applyHeroChorusSpectralBump(
           time: t,
           duration: Math.max(0.06, n.duration * 0.74),
           velocity: clamp01(n.velocity * deterministicRange(`${seed}:hvx:${idx}`, 0.55, 0.78)),
-          pitch: midiToPitchShort(n.midi)
+          pitch: n.midi
         });
         x += 1;
       }
@@ -467,7 +467,7 @@ export function applyHeroChorusSpectralBump(
         midi,
         duration: clamp01(Math.max(0.06, n.duration * 0.45)),
         velocity: clamp01(n.velocity * 0.44),
-        pitch: midiToPitchShort(midi)
+        pitch: midi
       });
       x += 1;
     }
@@ -479,7 +479,7 @@ export function applyHeroChorusSpectralBump(
         time: n.time + deterministicRange(`${seed}:lut:${idx}`, 0.052, 0.14),
         duration: Math.max(0.06, n.duration * 0.62),
         velocity: clamp01(n.velocity * 0.66),
-        pitch: midiToPitchShort(n.midi)
+        pitch: n.midi
       });
       x += 1;
     }
@@ -515,7 +515,7 @@ export function minimalRhythmFallback(
       ...n,
       id: stableNoteId(`${seed}:minr`, idx),
       velocity: clamp01(n.velocity * (0.55 + activation * 0.35)),
-      pitch: midiToPitchShort(n.midi)
+      pitch: n.midi
     }));
   }
   const cap = Math.max(8, Math.min(hats.length, Math.round(6 + activation * 14)));
@@ -523,7 +523,7 @@ export function minimalRhythmFallback(
     ...n,
     id: stableNoteId(`${seed}:hatfb`, idx),
     velocity: clamp01(n.velocity * (0.5 + activation * 0.45)),
-    pitch: midiToPitchShort(n.midi)
+    pitch: n.midi
   }));
 }
 

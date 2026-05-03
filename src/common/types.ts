@@ -8,11 +8,23 @@ export const IPC_CHANNELS = {
   projectNew: 'project:new',
   projectOpen: 'project:open',
   projectSave: 'project:save',
+  projectAutoSave: 'project:auto-save',
   projectExport: 'project:export',
   projectListRecent: 'project:list-recent',
+  projectRemoveRecent: 'project:remove-recent',
   projectOpenPath: 'project:open-path',
   projectOpenById: 'project:open-by-id',
+  projectAssetsMissing: 'project:assets-missing',
+  projectRelinkAsset: 'project:relink-asset',
+  projectListHistory: 'project:list-history',
+  projectReadHistorySnapshot: 'project:read-history-snapshot',
+  projectSaveThumbnail: 'project:save-thumbnail',
+  projectThumbnailDataUrl: 'project:thumbnail-data-url',
+  projectCheckAutosaveRecovery: 'project:check-autosave-recovery',
+  projectRestoreAutosave: 'project:restore-autosave',
   aiInterpretPrompt: 'ai:interpret-prompt',
+  aiCopilotRound: 'ai:copilot-round',
+  aiCopilotStream: 'ai:copilot-stream',
   menuAction: 'menu:action',
   exportProgress: 'export:progress',
   exportRendererReady: 'export-renderer:ready',
@@ -21,12 +33,20 @@ export const IPC_CHANNELS = {
   exportRendererComplete: 'export-renderer:complete',
   exportRendererError: 'export-renderer:error',
   exportWriteFile: 'export:write-file',
+  exportRunFffmpeg: 'export:run-ffmpeg',
+  dialogOpenDirectory: 'dialog:open-directory',
+  /** Per-stem progress (also forwarded from export renderer via main). */
+  exportStemTrackProgress: 'export:stem-track-progress',
   audioImportFile: 'audio:import-file',
   audioStartRemixAnalysis: 'audio:start-remix-analysis',
   audioRemixProgress: 'audio:remix-progress',
   audioRemixComplete: 'audio:remix-complete',
   audioResolvePath: 'audio:resolve-path',
-  audioReadFile: 'audio:read-file'
+  audioReadFile: 'audio:read-file',
+  midiCopilotPredict: 'midi:copilot-predict',
+  featuresGetMidiCopilot: 'features:get-midi-copilot',
+  featuresSetMidiCopilot: 'features:set-midi-copilot',
+  webSearch: 'search:web'
 } as const;
 
 export type MenuAction =
@@ -34,9 +54,27 @@ export type MenuAction =
   | 'project:open'
   | 'project:save'
   | 'project:export'
+  | 'project:version-history'
   | 'audio:import'
   | 'edit:undo'
   | 'edit:redo';
+
+export interface MissingAssetRef {
+  clipId: string;
+  originalName: string;
+}
+
+export interface ZipHistoryEntry {
+  fileName: string;
+  timestamp: string;
+  label: string;
+}
+
+export interface AutosaveRecoveryCandidate {
+  projectPath: string;
+  autosavePath: string;
+  projectName: string;
+}
 
 export type ChatRole = 'assistant' | 'user' | 'system';
 
@@ -131,17 +169,58 @@ export type JsonValue = JsonPrimitive | JsonValue[] | { [key: string]: JsonValue
 
 export type AudioEngineMode = 'soundfont' | 'synth' | 'mixed';
 
+export const PPQ = 480;
+
+/** Editor-only preference; persisted via electron-store (`features.midiCopilot`). */
+export type MidiCopilotAggressiveness = 'conservative' | 'balanced' | 'creative';
+
+export interface MidiCopilotSettings {
+  enabled: boolean;
+  aggressiveness: MidiCopilotAggressiveness;
+}
+
+export interface MidiCopilotPredictNote {
+  pitch: number;
+  startTick: number;
+  durationTicks: number;
+  velocity: number;
+}
+
+export interface MidiCopilotPredictPayload {
+  notes: MidiCopilotPredictNote[];
+  key: string;
+  scale: string;
+  bpm: number;
+  ppq: number;
+  /** How many ghost notes to suggest (maps from aggressiveness in the renderer). */
+  noteCount?: number;
+}
+
+export interface MidiCopilotPredictResult {
+  suggestions: MidiCopilotPredictNote[];
+}
+
 export interface MidiNoteEvent {
+  id: string; // short stable id (≤16 chars in projects)
+  pitch: number; // 0–127 MIDI pitch
+  startTick: number; // PPQ ticks from clip start
+  durationTicks: number;
+  velocity: number; // 1–127
+  channel: number; // 0-indexed; 9 = drums
+  /** Temporary migration compatibility for legacy fields (`midi`, `time`, `duration`). */
+  [legacyField: string]: any;
+}
+
+/**
+ * Absolute 0-based bar timeline (+ duration in bars, velocity 0–1) used during generation
+ * before {@link genNotesToClipTickNotes} attaches notes to a clip.
+ */
+export interface MidiGenNote {
   id: string;
-  pitch: string;
   midi: number;
   time: number;
   duration: number;
   velocity: number;
-  /** Optional stereo pan hint for the note (-1 left … 1 right); playback may ignore if unsupported. */
-  pan?: number;
-  /** Optional portamento / slide hint in semitones toward the next melodic note. */
-  bendSemitones?: number;
 }
 
 /** Per-pass memory for section-to-section variation (MidiGenerator post-pass). */
@@ -160,7 +239,7 @@ export interface MidiTransition {
   /** 1-based global bar index (last bar of the outgoing section). */
   bar: number;
   type: 'drum_fill' | 'silence' | 'riser';
-  notes: MidiNoteEvent[];
+  notes: MidiGenNote[];
 }
 
 /** Compact record for metadata (no duplicate note payloads). */
@@ -315,6 +394,7 @@ export interface ProjectMeta {
   lastOpenedAt: string;
   filePath?: string | undefined;
   projectData?: string | undefined;
+  thumbnailPath?: string | undefined;
 }
 
 export interface LibraryInstrument {
@@ -406,11 +486,43 @@ export interface IpcResult<T> {
   cancelled?: boolean;
 }
 
+export interface CopilotToolCard {
+  id: string;
+  toolName: string;
+  /** User-visible line e.g. Running: generateMIDI on "Bass" (bars 1–8) */
+  label: string;
+  status: 'running' | 'done' | 'error';
+}
+
+export type CopilotStreamEvent =
+  | { type: 'text_delta'; text: string }
+  | { type: 'message_stop'; stopReason: string | null };
+
+/** Serialized Anthropic-compatible chat payloads (tool loops round-trip through IPC). */
+export type CopilotApiMessage = {
+  role: 'user' | 'assistant';
+  content: unknown;
+};
+
+/** Single hit from Brave web search IPC (Brave field `description` mapped to snippet). */
+export interface WebSearchResultItem {
+  title: string;
+  url: string;
+  snippet: string;
+}
+
+export interface WebSearchResponse {
+  results: WebSearchResultItem[];
+  error?: string;
+}
+
 export interface ChatMessage {
   id: string;
   role: ChatRole;
   content: string;
   createdAt: string;
+  /** Inline tool run UI for Anthropic tool-calling Copilot turns */
+  copilotToolCards?: CopilotToolCard[];
   actions?: MusicAction[];
   affectedBars?: number[];
   affectedTracks?: string[];
@@ -427,6 +539,11 @@ export interface ChatMessage {
     failedTrackName?: string;
     retryPrompt?: string;
   };
+  /** Inline @web directive: Brave results shown as collapsible cards on the user message. */
+  webSearchResults?: WebSearchResultItem[];
+  webSearchQuery?: string;
+  /** When search failed (missing key or network), shown next to cards. */
+  webSearchError?: string;
 }
 
 export interface AppInfo {
@@ -435,24 +552,52 @@ export interface AppInfo {
   platform: NodeJS.Platform;
 }
 
-export type ExportMasterFormat = 'wav' | 'mp3';
+export type ExportMasterFormat = 'wav' | 'mp3' | 'flac';
+
+export type ExportStemFormat = 'wav24' | 'mp3' | 'flac';
+
+/** Per-track stem export lifecycle for UI rows. */
+export interface ExportStemTrackProgress {
+  trackId: string;
+  trackName: string;
+  index: number;
+  total: number;
+  status: 'rendering' | 'encoding' | 'done' | 'error';
+}
 
 export interface ExportProjectOptions {
   directory?: string;
   stems: boolean;
   master: boolean;
   masterFormat: ExportMasterFormat;
+  stemFormat: ExportStemFormat;
+  selectedTrackIds?: string[];
 }
 
 export interface ExportProjectResult {
   success: boolean;
   files: string[];
+  /** Measured integrated loudness of the stereo mix input (before normalization), when available. */
+  masterMeasuredLufs?: number;
+  /** Target loudness applied to the stereo mix (-14). */
+  masterTargetLufs?: number;
 }
 
 export interface ExportJobProgress {
-  phase: 'preparing' | 'rendering_stems' | 'rendering_master' | 'encoding_mp3' | 'encoding_wav' | 'normalizing' | 'writing_files' | 'complete';
+  phase:
+    | 'preparing'
+    | 'rendering_stems'
+    | 'rendering_master'
+    | 'encoding_mp3'
+    | 'encoding_wav'
+    | 'encoding_stem'
+    | 'encoding_flac'
+    | 'normalizing'
+    | 'writing_files'
+    | 'complete';
   message: string;
   progress?: number;
+  stemTrack?: ExportStemTrackProgress;
 }
 
 export interface ExportRendererRequest {
@@ -477,6 +622,18 @@ export interface ExportWriteFileRequest {
   data: Uint8Array;
 }
 
+export interface ExportRunFffmpegRequest {
+  jobId: string;
+  argv: string[];
+  /** Files to delete after FFmpeg exits successfully (must stay under export directory). */
+  unlinkAfterSuccess?: string[];
+}
+
+export interface ExportRunFffmpegResult {
+  exitCode: number;
+  stderr: string;
+}
+
 export interface AudioImportResult {
   filePath: string;
   duration: number;
@@ -496,21 +653,52 @@ export interface DesktopBridge {
     getInfo: () => Promise<AppInfo>;
     readAssetFile?: (relativePath: string) => Promise<Uint8Array>;
   };
+  dialog?: {
+    openDirectory: (defaultPath?: string | null) => Promise<string | null>;
+  };
   project: {
     newProject: () => Promise<IpcResult<MusicProject | null>>;
     openProject: () => Promise<IpcResult<MusicProject | null>>;
     saveProject: (project: MusicProject) => Promise<IpcResult<MusicProject | null>>;
+    autoSave: (project: MusicProject) => Promise<IpcResult<boolean>>;
     exportProject: (
       project: MusicProject,
       options?: Partial<ExportProjectOptions>
     ) => Promise<IpcResult<ExportProjectResult | null>>;
     listRecent: () => Promise<IpcResult<ProjectMeta[]>>;
+    removeRecent: (projectId: string) => Promise<IpcResult<ProjectMeta[]>>;
     openProjectPath: (filePath: string) => Promise<IpcResult<MusicProject | null>>;
     openProjectById: (projectId: string) => Promise<IpcResult<MusicProject | null>>;
     onExportProgress: (listener: (progress: ExportJobProgress) => void) => () => void;
+    onExportStemTrackProgress: (listener: (progress: ExportStemTrackProgress) => void) => () => void;
+    onAssetsMissing: (listener: (items: MissingAssetRef[]) => void) => () => void;
+    relinkAsset: (
+      projectPath: string,
+      clipId: string,
+      newFilePath: string
+    ) => Promise<IpcResult<MusicProject | null>>;
+    listZipHistory: (projectPath: string) => Promise<IpcResult<ZipHistoryEntry[]>>;
+    readHistorySnapshot: (projectPath: string, historyFileName: string) => Promise<IpcResult<MusicProject | null>>;
+    saveThumbnail: (projectId: string, pngBytes: Uint8Array) => Promise<IpcResult<string | null>>;
+    getThumbnailDataUrl: (absolutePath: string) => Promise<IpcResult<string | null>>;
+    checkAutosaveRecovery: () => Promise<IpcResult<AutosaveRecoveryCandidate | null>>;
+    restoreAutosave: (projectPath: string) => Promise<IpcResult<MusicProject | null>>;
   };
   ai: {
     interpretPrompt: (prompt: string, project?: MusicProject) => Promise<IpcResult<AIResponse | null>>;
+    copilotRound: (
+      project: MusicProject,
+      messages: CopilotApiMessage[]
+    ) => Promise<
+      IpcResult<{
+        stopReason: string | null;
+        content: unknown[];
+        assistantText: string;
+        toolUses: Array<{ id: string; name: string; input: Record<string, unknown> }>;
+        model: string;
+      } | null>
+    >;
+    onCopilotStream: (listener: (event: CopilotStreamEvent) => void) => () => void;
   };
   menu: {
     onAction: (listener: (action: MenuAction) => void) => () => void;
@@ -522,6 +710,7 @@ export interface DesktopBridge {
     sendComplete: (payload: ExportRendererCompletePayload) => void;
     sendError: (jobId: string, message: string) => void;
     writeFile: (request: ExportWriteFileRequest) => Promise<string>;
+    runFfmpegJob: (request: ExportRunFffmpegRequest) => Promise<ExportRunFffmpegResult>;
   };
   audio: {
     importFile: () => Promise<IpcResult<AudioImportResult | null>>;
@@ -531,6 +720,14 @@ export interface DesktopBridge {
     resolveAudioPath: (relativePath: string) => Promise<string | null>;
     readAudioFile: (relativePath: string) => Promise<Uint8Array | null>;
   };
+  midiCopilot: {
+    predict: (payload: MidiCopilotPredictPayload) => Promise<MidiCopilotPredictResult>;
+  };
+  features: {
+    getMidiCopilot: () => Promise<MidiCopilotSettings>;
+    setMidiCopilot: (partial: Partial<MidiCopilotSettings>) => Promise<void>;
+  };
+  webSearch: (query: string) => Promise<WebSearchResponse>;
 };
 
 export type ElectronBridge = DesktopBridge;

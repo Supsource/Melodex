@@ -39,7 +39,7 @@ interface TimelineClipBlockProps {
   isSectionDimmed?: boolean;
   onDoubleClick: () => void;
   onContextMenu: (event: MouseEvent<HTMLDivElement>) => void;
-  onSelect: () => void;
+  onSelect: (event: MouseEvent) => void;
   onMoveStart: (event: PointerEvent<HTMLDivElement>) => void;
   onResizeStart: (edge: 'start' | 'end', event: PointerEvent<HTMLButtonElement>) => void;
   zoomLevel: number;
@@ -257,7 +257,7 @@ export const TimelineClipBlock = memo(function TimelineClipBlock({
         }
 
         clickTimerRef.current = window.setTimeout(() => {
-          onSelect();
+          onSelect(event);
           clickTimerRef.current = null;
         }, 200);
       }}

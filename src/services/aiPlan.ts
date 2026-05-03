@@ -1,5 +1,6 @@
 import { defaultInstrumentForTrackType } from '../common/audio';
 import { arrangementFromUnknown, ensureProjectArrangement } from '../common/project';
+import { barsToTicks } from '../common/clips';
 import { TRACK_COLORS } from '../common/trackColors';
 import { cleanupProjectTracks, getTrackClips, syncProjectTracks, syncTrackClips } from '../common/tracks';
 import type {
@@ -216,10 +217,13 @@ function normalizePlanNote(note: AIPlanNote): MidiNoteEvent {
   return {
     id: note.id ?? crypto.randomUUID(),
     midi,
-    pitch: typeof note.pitch === 'string' ? note.pitch : midiToPitch(midi),
+    pitch: midi,
     time,
     velocity,
-    duration
+    duration,
+    startTick: barsToTicks(time),
+    durationTicks: Math.max(1, barsToTicks(duration)),
+    channel: 0
   };
 }
 

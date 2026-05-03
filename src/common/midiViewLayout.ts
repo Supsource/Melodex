@@ -1,10 +1,63 @@
+import { ticksToBars } from './clips';
 import { getClipStartBar } from './project';
 import type { Clip, MidiNoteEvent } from './types';
 
-export const PIANO_MIDI_MIN = 24; // C1
-export const PIANO_MIDI_MAX = 108; // C8
-/** Pixel height of one pitch lane — keep in sync with DAW feel (16px felt tiny on full-screen). */
-export const PIANO_ROW_HEIGHT = 24;
+/** Full MIDI note range for piano roll (128 rows: MIDI 0–127). */
+export const PIANO_MIDI_MIN = 0;
+export const PIANO_MIDI_MAX = 127;
+/** Standard MIDI ticks per quarter note (editor quantization / clipboard math). */
+export const MIDI_PPQ = 480;
+/** Pixel height of one pitch lane in the melodic piano roll. */
+export const PIANO_ROW_HEIGHT = 14;
+/** Drum editor lane height (step grid rows). */
+export const DRUM_ROW_HEIGHT = 26;
+
+const NOTE_NAMES_SHARP = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'] as const;
+
+/** MIDI note number → name like `C4`, `F#3` (sharp spelling). */
+export function pitchToNoteName(midi: number): string {
+  const m = Math.round(midi);
+  const pc = ((m % 12) + 12) % 12;
+  const oct = Math.floor(m / 12) - 1;
+  return `${NOTE_NAMES_SHARP[pc] ?? 'C'}${oct}`;
+}
+
+/** Absolute timeline position in MIDI ticks (fractional OK). */
+export function barsToTick(timeBars: number, beatsPerBar: number): number {
+  const b = Number.isFinite(beatsPerBar) && beatsPerBar > 0 ? beatsPerBar : 4;
+  return timeBars * b * MIDI_PPQ;
+}
+
+export function tickToBars(tick: number, beatsPerBar: number): number {
+  const b = Number.isFinite(beatsPerBar) && beatsPerBar > 0 ? beatsPerBar : 4;
+  return tick / (b * MIDI_PPQ);
+}
+
+/** Snap note onset (absolute bars) to the nearest grid step expressed in PPQ ticks. */
+export function quantizeStartTimeToGridTicks(timeBars: number, snapBars: number, beatsPerBar: number): number {
+  const b = Number.isFinite(beatsPerBar) && beatsPerBar > 0 ? beatsPerBar : 4;
+  const step = Math.max(1 / (b * 1024), snapBars);
+  const startTick = timeBars * b * MIDI_PPQ;
+  const gridTicks = step * b * MIDI_PPQ;
+  const snappedTick = Math.round(startTick / gridTicks) * gridTicks;
+  return Number(tickToBars(snappedTick, b).toFixed(6));
+}
+
+/** Snap clip-relative onset ticks to the project grid (matches timeline snap step in bars × beats × PPQ). */
+export function quantizeStartTickToGrid(startTick: number, snapBars: number, beatsPerBar: number): number {
+  const b = Number.isFinite(beatsPerBar) && beatsPerBar > 0 ? beatsPerBar : 4;
+  const stepBars = Math.max(1 / (b * 1024), snapBars);
+  const gridTicks = stepBars * b * MIDI_PPQ;
+  return Math.round(startTick / gridTicks) * gridTicks;
+}
+
+export function quantizeDurationTicksToGrid(durationTicks: number, snapBars: number, beatsPerBar: number): number {
+  const b = Number.isFinite(beatsPerBar) && beatsPerBar > 0 ? beatsPerBar : 4;
+  const stepBars = Math.max(1 / (b * 1024), snapBars);
+  const gridTicks = Math.max(1, Math.round(stepBars * b * MIDI_PPQ));
+  const snapped = Math.round(durationTicks / gridTicks) * gridTicks;
+  return Math.max(gridTicks, snapped);
+}
 
 export const DEFAULT_DRUM_LANE_MIDIS: readonly number[] = [36, 38, 42, 46, 41, 45, 49] as const;
 
@@ -40,18 +93,20 @@ export function filterValidNotes(notes: (MidiNoteEvent | null | undefined)[]): M
       return false;
     }
     return (
-      typeof n.time === 'number' &&
-      Number.isFinite(n.time) &&
-      typeof n.duration === 'number' &&
-      Number.isFinite(n.duration) &&
-      typeof n.midi === 'number' &&
-      Number.isFinite(n.midi)
+      typeof n.startTick === 'number' &&
+      Number.isFinite(n.startTick) &&
+      typeof n.durationTicks === 'number' &&
+      Number.isFinite(n.durationTicks) &&
+      typeof n.pitch === 'number' &&
+      Number.isFinite(n.pitch) &&
+      typeof n.channel === 'number' &&
+      Number.isFinite(n.channel)
     );
   });
 }
 
 export function noteXInClip(note: MidiNoteEvent, clip: Clip, pixelsPerBar: number): number {
-  return barToX(note.time - clipStart0(clip), pixelsPerBar);
+  return barToX(ticksToBars(note.startTick), pixelsPerBar);
 }
 
 export type GridLine = { x: number; type: 'bar' | 'beat' };
@@ -72,6 +127,11 @@ export function getGridLines(totalBars: number, pixelsPerBar: number, beatsPerBa
 
 export function midiToY(midi: number, rowHeight = PIANO_ROW_HEIGHT, midiMax = PIANO_MIDI_MAX): number {
   return (midiMax - midi) * rowHeight;
+}
+
+/** Clip-relative start tick for a drum step (global step index, 16ths). */
+export function drumStepStartTick(stepIndex: number): number {
+  return stepIndex * (MIDI_PPQ / 4);
 }
 
 /**
@@ -97,6 +157,19 @@ export function noteOpacityFromVelocity(velocity: number | undefined): number {
   if (typeof velocity !== 'number' || !Number.isFinite(velocity)) {
     return 0.75;
   }
-  const t = Math.min(127, Math.max(0, velocity)) / 127;
+  const v =
+    velocity > 0 && velocity <= 1 ? velocity * 127 : Math.min(127, Math.max(0, velocity));
+  const t = Math.min(127, Math.max(0, v)) / 127;
   return 0.5 + t * 0.5;
+}
+
+/** Velocity for UI widgets that assume 1–127 (generators may store 0–1). */
+export function displayMidiVelocity(velocity: number | undefined, fallback = 92): number {
+  if (typeof velocity !== 'number' || !Number.isFinite(velocity)) {
+    return fallback;
+  }
+  if (velocity > 0 && velocity <= 1) {
+    return Math.max(1, Math.min(127, Math.round(velocity * 127)));
+  }
+  return Math.max(1, Math.min(127, Math.round(velocity)));
 }

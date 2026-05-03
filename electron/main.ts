@@ -17,7 +17,7 @@ if (!process.env.GEMINI_API_KEY) {
 
 import { registerIpcHandlers } from '../src/main/ipcHandlers';
 import { createAppMenu } from '../src/main/menu';
-import { configureExportService, registerExportFileHandler } from '../src/services/exportService';
+import { registerExportFileHandler, registerExportFfmpegJobHandler, configureExportService } from '../src/services/exportService';
 
 const PRELOAD_PATH = fileURLToPath(new URL('../preload/index.mjs', import.meta.url));
 const RENDERER_INDEX_PATH = fileURLToPath(new URL('../renderer/index.html', import.meta.url));
@@ -71,6 +71,7 @@ async function bootstrap(): Promise<void> {
     ...(DEV_SERVER_URL ? { rendererUrl: DEV_SERVER_URL } : {})
   });
   registerExportFileHandler();
+  registerExportFfmpegJobHandler();
 
   mainWindow = createMainWindow();
   registerIpcHandlers(mainWindow);

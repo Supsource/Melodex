@@ -1,5 +1,5 @@
 import { deterministicRange, deterministicUnit } from '../musicEngine/grooveHumanizer';
-import type { MidiNoteEvent } from '@common/types';
+import type { MidiGenNote } from '@common/types';
 import type { MusicContext, ChordStep } from './MusicContext';
 
 const SCALE_INTERVALS: Record<string, number[]> = {
@@ -39,10 +39,9 @@ function getPassingTones(context: MusicContext, octave: number): number[] {
   return scaleNotes;
 }
 
-function note(midi: number, time: number, duration: number, velocity: number): MidiNoteEvent {
+function note(midi: number, time: number, duration: number, velocity: number): MidiGenNote {
   return {
     id: `n-${midi}-${time}-${Math.random().toString(36).slice(2)}`,
-    pitch: `MIDI:${midi}`,
     midi,
     time,
     duration,
@@ -54,8 +53,8 @@ export function generateMelodyFromMotif(
   context: MusicContext,
   motifIntervals: number[],
   targetBars: number
-): MidiNoteEvent[] {
-  const notes: MidiNoteEvent[] = [];
+): MidiGenNote[] {
+  const notes: MidiGenNote[] = [];
   const baseVelocity = 0.7 + (context.intensity * 0.2);
   const baseOctave = context.sectionType === 'chorus' ? 5 : 4;
   
@@ -124,8 +123,8 @@ export function generateMelodyFromMotif(
   return notes;
 }
 
-export function generateBassLine(context: MusicContext): MidiNoteEvent[] {
-  const notes: MidiNoteEvent[] = [];
+export function generateBassLine(context: MusicContext): MidiGenNote[] {
+  const notes: MidiGenNote[] = [];
   const barDuration = 4 / context.bpm * 60;
   const baseVelocity = 0.75 + (context.intensity * 0.15);
   
@@ -158,8 +157,8 @@ export function generateBassLine(context: MusicContext): MidiNoteEvent[] {
   return notes;
 }
 
-export function generateChordVoicings(context: MusicContext): MidiNoteEvent[] {
-  const notes: MidiNoteEvent[] = [];
+export function generateChordVoicings(context: MusicContext): MidiGenNote[] {
+  const notes: MidiGenNote[] = [];
   const barDuration = 4 / context.bpm * 60;
   const baseVelocity = 0.6 + (context.intensity * 0.15);
   

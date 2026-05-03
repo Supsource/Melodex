@@ -1,4 +1,5 @@
-import type { MidiNoteEvent } from './types';
+import { barsToTicks } from './clips';
+import type { MidiGenNote, MidiNoteEvent } from './types';
 
 /** Default blended quantize toward the grid for AI-generated MIDI (manual clips use editor controls). */
 export const DEFAULT_AI_QUANTIZE_STRENGTH = 0.7;
@@ -27,21 +28,70 @@ export function sixteenthStepInBars(beatsPerBar: number): number {
  * strength 0 = unchanged, 1 = full snap.
  */
 export function blendQuantizeTime(time: number, stepBars: number, strength: number): number {
-  if (stepBars <= 0 || strength <= 0) return time;
+  if (stepBars <= 0 || strength <= 0) {
+    return time;
+  }
   const s = Math.min(1, Math.max(0, strength));
   const q = Math.round(time / stepBars) * stepBars;
   return time + (q - time) * s;
 }
 
-/** Apply onset quantize blend to AI-generated notes; preserves note identity/order. */
+export function blendQuantizeTimeTicks(startTick: number, stepTicks: number, strength: number): number {
+  if (stepTicks <= 0 || strength <= 0) {
+    return startTick;
+  }
+  const s = Math.min(1, Math.max(0, strength));
+  const q = Math.round(startTick / stepTicks) * stepTicks;
+  return Math.round(startTick + (q - startTick) * s);
+}
+
+/** Apply onset quantize blend to clip-relative tick notes; preserves note identity/order. */
 export function applyAiQuantizeStrength(
   notes: MidiNoteEvent[],
   beatsPerBar: number,
   strength = DEFAULT_AI_QUANTIZE_STRENGTH
 ): MidiNoteEvent[] {
+  const stepTicks = Math.max(1, barsToTicks(sixteenthStepInBars(beatsPerBar)));
+  const s = Math.min(1, Math.max(0, strength));
+  if (notes.length === 0 || s <= 0) {
+    return notes;
+  }
+  const minDur = Math.max(1, Math.round(stepTicks * 0.25));
+
+  return notes.map((n) => {
+    const startTick =
+      typeof n.startTick === 'number' && Number.isFinite(n.startTick)
+        ? n.startTick
+        : typeof n.time === 'number' && Number.isFinite(n.time)
+          ? barsToTicks(n.time)
+          : 0;
+    const durationTicks =
+      typeof n.durationTicks === 'number' && Number.isFinite(n.durationTicks)
+        ? n.durationTicks
+        : typeof n.duration === 'number' && Number.isFinite(n.duration)
+          ? Math.max(1, barsToTicks(n.duration))
+          : minDur;
+    const qt = blendQuantizeTimeTicks(startTick, stepTicks, s);
+    return {
+      ...n,
+      startTick: qt,
+      durationTicks: Math.max(minDur, durationTicks),
+      ...(typeof n.time === 'number' && Number.isFinite(n.time) ? { time: qt / barsToTicks(1) } : {})
+    };
+  });
+}
+
+/** Bar-timeline quantize for pre-clip {@link MidiGenNote} pipelines (AI generation). */
+export function applyAiQuantizeGenNotes(
+  notes: MidiGenNote[],
+  beatsPerBar: number,
+  strength = DEFAULT_AI_QUANTIZE_STRENGTH
+): MidiGenNote[] {
   const step = sixteenthStepInBars(beatsPerBar);
   const s = Math.min(1, Math.max(0, strength));
-  if (notes.length === 0 || s <= 0) return notes;
+  if (notes.length === 0 || s <= 0) {
+    return notes;
+  }
 
   return notes.map((n) => {
     const qt = blendQuantizeTime(n.time, step, s);

@@ -20,7 +20,7 @@ export function applyRhythmDensity(
   const result: MidiNoteEvent[] = []
 
   notes.forEach((note, index) => {
-    const noteSeed = `${seed}:density:${index}:${note.midi}:${Math.round(note.time * 1000)}`
+    const noteSeed = `${seed}:density:${index}:${note.pitch}:${note.startTick}`;
     const randomValue = deterministicUnit(noteSeed)
 
     if (randomValue >= removeProbability) {

@@ -1,22 +1,52 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { dirname } from 'node:path';
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { basename, dirname, extname, join } from 'node:path';
+import { tmpdir } from 'node:os';
 
+import { app } from 'electron';
 import JSZip from 'jszip';
 
 import { defaultInstrumentForTrackType, isAudioInstrumentId } from '../common/audio';
 import { ensureProjectArrangement } from '../common/project';
-import { cleanupProjectTracks, syncTrackClips } from '../common/tracks';
+import { cleanupProjectTracks, getTrackClips, syncTrackClips } from '../common/tracks';
 import { coreStyleFor } from '../musicEngine/generationVariation';
 import {
   PROJECT_VERSION,
+  type Clip,
+  type JsonValue,
+  type MissingAssetRef,
   type MusicProject,
   type MusicStyle,
-  type ProjectManifest,
+  type Section,
   type Track,
+  type TrackEffectsConfig,
   type TrackMidiData,
-  type TrackType
+  type TrackType,
+  type ZipHistoryEntry
 } from '../common/types';
+
+export const HISTORY_FOLDER = 'history';
+export const HISTORY_LIMIT = 10;
+export const PROJECT_JSON = 'project.json';
+export const LEGACY_MANIFEST = 'manifest.json';
+
+export interface ProjectSaveOptions {
+  /** When true (manual save), append a rotating snapshot under history/. */
+  appendHistorySnapshot?: boolean;
+}
+
+export interface MixerTrackState {
+  id: string;
+  volume: number;
+  pan: number;
+  muted: boolean;
+  solo: boolean;
+}
+
+export interface MixerStateFile {
+  tracks: MixerTrackState[];
+}
 
 const VALID_STYLES: ReadonlySet<string> = new Set<MusicStyle>([
   'lofi', 'hiphop', 'cinematic', 'bollywood', 'edm', 'jazz', 'rock', 'ambient', 'world'
@@ -43,6 +73,9 @@ const DEFAULT_BPM = 85;
 const DEFAULT_KEY = 'A Minor';
 const DEFAULT_TIME_SIGNATURE = '4/4';
 const DEFAULT_DURATION_BARS = 32;
+
+const INTERNAL_EXTRACT_KEY = '_melodexExtractRoot';
+const MISSING_AUDIO_KEY = '_missingAudioAssets';
 
 function createEmptyMidiData(template: TrackMidiData['template'] = 'lofi'): TrackMidiData {
   return {
@@ -120,6 +153,11 @@ function validateTrackMidiData(value: unknown): TrackMidiData {
   };
 }
 
+function instrumentFromSerialized(value: Record<string, unknown>): Track['instrumentId'] | undefined {
+  const raw = value.instrumentId ?? value.instrument;
+  return isAudioInstrumentId(raw) ? raw : undefined;
+}
+
 function validateTrack(value: unknown, index: number): Track {
   if (!isPlainObject(value)) {
     throw new Error(`Track ${index + 1} is not a valid object.`);
@@ -128,14 +166,19 @@ function validateTrack(value: unknown, index: number): Track {
   const midiData = validateTrackMidiData(value.midiData);
   const clips = Array.isArray(value.clips) ? (value.clips as Track['clips']) : midiData.clips;
 
+  const effectFromChain =
+    Array.isArray(value.effectChain) && isPlainObject(value.effectChain[0])
+      ? (value.effectChain[0] as TrackEffectsConfig)
+      : undefined;
+
+  const instrumentId = instrumentFromSerialized(value);
+
   return syncTrackClips({
     id: assertString(value.id, `tracks[${index}].id`),
     name: assertString(value.name, `tracks[${index}].name`),
     type: assertString(value.type, `tracks[${index}].type`) as TrackType,
     clips,
-    ...(isAudioInstrumentId(value.instrumentId)
-      ? { instrumentId: value.instrumentId }
-      : {}),
+    ...(instrumentId ? { instrumentId } : {}),
     color: assertString(value.color, `tracks[${index}].color`),
     volume: clamp(assertNumber(value.volume, `tracks[${index}].volume`), -60, 12),
     pan: clamp(assertNumber(value.pan, `tracks[${index}].pan`), -1, 1),
@@ -143,31 +186,208 @@ function validateTrack(value: unknown, index: number): Track {
     solo: assertBoolean(value.solo, `tracks[${index}].solo`),
     ...(typeof value.userCreated === 'boolean' ? { userCreated: value.userCreated } : {}),
     midiData,
+    ...(effectFromChain ? { effects: effectFromChain } : isPlainObject(value.effects) ? { effects: value.effects as TrackEffectsConfig } : {}),
     ...(typeof value.stemPath === 'string' && value.stemPath.length > 0
       ? { stemPath: value.stemPath }
-      : {})
+      : {}),
+    ...(typeof value.source === 'string' && value.source.length > 0 ? { source: value.source } : {})
   });
 }
 
-function toManifest(project: MusicProject): ProjectManifest {
-  const normalizedProject = ensureProjectArrangement(project);
+interface ProjectJsonShape {
+  version: string;
+  id: string;
+  name: string;
+  createdAt: string;
+  updatedAt: string;
+  bpm: number;
+  key: string;
+  timeSignature: string;
+  scale?: string;
+  arrangement: Section[];
+  trackOrder: string[];
+  metadata: Record<string, JsonValue>;
+  durationBars?: number;
+}
+
+function mixerFromProject(project: MusicProject): MixerStateFile {
+  return {
+    tracks: project.tracks.map((t) => ({
+      id: t.id,
+      volume: t.volume,
+      pan: t.pan,
+      muted: t.muted,
+      solo: t.solo
+    }))
+  };
+}
+
+function applyMixerState(tracks: Track[], mixer: MixerStateFile | null): Track[] {
+  if (!mixer?.tracks?.length) {
+    return tracks;
+  }
+  const map = new Map(mixer.tracks.map((row) => [row.id, row]));
+  return tracks.map((track) => {
+    const row = map.get(track.id);
+    if (!row) {
+      return track;
+    }
+    return {
+      ...track,
+      volume: row.volume,
+      pan: row.pan,
+      muted: row.muted,
+      solo: row.solo
+    };
+  });
+}
+
+function resolveAudioSourceOnDisk(project: MusicProject, source: string): string | null {
+  if (!source) {
+    return null;
+  }
+  const extractRoot = project.metadata[INTERNAL_EXTRACT_KEY];
+  if (typeof extractRoot === 'string' && source.startsWith('audio/')) {
+    const full = join(extractRoot, source);
+    return existsSync(full) ? full : null;
+  }
+
+  const documentsPath = app.getPath('documents');
+  const cwdPath = process.cwd();
+  const pathsToTry = [
+    source,
+    join(cwdPath, source),
+    join(documentsPath, 'Melodex', source)
+  ];
+
+  for (const candidate of pathsToTry) {
+    if (existsSync(candidate)) {
+      return candidate;
+    }
+  }
+
+  return null;
+}
+
+async function copyAudioIntoZip(zip: JSZip, logicalPath: string, absolutePath: string): Promise<void> {
+  const buf = await readFile(absolutePath);
+  zip.file(logicalPath.replace(/^\/+/, ''), buf);
+}
+
+async function packageTrackAudio(
+  zip: JSZip,
+  project: MusicProject,
+  track: Track,
+  previousZip: JSZip | null
+): Promise<Track> {
+  if (!track.source) {
+    return track;
+  }
+
+  let logicalPath = track.source.replace(/^\/+/, '');
+  let absolute = resolveAudioSourceOnDisk(project, track.source);
+
+  if (!absolute && previousZip?.file(logicalPath)) {
+    const prev = previousZip.file(logicalPath)!;
+    const buf = Buffer.from(await prev.async('arraybuffer'));
+    zip.file(logicalPath, buf);
+    return track;
+  }
+
+  if (!absolute) {
+    return track;
+  }
+
+  const ext = extname(absolute) || '.wav';
+  const assetName = `${randomUUID()}${ext}`;
+  logicalPath = join('audio', assetName).replace(/\\/g, '/');
+
+  await copyAudioIntoZip(zip, logicalPath, absolute);
+
+  return {
+    ...track,
+    source: logicalPath
+  };
+}
+
+function serializeTrackForZip(track: Track): { json: Record<string, unknown>; midiWrites: Array<{ path: string; notes: Clip['notes'] }> } {
+  const clips = getTrackClips(track);
+  const midiWrites: Array<{ path: string; notes: Clip['notes'] }> = [];
+
+  const clipsStripped = clips.map((clip) => {
+    midiWrites.push({ path: `midi/${clip.id}.json`, notes: clip.notes ?? [] });
+    return {
+      ...clip,
+      notes: []
+    };
+  });
+
+  const midiData = track.midiData
+    ? {
+        ...track.midiData,
+        clips: clipsStripped
+      }
+    : undefined;
+
+  const payload: Record<string, unknown> = {
+    id: track.id,
+    name: track.name,
+    type: track.type,
+    role: track.role,
+    continuityTier: track.continuityTier,
+    activation: track.activation,
+    activationProfile: track.activationProfile,
+    clips: clipsStripped,
+    gmProgram: track.gmProgram,
+    color: track.color,
+    volume: track.volume,
+    pan: track.pan,
+    muted: track.muted,
+    solo: track.solo,
+    userCreated: track.userCreated,
+    midiData,
+    stemPath: track.stemPath,
+    source: track.source,
+    isPrimaryMelody: track.isPrimaryMelody,
+    isSecondaryMelody: track.isSecondaryMelody,
+    instrument: track.instrumentId,
+    effectChain: track.effects ? [track.effects] : []
+  };
+
+  return { json: payload, midiWrites };
+}
+
+function buildProjectJson(project: MusicProject): ProjectJsonShape {
+  const normalized = ensureProjectArrangement(project);
+  const scale =
+    typeof normalized.metadata.scale === 'string'
+      ? normalized.metadata.scale
+      : typeof normalized.metadata.scaleName === 'string'
+        ? normalized.metadata.scaleName
+        : undefined;
 
   return {
     version: PROJECT_VERSION,
-    id: normalizedProject.id,
-    name: normalizedProject.name,
-    createdAt: normalizedProject.createdAt,
-    updatedAt: normalizedProject.updatedAt,
-    bpm: normalizedProject.bpm,
-    key: normalizedProject.key,
-    timeSignature: normalizedProject.timeSignature,
-    arrangement: normalizedProject.arrangement,
-    tracks: normalizedProject.tracks,
-    metadata: normalizedProject.metadata
+    id: normalized.id,
+    name: normalized.name,
+    createdAt: normalized.createdAt,
+    updatedAt: normalized.updatedAt,
+    bpm: normalized.bpm,
+    key: normalized.key,
+    timeSignature: normalized.timeSignature,
+    ...(scale ? { scale } : {}),
+    arrangement: normalized.arrangement,
+    trackOrder: normalized.tracks.map((t) => t.id),
+    metadata: normalized.metadata,
+    ...(typeof normalized.durationBars === 'number' ? { durationBars: normalized.durationBars } : {})
   };
 }
 
 function normalizeProject(project: MusicProject): MusicProject {
+  const meta = isPlainObject(project.metadata) ? { ...project.metadata } : {};
+  delete meta[INTERNAL_EXTRACT_KEY];
+  delete meta[MISSING_AUDIO_KEY];
+
   return cleanupProjectTracks(ensureProjectArrangement({
     version: PROJECT_VERSION,
     id: project.id,
@@ -179,28 +399,22 @@ function normalizeProject(project: MusicProject): MusicProject {
     timeSignature: project.timeSignature.trim() || DEFAULT_TIME_SIGNATURE,
     arrangement: project.arrangement ?? [],
     tracks: project.tracks.map((track, index) => validateTrack(track, index)),
-    metadata: isPlainObject(project.metadata) ? (project.metadata as MusicProject['metadata']) : {},
+    metadata: meta,
     ...(typeof project.durationBars === 'number' ? { durationBars: Math.max(8, Math.round(project.durationBars)) } : {}),
     ...(project.filePath ? { filePath: project.filePath } : {})
   }));
 }
 
-function hydrateManifest(manifest: unknown, filePath?: string): MusicProject {
-  if (!isPlainObject(manifest)) {
-    throw new Error('Project manifest is not a valid object.');
-  }
+function hydrateCoreProject(
+  manifest: Record<string, unknown>,
+  tracks: Track[],
+  filePath?: string,
+  extraMeta?: Record<string, JsonValue>
+): MusicProject {
+  const preservedExtract = extraMeta?.[INTERNAL_EXTRACT_KEY];
+  const preservedMissing = extraMeta?.[MISSING_AUDIO_KEY];
 
-  const version = assertString(manifest.version, 'version');
-
-  if (version !== PROJECT_VERSION) {
-    throw new Error(`Unsupported project version "${version}". Expected "${PROJECT_VERSION}".`);
-  }
-
-  if (!Array.isArray(manifest.tracks)) {
-    throw new Error('Project manifest is missing a valid "tracks" array.');
-  }
-
-  return normalizeProject({
+  const hydrated = normalizeProject({
     version: PROJECT_VERSION,
     id: assertString(manifest.id, 'id'),
     name: assertString(manifest.name, 'name'),
@@ -209,12 +423,573 @@ function hydrateManifest(manifest: unknown, filePath?: string): MusicProject {
     bpm: assertNumber(manifest.bpm, 'bpm'),
     key: assertString(manifest.key, 'key'),
     timeSignature: assertString(manifest.timeSignature, 'timeSignature'),
-    arrangement: Array.isArray(manifest.arrangement) ? manifest.arrangement : [],
-    tracks: manifest.tracks.map((track, index) => validateTrack(track, index)),
-    metadata: isPlainObject(manifest.metadata) ? (manifest.metadata as MusicProject['metadata']) : {},
+    arrangement: Array.isArray(manifest.arrangement) ? manifest.arrangement as Section[] : [],
+    tracks,
+    metadata: {
+      ...(isPlainObject(manifest.metadata) ? (manifest.metadata as MusicProject['metadata']) : {}),
+      ...(extraMeta ?? {})
+    },
     ...(typeof manifest.durationBars === 'number' ? { durationBars: manifest.durationBars } : {}),
     ...(filePath ? { filePath } : {})
   });
+
+  if (preservedExtract !== undefined) {
+    hydrated.metadata[INTERNAL_EXTRACT_KEY] = preservedExtract;
+  }
+
+  if (preservedMissing !== undefined) {
+    hydrated.metadata[MISSING_AUDIO_KEY] = preservedMissing;
+  }
+
+  return hydrated;
+}
+
+async function loadMidiNotesForTrack(zip: JSZip, track: Track): Promise<Track> {
+  const clips = getTrackClips(track);
+  const hydrated: Clip[] = [];
+
+  for (const clip of clips) {
+    const midiFile = zip.file(`midi/${clip.id}.json`);
+    let notes = clip.notes ?? [];
+
+    if (midiFile) {
+      try {
+        const raw = JSON.parse(await midiFile.async('string')) as unknown;
+        if (isPlainObject(raw) && Array.isArray(raw.notes)) {
+          notes = raw.notes as Clip['notes'];
+        }
+      } catch {
+        /* keep embedded notes */
+      }
+    }
+
+    hydrated.push({
+      ...clip,
+      notes
+    });
+  }
+
+  return syncTrackClips({
+    ...track,
+    clips: hydrated,
+    midiData: {
+      ...(track.midiData ?? createEmptyMidiData()),
+      clips: hydrated
+    }
+  });
+}
+
+async function extractAudioFolder(zip: JSZip, destRoot: string): Promise<void> {
+  const audioFolder = zip.folder('audio');
+  if (!audioFolder) {
+    return;
+  }
+
+  await mkdir(join(destRoot, 'audio'), { recursive: true });
+
+  const entries = Object.keys(zip.files).filter((name) => name.startsWith('audio/') && !zip.files[name]!.dir);
+
+  for (const name of entries) {
+    const entry = zip.file(name);
+    if (!entry) {
+      continue;
+    }
+    const buf = Buffer.from(await entry.async('arraybuffer'));
+    const target = join(destRoot, name);
+    await mkdir(dirname(target), { recursive: true });
+    await writeFile(target, buf);
+  }
+}
+
+function collectMissingAudio(tracks: Track[], extractRoot: string): MissingAssetRef[] {
+  const missing: MissingAssetRef[] = [];
+
+  for (const track of tracks) {
+    if (!track.source || !track.source.startsWith('audio/')) {
+      continue;
+    }
+
+    const absolute = join(extractRoot, track.source);
+    if (!existsSync(absolute)) {
+      missing.push({
+        clipId: track.id,
+        originalName: basename(track.source)
+      });
+    }
+  }
+
+  return missing;
+}
+
+function resolveSourcesAfterExtract(project: MusicProject, extractRoot: string): MusicProject {
+  const tracks = project.tracks.map((track) => {
+    if (!track.source || !track.source.startsWith('audio/')) {
+      return track;
+    }
+
+    const absolute = join(extractRoot, track.source);
+    return {
+      ...track,
+      source: existsSync(absolute) ? absolute : track.source
+    };
+  });
+
+  return {
+    ...project,
+    tracks
+  };
+}
+
+interface LegacyManifestShape {
+  tracks: unknown[];
+  [key: string]: unknown;
+}
+
+async function readExistingHistory(zip: JSZip): Promise<Array<{ name: string; data: string }>> {
+  const entries = Object.keys(zip.files).filter(
+    (name) => name.startsWith(`${HISTORY_FOLDER}/`) && name.endsWith('.json') && !zip.files[name]!.dir
+  );
+
+  const rows: Array<{ name: string; data: string }> = [];
+
+  for (const name of entries.sort()) {
+    const file = zip.file(name);
+    if (!file) {
+      continue;
+    }
+    rows.push({
+      name,
+      data: await file.async('string')
+    });
+  }
+
+  return rows;
+}
+
+/** Merge prior history files from disk with a new snapshot; keep newest HISTORY_LIMIT entries. */
+async function attachRotatingHistory(
+  zip: JSZip,
+  existingRows: Array<{ name: string; data: string }>,
+  snapshotPayload: string
+): Promise<void> {
+  const historyFileName = `${HISTORY_FOLDER}/${Date.now()}.json`;
+
+  const combined = [
+    ...existingRows,
+    { name: historyFileName, data: snapshotPayload }
+  ];
+
+  const sorted = combined.sort((a, b) => {
+    const ta = historyTimestampFromFilename(a.name);
+    const tb = historyTimestampFromFilename(b.name);
+    if (ta !== null && tb !== null && ta !== tb) {
+      return ta - tb;
+    }
+    return a.name.localeCompare(b.name);
+  });
+  const kept = sorted.slice(-HISTORY_LIMIT);
+
+  for (const row of kept) {
+    zip.file(row.name, row.data);
+  }
+}
+
+function historyTimestampFromFilename(pathName: string): number | null {
+  const base = basename(pathName, '.json');
+  const n = Number(base);
+  return Number.isFinite(n) ? n : null;
+}
+
+export function autosavePathForProject(projectPath: string): string {
+  return `${projectPath}~`;
+}
+
+export async function writeAutosaveCopy(project: MusicProject, projectPath: string): Promise<void> {
+  await saveProject(project, projectPath, { appendHistorySnapshot: false }, autosavePathForProject(projectPath));
+}
+
+export async function listZipHistory(projectPath: string): Promise<ZipHistoryEntry[]> {
+  const archive = await readFile(projectPath);
+  const zip = await JSZip.loadAsync(archive);
+
+  const entries = Object.keys(zip.files).filter(
+    (name) => name.startsWith(`${HISTORY_FOLDER}/`) && name.endsWith('.json') && !zip.files[name]!.dir
+  );
+
+  const rows: ZipHistoryEntry[] = [];
+
+  for (const name of entries.sort()) {
+    const base = basename(name, '.json');
+    const ms = historyTimestampFromFilename(name);
+    rows.push({
+      fileName: name,
+      timestamp: ms !== null ? new Date(ms).toISOString() : base,
+      label:
+        ms !== null
+          ? new Date(ms).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+          : humanizeHistoryLabel(base)
+    });
+  }
+
+  return rows.sort((a, b) => {
+    const ta = historyTimestampFromFilename(a.fileName);
+    const tb = historyTimestampFromFilename(b.fileName);
+    if (ta !== null && tb !== null) {
+      return ta - tb;
+    }
+    return a.fileName.localeCompare(b.fileName);
+  });
+}
+
+function humanizeHistoryLabel(isoLike: string): string {
+  const d = new Date(isoLike);
+  if (!Number.isNaN(d.getTime())) {
+    return d.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+  }
+  return isoLike;
+}
+
+export async function readHistorySnapshot(projectPath: string, historyFileName: string): Promise<MusicProject> {
+  const archive = await readFile(projectPath);
+  const zip = await JSZip.loadAsync(archive);
+  const file = zip.file(historyFileName);
+
+  if (!file) {
+    throw new Error(`History entry missing: ${historyFileName}`);
+  }
+
+  const parsed = JSON.parse(await file.async('string')) as { project?: unknown };
+
+  if (!isPlainObject(parsed.project)) {
+    throw new Error('Invalid history snapshot payload.');
+  }
+
+  const inner = parsed.project as Record<string, unknown>;
+  const tracksRaw = inner.tracks;
+
+  if (!Array.isArray(tracksRaw)) {
+    throw new Error('History snapshot missing tracks.');
+  }
+
+  const extractRoot = await mkdtemp(join(tmpdir(), 'melodex-hist-'));
+  await extractAudioFolder(zip, extractRoot);
+
+  const tracks = tracksRaw.map((t, i) => validateTrack(t, i));
+
+  const hydrated = hydrateCoreProject(inner, tracks, projectPath, {
+    [INTERNAL_EXTRACT_KEY]: extractRoot
+  });
+
+  return resolveSourcesAfterExtract(hydrated, extractRoot);
+}
+
+function historySnapshotPayload(project: MusicProject): string {
+  const normalized = normalizeProject(structuredClone(project));
+  return JSON.stringify(
+    {
+      savedAt: new Date().toISOString(),
+      project: normalized
+    },
+    null,
+    2
+  );
+}
+
+export async function relinkAudioAsset(
+  projectPath: string,
+  clipOrTrackId: string,
+  newSourceAbsolutePath: string
+): Promise<MusicProject> {
+  const archive = await readFile(projectPath);
+  const zip = await JSZip.loadAsync(archive);
+
+  const trackIds = await resolveTrackOrder(zip);
+  let targetTrackId = clipOrTrackId;
+
+  if (!trackIds.includes(targetTrackId)) {
+    let foundTrackId: string | undefined;
+
+    for (const tid of trackIds) {
+      const tf = zip.file(`tracks/${tid}.json`);
+      if (!tf) {
+        continue;
+      }
+
+      const parsed = JSON.parse(await tf.async('string')) as Record<string, unknown>;
+      const clips = Array.isArray(parsed.clips) ? (parsed.clips as Array<{ id?: string }>) : [];
+
+      if (clips.some((c) => c.id === clipOrTrackId)) {
+        foundTrackId = tid;
+        break;
+      }
+    }
+
+    if (!foundTrackId) {
+      throw new Error('Could not find track or clip to relink.');
+    }
+
+    targetTrackId = foundTrackId;
+  }
+
+  const ext = extname(newSourceAbsolutePath) || '.wav';
+  const logicalPath = join('audio', `${randomUUID()}${ext}`).replace(/\\/g, '/');
+  zip.file(logicalPath, await readFile(newSourceAbsolutePath));
+
+  const trackFile = zip.file(`tracks/${targetTrackId}.json`);
+
+  if (!trackFile) {
+    throw new Error(`Missing tracks/${targetTrackId}.json`);
+  }
+
+  const trackJson = JSON.parse(await trackFile.async('string')) as Record<string, unknown>;
+  trackJson.source = logicalPath;
+  zip.file(`tracks/${targetTrackId}.json`, JSON.stringify(trackJson, null, 2));
+
+  const buffer = await zip.generateAsync({
+    type: 'nodebuffer',
+    compression: 'DEFLATE',
+    compressionOptions: { level: 6 }
+  });
+
+  await writeFile(projectPath, buffer);
+
+  return loadProject(projectPath);
+}
+
+async function resolveTrackOrder(zip: JSZip): Promise<string[]> {
+  const modern = zip.file(PROJECT_JSON);
+  if (modern) {
+    const data = JSON.parse(await modern.async('string')) as ProjectJsonShape;
+    return Array.isArray(data.trackOrder) ? data.trackOrder : [];
+  }
+
+  const legacy = zip.file(LEGACY_MANIFEST);
+  if (!legacy) {
+    throw new Error('Invalid project archive: missing project manifest.');
+  }
+
+  const data = JSON.parse(await legacy.async('string')) as LegacyManifestShape;
+  if (!Array.isArray(data.tracks)) {
+    return [];
+  }
+
+  return data.tracks.map((t, i) => {
+    if (isPlainObject(t) && typeof t.id === 'string') {
+      return t.id;
+    }
+    throw new Error(`Legacy manifest track ${i + 1} is missing id.`);
+  });
+}
+
+export async function saveProject(
+  project: MusicProject,
+  filePath?: string,
+  options?: ProjectSaveOptions,
+  explicitPath?: string
+): Promise<string> {
+  const targetPath = explicitPath ?? filePath ?? project.filePath;
+
+  if (!targetPath) {
+    throw new Error('A file path is required to save this project.');
+  }
+
+  const preservedExtract =
+    typeof project.metadata[INTERNAL_EXTRACT_KEY] === 'string'
+      ? (project.metadata[INTERNAL_EXTRACT_KEY] as string)
+      : undefined;
+
+  const normalizedProject = normalizeProject({
+    ...project,
+    updatedAt: new Date().toISOString(),
+    filePath: targetPath
+  });
+
+  if (preservedExtract) {
+    normalizedProject.metadata[INTERNAL_EXTRACT_KEY] = preservedExtract;
+  }
+
+  let previousZip: JSZip | null = null;
+  let existingHistory: Array<{ name: string; data: string }> = [];
+
+  if (existsSync(targetPath)) {
+    try {
+      const prevBuf = await readFile(targetPath);
+      previousZip = await JSZip.loadAsync(prevBuf);
+      existingHistory = await readExistingHistory(previousZip);
+    } catch {
+      previousZip = null;
+    }
+  }
+
+  const zip = new JSZip();
+  zip.folder('tracks');
+  zip.folder('midi');
+  zip.folder('audio');
+  zip.folder('state');
+  zip.folder(HISTORY_FOLDER);
+
+  const projectDoc = buildProjectJson(normalizedProject);
+  zip.file(PROJECT_JSON, JSON.stringify(projectDoc, null, 2));
+
+  zip.file('state/mixer.json', JSON.stringify(mixerFromProject(normalizedProject), null, 2));
+
+  const packagedTracks: Track[] = [];
+
+  for (const track of normalizedProject.tracks) {
+    let nextTrack = await packageTrackAudio(zip, normalizedProject, track, previousZip);
+    const { json, midiWrites } = serializeTrackForZip(nextTrack);
+
+    for (const mw of midiWrites) {
+      zip.file(mw.path, JSON.stringify({ notes: mw.notes }, null, 2));
+    }
+
+    zip.file(`tracks/${track.id}.json`, JSON.stringify(json, null, 2));
+    packagedTracks.push(nextTrack);
+  }
+
+  const snapshotProject: MusicProject = {
+    ...normalizedProject,
+    tracks: packagedTracks
+  };
+
+  if (options?.appendHistorySnapshot) {
+    const snap = historySnapshotPayload(snapshotProject);
+    await attachRotatingHistory(zip, existingHistory, snap);
+  } else {
+    for (const row of existingHistory) {
+      zip.file(row.name, row.data);
+    }
+  }
+
+  const buffer = await zip.generateAsync({
+    type: 'nodebuffer',
+    compression: 'DEFLATE',
+    compressionOptions: { level: 6 }
+  });
+
+  await mkdir(dirname(targetPath), { recursive: true });
+  await writeFile(targetPath, buffer);
+
+  return targetPath;
+}
+
+export async function loadProject(filePath: string): Promise<MusicProject> {
+  const archive = await readFile(filePath);
+  const zip = await JSZip.loadAsync(archive);
+
+  const modernFile = zip.file(PROJECT_JSON);
+  const legacyFile = zip.file(LEGACY_MANIFEST);
+
+  if (!modernFile && !legacyFile) {
+    throw new Error('Invalid .musicproj archive: missing project.json or manifest.json.');
+  }
+
+  let coreRaw: unknown;
+
+  try {
+    coreRaw = JSON.parse(await (modernFile ?? legacyFile)!.async('string')) as unknown;
+  } catch {
+    throw new Error('Invalid .musicproj archive: manifest is not valid JSON.');
+  }
+
+  if (!isPlainObject(coreRaw)) {
+    throw new Error('Invalid project core payload.');
+  }
+
+  const version = assertString(coreRaw.version, 'version');
+
+  if (version !== PROJECT_VERSION) {
+    throw new Error(`Unsupported project version "${version}". Expected "${PROJECT_VERSION}".`);
+  }
+
+  const extractRoot = await mkdtemp(join(tmpdir(), 'melodex-proj-'));
+  await extractAudioFolder(zip, extractRoot);
+
+  let mixer: MixerStateFile | null = null;
+  const mixerFile = zip.file('state/mixer.json');
+  if (mixerFile) {
+    try {
+      mixer = JSON.parse(await mixerFile.async('string')) as MixerStateFile;
+    } catch {
+      mixer = null;
+    }
+  }
+
+  let tracks: Track[] = [];
+
+  if (modernFile && Array.isArray(coreRaw.trackOrder)) {
+    const order = coreRaw.trackOrder as string[];
+
+    tracks = await Promise.all(
+      order.map(async (trackId, index) => {
+        const trackFile = zip.file(`tracks/${trackId}.json`);
+
+        if (!trackFile) {
+          throw new Error(`Project archive is missing tracks/${trackId}.json.`);
+        }
+
+        let serializedTrack: unknown;
+
+        try {
+          serializedTrack = JSON.parse(await trackFile.async('string')) as unknown;
+        } catch {
+          throw new Error(`Track file tracks/${trackId}.json is not valid JSON.`);
+        }
+
+        let hydratedTrack = validateTrack(serializedTrack, index);
+
+        if (hydratedTrack.id !== trackId) {
+          throw new Error(`Track file tracks/${trackId}.json does not match project.json order.`);
+        }
+
+        hydratedTrack = await loadMidiNotesForTrack(zip, hydratedTrack);
+        return hydratedTrack;
+      })
+    );
+  } else if (legacyFile && Array.isArray(coreRaw.tracks)) {
+    tracks = await Promise.all(
+      (coreRaw.tracks as unknown[]).map(async (t, index) => {
+        const base = validateTrack(t, index);
+        const trackFile = zip.file(`tracks/${base.id}.json`);
+
+        if (trackFile) {
+          let serializedTrack: unknown;
+
+          try {
+            serializedTrack = JSON.parse(await trackFile.async('string')) as unknown;
+          } catch {
+            throw new Error(`Track file tracks/${base.id}.json is not valid JSON.`);
+          }
+
+          let hydratedTrack = validateTrack(serializedTrack, index);
+
+          if (hydratedTrack.id !== base.id) {
+            throw new Error(`Track file tracks/${base.id}.json does not match the manifest.`);
+          }
+
+          hydratedTrack = await loadMidiNotesForTrack(zip, hydratedTrack);
+          return hydratedTrack;
+        }
+
+        return loadMidiNotesForTrack(zip, base);
+      })
+    );
+  } else {
+    throw new Error('Project archive is missing track manifest data.');
+  }
+
+  tracks = applyMixerState(tracks, mixer);
+
+  const missing = collectMissingAudio(tracks, extractRoot);
+
+  let hydrated = hydrateCoreProject(coreRaw, tracks, filePath, {
+    [INTERNAL_EXTRACT_KEY]: extractRoot,
+    ...(missing.length > 0 ? { [MISSING_AUDIO_KEY]: missing as unknown as JsonValue } : {})
+  });
+
+  hydrated = resolveSourcesAfterExtract(hydrated, extractRoot);
+
+  return hydrated;
 }
 
 function createTrack(template: TrackTemplate): Track {
@@ -290,91 +1065,6 @@ export async function createNewProject(
     },
     durationBars: DEFAULT_DURATION_BARS
   });
-}
-
-export async function saveProject(project: MusicProject, filePath?: string): Promise<string> {
-  const targetPath = filePath ?? project.filePath;
-
-  if (!targetPath) {
-    throw new Error('A file path is required to save this project.');
-  }
-
-  const normalizedProject = normalizeProject({
-    ...project,
-    updatedAt: new Date().toISOString(),
-    filePath: targetPath
-  });
-  const zip = new JSZip();
-  const manifest = toManifest(normalizedProject);
-  const tracksFolder = zip.folder('tracks');
-
-  if (!tracksFolder) {
-    throw new Error('Unable to prepare track storage inside the project archive.');
-  }
-
-  zip.file('manifest.json', JSON.stringify(manifest, null, 2));
-  zip.folder('history');
-
-  normalizedProject.tracks.forEach((track) => {
-    tracksFolder.file(`${track.id}.json`, JSON.stringify(track, null, 2));
-  });
-
-  const buffer = await zip.generateAsync({
-    type: 'nodebuffer',
-    compression: 'DEFLATE',
-    compressionOptions: { level: 6 }
-  });
-
-  await mkdir(dirname(targetPath), { recursive: true });
-  await writeFile(targetPath, buffer);
-
-  return targetPath;
-}
-
-export async function loadProject(filePath: string): Promise<MusicProject> {
-  const archive = await readFile(filePath);
-  const zip = await JSZip.loadAsync(archive);
-  const manifestFile = zip.file('manifest.json');
-
-  if (!manifestFile) {
-    throw new Error('Invalid .musicproj archive: missing manifest.json.');
-  }
-
-  let manifest: unknown;
-
-  try {
-    manifest = JSON.parse(await manifestFile.async('string')) as unknown;
-  } catch {
-    throw new Error('Invalid .musicproj archive: manifest.json is not valid JSON.');
-  }
-
-  const project = hydrateManifest(manifest, filePath);
-
-  await Promise.all(
-    project.tracks.map(async (track) => {
-      const trackFile = zip.file(`tracks/${track.id}.json`);
-
-      if (!trackFile) {
-        throw new Error(`Project archive is missing tracks/${track.id}.json.`);
-      }
-
-      let serializedTrack: unknown;
-
-      try {
-        serializedTrack = JSON.parse(await trackFile.async('string')) as unknown;
-      } catch {
-        throw new Error(`Track file tracks/${track.id}.json is not valid JSON.`);
-      }
-
-      const hydratedTrack = validateTrack(serializedTrack, 0);
-
-      if (hydratedTrack.id !== track.id) {
-        throw new Error(`Track file tracks/${track.id}.json does not match the manifest.`);
-      }
-    })
-  );
-
-  return project;
 }
 
 export async function exportStems(_project: MusicProject): Promise<void> {

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, unlink, writeFile } from 'node:fs/promises';
 import { basename, extname, join, parse } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -11,10 +11,16 @@ import type {
   ExportProjectResult,
   ExportRendererCompletePayload,
   ExportRendererProgressPayload,
+  ExportRunFffmpegRequest,
   ExportWriteFileRequest,
   MusicProject
 } from '../common/types';
 import { IPC_CHANNELS } from '../common/types';
+import {
+  assertExportPathsUnderJobDirectory,
+  assertPathUnderJobDirectory,
+  runFfmpegArgv
+} from './exportFfmpeg';
 
 interface ActiveExportJob {
   directory: string;
@@ -58,7 +64,13 @@ function normalizeBinary(data: Uint8Array): Uint8Array {
 }
 
 function publishExportProgress(browserWindow: BrowserWindow | null, progress: ExportJobProgress): void {
-  browserWindow?.webContents.send(IPC_CHANNELS.exportProgress, progress);
+  if (!browserWindow || browserWindow.isDestroyed()) {
+    return;
+  }
+  browserWindow.webContents.send(IPC_CHANNELS.exportProgress, progress);
+  if (progress.stemTrack) {
+    browserWindow.webContents.send(IPC_CHANNELS.exportStemTrackProgress, progress.stemTrack);
+  }
 }
 
 function loadExportWindow(exportWindow: BrowserWindow): Promise<void> {
@@ -114,6 +126,35 @@ export function registerExportFileHandler(): void {
 
     return targetPath;
   });
+}
+
+export function registerExportFfmpegJobHandler(): void {
+  ipcMain.removeHandler(IPC_CHANNELS.exportRunFffmpeg);
+  ipcMain.handle(
+    IPC_CHANNELS.exportRunFffmpeg,
+    async (_event, request: ExportRunFffmpegRequest) => {
+      const job = activeJobs.get(request.jobId);
+      if (!job) {
+        throw new Error('Export job is no longer active.');
+      }
+
+      assertExportPathsUnderJobDirectory(request.argv, job.directory);
+      const cleanup = request.unlinkAfterSuccess ?? [];
+      for (const p of cleanup) {
+        assertPathUnderJobDirectory(p, job.directory);
+      }
+
+      const result = await runFfmpegArgv(request.argv);
+
+      if (result.exitCode === 0 && cleanup.length > 0) {
+        for (const p of cleanup) {
+          await unlink(p);
+        }
+      }
+
+      return result;
+    }
+  );
 }
 
 export async function exportProject(
