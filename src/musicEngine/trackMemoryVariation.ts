@@ -3,7 +3,7 @@
  * Deterministic seeds: `${genToken}:${track.id}:${sectionIndex}`.
  */
 
-import { getPrimaryClipsUnmerged } from '../common/project';
+import { getClipLength, getPrimaryClipsUnmerged } from '../common/project';
 import type { ArrangementSection, MidiClip, MidiNoteEvent, Track, TrackMemory } from '../common/types';
 import {
   applyArrangementGateToNotes,
@@ -121,8 +121,8 @@ function clampVel(v: number): number {
   return Math.min(1, Math.max(0.05, v));
 }
 
-function clipBars(c: { lengthBars?: number; length?: number }): number {
-  return Math.max(1, Math.round(c.lengthBars ?? c.length ?? 1));
+function clipBars(c: Pick<MidiClip, 'lengthBars' | 'length' | 'barLength'>): number {
+  return getClipLength(c);
 }
 
 /** Global bar-time window [t0,t1) for a clip (same convention as `clipStart0` + length). */
