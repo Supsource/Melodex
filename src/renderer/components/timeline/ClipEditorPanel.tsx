@@ -157,20 +157,8 @@ const PianoRoll = memo(function PianoRoll({
     [clipLen, pixelsPerBar, beatsPerBar]
   );
   const visibleNotes = useMemo(() => {
-    const sorted = clipVisibleNotes(clip).sort((a, b) => a.time - b.time || a.midi - b.midi);
-    const bassLike =
-      /\bbass\b/i.test(debugLabel) ||
-      debugLabel.toLowerCase().includes('warm') ||
-      debugLabel.toLowerCase().includes('tape');
-    if (bassLike) {
-      console.log(
-        `[MidiPipeline] pianoRoll:read | ${debugLabel || clip.id} clip=${clip.id.slice(0, 8)}… raw=${
-          clip.notes.length
-        } visible=${sorted.length} getClipLength=${clipLen}`
-      );
-    }
-    return sorted;
-  }, [clip, clipLen, debugLabel]);
+    return clipVisibleNotes(clip).sort((a, b) => a.time - b.time || a.midi - b.midi);
+  }, [clip]);
   const maxLocalBar = clipLen - snapBars * 0.5;
   const scrollRef = useRef<HTMLDivElement | null>(null);
 
