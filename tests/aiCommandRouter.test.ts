@@ -6,7 +6,7 @@ import {
   resolveGmProgramFromInstrumentName,
   routeUserCommand
 } from '../src/services/aiCommandRouter';
-import { projectHistory } from '../src/services/projectHistory';
+import { projectHistory, snapshotCommand } from '../src/services/projectHistory';
 
 function minimalProject(overrides: Partial<MusicProject> = {}): MusicProject {
   return {
@@ -104,29 +104,27 @@ describe('routeUserCommand classification', () => {
   });
 });
 
-describe('projectHistory undo snapshot', () => {
+describe('projectHistory command stack', () => {
   beforeEach(() => {
     projectHistory.clear();
   });
 
-  it('restores project after replaceCurrent + undo', () => {
+  it('restores project after execute + undo', () => {
     const a = minimalProject({ bpm: 90 });
-    projectHistory.reset(a, 'init');
-    projectHistory.pushState(a);
     const b: MusicProject = {
       ...a,
       bpm: 110,
       updatedAt: '2021-01-01T00:00:00.000Z'
     };
-    projectHistory.replaceCurrent(b, 'edited');
-    const undone = projectHistory.undo();
+    const after = projectHistory.execute(snapshotCommand('edited', a, b), a);
+    expect(after.bpm).toBe(110);
+    const undone = projectHistory.undo(after);
     expect(undone?.bpm).toBe(90);
   });
 
   it('discardLastUndoPointIfUnchanged removes a redundant undo frame', () => {
     const a = minimalProject();
-    projectHistory.reset(a, 'init');
-    projectHistory.pushState(a);
+    projectHistory.execute(snapshotCommand('noop', a, a), a);
     expect(projectHistory.getState().canUndo).toBe(true);
     projectHistory.discardLastUndoPointIfUnchanged();
     expect(projectHistory.getState().canUndo).toBe(false);

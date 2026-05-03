@@ -1,8 +1,9 @@
 import { useEffect, useRef, type ReactNode } from 'react';
-import { Loader2, RotateCcw, Sparkles, Wand2, X } from 'lucide-react';
+import { Check, ExternalLink, Loader2, RotateCcw, Sparkles, Wand2, X } from 'lucide-react';
 
 import type { AIResponse, ChatMessage, GenerationStage, MusicProject } from '@common/types';
 import { Button } from '@/components/ui/button';
+import { useAppStore } from '@/hooks/useAppStore';
 
 const SUGGESTED_PROMPTS = [
   'Create a chill lo-fi beat',
@@ -94,9 +95,14 @@ export function AiChatPanel({
   const providerLabel = lastAIResponse?.provider?.toUpperCase() ?? 'AUTO';
   const showChips = projectIsEffectivelyEmpty(currentProject) && !isGenerating;
 
+  const copilotStreamText = useAppStore((s) => s.copilotStreamText);
+  const copilotAwaitingFirstToken = useAppStore((s) => s.copilotAwaitingFirstToken);
+  const copilotToolsWorking = useAppStore((s) => s.copilotToolsWorking);
+  const copilotActiveToolCards = useAppStore((s) => s.copilotActiveToolCards);
+
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
-  }, [messages.length, isGenerating]);
+  }, [messages.length, isGenerating, copilotStreamText, copilotActiveToolCards.length]);
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-[#121720]">
@@ -127,6 +133,17 @@ export function AiChatPanel({
         </div>
       </div>
 
+      {(copilotToolsWorking || copilotAwaitingFirstToken) && isGenerating ? (
+        <div className="border-b border-white/[0.06] px-4 pb-3 pt-0">
+          <div className="mb-1.5 text-[10px] uppercase tracking-[0.2em] text-muted-foreground/55">
+            Working on your project…
+          </div>
+          <div className="h-1 overflow-hidden rounded-full bg-white/[0.06]">
+            <div className="h-full w-full animate-pulse rounded-full bg-[#4d9bff]/55" />
+          </div>
+        </div>
+      ) : null}
+
       <div ref={scrollRef} className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-4">
         {messages.map((message) => (
           <div
@@ -144,6 +161,73 @@ export function AiChatPanel({
                 {message.role === 'user' ? 'You' : 'Melodex'}
               </div>
               <div className="whitespace-pre-wrap">{renderInlineBold(message.content)}</div>
+              {message.role === 'user' &&
+              (message.webSearchQuery || (message.webSearchResults && message.webSearchResults.length > 0) || message.webSearchError) ? (
+                <div className="mt-2 space-y-1.5 rounded-lg border border-[#4d9bff]/20 bg-[#4d9bff]/[0.05] p-2">
+                  <div className="text-[10px] font-medium uppercase tracking-[0.14em] text-[#4d9bff]/85">
+                    Web{message.webSearchQuery ? ` · ${message.webSearchQuery}` : ''}
+                  </div>
+                  {message.webSearchError ? (
+                    <div className="text-[12px] text-amber-100/85">{message.webSearchError}</div>
+                  ) : null}
+                  {(message.webSearchResults ?? []).map((hit, i) => (
+                    <details
+                      key={`${message.id}-web-${i}-${hit.url}`}
+                      className="group rounded-md border border-white/[0.08] bg-black/35"
+                    >
+                      <summary className="flex cursor-pointer list-none items-center gap-1.5 px-2.5 py-1.5 text-[12px] font-medium text-white/88 [&::-webkit-details-marker]:hidden">
+                        <span
+                          className="inline-flex size-5 shrink-0 items-center justify-center text-[11px] text-white/35 transition-transform duration-150 ease-out group-open:rotate-90"
+                          aria-hidden
+                        >
+                          ▸
+                        </span>
+                        <span className="min-w-0 flex-1 leading-snug">{hit.title || 'Result'}</span>
+                      </summary>
+                      <div className="space-y-2 border-t border-white/[0.06] px-2.5 pb-2 pt-1.5 text-[12px] leading-snug text-white/65">
+                        {hit.snippet ? <p>{hit.snippet}</p> : null}
+                        {hit.url ? (
+                          <a
+                            href={hit.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 text-[#4d9bff] hover:text-[#78b4ff]"
+                          >
+                            <ExternalLink className="size-3.5 shrink-0" aria-hidden />
+                            Open in browser
+                          </a>
+                        ) : null}
+                      </div>
+                    </details>
+                  ))}
+                </div>
+              ) : null}
+              {message.copilotToolCards && message.copilotToolCards.length > 0 ? (
+                <div className="mt-2 space-y-1.5">
+                  {message.copilotToolCards.map((card) => (
+                    <div
+                      key={card.id}
+                      className="flex items-center gap-2 rounded-lg border border-white/[0.08] bg-black/25 px-2.5 py-1.5 text-[12px] text-white/78"
+                    >
+                      <span className="shrink-0" aria-hidden>
+                        {card.status === 'running' ? '⚡' : ''}
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        {card.status === 'running' ? `Running: ${card.label}` : card.label}
+                      </span>
+                      {card.status === 'running' ? (
+                        <Loader2 className="size-3.5 shrink-0 animate-spin text-[#4d9bff]" aria-hidden />
+                      ) : card.status === 'error' ? (
+                        <span className="shrink-0 text-amber-400" aria-label="Error">
+                          !
+                        </span>
+                      ) : (
+                        <Check className="size-3.5 shrink-0 text-emerald-400" aria-hidden />
+                      )}
+                    </div>
+                  ))}
+                </div>
+              ) : null}
               {message.projectDiffSummary && message.projectDiffSummary.length > 0 ? (
                 <div className="mt-2 rounded-lg border border-[#4d9bff]/25 bg-[#4d9bff]/[0.07] px-2.5 py-2">
                   <div className="text-[10px] font-medium uppercase tracking-[0.14em] text-[#4d9bff]/85">
@@ -190,7 +274,56 @@ export function AiChatPanel({
           </div>
         ))}
 
-        {isGenerating ? (
+        {isGenerating &&
+        (copilotStreamText !== null ||
+          copilotAwaitingFirstToken ||
+          copilotActiveToolCards.length > 0) ? (
+          <div className="flex justify-start">
+            <div className="max-w-[95%] space-y-2 rounded-xl border border-white/[0.08] bg-black/28 px-3.5 py-2.5 text-[13px] leading-relaxed text-white/70">
+              <div className="text-[10px] uppercase tracking-[0.18em] text-muted-foreground/55">Melodex</div>
+              <div className="min-h-[1.25rem] whitespace-pre-wrap">
+                {copilotAwaitingFirstToken && !copilotStreamText ? (
+                  <span className="inline-flex items-center gap-1" aria-label="Copilot is typing">
+                    <span className="inline-block size-1.5 animate-bounce rounded-full bg-white/45 [animation-delay:-0.15s]" />
+                    <span className="inline-block size-1.5 animate-bounce rounded-full bg-white/45 [animation-delay:-0.075s]" />
+                    <span className="inline-block size-1.5 animate-bounce rounded-full bg-white/45" />
+                  </span>
+                ) : (
+                  renderInlineBold(copilotStreamText ?? '')
+                )}
+              </div>
+              {copilotActiveToolCards.length > 0 ? (
+                <div className="space-y-1.5">
+                  {copilotActiveToolCards.map((card) => (
+                    <div
+                      key={`live-${card.id}`}
+                      className="flex items-center gap-2 rounded-lg border border-[#4d9bff]/20 bg-[#4d9bff]/[0.06] px-2.5 py-1.5 text-[12px] text-white/80"
+                    >
+                      <span className="shrink-0" aria-hidden>
+                        ⚡
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        {card.status === 'running' ? `Running: ${card.label}` : card.label}
+                      </span>
+                      {card.status === 'running' ? (
+                        <Loader2 className="size-3.5 shrink-0 animate-spin text-[#4d9bff]" aria-hidden />
+                      ) : card.status === 'error' ? (
+                        <span className="shrink-0 text-amber-400">!</span>
+                      ) : (
+                        <Check className="size-3.5 shrink-0 text-emerald-400" aria-hidden />
+                      )}
+                    </div>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+          </div>
+        ) : null}
+
+        {isGenerating &&
+        copilotStreamText === null &&
+        !copilotAwaitingFirstToken &&
+        copilotActiveToolCards.length === 0 ? (
           <div className="flex justify-start">
             <div className="flex items-center gap-2 rounded-xl border border-white/[0.08] bg-black/28 px-3.5 py-2.5 text-[12px] text-white/55">
               <Loader2 className="size-4 animate-spin text-[#4d9bff]" aria-hidden />
