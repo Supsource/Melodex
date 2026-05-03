@@ -88,18 +88,11 @@ export function shouldTrackPlay(
   }
 
   if (tier === 'rhythm') {
-    switch (section) {
-      case 'intro':
-        return r > 0.35;
-      case 'outro':
-        return r > 0.38;
-      case 'break':
-        return r > 0.42;
-      case 'bridge':
-        return true;
-      default:
-        return true;
+    if (section === 'break') {
+      return r > 0.42;
     }
+    /* Bed tracks should not RNG-mute entire intro/outro spans — that reads as broken timelines. */
+    return true;
   }
 
   const t = normalizeTrackType(trackType);
@@ -168,6 +161,14 @@ export function shouldTrackPlay(
 
 export function getLoopLength(seed: string): number {
   const r = deterministicRange(seed, 0, 1);
-  if (r < 0.62) return 1;
-  return 2;
+  if (r < 0.28) {
+    return 1;
+  }
+  if (r < 0.58) {
+    return 2;
+  }
+  if (r < 0.82) {
+    return 4;
+  }
+  return 8;
 }
