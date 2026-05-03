@@ -234,10 +234,10 @@ export function pickMelodicPitchForTime(params: PickMelodicPitchParams): number 
   const activeChord = getActiveChordAtTime(chordProgression, time, barsPerChord);
   const chordPitchClasses = getChordTones(activeChord, tonic, isMinor);
   const strongBeat = isStrongBeat(time);
-  const baseChordToneProbability = strongBeat ? 0.92 : 0.36;
+  const baseChordToneProbability = strongBeat ? 1 : 0.38;
   const pref = chordTonePreference !== undefined ? clamp(chordTonePreference, 0, 1) : 0.5;
-  const chordToneProbability = clamp(baseChordToneProbability * (0.72 + pref * 0.55), 0.12, 0.98);
-  const useChordTones = deterministicUnit(`${seed}:tone-source`) < chordToneProbability;
+  const chordToneProbability = clamp(baseChordToneProbability * (strongBeat ? 1 : 0.72 + pref * 0.55), 0.12, 0.995);
+  const useChordTones = strongBeat || deterministicUnit(`${seed}:tone-source`) < chordToneProbability;
   const diatonicPassingClasses = scalePitchClasses.filter((entry) => !chordPitchClasses.includes(entry));
   const sourcePitchClasses = useChordTones
     ? chordPitchClasses
@@ -260,7 +260,32 @@ export function pickMelodicPitchForTime(params: PickMelodicPitchParams): number 
   }
   const preferredOffset = Math.round(deterministicRange(`${seed}:preferred-step`, stepLo, stepHi + 1));
   const preferredReference = clamp(previousPitch + preferredOffset, minMidi, maxMidi);
-  const chosen = choosePitchNearReference(sourcePitchClasses, preferredReference, seed, minMidi, maxMidi);
+  let chosen = choosePitchNearReference(sourcePitchClasses, preferredReference, seed, minMidi, maxMidi);
+
+  const variationStress = deterministicUnit(`${seed}:interv-limit`);
+  const maxLeap = variationStress > 0.86 ? 10 : variationStress > 0.72 ? 7 : 5;
+  if (Math.abs(chosen - previousPitch) > maxLeap) {
+    chosen = clamp(
+      chosen > previousPitch ? previousPitch + maxLeap : previousPitch - maxLeap,
+      minMidi,
+      maxMidi
+    );
+    chosen = choosePitchNearReference(sourcePitchClasses, chosen, `${seed}:leap-correct`, minMidi, maxMidi);
+  }
+
+  const repeatAvoid = deterministicUnit(`${seed}:repeat`);
+
+  if (chosen === previousPitch && !strongBeat && repeatAvoid > 0.33) {
+    const bump = deterministicUnit(`${seed}:repeat-dir`) > 0.48 ? 2 : -2;
+    chosen = choosePitchNearReference(
+      sourcePitchClasses,
+      clamp(previousPitch + bump, minMidi, maxMidi),
+      `${seed}:repeat-nudge`,
+      minMidi,
+      maxMidi
+    );
+  }
+
   return clamp(chosen, minMidi, maxMidi);
 }
 
