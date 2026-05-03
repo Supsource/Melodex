@@ -2,6 +2,7 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { Grid2X2, Pause, Play, Zap } from 'lucide-react';
 
 import { buildTimelineSuggestions } from '@common/timelineSuggestions';
+import { clipHasTimelineNotes } from '@common/midiSchedule';
 import { getProjectLength, normalizeArrangement } from '@common/project';
 import { getTimelineRoleBucket, sortTracksForTimeline } from '@common/timelineRoles';
 import { validateArrangementClips } from '@common/timelineValidation';
@@ -134,9 +135,7 @@ function persistZoomLevel(value: number): void {
 }
 
 function trackClips(track: Track): MidiClip[] {
-  return getTrackClips(track)
-    .filter((clip) => !(clip.notes.length === 0 && clip.pattern.startsWith('empty-')))
-    .sort((a, b) => a.startBar - b.startBar);
+  return getTrackClips(track).filter(clipHasTimelineNotes).sort((a, b) => a.startBar - b.startBar);
 }
 
 export function TimelinePanel({
@@ -221,7 +220,7 @@ export function TimelinePanel({
   );
   const hasTracks = tracks.length > 0;
   const totalClipCount = useMemo(
-    () => tracks.reduce((count, track) => count + getTrackClips(track).filter((c) => !(c.notes.length === 0 && c.pattern.startsWith('empty-'))).length, 0),
+    () => tracks.reduce((count, track) => count + trackClips(track).length, 0),
     [tracks]
   );
   const projectLength = currentProject ? getProjectLength(currentProject) : 32;

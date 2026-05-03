@@ -2,9 +2,10 @@ import { describe, expect, it } from 'vitest';
 
 import {
   attackReleaseBarsInClipWindow,
+  clipHasTimelineNotes,
   isMidiNoteAudibleInClip
 } from '../src/common/midiSchedule';
-import type { MidiNoteEvent } from '../src/common/types';
+import type { MidiClip, MidiNoteEvent } from '../src/common/types';
 
 function note(time: number, duration: number): Pick<MidiNoteEvent, 'time' | 'duration'> {
   return { time, duration };
@@ -38,5 +39,43 @@ describe('midiSchedule clip window', () => {
 
   it('returns null when note has no audible length after clamp', () => {
     expect(attackReleaseBarsInClipWindow(clip, note(t0 + 3, 0))).toBeNull();
+  });
+
+  it('clipHasTimelineNotes is false when empty or notes fall outside the clip window', () => {
+    const empty: MidiClip = {
+      id: 'a',
+      trackId: 't',
+      startBar: 5,
+      lengthBars: 4,
+      length: 4,
+      section: 'verse',
+      pattern: 'test',
+      notes: [],
+      updatedAt: ''
+    };
+    expect(clipHasTimelineNotes(empty)).toBe(false);
+
+    const misplaced: MidiClip = {
+      ...empty,
+      id: 'b',
+      notes: [
+        {
+          id: 'n1',
+          midi: 60,
+          pitch: 'C4',
+          time: 0.5,
+          duration: 0.25,
+          velocity: 0.8
+        }
+      ]
+    };
+    expect(clipHasTimelineNotes(misplaced)).toBe(false);
+
+    const ok: MidiClip = {
+      ...empty,
+      id: 'c',
+      notes: [{ ...misplaced.notes[0]!, time: t0 + 0.5 }]
+    };
+    expect(clipHasTimelineNotes(ok)).toBe(true);
   });
 });

@@ -205,6 +205,9 @@ export interface TrackMidiData {
   mood?: 'chill' | 'focused' | 'emotional' | 'energetic';
   emotionMood?: Mood;
   harmonicStyle?: 'standard' | 'jazzy';
+  /** Canonical loop prior to arrangement transforms — matches recipe / SongBrain progression. */
+  chordProgressionBase?: string[];
+  /** Display / edit loop (typically same as base when transforms are authoritative in `sectionHarmonyPlayback`). */
   chordProgression?: string[];
   drumPattern?: JsonValue;
   velocityProfile?: JsonValue;
@@ -215,6 +218,8 @@ export interface TrackMidiData {
   melodyIdea?: string;
   /** Harmonic rhythm from AI musicPlan (syncopated, on-the-beat, etc.). */
   harmonyRhythmPattern?: string;
+  /** Post-transform harmonic timelines keyed by timeline `Section.id` (playback + UI parity). */
+  sectionHarmonyPlayback?: Record<string, JsonValue>;
   /** When set, generated MIDI note pitches are clamped to [noteRangeMin, noteRangeMax] (inclusive). */
   noteRangeMin?: number;
   noteRangeMax?: number;
