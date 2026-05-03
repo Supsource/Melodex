@@ -25,11 +25,39 @@ import type {
 } from '@common/types';
 import { getDesktopApi, hasElectronBridge } from '@/lib/ipc';
 import { audioEngine } from '@/services/audioEngine';
+import { copilotCapabilityHint, routeUserCommand } from '../../services/aiCommandRouter';
+import { runLocalAiCommand } from '../../services/aiLocalCommandRunner';
 import { createProject, executeAIPlan } from '../../services/aiPlan';
+import { summarizeProjectDelta } from '../../services/projectDiffSummary';
 import { projectHistory, type ProjectHistoryEntry } from '../../services/projectHistory';
 import { useAudioImportStore } from '@/features/audioImport/useAudioImport';
 import { generateWaveformData } from '@/lib/utils';
 import { useTimelineStore } from '@/hooks/useTimelineStore';
+
+function stripTrackMixerFields(track: Track): Omit<Track, 'volume' | 'pan' | 'muted' | 'solo' | 'color'> {
+  const { volume: _v, pan: _p, muted: _m, solo: _s, color: _c, ...rest } = track;
+  return rest;
+}
+
+function isMixerOnlyProjectChange(prev: MusicProject, next: MusicProject): boolean {
+  if (prev.id !== next.id || prev.bpm !== next.bpm || prev.timeSignature !== next.timeSignature) {
+    return false;
+  }
+  if (prev.tracks.length !== next.tracks.length) {
+    return false;
+  }
+  for (let i = 0; i < prev.tracks.length; i += 1) {
+    const a = prev.tracks[i]!;
+    const b = next.tracks[i]!;
+    if (a.id !== b.id) {
+      return false;
+    }
+    if (JSON.stringify(stripTrackMixerFields(a)) !== JSON.stringify(stripTrackMixerFields(b))) {
+      return false;
+    }
+  }
+  return true;
+}
 
 interface SaveOptions {
   silent?: boolean;
@@ -288,13 +316,19 @@ function createAssistantMessage(response: AIResponse): ChatMessage {
   };
 }
 
-function pushAssistantMessage(response: AIResponse): void {
+function pushAssistantMessage(response: AIResponse, projectDiffSummary?: string[]): void {
   console.log('[ChatSystem] assistant message added');
   console.log(`[ChatSystem] actions: ${response.actions.length}`);
   console.log(`[ChatSystem] tracks: ${response.affectedTracks.join(', ') || 'none'}`);
 
   useAppStore.setState((state) => ({
-    messages: [...state.messages, createAssistantMessage(response)]
+    messages: [
+      ...state.messages,
+      {
+        ...createAssistantMessage(response),
+        ...(projectDiffSummary && projectDiffSummary.length > 0 ? { projectDiffSummary } : {})
+      }
+    ]
   }));
 }
 
@@ -537,10 +571,9 @@ async function ensureProject(): Promise<MusicProject> {
 }
 
 async function executePrompt(prompt: string): Promise<void> {
-  // MVP Complete: this prompt loop covers interpretation, project mutation,
-  // MIDI generation, audio reload, and user-facing reasoning feedback.
   const api = getDesktopApi();
   const nextMessages = [...useAppStore.getState().messages, createMessage('user', prompt)];
+  let snapshotForUndo: MusicProject | null = null;
 
   useAppStore.setState({
     draft: '',
@@ -558,9 +591,120 @@ async function executePrompt(prompt: string): Promise<void> {
       projectHistory.reset(project, 'New project');
     }
 
+    const snapshot = useAppStore.getState().currentProject;
+    if (!snapshot) {
+      throw new Error('No project state after ensureProject.');
+    }
+    snapshotForUndo = snapshot;
+
+    const route = routeUserCommand(prompt, snapshot);
+
+    if (route.kind === 'unknown') {
+      useTimelineStore.getState().clearAiHighlight();
+      useAppStore.setState({
+        messages: [...nextMessages, createMessage('assistant', copilotCapabilityHint())],
+        generationStage: 'ready',
+        statusLine: 'Try one of the suggested commands, or describe a full song to create.'
+      });
+      return;
+    }
+
+    if (route.kind !== 'delegate_llm') {
+      projectHistory.pushState(snapshot);
+      useTimelineStore.getState().beginAiHighlight();
+      useAppStore.setState({
+        generationStage: 'applying',
+        statusLine: 'Applying command...'
+      });
+      try {
+        const result = await runLocalAiCommand(route, snapshot, prompt);
+        const diffLines = summarizeProjectDelta(snapshot, result.project);
+
+        if (result.transport === 'stop') {
+          useAppStore.getState().stopPlayback();
+        }
+        if (result.loopRegionBars) {
+          useTimelineStore.getState().setPlaybackLoop(result.loopRegionBars);
+        }
+
+        useAppStore.setState({
+          generationStage: 'loading_audio',
+          statusLine: 'Loading instruments and audio preview...'
+        });
+
+        await useAppStore.getState().setCurrentProject(result.project);
+        projectHistory.replaceCurrent(result.project, createHistoryLabelFromPrompt(prompt));
+        useTimelineStore.getState().endAiHighlight();
+
+        if (result.transport === 'play' && !useAppStore.getState().audioState.isPlaying) {
+          await useAppStore.getState().togglePlayback();
+        }
+
+        const assistantMsg: ChatMessage = {
+          id: crypto.randomUUID(),
+          role: 'assistant',
+          content: result.assistantSummary,
+          createdAt: new Date().toISOString(),
+          ...(diffLines.length > 0 ? { projectDiffSummary: diffLines } : {})
+        };
+
+        useAppStore.setState({
+          messages: [...nextMessages, assistantMsg],
+          isDirty: true,
+          generationStage: 'ready',
+          lastPrompt: prompt,
+          statusLine: 'Command applied.'
+        });
+        return;
+      } catch (localErr) {
+        projectHistory.discardLastUndoPointIfUnchanged();
+        useTimelineStore.getState().clearAiHighlight();
+        const msg = localErr instanceof Error ? localErr.message : 'Command failed.';
+        const retryable = route.kind === 'regenerate_bass' || route.kind === 'add_melody_instrument';
+        let failedTrackName: string | undefined;
+
+        if (route.kind === 'regenerate_bass') {
+          failedTrackName =
+            snapshot.tracks.find(
+              (tr) => tr.type === 'bass' || tr.type === 'sub_bass' || tr.type === 'synth_bass'
+            )?.name ?? 'Bass';
+        } else if (route.kind === 'add_melody_instrument') {
+          failedTrackName = route.instrumentName;
+        }
+
+        const copilotError: NonNullable<ChatMessage['copilotError']> = { message: msg };
+        if (retryable) {
+          copilotError.retryable = true;
+          copilotError.retryPrompt = prompt;
+        }
+        if (failedTrackName !== undefined && failedTrackName.length > 0) {
+          copilotError.failedTrackName = failedTrackName;
+        }
+
+        useAppStore.setState({
+          generationStage: 'error',
+          messages: [
+            ...nextMessages,
+            {
+              id: crypto.randomUUID(),
+              role: 'assistant',
+              content: copilotCapabilityHint(),
+              createdAt: new Date().toISOString(),
+              copilotError
+            }
+          ],
+          statusLine: msg
+        });
+        return;
+      }
+    }
+
+    projectHistory.pushState(snapshot);
+
     const interpretation = await api.ai.interpretPrompt(prompt, project);
 
     if (!interpretation.success || interpretation.data === null) {
+      projectHistory.discardLastUndoPointIfUnchanged();
       throw new Error(interpretation.error ?? interpretation.message);
     }
 
@@ -610,7 +754,7 @@ async function executePrompt(prompt: string): Promise<void> {
       console.log('[AI Pipeline] createProject called', createdProject);
       console.log('[AI Pipeline] createProject track count:', createdProject.tracks.length);
       await useAppStore.getState().setCurrentProject(createdProject);
-      projectHistory.reset(createdProject, 'AI song project');
+      projectHistory.replaceCurrent(createdProject, 'AI song project');
       project = createdProject;
     } else {
       useTimelineStore.getState().beginAiHighlight();
@@ -645,7 +789,8 @@ async function executePrompt(prompt: string): Promise<void> {
     useTimelineStore.getState().endAiHighlight();
 
     const finalizedResponse = finalizeAIResponse(interpretation.data, project, rejectionNote);
-    pushAssistantMessage(finalizedResponse);
+    const diffLines = summarizeProjectDelta(snapshot, project);
+    pushAssistantMessage(finalizedResponse, diffLines);
 
     useAppStore.setState({
       isDirty: true,
@@ -655,16 +800,22 @@ async function executePrompt(prompt: string): Promise<void> {
     });
   } catch (error) {
     useTimelineStore.getState().clearAiHighlight();
+    const cur = useAppStore.getState().currentProject;
+    if (
+      snapshotForUndo !== null &&
+      cur !== null &&
+      JSON.stringify(snapshotForUndo) === JSON.stringify(cur)
+    ) {
+      projectHistory.discardLastUndoPointIfUnchanged();
+    }
+
+    const errMsg = error instanceof Error ? error.message : 'Unknown error.';
+    const friendly = `${errMsg}\n\n${copilotCapabilityHint()}`;
+
     useAppStore.setState({
       generationStage: 'error',
-      messages: [
-        ...nextMessages,
-        createMessage(
-          'assistant',
-          `AI failed to generate track.\n\n${error instanceof Error ? error.message : 'Unknown error.'}`
-        )
-      ],
-      statusLine: error instanceof Error ? error.message : 'Unable to generate music right now.'
+      messages: [...nextMessages, createMessage('assistant', friendly)],
+      statusLine: errMsg
     });
   } finally {
     useAppStore.setState({ isGenerating: false });
@@ -1016,16 +1167,15 @@ export const useAppStore = create<AppState>((set, get) => ({
         : { statusLine: options?.statusLine ?? 'Project updated.' })
     });
 
-    if (
-      baseProject.id === nextProject.id &&
-      baseProject.bpm !== nextProject.bpm &&
-      getProjectLength(baseProject) === getProjectLength(nextProject) &&
-      baseProject.tracks === nextProject.tracks
-    ) {
-      audioEngine.setBPM(nextProject.bpm);
-    }
+    const audioReady =
+      get().audioState.isReady && get().audioState.lastLoadedProjectId === nextProject.id;
+    const mixerOnly = audioReady && isMixerOnlyProjectChange(baseProject, nextProject);
 
-    await reloadAudio(nextProject);
+    if (mixerOnly) {
+      audioEngine.syncTrackMixerFromProject(nextProject);
+    } else {
+      await reloadAudio(nextProject);
+    }
     return true;
   },
   async addTrack(request = 'other') {
