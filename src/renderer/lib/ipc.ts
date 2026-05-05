@@ -26,6 +26,7 @@ import type {
   ZipHistoryEntry
 } from '@common/types';
 import { PROJECT_VERSION as PROJECT_VERSION_VALUE } from '@common/types';
+import { normalizeProjectVersion, isLegacyProject } from '@lib/normalizeProjectVersion';
 
 function createFallbackResult<T>(message: string, data: T): IpcResult<T> {
   return {
@@ -191,7 +192,7 @@ function validateProjectManifest(manifest: unknown): ProjectManifest {
 
   const candidate = manifest as Partial<ProjectManifest>;
 
-  if (candidate.version !== PROJECT_VERSION_VALUE) {
+  if (candidate.version !== PROJECT_VERSION_VALUE && !isLegacyProject(candidate as MusicProject)) {
     throw new Error(`Unsupported project version "${String(candidate.version)}".`);
   }
 
@@ -199,7 +200,8 @@ function validateProjectManifest(manifest: unknown): ProjectManifest {
     throw new Error('Project manifest is missing track data.');
   }
 
-  return candidate as ProjectManifest;
+  const normalizedCandidate = normalizeProjectVersion(candidate as MusicProject);
+  return { ...normalizedCandidate, version: PROJECT_VERSION_VALUE } as unknown as ProjectManifest;
 }
 
 async function serializeProject(project: MusicProject): Promise<Blob> {

@@ -82,7 +82,8 @@ export const rendererConfig: UserConfig = {
     alias: {
       '@': resolve(__dirname, 'src/renderer'),
       '@common': resolve(__dirname, 'src/common'),
-      '@services': resolve(__dirname, 'src/services')
+      '@services': resolve(__dirname, 'src/services'),
+      '@lib': resolve(__dirname, 'src/lib')
     }
   },
   css: {
