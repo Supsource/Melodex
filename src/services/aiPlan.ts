@@ -3,6 +3,7 @@ import { arrangementFromUnknown, ensureProjectArrangement } from '../common/proj
 import { barsToTicks } from '../common/clips';
 import { TRACK_COLORS } from '../common/trackColors';
 import { cleanupProjectTracks, getTrackClips, syncProjectTracks, syncTrackClips } from '../common/tracks';
+import { PROJECT_VERSION } from '../common/types';
 import type {
   ArrangementSection,
   JsonValue,
@@ -164,7 +165,7 @@ export function createProject(
       : existingProject?.durationBars ?? DEFAULT_DURATION_BARS;
 
   return {
-    version: existingProject?.version ?? '1.0',
+    version: existingProject?.version ?? PROJECT_VERSION,
     id: crypto.randomUUID(),
     name: existingProject?.name ?? 'Untitled Project',
     createdAt: now,
