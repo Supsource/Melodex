@@ -22,6 +22,11 @@ function copySidecarsPlugin() {
 export default defineConfig({
   main: {
     plugins: [externalizeDepsPlugin(), copySidecarsPlugin()],
+    resolve: {
+      alias: {
+        '@lib': resolve(__dirname, 'src/lib')
+      }
+    },
     build: {
       rollupOptions: {
         input: {
