@@ -28,7 +28,8 @@ import {
   type MidiCopilotPredictResult,
   type MidiCopilotSettings,
   type WebSearchResponse,
-  type ExportStemTrackProgress
+  type ExportStemTrackProgress,
+  type AuthPublicSession
 } from '../src/common/types';
 
 const PRELOAD_DIR = dirname(fileURLToPath(import.meta.url));
@@ -228,7 +229,21 @@ const bridge: ElectronBridge = {
       ipcRenderer.invoke(IPC_CHANNELS.featuresSetMidiCopilot, partial) as Promise<void>
   },
   webSearch: (query: string) =>
-    ipcRenderer.invoke(IPC_CHANNELS.webSearch, query) as Promise<WebSearchResponse>
+    ipcRenderer.invoke(IPC_CHANNELS.webSearch, query) as Promise<WebSearchResponse>,
+  auth: {
+    login: () => ipcRenderer.invoke(IPC_CHANNELS.authLogin) as Promise<void>,
+    logout: () => ipcRenderer.invoke(IPC_CHANNELS.authLogout) as Promise<void>,
+    getSession: () => ipcRenderer.invoke(IPC_CHANNELS.authGetSession) as Promise<AuthPublicSession>,
+    onAuthState: (listener: (session: AuthPublicSession) => void) => {
+      const handler = (_event: Electron.IpcRendererEvent, session: AuthPublicSession) => {
+        listener(session);
+      };
+      ipcRenderer.on(IPC_CHANNELS.authStateChanged, handler);
+      return () => {
+        ipcRenderer.removeListener(IPC_CHANNELS.authStateChanged, handler);
+      };
+    }
+  }
 };
 
 contextBridge.exposeInMainWorld('electron', bridge);
