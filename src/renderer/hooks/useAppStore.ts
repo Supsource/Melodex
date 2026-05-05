@@ -13,6 +13,8 @@ import type {
   AppInfo,
   ArrangementSection,
   AudioPlaybackState,
+  AuthPublicSession,
+  AuthUser,
   ChatMessage,
   CopilotApiMessage,
   CopilotToolCard,
@@ -146,6 +148,11 @@ interface AppState {
   setMidiCopilotSettings: (partial: Partial<MidiCopilotSettings>) => Promise<void>;
   isMixerOpen: boolean;
   toggleMixer: () => void;
+  user: AuthUser | null;
+  isAuthenticated: boolean;
+  login: () => Promise<void>;
+  logout: () => Promise<void>;
+  setAuthState: (session: AuthPublicSession) => void;
 }
 
 const DEFAULT_TRACK_COLORS = TRACK_COLORS;
@@ -163,6 +170,7 @@ const INITIAL_MESSAGES: ChatMessage[] = [
 ];
 
 let hasAudioSubscription = false;
+let hasAuthStateSubscription = false;
 let hasExportProgressSubscription = false;
 let hasHistorySubscription = false;
 let hasAssetsMissingSubscription = false;
@@ -1199,6 +1207,37 @@ export const useAppStore = create<AppState>((set, get) => ({
   toggleMixer: () => {
     set((s) => ({ isMixerOpen: !s.isMixerOpen }));
   },
+  user: null,
+  isAuthenticated: false,
+  async login() {
+    if (!hasElectronBridge()) {
+      return;
+    }
+    await getDesktopApi().auth.login();
+  },
+  async logout() {
+    if (!hasElectronBridge()) {
+      return;
+    }
+    await getDesktopApi().auth.logout();
+    set({
+      messages: [...INITIAL_MESSAGES],
+      draft: '',
+      lastPrompt: null,
+      lastAIResponse: null,
+      copilotStreamText: null,
+      copilotAwaitingFirstToken: false,
+      copilotToolsWorking: false,
+      copilotActiveToolCards: [],
+      statusLine: 'Signed out.'
+    });
+  },
+  setAuthState(session) {
+    set({
+      isAuthenticated: session.isAuthenticated,
+      user: session.user ?? null
+    });
+  },
   async setMidiCopilotSettings(partial) {
     if (hasElectronBridge()) {
       await getDesktopApi().features.setMidiCopilot(partial);
@@ -1271,6 +1310,27 @@ export const useAppStore = create<AppState>((set, get) => ({
           set({ missingAssets: items });
         });
       }
+    }
+
+    if (hasElectronBridge() && !hasAuthStateSubscription) {
+      hasAuthStateSubscription = true;
+      try {
+        const session = await getDesktopApi().auth.getSession();
+        set({
+          isAuthenticated: session.isAuthenticated,
+          user: session.user ?? null
+        });
+      } catch {
+        set({ isAuthenticated: false, user: null });
+      }
+      getDesktopApi().auth.onAuthState((session) => {
+        set({
+          isAuthenticated: session.isAuthenticated,
+          user: session.user ?? null
+        });
+      });
+    } else if (!hasElectronBridge()) {
+      set({ isAuthenticated: true, user: null });
     }
 
     try {
