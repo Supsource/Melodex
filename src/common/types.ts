@@ -46,8 +46,22 @@ export const IPC_CHANNELS = {
   midiCopilotPredict: 'midi:copilot-predict',
   featuresGetMidiCopilot: 'features:get-midi-copilot',
   featuresSetMidiCopilot: 'features:set-midi-copilot',
-  webSearch: 'search:web'
+  webSearch: 'search:web',
+  authLogin: 'auth:login',
+  authLogout: 'auth:logout',
+  authGetSession: 'auth:get-session',
+  authStateChanged: 'auth:state-changed'
 } as const;
+
+export interface AuthUser {
+  id: string;
+  email: string;
+}
+
+export interface AuthPublicSession {
+  isAuthenticated: boolean;
+  user: AuthUser | null;
+}
 
 export type MenuAction =
   | 'project:new'
@@ -728,6 +742,12 @@ export interface DesktopBridge {
     setMidiCopilot: (partial: Partial<MidiCopilotSettings>) => Promise<void>;
   };
   webSearch: (query: string) => Promise<WebSearchResponse>;
+  auth: {
+    login: () => Promise<void>;
+    logout: () => Promise<void>;
+    getSession: () => Promise<AuthPublicSession>;
+    onAuthState: (listener: (session: AuthPublicSession) => void) => () => void;
+  };
 };
 
 export type ElectronBridge = DesktopBridge;
