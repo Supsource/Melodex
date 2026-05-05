@@ -1,7 +1,10 @@
 import type { InstrumentId as RegistryInstrumentId } from '../audio/instruments/instrumentRegistry';
 import type { Mood } from '../music/moodEngine';
 
-export const PROJECT_VERSION = '1.0' as const;
+import { APP_VERSION } from '../lib/version';
+
+export { APP_VERSION };
+export const PROJECT_VERSION = APP_VERSION;
 
 export const IPC_CHANNELS = {
   appGetInfo: 'app:get-info',
