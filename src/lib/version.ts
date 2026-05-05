@@ -1,3 +1,2 @@
-/// DO NOT hardcode version anywhere else
-/// Always import from this file
+/// This is the version of the app.
 export const APP_VERSION = "1.0.0";
