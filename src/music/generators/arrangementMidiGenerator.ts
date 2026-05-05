@@ -7,6 +7,7 @@
 
 import { genNotesToClipTickNotes, midiChannelForTrackType } from '../../common/clips';
 import type { ArrangementSection, Clip, JsonValue, MidiGenNote, Track, MusicProject } from '../../common/types';
+import { PROJECT_VERSION } from '../../common/types';
 import type { RuleNote, TheoryChord } from '../musicTheory';
 import {
   generateArrangement,
@@ -569,7 +570,7 @@ export function createProjectFromArrangement(
   const arrangement = generateArrangement(genre, energyLevel, seed);
   
   return {
-    version: '1.0',
+    version: PROJECT_VERSION,
     id: `project:${seed}`,
     name: `${genre.charAt(0).toUpperCase() + genre.slice(1)} ${energyLevel} Energy`,
     createdAt: new Date().toISOString(),
