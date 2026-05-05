@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, type IpcMainInvokeEvent } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron';
 import { spawn } from 'node:child_process';
 import Store from 'electron-store';
 import { basename, dirname, join } from 'node:path';
@@ -23,8 +23,10 @@ import {
   type MusicProject,
   type ProjectMeta,
   type WebSearchResponse,
-  type ZipHistoryEntry
+  type ZipHistoryEntry,
+  type AuthPublicSession
 } from '../common/types';
+import { clearToken, getMelodexLoginUrl, getPublicSession } from './services/authManager';
 import * as mm from 'music-metadata';
 import { interpretPrompt } from '../services/aiInterpreter';
 import {
@@ -841,6 +843,9 @@ export function registerIpcHandlers(browserWindow: BrowserWindow): void {
   ipcMain.removeHandler(IPC_CHANNELS.featuresGetMidiCopilot);
   ipcMain.removeHandler(IPC_CHANNELS.featuresSetMidiCopilot);
   ipcMain.removeHandler(IPC_CHANNELS.webSearch);
+  ipcMain.removeHandler(IPC_CHANNELS.authLogin);
+  ipcMain.removeHandler(IPC_CHANNELS.authLogout);
+  ipcMain.removeHandler(IPC_CHANNELS.authGetSession);
 
   ipcMain.handle(IPC_CHANNELS.appGetInfo, async () => ({
     name: app.getName(),
@@ -990,4 +995,20 @@ export function registerIpcHandlers(browserWindow: BrowserWindow): void {
   });
 
   ipcMain.handle(IPC_CHANNELS.webSearch, async (_event, query: string) => handleWebSearch(query));
+
+  ipcMain.handle(IPC_CHANNELS.authLogin, async () => {
+    await shell.openExternal(getMelodexLoginUrl());
+  });
+
+  ipcMain.handle(IPC_CHANNELS.authLogout, async () => {
+    await clearToken();
+    const session: AuthPublicSession = getPublicSession();
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (!win.isDestroyed()) {
+        win.webContents.send(IPC_CHANNELS.authStateChanged, session);
+      }
+    }
+  });
+
+  ipcMain.handle(IPC_CHANNELS.authGetSession, async () => getPublicSession());
 }

@@ -3,6 +3,18 @@ import path from 'node:path';
 import { app, BrowserWindow, shell } from 'electron';
 import { fileURLToPath } from 'node:url';
 
+import { IPC_CHANNELS } from '../src/common/types';
+import { registerIpcHandlers } from '../src/main/ipcHandlers';
+import {
+  basicTokenShapeOk,
+  getPublicSession,
+  loadStoredToken,
+  parseMelodexAuthUrl,
+  setToken
+} from '../src/main/services/authManager';
+import { createAppMenu } from '../src/main/menu';
+import { registerExportFileHandler, registerExportFfmpegJobHandler, configureExportService } from '../src/services/exportService';
+
 const envPath = app.isPackaged
   ? path.join(process.resourcesPath, '.env')
   : path.join(process.cwd(), '.env');
@@ -15,15 +27,34 @@ if (!process.env.GEMINI_API_KEY) {
   console.warn('Gemini API key missing. Using fallback interpreter.');
 }
 
-import { registerIpcHandlers } from '../src/main/ipcHandlers';
-import { createAppMenu } from '../src/main/menu';
-import { registerExportFileHandler, registerExportFfmpegJobHandler, configureExportService } from '../src/services/exportService';
-
 const PRELOAD_PATH = fileURLToPath(new URL('../preload/index.mjs', import.meta.url));
 const RENDERER_INDEX_PATH = fileURLToPath(new URL('../renderer/index.html', import.meta.url));
 const DEV_SERVER_URL = process.env.ELECTRON_RENDERER_URL;
 
 let mainWindow: BrowserWindow | null = null;
+const pendingMelodexUrls: string[] = [];
+
+const gotTheLock = app.requestSingleInstanceLock();
+
+function sendAuthState(win: BrowserWindow | null): void {
+  if (!win || win.isDestroyed()) {
+    return;
+  }
+  win.webContents.send(IPC_CHANNELS.authStateChanged, getPublicSession());
+}
+
+async function ingestMelodexDeepLink(rawUrl: string): Promise<void> {
+  const token = parseMelodexAuthUrl(rawUrl);
+  if (!token || !basicTokenShapeOk(token)) {
+    return;
+  }
+  try {
+    await setToken(token);
+    sendAuthState(mainWindow);
+  } catch {
+    /* invalid */
+  }
+}
 
 function createMainWindow(): BrowserWindow {
   const window = new BrowserWindow({
@@ -66,6 +97,20 @@ async function bootstrap(): Promise<void> {
   app.setName('Melodex Studio');
 
   await app.whenReady();
+
+  if (process.defaultApp && process.argv.length >= 2) {
+    app.setAsDefaultProtocolClient('melodex', process.execPath, [path.resolve(process.argv[1]!)]);
+  } else {
+    app.setAsDefaultProtocolClient('melodex');
+  }
+
+  await loadStoredToken();
+
+  const argvUrl = process.argv.find((a) => typeof a === 'string' && a.startsWith('melodex://'));
+  if (argvUrl) {
+    await ingestMelodexDeepLink(argvUrl);
+  }
+
   configureExportService({
     preloadPath: PRELOAD_PATH,
     ...(DEV_SERVER_URL ? { rendererUrl: DEV_SERVER_URL } : {})
@@ -77,19 +122,53 @@ async function bootstrap(): Promise<void> {
   registerIpcHandlers(mainWindow);
   createAppMenu(() => mainWindow);
 
+  while (pendingMelodexUrls.length > 0) {
+    const next = pendingMelodexUrls.shift();
+    if (next) {
+      await ingestMelodexDeepLink(next);
+    }
+  }
+
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
       mainWindow = createMainWindow();
       registerIpcHandlers(mainWindow);
       createAppMenu(() => mainWindow);
+      sendAuthState(mainWindow);
+    }
+  });
+
+  app.on('window-all-closed', () => {
+    if (process.platform !== 'darwin') {
+      app.quit();
     }
   });
 }
 
-void bootstrap();
+if (!gotTheLock) {
+  app.quit();
+} else {
+  app.on('second-instance', (_event, argv) => {
+    const url = argv.find((a) => typeof a === 'string' && a.startsWith('melodex://'));
+    if (url) {
+      void ingestMelodexDeepLink(url);
+    }
+    if (mainWindow) {
+      if (mainWindow.isMinimized()) {
+        mainWindow.restore();
+      }
+      mainWindow.focus();
+    }
+  });
 
-app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') {
-    app.quit();
-  }
-});
+  app.on('open-url', (event, url) => {
+    event.preventDefault();
+    if (mainWindow) {
+      void ingestMelodexDeepLink(url);
+    } else {
+      pendingMelodexUrls.push(url);
+    }
+  });
+
+  void bootstrap();
+}

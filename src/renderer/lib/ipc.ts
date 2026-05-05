@@ -5,6 +5,7 @@ import { TRACK_COLORS } from '@common/trackColors';
 import type {
   AIResponse,
   AppInfo,
+  AuthPublicSession,
   AutosaveRecoveryCandidate,
   CopilotStreamEvent,
   DesktopBridge,
@@ -564,6 +565,20 @@ const fallbackBridge: DesktopBridge = {
       results: [],
       error: 'Web search requires the Electron shell.'
     };
+  },
+  auth: {
+    async login(): Promise<void> {
+      return undefined;
+    },
+    async logout(): Promise<void> {
+      return undefined;
+    },
+    async getSession(): Promise<AuthPublicSession> {
+      return { isAuthenticated: true, user: null };
+    },
+    onAuthState(_listener: (session: AuthPublicSession) => void): () => void {
+      return () => undefined;
+    }
   }
 };
 
@@ -597,7 +612,8 @@ function adaptElectronBridge(bridge: ElectronBridge): DesktopBridge {
     audio: bridge.audio,
     midiCopilot: bridge.midiCopilot,
     features: bridge.features,
-    webSearch: bridge.webSearch
+    webSearch: bridge.webSearch,
+    auth: bridge.auth ?? fallbackBridge.auth
   };
 }
 

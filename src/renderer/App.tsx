@@ -44,6 +44,7 @@ import { useTimelineStore } from '@/hooks/useTimelineStore';
 import { useToastStore } from '@/hooks/useToastStore';
 import { audioEngine } from '@/services/audioEngine';
 import { useLibraryStore } from '@/hooks/useLibraryStore';
+import { hasElectronBridge } from '@/lib/ipc';
 import { createManualMidiClip, moveMidiClip, resizeMidiClip, splitMidiClip } from '../services/clipEditor';
 import { syncClipFields } from '@common/clips';
 import { getPatternById, createMidiNotesFromPattern } from '../music/midiPatterns';
@@ -257,6 +258,10 @@ export default function App() {
   const isProjectBrowserOpen = useLibraryStore((s) => s.isProjectBrowserOpen);
   const loadRecentProjects = useLibraryStore((s) => s.loadRecentProjects);
   const playbackLoop = useTimelineStore((s) => s.playbackLoop);
+  const isAuthenticated = useAppStore((state) => state.isAuthenticated);
+  const user = useAppStore((state) => state.user);
+  const login = useAppStore((state) => state.login);
+  const logout = useAppStore((state) => state.logout);
 
   useEffect(() => {
     audioEngine.applyTransportLoop(
@@ -829,10 +834,10 @@ export default function App() {
   }, [initializeApp]);
 
   useEffect(() => {
-    if (!isInitializing && !currentProject) {
+    if (!isInitializing && !currentProject && isAuthenticated) {
       setProjectBrowserOpen(true);
     }
-  }, [isInitializing, currentProject, setProjectBrowserOpen]);
+  }, [isInitializing, currentProject, setProjectBrowserOpen, isAuthenticated]);
 
   useEffect(() => subscribeToMenu(), [subscribeToMenu]);
 
@@ -927,6 +932,32 @@ export default function App() {
     togglePlayback,
     undo
   ]);
+
+  if (hasElectronBridge() && !isInitializing && !isAuthenticated) {
+    return (
+      <div className="flex min-h-screen flex-col items-center justify-center bg-[#0a0a0a] text-foreground">
+        <ToastHost />
+        <div className="max-w-md rounded-xl border border-white/10 bg-black/35 px-10 py-12 text-center shadow-2xl backdrop-blur-md">
+          <h1 className="font-display text-xl font-semibold tracking-tight text-white">Melodex Studio</h1>
+          <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
+            Sign in with your Melodex account in your browser. After Google sign-in the site must open this app via{' '}
+            <code className="rounded bg-white/10 px-1 py-0.5 font-mono text-[11px] text-white/80">melodex://</code>{' '}
+            with your session token.
+          </p>
+          <p className="mt-3 text-xs leading-relaxed text-muted-foreground/85">
+            If you end up on the web dashboard instead, the melodexstudio.com app is not performing that redirect yet: the
+            server should redirect to{' '}
+            <code className="rounded bg-white/10 px-1 py-0.5 font-mono text-[10px]">melodex://auth?token=…</code> (or{' '}
+            <code className="rounded bg-white/10 px-1 py-0.5 font-mono text-[10px]">#token=…</code>
+            ) after login when opened from the desktop app.
+          </p>
+          <Button className="mt-8 h-11 w-full text-[13px] font-medium" type="button" onClick={() => void login()}>
+            Sign in
+          </Button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-background text-foreground">
@@ -1275,7 +1306,19 @@ export default function App() {
         <ExportDialog project={currentProject} onClose={() => setExportDialogOpen(false)} />
       ) : null}
 
-      <SettingsPanel open={settingsOpen} onClose={() => setSettingsOpen(false)} />
+      <SettingsPanel
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        userEmail={user?.email ?? null}
+        isAuthenticated={isAuthenticated}
+        {...(hasElectronBridge() && isAuthenticated
+          ? {
+              onSignOut: () => {
+                void logout();
+              }
+            }
+          : {})}
+      />
 
       {isMixerOpen ? <MixerPanel /> : null}
     </div>

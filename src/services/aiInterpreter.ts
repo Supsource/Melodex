@@ -14,6 +14,7 @@ import type {
 } from '../common/types';
 import { isEditingPrompt, isExplicitNewSongPrompt } from '../musicEngine/actionValidator';
 import { validateAndExpandMusicPlansActions } from './musicPlan';
+import { authorizationHeaderRecord } from '../main/services/authManager';
 
 const GEMINI_MODELS = ['gemini-2.5-flash', 'gemini-2.5-flash-lite'] as const;
 const ANTHROPIC_MODEL = 'claude-3-5-haiku-latest';
@@ -1115,7 +1116,8 @@ async function tryGemini(prompt: string, currentProject: MusicProject): Promise<
       {
         method: 'POST',
         headers: {
-          'Content-Type': 'application/json'
+          'Content-Type': 'application/json',
+          ...authorizationHeaderRecord()
         },
         body: JSON.stringify({
           systemInstruction: {
