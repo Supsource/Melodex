@@ -8,6 +8,7 @@ import {
   DAW_TOOLS
 } from '../common/aiCopilotShared';
 import type { MusicProject } from '../common/types';
+import { authorizationHeaderRecord } from '../main/services/authManager';
 
 export const COPILOT_ANTHROPIC_MODEL = 'claude-3-5-haiku-latest';
 
@@ -106,7 +107,11 @@ export async function runAnthropicCopilotRound(options: {
     throw new Error('ANTHROPIC_API_KEY is not configured.');
   }
 
-  const client = new Anthropic({ apiKey });
+  const authHeaders = authorizationHeaderRecord();
+  const client = new Anthropic({
+    apiKey,
+    ...(Object.keys(authHeaders).length > 0 ? { defaultHeaders: authHeaders } : {})
+  });
   const tools = toAnthropicTools();
   const snapshot = buildProjectSnapshot(options.project);
   const system = `${COPILOT_TOOL_SYSTEM_PROMPT}\n\n${snapshot}`;
