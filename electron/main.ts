@@ -1,6 +1,6 @@
 import dotenv from 'dotenv';
 import path from 'node:path';
-import { app, BrowserWindow, shell } from 'electron';
+import { app, BrowserWindow, shell, nativeImage } from 'electron';
 import { fileURLToPath } from 'node:url';
 
 import { IPC_CHANNELS } from '../src/common/types';
@@ -31,6 +31,10 @@ const PRELOAD_PATH = fileURLToPath(new URL('../preload/index.mjs', import.meta.u
 const RENDERER_INDEX_PATH = fileURLToPath(new URL('../renderer/index.html', import.meta.url));
 const DEV_SERVER_URL = process.env.ELECTRON_RENDERER_URL;
 
+const ICON_PATH = app.isPackaged
+  ? path.join(process.resourcesPath, 'assets', 'icon.png')
+  : path.join(process.cwd(), 'public', 'icon.png');
+
 let mainWindow: BrowserWindow | null = null;
 const pendingMelodexUrls: string[] = [];
 
@@ -57,6 +61,8 @@ async function ingestMelodexDeepLink(rawUrl: string): Promise<void> {
 }
 
 function createMainWindow(): BrowserWindow {
+  const iconImage = nativeImage.createFromPath(ICON_PATH);
+  
   const window = new BrowserWindow({
     title: 'Melodex Studio',
     width: 1400,
@@ -66,6 +72,7 @@ function createMainWindow(): BrowserWindow {
     show: false,
     backgroundColor: '#0a0a0a',
     titleBarStyle: process.platform === 'darwin' ? 'hidden' : 'default',
+    icon: iconImage,
     webPreferences: {
       preload: PRELOAD_PATH,
       contextIsolation: true,

@@ -1,5 +1,6 @@
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Grid2X2, Pause, Play, Zap } from 'lucide-react';
+import { MelodexLogo } from '@/components/ui/MelodexLogo';
 
 import { buildTimelineSuggestions } from '@common/timelineSuggestions';
 import { clipHasTimelineNotes } from '@common/midiSchedule';
@@ -811,7 +812,10 @@ export function TimelinePanel({
             {currentProject && !hasTracks ? (
               <div className="absolute inset-0 flex items-center justify-center">
                 <div className="w-full max-w-md rounded-2xl border border-white/8 bg-white/[0.03] p-8 text-center shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]">
-                  <div className="text-[10px] uppercase tracking-[0.28em] text-muted-foreground">
+                  <div className="flex justify-center">
+                    <MelodexLogo size={56} className="text-white/80" />
+                  </div>
+                  <div className="mt-5 text-[10px] uppercase tracking-[0.28em] text-muted-foreground">
                     Empty Arrangement
                   </div>
                   <h3 className="mt-3 font-display text-2xl font-medium text-foreground">

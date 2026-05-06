@@ -30,6 +30,7 @@ import { MixerPanel } from '@/components/MixerPanel';
 import { ClipEditorPanel } from '@/components/timeline/ClipEditorPanel';
 import { TimelinePanel } from '@/components/timeline/TimelinePanel';
 import { Button } from '@/components/ui/button';
+import { MelodexLogo } from '@/components/ui/MelodexLogo';
 import { LibraryPanel } from '@/components/LibraryPanel';
 import { MissingAssetsModal } from '@/components/project/MissingAssetsModal';
 import { ProjectBrowserModal } from '@/components/ProjectBrowser';
@@ -938,7 +939,10 @@ export default function App() {
       <div className="flex min-h-screen flex-col items-center justify-center bg-[#0a0a0a] text-foreground">
         <ToastHost />
         <div className="max-w-md rounded-xl border border-white/10 bg-black/35 px-10 py-12 text-center shadow-2xl backdrop-blur-md">
-          <h1 className="font-display text-xl font-semibold tracking-tight text-white">Melodex Studio</h1>
+          <div className="flex justify-center">
+            <MelodexLogo size={48} className="text-white" />
+          </div>
+          <h1 className="mt-5 font-display text-xl font-semibold tracking-tight text-white">Melodex Studio</h1>
           <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
             Sign in with your Melodex account in your browser. After Google sign-in the site must open this app via{' '}
             <code className="rounded bg-white/10 px-1 py-0.5 font-mono text-[11px] text-white/80">melodex://</code>{' '}

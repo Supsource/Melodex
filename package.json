@@ -54,6 +54,10 @@
       {
         "from": "src/sidecars",
         "to": "sidecars"
+      },
+      {
+        "from": "public/icon.png",
+        "to": "assets/icon.png"
       }
     ],
     "files": [
