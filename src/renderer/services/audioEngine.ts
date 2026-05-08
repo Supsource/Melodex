@@ -469,6 +469,20 @@ class AudioEngine {
             continue;
           }
           const { attackBars, releaseBars } = windowed;
+          if (totalNotesScheduled < 3) {
+            console.log('[Schedule] computed attackBars', {
+              track: track.name,
+              clip: clip.id,
+              notePitch: noteEvent.pitch,
+              noteTime: noteEvent.time,
+              noteStartTick: noteEvent.startTick,
+              noteDurationTicks: noteEvent.durationTicks,
+              clipStartBar: clip.startBar,
+              computedAttackBars: attackBars,
+              computedReleaseBars: releaseBars,
+              transportAttack: barsToTransportTime(attackBars)
+            });
+          }
           const attackEventId = this.transport.schedule((time) => {
             try {
               triggerVoiceAttack(voice, noteEvent, project.bpm, time, trackGain);
