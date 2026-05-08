@@ -1,4 +1,4 @@
-import { ticksToBars } from './clips';
+import { healMidiNoteTimingForClip, ticksToBars } from './clips';
 import { clipStart0 } from './midiViewLayout';
 import { getClipLength } from './project';
 import type { Clip, MidiClip, MidiNoteEvent } from './types';
@@ -17,11 +17,15 @@ export function isMidiNoteAudibleInClip(
 ): boolean {
   const t0 = clipStart0(clip);
   const t1 = t0 + getClipLength(clip);
-  const onset =
+  const healed =
     typeof note.startTick === 'number' && Number.isFinite(note.startTick)
-      ? t0 + ticksToBars(note.startTick)
-      : typeof note.time === 'number' && Number.isFinite(note.time)
-        ? note.time
+      ? healMidiNoteTimingForClip(note as MidiNoteEvent, clip)
+      : note;
+  const onset =
+    typeof healed.startTick === 'number' && Number.isFinite(healed.startTick)
+      ? t0 + ticksToBars(healed.startTick)
+      : typeof healed.time === 'number' && Number.isFinite(healed.time)
+        ? healed.time
         : Number.NaN;
   if (!Number.isFinite(onset)) {
     return false;
@@ -37,20 +41,24 @@ export function attackReleaseBarsInClipWindow(
   clip: TimelineClipPick,
   note: Pick<MidiNoteEvent, 'startTick' | 'durationTicks'> & Partial<Pick<MidiNoteEvent, 'time' | 'duration'>>
 ): { attackBars: number; releaseBars: number } | null {
-  if (!isMidiNoteAudibleInClip(clip, note)) {
+  const healed =
+    typeof note.startTick === 'number' && Number.isFinite(note.startTick)
+      ? healMidiNoteTimingForClip(note as MidiNoteEvent, clip)
+      : note;
+  if (!isMidiNoteAudibleInClip(clip, healed)) {
     return null;
   }
   const t0 = clipStart0(clip);
   const t1 = t0 + getClipLength(clip);
   const attackBars =
-    typeof note.startTick === 'number' && Number.isFinite(note.startTick)
-      ? t0 + ticksToBars(note.startTick)
-      : (note.time ?? Number.NaN);
+    typeof healed.startTick === 'number' && Number.isFinite(healed.startTick)
+      ? t0 + ticksToBars(healed.startTick)
+      : (healed.time ?? Number.NaN);
   const naturalEnd =
-    typeof note.durationTicks === 'number' && Number.isFinite(note.durationTicks)
-      ? attackBars + ticksToBars(note.durationTicks)
-      : typeof note.duration === 'number' && Number.isFinite(note.duration)
-        ? attackBars + note.duration
+    typeof healed.durationTicks === 'number' && Number.isFinite(healed.durationTicks)
+      ? attackBars + ticksToBars(healed.durationTicks)
+      : typeof healed.duration === 'number' && Number.isFinite(healed.duration)
+        ? attackBars + healed.duration
         : Number.NaN;
   if (!Number.isFinite(attackBars) || !Number.isFinite(naturalEnd)) {
     return null;
