@@ -458,7 +458,7 @@ const PianoRoll = memo(function PianoRoll({
     setSelectedNoteIds(selectedIds);
     const startX = event.clientX;
     const startY = event.clientY;
-    const selectedAtStart = clip.notes.filter((n) => selectedIds.includes(n.id));
+    const selectedAtStart = visibleNotes.filter((n) => selectedIds.includes(n.id));
     const startMap = new Map(
       selectedAtStart.map((n) => [n.id, { local: ticksToBars(n.startTick), pitch: n.pitch }])
     );
@@ -982,6 +982,7 @@ const DrumRoll = memo(function DrumRoll({
   const numBars = Math.max(1, Math.ceil(clipLenDrum));
   const gridWDrum = Math.max(2400, widthPx);
   const scrollRefDrum = useRef<HTMLDivElement | null>(null);
+  const drumNotes = useMemo(() => clipVisibleNotes(clip), [clip]);
 
   const tickPerStep = MIDI_PPQ / 4;
   const sixteenthIndex = (startTick: number) => Math.round(startTick / tickPerStep);
@@ -991,13 +992,13 @@ const DrumRoll = memo(function DrumRoll({
 
   const findDrumHit = (pitch: number, barIdx: number, stepIdx: number): MidiNoteEvent | undefined => {
     const cellIdx = sixteenthIndex(stepStartTick(barIdx, stepIdx));
-    return clip.notes.find((n) => n.pitch === pitch && sixteenthIndex(n.startTick) === cellIdx);
+    return drumNotes.find((n) => n.pitch === pitch && sixteenthIndex(n.startTick) === cellIdx);
   };
 
   const toggleDrumStep = (pitch: number, barIdx: number, stepIdx: number) => {
     const t = stepStartTick(barIdx, stepIdx);
     const cellIdx = sixteenthIndex(t);
-    const existing = clip.notes.find((n) => n.pitch === pitch && sixteenthIndex(n.startTick) === cellIdx);
+    const existing = drumNotes.find((n) => n.pitch === pitch && sixteenthIndex(n.startTick) === cellIdx);
     if (existing) {
       void onUpdateNotes(clip.notes.filter((n) => n.id !== existing.id), { historyLabel: 'Drum step' });
     } else {
@@ -1142,7 +1143,6 @@ const DrumRoll = memo(function DrumRoll({
     </div>
   );
 });
-
 
 const EmptyEditorState = memo(function EmptyEditorState({ message }: { message: string }) {
   return (
@@ -1460,4 +1460,3 @@ export const ClipEditorPanel = memo(function ClipEditorPanel({
     </div>
   );
 });
-
