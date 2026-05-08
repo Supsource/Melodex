@@ -1,4 +1,4 @@
-import { barsToTicks, midiChannelForTrackType } from './clips';
+import { barsToTicks, midiChannelForTrackType, ticksToBars } from './clips';
 import type {
   ArrangementSection,
   Clip,
@@ -45,6 +45,16 @@ function migrateRawNote(raw: unknown, clipStartBar: number, defaultChannel: numb
   if (typeof raw.startTick === 'number' && typeof raw.durationTicks === 'number') {
     startTick = Math.round(raw.startTick);
     durationTicks = Math.max(1, Math.round(raw.durationTicks));
+    if (typeof raw.time === 'number' && Number.isFinite(raw.time)) {
+      const tickBars = ticksToBars(startTick);
+      const tickLooksLikeAbsoluteTime = Math.abs(tickBars - raw.time) < 1e-3;
+      if (raw.time >= t0 - 1e-3 && tickLooksLikeAbsoluteTime) {
+        startTick = Math.max(0, barsToTicks(raw.time - t0));
+      }
+    }
+    if (typeof raw.duration === 'number' && Number.isFinite(raw.duration)) {
+      durationTicks = Math.max(1, barsToTicks(raw.duration));
+    }
   } else if (typeof raw.time === 'number' && typeof raw.duration === 'number') {
     startTick = Math.max(0, barsToTicks(raw.time - t0));
     durationTicks = Math.max(1, barsToTicks(raw.duration));
