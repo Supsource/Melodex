@@ -4,11 +4,12 @@ import { MelodexLogo } from '@/components/ui/MelodexLogo';
 
 import { buildTimelineSuggestions } from '@common/timelineSuggestions';
 import { clipHasTimelineNotes } from '@common/midiSchedule';
+import { getTrackClipsFromProjectGraph } from '@common/projectGraphClips';
 import { getProjectLength, normalizeArrangement } from '@common/project';
 import { getTimelineRoleBucket, sortTracksForTimeline } from '@common/timelineRoles';
 import { validateArrangementClips } from '@common/timelineValidation';
 import { getTrackClips, shouldDisplayTrack } from '@common/tracks';
-import type { AddTrackRequest, MidiClip, Track, TrackType } from '@common/types';
+import type { AddTrackRequest, MidiClip, MusicProject, Track, TrackType } from '@common/types';
 import { Button } from '@/components/ui/button';
 import { useAppStore } from '@/hooks/useAppStore';
 import { useTimelineStore } from '@/hooks/useTimelineStore';
@@ -148,8 +149,10 @@ function persistZoomLevel(value: number): void {
   }
 }
 
-function trackClips(track: Track): MidiClip[] {
-  return getTrackClips(track).filter(clipHasTimelineNotes).sort((a, b) => a.startBar - b.startBar);
+function trackClips(project: MusicProject | null, track: Track): MidiClip[] {
+  const fromGraph = project ? getTrackClipsFromProjectGraph(project, track) : [];
+  const clips = fromGraph.length > 0 ? fromGraph : getTrackClips(track);
+  return clips.filter(clipHasTimelineNotes).sort((a, b) => a.startBar - b.startBar);
 }
 
 export function TimelinePanel({
@@ -283,8 +286,8 @@ export function TimelinePanel({
   );
   const hasTracks = tracks.length > 0;
   const totalClipCount = useMemo(
-    () => tracks.reduce((count, track) => count + trackClips(track).length, 0),
-    [tracks]
+    () => tracks.reduce((count, track) => count + trackClips(currentProject, track).length, 0),
+    [tracks, currentProject]
   );
   const projectLength = currentProject ? getProjectLength(currentProject) : 32;
   const arrangement = useMemo(() => currentProject ? normalizeArrangement(currentProject) : [], [currentProject]);
@@ -360,7 +363,7 @@ export function TimelinePanel({
     }
 
     return tracks.map((track) => {
-      let clips = trackClips(track);
+      let clips = trackClips(currentProject, track);
 
       if (resizeState?.trackId === track.id) {
         clips = clips.map((clip) =>
@@ -414,7 +417,9 @@ export function TimelinePanel({
       return null;
     }
 
-    const sourceClip = tracks.flatMap(trackClips).find((clip) => clip.id === moveState.primaryClipId);
+    const sourceClip = tracks
+      .flatMap((track) => trackClips(currentProject, track))
+      .find((clip) => clip.id === moveState.primaryClipId);
 
     if (!sourceClip) {
       return null;
@@ -428,7 +433,7 @@ export function TimelinePanel({
       barStart: moveState.ghostStartBar,
       barLength: moveState.clipLength
     };
-  }, [moveState, tracks]);
+  }, [currentProject, moveState, tracks]);
 
   useEffect(() => {
     const element = scrollRef.current;
