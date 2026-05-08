@@ -486,18 +486,6 @@ class SoundfontEngine {
     const velocityValue = midiVelocity(boostedVelocity);
     const eventTime = scheduledTime(runtime.context, time);
 
-    console.info('[SoundfontEngine] noteOn', {
-      channel: instrument.channel,
-      programNumber: instrument.programNumber,
-      isPercussion: instrument.isPercussion,
-      midiNote,
-      velocity: velocityValue,
-      requestedTime: time,
-      scheduledTime: eventTime,
-      contextCurrentTime: runtime.context.currentTime,
-      contextState: runtime.context.state
-    });
-
     postEvent(runtime, 'noteOn', {
       channel: instrument.channel,
       midiNote,
@@ -521,6 +509,7 @@ class SoundfontEngine {
   }
 
   async stopAll(force = true): Promise<void> {
+    console.warn('[SoundfontEngine] stopAll()', { force });
     const context = peekNativeAudioContext();
 
     if (!context) {

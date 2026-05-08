@@ -35,6 +35,9 @@ export interface TrackVoice {
   meterSplitter?: ChannelSplitterNode;
 }
 
+let attackCounter = 0;
+let releaseCounter = 0;
+
 function usesDrumChannel(track: Pick<Track, 'type' | 'instrumentId'>): boolean {
   if (['drums', 'kick', 'snare', 'hihat', 'clap', 'percussion'].includes(track.type)) {
     return true;
@@ -88,14 +91,21 @@ export function connectVoiceInternals(voice: TrackVoice): void {
     return;
   }
 
+  // Disconnect external wiring only (panNode outputs, voiceGain outputs, meter outputs).
+  // Do NOT disconnect fxChain.input/output directly — that destroys the internal
+  // input→[effects]→output passthrough inside the effects chain.
   voice.panNode.disconnect();
-  voice.fxChain.input.disconnect();
-  voice.fxChain.output.disconnect();
   voice.voiceGain.disconnect();
   voice.meterSplitter.disconnect();
   voice.meterAnalyserL?.disconnect();
   voice.meterAnalyserR?.disconnect();
 
+  // Rebuild the effects chain's internal wiring (input → [slots] → output).
+  // This safely disconnects + reconnects the internal nodes without breaking
+  // the chain, and is idempotent when no effect slots are configured.
+  voice.fxChain.rebuild();
+
+  // Wire external connections: panNode → fxChain → voiceGain / meters
   voice.panNode.connect(voice.fxChain.input);
   voice.fxChain.output.connect(voice.voiceGain);
   voice.fxChain.output.connect(voice.meterSplitter);
@@ -120,6 +130,13 @@ function ensureVoiceInstrument(voice: TrackVoice) {
 }
 
 export async function prepareVoiceInstrument(voice: TrackVoice): Promise<void> {
+  console.log('[AudioGraph] prepareVoiceInstrument:', {
+    instrumentId: voice.instrumentId,
+    trackType: voice.trackType,
+    channel: voice.channel,
+    hasExistingPromise: !!voice.instrumentPromise
+  });
+
   if (!voice.instrumentPromise) {
     voice.instrumentPromise = instrumentManager.getInstrument(voice.instrumentId, {
       channel: voice.channel,
@@ -131,7 +148,14 @@ export async function prepareVoiceInstrument(voice: TrackVoice): Promise<void> {
   const inst = await voice.instrumentPromise;
   voice.kind = 'kind' in inst && inst.kind === 'synthesized' ? 'synthesized' : 'soundfont';
 
+  console.log('[AudioGraph] prepareVoiceInstrument ready:', {
+    instrumentId: voice.instrumentId,
+    kind: voice.kind,
+    hasSynth: 'synth' in inst
+  });
+
   if (voice.kind === 'synthesized' && voice.panNode && 'synth' in inst) {
+    console.log('[AudioGraph] Connecting synth to mixer output');
     inst.synth.connectMixerOutput?.(voice.panNode);
   }
 }
@@ -154,6 +178,14 @@ export async function connectVoiceFromWorklet(worklet: AudioWorkletNode, voice: 
 }
 
 export function disposeVoice(voice: TrackVoice): void {
+  console.warn('[AudioGraph] disposeVoice', {
+    instrumentId: voice.instrumentId,
+    trackType: voice.trackType,
+    channel: voice.channel,
+    hasPanNode: Boolean(voice.panNode),
+    hasFxChain: Boolean(voice.fxChain),
+    hasVoiceGain: Boolean(voice.voiceGain)
+  });
   void soundfontEngine
     .getWorkletNode()
     .then((node) => {
@@ -198,6 +230,8 @@ export function triggerVoiceAttack(
   time: number,
   trackGain: number = 1
 ): void {
+  attackCounter += 1;
+
   if (trackGain <= 0) {
     return;
   }
@@ -205,26 +239,34 @@ export function triggerVoiceAttack(
   const scaledVelocity = (noteEvent.velocity / 127) * voice.velocityScale * trackGain;
   const velocity = clamp(scaledVelocity, 0.02, 1);
 
+  // Log first 5 attacks to verify pipeline is working, then go quiet
+  if (attackCounter <= 5) {
+    console.log('[Voice] attack', {
+      n: attackCounter,
+      pitch: noteEvent.pitch,
+      vel: velocity.toFixed(3),
+      kind: voice.kind,
+      inst: voice.instrumentId
+    });
+  }
+
   void ensureVoiceInstrument(voice)
-    .then((instrument) => instrumentManager.noteOn(instrument, noteEvent.pitch, velocity, time))
+    .then((instrument) => {
+      return instrumentManager.noteOn(instrument, noteEvent.pitch, velocity, time);
+    })
     .catch((error) => {
-      console.error(`[AudioGraph] Unable to trigger note on for ${voice.kind}`, {
-        instrumentId: voice.instrumentId,
-        pitch: noteEvent.pitch,
-        error
-      });
+      console.error(`[Voice] noteOn failed: ${voice.instrumentId} pitch=${noteEvent.pitch}`, error);
     });
 }
 
 export function triggerVoiceRelease(voice: TrackVoice, noteEvent: MidiNoteEvent, time: number): void {
+  releaseCounter += 1;
   void ensureVoiceInstrument(voice)
-    .then((instrument) => instrumentManager.noteOff(instrument, noteEvent.pitch, time))
+    .then((instrument) => {
+      return instrumentManager.noteOff(instrument, noteEvent.pitch, time);
+    })
     .catch((error) => {
-      console.error(`[AudioGraph] Unable to trigger note off for ${voice.kind}`, {
-        instrumentId: voice.instrumentId,
-        pitch: noteEvent.pitch,
-        error
-      });
+      console.error(`[Voice] noteOff failed: ${voice.instrumentId} pitch=${noteEvent.pitch}`, error);
     });
 }
 

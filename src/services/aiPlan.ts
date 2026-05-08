@@ -25,6 +25,8 @@ export interface AIPlanNote {
   time: number;
   velocity: number;
   duration: number;
+  startTick?: number;
+  durationTicks?: number;
 }
 
 export interface AIPlanClip {
@@ -222,8 +224,8 @@ function normalizePlanNote(note: AIPlanNote): MidiNoteEvent {
     time,
     velocity,
     duration,
-    startTick: barsToTicks(time),
-    durationTicks: Math.max(1, barsToTicks(duration)),
+    startTick: typeof note.startTick === 'number' ? note.startTick : barsToTicks(time),
+    durationTicks: typeof note.durationTicks === 'number' ? note.durationTicks : Math.max(1, barsToTicks(duration)),
     channel: 0
   };
 }
@@ -336,7 +338,9 @@ export function buildAIPlan(project: MusicProject): AIProjectPlan {
               midi: note.midi,
               time: note.time,
               velocity: note.velocity,
-              duration: note.duration
+              duration: note.duration,
+              startTick: note.startTick,
+              durationTicks: note.durationTicks
             }))
           }))
         };

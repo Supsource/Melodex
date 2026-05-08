@@ -1,14 +1,29 @@
 import { describe, expect, it } from 'vitest';
 
+import { barsToTicks, ticksToBars } from '../src/common/clips';
 import {
   attackReleaseBarsInClipWindow,
   clipHasTimelineNotes,
   isMidiNoteAudibleInClip
 } from '../src/common/midiSchedule';
+import { normalizeClip } from '../src/common/project';
 import type { MidiClip, MidiNoteEvent } from '../src/common/types';
 
 function note(time: number, duration: number): Pick<MidiNoteEvent, 'time' | 'duration'> {
   return { time, duration };
+}
+
+function absoluteTickNote(time: number, duration: number): MidiNoteEvent {
+  return {
+    id: 'n_abs',
+    pitch: 60,
+    startTick: barsToTicks(time),
+    durationTicks: barsToTicks(duration),
+    time,
+    duration,
+    velocity: 96,
+    channel: 0
+  };
 }
 
 describe('midiSchedule clip window', () => {
@@ -35,6 +50,17 @@ describe('midiSchedule clip window', () => {
     expect(w).not.toBeNull();
     expect(w!.attackBars).toBe(t0 + 3.5);
     expect(w!.releaseBars).toBe(t0 + 4);
+  });
+
+  it('heals generated notes whose ticks were written as absolute timeline bars', () => {
+    const raw = absoluteTickNote(t0 + 0.5, 0.25);
+
+    expect(isMidiNoteAudibleInClip(clip, raw)).toBe(true);
+
+    const w = attackReleaseBarsInClipWindow(clip, raw);
+    expect(w).not.toBeNull();
+    expect(w!.attackBars).toBe(t0 + 0.5);
+    expect(w!.releaseBars).toBe(t0 + 0.75);
   });
 
   it('returns null when note has no audible length after clamp', () => {
@@ -77,5 +103,25 @@ describe('midiSchedule clip window', () => {
       notes: [{ ...misplaced.notes[0]!, time: t0 + 0.5 }]
     };
     expect(clipHasTimelineNotes(ok)).toBe(true);
+  });
+
+  it('normalizes absolute-tick generated notes back to clip-relative ticks', () => {
+    const normalized = normalizeClip(
+      {
+        id: 'clip_abs',
+        trackId: 'track',
+        startBar: 5,
+        lengthBars: 4,
+        length: 4,
+        section: 'verse',
+        pattern: 'test',
+        notes: [absoluteTickNote(t0 + 1.25, 0.5)],
+        updatedAt: ''
+      },
+      { id: 'track', type: 'piano' }
+    );
+
+    expect(ticksToBars(normalized.notes[0]!.startTick)).toBe(1.25);
+    expect(ticksToBars(normalized.notes[0]!.durationTicks)).toBe(0.5);
   });
 });
