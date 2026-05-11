@@ -1,0 +1,143 @@
+/** @vitest-environment jsdom */
+import { describe, expect, it, vi, beforeEach } from 'vitest';
+import { render, screen, fireEvent } from '@testing-library/react';
+
+import type { Track } from '../src/common/types';
+
+const { toggleTrackMute, toggleTrackSolo, updateTrack } = vi.hoisted(() => ({
+  toggleTrackMute: vi.fn(),
+  toggleTrackSolo: vi.fn(),
+  updateTrack: vi.fn()
+}));
+
+vi.mock('@/hooks/useAppStore', () => ({
+  useAppStore: (selector: (s: unknown) => unknown) =>
+    selector({
+      toggleTrackMute,
+      toggleTrackSolo,
+      updateTrack
+    })
+}));
+
+import {
+  barDurationSecondsAtBpm,
+  clampPlaybackLoopRegion,
+  clipLeftPx,
+  clipWidthPx,
+  nearestZoomPreset,
+  playheadBarsFromSeconds,
+  playheadXPx,
+  TIMELINE_ZOOM_LEVELS
+} from '../src/renderer/components/timeline/timelineMath';
+import { TrackHeadersLayer } from '../src/renderer/components/timeline/TrackHeadersLayer';
+
+const baseTrack = (overrides: Partial<Track> = {}): Track => ({
+  id: 't1',
+  name: 'Keys',
+  type: 'piano',
+  clips: [],
+  color: '#7C3AED',
+  volume: -6,
+  pan: 0,
+  muted: false,
+  solo: false,
+  ...overrides
+});
+
+describe('timeline pixel & beat math', () => {
+  it('maps clip bar range to pixels at different zoom and meter', () => {
+    const z = 2;
+    expect(clipLeftPx(1, z, 4)).toBe(0);
+    expect(clipLeftPx(3, z, 4)).toBe(2 * 4 * 40 * z);
+    expect(clipWidthPx(2, z, 4)).toBe(2 * 4 * 40 * z);
+
+    expect(clipLeftPx(2, z, 3)).toBe(1 * 3 * 40 * z);
+    expect(clipWidthPx(1, z, 3)).toBe(1 * 3 * 40 * z);
+  });
+
+  it('positions playhead from 0-based bar offset consistently with clips', () => {
+    const z = 1.5;
+    const bpb = 4;
+    expect(playheadXPx(0, z, bpb)).toBe(0);
+    expect(playheadXPx(2, z, bpb)).toBe(2 * bpb * 40 * z);
+  });
+
+  it('derives playhead bars from audio seconds and BPM', () => {
+    const sec = barDurationSecondsAtBpm(120) * 3.5;
+    expect(playheadBarsFromSeconds(sec, 120)).toBeCloseTo(3.5, 5);
+
+    const sec2 = barDurationSecondsAtBpm(140) * 2;
+    expect(playheadBarsFromSeconds(sec2, 140)).toBeCloseTo(2, 5);
+  });
+
+  it('steps zoom between bar / beat / sixteenth presets', () => {
+    expect(TIMELINE_ZOOM_LEVELS.length).toBe(3);
+    expect(nearestZoomPreset(TIMELINE_ZOOM_LEVELS[0]!, -1)).toBe(TIMELINE_ZOOM_LEVELS[0]);
+    expect(nearestZoomPreset(TIMELINE_ZOOM_LEVELS[0]!, 1)).toBe(TIMELINE_ZOOM_LEVELS[1]);
+    expect(nearestZoomPreset(TIMELINE_ZOOM_LEVELS[2]!, 1)).toBe(TIMELINE_ZOOM_LEVELS[2]);
+  });
+});
+
+describe('clampPlaybackLoopRegion', () => {
+  it('keeps half-open [start,end) inside project length', () => {
+    expect(clampPlaybackLoopRegion(1, 5, 32)).toEqual({ startBar: 1, endBar: 5 });
+    expect(clampPlaybackLoopRegion(0, 50, 8)).toEqual({ startBar: 1, endBar: 9 });
+    expect(clampPlaybackLoopRegion(5, 5, 20)).toEqual({ startBar: 5, endBar: 6 });
+  });
+});
+
+describe('TrackHeadersLayer mute/solo', () => {
+  beforeEach(() => {
+    toggleTrackMute.mockClear();
+    toggleTrackSolo.mockClear();
+    updateTrack.mockClear();
+  });
+
+  it('toggles mute and solo with track id', () => {
+    const track = baseTrack({ id: 'tid-mute' });
+    render(
+      <TrackHeadersLayer
+        tracks={[track]}
+        startIndex={0}
+        scrollY={0}
+        selectedTrackId={null}
+        onSelectTrack={() => {}}
+      />
+    );
+
+    fireEvent.click(screen.getByTitle('Mute'));
+    expect(toggleTrackMute).toHaveBeenCalledWith('tid-mute');
+
+    fireEvent.click(screen.getByTitle('Solo'));
+    expect(toggleTrackSolo).toHaveBeenCalledWith('tid-mute');
+  });
+
+  it('maps volume fader 0–100% to dB via updateTrack', () => {
+    const track = baseTrack({ id: 'tid-vol' });
+    updateTrack.mockImplementation((_id, fn) => {
+      Promise.resolve(fn(track));
+      return Promise.resolve();
+    });
+
+    render(
+      <TrackHeadersLayer
+        tracks={[track]}
+        startIndex={0}
+        scrollY={0}
+        selectedTrackId={null}
+        onSelectTrack={() => {}}
+      />
+    );
+
+    const slider = screen.getByTitle('Track volume 0–100%');
+    fireEvent.change(slider, { target: { value: '100' } });
+
+    expect(updateTrack).toHaveBeenCalled();
+    const updater = updateTrack.mock.calls[0]![1] as (t: Track) => Track;
+    expect(updater(track).volume).toBeCloseTo(0, 5);
+
+    fireEvent.change(slider, { target: { value: '0' } });
+    const updater2 = updateTrack.mock.calls[1]![1] as (t: Track) => Track;
+    expect(updater2(track).volume).toBe(-48);
+  });
+});

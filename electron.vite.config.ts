@@ -1,3 +1,4 @@
+import { cpSync, existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 import { defineConfig, externalizeDepsPlugin } from 'electron-vite';
@@ -5,9 +6,27 @@ import { mergeConfig } from 'vite';
 
 import { rendererConfig } from './vite.config';
 
+function copySidecarsPlugin() {
+  return {
+    name: 'copy-sidecars-to-dist',
+    closeBundle() {
+      const src = resolve(__dirname, 'src/sidecars');
+      const dest = resolve(__dirname, 'dist/sidecars');
+      if (existsSync(src)) {
+        cpSync(src, dest, { recursive: true });
+      }
+    }
+  };
+}
+
 export default defineConfig({
   main: {
-    plugins: [externalizeDepsPlugin()],
+    plugins: [externalizeDepsPlugin(), copySidecarsPlugin()],
+    resolve: {
+      alias: {
+        '@lib': resolve(__dirname, 'src/lib')
+      }
+    },
     build: {
       rollupOptions: {
         input: {

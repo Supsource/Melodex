@@ -57,6 +57,10 @@ export interface GenerateMelodyParams {
   octaveRange?: [number, number];
   token: string;
   sectionType?: string;
+  /** From musicPlan.expressive — passed to motif engine. */
+  chordToneBias?: number;
+  melodicContour?: 'ascending' | 'descending' | 'arch' | 'wave';
+  phraseLengthBars?: 2 | 4;
 }
 
 const _motifCache: Map<string, MotifInterval[]> = new Map();
@@ -508,7 +512,10 @@ export function generateMelody(params: GenerateMelodyParams): Note[] {
     density,
     octaveRange = [MIN_OCTAVE, MAX_OCTAVE],
     token,
-    sectionType = 'verse'
+    sectionType = 'verse',
+    chordToneBias,
+    melodicContour,
+    phraseLengthBars
   } = params;
 
   const sectionNormalize = sectionType.toLowerCase() as 'intro' | 'verse' | 'chorus' | 'outro' | 'bridge' | 'break' | 'build';
@@ -524,14 +531,18 @@ export function generateMelody(params: GenerateMelodyParams): Note[] {
     high: 'dense'
   };
 
+  const motifBars = phraseLengthBars ?? (Math.min(4, Math.max(2, bars)) as 2 | 3 | 4);
+
   const motifConfig = {
     key,
     scale,
     chordProgression: chords,
-    bars: Math.min(4, Math.max(2, bars)) as 2 | 3 | 4,
+    bars: motifBars,
     density: densityMap[density] ?? 'medium',
     octaveRange: adjustedOctaveRange,
-    token
+    token,
+    ...(chordToneBias !== undefined ? { chordToneBias } : {}),
+    ...(melodicContour !== undefined ? { melodicContour } : {})
   };
 
   const variationLevel = modifier.variationMult;

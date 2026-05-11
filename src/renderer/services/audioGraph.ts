@@ -1,7 +1,9 @@
-import { instrumentManager, type SynthesizedVoice } from '../../audio/engine/instrumentManager';
+import { instrumentManager } from '../../audio/engine/instrumentManager';
 import { clamp, dbToGain } from '@common/audioRender';
-import { createEffectsChain, type EffectsChain } from '../audio/effectsChain';
+import { createDynamicTrackFxChain, type DynamicTrackFxChain } from '../audio/effectsChain';
 import { getNativeAudioContext } from '../../audio/engine/audioContext';
+import { getMasterBus } from '../audio/masterBus';
+import { soundfontEngine } from '../../audio/engine/soundfontEngine';
 import type {
   AudioInstrumentId,
   MidiNoteEvent,
@@ -10,8 +12,9 @@ import type {
   TrackType
 } from '@common/types';
 
-const DRUM_CHANNEL = 9;
 const MELODIC_CHANNELS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15] as const;
+/** GM / MIDI channel 10 (1-based) → 0-based index 9; percussion bank must stay on this channel for the soundfont worklet. */
+const GM_DRUM_CHANNEL_ZERO_BASED = 9;
 
 export interface TrackVoice {
   kind: 'soundfont' | 'synthesized';
@@ -20,26 +23,50 @@ export interface TrackVoice {
   channel: number;
   pan: number;
   velocityScale: number;
+  gmProgram?: number;
   panNode?: StereoPannerNode;
   voiceGain: GainNode;
-  effectsChain?: EffectsChain;
+  fxChain: DynamicTrackFxChain;
+  /** @deprecated use fxChain */
+  effectsChain?: DynamicTrackFxChain;
   instrumentPromise?: ReturnType<typeof instrumentManager.getInstrument>;
+  meterAnalyserL?: AnalyserNode;
+  meterAnalyserR?: AnalyserNode;
+  meterSplitter?: ChannelSplitterNode;
 }
 
-function usesDrumChannel(trackType: TrackType): boolean {
-  return ['drums', 'kick', 'snare', 'hihat', 'clap', 'percussion'].includes(trackType);
+let attackCounter = 0;
+let releaseCounter = 0;
+
+function usesDrumChannel(track: Pick<Track, 'type' | 'instrumentId'>): boolean {
+  if (['drums', 'kick', 'snare', 'hihat', 'clap', 'percussion'].includes(track.type)) {
+    return true;
+  }
+  const id = (track.instrumentId ?? '').toLowerCase();
+  return id.includes('drum') || id.includes('kit') || id.includes('beat');
 }
 
 function createTrackVoice(
   track: Track,
   channel: number,
-  audioContext: AudioContext
+  audioContext: AudioContext,
+  getBpm: () => number
 ): TrackVoice {
   const panNode = audioContext.createStereoPanner();
   panNode.pan.value = clamp(track.pan, -1, 1);
 
   const voiceGain = audioContext.createGain();
   voiceGain.gain.value = clamp(dbToGain(track.volume), 0.05, 1.5);
+
+  const fxChain = createDynamicTrackFxChain(audioContext, getBpm);
+
+  const meterSplitter = audioContext.createChannelSplitter(2);
+  const meterAnalyserL = audioContext.createAnalyser();
+  const meterAnalyserR = audioContext.createAnalyser();
+  meterAnalyserL.fftSize = 256;
+  meterAnalyserR.fftSize = 256;
+  meterAnalyserL.smoothingTimeConstant = 0.8;
+  meterAnalyserR.smoothingTimeConstant = 0.8;
 
   return {
     kind: 'soundfont',
@@ -48,28 +75,54 @@ function createTrackVoice(
     channel,
     pan: clamp(track.pan, -1, 1),
     velocityScale: clamp(dbToGain(track.volume), 0.05, 1.5),
+    ...(typeof track.gmProgram === 'number' ? { gmProgram: track.gmProgram } : {}),
     panNode,
-    voiceGain
+    voiceGain,
+    fxChain,
+    effectsChain: fxChain,
+    meterAnalyserL,
+    meterAnalyserR,
+    meterSplitter
   };
 }
 
-export function connectVoiceToEffects(voice: TrackVoice): void {
-  if (!voice.panNode || !voice.voiceGain) {
+export function connectVoiceInternals(voice: TrackVoice): void {
+  if (!voice.panNode || !voice.fxChain || !voice.voiceGain || !voice.meterSplitter) {
     return;
   }
 
-  voice.panNode.connect(voice.voiceGain);
+  // Disconnect external wiring only (panNode outputs, voiceGain outputs, meter outputs).
+  // Do NOT disconnect fxChain.input/output directly — that destroys the internal
+  // input→[effects]→output passthrough inside the effects chain.
+  voice.panNode.disconnect();
+  voice.voiceGain.disconnect();
+  voice.meterSplitter.disconnect();
+  voice.meterAnalyserL?.disconnect();
+  voice.meterAnalyserR?.disconnect();
+
+  // Rebuild the effects chain's internal wiring (input → [slots] → output).
+  // This safely disconnects + reconnects the internal nodes without breaking
+  // the chain, and is idempotent when no effect slots are configured.
+  voice.fxChain.rebuild();
+
+  // Wire external connections: panNode → fxChain → voiceGain / meters
+  voice.panNode.connect(voice.fxChain.input);
+  voice.fxChain.output.connect(voice.voiceGain);
+  voice.fxChain.output.connect(voice.meterSplitter);
+  voice.meterSplitter.connect(voice.meterAnalyserL!, 0);
+  voice.meterSplitter.connect(voice.meterAnalyserR!, 1);
 }
 
 export function getVoiceOutput(voice: TrackVoice): AudioNode {
-  return voice.voiceGain ?? (voice.panNode as AudioNode);
+  return voice.voiceGain;
 }
 
 function ensureVoiceInstrument(voice: TrackVoice) {
   if (!voice.instrumentPromise) {
     voice.instrumentPromise = instrumentManager.getInstrument(voice.instrumentId, {
       channel: voice.channel,
-      trackType: voice.trackType
+      trackType: voice.trackType,
+      ...(typeof voice.gmProgram === 'number' ? { gmProgram: voice.gmProgram } : {})
     });
   }
 
@@ -77,30 +130,96 @@ function ensureVoiceInstrument(voice: TrackVoice) {
 }
 
 export async function prepareVoiceInstrument(voice: TrackVoice): Promise<void> {
+  console.log('[AudioGraph] prepareVoiceInstrument:', {
+    instrumentId: voice.instrumentId,
+    trackType: voice.trackType,
+    channel: voice.channel,
+    hasExistingPromise: !!voice.instrumentPromise
+  });
+
   if (!voice.instrumentPromise) {
     voice.instrumentPromise = instrumentManager.getInstrument(voice.instrumentId, {
       channel: voice.channel,
-      trackType: voice.trackType
+      trackType: voice.trackType,
+      ...(typeof voice.gmProgram === 'number' ? { gmProgram: voice.gmProgram } : {})
     });
   }
 
-  await voice.instrumentPromise;
+  const inst = await voice.instrumentPromise;
+  voice.kind = 'kind' in inst && inst.kind === 'synthesized' ? 'synthesized' : 'soundfont';
+
+  console.log('[AudioGraph] prepareVoiceInstrument ready:', {
+    instrumentId: voice.instrumentId,
+    kind: voice.kind,
+    hasSynth: 'synth' in inst
+  });
+
+  if (voice.kind === 'synthesized' && voice.panNode && 'synth' in inst) {
+    console.log('[AudioGraph] Connecting synth to mixer output');
+    inst.synth.connectMixerOutput?.(voice.panNode);
+  }
+}
+
+export async function connectVoiceFromWorklet(worklet: AudioWorkletNode, voice: TrackVoice): Promise<void> {
+  if (!voice.panNode) {
+    return;
+  }
+  try {
+    worklet.disconnect(voice.panNode);
+  } catch {
+    /* noop */
+  }
+
+  if (voice.kind === 'soundfont' && voice.channel >= 0 && voice.channel < 16) {
+    worklet.connect(voice.panNode, voice.channel);
+  }
+
+  connectVoiceInternals(voice);
 }
 
 export function disposeVoice(voice: TrackVoice): void {
+  console.warn('[AudioGraph] disposeVoice', {
+    instrumentId: voice.instrumentId,
+    trackType: voice.trackType,
+    channel: voice.channel,
+    hasPanNode: Boolean(voice.panNode),
+    hasFxChain: Boolean(voice.fxChain),
+    hasVoiceGain: Boolean(voice.voiceGain)
+  });
+  void soundfontEngine
+    .getWorkletNode()
+    .then((node) => {
+      try {
+        node.disconnect(voice.panNode!);
+      } catch {
+        /* noop */
+      }
+    })
+    .catch(() => {});
+
   if (voice.panNode) {
     voice.panNode.disconnect();
+  }
+  if (voice.fxChain) {
+    voice.fxChain.dispose();
   }
   if (voice.voiceGain) {
     voice.voiceGain.disconnect();
   }
-  if (voice.effectsChain) {
-    voice.effectsChain.dispose();
+  if (voice.meterSplitter) {
+    voice.meterSplitter.disconnect();
+  }
+  if (voice.meterAnalyserL) {
+    voice.meterAnalyserL.disconnect();
+  }
+  if (voice.meterAnalyserR) {
+    voice.meterAnalyserR.disconnect();
   }
 
   instrumentManager.releaseInstrument(voice.instrumentId, {
     channel: voice.channel,
-    trackType: voice.trackType
+    trackType: voice.trackType,
+    ...(typeof voice.gmProgram === 'number' ? { gmProgram: voice.gmProgram } : {})
   });
 }
 
@@ -111,38 +230,48 @@ export function triggerVoiceAttack(
   time: number,
   trackGain: number = 1
 ): void {
+  attackCounter += 1;
+
   if (trackGain <= 0) {
     return;
   }
 
-  const scaledVelocity = noteEvent.velocity * voice.velocityScale * trackGain;
+  const scaledVelocity = (noteEvent.velocity / 127) * voice.velocityScale * trackGain;
   const velocity = clamp(scaledVelocity, 0.02, 1);
 
+  // Log first 5 attacks to verify pipeline is working, then go quiet
+  if (attackCounter <= 5) {
+    console.log('[Voice] attack', {
+      n: attackCounter,
+      pitch: noteEvent.pitch,
+      vel: velocity.toFixed(3),
+      kind: voice.kind,
+      inst: voice.instrumentId
+    });
+  }
+
   void ensureVoiceInstrument(voice)
-    .then((instrument) => instrumentManager.noteOn(instrument, noteEvent.midi, velocity, time))
+    .then((instrument) => {
+      return instrumentManager.noteOn(instrument, noteEvent.pitch, velocity, time);
+    })
     .catch((error) => {
-      console.error(`[AudioGraph] Unable to trigger note on for ${voice.kind}`, {
-        instrumentId: voice.instrumentId,
-        midi: noteEvent.midi,
-        error
-      });
+      console.error(`[Voice] noteOn failed: ${voice.instrumentId} pitch=${noteEvent.pitch}`, error);
     });
 }
 
 export function triggerVoiceRelease(voice: TrackVoice, noteEvent: MidiNoteEvent, time: number): void {
+  releaseCounter += 1;
   void ensureVoiceInstrument(voice)
-    .then((instrument) => instrumentManager.noteOff(instrument, noteEvent.midi, time))
+    .then((instrument) => {
+      return instrumentManager.noteOff(instrument, noteEvent.pitch, time);
+    })
     .catch((error) => {
-      console.error(`[AudioGraph] Unable to trigger note off for ${voice.kind}`, {
-        instrumentId: voice.instrumentId,
-        midi: noteEvent.midi,
-        error
-      });
+      console.error(`[Voice] noteOff failed: ${voice.instrumentId} pitch=${noteEvent.pitch}`, error);
     });
 }
 
 export async function buildVoiceMap(
-  _project: MusicProject,
+  project: MusicProject,
   tracks: Track[],
   _destination?: AudioNode,
   _preferSoundfonts?: boolean
@@ -151,31 +280,47 @@ export async function buildVoiceMap(
   const voices = new Map<string, TrackVoice>();
   let melodicChannelIndex = 0;
 
+  const getBpm = () => Math.max(1, project.bpm || 120);
+
   const trackSummary = tracks.map((track, index) => {
     const melodicChannel = MELODIC_CHANNELS[index % MELODIC_CHANNELS.length] ?? MELODIC_CHANNELS[0];
-    const channel = usesDrumChannel(track.type) ? DRUM_CHANNEL : melodicChannel;
+    const channel = usesDrumChannel(track)
+      ? GM_DRUM_CHANNEL_ZERO_BASED
+      : melodicChannel;
     return {
       trackId: track.id,
       name: track.name,
       type: track.type,
       instrumentId: track.instrumentId,
       channel,
-      isDrumChannel: usesDrumChannel(track.type)
+      isDrumChannel: usesDrumChannel(track)
     };
   });
   console.info('[AudioGraph] Building voice map:', trackSummary);
 
   melodicChannelIndex = 0;
   for (const track of tracks) {
-    const melodicChannel =
-      MELODIC_CHANNELS[melodicChannelIndex++ % MELODIC_CHANNELS.length] ?? MELODIC_CHANNELS[0];
-    const channel = usesDrumChannel(track.type)
-      ? DRUM_CHANNEL
-      : melodicChannel;
+    const channel = usesDrumChannel(track)
+      ? GM_DRUM_CHANNEL_ZERO_BASED
+      : MELODIC_CHANNELS[melodicChannelIndex++ % MELODIC_CHANNELS.length] ?? MELODIC_CHANNELS[0];
 
-    const voice = createTrackVoice(track, channel, audioContext);
+    const voice = createTrackVoice(track, channel, audioContext, getBpm);
+    connectVoiceInternals(voice);
     voices.set(track.id, voice);
   }
 
   return voices;
+}
+
+export async function wireVoicesToDestination(voices: Map<string, TrackVoice>, dest: AudioNode): Promise<void> {
+  const worklet = await soundfontEngine.getWorkletNode();
+  for (const voice of voices.values()) {
+    await connectVoiceFromWorklet(worklet, voice);
+    voice.voiceGain.disconnect();
+    voice.voiceGain.connect(dest);
+  }
+}
+
+export async function wireVoicesToMasterBus(voices: Map<string, TrackVoice>): Promise<void> {
+  await wireVoicesToDestination(voices, getMasterBus().input);
 }

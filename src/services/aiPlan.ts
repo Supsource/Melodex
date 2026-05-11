@@ -1,7 +1,9 @@
 import { defaultInstrumentForTrackType } from '../common/audio';
 import { arrangementFromUnknown, ensureProjectArrangement } from '../common/project';
+import { barsToTicks } from '../common/clips';
 import { TRACK_COLORS } from '../common/trackColors';
 import { cleanupProjectTracks, getTrackClips, syncProjectTracks, syncTrackClips } from '../common/tracks';
+import { PROJECT_VERSION } from '../common/types';
 import type {
   ArrangementSection,
   JsonValue,
@@ -23,6 +25,8 @@ export interface AIPlanNote {
   time: number;
   velocity: number;
   duration: number;
+  startTick?: number;
+  durationTicks?: number;
 }
 
 export interface AIPlanClip {
@@ -163,7 +167,7 @@ export function createProject(
       : existingProject?.durationBars ?? DEFAULT_DURATION_BARS;
 
   return {
-    version: existingProject?.version ?? '1.0',
+    version: existingProject?.version ?? PROJECT_VERSION,
     id: crypto.randomUUID(),
     name: existingProject?.name ?? 'Untitled Project',
     createdAt: now,
@@ -205,13 +209,24 @@ function normalizePlanNote(note: AIPlanNote): MidiNoteEvent {
         ? note.pitch
         : 60;
 
+  const time = typeof note.time === 'number' && Number.isFinite(note.time) ? note.time : 0;
+  const duration =
+    typeof note.duration === 'number' && Number.isFinite(note.duration) && note.duration > 0
+      ? note.duration
+      : 0.2;
+  const velocity =
+    typeof note.velocity === 'number' && Number.isFinite(note.velocity) ? note.velocity : 0.75;
+
   return {
     id: note.id ?? crypto.randomUUID(),
     midi,
-    pitch: typeof note.pitch === 'string' ? note.pitch : midiToPitch(midi),
-    time: note.time,
-    velocity: note.velocity,
-    duration: note.duration
+    pitch: midi,
+    time,
+    velocity,
+    duration,
+    startTick: typeof note.startTick === 'number' ? note.startTick : barsToTicks(time),
+    durationTicks: typeof note.durationTicks === 'number' ? note.durationTicks : Math.max(1, barsToTicks(duration)),
+    channel: 0
   };
 }
 
@@ -323,7 +338,9 @@ export function buildAIPlan(project: MusicProject): AIProjectPlan {
               midi: note.midi,
               time: note.time,
               velocity: note.velocity,
-              duration: note.duration
+              duration: note.duration,
+              startTick: note.startTick,
+              durationTicks: note.durationTicks
             }))
           }))
         };
@@ -353,19 +370,29 @@ export function applyAIPlan(project: MusicProject, plan: AIProjectPlan): MusicPr
     }));
 
     const existingClipsForTrack: import('@common/types').Clip[] = existingTrack ? getTrackClips(existingTrack) : [];
-    
-    const seenClipIds = new Set<string>();
-    const allClips: import('@common/types').Clip[] = [...clips, ...existingClipsForTrack];
-    const uniqueClips: import('@common/types').Clip[] = [];
-    
-    for (const clip of allClips) {
-      if (clip.id && !seenClipIds.has(clip.id)) {
-        seenClipIds.add(clip.id);
-        uniqueClips.push(clip);
+
+    const mergedById = new Map<string, import('@common/types').Clip>();
+    const noIdClips: import('@common/types').Clip[] = [];
+
+    const considerClip = (c: import('@common/types').Clip) => {
+      if (!c.id) {
+        noIdClips.push(c);
+        return;
       }
+      const prev = mergedById.get(c.id);
+      if (!prev || c.notes.length > prev.notes.length) {
+        mergedById.set(c.id, c);
+      }
+    };
+
+    for (const c of clips) {
+      considerClip(c);
     }
-    
-    uniqueClips.sort((a, b) => a.startBar - b.startBar);
+    for (const c of existingClipsForTrack) {
+      considerClip(c);
+    }
+
+    const uniqueClips = [...mergedById.values(), ...noIdClips].sort((a, b) => a.startBar - b.startBar);
 
     return syncTrackClips({
       ...normalizedTrack,

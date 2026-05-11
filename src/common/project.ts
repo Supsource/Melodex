@@ -1,12 +1,81 @@
-import type { ArrangementSection, Clip, MusicProject, Section, Track, TrackMidiData } from './types';
+import { barsToTicks, midiChannelForTrackType, ticksToBars } from './clips';
+import type {
+  ArrangementSection,
+  Clip,
+  MidiNoteEvent,
+  MusicProject,
+  Section,
+  Track,
+  TrackMidiData,
+  TrackType
+} from './types';
 
-/** Legacy projects may have clips only on `track.clips`; always prefer `midiData.clips` when non-empty. */
+/** Legacy projects may have clips only on `track.clips`; once `midiData.clips` exists it is canonical. */
 export function getPrimaryClipsUnmerged(track: Pick<Track, 'clips' | 'midiData'>): Clip[] {
-  const fromMidi = track.midiData?.clips ?? [];
-  if (fromMidi.length > 0) {
-    return fromMidi;
+  if (track.midiData?.clips) {
+    return track.midiData.clips;
   }
   return track.clips ?? [];
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function migrateRawNote(raw: unknown, clipStartBar: number, defaultChannel: number): MidiNoteEvent | null {
+  if (!isRecord(raw)) {
+    return null;
+  }
+  const idRaw = raw.id;
+  const id = typeof idRaw === 'string' && idRaw.length > 0 ? idRaw.slice(0, 16) : `nte_${Math.random().toString(36).slice(2, 10)}`;
+  const pitch =
+    typeof raw.pitch === 'number' && Number.isFinite(raw.pitch)
+      ? Math.round(raw.pitch)
+      : typeof raw.midi === 'number' && Number.isFinite(raw.midi)
+        ? Math.round(raw.midi)
+        : null;
+  if (pitch === null || pitch < 0 || pitch > 127) {
+    return null;
+  }
+
+  const t0 = clipStartBar - 1;
+  let startTick: number;
+  let durationTicks: number;
+  if (typeof raw.startTick === 'number' && typeof raw.durationTicks === 'number') {
+    startTick = Math.round(raw.startTick);
+    durationTicks = Math.max(1, Math.round(raw.durationTicks));
+    if (typeof raw.time === 'number' && Number.isFinite(raw.time)) {
+      const tickBars = ticksToBars(startTick);
+      const tickLooksLikeAbsoluteTime = Math.abs(tickBars - raw.time) < 1e-3;
+      if (raw.time >= t0 - 1e-3 && tickLooksLikeAbsoluteTime) {
+        startTick = Math.max(0, barsToTicks(raw.time - t0));
+      }
+    }
+    if (typeof raw.duration === 'number' && Number.isFinite(raw.duration)) {
+      durationTicks = Math.max(1, barsToTicks(raw.duration));
+    }
+  } else if (typeof raw.time === 'number' && typeof raw.duration === 'number') {
+    startTick = Math.max(0, barsToTicks(raw.time - t0));
+    durationTicks = Math.max(1, barsToTicks(raw.duration));
+  } else {
+    return null;
+  }
+
+  let velocity = 100;
+  if (typeof raw.velocity === 'number' && Number.isFinite(raw.velocity)) {
+    if (raw.velocity <= 1 && raw.velocity > 0) {
+      velocity = Math.max(1, Math.min(127, Math.round(raw.velocity * 127)));
+    } else {
+      velocity = Math.max(1, Math.min(127, Math.round(raw.velocity)));
+    }
+  }
+
+  const channel =
+    typeof raw.channel === 'number' && Number.isFinite(raw.channel)
+      ? Math.round(raw.channel)
+      : defaultChannel;
+
+  return { id, pitch, startTick, durationTicks, velocity, channel };
 }
 
 const FALLBACK_SECTION_ORDER: ArrangementSection[] = ['intro', 'verse', 'chorus', 'bridge', 'outro'];
@@ -181,9 +250,10 @@ export function normalizeArrangement(project: Pick<MusicProject, 'arrangement' |
       break;
     }
 
-    const length = type === 'bridge' && totalBars < 24
-      ? 0
-      : Math.min(lengths[type], remainingBars);
+    const length =
+      type === 'bridge' && totalBars < 24
+        ? 0
+        : Math.min(lengths[type as ArrangementSection], remainingBars);
 
     if (length <= 0) {
       continue;
@@ -227,7 +297,13 @@ export function ensureProjectArrangement(project: MusicProject): MusicProject {
   };
 }
 
-export function normalizeClip<T extends Clip>(clip: T, trackId?: string, project?: Pick<MusicProject, 'arrangement' | 'metadata' | 'durationBars'>): T {
+export function normalizeClip<T extends Clip>(
+  clip: T,
+  trackRef?: Pick<Track, 'id' | 'type'> | string,
+  project?: Pick<MusicProject, 'arrangement' | 'metadata' | 'durationBars'>
+): T {
+  const trackId = typeof trackRef === 'string' ? trackRef : trackRef?.id;
+  const trackType = typeof trackRef === 'object' && trackRef ? trackRef.type : undefined;
   const startBar = getClipStartBar(clip);
   const length = getClipLength(clip);
   const section = project ? findSectionAtBar(project, startBar) : undefined;
@@ -236,6 +312,13 @@ export function normalizeClip<T extends Clip>(clip: T, trackId?: string, project
     typeof clip.energy === 'number' && Number.isFinite(clip.energy)
       ? Math.min(1, Math.max(0, clip.energy))
       : undefined;
+
+  const defaultChannel = trackType ? midiChannelForTrackType(trackType as TrackType) : 0;
+  const notes = Array.isArray(clip.notes)
+    ? clip.notes
+        .map((n) => migrateRawNote(n, startBar, defaultChannel))
+        .filter((n): n is MidiNoteEvent => n !== null)
+    : [];
 
   return {
     ...clip,
@@ -247,8 +330,9 @@ export function normalizeClip<T extends Clip>(clip: T, trackId?: string, project
     barStart: startBar,
     barLength: length,
     section: section?.type ?? clip.section ?? 'verse',
+    notes,
     ...(energy !== undefined ? { energy } : {})
-  };
+  } as T;
 }
 
 const DEFAULT_MIDI_DATA: Pick<TrackMidiData, 'template' | 'noteDensity' | 'intensity' | 'registerHint'> = {
@@ -260,7 +344,7 @@ const DEFAULT_MIDI_DATA: Pick<TrackMidiData, 'template' | 'noteDensity' | 'inten
 
 export function normalizeTrackClips(track: Track, project?: Pick<MusicProject, 'arrangement' | 'metadata' | 'durationBars'>): Track {
   const source = getPrimaryClipsUnmerged(track);
-  const nextClips = source.map((clip) => normalizeClip(clip, track.id, project));
+  const nextClips = source.map((clip) => normalizeClip(clip, track, project));
   const baseMidi: TrackMidiData = track.midiData
     ? { ...track.midiData, clips: nextClips }
     : { ...DEFAULT_MIDI_DATA, clips: nextClips };

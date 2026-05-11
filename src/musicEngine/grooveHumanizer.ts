@@ -1,4 +1,4 @@
-import type { MidiNoteEvent } from '../common/types';
+import type { MidiGenNote } from '../common/types';
 import type { TrackRole } from '../common/types';
 
 export type GroovePatternType = 'alternating' | 'syncopated' | 'loose' | 'minimal' | 'drive';
@@ -249,9 +249,9 @@ function shouldEnableAccents(role?: TrackRole): boolean {
 }
 
 export function applyGrooveHumanization(
-  notes: MidiNoteEvent[],
+  notes: MidiGenNote[],
   options: GrooveHumanizerOptions = {}
-): MidiNoteEvent[] {
+): MidiGenNote[] {
   const role = options.role;
   const barNumber = options.barNumber ?? 0;
   
@@ -299,10 +299,10 @@ export function applyGrooveHumanization(
 }
 
 export function applySwing(
-  notes: MidiNoteEvent[],
+  notes: MidiGenNote[],
   swingAmount: number,
   seed?: string
-): MidiNoteEvent[] {
+): MidiGenNote[] {
   const seedBase = seed ?? 'swing';
   
   return notes.map((noteEvent, index) => {
@@ -321,10 +321,10 @@ export function applySwing(
 }
 
 export function applyMicrotiming(
-  notes: MidiNoteEvent[],
+  notes: MidiGenNote[],
   amount: number,
   seed?: string
-): MidiNoteEvent[] {
+): MidiGenNote[] {
   const seedBase = seed ?? 'microtiming';
   
   return notes.map((noteEvent, index) => {
@@ -342,11 +342,11 @@ export function applyMicrotiming(
 }
 
 export function applyVelocityHumanization(
-  notes: MidiNoteEvent[],
+  notes: MidiGenNote[],
   variation: number,
   seed?: string,
   accents: boolean = true
-): MidiNoteEvent[] {
+): MidiGenNote[] {
   const seedBase = seed ?? 'velocity';
   
   return notes.map((noteEvent, index) => {

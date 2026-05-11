@@ -1,36 +1,206 @@
-import { app, dialog, ipcMain, type BrowserWindow } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron';
+import { spawn } from 'node:child_process';
+import Store from 'electron-store';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { copyFile, mkdir } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
+import { copyFile, mkdir, readFile, unlink } from 'node:fs/promises';
+import { existsSync, statSync } from 'node:fs';
 
 import { hasPlayableContent } from '../common/playback';
 import {
   IPC_CHANNELS,
   type AIResponse,
   type AudioImportResult,
-  type ExportMasterFormat,
+  type AutosaveRecoveryCandidate,
+  type CopilotApiMessage,
   type ExportProjectOptions,
   type ExportProjectResult,
   type IpcResult,
+  type MissingAssetRef,
+  type MidiCopilotPredictPayload,
+  type MidiCopilotPredictResult,
+  type MidiCopilotSettings,
   type MusicProject,
-  type ProjectMeta
+  type ProjectMeta,
+  type WebSearchResponse,
+  type ZipHistoryEntry,
+  type AuthPublicSession
 } from '../common/types';
+import { clearToken, getMelodexLoginUrl, getPublicSession } from './services/authManager';
 import * as mm from 'music-metadata';
 import { interpretPrompt } from '../services/aiInterpreter';
+import {
+  COPILOT_ANTHROPIC_MODEL,
+  extractTextFromContent,
+  extractToolUses,
+  runAnthropicCopilotRound
+} from '../services/aiCopilotAnthropic';
 import { exportProject as runExportProject } from '../services/exportService';
 import {
   addRecentProject,
-  loadRecentProjects
+  attachThumbnailToRecent,
+  loadRecentProjects,
+  removeRecentProject,
+  saveThumbnailBuffer
 } from './recentProjects';
 import {
+  autosavePathForProject,
   createNewProject,
   loadProject,
-  saveProject
+  readHistorySnapshot,
+  relinkAudioAsset,
+  saveProject,
+  listZipHistory,
+  writeAutosaveCopy
 } from '../services/projectService';
 import { runRemixPipeline } from './remixPipeline';
 
+const DEFAULT_MIDI_COPILOT: MidiCopilotSettings = {
+  enabled: true,
+  aggressiveness: 'balanced'
+};
+
+type BraveWebHit = {
+  title: string;
+  url: string;
+  snippet: string;
+};
+
+type WebSearchDiskCacheEntry = {
+  results: BraveWebHit[];
+  ts: number;
+};
+
+type MelodexSettingsSchema = {
+  features: {
+    midiCopilot: MidiCopilotSettings;
+  };
+  apiKeys?: {
+    braveSearch?: string;
+  };
+  webSearchQueryCache?: Record<string, WebSearchDiskCacheEntry>;
+};
+
+let melodexSettingsStore: Store<MelodexSettingsSchema> | null = null;
+
+function getMelodexSettingsStore(): Store<MelodexSettingsSchema> {
+  if (!melodexSettingsStore) {
+    melodexSettingsStore = new Store<MelodexSettingsSchema>({
+      name: 'melodex-studio',
+      defaults: {
+        features: {
+          midiCopilot: { ...DEFAULT_MIDI_COPILOT }
+        }
+      }
+    });
+  }
+  return melodexSettingsStore;
+}
+
+async function handleWebSearch(rawQuery: string): Promise<WebSearchResponse> {
+  const store = getMelodexSettingsStore();
+  const trimmed = typeof rawQuery === 'string' ? rawQuery.trim() : '';
+  if (!trimmed.length) {
+    return { results: [], error: 'Empty search query.' };
+  }
+
+  const apiKeys = store.get('apiKeys');
+  const apiKey = typeof apiKeys?.braveSearch === 'string' ? apiKeys.braveSearch.trim() : '';
+  if (!apiKey) {
+    return { results: [], error: 'No Brave Search API key configured' };
+  }
+
+  const cacheKey = `search:${Buffer.from(trimmed, 'utf8').toString('base64')}`;
+  const cacheBag = store.get('webSearchQueryCache') ?? {};
+  const cached = cacheBag[cacheKey];
+  if (cached && Date.now() - cached.ts < 86_400_000) {
+    return { results: cached.results };
+  }
+
+  try {
+    const res = await fetch(
+      `https://api.search.brave.com/res/v1/web/search?q=${encodeURIComponent(trimmed)}&count=5`,
+      {
+        headers: { Accept: 'application/json', 'X-Subscription-Token': apiKey }
+      }
+    );
+    const rawText = await res.text();
+    let data: { web?: { results?: Record<string, unknown>[] }; message?: string } = {};
+
+    try {
+      data = JSON.parse(rawText) as typeof data;
+    } catch {
+      return {
+        results: [],
+        error: res.ok ? 'Invalid JSON from Brave Search.' : `HTTP ${res.status}: ${rawText.slice(0, 220)}`
+      };
+    }
+
+    if (!res.ok) {
+      return {
+        results: [],
+        error:
+          typeof data.message === 'string'
+            ? data.message
+            : `Brave Search error HTTP ${res.status}: ${rawText.slice(0, 220)}`
+      };
+    }
+
+    const hits = Array.isArray(data.web?.results) ? data.web!.results : [];
+    const results: BraveWebHit[] = hits.map((r) => ({
+      title: typeof r.title === 'string' ? r.title : 'Untitled',
+      url: typeof r.url === 'string' ? r.url : '',
+      snippet: typeof r.description === 'string' ? r.description : ''
+    }));
+
+    store.set('webSearchQueryCache', {
+      ...cacheBag,
+      [cacheKey]: { results, ts: Date.now() }
+    });
+
+    return { results };
+  } catch (error) {
+    return {
+      results: [],
+      error: error instanceof Error ? error.message : 'Brave Search request failed'
+    };
+  }
+}
+
+function resolveMidiCopilotPredictScript(): string {
+  const mainDir = dirname(fileURLToPath(import.meta.url));
+  const sibling = join(mainDir, '..', 'sidecars', 'midiCopilot', 'predict.py');
+  if (existsSync(sibling)) {
+    return sibling;
+  }
+  const devSrc = join(process.cwd(), 'src', 'sidecars', 'midiCopilot', 'predict.py');
+  if (existsSync(devSrc)) {
+    return devSrc;
+  }
+  if (process.resourcesPath) {
+    const packaged = join(process.resourcesPath, 'sidecars', 'midiCopilot', 'predict.py');
+    if (existsSync(packaged)) {
+      return packaged;
+    }
+  }
+  return sibling;
+}
+
 let currentProject: MusicProject | null = null;
+
+const MISSING_AUDIO_META = '_missingAudioAssets';
+
+function emitMissingAssetsIfAny(browserWindow: BrowserWindow, project: MusicProject | null): void {
+  if (!project) {
+    return;
+  }
+
+  const raw = project.metadata[MISSING_AUDIO_META];
+
+  if (Array.isArray(raw) && raw.length > 0) {
+    browserWindow.webContents.send(IPC_CHANNELS.projectAssetsMissing, raw as unknown as MissingAssetRef[]);
+  }
+}
 
 function ok<T>(data: T, message: string): IpcResult<T> {
   return {
@@ -108,26 +278,31 @@ async function handleOpenProject(browserWindow: BrowserWindow): Promise<IpcResul
     currentProject = await loadProject(selectedPath);
 
     if (currentProject) {
-const projectMeta: ProjectMeta = {
-      id: currentProject.id,
-      name: currentProject.name,
-      bpm: currentProject.bpm,
-      key: currentProject.key,
-      durationBars: currentProject.durationBars ?? 16,
-      lastOpenedAt: new Date().toISOString(),
-      filePath: currentProject.filePath,
-      projectData: JSON.stringify(currentProject)
-    };
-    await addRecentProject(projectMeta);
+      const projectMeta: ProjectMeta = {
+        id: currentProject.id,
+        name: currentProject.name,
+        bpm: currentProject.bpm,
+        key: currentProject.key,
+        durationBars: currentProject.durationBars ?? 16,
+        lastOpenedAt: new Date().toISOString(),
+        filePath: currentProject.filePath,
+        projectData: JSON.stringify(currentProject)
+      };
+      await addRecentProject(projectMeta);
     }
 
-    return ok(currentProject, `Opened ${currentProject.name}.`);
+    emitMissingAssetsIfAny(browserWindow, currentProject);
+
+    return ok(currentProject, `Opened ${currentProject?.name ?? 'project'}.`);
   } catch (error) {
     return failure(currentProject, error, 'Unable to open the selected project.');
   }
 }
 
-async function handleOpenProjectPath(filePath: string): Promise<IpcResult<MusicProject | null>> {
+async function handleOpenProjectPath(
+  browserWindow: BrowserWindow,
+  filePath: string
+): Promise<IpcResult<MusicProject | null>> {
   if (!filePath) {
     return cancelled(currentProject, 'No file path provided.');
   }
@@ -149,6 +324,8 @@ async function handleOpenProjectPath(filePath: string): Promise<IpcResult<MusicP
       filePath: currentProject.filePath
     };
     await addRecentProject(projectMeta);
+
+    emitMissingAssetsIfAny(browserWindow, currentProject);
 
     return ok(currentProject, `Opened ${currentProject.name}.`);
   } catch (error) {
@@ -198,8 +375,16 @@ async function handleSaveProject(
 
     const fileName = basename(targetPath, '.musicproj');
     const projectWithName = { ...projectToSave, name: fileName, filePath: targetPath };
-    await saveProject(projectWithName, targetPath);
+    await saveProject(projectWithName, targetPath, { appendHistorySnapshot: true });
+    const tildePath = autosavePathForProject(targetPath);
+
+    if (existsSync(tildePath)) {
+      await unlink(tildePath);
+    }
+
     currentProject = await loadProject(targetPath);
+
+    emitMissingAssetsIfAny(browserWindow, currentProject);
 
     const projectMeta: ProjectMeta = {
       id: currentProject.id,
@@ -237,49 +422,94 @@ async function handleExportStems(
     const defaultDirectory = projectToExport.filePath
       ? dirname(projectToExport.filePath)
       : app.getPath('music');
-    const result = await dialog.showOpenDialog(browserWindow, {
-      title: 'Export Stems & Master',
-      defaultPath: defaultDirectory,
-      properties: ['openDirectory', 'createDirectory']
-    });
 
-    if (result.canceled || result.filePaths.length === 0) {
-      return cancelled(null, 'Export stems was cancelled.');
+    let directory = typeof options?.directory === 'string' ? options.directory.trim() : '';
+
+    if (!directory) {
+      const result = await dialog.showOpenDialog(browserWindow, {
+        title: 'Export audio',
+        defaultPath: defaultDirectory,
+        properties: ['openDirectory', 'createDirectory']
+      });
+
+      if (result.canceled || result.filePaths.length === 0) {
+        return cancelled(null, 'Export was cancelled.');
+      }
+
+      directory = result.filePaths[0]!;
     }
 
-    const formatSelection = await dialog.showMessageBox(browserWindow, {
-      type: 'question',
-      title: 'Master Format',
-      message: 'Choose the master export format.',
-      detail: 'Track stems will always be exported as WAV files for the MVP.',
-      buttons: ['Master WAV', 'Master MP3', 'Cancel'],
-      defaultId: options?.masterFormat === 'mp3' ? 1 : 0,
-      cancelId: 2
-    });
+    // Per-track progress is emitted from `src/export/main.ts` and relayed by `exportService`
+    // on `export:progress` and `export:stem-track-progress`.
+    const exportOptions: ExportProjectOptions = {
+      directory,
+      stems: options?.stems ?? true,
+      master: options?.master ?? true,
+      stemFormat: options?.stemFormat ?? 'wav24',
+      masterFormat: options?.masterFormat ?? 'wav',
+      ...(options?.selectedTrackIds?.length ? { selectedTrackIds: options.selectedTrackIds } : {})
+    };
 
-    if (formatSelection.response === 2) {
-      return cancelled(null, 'Export stems was cancelled.');
-    }
+    const exportResult = await runExportProject(projectToExport, exportOptions, browserWindow);
 
-    const masterFormat: ExportMasterFormat =
-      options?.masterFormat ?? (formatSelection.response === 1 ? 'mp3' : 'wav');
-
-    const [selectedPath] = result.filePaths;
-    const targetLabel = selectedPath ?? basename(defaultDirectory);
-    const exportResult = await runExportProject(
-      projectToExport,
-      {
-        directory: selectedPath ?? defaultDirectory,
-        stems: true,
-        master: true,
-        masterFormat
-      },
-      browserWindow
-    );
-
-    return ok(exportResult, `Exported ${exportResult.files.length} audio files to ${targetLabel}.`);
+    return ok(exportResult, `Exported ${exportResult.files.length} audio files to ${directory}.`);
   } catch (error) {
     return failure(null, error, 'Unable to prepare stem export.');
+  }
+}
+
+async function handleCopilotRound(
+  event: IpcMainInvokeEvent,
+  project: MusicProject | null,
+  messages: CopilotApiMessage[] | undefined
+): Promise<
+  IpcResult<{
+    stopReason: string | null;
+    content: unknown[];
+    assistantText: string;
+    toolUses: Array<{ id: string; name: string; input: Record<string, unknown> }>;
+    model: string;
+  } | null>
+> {
+  const target = project ?? currentProject;
+
+  if (!target) {
+    return cancelled(null, 'Create or open a project before using Copilot.');
+  }
+
+  if (!Array.isArray(messages)) {
+    return failure(null, new Error('invalid messages'), 'Copilot messages missing.');
+  }
+
+  try {
+    const wc = event.sender;
+    const msg = await runAnthropicCopilotRound({
+      project: target,
+      messages: messages as import('@anthropic-ai/sdk').Anthropic.MessageParam[],
+      onStream: (chunk) => {
+        wc.send(IPC_CHANNELS.aiCopilotStream, chunk);
+      }
+    });
+
+    const assistantText = extractTextFromContent(msg.content);
+    const toolUses = extractToolUses(msg.content);
+
+    return ok(
+      {
+        stopReason: msg.stop_reason,
+        content: msg.content as unknown[],
+        assistantText,
+        toolUses,
+        model: msg.model ?? COPILOT_ANTHROPIC_MODEL
+      },
+      'Copilot round complete.'
+    );
+  } catch (error) {
+    return failure(
+      null,
+      error,
+      error instanceof Error ? error.message : 'Copilot round failed.'
+    );
   }
 }
 
@@ -295,11 +525,10 @@ async function handleInterpretPrompt(
 
   try {
     const response = await interpretPrompt(prompt, targetProject);
-    const providerLabel = response.provider === 'gemini'
-      ? `Gemini (${response.model ?? 'model unknown'})`
-      : response.provider === 'anthropic'
-        ? `Anthropic (${response.model ?? 'model unknown'})`
-        : `Fallback (${response.model ?? 'rule-based'})`;
+    const providerLabel =
+      response.provider === 'gemini'
+        ? `Gemini (${response.model ?? 'model unknown'})`
+        : `Anthropic (${response.model ?? 'model unknown'})`;
     return ok(response, `Interpreted with ${providerLabel}.`);
   } catch (error) {
     return failure(
@@ -316,6 +545,15 @@ async function handleListRecent(): Promise<IpcResult<ProjectMeta[]>> {
     return ok(recent, `Found ${recent.length} recent projects.`);
   } catch (error) {
     return failure([], error, 'Unable to load recent projects.');
+  }
+}
+
+async function handleRemoveRecent(projectId: string): Promise<IpcResult<ProjectMeta[]>> {
+  try {
+    const updated = await removeRecentProject(projectId);
+    return ok(updated, 'Removed from recent projects.');
+  } catch (error) {
+    return failure([], error, 'Unable to update recent projects.');
   }
 }
 
@@ -400,19 +638,214 @@ async function handleAudioImport(browserWindow: BrowserWindow): Promise<IpcResul
   }
 }
 
+async function handleAutoSave(project: MusicProject | null): Promise<IpcResult<boolean>> {
+  const target = project ?? currentProject;
+
+  if (!target?.filePath) {
+    return cancelled(false, 'No saved project path yet — autosave skipped.');
+  }
+
+  try {
+    await writeAutosaveCopy(target, target.filePath);
+    return ok(true, 'Autosave written.');
+  } catch (error) {
+    return failure(false, error, 'Autosave failed.');
+  }
+}
+
+async function handleRelinkAsset(
+  projectPath: string,
+  clipId: string,
+  newFilePath: string
+): Promise<IpcResult<MusicProject | null>> {
+  try {
+    const next = await relinkAudioAsset(projectPath, clipId, newFilePath);
+    currentProject = next;
+    return ok(next, 'Asset relinked.');
+  } catch (error) {
+    return failure(currentProject, error, 'Unable to relink asset.');
+  }
+}
+
+async function handleListZipHistory(projectPath: string): Promise<IpcResult<ZipHistoryEntry[]>> {
+  try {
+    const rows = await listZipHistory(projectPath);
+    return ok(rows, `${rows.length} snapshot(s).`);
+  } catch (error) {
+    return failure([], error, 'Unable to list version history.');
+  }
+}
+
+async function handleReadHistorySnapshot(
+  projectPath: string,
+  historyFileName: string
+): Promise<IpcResult<MusicProject | null>> {
+  try {
+    const snapshot = await readHistorySnapshot(projectPath, historyFileName);
+    return ok(snapshot, 'Loaded snapshot.');
+  } catch (error) {
+    return failure(null, error, 'Unable to read snapshot.');
+  }
+}
+
+async function handleSaveThumbnail(projectId: string, data: Uint8Array): Promise<IpcResult<string | null>> {
+  try {
+    const thumbPath = await saveThumbnailBuffer(projectId, Buffer.from(data));
+    await attachThumbnailToRecent(projectId, thumbPath);
+    return ok(thumbPath, 'Thumbnail saved.');
+  } catch (error) {
+    return failure(null, error, 'Unable to save thumbnail.');
+  }
+}
+
+async function handleThumbnailDataUrl(absolutePath: string): Promise<IpcResult<string | null>> {
+  try {
+    if (!absolutePath || !existsSync(absolutePath)) {
+      return ok(null, 'Thumbnail not found.');
+    }
+
+    const buf = await readFile(absolutePath);
+    return ok(`data:image/png;base64,${buf.toString('base64')}`, 'Thumbnail loaded.');
+  } catch (error) {
+    return failure(null, error, 'Unable to read thumbnail.');
+  }
+}
+
+async function handleCheckAutosaveRecovery(): Promise<IpcResult<AutosaveRecoveryCandidate | null>> {
+  try {
+    const recent = await loadRecentProjects();
+
+    for (const entry of recent) {
+      if (!entry.filePath) {
+        continue;
+      }
+
+      const tildePath = autosavePathForProject(entry.filePath);
+
+      if (!existsSync(tildePath)) {
+        continue;
+      }
+
+      const mainExists = existsSync(entry.filePath);
+      const tildeMtime = statSync(tildePath).mtimeMs;
+      const mainMtime = mainExists ? statSync(entry.filePath).mtimeMs : 0;
+
+      if (tildeMtime > mainMtime) {
+        return ok(
+          {
+            projectPath: entry.filePath,
+            autosavePath: tildePath,
+            projectName: entry.name
+          },
+          'Newer autosave found.'
+        );
+      }
+    }
+
+    return ok(null, 'No autosave recovery candidate.');
+  } catch (error) {
+    return failure(null, error, 'Unable to check autosave recovery.');
+  }
+}
+
+async function handleRestoreAutosave(projectPath: string): Promise<IpcResult<MusicProject | null>> {
+  try {
+    const tildePath = autosavePathForProject(projectPath);
+
+    if (!existsSync(tildePath)) {
+      return failure(currentProject, new Error('autosave missing'), 'Autosave file not found.');
+    }
+
+    await copyFile(tildePath, projectPath);
+    await unlink(tildePath);
+    currentProject = await loadProject(projectPath);
+    return ok(currentProject, 'Restored from autosave.');
+  } catch (error) {
+    return failure(currentProject, error, 'Unable to restore autosave.');
+  }
+}
+
+function runMidiCopilotPredict(payload: MidiCopilotPredictPayload): Promise<MidiCopilotPredictResult> {
+  return new Promise((resolve) => {
+    const scriptPath = resolveMidiCopilotPredictScript();
+    if (!existsSync(scriptPath)) {
+      console.error('[midiCopilot] Missing predict script:', scriptPath);
+      resolve({ suggestions: [] });
+      return;
+    }
+    const py = process.platform === 'win32' ? 'python' : 'python3';
+    const proc = spawn(py, [scriptPath]);
+    let out = '';
+    let errChunk = '';
+
+    proc.stdout.on('data', (chunk: Buffer) => {
+      out += chunk.toString();
+    });
+
+    proc.stderr.on('data', (chunk: Buffer) => {
+      errChunk += chunk.toString();
+    });
+
+    proc.on('error', (err) => {
+      console.warn('[midiCopilot] spawn error:', err);
+      resolve({ suggestions: [] });
+    });
+
+    try {
+      proc.stdin.write(JSON.stringify(payload));
+      proc.stdin.end();
+    } catch (e) {
+      console.warn('[midiCopilot] stdin error:', e);
+      resolve({ suggestions: [] });
+    }
+
+    proc.on('close', (code) => {
+      if (errChunk.trim()) {
+        console.warn('[midiCopilot] stderr:', errChunk.trim().slice(0, 500));
+      }
+      if (code !== 0) {
+        console.warn('[midiCopilot] exit code:', code);
+      }
+      try {
+        resolve(JSON.parse(out) as MidiCopilotPredictResult);
+      } catch {
+        resolve({ suggestions: [] });
+      }
+    });
+  });
+}
+
 export function registerIpcHandlers(browserWindow: BrowserWindow): void {
   ipcMain.removeHandler(IPC_CHANNELS.appGetInfo);
   ipcMain.removeHandler(IPC_CHANNELS.projectNew);
   ipcMain.removeHandler(IPC_CHANNELS.projectOpen);
   ipcMain.removeHandler(IPC_CHANNELS.projectSave);
   ipcMain.removeHandler(IPC_CHANNELS.projectExport);
+  ipcMain.removeHandler(IPC_CHANNELS.dialogOpenDirectory);
   ipcMain.removeHandler(IPC_CHANNELS.projectListRecent);
+  ipcMain.removeHandler(IPC_CHANNELS.projectRemoveRecent);
   ipcMain.removeHandler(IPC_CHANNELS.projectOpenPath);
   ipcMain.removeHandler(IPC_CHANNELS.aiInterpretPrompt);
+  ipcMain.removeHandler(IPC_CHANNELS.aiCopilotRound);
   ipcMain.removeHandler(IPC_CHANNELS.audioImportFile);
   ipcMain.removeHandler(IPC_CHANNELS.audioStartRemixAnalysis);
   ipcMain.removeHandler(IPC_CHANNELS.audioResolvePath);
   ipcMain.removeHandler(IPC_CHANNELS.audioReadFile);
+  ipcMain.removeHandler(IPC_CHANNELS.projectAutoSave);
+  ipcMain.removeHandler(IPC_CHANNELS.projectRelinkAsset);
+  ipcMain.removeHandler(IPC_CHANNELS.projectListHistory);
+  ipcMain.removeHandler(IPC_CHANNELS.projectReadHistorySnapshot);
+  ipcMain.removeHandler(IPC_CHANNELS.projectSaveThumbnail);
+  ipcMain.removeHandler(IPC_CHANNELS.projectThumbnailDataUrl);
+  ipcMain.removeHandler(IPC_CHANNELS.projectCheckAutosaveRecovery);
+  ipcMain.removeHandler(IPC_CHANNELS.projectRestoreAutosave);
+  ipcMain.removeHandler(IPC_CHANNELS.midiCopilotPredict);
+  ipcMain.removeHandler(IPC_CHANNELS.featuresGetMidiCopilot);
+  ipcMain.removeHandler(IPC_CHANNELS.featuresSetMidiCopilot);
+  ipcMain.removeHandler(IPC_CHANNELS.webSearch);
+  ipcMain.removeHandler(IPC_CHANNELS.authLogin);
+  ipcMain.removeHandler(IPC_CHANNELS.authLogout);
+  ipcMain.removeHandler(IPC_CHANNELS.authGetSession);
 
   ipcMain.handle(IPC_CHANNELS.appGetInfo, async () => ({
     name: app.getName(),
@@ -420,10 +853,28 @@ export function registerIpcHandlers(browserWindow: BrowserWindow): void {
     platform: process.platform
   }));
 
+  ipcMain.handle(IPC_CHANNELS.dialogOpenDirectory, async (event, defaultPath: unknown) => {
+    const parent = BrowserWindow.fromWebContents(event.sender) ?? browserWindow;
+    const def =
+      typeof defaultPath === 'string' && defaultPath.trim().length > 0 ? defaultPath.trim() : app.getPath('music');
+    const picked = await dialog.showOpenDialog(parent, {
+      title: 'Export folder',
+      defaultPath: def,
+      properties: ['openDirectory', 'createDirectory']
+    });
+    if (picked.canceled || picked.filePaths.length === 0) {
+      return null;
+    }
+    return picked.filePaths[0] ?? null;
+  });
+
   ipcMain.handle(IPC_CHANNELS.projectNew, async () => handleNewProject());
   ipcMain.handle(IPC_CHANNELS.projectOpen, async () => handleOpenProject(browserWindow));
   ipcMain.handle(IPC_CHANNELS.projectSave, async (_event, project: MusicProject | null) =>
     handleSaveProject(browserWindow, project)
+  );
+  ipcMain.handle(IPC_CHANNELS.projectAutoSave, async (_event, project: MusicProject | null) =>
+    handleAutoSave(project)
   );
   ipcMain.handle(
     IPC_CHANNELS.projectExport,
@@ -431,14 +882,45 @@ export function registerIpcHandlers(browserWindow: BrowserWindow): void {
       handleExportStems(browserWindow, project, options)
   );
   ipcMain.handle(IPC_CHANNELS.projectListRecent, async () => handleListRecent());
+  ipcMain.handle(IPC_CHANNELS.projectRemoveRecent, async (_event, projectId: string) =>
+    handleRemoveRecent(projectId)
+  );
   ipcMain.handle(IPC_CHANNELS.projectOpenPath, async (_event, filePath: string) =>
-    handleOpenProjectPath(filePath)
+    handleOpenProjectPath(browserWindow, filePath)
   );
   ipcMain.handle(IPC_CHANNELS.projectOpenById, async (_event, projectId: string) =>
     handleOpenProjectById(projectId)
   );
+  ipcMain.handle(
+    IPC_CHANNELS.projectRelinkAsset,
+    async (_event, projectPath: string, clipId: string, newFilePath: string) =>
+      handleRelinkAsset(projectPath, clipId, newFilePath)
+  );
+  ipcMain.handle(IPC_CHANNELS.projectListHistory, async (_event, projectPath: string) =>
+    handleListZipHistory(projectPath)
+  );
+  ipcMain.handle(
+    IPC_CHANNELS.projectReadHistorySnapshot,
+    async (_event, projectPath: string, historyFileName: string) =>
+      handleReadHistorySnapshot(projectPath, historyFileName)
+  );
+  ipcMain.handle(IPC_CHANNELS.projectSaveThumbnail, async (_event, projectId: string, data: Uint8Array) =>
+    handleSaveThumbnail(projectId, data)
+  );
+  ipcMain.handle(IPC_CHANNELS.projectThumbnailDataUrl, async (_event, absolutePath: string) =>
+    handleThumbnailDataUrl(absolutePath)
+  );
+  ipcMain.handle(IPC_CHANNELS.projectCheckAutosaveRecovery, async () => handleCheckAutosaveRecovery());
+  ipcMain.handle(IPC_CHANNELS.projectRestoreAutosave, async (_event, projectPath: string) =>
+    handleRestoreAutosave(projectPath)
+  );
   ipcMain.handle(IPC_CHANNELS.aiInterpretPrompt, async (_event, prompt: string, project: MusicProject | null) =>
     handleInterpretPrompt(prompt, project)
+  );
+  ipcMain.handle(
+    IPC_CHANNELS.aiCopilotRound,
+    async (event, project: MusicProject | null, messages: CopilotApiMessage[]) =>
+      handleCopilotRound(event, project, messages)
   );
   ipcMain.handle(IPC_CHANNELS.audioImportFile, async () => handleAudioImport(browserWindow));
   ipcMain.handle(IPC_CHANNELS.audioStartRemixAnalysis, async (_event, result: AudioImportResult) => {
@@ -491,4 +973,42 @@ export function registerIpcHandlers(browserWindow: BrowserWindow): void {
       return null;
     }
   });
+
+  ipcMain.handle(IPC_CHANNELS.midiCopilotPredict, async (_event, payload: MidiCopilotPredictPayload) =>
+    runMidiCopilotPredict(payload)
+  );
+
+  ipcMain.handle(IPC_CHANNELS.featuresGetMidiCopilot, async () => {
+    const feats = getMelodexSettingsStore().get('features');
+    return { ...DEFAULT_MIDI_COPILOT, ...feats?.midiCopilot };
+  });
+
+  ipcMain.handle(IPC_CHANNELS.featuresSetMidiCopilot, (_event, partial: Partial<MidiCopilotSettings>) => {
+    const storeRef = getMelodexSettingsStore();
+    const prev = storeRef.get('features') ?? { midiCopilot: DEFAULT_MIDI_COPILOT };
+    const nextMidi: MidiCopilotSettings = {
+      ...DEFAULT_MIDI_COPILOT,
+      ...prev.midiCopilot,
+      ...partial
+    };
+    storeRef.set('features', { ...prev, midiCopilot: nextMidi });
+  });
+
+  ipcMain.handle(IPC_CHANNELS.webSearch, async (_event, query: string) => handleWebSearch(query));
+
+  ipcMain.handle(IPC_CHANNELS.authLogin, async () => {
+    await shell.openExternal(getMelodexLoginUrl());
+  });
+
+  ipcMain.handle(IPC_CHANNELS.authLogout, async () => {
+    await clearToken();
+    const session: AuthPublicSession = getPublicSession();
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (!win.isDestroyed()) {
+        win.webContents.send(IPC_CHANNELS.authStateChanged, session);
+      }
+    }
+  });
+
+  ipcMain.handle(IPC_CHANNELS.authGetSession, async () => getPublicSession());
 }

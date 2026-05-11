@@ -24,6 +24,24 @@ describe('trackContinuity', () => {
     expect(shouldTrackPlay('bass', 'bridge', '')).toBe(true);
   });
 
+  it('forces AI primary lead on verse/chorus even when stochastic rules would mute', () => {
+    let silentSeed = '';
+    for (let i = 0; i < 250; i += 1) {
+      const s = `parity-seed-${i}`;
+      if (!shouldTrackPlay('lead', 'chorus', s)) {
+        silentSeed = s;
+        break;
+      }
+    }
+    expect(silentSeed).not.toBe('');
+    expect(
+      shouldTrackPlay('lead', 'chorus', silentSeed, {
+        aiMusicPlanApplied: true,
+        primaryMelody: true
+      })
+    ).toBe(true);
+  });
+
   it('applyDropouts does not gouge foundations or groove tracks', () => {
     const notes = Array.from({ length: 40 }, (_, i) => ({
       id: String(i),

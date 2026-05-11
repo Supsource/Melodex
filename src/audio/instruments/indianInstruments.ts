@@ -1,9 +1,15 @@
 import * as Tone from 'tone';
 
+function bridgeIndianOutput(tail: Tone.ToneAudioNode, dest: AudioNode): void {
+  tail.disconnect();
+  tail.connect(dest);
+}
+
 export interface SynthesizedInstrument {
   noteOn: (midi: number, velocity: number, time: number) => void;
   noteOff: (midi: number, time: number) => void;
   dispose: () => void;
+  connectMixerOutput?(dest: AudioNode): void;
 }
 
 interface TablaVoice {
@@ -215,7 +221,13 @@ export class TanpuraSynthesizer implements SynthesizedInstrument {
   noteOff(_midi: number, _time: number): void {
     // Tanpura is always playing
   }
-  
+
+  connectMixerOutput(dest: AudioNode): void {
+    if (this.reverb) {
+      bridgeIndianOutput(this.reverb, dest);
+    }
+  }
+
   dispose(): void {
     for (const osc of this.oscillators) {
       osc.dispose();

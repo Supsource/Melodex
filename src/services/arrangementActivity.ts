@@ -51,13 +51,34 @@ function normalizeTrackType(trackType: TrackType): ActivityTrack {
   return trackType as ActivityTrack;
 }
 
+/** Optional hints so AI-orchestrated primary melody is not randomly muted. */
+export type TrackPlayOptions = {
+  aiMusicPlanApplied?: boolean;
+  primaryMelody?: boolean;
+};
+
 /**
  * Whether a track participates in this section — tier-first so bass/pads/chords aren't
  * diced by random omission (foundation), rhythm stays mostly on, melody/FX can drop.
  */
-export function shouldTrackPlay(trackType: TrackType, section: ArrangementSection, seed: string): boolean {
+export function shouldTrackPlay(
+  trackType: TrackType,
+  section: ArrangementSection,
+  seed: string,
+  opts?: TrackPlayOptions
+): boolean {
   const tier = resolveTrackContinuityTier({ type: trackType });
   const r = deterministicRange(`${seed}:${tier}:${normalizeTrackType(trackType)}:${section}`, 0, 1);
+
+  const leadKind = normalizeTrackType(trackType) === 'lead';
+  if (
+    opts?.aiMusicPlanApplied === true &&
+    opts?.primaryMelody === true &&
+    leadKind &&
+    (section === 'verse' || section === 'chorus' || section === 'bridge' || section === 'build')
+  ) {
+    return true;
+  }
 
   if (tier === 'foundation') {
     if (section === 'break') {
@@ -67,18 +88,11 @@ export function shouldTrackPlay(trackType: TrackType, section: ArrangementSectio
   }
 
   if (tier === 'rhythm') {
-    switch (section) {
-      case 'intro':
-        return r > 0.35;
-      case 'outro':
-        return r > 0.38;
-      case 'break':
-        return r > 0.42;
-      case 'bridge':
-        return true;
-      default:
-        return true;
+    if (section === 'break') {
+      return r > 0.42;
     }
+    /* Bed tracks should not RNG-mute entire intro/outro spans — that reads as broken timelines. */
+    return true;
   }
 
   const t = normalizeTrackType(trackType);
@@ -147,6 +161,14 @@ export function shouldTrackPlay(trackType: TrackType, section: ArrangementSectio
 
 export function getLoopLength(seed: string): number {
   const r = deterministicRange(seed, 0, 1);
-  if (r < 0.62) return 1;
-  return 2;
+  if (r < 0.28) {
+    return 1;
+  }
+  if (r < 0.58) {
+    return 2;
+  }
+  if (r < 0.82) {
+    return 4;
+  }
+  return 8;
 }

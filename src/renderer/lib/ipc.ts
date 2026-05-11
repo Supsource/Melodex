@@ -5,6 +5,9 @@ import { TRACK_COLORS } from '@common/trackColors';
 import type {
   AIResponse,
   AppInfo,
+  AuthPublicSession,
+  AutosaveRecoveryCandidate,
+  CopilotStreamEvent,
   DesktopBridge,
   ElectronBridge,
   ExportJobProgress,
@@ -12,14 +15,18 @@ import type {
   ExportProjectResult,
   IpcResult,
   MenuAction,
+  MissingAssetRef,
   MusicProject,
   ProjectManifest,
   ProjectMeta,
   Track,
   TrackMidiData,
-  TrackType
+  TrackType,
+  WebSearchResponse,
+  ZipHistoryEntry
 } from '@common/types';
 import { PROJECT_VERSION as PROJECT_VERSION_VALUE } from '@common/types';
+import { normalizeProjectVersion, isLegacyProject } from '@lib/normalizeProjectVersion';
 
 function createFallbackResult<T>(message: string, data: T): IpcResult<T> {
   return {
@@ -185,7 +192,7 @@ function validateProjectManifest(manifest: unknown): ProjectManifest {
 
   const candidate = manifest as Partial<ProjectManifest>;
 
-  if (candidate.version !== PROJECT_VERSION_VALUE) {
+  if (candidate.version !== PROJECT_VERSION_VALUE && !isLegacyProject(candidate as MusicProject)) {
     throw new Error(`Unsupported project version "${String(candidate.version)}".`);
   }
 
@@ -193,7 +200,8 @@ function validateProjectManifest(manifest: unknown): ProjectManifest {
     throw new Error('Project manifest is missing track data.');
   }
 
-  return candidate as ProjectManifest;
+  const normalizedCandidate = normalizeProjectVersion(candidate as MusicProject);
+  return { ...normalizedCandidate, version: PROJECT_VERSION_VALUE } as unknown as ProjectManifest;
 }
 
 async function serializeProject(project: MusicProject): Promise<Blob> {
@@ -303,6 +311,11 @@ const fallbackBridge: DesktopBridge = {
       throw new Error('Asset file access is unavailable in browser mode.');
     }
   },
+  dialog: {
+    async openDirectory(): Promise<string | null> {
+      return null;
+    }
+  },
   project: {
     async newProject(): Promise<IpcResult<MusicProject | null>> {
       return {
@@ -403,6 +416,25 @@ const fallbackBridge: DesktopBridge = {
         };
       }
     },
+    async removeRecent(projectId: string): Promise<IpcResult<ProjectMeta[]>> {
+      try {
+        const stored = localStorage.getItem('melodex-studio.recent-projects');
+        const recent = stored ? (JSON.parse(stored) as ProjectMeta[]) : [];
+        const updated = recent.filter((p) => p.id !== projectId);
+        localStorage.setItem('melodex-studio.recent-projects', JSON.stringify(updated));
+        return {
+          success: true,
+          data: updated,
+          message: 'Removed from recent projects.'
+        };
+      } catch (error) {
+        return {
+          success: false,
+          data: [],
+          message: error instanceof Error ? error.message : 'Unable to update recent projects.'
+        };
+      }
+    },
     async openProjectPath(_filePath: string): Promise<IpcResult<MusicProject | null>> {
       return createFallbackResult(
         'Opening project by path is only available in the Electron shell.',
@@ -417,6 +449,36 @@ const fallbackBridge: DesktopBridge = {
     },
     onExportProgress(_listener: (progress: ExportJobProgress) => void) {
       return () => undefined;
+    },
+    onExportStemTrackProgress(_listener) {
+      return () => undefined;
+    },
+    async autoSave(): Promise<IpcResult<boolean>> {
+      return createFallbackResult('Autosave requires the Electron shell.', false);
+    },
+    onAssetsMissing(_listener: (items: MissingAssetRef[]) => void) {
+      return () => undefined;
+    },
+    async relinkAsset(): Promise<IpcResult<MusicProject | null>> {
+      return createFallbackResult('Asset relink requires the Electron shell.', null);
+    },
+    async listZipHistory(): Promise<IpcResult<ZipHistoryEntry[]>> {
+      return createFallbackResult('Version history requires the Electron shell.', []);
+    },
+    async readHistorySnapshot(): Promise<IpcResult<MusicProject | null>> {
+      return createFallbackResult('Version history requires the Electron shell.', null);
+    },
+    async saveThumbnail(): Promise<IpcResult<string | null>> {
+      return createFallbackResult('Thumbnails require the Electron shell.', null);
+    },
+    async getThumbnailDataUrl(): Promise<IpcResult<string | null>> {
+      return createFallbackResult('Thumbnails require the Electron shell.', null);
+    },
+    async checkAutosaveRecovery(): Promise<IpcResult<AutosaveRecoveryCandidate | null>> {
+      return createFallbackResult('Autosave recovery requires the Electron shell.', null);
+    },
+    async restoreAutosave(): Promise<IpcResult<MusicProject | null>> {
+      return createFallbackResult('Autosave restore requires the Electron shell.', null);
     }
   },
   ai: {
@@ -425,6 +487,20 @@ const fallbackBridge: DesktopBridge = {
         'AI interpreter unavailable. Launch the Electron shell to use project actions.',
         null
       );
+    },
+    async copilotRound(): Promise<
+      IpcResult<{
+        stopReason: string | null;
+        content: unknown[];
+        assistantText: string;
+        toolUses: Array<{ id: string; name: string; input: Record<string, unknown> }>;
+        model: string;
+      } | null>
+    > {
+      return createFallbackResult('Copilot requires the Electron shell.', null);
+    },
+    onCopilotStream(_listener: (event: CopilotStreamEvent) => void) {
+      return () => undefined;
     }
   },
   menu: {
@@ -450,6 +526,9 @@ const fallbackBridge: DesktopBridge = {
     },
     async writeFile() {
       throw new Error('Export renderer is unavailable in browser mode.');
+    },
+    async runFfmpegJob(): Promise<{ exitCode: number; stderr: string }> {
+      return { exitCode: 1, stderr: 'Browser mode stub — FFmpeg IPC is unavailable.' };
     }
   },
   audio: {
@@ -471,21 +550,72 @@ const fallbackBridge: DesktopBridge = {
     async readAudioFile(): Promise<Uint8Array | null> {
       return null;
     }
+  },
+  midiCopilot: {
+    async predict() {
+      return { suggestions: [] };
+    }
+  },
+  features: {
+    async getMidiCopilot() {
+      return { enabled: false, aggressiveness: 'balanced' };
+    },
+    async setMidiCopilot() {}
+  },
+  async webSearch(_query: string): Promise<WebSearchResponse> {
+    return {
+      results: [],
+      error: 'Web search requires the Electron shell.'
+    };
+  },
+  auth: {
+    async login(): Promise<void> {
+      return undefined;
+    },
+    async logout(): Promise<void> {
+      return undefined;
+    },
+    async getSession(): Promise<AuthPublicSession> {
+      return { isAuthenticated: true, user: null };
+    },
+    onAuthState(_listener: (session: AuthPublicSession) => void): () => void {
+      return () => undefined;
+    }
   }
 };
 
 function adaptElectronBridge(bridge: ElectronBridge): DesktopBridge {
+  const projectApi = bridge.project as ElectronBridge['project'] & {
+    onExportStemTrackProgress?: DesktopBridge['project']['onExportStemTrackProgress'];
+  };
+  const exporterApi = bridge.exporter as ElectronBridge['exporter'] & {
+    runFfmpegJob?: DesktopBridge['exporter']['runFfmpegJob'];
+  };
   return {
     app: bridge.app,
+    dialog:
+      bridge.dialog ??
+      (fallbackBridge.dialog as NonNullable<DesktopBridge['dialog']>),
     ai: bridge.ai,
     project: {
-      ...bridge.project,
+      ...projectApi,
       exportProject: bridge.project.exportProject,
-      onExportProgress: bridge.project.onExportProgress
+      onExportProgress: bridge.project.onExportProgress,
+      onExportStemTrackProgress:
+        projectApi.onExportStemTrackProgress ?? (() => () => undefined)
     },
     menu: bridge.menu,
-    exporter: bridge.exporter,
-    audio: bridge.audio
+    exporter: {
+      ...exporterApi,
+      runFfmpegJob:
+        exporterApi.runFfmpegJob ??
+        (async () => ({ exitCode: 1, stderr: 'FFmpeg bridge unavailable.' }))
+    },
+    audio: bridge.audio,
+    midiCopilot: bridge.midiCopilot,
+    features: bridge.features,
+    webSearch: bridge.webSearch,
+    auth: bridge.auth ?? fallbackBridge.auth
   };
 }
 

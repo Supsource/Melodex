@@ -1,5 +1,6 @@
-import type { MidiNoteEvent } from '../common/types';
+import type { MidiGenNote } from '../common/types';
 import { deterministicRange } from './grooveHumanizer';
+import { applyGroove as applyProductionGroove } from '../music/productionMidi';
 
 export interface GenreConfig {
   id: string;
@@ -67,38 +68,11 @@ export function resolveGenre(prompt: string): GenreConfig {
   return LOFI_CONFIG;
 }
 
-function eighthGridPhase(timeBars: number): number {
-  const eighths = Math.round(timeBars * 8);
-  return ((eighths % 8) + 8) % 8;
-}
-
 /**
- * Post-generation swing + micro-timing. Deterministic from seedBase + note time/midi.
+ * Post-generation swing + micro-timing + velocity humanization (deterministic).
  */
-export function applyGroove(notes: MidiNoteEvent[], genre: GenreConfig, seedBase: string): MidiNoteEvent[] {
-  const isLofi = genre.id === 'lofi';
-  const isPunjabi = genre.id === 'punjabi';
-  const swingBars = isLofi ? genre.swing * 0.14 : isPunjabi ? genre.swing * 0.025 : genre.swing * 0.08;
-  const humanScale = isLofi
-    ? genre.timingHumanize * 0.032
-    : isPunjabi
-      ? genre.timingHumanize * 0.004
-      : genre.timingHumanize * 0.012;
-
-  return notes.map((n, i) => {
-    const phase = eighthGridPhase(n.time);
-    const isOffEighth = phase % 2 === 1;
-    const swingOffset = isOffEighth ? swingBars : 0;
-    const human =
-      humanScale > 0
-        ? deterministicRange(`${seedBase}:groove:${n.time.toFixed(4)}:${n.midi}:${i}`, -humanScale, humanScale)
-        : 0;
-
-    return {
-      ...n,
-      time: n.time + swingOffset + human
-    };
-  });
+export function applyGroove(notes: MidiGenNote[], genre: GenreConfig, seedBase: string): MidiGenNote[] {
+  return applyProductionGroove(notes, genre, seedBase);
 }
 
 export function genreSectionDensityFactor(section: string, genre: GenreConfig): number {

@@ -1,0 +1,344 @@
+import type Anthropic from '@anthropic-ai/sdk';
+
+import { defaultInstrumentForTrackType } from '@common/audio';
+import type { AddTrackRequest, Clip, JsonValue, MusicProject, Track, TrackEffectsConfig, TrackMidiData, TrackType } from '@common/types';
+import type { MusicStyle } from '@common/types';
+import { getDesktopApi } from '@/lib/ipc';
+import { generateSongStructure } from '../../services/midiGenerator';
+
+export interface DawToolContext {
+  getProject: () => MusicProject | null;
+  updateProject: (
+    updater: (p: MusicProject) => MusicProject,
+    options?: { historyLabel?: string; statusLine?: string; skipHistory?: boolean }
+  ) => Promise<boolean>;
+  addTrack: (request?: TrackType | AddTrackRequest) => Promise<void>;
+  exportStems: (format: 'wav' | 'mp3' | 'flac') => Promise<string>;
+  getSelectedClipIds: () => ReadonlySet<string>;
+}
+
+function mapCreateTrackType(t: string): TrackType {
+  if (t === 'drum') return 'drums';
+  if (t === 'audio') return 'audio';
+  return 'piano';
+}
+
+function styleFromProject(project: MusicProject): MusicStyle {
+  const s = project.metadata?.style;
+  if (
+    s === 'lofi' ||
+    s === 'hiphop' ||
+    s === 'cinematic' ||
+    s === 'bollywood' ||
+    s === 'edm' ||
+    s === 'jazz' ||
+    s === 'rock' ||
+    s === 'ambient' ||
+    s === 'world'
+  ) {
+    return s;
+  }
+  return 'lofi';
+}
+
+function moodFromProject(project: MusicProject): 'chill' | 'focused' | 'emotional' | 'energetic' {
+  const m = project.metadata?.mood;
+  if (m === 'focused' || m === 'emotional' || m === 'energetic' || m === 'chill') {
+    return m;
+  }
+  return 'chill';
+}
+
+function primaryClips(track: Track): Clip[] {
+  const midi = track.midiData?.clips ?? [];
+  if (midi.length > 0) return midi;
+  return track.clips ?? [];
+}
+
+function clipsOverlappingRange(track: Track, startBar: number, endBar: number): Clip[] {
+  const lo = Math.min(startBar, endBar);
+  const hi = Math.max(startBar, endBar);
+  return primaryClips(track).filter((c) => {
+    const cs = c.startBar ?? c.barStart ?? 1;
+    const len = c.lengthBars ?? c.barLength ?? c.length ?? 1;
+    const ce = cs + Math.max(1, len) - 1;
+    return !(ce < lo || cs > hi);
+  });
+}
+
+async function execDuplicateSection(
+  input: { startBar: number; endBar: number; toBar: number },
+  ctx: DawToolContext
+): Promise<string> {
+  const project = ctx.getProject();
+  if (!project) return 'No project loaded.';
+  const span = input.endBar - input.startBar + 1;
+  if (span <= 0) return 'Invalid bar range.';
+  const delta = input.toBar - input.startBar;
+
+  await ctx.updateProject(
+    (p) => ({
+      ...p,
+      tracks: p.tracks.map((track) => {
+        const hits = clipsOverlappingRange(track, input.startBar, input.endBar);
+        if (hits.length === 0) return track;
+        const copies: Clip[] = hits.map((clip) => {
+          const cs = clip.startBar ?? clip.barStart ?? 1;
+          const len = clip.lengthBars ?? clip.barLength ?? clip.length ?? 1;
+          const shiftedStart = cs + delta;
+          return {
+            ...clip,
+            id: crypto.randomUUID(),
+            startBar: shiftedStart,
+            barStart: shiftedStart,
+            lengthBars: len,
+            barLength: len,
+            length: len,
+            updatedAt: new Date().toISOString()
+          };
+        });
+        const merged = [...primaryClips(track), ...copies].sort((a, b) => (a.startBar ?? 0) - (b.startBar ?? 0));
+        return {
+          ...track,
+          clips: merged,
+          midiData: { ...(track.midiData ?? { clips: [] }), clips: merged }
+        };
+      }),
+      updatedAt: new Date().toISOString()
+    }),
+    { historyLabel: 'Duplicate section', statusLine: 'Duplicated section.' }
+  );
+
+  return `Duplicated bars ${input.startBar}–${input.endBar} to start at bar ${input.toBar}.`;
+}
+
+async function execApplyEffect(
+  input: { trackId: string; effect: string; params?: Record<string, unknown> },
+  ctx: DawToolContext
+): Promise<string> {
+  const effect = input.effect;
+  await ctx.updateProject(
+    (p) => ({
+      ...p,
+      tracks: p.tracks.map((t) => {
+        if (t.id !== input.trackId) return t;
+        const nextFx: TrackEffectsConfig = { ...(t.effects ?? {}) };
+        const amt =
+          typeof input.params?.amount === 'number'
+            ? input.params.amount
+            : typeof input.params?.wet === 'number'
+              ? input.params.wet
+              : 0.35;
+        if (effect === 'reverb') nextFx.reverb = Math.min(1, Math.max(0, amt));
+        if (effect === 'compressor') nextFx.compression = Math.min(1, Math.max(0, amt));
+        if (effect === 'eq') nextFx.eq = true;
+        return { ...t, effects: nextFx };
+      }),
+      updatedAt: new Date().toISOString()
+    }),
+    { historyLabel: `Effect ${effect}`, statusLine: `Applied ${effect}.` }
+  );
+  return `Applied ${effect} on track.`;
+}
+
+async function execGenerateMIDI(
+  input: { trackId: string; startBar: number; lengthBars: number; prompt: string },
+  ctx: DawToolContext
+): Promise<string> {
+  const project = ctx.getProject();
+  if (!project) return 'No project loaded.';
+  const track = project.tracks.find((t) => t.id === input.trackId);
+  if (!track) return `Unknown trackId ${input.trackId}`;
+
+  await ctx.updateProject(
+    (p) => ({
+      ...p,
+      tracks: p.tracks.map((tr) => {
+        if (tr.id !== input.trackId) return tr;
+        const base = tr.midiData ?? { clips: [] };
+        const nextMidi: TrackMidiData = { ...base };
+        if (tr.type === 'lead' || tr.type === 'pluck' || tr.type === 'synth_lead') {
+          nextMidi.melodyIdea = `${input.prompt} (bars ${input.startBar}-${input.startBar + input.lengthBars})`;
+        }
+        if (tr.type === 'piano' || tr.type === 'guitar' || tr.type === 'electric_guitar') {
+          nextMidi.chordStyle = input.prompt;
+        }
+        if (tr.type === 'bass' || tr.type === 'sub_bass') {
+          nextMidi.bassStyle = input.prompt;
+        }
+        if (tr.type === 'drums') {
+          nextMidi.drumPattern = { description: input.prompt } as JsonValue;
+        }
+        return { ...tr, midiData: nextMidi };
+      }),
+      updatedAt: new Date().toISOString()
+    }),
+    { historyLabel: 'AI MIDI prompt', skipHistory: true, statusLine: 'Generating MIDI…' }
+  );
+
+  const fresh = ctx.getProject();
+  if (!fresh) return 'Lost project state.';
+  const styled = generateSongStructure(fresh, styleFromProject(fresh), moodFromProject(fresh), {
+    targetTrackIds: [input.trackId],
+    userPrompt: `${input.prompt} | bars ${input.startBar}-${input.startBar + input.lengthBars}`
+  });
+
+  await ctx.updateProject(() => styled, {
+    historyLabel: `Generate MIDI: ${track.name}`,
+    statusLine: `Generated MIDI for ${track.name}.`
+  });
+
+  return `Generated MIDI on "${track.name}" for bars ${input.startBar}–${input.startBar + input.lengthBars}.`;
+}
+
+async function execWebSearch(query: string): Promise<string> {
+  const q = query.trim();
+  if (!q) {
+    return 'No search query provided.';
+  }
+  const api = getDesktopApi();
+  const { results, error } = await api.webSearch(q);
+  if (!results?.length) {
+    return error && error.trim() ? `No results found. (${error})` : 'No results found.';
+  }
+  return results
+    .map((r, i) => `${i + 1}. ${r.title}\n   ${r.snippet}\n   ${r.url}`)
+    .join('\n\n');
+}
+
+function execExplainSelection(ctx: DawToolContext): string {
+  const project = ctx.getProject();
+  if (!project) return 'No project loaded.';
+  const ids = ctx.getSelectedClipIds();
+  if (!ids || ids.size === 0) {
+    return 'No clips are selected. Select a clip in the timeline and ask again.';
+  }
+  const parts: string[] = [];
+  for (const tr of project.tracks) {
+    for (const clip of primaryClips(tr)) {
+      if (!ids.has(clip.id)) continue;
+      const n = clip.notes?.length ?? 0;
+      const pitches = (clip.notes ?? []).map((ev) => ev.pitch);
+      const lo = pitches.length ? Math.min(...pitches) : null;
+      const hi = pitches.length ? Math.max(...pitches) : null;
+      parts.push(
+        `Clip "${clip.pattern ?? clip.id}" on ${tr.name}: ${n} notes` +
+          (lo !== null ? `, MIDI pitch range ${lo}-${hi}.` : '.')
+      );
+    }
+  }
+  return parts.length > 0
+    ? `Selection summary:\n${parts.join('\n')}`
+    : 'Selection IDs did not match visible MIDI clips.';
+}
+
+/**
+ * Executes one DAW tool and returns text for Claude tool_result.
+ */
+export async function executeDawTool(
+  toolName: string,
+  input: Record<string, unknown>,
+  ctx: DawToolContext
+): Promise<string> {
+  switch (toolName) {
+    case 'createTrack': {
+      const name = typeof input.name === 'string' ? input.name : 'Track';
+      const type = typeof input.type === 'string' ? mapCreateTrackType(input.type) : 'piano';
+      const req: AddTrackRequest = { type, name };
+      if (typeof input.instrument === 'string' && input.instrument.trim()) {
+        req.instrumentId = defaultInstrumentForTrackType(type);
+      }
+      const beforeIds = new Set((ctx.getProject()?.tracks ?? []).map((t) => t.id));
+      await ctx.addTrack(req);
+      const p = ctx.getProject();
+      const created = p?.tracks.find((t) => !beforeIds.has(t.id));
+      return created
+        ? `Created track "${created.name}" id=${created.id} (${created.type}).`
+        : `Requested track "${name}" (${type}).`;
+    }
+    case 'generateMIDI': {
+      const trackId = String(input.trackId ?? '');
+      const startBar = Number(input.startBar ?? 1);
+      const lengthBars = Number(input.lengthBars ?? 4);
+      const prompt = String(input.prompt ?? '');
+      return execGenerateMIDI({ trackId, startBar, lengthBars, prompt }, ctx);
+    }
+    case 'setTempo': {
+      const bpm = Math.round(Number(input.bpm ?? 120));
+      const clamped = Math.min(300, Math.max(20, bpm));
+      await ctx.updateProject(
+        (p) => ({ ...p, bpm: clamped, updatedAt: new Date().toISOString() }),
+        { historyLabel: `Tempo ${clamped}`, statusLine: `BPM set to ${clamped}` }
+      );
+      return `BPM set to ${clamped}`;
+    }
+    case 'setKey': {
+      const key = String(input.key ?? 'C');
+      const scale = String(input.scale ?? 'major');
+      const label = `${key} ${scale}`;
+      await ctx.updateProject(
+        (p) => ({
+          ...p,
+          key: label,
+          metadata: { ...p.metadata, scale },
+          updatedAt: new Date().toISOString()
+        }),
+        { historyLabel: `Key ${label}`, statusLine: `Key set to ${label}` }
+      );
+      return `Key set to ${label}`;
+    }
+    case 'duplicateSection':
+      return execDuplicateSection(
+        {
+          startBar: Number(input.startBar),
+          endBar: Number(input.endBar),
+          toBar: Number(input.toBar)
+        },
+        ctx
+      );
+    case 'applyEffect': {
+      const trackId = String(input.trackId ?? '');
+      const effect = String(input.effect ?? '');
+      const payload: { trackId: string; effect: string; params?: Record<string, unknown> } =
+        typeof input.params === 'object' && input.params !== null
+          ? { trackId, effect, params: input.params as Record<string, unknown> }
+          : { trackId, effect };
+      return execApplyEffect(payload, ctx);
+    }
+    case 'muteTrack': {
+      const trackId = String(input.trackId ?? '');
+      const mute = Boolean(input.mute);
+      await ctx.updateProject(
+        (p) => ({
+          ...p,
+          tracks: p.tracks.map((t) => (t.id === trackId ? { ...t, muted: mute } : t)),
+          updatedAt: new Date().toISOString()
+        }),
+        { historyLabel: mute ? 'Mute track' : 'Unmute track', statusLine: mute ? 'Track muted.' : 'Track unmuted.' }
+      );
+      return `Track ${mute ? 'muted' : 'unmuted'}`;
+    }
+    case 'exportStems': {
+      const format =
+        input.format === 'mp3' || input.format === 'flac' || input.format === 'wav' ? input.format : 'wav';
+      return ctx.exportStems(format);
+    }
+    case 'searchWeb':
+      return execWebSearch(String(input.query ?? ''));
+    case 'explainSelection':
+      return execExplainSelection(ctx);
+    default:
+      return `Unknown tool: ${toolName}`;
+  }
+}
+
+export function toolResultsForInvocations(
+  invocations: Array<{ id: string; name: string; input: Record<string, unknown> }>,
+  strings: string[]
+): Anthropic.ToolResultBlockParam[] {
+  return invocations.map((inv, i) => ({
+    type: 'tool_result',
+    tool_use_id: inv.id,
+    content: strings[i] ?? '(no result)'
+  }));
+}

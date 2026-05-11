@@ -24,6 +24,7 @@ interface LibraryState {
   setLibraryOpen: (open: boolean) => void;
   toggleLibrary: () => void;
   loadRecentProjects: () => Promise<void>;
+  removeRecentProjectEntry: (projectId: string) => Promise<void>;
   setProjectBrowserOpen: (open: boolean) => void;
   getMidiPatternNotes: (patternId: string, startBar: number) => MidiNoteEvent[];
   getMidiPattern: (patternId: string) => MidiPattern | undefined;
@@ -275,6 +276,18 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       set({ recentProjects: [] });
     } finally {
       set({ isLoadingRecent: false });
+    }
+  },
+
+  removeRecentProjectEntry: async (projectId: string) => {
+    try {
+      const api = getDesktopApi();
+      const result = await api.project.removeRecent(projectId);
+      if (result.success) {
+        set({ recentProjects: result.data });
+      }
+    } catch {
+      // keep existing list on failure
     }
   },
 

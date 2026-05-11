@@ -1,29 +1,23 @@
-import { FFmpeg } from '@ffmpeg/ffmpeg';
-import ffmpegCoreUrl from '@ffmpeg/core?url';
-import ffmpegWasmUrl from '@ffmpeg/core/wasm?url';
-import ffmpegWorkerUrl from '@ffmpeg/ffmpeg/worker?url';
 import * as Tone from 'tone';
 
 import { defaultInstrumentForTrackType } from '@common/audio';
-import { barsToSeconds, barsToTransportTime, getAudibleTracks, sanitizeExportName } from '@common/audioRender';
+import { barsToSeconds, barsToTransportTime, exportStemFileBase, getAudibleTracks } from '@common/audioRender';
+import { ticksToBars } from '@common/clips';
 import { getProjectLength } from '@common/project';
-import type {
-  ExportProjectResult,
-  ExportRendererRequest,
-  MusicProject,
-  Track
-} from '@common/types';
+import { clipStart0 } from '@common/midiViewLayout';
+import { parseLoudnormInputIntegrated } from '@common/exportLufs';
+import type { ExportProjectResult, ExportRendererRequest, ExportRunFffmpegRequest, MusicProject, Track } from '@common/types';
 import { hasPlayableContent } from '@common/playback';
-import { buildVoiceMap, triggerVoiceAttack, triggerVoiceRelease } from '@/services/audioGraph';
+import { buildVoiceMap, prepareVoiceInstrument, triggerVoiceAttack, triggerVoiceRelease, wireVoicesToDestination } from '@/services/audioGraph';
 
 const SAMPLE_RATE = 44_100;
 const EXPORT_TAIL_SECONDS = 1.5;
+const MASTER_TARGET_LUFS = -14;
 
-let ffmpegInstance: FFmpeg | null = null;
 function requireExporterBridge() {
   const bridge = window.electron?.exporter;
 
-  if (!bridge) {
+  if (!bridge?.writeFile || !bridge.runFfmpegJob) {
     throw new Error('Export renderer bridge is unavailable.');
   }
 
@@ -40,17 +34,19 @@ function progressValue(index: number, total: number, offset: number, span: numbe
   return offset + (index / total) * span;
 }
 
-function activeTracksForExport(project: MusicProject): Track[] {
-  return getAudibleTracks(project).map((track) => ({
-    ...track,
-    instrumentId: track.instrumentId ?? defaultInstrumentForTrackType(track.type)
-  }));
+function floatToInt24(sample: number): number {
+  const clamped = Math.max(-1, Math.min(1, sample));
+  const scaled = clamped < 0 ? clamped * 8_388_608 : clamped * 8_388_607;
+  return Math.round(Math.max(-8_388_608, Math.min(8_388_607, scaled)));
 }
 
-function encodeWav(audioBuffer: AudioBuffer): Uint8Array {
+/** Little-endian WAV, 24-bit PCM, stereo capped to 2ch. */
+function encodeWav24(audioBuffer: AudioBuffer): Uint8Array {
   const channelCount = Math.max(1, Math.min(2, audioBuffer.numberOfChannels));
   const length = audioBuffer.length;
-  const dataSize = length * channelCount * 2;
+  const bitsPerSample = 24;
+  const blockAlign = channelCount * 3;
+  const dataSize = length * blockAlign;
   const buffer = new ArrayBuffer(44 + dataSize);
   const view = new DataView(buffer);
 
@@ -68,9 +64,9 @@ function encodeWav(audioBuffer: AudioBuffer): Uint8Array {
   view.setUint16(20, 1, true);
   view.setUint16(22, channelCount, true);
   view.setUint32(24, audioBuffer.sampleRate, true);
-  view.setUint32(28, audioBuffer.sampleRate * channelCount * 2, true);
-  view.setUint16(32, channelCount * 2, true);
-  view.setUint16(34, 16, true);
+  view.setUint32(28, audioBuffer.sampleRate * blockAlign, true);
+  view.setUint16(32, blockAlign, true);
+  view.setUint16(34, bitsPerSample, true);
   writeString(36, 'data');
   view.setUint32(40, dataSize, true);
 
@@ -80,91 +76,34 @@ function encodeWav(audioBuffer: AudioBuffer): Uint8Array {
   for (let sampleIndex = 0; sampleIndex < length; sampleIndex += 1) {
     for (let channelIndex = 0; channelIndex < channelCount; channelIndex += 1) {
       const sample = channels[channelIndex]?.[sampleIndex] ?? 0;
-      const clamped = Math.max(-1, Math.min(1, sample));
-      view.setInt16(offset, clamped < 0 ? clamped * 0x8000 : clamped * 0x7fff, true);
-      offset += 2;
+      const i24 = floatToInt24(sample);
+
+      view.setUint8(offset, i24 & 0xff);
+      view.setUint8(offset + 1, (i24 >> 8) & 0xff);
+      view.setUint8(offset + 2, (i24 >> 16) & 0xff);
+      offset += 3;
     }
   }
 
   return new Uint8Array(buffer);
 }
 
-async function encodeMasterWav(
-  wavBytes: Uint8Array,
-  onProgress: (message: string, progress?: number) => void
-): Promise<Uint8Array> {
-  const ffmpeg = await getFfmpeg(onProgress);
-
-  await ffmpeg.writeFile('master-input.wav', wavBytes);
-  const exitCode = await ffmpeg.exec([
-    '-i',
-    'master-input.wav',
-    '-af',
-    'loudnorm=I=-14:TP=-1.0:LRA=11',
-    '-codec:a',
-    'pcm_s16le',
-    'master-output.wav'
-  ]);
-
-  if (exitCode !== 0) {
-    throw new Error('FFmpeg could not encode the master WAV.');
-  }
-
-  const outputWav = await ffmpeg.readFile('master-output.wav');
-  await ffmpeg.deleteFile('master-input.wav');
-  await ffmpeg.deleteFile('master-output.wav');
-
-  return outputWav as Uint8Array;
+function activeTracksForExport(project: MusicProject): Track[] {
+  return getAudibleTracks(project).map((track) => ({
+    ...track,
+    instrumentId: track.instrumentId ?? defaultInstrumentForTrackType(track.type)
+  }));
 }
 
-async function getFfmpeg(onProgress: (message: string, progress?: number) => void): Promise<FFmpeg> {
-  if (ffmpegInstance) {
-    return ffmpegInstance;
-  }
-
-  const ffmpeg = new FFmpeg();
-  ffmpeg.on('progress', ({ progress }) => {
-    onProgress('Encoding master...', 0.82 + progress * 0.16);
-  });
-
-  await ffmpeg.load({
-    coreURL: ffmpegCoreUrl,
-    wasmURL: ffmpegWasmUrl,
-    classWorkerURL: ffmpegWorkerUrl
-  });
-
-  ffmpegInstance = ffmpeg;
-  return ffmpeg;
+function tracksWithMidi(tracks: Track[]): Track[] {
+  return tracks.filter((track) => (track.midiData?.clips ?? []).some((clip) => clip.notes.length > 0));
 }
 
-async function encodeMasterMp3(
-  wavBytes: Uint8Array,
-  onProgress: (message: string, progress?: number) => void
-): Promise<Uint8Array> {
-  const ffmpeg = await getFfmpeg(onProgress);
-
-  await ffmpeg.writeFile('master-input.wav', wavBytes);
-  const exitCode = await ffmpeg.exec([
-    '-i',
-    'master-input.wav',
-    '-af',
-    'loudnorm=I=-14:TP=-1.0:LRA=11',
-    '-codec:a',
-    'libmp3lame',
-    '-q:a',
-    '2',
-    'master-output.mp3'
-  ]);
-
-  if (exitCode !== 0) {
-    throw new Error('FFmpeg could not encode the master MP3.');
-  }
-
-  const mp3Bytes = await ffmpeg.readFile('master-output.mp3');
-  await ffmpeg.deleteFile('master-input.wav');
-  await ffmpeg.deleteFile('master-output.mp3');
-
-  return mp3Bytes as Uint8Array;
+function siblingExportPath(absPath: string, fileName: string): string {
+  const sep = absPath.includes('\\') ? '\\' : '/';
+  const dirEnd = Math.max(absPath.lastIndexOf('/'), absPath.lastIndexOf('\\'));
+  const dir = dirEnd >= 0 ? absPath.slice(0, dirEnd) : absPath;
+  return `${dir}${sep}${fileName}`;
 }
 
 async function renderOfflineBuffer(project: MusicProject, tracks: Track[]): Promise<AudioBuffer> {
@@ -179,6 +118,9 @@ async function renderOfflineBuffer(project: MusicProject, tracks: Track[]): Prom
       true
     );
 
+    await Promise.all([...voices.values()].map((voice) => prepareVoiceInstrument(voice)));
+    await wireVoicesToDestination(voices, (Tone.getContext().rawContext as AudioContext).destination);
+
     transport.cancel();
     transport.position = 0;
     transport.bpm.value = project.bpm;
@@ -191,14 +133,17 @@ async function renderOfflineBuffer(project: MusicProject, tracks: Track[]): Prom
       }
 
       for (const clip of track.midiData?.clips ?? []) {
+        const t0 = clipStart0(clip);
         for (const noteEvent of clip.notes) {
+          const attackBars = t0 + ticksToBars(noteEvent.startTick);
+          const releaseBars = attackBars + ticksToBars(noteEvent.durationTicks);
           transport.schedule((time) => {
             triggerVoiceAttack(voice, noteEvent, project.bpm, time);
-          }, barsToTransportTime(noteEvent.time));
+          }, barsToTransportTime(attackBars));
 
           transport.schedule((time) => {
             triggerVoiceRelease(voice, noteEvent, time);
-          }, barsToTransportTime(noteEvent.time + noteEvent.duration));
+          }, barsToTransportTime(releaseBars));
         }
       }
     }
@@ -215,16 +160,36 @@ async function renderOfflineBuffer(project: MusicProject, tracks: Track[]): Prom
   return audioBuffer;
 }
 
-async function writeBinary(
-  jobId: string,
-  suggestedName: string,
-  data: Uint8Array
-): Promise<string> {
+async function writeBinary(jobId: string, suggestedName: string, data: Uint8Array): Promise<string> {
   return exporterBridge.writeFile({
     jobId,
     suggestedName,
     data
   });
+}
+
+async function runJobFfmpeg(jobId: string, argv: string[], unlinkAfter?: string[]) {
+  const request: ExportRunFffmpegRequest = { jobId, argv };
+  if (unlinkAfter && unlinkAfter.length > 0) {
+    request.unlinkAfterSuccess = unlinkAfter;
+  }
+  return exporterBridge.runFfmpegJob(request);
+}
+
+/** Stereo mix normalization (EBU-style target). */
+function loudnormStereoMixArgs(inputPath: string, outputPath: string, codec: 'mp3' | 'wav24' | 'flac'): string[] {
+  const af = `loudnorm=I=${MASTER_TARGET_LUFS}:LRA=11:TP=-1`;
+  const base = ['-y', '-i', inputPath, '-af', af, '-ar', '44100'];
+
+  if (codec === 'mp3') {
+    return [...base, '-c:a', 'libmp3lame', '-b:a', '320k', outputPath];
+  }
+
+  if (codec === 'flac') {
+    return [...base, '-c:a', 'flac', outputPath];
+  }
+
+  return [...base, '-c:a', 'pcm_s24le', outputPath];
 }
 
 async function runExport(request: ExportRendererRequest): Promise<ExportProjectResult> {
@@ -234,44 +199,162 @@ async function runExport(request: ExportRendererRequest): Promise<ExportProjectR
     throw new Error('No clips to export yet. Generate music or add MIDI notes first.');
   }
 
-  const tracks = activeTracksForExport(project).filter((track) =>
-    (track.midiData?.clips ?? []).some((clip) => clip.notes.length > 0)
-  );
+  const audible = activeTracksForExport(project);
+  const mixTracks = tracksWithMidi(audible);
 
-  if (tracks.length === 0) {
-    throw new Error('No audible track data is available for export.');
+  if (!options.master && !options.stems) {
+    throw new Error('Choose stems, stereo mix, or both.');
+  }
+
+  let stemTracks =
+    options.stems && mixTracks.length > 0
+      ? [...mixTracks].sort((a, b) => a.name.localeCompare(b.name))
+      : [];
+
+  const selectedIds = options.selectedTrackIds;
+  if (selectedIds?.length) {
+    const allow = new Set(selectedIds);
+    stemTracks = stemTracks.filter((t) => allow.has(t.id));
+  }
+
+  if (options.stems && stemTracks.length === 0) {
+    throw new Error('No audible track data is available for stem export.');
+  }
+
+  if (options.master && mixTracks.length === 0) {
+    throw new Error('No audible track data is available for the stereo mix.');
   }
 
   const files: string[] = [];
+  let masterMeasuredLufs: number | undefined;
 
   if (options.stems) {
-    for (const [index, track] of tracks.entries()) {
+    const totalStems = stemTracks.length;
+
+    for (const [zeroIndex, track] of stemTracks.entries()) {
       exporterBridge.sendProgress({
         jobId,
         progress: {
           phase: 'rendering_stems',
-          message: `Rendering stem ${index + 1}/${tracks.length}: ${track.name}`,
-          progress: progressValue(index, tracks.length, 0.08, 0.5)
+          message: `Rendering stem ${zeroIndex + 1}/${totalStems}: ${track.name}`,
+          progress: progressValue(zeroIndex, totalStems, 0.06, 0.42),
+          stemTrack: {
+            trackId: track.id,
+            trackName: track.name,
+            index: zeroIndex,
+            total: totalStems,
+            status: 'rendering'
+          }
         }
       });
 
       const stemBuffer = await renderOfflineBuffer(project, [track]);
+      const base = exportStemFileBase(project.name, track.name);
+      const fmt = options.stemFormat ?? 'wav24';
 
-      exporterBridge.sendProgress({
-        jobId,
-        progress: {
-          phase: 'writing_files',
-          message: `Writing ${track.name} stem...`,
-          progress: progressValue(index, tracks.length, 0.2, 0.45)
+      try {
+        if (fmt === 'wav24') {
+          exporterBridge.sendProgress({
+            jobId,
+            progress: {
+              phase: 'writing_files',
+              message: `Writing ${track.name}…`,
+              progress: progressValue(zeroIndex, totalStems, 0.52, 0.12),
+              stemTrack: {
+                trackId: track.id,
+                trackName: track.name,
+                index: zeroIndex,
+                total: totalStems,
+                status: 'encoding'
+              }
+            }
+          });
+
+          const stemPath = await writeBinary(jobId, `${base}.wav`, encodeWav24(stemBuffer));
+          files.push(stemPath);
+
+          exporterBridge.sendProgress({
+            jobId,
+            progress: {
+              phase: 'writing_files',
+              message: `${track.name} done`,
+              progress: progressValue(zeroIndex + 1, totalStems, 0.06, 0.58),
+              stemTrack: {
+                trackId: track.id,
+                trackName: track.name,
+                index: zeroIndex,
+                total: totalStems,
+                status: 'done'
+              }
+            }
+          });
+        } else {
+          const rawName = `${base}-render-${jobId.slice(0, 8)}.wav`;
+          const rawPath = await writeBinary(jobId, rawName, encodeWav24(stemBuffer));
+          const outExt = fmt === 'mp3' ? 'mp3' : 'flac';
+          const outName = `${base}.${outExt}`;
+          const outAbs = siblingExportPath(rawPath, outName);
+
+          exporterBridge.sendProgress({
+            jobId,
+            progress: {
+              phase: fmt === 'mp3' ? 'encoding_mp3' : 'encoding_flac',
+              message: `Encoding ${track.name} (${outExt.toUpperCase()})…`,
+              progress: progressValue(zeroIndex, totalStems, 0.52, 0.1),
+              stemTrack: {
+                trackId: track.id,
+                trackName: track.name,
+                index: zeroIndex,
+                total: totalStems,
+                status: 'encoding'
+              }
+            }
+          });
+
+          const argv =
+            fmt === 'mp3'
+              ? ['-y', '-i', rawPath, '-c:a', 'libmp3lame', '-b:a', '320k', outAbs]
+              : ['-y', '-i', rawPath, '-c:a', 'flac', outAbs];
+
+          const run = await runJobFfmpeg(jobId, argv, [rawPath]);
+          if (run.exitCode !== 0) {
+            throw new Error(run.stderr.trim().slice(-400) || `FFmpeg failed (${run.exitCode}).`);
+          }
+          files.push(outAbs);
+
+          exporterBridge.sendProgress({
+            jobId,
+            progress: {
+              phase: 'writing_files',
+              message: `${track.name} done`,
+              progress: progressValue(zeroIndex + 1, totalStems, 0.06, 0.58),
+              stemTrack: {
+                trackId: track.id,
+                trackName: track.name,
+                index: zeroIndex,
+                total: totalStems,
+                status: 'done'
+              }
+            }
+          });
         }
-      });
-
-      const stemPath = await writeBinary(
-        jobId,
-        `${sanitizeExportName(track.name)}.wav`,
-        encodeWav(stemBuffer)
-      );
-      files.push(stemPath);
+      } catch (e: unknown) {
+        exporterBridge.sendProgress({
+          jobId,
+          progress: {
+            phase: 'writing_files',
+            message: `${track.name} failed`,
+            stemTrack: {
+              trackId: track.id,
+              trackName: track.name,
+              index: zeroIndex,
+              total: totalStems,
+              status: 'error'
+            }
+          }
+        });
+        throw e instanceof Error ? e : new Error(String(e));
+      }
     }
   }
 
@@ -280,80 +363,74 @@ async function runExport(request: ExportRendererRequest): Promise<ExportProjectR
       jobId,
       progress: {
         phase: 'rendering_master',
-        message: 'Rendering full master mix...',
-        progress: 0.7
+        message: 'Rendering stereo mix…',
+        progress: 0.68
       }
     });
 
-    const masterBuffer = await renderOfflineBuffer(project, tracks);
-    const wavBytes = encodeWav(masterBuffer);
+    const masterBuffer = await renderOfflineBuffer(project, mixTracks);
+    const wavBytes = encodeWav24(masterBuffer);
+    const fmt = options.masterFormat ?? 'wav';
+    const masterBase = exportStemFileBase(project.name, 'mix');
 
-    if (options.masterFormat === 'mp3') {
-      const mp3Bytes = await encodeMasterMp3(wavBytes, (message, progress) => {
-        exporterBridge.sendProgress({
-          jobId,
-          progress: {
-            phase: 'encoding_mp3',
-            message,
-            ...(typeof progress === 'number' ? { progress } : {})
-          }
-        });
-      });
+    const rawMixName = `mix-render-${jobId.slice(0, 8)}.wav`;
+    const rawMixPath = await writeBinary(jobId, rawMixName, wavBytes);
 
-      exporterBridge.sendProgress({
-        jobId,
-        progress: {
-          phase: 'writing_files',
-          message: 'Writing MP3 master...',
-          progress: 0.98
-        }
-      });
+    exporterBridge.sendProgress({
+      jobId,
+      progress: {
+        phase: 'normalizing',
+        message: 'Normalizing stereo mix…',
+        progress: 0.82
+      }
+    });
 
-      files.push(await writeBinary(jobId, 'master.mp3', mp3Bytes));
-    } else {
-      exporterBridge.sendProgress({
-        jobId,
-        progress: {
-          phase: 'normalizing',
-          message: 'Normalizing WAV master...',
-          progress: 0.94
-        }
-      });
+    const outExt = fmt === 'mp3' ? 'mp3' : fmt === 'flac' ? 'flac' : 'wav';
+    const suggestedOut = `${masterBase}.${outExt}`;
+    const outPathMix = siblingExportPath(rawMixPath, suggestedOut);
 
-      const normalizedWavBytes = await encodeMasterWav(wavBytes, (message, progress) => {
-        exporterBridge.sendProgress({
-          jobId,
-          progress: {
-            phase: 'encoding_wav',
-            message,
-            ...(typeof progress === 'number' ? { progress } : {})
-          }
-        });
-      });
+    const codec: 'mp3' | 'wav24' | 'flac' = fmt === 'mp3' ? 'mp3' : fmt === 'flac' ? 'flac' : 'wav24';
+    const argv = loudnormStereoMixArgs(rawMixPath, outPathMix, codec);
+    const run = await runJobFfmpeg(jobId, argv, [rawMixPath]);
 
-      files.push(await writeBinary(jobId, 'master.wav', normalizedWavBytes));
+    masterMeasuredLufs = parseLoudnormInputIntegrated(run.stderr);
+
+    if (run.exitCode !== 0) {
+      throw new Error(run.stderr.trim().slice(-400) || `FFmpeg failed (${run.exitCode}).`);
     }
+
+    files.push(outPathMix);
+
+    exporterBridge.sendProgress({
+      jobId,
+      progress: {
+        phase: 'writing_files',
+        message: `Wrote stereo mix (${outExt.toUpperCase()})`,
+        progress: 0.96
+      }
+    });
   }
 
   return {
     success: true,
-    files
+    files,
+    ...(typeof masterMeasuredLufs === 'number' ? { masterMeasuredLufs, masterTargetLufs: MASTER_TARGET_LUFS } : {})
   };
 }
 
 exporterBridge.sendReady();
-exporterBridge.onStart((request) => {
-  // Future: replace with JUCE native rendering for even higher quality / lower-latency offline export.
-  void runExport(request)
+
+exporterBridge.onStart((req) => {
+  void runExport(req)
     .then((result) => {
       exporterBridge.sendComplete({
-        jobId: request.jobId,
+        jobId: req.jobId,
         result
       });
     })
     .catch((error: unknown) => {
       exporterBridge.sendError(
-        request.jobId,
+        req.jobId,
         error instanceof Error ? error.message : 'Export failed unexpectedly.'
       );
     });

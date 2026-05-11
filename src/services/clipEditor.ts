@@ -7,6 +7,7 @@ import type {
   Track
 } from '../common/types';
 import { shiftClipNotes, syncClipFields, trimClipNotes } from '../common/clips';
+import { barsToTicks } from '../common/clips';
 
 const NOTE_TO_SEMITONE: Record<string, number> = {
   C: 0,
@@ -51,10 +52,13 @@ function note(midi: number, time: number, duration: number, velocity: number): M
   return {
     id: crypto.randomUUID(),
     midi,
-    pitch: midiToPitch(midi),
+    pitch: midi,
     time,
     duration,
-    velocity
+    velocity,
+    startTick: barsToTicks(time),
+    durationTicks: Math.max(1, barsToTicks(duration)),
+    channel: 0
   };
 }
 

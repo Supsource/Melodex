@@ -1,12 +1,15 @@
-import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Grid2X2, Pause, Play, Zap } from 'lucide-react';
+import { MelodexLogo } from '@/components/ui/MelodexLogo';
 
 import { buildTimelineSuggestions } from '@common/timelineSuggestions';
+import { clipHasTimelineNotes } from '@common/midiSchedule';
+import { getTrackClipsFromProjectGraph } from '@common/projectGraphClips';
 import { getProjectLength, normalizeArrangement } from '@common/project';
 import { getTimelineRoleBucket, sortTracksForTimeline } from '@common/timelineRoles';
 import { validateArrangementClips } from '@common/timelineValidation';
 import { getTrackClips, shouldDisplayTrack } from '@common/tracks';
-import type { AddTrackRequest, MidiClip, Track, TrackType } from '@common/types';
+import type { AddTrackRequest, MidiClip, MusicProject, Track, TrackType } from '@common/types';
 import { Button } from '@/components/ui/button';
 import { useAppStore } from '@/hooks/useAppStore';
 import { useTimelineStore } from '@/hooks/useTimelineStore';
@@ -22,10 +25,13 @@ import { ZoomController } from './ZoomController';
 import { GridSizeSelector } from './GridSizeSelector';
 import {
   BEATS_PER_BAR,
+  nearestZoomPreset,
+  pixelsPerBar,
+  playheadXPx,
   projectBeatsPerBar,
   PX_PER_BEAT,
   RULER_HEIGHT_PX,
-  snapBar,
+  snapBarWithZoom,
   TIMELINE_MAX_ZOOM,
   TIMELINE_MIN_ZOOM,
   totalTimelineWidth,
@@ -43,6 +49,13 @@ interface TimelinePanelProps {
   isPlaying: boolean;
   onAddClip: (trackId: string, barStart: number) => Promise<void>;
   onMoveClip: (trackId: string, clipId: string, barStart: number, destinationTrackId?: string) => Promise<void>;
+  onMoveClipGroup?: (
+    moves: Array<{ trackId: string; clipId: string; nextBarStart: number; destinationTrackId?: string }>
+  ) => Promise<void>;
+  onDuplicateClipsDelta?: (
+    specs: { trackId: string; clipId: string; originStartBar: number }[],
+    deltaBars: number
+  ) => Promise<void>;
   onPasteClip: (trackId: string, barStart: number) => Promise<void>;
   onPlayPause: () => void;
   onRequestClipAction: (
@@ -57,12 +70,16 @@ interface TimelinePanelProps {
     barStart: number,
     barLength: number
   ) => Promise<void>;
-  onSelectClip: (clipId: string | null, trackId?: string | null) => void;
+  onSelectClip: (
+    clipId: string | null,
+    trackId?: string | null,
+    event?: { shiftKey?: boolean }
+  ) => void;
   onSeek: (bar: number) => void;
   onSplitClip: (trackId: string, clipId: string, splitBar?: number) => Promise<void>;
   onStartFromPrompt: () => void;
   onDropMidiClip?: (patternId: string, trackId: string, barStart: number) => Promise<void>;
-  selectedClipId: string | null;
+  selectedClipIds: ReadonlySet<string>;
   toolsRow?: ReactNode;
 }
 
@@ -81,13 +98,15 @@ interface ResizeState {
 }
 
 interface MoveState {
-  clipId: string;
+  clipSpecs: Array<{ trackId: string; clipId: string; originStartBar: number }>;
   clipLength: number;
   ghostStartBar: number;
   ghostTrackId: string;
   isDragging: boolean;
+  isDuplicate: boolean;
   maxBarStart: number;
   minBarStart: number;
+  primaryClipId: string;
   startBarStart: number;
   startPointerX: number;
   startPointerY: number;
@@ -130,10 +149,10 @@ function persistZoomLevel(value: number): void {
   }
 }
 
-function trackClips(track: Track): MidiClip[] {
-  return getTrackClips(track)
-    .filter((clip) => !(clip.notes.length === 0 && clip.pattern.startsWith('empty-')))
-    .sort((a, b) => a.startBar - b.startBar);
+function trackClips(project: MusicProject | null, track: Track): MidiClip[] {
+  const fromGraph = project ? getTrackClipsFromProjectGraph(project, track) : [];
+  const clips = fromGraph.length > 0 ? fromGraph : getTrackClips(track);
+  return clips.filter(clipHasTimelineNotes).sort((a, b) => a.startBar - b.startBar);
 }
 
 export function TimelinePanel({
@@ -143,6 +162,8 @@ export function TimelinePanel({
   isPlaying,
   onAddClip,
   onMoveClip,
+  onMoveClipGroup,
+  onDuplicateClipsDelta,
   onPasteClip,
   onPlayPause,
   onRequestClipAction,
@@ -152,7 +173,7 @@ export function TimelinePanel({
   onSplitClip,
   onStartFromPrompt,
   onDropMidiClip,
-  selectedClipId,
+  selectedClipIds,
   toolsRow
 }: TimelinePanelProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -165,15 +186,21 @@ export function TimelinePanel({
   const [lastClipCount, setLastClipCount] = useState(0);
   const [hintsOpen, setHintsOpen] = useState(false);
 
-  const zoomLevel = useTimelineStore((state) => state.zoomLevel);
+  const clearClipSelection = useAppStore((s) => s.clearClipSelection);
+  const applyMarqueeClipSelection = useAppStore((s) => s.applyMarqueeClipSelection);
   const setZoomLevel = useTimelineStore((state) => state.setZoomLevel);
+  const zoomLevel = useTimelineStore((state) => state.zoomLevel);
   const scrollX = useTimelineStore((state) => state.scrollX);
   const scrollY = useTimelineStore((state) => state.scrollY);
   const viewportWidth = useTimelineStore((state) => state.viewportWidth);
   const viewportHeight = useTimelineStore((state) => state.viewportHeight);
   const openClipEditor = useTimelineStore((state) => state.openClipEditor);
   const selectedTrackId = useTimelineStore((state) => state.selectedTrackId);
-  const setSelectedTrack = useTimelineStore((state) => state.setSelectedTrack);
+  const setSelectedTrackRaw = useTimelineStore((state) => state.setSelectedTrack);
+  const setSelectedTrack = (trackId: string | null) => {
+    clearClipSelection();
+    setSelectedTrackRaw(trackId);
+  };
   const setViewport = useTimelineStore((state) => state.setViewport);
   const gridSize = useTimelineStore((state) => state.gridSize);
   const focusedSectionId = useTimelineStore((state) => state.focusedSectionId);
@@ -191,6 +218,15 @@ export function TimelinePanel({
 
   const applyZoom = (nextZoom: number) => {
     const safeZoom = clampZoomLevel(nextZoom);
+    const el = scrollRef.current;
+    if (el && currentProject) {
+      const bpb = beatsPerBar;
+      const twNew = totalTimelineWidth(currentProject, safeZoom, timelineBarCount);
+      const playheadXNew = playheadXPx(currentPlayhead, safeZoom, bpb);
+      const center = el.clientWidth / 2;
+      const nextScroll = playheadXNew - center;
+      el.scrollLeft = Math.max(0, Math.min(nextScroll, twNew - el.clientWidth));
+    }
     setZoomLevel(safeZoom);
     persistZoomLevel(safeZoom);
   };
@@ -198,6 +234,47 @@ export function TimelinePanel({
   const tracks = useMemo(
     () => sortTracksForTimeline(currentProject?.tracks.filter(shouldDisplayTrack) ?? []),
     [currentProject]
+  );
+
+  const handleRubberBand = useCallback(
+    (payload: { startX: number; startY: number; endX: number; endY: number; shiftKey: boolean }) => {
+      const scrollEl = scrollRef.current;
+      if (!scrollEl || !currentProject) {
+        return;
+      }
+      const br = scrollEl.getBoundingClientRect();
+      const minX = Math.min(payload.startX, payload.endX);
+      const maxX = Math.max(payload.startX, payload.endX);
+      const barLo = xToBarPosition(minX - br.left + scrollEl.scrollLeft, zoomLevel, beatsPerBar);
+      const barHi = xToBarPosition(maxX - br.left + scrollEl.scrollLeft, zoomLevel, beatsPerBar);
+      const lo = Math.min(barLo, barHi);
+      const hi = Math.max(barLo, barHi);
+      const rowTop = br.top + RULER_HEIGHT_PX;
+      const t0 = Math.max(
+        0,
+        Math.floor((Math.min(payload.startY, payload.endY) - rowTop + scrollEl.scrollTop) / TRACK_ROW_HEIGHT_PX)
+      );
+      const t1 = Math.max(
+        0,
+        Math.floor((Math.max(payload.startY, payload.endY) - rowTop + scrollEl.scrollTop) / TRACK_ROW_HEIGHT_PX)
+      );
+      const tMin = Math.min(t0, t1);
+      const tMax = Math.max(t0, t1);
+      const ids: string[] = [];
+      tracks.forEach((track, idx) => {
+        if (idx < tMin || idx > tMax) {
+          return;
+        }
+        getTrackClips(track).forEach((c) => {
+          const cEnd = c.startBar + c.lengthBars;
+          if (cEnd > lo && c.startBar < hi) {
+            ids.push(c.id);
+          }
+        });
+      });
+      applyMarqueeClipSelection(ids, payload.shiftKey);
+    },
+    [tracks, currentProject, zoomLevel, beatsPerBar, applyMarqueeClipSelection]
   );
 
   const timelineIssues = useMemo(
@@ -210,8 +287,8 @@ export function TimelinePanel({
   );
   const hasTracks = tracks.length > 0;
   const totalClipCount = useMemo(
-    () => tracks.reduce((count, track) => count + getTrackClips(track).filter((c) => !(c.notes.length === 0 && c.pattern.startsWith('empty-'))).length, 0),
-    [tracks]
+    () => tracks.reduce((count, track) => count + trackClips(currentProject, track).length, 0),
+    [tracks, currentProject]
   );
   const projectLength = currentProject ? getProjectLength(currentProject) : 32;
   const arrangement = useMemo(() => currentProject ? normalizeArrangement(currentProject) : [], [currentProject]);
@@ -287,7 +364,7 @@ export function TimelinePanel({
     }
 
     return tracks.map((track) => {
-      let clips = trackClips(track);
+      let clips = trackClips(currentProject, track);
 
       if (resizeState?.trackId === track.id) {
         clips = clips.map((clip) =>
@@ -332,7 +409,7 @@ export function TimelinePanel({
   );
 
   const draggedClipId =
-    (moveState?.isDragging ? moveState.clipId : null) ??
+    (moveState?.isDragging ? moveState.primaryClipId : null) ??
     resizeState?.clipId ??
     null;
 
@@ -341,7 +418,9 @@ export function TimelinePanel({
       return null;
     }
 
-    const sourceClip = tracks.flatMap(trackClips).find((clip) => clip.id === moveState.clipId);
+    const sourceClip = tracks
+      .flatMap((track) => trackClips(currentProject, track))
+      .find((clip) => clip.id === moveState.primaryClipId);
 
     if (!sourceClip) {
       return null;
@@ -355,7 +434,7 @@ export function TimelinePanel({
       barStart: moveState.ghostStartBar,
       barLength: moveState.clipLength
     };
-  }, [moveState, tracks]);
+  }, [currentProject, moveState, tracks]);
 
   useEffect(() => {
     const element = scrollRef.current;
@@ -424,7 +503,7 @@ export function TimelinePanel({
     return () => {
       cancelAnimationFrame(animationFrameId);
     };
-  }, [isPlaying, currentPlayhead, currentProject, timelineWidth, timelineBarCount, viewportWidth]);
+  }, [isPlaying, currentPlayhead, currentProject, timelineWidth, timelineBarCount, viewportWidth, zoomLevel, beatsPerBar]);
 
   useEffect(() => {
     if (!moveState || !currentProject) {
@@ -441,9 +520,9 @@ export function TimelinePanel({
         return;
       }
 
-      const barWidth = timelineWidth / Math.max(timelineBarCount, 1);
+      const barWidth = pixelsPerBar(zoomLevel, beatsPerBar);
       const rawBar = moveState.startBarStart + deltaX / Math.max(barWidth, 1);
-      const snappedBar = snapBar(rawBar, gridSize);
+      const snappedBar = snapBarWithZoom(rawBar, gridSize, zoomLevel, beatsPerBar);
       const ghostStartBar = Math.max(moveState.minBarStart, Math.min(moveState.maxBarStart, snappedBar));
       const viewportTop = scrollRef.current?.getBoundingClientRect().top ?? 0;
       const trackIndex = Math.max(
@@ -467,13 +546,38 @@ export function TimelinePanel({
     };
 
     const handlePointerUp = () => {
-      const isNoOpMove =
-        !moveState.isDragging ||
-        (moveState.ghostStartBar === moveState.startBarStart &&
-        moveState.ghostTrackId === moveState.trackId);
+      const st = moveState;
+      if (!st) {
+        return;
+      }
+      const delta = st.ghostStartBar - st.startBarStart;
+      const trackChanged = st.ghostTrackId !== st.trackId;
+      const moved = st.isDragging && (delta !== 0 || trackChanged);
 
-      if (!isNoOpMove) {
-        void onMoveClip(moveState.trackId, moveState.clipId, moveState.ghostStartBar, moveState.ghostTrackId);
+      if (!moved) {
+        setMoveState(null);
+        return;
+      }
+
+      if (st.isDuplicate) {
+        if (delta !== 0) {
+          void onDuplicateClipsDelta?.(st.clipSpecs, delta);
+        }
+      } else {
+        const moves = st.clipSpecs.map((s) => {
+          const isPrimary = s.clipId === st.primaryClipId;
+          return {
+            trackId: s.trackId,
+            clipId: s.clipId,
+            nextBarStart: s.originStartBar + delta,
+            destinationTrackId: isPrimary ? st.ghostTrackId : s.trackId
+          };
+        });
+        if (onMoveClipGroup && moves.length > 1) {
+          void onMoveClipGroup(moves);
+        } else if (moves[0]) {
+          void onMoveClip(moves[0].trackId, moves[0].clipId, moves[0].nextBarStart, moves[0].destinationTrackId);
+        }
       }
       setMoveState(null);
     };
@@ -485,7 +589,18 @@ export function TimelinePanel({
       window.removeEventListener('pointermove', handlePointerMove);
       window.removeEventListener('pointerup', handlePointerUp);
     };
-  }, [currentProject, gridSize, moveState, onMoveClip, scrollY, timelineBarCount, timelineWidth, tracks]);
+  }, [
+    currentProject,
+    gridSize,
+    moveState,
+    onDuplicateClipsDelta,
+    onMoveClip,
+    onMoveClipGroup,
+    scrollY,
+    tracks,
+    beatsPerBar,
+    zoomLevel
+  ]);
 
   useEffect(() => {
     if (!resizeState || !currentProject) {
@@ -493,19 +608,21 @@ export function TimelinePanel({
     }
 
     const handlePointerMove = (event: PointerEvent) => {
-      const barWidth = timelineWidth / Math.max(timelineBarCount, 1);
+      const barWidth = pixelsPerBar(zoomLevel, beatsPerBar);
       const rawBarDelta = (event.clientX - resizeState.startPointerX) / Math.max(barWidth, 1);
-      const deltaBars = snapBar(rawBarDelta, gridSize);
+      const deltaBars = snapBarWithZoom(rawBarDelta, gridSize, zoomLevel, beatsPerBar);
       const rawPreviewBarStart =
         resizeState.edge === 'start'
           ? resizeState.startBarStart + deltaBars
           : resizeState.startBarStart;
       const previewBarStart = Math.max(resizeState.minBarStart, Math.min(resizeState.maxBarStart, rawPreviewBarStart));
-      const snappedDelta = snapBar(
+      const snappedDelta = snapBarWithZoom(
         resizeState.edge === 'start' 
           ? resizeState.startBarStart - previewBarStart + resizeState.startBarLength
           : resizeState.startBarLength + deltaBars,
-        gridSize
+        gridSize,
+        zoomLevel,
+        beatsPerBar
       );
       const previewBarLength =
         resizeState.edge === 'start'
@@ -546,7 +663,7 @@ export function TimelinePanel({
       window.removeEventListener('pointermove', handlePointerMove);
       window.removeEventListener('pointerup', handlePointerUp);
     };
-  }, [currentProject, gridSize, onResizeClip, resizeState, timelineBarCount, timelineWidth]);
+  }, [currentProject, gridSize, onResizeClip, resizeState, timelineBarCount, timelineWidth, beatsPerBar, zoomLevel]);
 
   useEffect(() => {
     const dismissMenu = () => setContextMenu(null);
@@ -634,9 +751,9 @@ export function TimelinePanel({
             ) : null}
           </div>
           <ZoomController
-            onZoomIn={() => applyZoom(zoomLevel + 0.25)}
-            onZoomOut={() => applyZoom(zoomLevel - 0.25)}
-            zoomLabel={`${zoomLevel.toFixed(2)}x`}
+            onZoomIn={() => applyZoom(nearestZoomPreset(zoomLevel, 1))}
+            onZoomOut={() => applyZoom(nearestZoomPreset(zoomLevel, -1))}
+            zoomLabel={`${zoomLevel.toFixed(2)}×`}
           />
           <BpmField
             bpm={currentProject?.bpm ?? 120}
@@ -707,7 +824,10 @@ export function TimelinePanel({
             {currentProject && !hasTracks ? (
               <div className="absolute inset-0 flex items-center justify-center">
                 <div className="w-full max-w-md rounded-2xl border border-white/8 bg-white/[0.03] p-8 text-center shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]">
-                  <div className="text-[10px] uppercase tracking-[0.28em] text-muted-foreground">
+                  <div className="flex justify-center">
+                    <MelodexLogo size={56} className="text-white/80" />
+                  </div>
+                  <div className="mt-5 text-[10px] uppercase tracking-[0.28em] text-muted-foreground">
                     Empty Arrangement
                   </div>
                   <h3 className="mt-3 font-display text-2xl font-medium text-foreground">
@@ -769,7 +889,7 @@ export function TimelinePanel({
                       beatsPerBar
                     );
                     const barStart = currentProject 
-                      ? Math.max(1, snapBar(rawBar, gridSize))
+                      ? Math.max(1, snapBarWithZoom(rawBar, gridSize, zoomLevel, beatsPerBar))
                       : Math.max(1, Math.round(rawBar));
                     
                     const viewportTop = event.currentTarget.getBoundingClientRect().top;
@@ -810,7 +930,7 @@ export function TimelinePanel({
                         zoomLevel,
                         beatsPerBar
                       );
-                      const nextBar = currentProject ? snapBar(rawBar, gridSize) : Math.max(1, rawBar);
+                      const nextBar = currentProject ? Math.max(1, snapBarWithZoom(rawBar, gridSize, zoomLevel, beatsPerBar)) : Math.max(1, rawBar);
                       onSelectClip(null);
                       userScrolledRef.current = false;
                       onSeek(Math.max(0, Math.round(nextBar - 1)));
@@ -859,7 +979,7 @@ export function TimelinePanel({
                         activeClipId={draggedClipId}
                         ghostClip={ghostClip}
                         ghostTrackId={moveState?.isDragging ? moveState.ghostTrackId : null}
-                        selectedClipId={selectedClipId}
+                        selectedClipIds={selectedClipIds}
                         projectDurationBars={timelineBarCount}
                         tracks={visibleTrackSlice}
                           startIndex={visibleTracks.startIndex}
@@ -872,10 +992,12 @@ export function TimelinePanel({
                           }}
                           onLaneClearSelection={() => onSelectClip(null)}
                           onClipDoubleClick={(trackId, clipId) => {
-                            onSelectClip(clipId, trackId);
+                            onSelectClip(clipId, trackId, {});
                             openClipEditor(clipId, trackId);
                           }}
-                          onClipSelect={onSelectClip}
+                          onClipSelect={(clipId, trackId, ev) =>
+                            onSelectClip(clipId, trackId, { shiftKey: ev.shiftKey })
+                          }
                           onContextMenu={(menuEvent, trackId, clipId, barStart) => {
                             menuEvent.preventDefault();
                             menuEvent.stopPropagation();
@@ -887,6 +1009,7 @@ export function TimelinePanel({
                               ...(typeof barStart === 'number' ? { barStart } : {})
                             });
                           }}
+                          onRubberBand={handleRubberBand}
                           onMoveClipStart={(pointerEvent, trackId, clip, clips) => {
                             if (pointerEvent.button !== 0) {
                               return;
@@ -896,19 +1019,39 @@ export function TimelinePanel({
                               return;
                             }
 
-                            onSelectClip(clip.id, trackId);
+                            if (pointerEvent.shiftKey) {
+                              onSelectClip(clip.id, trackId, { shiftKey: true });
+                            } else if (!selectedClipIds.has(clip.id)) {
+                              onSelectClip(clip.id, trackId, {});
+                            }
                             setContextMenu(null);
+
+                            const clipSpecs =
+                              selectedClipIds.has(clip.id) && selectedClipIds.size > 0
+                                ? tracks
+                                    .flatMap((t) =>
+                                      getTrackClips(t)
+                                        .filter((c) => selectedClipIds.has(c.id))
+                                        .map((c) => ({
+                                          trackId: t.id,
+                                          clipId: c.id,
+                                          originStartBar: c.startBar
+                                        }))
+                                    )
+                                : [{ trackId, clipId: clip.id, originStartBar: clip.startBar }];
 
                             const clipIndex = clips.findIndex((entry) => entry.id === clip.id);
                             const previousClip = clipIndex > 0 ? clips[clipIndex - 1] : undefined;
                             const nextClip = clipIndex >= 0 ? clips[clipIndex + 1] : undefined;
 
                             setMoveState({
-                              clipId: clip.id,
+                              primaryClipId: clip.id,
+                              clipSpecs,
                               clipLength: clip.lengthBars,
                               ghostStartBar: clip.startBar,
                               ghostTrackId: trackId,
                               isDragging: false,
+                              isDuplicate: pointerEvent.altKey,
                               maxBarStart: Math.max(
                                 previousClip ? previousClip.startBar + previousClip.lengthBars : 1,
                                 (nextClip ? nextClip.startBar : timelineBarCount + 1) - clip.lengthBars
@@ -927,7 +1070,7 @@ export function TimelinePanel({
                           onResizeClipStart={(edge, pointerEvent, trackId, clip, clips) => {
                             pointerEvent.preventDefault();
                             pointerEvent.stopPropagation();
-                            onSelectClip(clip.id, trackId);
+                            onSelectClip(clip.id, trackId, {});
                             setContextMenu(null);
 
                             const clipIndex = clips.findIndex((entry) => entry.id === clip.id);
@@ -962,6 +1105,7 @@ export function TimelinePanel({
                         project={currentProject}
                         zoomLevel={zoomLevel}
                         isPlaying={isPlaying}
+                        contentWidthPx={timelineWidth}
                       />
                     </>
                   ) : null}

@@ -13,112 +13,10 @@ import type {
   TrackType
 } from '../common/types';
 import { isEditingPrompt, isExplicitNewSongPrompt } from '../musicEngine/actionValidator';
-import { getInstrumentsByGenre, type InstrumentEntry } from '../musicEngine/instrumentPlanner';
+import { validateAndExpandMusicPlansActions } from './musicPlan';
 
 const GEMINI_MODELS = ['gemini-2.5-flash', 'gemini-2.5-flash-lite'] as const;
 const ANTHROPIC_MODEL = 'claude-3-5-haiku-latest';
-
-const FALLBACK_INSTRUMENTS: Record<MusicStyle, string[]> = {
-  lofi: ['lofi_drums', 'warm_bass', 'rhodes', 'warm_pad', 'lofi_guitar', 'ambient_haze'],
-  hiphop: ['boom_bap_drums', 'sub_bass', 'rhodes', 'motion_pad', 'trap_lead'],
-  cinematic: ['cinematic_drums', 'upright_bass', 'grand_piano', 'cinematic_strings', 'male_choir', 'dark_pad'],
-  bollywood: ['tabla', 'harmonium', 'sitar', 'bansuri', 'velvet_strings', 'tanpura'],
-  edm: ['house_drums', 'future_bass', 'supersaw', 'sidechain_pad', 'riser'],
-  jazz: ['jazz_drums', 'upright_bass', 'grand_piano', 'jazz_guitar', 'jazz_saxophone'],
-  rock: ['rock_drums', 'electric_guitar', 'grand_piano', 'cinematic_brass'],
-  ambient: ['warm_bass', 'glass_pad', 'bansuri', 'evolving_pad', 'space_drone'],
-  world: ['dholak', 'upright_bass', 'acoustic_guitar', 'velvet_strings', 'bansuri', 'ocean_waves']
-};
-
-function recommendedSongTracks(genre: MusicStyle): string[] {
-  const fallback = FALLBACK_INSTRUMENTS[genre] ?? FALLBACK_INSTRUMENTS.lofi;
-  return [...fallback];
-}
-
-function formatTrackFromInstrument(instrument: string, index: number): { instrument: string; role: string } {
-  const allInstruments = [
-    ...getInstrumentsByGenre('bollywood'),
-    ...getInstrumentsByGenre('lofi'),
-    ...getInstrumentsByGenre('hiphop'),
-    ...getInstrumentsByGenre('edm'),
-    ...getInstrumentsByGenre('cinematic'),
-    ...getInstrumentsByGenre('jazz'),
-    ...getInstrumentsByGenre('rock'),
-    ...getInstrumentsByGenre('ambient'),
-    ...getInstrumentsByGenre('world')
-  ];
-  const uniqueInstruments = allInstruments.filter((inst, idx, arr) =>
-    arr.findIndex(i => i.id === inst.id) === idx
-  );
-
-  const instrumentEntry = uniqueInstruments.find(i =>
-    i.id === instrument || i.aliases.some(a => instrument.toLowerCase().includes(a.toLowerCase()))
-  );
-
-  if (instrumentEntry && instrumentEntry.roles.length > 0 && instrumentEntry.roles[0]) {
-    console.log(`[AI Interpreter] formatTrackFromInstrument: "${instrument}" -> role: "${instrumentEntry.roles[0]}"`);
-    return { instrument, role: instrumentEntry.roles[0] };
-  }
-
-  const roleMap: Record<string, string> = {
-    drums: 'rhythm',
-    lofi_drums: 'rhythm',
-    boom_bap_drums: 'rhythm',
-    trap_drums: 'rhythm',
-    house_drums: 'rhythm',
-    cinematic_drums: 'rhythm',
-    rock_drums: 'rhythm',
-    jazz_drums: 'rhythm',
-    percussion: 'rhythm',
-    tabla: 'rhythm',
-    dholak: 'rhythm',
-    bass: 'bass',
-    sub_bass: 'bass',
-    warm_bass: 'bass',
-    upright_bass: 'bass',
-    future_bass: 'bass',
-    piano: 'harmony',
-    rhodes: 'harmony',
-    grand_piano: 'harmony',
-    neo_piano: 'harmony',
-    guitar: 'harmony',
-    acoustic_guitar: 'harmony',
-    electric_guitar: 'harmony',
-    jazz_guitar: 'harmony',
-    lofi_guitar: 'harmony',
-    strings: 'harmony',
-    string_ensemble: 'harmony',
-    cinematic_strings: 'harmony',
-    velvet_strings: 'harmony',
-    pads: 'harmony',
-    warm_pad: 'harmony',
-    motion_pad: 'harmony',
-    sidechain_pad: 'harmony',
-    ambient_pad: 'atmosphere',
-    dark_pad: 'atmosphere',
-    glass_pad: 'atmosphere',
-    evolving_pad: 'atmosphere',
-    ambient_haze: 'atmosphere',
-    lead: 'melody',
-    supersaw: 'melody',
-    trap_lead: 'melody',
-    bell_lead: 'melody',
-    sitar: 'melody',
-    bansuri: 'melody',
-    shehnai: 'melody',
-    jazz_saxophone: 'melody',
-    jazz_trumpet: 'melody',
-    male_choir: 'atmosphere',
-    female_choir: 'atmosphere',
-    tanpura: 'atmosphere',
-    riser: 'atmosphere',
-    space_drone: 'atmosphere',
-    ocean_waves: 'atmosphere',
-    fx: 'atmosphere'
-  };
-
-  return { instrument, role: roleMap[instrument] ?? 'harmony' };
-}
 
 const ACTION_SCHEMA = z.object({
   type: z.enum([
@@ -173,29 +71,57 @@ Music understanding rules:
 - Think like a producer and arranger, not a songwriter chatbot.
 - Understand genre, BPM, key, groove, mood, harmony, dynamics, texture, arrangement arcs, and section lift.
 - Strongly map prompts about verse / chorus / drop / bridge / intro / outro into section-aware actions.
-- Supported sections: intro, verse, chorus, bridge, outro.
-- Supported track types: drums, percussion, bass, piano, pads, lead, strings, guitar, ambient, fx, synth, vocals, other.
-- Supported style values: lofi, hiphop, cinematic.
+- Supported sections: intro, verse, chorus, bridge, outro, build, break.
 - Supported moods: chill, focused, emotional, energetic.
-- Rich parameters are encouraged inside action.parameters when they help generation quality.
+- The MIDI engine translates your plan mechanically — it must not invent harmony if you omit it.
 
-IMPORTANT: DO NOT SPECIFY TRACKS IN create_song
-- The orchestration system automatically generates 15+ tracks based on genre, mood, and intensity.
-- NEVER include a "tracks" or "instruments" array in create_song parameters.
-- ONLY specify musical intent: genre, mood, bpm, key, intensity, progression.
-- The orchestrator handles instrument selection and layering automatically.
-- If the user explicitly requests an instrument (e.g., "add a trumpet solo"), use add_instrument action.
+IMPORTANT — EVERY create_song MUST set parameters.musicPlan (strict JSON validated by the app). Required fields inside musicPlan:
+- tempo (number BPM), key (string, e.g. "A Minor"),
+- genre (string: lofi, hiphop, cinematic, jazz, bollywood, edm, rock, ambient, world — pick one),
+- mood (exactly one of chill | focused | emotional | energetic),
+- optional durationMinutes (number): when the user asks for runtime (e.g. 3–4 minutes, two minutes). If omitted and the sketch is tiny, bar counts are stretched toward ~3 minutes of material at this tempo — still provide a sane section blueprint.
+- structure: ordered array of { "section": "intro|verse|chorus|bridge|outro|build|break", "bars": number, optional "behavior": "minimal|full|groove|empty..." },
+- harmony: { "progression": string[] chord symbols — min length 1, "rhythmPattern": short rhythm label e.g. "syncopated", optional "voicingMotion": "smooth" | "open" | "cluster" (piano chord spacing / voice-leading feel) },
+- optional expressive: { optional "melodicContour": "ascending"|"descending"|"arch"|"wave", "melodicRole": "hook"|"answer"|"counter"|"ambient", "chordToneBias": 0–1, "phraseLengthBars": 2 or 4, "repetitionVsVariation": 0–1 (high = return verse hook in chorus), "dynamicArc": "lift_to_chorus"|"flat"|"crescendo" } — use for memorable, beautiful MIDI (hooks, contour, dynamics).
+- tracks: non-empty array; each element is ONE of:
+    { "type": "drums", optional "pattern" string, optional "density" 0–1 },
+    { "type": "bass", optional "style" string, optional "sync" string (e.g. "kick") },
+    { "type": "chords", optional "voicing" string },
+    { "type": "melody", optional "presence" string, optional "target" string (e.g. "chord tones") }
+Include drums, bass, chords, melody entries when appropriate for the user request — be specific (densities, styles, rhythmic intent).
 
-CORRECT create_song examples:
-{ "type": "create_song", "parameters": { "genre": "bollywood", "mood": "emotional", "bpm": 120, "intensity": 0.9 } }
-{ "type": "create_song", "parameters": { "genre": "lofi", "mood": "chill", "bpm": 85, "progression": ["Am9", "Dm9", "G13", "Cmaj7"] } }
+CORRECT sketch:
+{ "type": "create_song", "parameters": { "musicPlan": {
+  "tempo": 85,
+  "key": "A minor",
+  "genre": "lofi",
+  "mood": "chill",
+  "durationMinutes": 3.5,
+  "structure": [
+    { "section": "intro", "bars": 4, "behavior": "minimal" },
+    { "section": "verse", "bars": 12, "behavior": "groove" },
+    { "section": "chorus", "bars": 12, "behavior": "full" }
+  ],
+  "harmony": { "progression": ["Am9", "Dm9", "G13", "Cmaj7"], "rhythmPattern": "syncopated", "voicingMotion": "smooth" },
+  "expressive": {
+    "melodicContour": "arch",
+    "melodicRole": "hook",
+    "chordToneBias": 0.72,
+    "phraseLengthBars": 4,
+    "repetitionVsVariation": 0.75,
+    "dynamicArc": "lift_to_chorus"
+  },
+  "tracks": [
+    { "type": "drums", "pattern": "boom-bip pocket", "density": 0.55 },
+    { "type": "bass", "style": "groovy", "sync": "kick" },
+    { "type": "chords", "voicing": "jazzy" },
+    { "type": "melody", "presence": "present in verse and chorus", "target": "chord tones" }
+  ]
+} } }
 
-INCORRECT (DO NOT USE):
-{ "type": "create_song", "parameters": { "genre": "bollywood", "tracks": [...] } }
-{ "type": "create_song", "parameters": { "instruments": [...] } }
+Follow-up edits: use modify_section, adjust_track, add_instrument etc. Preserve musicPlan-derived harmony unless user asks for new chords.
 
 Action rules:
-- The orchestrator is the single source of truth for track generation during create_song.
 - Use add_instrument when the user explicitly requests a specific instrument.
 - Do not use Ambient, Pads or Lead, until and unless user asked to use it.
 - Use create_song when the prompt asks to create, build, generate, sketch, start, or make a beat/song/track.
@@ -214,9 +140,7 @@ Action rules:
 - changes must contain 1-5 short bullet-friendly strings that summarize the audible edits.
 - affectedTracks must list the tracks or instruments that will change.
 - affectedBars must be a concrete list of bar numbers when they are knowable from the current arrangement. Use an empty array only if the exact bars are genuinely unclear.
-- Prefer expressive generation parameters such as:
-  - progression: ["Am9", "Dm9", "G13", "Cmaj7"]
-  - chordProgression: ["Am9", "Dm9", "G13", "Cmaj7"]
+- For edits (not create_song), prefer expressive parameters such as:
   - chordStyle: "jazzy voicings with 7ths and 9ths"
   - harmonicStyle: "jazzy"
   - intensity: 0.82
@@ -640,78 +564,8 @@ function detectKey(prompt: string, fallback: string): string {
   return `${tonic.toUpperCase()} ${mode[0]?.toUpperCase() ?? ''}${mode.slice(1).toLowerCase()}`;
 }
 
-function buildRichLofiProgression(prompt: string, key: string): string[] {
-  const lowered = prompt.toLowerCase();
-  const normalizedKey = key.toLowerCase();
-
-  if (lowered.includes('jazzy')) {
-    if (normalizedKey.includes('a minor')) {
-      return ['Am9', 'Dm9', 'G13', 'Cmaj7'];
-    }
-
-    if (normalizedKey.includes('c major')) {
-      return ['Cmaj7', 'E7#9', 'Am9', 'D13'];
-    }
-  }
-
-  if (lowered.includes('emotional')) {
-    return normalizedKey.includes('minor')
-      ? ['Am7', 'Fmaj7', 'Cmaj7', 'G6']
-      : ['Cmaj7', 'G/B', 'Am7', 'Fmaj7'];
-  }
-
-  return normalizedKey.includes('minor')
-    ? ['Am7', 'Dm7', 'G7', 'Cmaj7']
-    : ['Cmaj7', 'Am7', 'Dm7', 'G7'];
-}
-
-function buildDrumPattern(style: MusicStyle, mood: 'chill' | 'focused' | 'emotional' | 'energetic', prompt: string) {
-  const lowered = prompt.toLowerCase();
-  const swing = style === 'lofi' ? 0.14 : style === 'hiphop' ? 0.08 : 0.02;
-
-  if (style === 'cinematic') {
-    return {
-      kick: [0, 2.5],
-      snare: [1.5, 3.5],
-      hat: [0, 1, 2, 3],
-      swing
-    };
-  }
-
-  if (lowered.includes('punchier') || mood === 'energetic') {
-    return {
-      kick: [0, 1.5, 2.75, 3.25],
-      snare: [1, 3],
-      hat: [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5],
-      ghostSnare: [2.875],
-      swing
-    };
-  }
-
-  return {
-    kick: [0, 1.75, 2.75],
-    snare: [1, 3],
-    hat: [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5],
-    ghostSnare: [3.25],
-    swing
-  };
-}
-
 function toJsonRecord(value: Record<string, unknown>): Record<string, JsonValue> {
   return value as Record<string, JsonValue>;
-}
-
-function hasDropKeywords(prompt: string): boolean {
-  const lowered = prompt.toLowerCase();
-  return lowered.includes('beat drop') || lowered.includes('build and drop') || lowered.includes(' drop');
-}
-
-function hasTrack(project: MusicProject, type: TrackType): boolean {
-  return project.tracks.some((track) => (
-    track.type === type ||
-    (type === 'pads' && track.type === 'synth') ||
-    (type === 'lead' && track.type === 'vocals')
-  ));
 }
 
 function instrumentExists(project: MusicProject, intent: InstrumentIntent): boolean {
@@ -847,25 +701,36 @@ function enforceInstrumentIntent(prompt: string, currentProject: MusicProject, r
     actions = actions.map((a, i) => i === createSongIndex ? updatedAction : a);
     createSongAction = updatedAction;
 
+    const useAiMusicPlan = createSongAction.parameters.useAiMusicPlan === true;
+
     if (instrumentMode === 'exclusive' && allowedInstruments.length > 0) {
       console.log('[InstrumentInterpreter] EXCLUSIVE MODE - forcing exclusive tracks:', allowedInstruments);
-      const exclusiveTracks = allowedInstruments.map(type => ({ instrument: type, role: 'harmony' }));
+      const exclusiveTracks = allowedInstruments.map((type) => ({ instrument: type, role: 'harmony' }));
       createSongAction.parameters = {
         ...createSongAction.parameters,
         tracks: exclusiveTracks
       };
       console.log('[InstrumentInterpreter] Set exclusive tracks:', JSON.stringify(exclusiveTracks));
-    } else if (!hasExplicitTracks) {
-      console.log('[InstrumentInterpreter] No tracks in create_song, adding default tracks for genre:', genre);
-      const defaultTracks = recommendedSongTracks(genre).map((instrument, index) =>
-        formatTrackFromInstrument(instrument, index)
-      );
-      createSongAction.parameters = {
-        ...createSongAction.parameters,
-        tracks: defaultTracks
-      };
-      console.log('[InstrumentInterpreter] Added default tracks:', JSON.stringify(defaultTracks));
-    } else {
+    } else if (useAiMusicPlan) {
+      if (instrumentIntent.length > 0) {
+        const melodyHit = instrumentIntent.find((intent) => intent.role === 'melody');
+        const harmonyHit = instrumentIntent.find((intent) => intent.role !== 'melody');
+        const melodyAppend = melodyHit?.style.trim();
+        createSongAction.parameters = {
+          ...createSongAction.parameters,
+          ...(melodyAppend
+            ? {
+              melodyIdea: [typeof createSongAction.parameters.melodyIdea === 'string' ? createSongAction.parameters.melodyIdea : '', melodyAppend]
+                .filter(Boolean)
+                .join(' · ')
+            }
+            : {}),
+          ...(harmonyHit && typeof createSongAction.parameters.chordStyle !== 'string'
+            ? { chordStyle: harmonyHit.style }
+            : {})
+        };
+      }
+    } else if (hasExplicitTracks) {
       const coreTracks = buildCoreTrackPlan(instrumentIntent, prompt);
       createSongAction.parameters = {
         ...createSongAction.parameters,
@@ -1155,6 +1020,19 @@ function normalizeParsedResponse(
     
     return normalizedAction;
   });
+
+  validateAndExpandMusicPlansActions(actions);
+
+  const thinkingAction = actions.find(
+    (a) => a.type === 'create_song' && typeof a.parameters.thinkingSummary === 'string'
+  );
+  const thinkingSummary =
+    thinkingAction?.type === 'create_song' && typeof thinkingAction.parameters.thinkingSummary === 'string'
+      ? thinkingAction.parameters.thinkingSummary
+      : undefined;
+
+  console.log('[AI Interpreter] Expanded musicPlans for create_song actions (validated).');
+
   const response: AIResponse = {
     actions,
     affectedBars: uniqueNumbers(parsed.affectedBars ?? inferAffectedBars(actions, currentProject)),
@@ -1162,7 +1040,8 @@ function normalizeParsedResponse(
     changes: uniqueStrings(parsed.changes ?? inferChanges(actions)),
     explanation: parsed.explanation.trim() || inferExplanation(actions),
     provider,
-    model
+    model,
+    ...(thinkingSummary ? { thinkingSummary } : {})
   };
 
   console.log(
@@ -1170,299 +1049,6 @@ function normalizeParsedResponse(
   );
 
   return response;
-}
-
-function fallbackInterpretPrompt(prompt: string, currentProject: MusicProject, warnings: string[] = []): AIResponse {
-  const lowered = prompt.toLowerCase();
-  const actions: MusicAction[] = [];
-  const section = detectSection(prompt);
-  const trackType = detectTrackType(prompt);
-  const genre = detectGenre(prompt);
-  const mood = detectMood(prompt);
-  const bpm = detectBpm(prompt, currentProject.bpm);
-  const key = detectKey(prompt, currentProject.key);
-  const safeEditMode = currentProject.tracks.length > 0;
-  const asksForCreation = !safeEditMode && (isExplicitNewSongPrompt(prompt) || (!isEditingPrompt(prompt) && (
-    lowered.includes('create') ||
-    lowered.includes('make a') ||
-    lowered.includes('build ') ||
-    lowered.includes('generate') ||
-    lowered.includes('start ') ||
-    lowered.includes('beat') ||
-    lowered.includes('song') ||
-    lowered.includes('track')
-  )));
-
-  const isExclusive = detectExclusivityIntent(prompt);
-  const requestedInstrument = detectInstrumentFromPrompt(prompt);
-  
-  console.log('[FallbackInterpreter] Exclusivity check:');
-  console.log('  Prompt:', prompt);
-  console.log('  Is exclusive:', isExclusive);
-  console.log('  Requested instrument:', requestedInstrument);
-  console.log("Instrument mode:", isExclusive ? 'exclusive' : 'additive');
-  console.log("Allowed instruments:", isExclusive && requestedInstrument ? [requestedInstrument] : undefined);
-
-  if (asksForCreation) {
-    const progression = buildRichLofiProgression(prompt, key);
-    const instrumentMode: 'exclusive' | 'additive' = isExclusive ? 'exclusive' : 'additive';
-    const hasAllowedInstruments = isExclusive && requestedInstrument;
-    
-    const createSongAction: MusicAction = {
-      type: 'create_song',
-      parameters: toJsonRecord({
-        genre,
-        bpm,
-        key,
-        mood,
-        lengthBars: currentProject.durationBars,
-        harmonicStyle: lowered.includes('jazzy') ? 'jazzy' : 'standard',
-        arrangementIntent: section ? `feature-${section}` : 'full-song',
-        progression,
-        chordStyle: lowered.includes('jazzy') ? 'jazzy voicings with 7ths and 9ths' : 'warm diatonic voicings',
-        drumPattern: buildDrumPattern(genre, mood, prompt),
-        bassStyle: lowered.includes('jazzy') ? 'root note with chromatic passing tones' : 'laid-back root and fifth groove',
-        padStyle: genre === 'lofi' ? 'slow attack tape pad' : genre === 'hiphop' ? 'warm supporting synth bed' : 'wide sustained texture',
-        tracks: hasAllowedInstruments
-          ? [{ instrument: requestedInstrument!, role: 'harmony' }]
-          : recommendedSongTracks(genre).map((instrument, index) => formatTrackFromInstrument(instrument, index)),
-        velocityProfile: {
-          drums: lowered.includes('punchier') ? [0.92, 0.78, 0.64] : [0.84, 0.7, 0.56],
-          chords: [0.62, 0.56, 0.5],
-          bass: [0.76, 0.62]
-        },
-        melodyIdea: lowered.includes('jazzy')
-          ? 'short dusty top-line with descending chord extensions'
-          : 'minimal motif that leaves space for the groove'
-      }),
-      instrumentMode,
-      ...(hasAllowedInstruments ? { allowedInstruments: [requestedInstrument!] } : {}),
-      reasoning: 'The prompt asks for a fresh arrangement plan.'
-    };
-    
-    actions.push(createSongAction);
-  }
-
-  if (!asksForCreation && (lowered.includes('add a bridge') || lowered.includes('add bridge'))) {
-    actions.push({
-      type: 'add_section',
-      parameters: toJsonRecord({
-        sectionType: 'bridge',
-        length: 8,
-        after: 'chorus'
-      }),
-      reasoning: 'The prompt adds a new arrangement section.'
-    });
-  }
-
-  if (!asksForCreation && (lowered.includes('second chorus') || lowered.includes('add another chorus'))) {
-    actions.push({
-      type: 'add_section',
-      parameters: toJsonRecord({
-        sectionType: 'chorus',
-        length: 8,
-        after: 'chorus'
-      }),
-      reasoning: 'The prompt requests another chorus section.'
-    });
-  }
-
-  if (!asksForCreation && (lowered.includes('repeat the verse') || lowered.includes('double the intro') || lowered.includes('repeat verse'))) {
-    actions.push({
-      type: 'duplicate_section',
-      parameters: toJsonRecord({
-        section: lowered.includes('intro') ? 'intro' : 'verse'
-      }),
-      reasoning: 'The prompt requests a repeated section.'
-    });
-  }
-
-  if (!asksForCreation && (lowered.includes('extend the song') || lowered.includes('longer chorus') || lowered.includes('extend chorus'))) {
-    actions.push({
-      type: lowered.includes('song') ? 'add_section' : 'extend_section',
-      parameters: toJsonRecord(
-        lowered.includes('song')
-          ? {
-            sectionType: 'chorus',
-            length: 8,
-            after: 'chorus'
-          }
-          : {
-            section: 'chorus',
-            length: 4
-          }
-      ),
-      reasoning: 'The prompt asks for a longer arrangement structure.'
-    });
-  }
-
-  if (!safeEditMode && !asksForCreation && (lowered.includes('tempo') || lowered.includes('bpm')) && bpm !== currentProject.bpm) {
-    actions.push({
-      type: 'change_tempo',
-      parameters: toJsonRecord({ bpm }),
-      reasoning: 'The prompt explicitly changes tempo.'
-    });
-  }
-
-  if (!safeEditMode && !asksForCreation && (lowered.includes('key') || lowered.includes('minor') || lowered.includes('major')) && key !== currentProject.key) {
-    actions.push({
-      type: 'change_key',
-      parameters: toJsonRecord({ key }),
-      reasoning: 'The prompt explicitly changes key.'
-    });
-  }
-
-  if (lowered.includes('add ') || lowered.includes('bring in')) {
-    const requestedTrack = trackType ?? (lowered.includes('chord') ? 'piano' : 'strings');
-    actions.push({
-      type: 'add_instrument',
-      parameters: toJsonRecord({
-        trackType: requestedTrack,
-        ...(section ? { section } : {}),
-        mood,
-        texture: lowered.includes('emotional') ? 'expressive' : lowered.includes('texture') ? 'atmospheric' : 'supportive',
-        padStyle: requestedTrack === 'strings' ? 'bowed emotional lift' : requestedTrack === 'pads' ? 'slow attack tape pad' : undefined
-      }),
-      reasoning: 'The prompt asks for a new arrangement layer.'
-    });
-  }
-
-  if (
-    lowered.includes('punchier') ||
-    lowered.includes('more emotional') ||
-    lowered.includes('jazzy') ||
-    lowered.includes('warmer') ||
-    lowered.includes('bigger')
-  ) {
-    const requestedTrack =
-      trackType ??
-      (lowered.includes('punchier') ? 'drums' : lowered.includes('jazzy') ? 'piano' : lowered.includes('emotional') ? 'strings' : 'pads');
-
-    actions.push({
-      type: safeEditMode ? 'modify_section' : 'adjust_track',
-      parameters: toJsonRecord({
-        trackType: requestedTrack,
-        ...(section ? { section } : {}),
-        intensity: lowered.includes('punchier') ? 0.96 : lowered.includes('bigger') ? 0.88 : lowered.includes('emotional') ? 0.78 : 0.74,
-        noteDensity: lowered.includes('punchier') ? 0.88 : lowered.includes('jazzy') ? 0.68 : 0.56,
-        harmonicStyle: lowered.includes('jazzy') ? 'jazzy' : 'standard',
-        register: lowered.includes('emotional') ? 'high' : requestedTrack === 'bass' ? 'low' : 'mid',
-        drumPattern: requestedTrack === 'drums' ? buildDrumPattern(genre, lowered.includes('punchier') ? 'energetic' : mood, prompt) : undefined,
-        velocityProfile: requestedTrack === 'drums'
-          ? { drums: lowered.includes('punchier') ? [0.96, 0.8, 0.66] : [0.82, 0.68, 0.52] }
-          : requestedTrack === 'piano'
-            ? { chords: [0.66, 0.58, 0.52] }
-            : undefined,
-        bassStyle: requestedTrack === 'bass' ? 'support root with passing motion' : undefined,
-        ...(safeEditMode && requestedTrack === 'drums'
-          ? {
-            velocityDelta: lowered.includes('punchier') ? 0.14 : 0.08,
-            densityDelta: lowered.includes('punchier') ? 0.14 : 0.08,
-            punchier: true
-          }
-          : {})
-      }),
-      reasoning: 'The prompt requests a character change in an existing part.'
-    });
-  }
-
-  if (safeEditMode && hasDropKeywords(prompt)) {
-    actions.push({
-      type: 'modify_section',
-      parameters: toJsonRecord({
-        section: section ?? 'chorus',
-        drop: true
-      }),
-      reasoning: 'The prompt requests a beat-drop style sectional edit.'
-    });
-  }
-
-  if (section && (lowered.includes('chorus') || lowered.includes('verse') || lowered.includes('bridge') || lowered.includes('drop'))) {
-    actions.push({
-      type: 'modify_section',
-      parameters: toJsonRecord({
-        section,
-        ...(trackType ? { trackType } : {}),
-        intensity: lowered.includes('lift') || lowered.includes('bigger') ? 0.9 : mood === 'energetic' ? 0.84 : 0.72,
-        noteDensity: lowered.includes('less busy') ? 0.38 : lowered.includes('punchier') ? 0.72 : 0.6,
-        mood,
-        ...(safeEditMode && trackType === 'drums'
-          ? {
-            velocityDelta: lowered.includes('punchier') ? 0.14 : 0.08,
-            densityDelta: lowered.includes('punchier') ? 0.12 : 0.06
-          }
-          : {})
-      }),
-      reasoning: 'The prompt targets a specific arrangement section.'
-    });
-  }
-
-  if (actions.length === 0) {
-    if (!safeEditMode && (currentProject.tracks.length === 0 || asksForCreation)) {
-      actions.push({
-        type: 'create_song',
-        parameters: toJsonRecord({
-          genre,
-          bpm,
-          key,
-          mood,
-          lengthBars: currentProject.durationBars,
-          harmonicStyle: lowered.includes('jazzy') ? 'jazzy' : 'standard',
-          tracks: recommendedSongTracks(genre).map((instrument, index) => formatTrackFromInstrument(instrument, index))
-        }),
-        reasoning: 'Defaulting to a full-song command because the prompt describes a musical direction.'
-      });
-    } else {
-      const targetTracks: TrackType[] = lowered.includes('drum') ? ['drums'] : ['piano'];
-      for (const t of targetTracks) {
-        if (hasTrack(currentProject, t)) {
-          actions.push({
-            type: 'modify_section',
-            parameters: toJsonRecord({
-              trackType: t,
-              ...(section ? { section } : {}),
-              intensity: lowered.includes('punchier') || lowered.includes('energy') ? 0.9 : 0.75,
-              velocityDelta: lowered.includes('punchier') ? 0.12 : 0.06,
-              densityDelta: lowered.includes('punchier') ? 0.1 : 0.04
-            }),
-            reasoning: `Adjusting ${t} to match editing intent without destroying the project.`
-          });
-        }
-      }
-
-      // Complete fallback
-      if (actions.length === 0) {
-        actions.push({
-          type: 'modify_section',
-          parameters: toJsonRecord({
-            ...(section ? { section } : {}),
-            ...(trackType ? { trackType } : {}),
-            intensity: lowered.includes('energy') ? 0.9 : 0.75,
-            velocityDelta: lowered.includes('punchier') ? 0.1 : undefined,
-            densityDelta: lowered.includes('punchier') ? 0.08 : undefined,
-            ...(hasDropKeywords(prompt) ? { drop: true, section: section ?? 'chorus' } : {})
-          }),
-          reasoning: 'Interpreted as a general section intensity modification.'
-        });
-      }
-    }
-  }
-
-  const warningSummary = warnings.length > 0 ? `\n\nFallback note: ${warnings.join(' ')}` : '';
-
-  return {
-    provider: 'fallback',
-    model: 'rule-based',
-    warnings,
-    actions,
-    changes: inferChanges(actions),
-    affectedTracks: inferAffectedTracks(actions, currentProject),
-    affectedBars: inferAffectedBars(actions, currentProject),
-    explanation:
-      ((actions.length > 1
-        ? `Generated a ${genre} arrangement plan with ${actions.length} focused steps, including ${buildRichLofiProgression(prompt, key).join(' - ')} and a more musical groove blueprint.`
-        : `Generated a focused ${genre} plan built around ${buildRichLofiProgression(prompt, key).join(' - ')}.`) || inferExplanation(actions)) + warningSummary
-  };
 }
 
 async function tryAnthropic(prompt: string, currentProject: MusicProject): Promise<ProviderResult> {
@@ -1475,7 +1061,7 @@ async function tryAnthropic(prompt: string, currentProject: MusicProject): Promi
   const client = new Anthropic({ apiKey });
   const response = await client.messages.create({
     model: ANTHROPIC_MODEL,
-    max_tokens: 900,
+    max_tokens: 8192,
     system: SYSTEM_PROMPT,
     messages: [{ role: 'user', content: buildPromptContext(prompt, currentProject) }]
   });
@@ -1698,13 +1284,11 @@ export async function interpretPrompt(prompt: string, currentProject: MusicProje
   }
 
   if (errors.length === 0) {
-    errors.push('No AI API key found. Add GEMINI_API_KEY to prefer Gemini 2.5 Flash, or ANTHROPIC_API_KEY to use Anthropic.');
+    errors.push('No AI API key found. Set GEMINI_API_KEY and/or ANTHROPIC_API_KEY in .env.');
   }
 
-  if (availableProviderCount > 0) {
-    console.warn('[AI Interpreter] Falling back to rule-based planning', errors);
-    return enforceInstrumentIntent(prompt, currentProject, fallbackInterpretPrompt(prompt, currentProject, errors));
-  }
-
-  return enforceInstrumentIntent(prompt, currentProject, fallbackInterpretPrompt(prompt, currentProject, errors));
+  console.error('[AI Interpreter] All LLM providers failed or no keys:', errors.join(' | '));
+  throw new Error(`AI failed to interpret prompt. ${errors.join(' ')}`);
 }
+
+export { buildProjectSnapshot, clipCountForTrack, DAW_TOOLS, inferScaleFromKey } from '../common/aiCopilotShared';

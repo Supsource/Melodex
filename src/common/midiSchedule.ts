@@ -1,37 +1,78 @@
+import { healMidiNoteTimingForClip, ticksToBars } from './clips';
 import { clipStart0 } from './midiViewLayout';
-import type { Clip, MidiNoteEvent } from './types';
+import { getClipLength } from './project';
+import type { Clip, MidiClip, MidiNoteEvent } from './types';
 
 /** Aligns with `clipVisibleNotes` / clip editor visibility (half-open clip window on the timeline bar axis). */
 const CLIP_TIME_EPS = 1e-4;
 
-export type TimelineClipPick = Pick<Clip, 'startBar' | 'barStart' | 'lengthBars' | 'barLength'>;
+export type TimelineClipPick = Pick<Clip, 'startBar' | 'barStart' | 'lengthBars' | 'barLength' | 'length'>;
 
 /**
  * True iff the note onset lies inside the clip’s timeline bounds [clipStart0, clipStart0 + lengthBars).
  */
-export function isMidiNoteAudibleInClip(clip: TimelineClipPick, note: Pick<MidiNoteEvent, 'time'>): boolean {
+export function isMidiNoteAudibleInClip(
+  clip: TimelineClipPick,
+  note: Pick<MidiNoteEvent, 'startTick'> & Partial<Pick<MidiNoteEvent, 'time'>>
+): boolean {
   const t0 = clipStart0(clip);
-  const t1 = t0 + clip.lengthBars;
-  return note.time >= t0 - CLIP_TIME_EPS && note.time < t1 - CLIP_TIME_EPS;
+  const t1 = t0 + getClipLength(clip);
+  const healed =
+    typeof note.startTick === 'number' && Number.isFinite(note.startTick)
+      ? healMidiNoteTimingForClip(note as MidiNoteEvent, clip)
+      : note;
+  const onset =
+    typeof healed.startTick === 'number' && Number.isFinite(healed.startTick)
+      ? t0 + ticksToBars(healed.startTick)
+      : typeof healed.time === 'number' && Number.isFinite(healed.time)
+        ? healed.time
+        : Number.NaN;
+  if (!Number.isFinite(onset)) {
+    return false;
+  }
+  return onset >= t0 - CLIP_TIME_EPS && onset < t1 - CLIP_TIME_EPS;
 }
 
 /**
- * Timeline bar positions for transport scheduling: attack at `note.time`, release clamped so the note doesn’t extend past the clip end.
+ * Timeline bar positions for transport scheduling: attack/release derived from PPQ ticks + clip placement.
  * Returns null if the note should not sound for this clip.
  */
 export function attackReleaseBarsInClipWindow(
   clip: TimelineClipPick,
-  note: Pick<MidiNoteEvent, 'time' | 'duration'>
+  note: Pick<MidiNoteEvent, 'startTick' | 'durationTicks'> & Partial<Pick<MidiNoteEvent, 'time' | 'duration'>>
 ): { attackBars: number; releaseBars: number } | null {
-  if (!isMidiNoteAudibleInClip(clip, note)) {
+  const healed =
+    typeof note.startTick === 'number' && Number.isFinite(note.startTick)
+      ? healMidiNoteTimingForClip(note as MidiNoteEvent, clip)
+      : note;
+  if (!isMidiNoteAudibleInClip(clip, healed)) {
     return null;
   }
-  const t1 = clipStart0(clip) + clip.lengthBars;
-  const attackBars = note.time;
-  const naturalEnd = note.time + note.duration;
+  const t0 = clipStart0(clip);
+  const t1 = t0 + getClipLength(clip);
+  const attackBars =
+    typeof healed.startTick === 'number' && Number.isFinite(healed.startTick)
+      ? t0 + ticksToBars(healed.startTick)
+      : (healed.time ?? Number.NaN);
+  const naturalEnd =
+    typeof healed.durationTicks === 'number' && Number.isFinite(healed.durationTicks)
+      ? attackBars + ticksToBars(healed.durationTicks)
+      : typeof healed.duration === 'number' && Number.isFinite(healed.duration)
+        ? attackBars + healed.duration
+        : Number.NaN;
+  if (!Number.isFinite(attackBars) || !Number.isFinite(naturalEnd)) {
+    return null;
+  }
   const releaseBars = Math.min(naturalEnd, t1);
   if (releaseBars <= attackBars + CLIP_TIME_EPS) {
     return null;
   }
   return { attackBars, releaseBars };
+}
+
+/** True if the clip has at least one valid note whose onset lies inside the clip window (same rule as the piano roll / audio schedule). */
+export function clipHasTimelineNotes(clip: MidiClip): boolean {
+  return clip.notes.some((n) =>
+    isMidiNoteAudibleInClip(clip, n as Pick<MidiNoteEvent, 'startTick'> & Partial<Pick<MidiNoteEvent, 'time'>>)
+  );
 }

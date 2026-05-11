@@ -6,6 +6,8 @@ export interface MasterBus {
   makeupGain: GainNode;
   softClipper: WaveShaperNode;
   finalGain: GainNode;
+  /** Parallel tap off the soft clipper for metering (not in series with final gain makeup). */
+  meterTap: GainNode;
   connectFrom(node: AudioNode): AudioNode;
   dispose(): void;
 }
@@ -46,10 +48,15 @@ export function createMasterBus(context?: AudioContext): MasterBus {
   const finalGain = audioContext.createGain();
   finalGain.gain.value = 0.8;
 
+  const meterTap = audioContext.createGain();
+  meterTap.gain.value = 1;
+
   input.connect(compressor);
   compressor.connect(makeupGain);
   makeupGain.connect(softClipper);
   softClipper.connect(finalGain);
+  softClipper.connect(meterTap);
+  finalGain.connect(audioContext.destination);
 
   const connectFrom = (node: AudioNode): AudioNode => {
     node.connect(input);
@@ -62,6 +69,7 @@ export function createMasterBus(context?: AudioContext): MasterBus {
     makeupGain.disconnect();
     softClipper.disconnect();
     finalGain.disconnect();
+    meterTap.disconnect();
   };
 
   return {
@@ -70,6 +78,7 @@ export function createMasterBus(context?: AudioContext): MasterBus {
     makeupGain,
     softClipper,
     finalGain,
+    meterTap,
     connectFrom,
     dispose
   };

@@ -1,10 +1,18 @@
 import * as Tone from 'tone';
 
 import { defaultInstrumentForTrackType } from '@common/audio';
-import { barsToSeconds, barsToTransportTime } from '@common/audioRender';
-import { getProjectLength } from '@common/project';
+import {
+  barsToSeconds,
+  barsToTransportTime,
+  barsToTransportTimeWithMeter,
+  beatsPerBarFromProject,
+  clamp,
+  dbToGain
+} from '@common/audioRender';
+import { getClipLength, getProjectLength } from '@common/project';
 import { attackReleaseBarsInClipWindow } from '@common/midiSchedule';
 import { clipStart0, filterValidNotes } from '@common/midiViewLayout';
+import { getTrackClips } from '@common/tracks';
 import type {
   AudioEngineMode,
   AudioInstrumentId,
@@ -13,10 +21,12 @@ import type {
   MusicProject,
   Track
 } from '@common/types';
-import { getToneTransport, resumeNativeAudioContext } from '../../audio/engine/audioContext';
+import { getMasterBus } from '../audio/masterBus';
+import type { DynamicTrackFxChain } from '../audio/effectsChain';
+import { getNativeAudioContext, getToneTransport, resumeNativeAudioContext } from '../../audio/engine/audioContext';
 import { instrumentManager } from '../../audio/engine/instrumentManager';
 import { transportPositionToBars } from '@common/timeCoordinates';
-import { buildVoiceMap, disposeVoice, prepareVoiceInstrument, triggerVoiceAttack, triggerVoiceRelease, type TrackVoice } from './audioGraph';
+import { buildVoiceMap, disposeVoice, prepareVoiceInstrument, triggerVoiceAttack, triggerVoiceRelease, wireVoicesToMasterBus, type TrackVoice } from './audioGraph';
 import { getDesktopApi } from '../lib/ipc';
 
 function voiceMode(voices: Iterable<TrackVoice>): AudioEngineMode {
@@ -72,6 +82,14 @@ class AudioEngine {
 
   private loadToken = 0;
 
+  private transportWatchdogId: number | null = null;
+
+  private scheduledCallbackCounter = 0;
+
+  private masterAnalyserL: AnalyserNode | null = null;
+
+  private masterAnalyserR: AnalyserNode | null = null;
+
   private clearErrorState(): AudioPlaybackState {
     const { error: _error, ...nextState } = this.state;
     return nextState;
@@ -86,16 +104,28 @@ class AudioEngine {
   }
 
   private calculateTrackGain(track: Track, project: MusicProject): number {
-    if (track.muted) {
-      return 0;
-    }
-
     const hasSolo = project.tracks.some((t) => t.solo);
-    if (hasSolo && !track.solo) {
+    console.log('[AudioEngine] calculateTrackGain:', {
+      trackName: track.name,
+      muted: track.muted,
+      solo: track.solo,
+      hasSolo: hasSolo,
+      volume: track.volume
+    });
+
+    if (track.muted) {
+      console.log('[AudioEngine] Track is muted, gain = 0');
       return 0;
     }
 
-    return 1;
+    if (hasSolo && !track.solo) {
+      console.log('[AudioEngine] Track not soloed while others are, gain = 0');
+      return 0;
+    }
+
+    const gain = Math.max(track.volume ?? 0, 0.15);
+    console.log('[AudioEngine] Track gain:', gain);
+    return gain;
   }
 
   private async buildTrackVoices(project: MusicProject): Promise<Map<string, TrackVoice>> {
@@ -107,6 +137,15 @@ class AudioEngine {
     return buildVoiceMap(project, tracks);
   }
 
+  private async buildSingleTrackVoice(project: MusicProject, track: Track): Promise<TrackVoice | null> {
+    const resolved: Track = {
+      ...track,
+      instrumentId: this.resolveTrackInstrument(track)
+    };
+    const voices = await buildVoiceMap(project, [resolved]);
+    return voices.get(track.id) ?? null;
+  }
+
   private async buildPreferredVoices(project: MusicProject): Promise<Map<string, TrackVoice>> {
     return this.buildTrackVoices(project);
   }
@@ -114,9 +153,16 @@ class AudioEngine {
   private syncPlayhead(project: MusicProject): void {
     this.clearPlayheadInterval();
     const endBar = this.clipPreviewEndBars ?? getProjectLength(project);
+    let clipPreviewPublishStride = 0;
 
     const tick = () => {
       if (this.transport.state !== 'started') {
+        // Clip preview calls syncPlayhead before transport.start(); poll only while the transport
+        // is fully stopped (not paused). Polling through pause() would spin RAF forever and can
+        // starve the main thread, which breaks AudioWorklet / clip preview output on some builds.
+        if (this.clipPreview !== null && this.transport.state !== 'paused') {
+          this.playheadRafId = requestAnimationFrame(tick);
+        }
         return;
       }
 
@@ -132,21 +178,20 @@ class AudioEngine {
         return;
       }
 
-      this.publish({
-        ...this.state,
-        currentPlayhead,
-        currentTimeSeconds,
-        isPlaying: true
-      });
-
-      if (this.transport.state === 'started') {
-        this.playheadRafId = requestAnimationFrame(tick);
+      const isClipPreview = Boolean(this.clipPreview);
+      if (!isClipPreview || ++clipPreviewPublishStride % 2 === 0) {
+        this.publish({
+          ...this.state,
+          currentPlayhead,
+          currentTimeSeconds,
+          isPlaying: true
+        });
       }
+
+      this.playheadRafId = requestAnimationFrame(tick);
     };
 
-    if (this.transport.state === 'started') {
-      this.playheadRafId = requestAnimationFrame(tick);
-    }
+    this.playheadRafId = requestAnimationFrame(tick);
   }
 
   private clearPlayheadInterval(): void {
@@ -160,6 +205,34 @@ class AudioEngine {
     }
   }
 
+  private startTransportWatchdog(tag: string): void {
+    this.stopTransportWatchdog();
+    this.transportWatchdogId = window.setInterval(() => {
+      console.log('[AudioEngine][TransportWatchdog]', {
+        tag,
+        state: this.transport.state,
+        position: this.transport.position,
+        seconds: this.transport.seconds
+      });
+    }, 250);
+  }
+
+  private stopTransportWatchdog(): void {
+    if (this.transportWatchdogId !== null) {
+      window.clearInterval(this.transportWatchdogId);
+      this.transportWatchdogId = null;
+    }
+  }
+
+  private logTransportStop(reason: string): void {
+    console.warn('[AudioEngine] transport.stop()', {
+      reason,
+      stateBefore: this.transport.state,
+      positionBefore: this.transport.position,
+      secondsBefore: this.transport.seconds
+    });
+  }
+
   private publish(state: AudioPlaybackState): void {
     const { clipPreviewClipId: _dropped, ...base } = state;
     this.state = {
@@ -170,6 +243,7 @@ class AudioEngine {
   }
 
   private disposeVoices(): void {
+    console.warn('[AudioEngine] disposeVoices()', { count: this.voices.size });
     this.voices.forEach((voice) => {
       disposeVoice(voice);
     });
@@ -177,7 +251,9 @@ class AudioEngine {
   }
 
   private disposeAudioPlayers(): void {
+    console.warn('[AudioEngine] disposeAudioPlayers()', { count: this.audioPlayers.size });
     this.audioPlayers.forEach((player) => {
+      console.warn('[AudioEngine] player.dispose()');
       player.dispose();
     });
     this.audioPlayers.clear();
@@ -263,7 +339,9 @@ class AudioEngine {
   }
 
   private cancelScheduledEvents(): void {
+    console.warn('[AudioEngine] cancelScheduledEvents()', { count: this.scheduledEventIds.length });
     for (const eventId of this.scheduledEventIds) {
+      console.warn('[AudioEngine] transport.clear(eventId)', { eventId });
       this.transport.clear(eventId);
     }
 
@@ -274,13 +352,16 @@ class AudioEngine {
     this.loadToken += 1;
     this.clipPreview = null;
     this.clipPreviewEndBars = null;
+    this.logTransportStop('clear');
     this.transport.stop();
     this.cancelScheduledEvents();
     this.disposeVoices();
     this.disposeAudioPlayers();
     this.audioBufferCache.clear();
+    console.warn('[AudioEngine] instrumentManager.stopAll(true) from clear');
     void instrumentManager.stopAll(true);
     this.clearPlayheadInterval();
+    this.stopTransportWatchdog();
 
     this.publish({
       ...this.clearErrorState(),
@@ -294,6 +375,22 @@ class AudioEngine {
   }
 
   private async scheduleProject(project: MusicProject, voices: Map<string, TrackVoice>, disposeAndResetVoices: boolean = true): Promise<void> {
+    const { useAppStore } = await import('../hooks/useAppStore');
+    const live = useAppStore.getState().currentProject;
+    if (live && live.id === project.id) {
+      project = live;
+      this.currentProject = live;
+    }
+
+    console.log('[AUDIO] scheduling project, tracks:', project.tracks.length);
+    for (const t of project.tracks) {
+      const clips = getTrackClips(t);
+      console.log(`[AUDIO]   track "${t.name}": ${clips.length} clips`);
+      for (const c of clips) {
+        console.log(`[AUDIO]     clip "${c.id}": ${c.notes?.length ?? 0} notes`);
+      }
+    }
+
     console.log('[AudioEngine] Scheduling notes for project:', project.name, {
       id: project.id,
       tracks: project.tracks.length,
@@ -303,12 +400,14 @@ class AudioEngine {
     const resumePlayback = this.transport.state === 'started';
     const resumeSeconds = this.transport.seconds;
 
+    this.logTransportStop('scheduleProject:before-reschedule');
     this.transport.stop();
     this.cancelScheduledEvents();
     
     if (disposeAndResetVoices) {
       this.disposeVoices();
-      void instrumentManager.stopAll(true);
+      console.warn('[AudioEngine] instrumentManager.stopAll(true) from scheduleProject');
+      await instrumentManager.stopAll(true);
     }
 
     this.transport.bpm.value = project.bpm;
@@ -363,19 +462,41 @@ class AudioEngine {
       }
 
       let trackNoteCount = 0;
-      for (const clip of track.midiData?.clips ?? []) {
+      for (const clip of getTrackClips(track)) {
         for (const noteEvent of filterValidNotes(clip.notes)) {
           const windowed = attackReleaseBarsInClipWindow(clip, noteEvent);
           if (!windowed) {
             continue;
           }
           const { attackBars, releaseBars } = windowed;
+          if (totalNotesScheduled < 3) {
+            console.log('[Schedule] computed attackBars', {
+              track: track.name,
+              clip: clip.id,
+              notePitch: noteEvent.pitch,
+              noteTime: noteEvent.time,
+              noteStartTick: noteEvent.startTick,
+              noteDurationTicks: noteEvent.durationTicks,
+              clipStartBar: clip.startBar,
+              computedAttackBars: attackBars,
+              computedReleaseBars: releaseBars,
+              transportAttack: barsToTransportTime(attackBars)
+            });
+          }
           const attackEventId = this.transport.schedule((time) => {
-            triggerVoiceAttack(voice, noteEvent, project.bpm, time, trackGain);
+            try {
+              triggerVoiceAttack(voice, noteEvent, project.bpm, time, trackGain);
+            } catch (err) {
+              console.error('[Schedule] attack failed', err);
+            }
           }, barsToTransportTime(attackBars));
 
           const releaseEventId = this.transport.schedule((time) => {
-            triggerVoiceRelease(voice, noteEvent, time);
+            try {
+              triggerVoiceRelease(voice, noteEvent, time);
+            } catch (err) {
+              console.error('[Schedule] release failed', err);
+            }
           }, barsToTransportTime(releaseBars));
 
           this.scheduledEventIds.push(attackEventId, releaseEventId);
@@ -387,6 +508,36 @@ class AudioEngine {
       if (trackNoteCount > 0) {
         trackNoteCounts[track.name] = trackNoteCount;
       }
+      const bassLike =
+        track.type === 'bass' ||
+        track.type === 'sub_bass' ||
+        track.type === 'synth_bass' ||
+        /\bbass\b/i.test(track.name);
+      if (bassLike) {
+        const introClips = getTrackClips(track)
+          .filter((c) => c.section === 'intro')
+          .sort((a, b) => a.startBar - b.startBar);
+        const introTiles = introClips.map((c) => {
+          const vals = filterValidNotes(c.notes);
+          let windowed = 0;
+          for (const noteEvent of vals) {
+            if (attackReleaseBarsInClipWindow(c, noteEvent)) {
+              windowed += 1;
+            }
+          }
+          return {
+            id: `${c.id.slice(0, 8)}…`,
+            startBar: c.startBar,
+            lengthBars: getClipLength(c),
+            raw: vals.length,
+            windowed
+          };
+        });
+        console.log(
+          `[MidiPipeline] audioEngine:scheduled | "${track.name}" (${track.type}) notes=${trackNoteCount}`,
+          introTiles.length > 0 ? { introTiles } : {}
+        );
+      }
     }
 
     console.log('[AudioEngine] Scheduling summary:', {
@@ -394,6 +545,13 @@ class AudioEngine {
       totalNotesScheduled,
       trackNoteCounts
     });
+
+    if (totalNotesScheduled === 0 && this.voices.size > 0) {
+      console.warn('[AudioEngine] WARNING: No notes scheduled despite having voices — check clip/note data');
+    }
+
+    await Promise.all([...this.voices.values()].map((voice) => prepareVoiceInstrument(voice)));
+    await wireVoicesToMasterBus(this.voices);
 
     const boundedSeconds = Math.min(
       Math.max(0, resumeSeconds),
@@ -403,6 +561,7 @@ class AudioEngine {
 
     if (resumePlayback) {
       this.transport.start();
+      this.startTransportWatchdog('scheduleProject-resume');
     }
 
     this.syncPlayhead(project);
@@ -545,24 +704,35 @@ class AudioEngine {
     try {
       await this.init();
 
+      await Tone.start();
+      if (Tone.context.state !== 'running') {
+        await resumeNativeAudioContext();
+      }
+
+      const { useAppStore } = await import('../hooks/useAppStore');
+      const live = useAppStore.getState().currentProject;
+      if (live && (!this.currentProject || live.id === this.currentProject.id)) {
+        this.currentProject = live;
+      }
+
+      // Cancel any active clip preview and reload the full project
       if (this.clipPreview && this.currentProject) {
         this.clearPlayheadInterval();
         this.clipPreview = null;
         this.clipPreviewEndBars = null;
+        this.logTransportStop('play:cancel-clip-preview');
         this.transport.stop();
         this.cancelScheduledEvents();
         this.disposeAudioPlayers();
         this.disposeVoices();
-        void instrumentManager.stopAll(true);
+        await instrumentManager.stopAll(true);
         await this.loadProject(this.currentProject);
       }
 
+      // Already playing — nothing to do
       if (this.transport.state === 'started') {
         return;
       }
-
-      this.transport.stop();
-      console.log('[AudioEngine] Stopped transport before play, previous state:', this.transport.state);
 
       if (!this.currentProject) {
         console.warn('[AudioEngine] No project loaded');
@@ -573,121 +743,49 @@ class AudioEngine {
       const hasAudio = this.currentProject.tracks.some(
         (t) => t.source && ((t.midiData?.clips?.length ?? 0) > 0 || (t.clips?.length ?? 0) > 0)
       );
-      const audioTracksCount = this.currentProject.tracks.filter(
-        (t) => t.source && ((t.midiData?.clips?.length ?? 0) > 0 || (t.clips?.length ?? 0) > 0)
-      ).length;
-
-      console.log('[AudioEngine] Playback check:', { hasMidi, hasAudio, audioTracksCount });
-      
-      console.log('[AudioEngine] Track details:');
-      for (const track of this.currentProject.tracks) {
-        const first = track.midiData?.clips?.[0] ?? track.clips?.[0];
-        console.log(`  - ${track.name}: source=${!!track.source}, clips=${track.clips?.length ?? 0}, midiClips=${track.midiData?.clips?.length ?? 0}, muted=${track.muted}, solo=${track.solo}, volume=${track.volume}`);
-        if (first) {
-          console.log(`    clip[0]: startBar=${first.startBar}, lengthBars=${first.lengthBars}`);
-        }
-      }
-      
-      console.log('[AudioEngine] Existing audio players:', [...this.audioPlayers.keys()]);
-      console.log('[AudioEngine] Cached audio buffers:', [...this.audioBufferCache.keys()]);
 
       if (!hasMidi && !hasAudio) {
         console.warn('[AudioEngine] No clips or notes to play');
         return;
       }
 
-      console.info('[AudioEngine] Preparing voices for playback', {
-        voiceCount: this.voices.size,
-        currentPlayhead: this.getPlayheadBars()
-      });
-
       this.publish({
         ...this.clearErrorState(),
         isLoadingVoices: true
       });
 
+      // Ensure voice instruments are ready and wired to master bus
       await Promise.all(
         [...this.voices.values()].map(async (voice) => {
           await prepareVoiceInstrument(voice);
         })
       );
+      await wireVoicesToMasterBus(this.voices);
 
+      // Ensure audio context is running
       const context = await resumeNativeAudioContext();
-
-      if (audioTracksCount > 0 && this.currentProject) {
-        this.cancelScheduledEvents();
-        this.transport.bpm.value = this.currentProject.bpm;
-        this.transport.position = 0;
-        console.log('[AudioEngine] Set transport BPM to:', this.currentProject.bpm);
-        console.log('[AudioEngine] Reset transport position to 0, current position:', this.transport.position);
-        console.log('[AudioEngine] Re-scheduling audio tracks for resume');
-        
-        for (const track of this.currentProject.tracks) {
-          if (track.source && ((track.midiData?.clips?.length ?? 0) > 0 || (track.clips?.length ?? 0) > 0)) {
-            console.log(`[AudioEngine] Processing audio track: ${track.name}, source: ${track.source}`);
-            
-            if (this.audioPlayers.has(track.id)) {
-              const oldPlayer = this.audioPlayers.get(track.id);
-              oldPlayer?.dispose();
-              console.log(`[AudioEngine] Disposed old player for: ${track.name}`);
-            }
-            
-            const clip = track.midiData?.clips?.[0] ?? track.clips?.[0];
-            if (clip) {
-              console.log(`[AudioEngine] Getting audio buffer for: ${track.name}, source: ${track.source}`);
-              const buffer = await this.getAudioBuffer(track.source);
-              if (buffer) {
-                console.log(`[AudioEngine] Buffer loaded for: ${track.name}, duration: ${buffer.duration}s`);
-                const toneBuffer = new Tone.ToneAudioBuffer(buffer);
-                const player = new Tone.Player(toneBuffer);
-                
-                console.log(`[AudioEngine] ToneAudioBuffer loaded: ${toneBuffer.loaded}, player loaded: ${player.loaded}`);
-                
-                const trackGain = this.calculateTrackGain(track, this.currentProject);
-                const finalGain = trackGain * track.volume;
-                console.log(`[AudioEngine] Gain calculation: trackGain=${trackGain}, trackVolume=${track.volume}, finalGain=${finalGain}`);
-                const gainNode = new Tone.Gain(finalGain);
-                player.connect(gainNode);
-                gainNode.toDestination();
-
-                const startSeconds = barsToSeconds(clip.startBar - 1, this.currentProject.bpm);
-                const durationSeconds = barsToSeconds(clip.lengthBars, this.currentProject.bpm);
-                const transportTime = barsToTransportTime(clip.startBar);
-                
-                console.log(`[AudioEngine] Scheduling: startSeconds=${startSeconds}, durationSeconds=${durationSeconds}, transportTime=${transportTime}`);
-
-                const startEventId = this.transport.schedule((time) => {
-                  console.log(`[AudioEngine] Scheduled event fired for: ${track.name}, time: ${time}`);
-                  player.start(time, startSeconds, durationSeconds);
-                }, transportTime);
-
-                this.scheduledEventIds.push(startEventId);
-                this.audioPlayers.set(track.id, player);
-                console.log('[AudioEngine] Re-scheduled audio track:', track.name);
-              } else {
-                console.error(`[AudioEngine] Failed to load buffer for: ${track.name}`);
-              }
-            } else {
-              console.error(`[AudioEngine] No clip found for: ${track.name}`);
-            }
-          }
-        }
-      } else {
-        console.log('[AudioEngine] No audio tracks to reschedule, audioTracksCount:', audioTracksCount);
-      }
 
       console.info('[AudioEngine] Starting transport', {
         contextState: context.state,
+        transportState: this.transport.state,
         transportSeconds: this.transport.seconds,
-        transportPosition: this.transport.position,
         transportBpm: this.transport.bpm.value,
-        audioTracks: audioTracksCount
+        voicesCount: this.voices.size,
+        scheduledEvents: this.scheduledEventIds.length
       });
 
-      await Tone.start();
-      console.info('[AudioEngine] Tone context state:', Tone.context.state);
-
+      // Start transport (events were already scheduled by loadProject → scheduleProject)
       this.transport.start();
+      this.startTransportWatchdog('play');
+      this.syncPlayhead(this.currentProject);
+
+      if ((this.transport.state as string) !== 'started') {
+        console.error('[AudioEngine] CRITICAL: Transport failed to start!', {
+          transportState: this.transport.state,
+          contextState: Tone.context.state
+        });
+      }
+
       this.publish({
         ...this.clearErrorState(),
         isPlaying: true,
@@ -715,8 +813,11 @@ class AudioEngine {
       return;
     }
 
+    this.clearPlayheadInterval();
+
     for (const player of this.audioPlayers.values()) {
       try {
+        console.warn('[AudioEngine] player.stop() from pause');
         player.stop();
         console.log('[AudioEngine] Stopped audio player');
       } catch (e) {
@@ -726,7 +827,9 @@ class AudioEngine {
 
     this.transport.pause();
     console.log('[AudioEngine] Transport paused, new state:', this.transport.state);
+    console.warn('[AudioEngine] instrumentManager.stopAll(true) from pause');
     void instrumentManager.stopAll(true);
+    this.stopTransportWatchdog();
     this.publish({
       ...this.state,
       isPlaying: false
@@ -735,8 +838,11 @@ class AudioEngine {
 
   stop(): void {
     this.clearPlayheadInterval();
+    this.logTransportStop('stop');
     this.transport.stop();
+    console.warn('[AudioEngine] instrumentManager.stopAll(true) from stop');
     void instrumentManager.stopAll(true);
+    this.stopTransportWatchdog();
     if (this.clipPreview && this.currentProject) {
       this.clipPreview = null;
       this.clipPreviewEndBars = null;
@@ -806,6 +912,12 @@ class AudioEngine {
   }
 
   private async rescheduleWithCurrentState(): Promise<void> {
+    const { useAppStore } = await import('../hooks/useAppStore');
+    const live = useAppStore.getState().currentProject;
+    if (live && this.currentProject && live.id === this.currentProject.id) {
+      this.currentProject = live;
+    }
+
     if (!this.currentProject) {
       return;
     }
@@ -828,13 +940,43 @@ class AudioEngine {
   }
 
   seek(bar: number): void {
-    const targetBar = Math.max(0, Math.min(bar, this.currentProject ? getProjectLength(this.currentProject) : bar));
-    this.transport.position = `${Math.floor(targetBar)}:0:0`;
+    if (!this.currentProject) {
+      return;
+    }
+    const project = this.currentProject;
+    const maxBar = getProjectLength(project);
+    const targetBar = clamp(bar, 0, Math.max(0, maxBar));
+    const bpb = beatsPerBarFromProject(project);
+    this.transport.position = barsToTransportTimeWithMeter(targetBar, bpb);
+    const seconds = barsToSeconds(targetBar, project.bpm);
     this.publish({
       ...this.state,
       currentPlayhead: targetBar,
-      currentTimeSeconds: barsToSeconds(targetBar, this.currentProject?.bpm ?? 120)
+      currentTimeSeconds: seconds
     });
+    if (this.transport.state === 'started') {
+      this.syncPlayhead(project);
+    }
+  }
+
+  /**
+   * Update per-track gain/pan on live voices (no reschedule). Use when only mixer fields change.
+   */
+  syncTrackMixerFromProject(project: MusicProject): void {
+    for (const track of project.tracks) {
+      const voice = this.voices.get(track.id);
+      if (!voice) {
+        continue;
+      }
+      const routeGain = this.calculateTrackGain(track, project);
+      const linear = clamp(dbToGain(track.volume), 0.05, 1.5);
+      const combined = clamp(routeGain * linear, 0.001, 2);
+      voice.velocityScale = clamp(routeGain * linear, 0.05, 1.5);
+      voice.voiceGain.gain.value = combined;
+      if (voice.panNode) {
+        voice.panNode.pan.value = clamp(track.pan, -1, 1);
+      }
+    }
   }
 
   getPlayheadBars(): number {
@@ -845,13 +987,16 @@ class AudioEngine {
   dispose(): void {
     this.loadToken += 1;
     this.currentProject = null;
+    this.logTransportStop('dispose');
     this.transport.stop();
     this.cancelScheduledEvents();
     this.disposeVoices();
     this.disposeAudioPlayers();
     this.audioBufferCache.clear();
+    console.warn('[AudioEngine] instrumentManager.stopAll(true) from dispose');
     void instrumentManager.stopAll(true);
     this.clearPlayheadInterval();
+    this.stopTransportWatchdog();
 
     this.publish({
       isReady: false,
@@ -885,13 +1030,16 @@ class AudioEngine {
     }
     this.clearPlayheadInterval();
     this.clipPreview = { trackId: track.id, clipId: clip.id };
-    this.clipPreviewEndBars = Math.max(0.0001, clip.lengthBars);
+    const clipLenBars = getClipLength(clip);
+    this.clipPreviewEndBars = Math.max(0.0001, clipLenBars);
 
+    this.logTransportStop('startClipPreview');
     this.transport.stop();
     this.cancelScheduledEvents();
     this.disposeAudioPlayers();
     this.disposeVoices();
-    void instrumentManager.stopAll(true);
+    console.warn('[AudioEngine] instrumentManager.stopAll(true) from startClipPreview');
+    await instrumentManager.stopAll(true);
 
     this.currentProject = project;
     this.transport.bpm.value = project.bpm;
@@ -899,13 +1047,19 @@ class AudioEngine {
     this.applyTransportLoopInternal(project);
     this.transport.loop = false;
 
-    const allVoices = await this.buildTrackVoices(project);
-    const voice = allVoices.get(track.id);
-    for (const [id, v] of allVoices) {
-      if (id !== track.id) {
-        disposeVoice(v);
-      }
+    const trackGain = this.calculateTrackGain(track, project);
+    if (trackGain <= 0) {
+      this.clipPreview = null;
+      this.clipPreviewEndBars = null;
+      this.publish({
+        ...this.state,
+        error: 'This track is muted or inactive while another track is soloed.',
+        isPlaying: false
+      });
+      return;
     }
+
+    const voice = await this.buildSingleTrackVoice(project, track);
     if (!voice) {
       this.clipPreview = null;
       this.clipPreviewEndBars = null;
@@ -918,44 +1072,69 @@ class AudioEngine {
     }
     this.voices.set(track.id, voice);
     await prepareVoiceInstrument(voice);
+    await wireVoicesToMasterBus(new Map([[track.id, voice]]));
 
     const t0 = clipStart0(clip);
-    const trackGain = 1;
+    let scheduledAny = false;
     for (const note of filterValidNotes(clip.notes)) {
-      const relStart = note.time - t0;
-      if (relStart < -0.0001) {
+      const windowed = attackReleaseBarsInClipWindow(clip, note);
+      if (!windowed) {
         continue;
       }
-      if (relStart > clip.lengthBars + 0.01) {
+      const attackLocal = windowed.attackBars - t0;
+      const releaseLocal = Math.min(windowed.releaseBars - t0, clipLenBars);
+      if (releaseLocal <= attackLocal + 1e-6) {
         continue;
       }
-      const startAt = Math.max(0, relStart);
-      const endRel = Math.min(startAt + note.duration, clip.lengthBars);
       const attackEventId = this.transport.schedule(
         (time) => {
-          triggerVoiceAttack(voice, note, project.bpm, time, trackGain);
+          try {
+            triggerVoiceAttack(voice, note, project.bpm, time, trackGain);
+          } catch (err) {
+            console.error('SCHEDULE CALLBACK FAILED (clip-preview-attack)', err);
+          }
         },
-        barsToTransportTime(startAt)
+        barsToTransportTime(attackLocal)
       );
       const releaseEventId = this.transport.schedule(
         (time) => {
-          triggerVoiceRelease(voice, note, time);
+          try {
+            triggerVoiceRelease(voice, note, time);
+          } catch (err) {
+            console.error('SCHEDULE CALLBACK FAILED (clip-preview-release)', err);
+          }
         },
-        barsToTransportTime(endRel)
+        barsToTransportTime(releaseLocal)
       );
       this.scheduledEventIds.push(attackEventId, releaseEventId);
+      scheduledAny = true;
+    }
+    if (!scheduledAny) {
+      this.clipPreview = null;
+      this.clipPreviewEndBars = null;
+      this.disposeVoices();
+      console.warn('[AudioEngine] instrumentManager.stopAll(true) from startClipPreview empty schedule');
+      void instrumentManager.stopAll(true);
+      this.publish({
+        ...this.state,
+        error: 'No playable notes in this clip for preview.',
+        isPlaying: false
+      });
+      return;
     }
     if (this.clipPreview) {
       const endEventId = this.transport.schedule(
         () => {
           void this.finishClipPreviewNaturalEnd();
         },
-        barsToTransportTime(clip.lengthBars)
+        barsToTransportTime(clipLenBars)
       );
       this.scheduledEventIds.push(endEventId);
     }
+    await resumeNativeAudioContext();
     this.syncPlayhead(project);
     this.transport.start();
+    this.startTransportWatchdog('clip-preview');
     this.publish({
       ...this.clearErrorState(),
       isReady: true,
@@ -976,12 +1155,54 @@ class AudioEngine {
         await prepareVoiceInstrument(voice);
       })
     );
+    await wireVoicesToMasterBus(this.voices);
+    await resumeNativeAudioContext();
     this.transport.start();
     this.syncPlayhead(this.currentProject!);
     this.publish({
       ...this.clearErrorState(),
       isPlaying: true
     });
+  }
+
+  ensureMasterMeters(): void {
+    if (this.masterAnalyserL && this.masterAnalyserR) {
+      return;
+    }
+    const ctx = getNativeAudioContext();
+    const bus = getMasterBus();
+    const split = ctx.createChannelSplitter(2);
+    const l = ctx.createAnalyser();
+    const r = ctx.createAnalyser();
+    l.fftSize = 256;
+    r.fftSize = 256;
+    l.smoothingTimeConstant = 0.8;
+    r.smoothingTimeConstant = 0.8;
+    bus.meterTap.connect(split);
+    split.connect(l, 0, 0);
+    split.connect(r, 1, 0);
+    this.masterAnalyserL = l;
+    this.masterAnalyserR = r;
+  }
+
+  getTrackMeters(trackId: string): { l: AnalyserNode; r: AnalyserNode } | null {
+    const v = this.voices.get(trackId);
+    if (!v?.meterAnalyserL || !v?.meterAnalyserR) {
+      return null;
+    }
+    return { l: v.meterAnalyserL, r: v.meterAnalyserR };
+  }
+
+  getMasterMeters(): { l: AnalyserNode; r: AnalyserNode } | null {
+    this.ensureMasterMeters();
+    if (!this.masterAnalyserL || !this.masterAnalyserR) {
+      return null;
+    }
+    return { l: this.masterAnalyserL, r: this.masterAnalyserR };
+  }
+
+  getTrackFxChain(trackId: string): DynamicTrackFxChain | null {
+    return this.voices.get(trackId)?.fxChain ?? null;
   }
 
   private async finishClipPreviewNaturalEnd(): Promise<void> {
@@ -991,11 +1212,14 @@ class AudioEngine {
     this.clearPlayheadInterval();
     this.clipPreview = null;
     this.clipPreviewEndBars = null;
+    this.logTransportStop('finishClipPreviewNaturalEnd');
     this.transport.stop();
     this.cancelScheduledEvents();
     this.disposeAudioPlayers();
     this.disposeVoices();
+    console.warn('[AudioEngine] instrumentManager.stopAll(true) from finishClipPreviewNaturalEnd');
     void instrumentManager.stopAll(true);
+    this.stopTransportWatchdog();
     if (this.currentProject) {
       try {
         await this.loadProject(this.currentProject);
@@ -1010,6 +1234,41 @@ class AudioEngine {
       currentTimeSeconds: 0
     });
   }
+
+  async testAudio(): Promise<void> {
+    console.log('[AudioEngine] === TEST AUDIO START ===');
+    try {
+      await Tone.start();
+      console.log('[AudioEngine] Tone context state:', Tone.context.state);
+
+      const synth = new Tone.PolySynth(Tone.Synth, {
+        oscillator: { type: 'triangle' },
+        envelope: {
+          attack: 0.02,
+          decay: 0.3,
+          sustain: 0.4,
+          release: 0.5
+        }
+      }).toDestination();
+      synth.volume.value = -5;
+
+      console.log('[AudioEngine] Playing test note C4...');
+      synth.triggerAttackRelease('C4', '1n');
+
+      setTimeout(() => {
+        synth.dispose();
+        console.log('[AudioEngine] Test note finished, synth disposed');
+      }, 1500);
+
+      console.log('[AudioEngine] === TEST AUDIO END ===');
+    } catch (error) {
+      console.error('[AudioEngine] Test audio failed:', error);
+    }
+  }
 }
 
 export const audioEngine = new AudioEngine();
+
+(window as any).testMelodexAudio = () => {
+  audioEngine.testAudio().catch(console.error);
+};

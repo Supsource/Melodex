@@ -1,14 +1,14 @@
-import type { ArrangementSection, MidiNoteEvent, TrackType } from '../common/types';
+import type { ArrangementSection, MidiGenNote, TrackType } from '../common/types';
 import { deterministicRange } from '../musicEngine/grooveHumanizer';
 import { resolveTrackContinuityTier } from '../musicEngine/trackContinuity';
 
 /** Note-level thinning — disabled for harmonic bed + groove (continuity backbone). */
 export function applyDropouts(
-  notes: MidiNoteEvent[],
+  notes: MidiGenNote[],
   section: ArrangementSection,
   seed: string,
   trackType?: TrackType
-): MidiNoteEvent[] {
+): MidiGenNote[] {
   const tier =
     trackType !== undefined ? resolveTrackContinuityTier({ type: trackType }) : null;
 

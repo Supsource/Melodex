@@ -3,7 +3,9 @@
  * Deterministic (genToken seeds only). Mutates project.tracks in place.
  */
 
+import { barsToTicks, ticksToBars } from '../common/clips';
 import { getPrimaryClipsUnmerged } from '../common/project';
+import { clipStart0 } from '../common/midiViewLayout';
 import type { ArrangementSection, MidiNoteEvent, MusicProject, Track, TrackType } from '../common/types';
 import { getEnergyJump, transitionStrengthFromJump } from './arrangementSectionEnergy';
 import { deterministicBoolean, deterministicRange, deterministicUnit } from './grooveHumanizer';
@@ -404,11 +406,11 @@ export function generateBassTransition(
   return steps.map((step, i) => ({
     id: stableNoteId(`${seed}:bass-trans`, i),
     midi: mids[i]!,
-    pitch: midiToPitchShort(mids[i]!),
+    pitch: mids[i]!,
     time: baseTime + beatStepToBars(step),
     duration: dur,
     velocity: clamp(vels[i]!, 0.14, 1)
-  }));
+  }) as unknown as MidiNoteEvent);
 }
 
 function findBassTrack(tracks: Track[]): Track | undefined {
@@ -553,7 +555,7 @@ function transformMotif(
     out[i] = {
       ...out[i]!,
       midi: m,
-      pitch: midiToPitchShort(m),
+      pitch: m,
       duration: clamp(out[i]!.duration * durMul, 0.06, 2.35),
       velocity: clamp(out[i]!.velocity * velMul, 0.06, 1)
     };
@@ -688,7 +690,7 @@ export function applyMelodicCarryover(
     const main: MidiNoteEvent = {
       ...n,
       id: stableNoteId(`${seedBase}:n`, noteIdx++),
-      pitch: midiToPitchShort(n.midi),
+      pitch: n.midi,
       time: t,
       duration: dur,
       velocity: vel

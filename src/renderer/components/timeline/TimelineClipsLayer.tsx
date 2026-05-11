@@ -10,7 +10,7 @@ interface TimelineClipsLayerProps {
   activeClipId: string | null;
   ghostClip: MidiClip | null;
   ghostTrackId: string | null;
-  selectedClipId: string | null;
+  selectedClipIds: ReadonlySet<string>;
   projectDurationBars: number;
   tracks: Track[];
   startIndex: number;
@@ -19,7 +19,7 @@ interface TimelineClipsLayerProps {
   onAddClip: (trackId: string, barStart: number) => Promise<void>;
   onSeekBar: (barStart: number) => void;
   onLaneClearSelection: () => void;
-  onClipSelect: (clipId: string, trackId: string) => void;
+  onClipSelect: (clipId: string, trackId: string, event: React.MouseEvent) => void;
   onClipDoubleClick: (trackId: string, clipId: string) => void;
   onContextMenu: (event: ReactMouseEvent<HTMLDivElement>, trackId: string, clipId?: string, barStart?: number) => void;
   onMoveClipStart: (event: ReactPointerEvent<HTMLDivElement>, trackId: string, clip: MidiClip, clips: MidiClip[]) => void;
@@ -35,6 +35,7 @@ interface TimelineClipsLayerProps {
   focusProject: MusicProject | null;
   focusedSectionId: string | null;
   beatsPerBar: number;
+  onRubberBand?: (payload: { startX: number; startY: number; endX: number; endY: number; shiftKey: boolean }) => void;
 }
 
 function intersectsVisibleRange(clip: MidiClip, visibleBars: VisibleBarRange): boolean {
@@ -48,7 +49,7 @@ export const TimelineClipsLayer = memo(function TimelineClipsLayer({
   activeClipId,
   ghostClip,
   ghostTrackId,
-  selectedClipId,
+  selectedClipIds,
   projectDurationBars,
   tracks,
   startIndex,
@@ -66,7 +67,8 @@ export const TimelineClipsLayer = memo(function TimelineClipsLayer({
   roleGroupSeparatorTop,
   focusProject,
   focusedSectionId,
-  beatsPerBar
+  beatsPerBar,
+  onRubberBand
 }: TimelineClipsLayerProps) {
   return (
     <div className="absolute left-0 right-0" style={style}>
@@ -89,7 +91,7 @@ export const TimelineClipsLayer = memo(function TimelineClipsLayer({
           >
             <TrackLane
               activeClipId={activeClipId}
-              selectedClipId={selectedClipId}
+              selectedClipIds={selectedClipIds}
               clips={clips}
               laneIndex={startIndex + index}
               onAddClip={onAddClip}
@@ -109,6 +111,7 @@ export const TimelineClipsLayer = memo(function TimelineClipsLayer({
               focusProject={focusProject}
               focusedSectionId={focusedSectionId}
               beatsPerBar={beatsPerBar}
+              {...(onRubberBand ? { onRubberBand } : {})}
             />
           </div>
         );

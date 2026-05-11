@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { Section } from '@common/types';
 import { useTimelineStore } from '@/hooks/useTimelineStore';
@@ -8,20 +8,32 @@ import {
   BEATS_PER_BAR,
   LANE_INSET_PX,
   PX_PER_BEAT,
+  RULER_BAR_NUMBERS_ROW_PX,
   RULER_BAR_ROW_PX,
   RULER_HEIGHT_PX,
   RULER_SECTION_STRIP_PX,
+  RULER_TIME_ROW_PX,
+  clampPlaybackLoopRegion,
   xToBar,
   xToBarPosition,
   type VisibleBarRange
 } from './timelineMath';
 
 const DRAG_PX = 6;
+const MIN_BAR_LABEL_WIDTH_PX = 40;
+
+function formatMmSs(totalSeconds: number): string {
+  const s = Math.max(0, Math.floor(totalSeconds));
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  return `${m}:${String(r).padStart(2, '0')}`;
+}
 
 interface TimeRulerProps {
   totalBars: number;
   visibleBars: VisibleBarRange;
   zoomLevel: number;
+  bpm: number;
   onSeek: (bar: number) => void;
   arrangement: Section[];
   focusedSectionId: string | null;
@@ -33,6 +45,7 @@ export function TimeRuler({
   totalBars,
   visibleBars,
   zoomLevel,
+  bpm,
   onSeek,
   arrangement,
   focusedSectionId,
@@ -48,7 +61,10 @@ export function TimeRuler({
 
   const pointerActive = useRef(false);
   const loopDragging = useRef(false);
+  const shiftEndOnly = useRef(false);
+  const loopFixedStart = useRef(1);
   const anchorBar = useRef(1);
+  const anchorBarFloat = useRef(1);
   const startClientX = useRef(0);
 
   const pixelsPerBeat = PX_PER_BEAT * zoomLevel;
@@ -57,9 +73,21 @@ export function TimeRuler({
   const barWidth = beatsPerBar * pixelsPerBeat;
   const showBeatTicks = pixelsPerBeat >= 18;
 
+  const barLabelEvery = useMemo(
+    () => Math.max(1, Math.ceil(MIN_BAR_LABEL_WIDTH_PX / Math.max(barWidth, 1))),
+    [barWidth]
+  );
+
+  const secondsPerBeat = 60 / Math.max(bpm, 1);
+
   const visibleBarNumbers = Array.from(
     { length: Math.max(0, visibleBars.endBar - visibleBars.startBar + 1) },
     (_, index) => visibleBars.startBar + index
+  );
+
+  const labeledBars = useMemo(
+    () => visibleBarNumbers.filter((b) => (b - 1) % barLabelEvery === 0),
+    [visibleBarNumbers, barLabelEvery]
   );
 
   const clientXToBar = useCallback(
@@ -90,9 +118,14 @@ export function TimeRuler({
       pointerActive.current = false;
 
       if (loopDragging.current && dragPreviewRef.current) {
-        setPlaybackLoop(dragPreviewRef.current);
+        const clamped = clampPlaybackLoopRegion(
+          dragPreviewRef.current.startBar,
+          dragPreviewRef.current.endBar,
+          totalBars
+        );
+        setPlaybackLoop(clamped);
       } else if (!loopDragging.current) {
-        onSeek(anchorBar.current - 1);
+        onSeek(Math.max(0, anchorBarFloat.current - 1));
       }
 
       loopDragging.current = false;
@@ -110,13 +143,27 @@ export function TimeRuler({
         loopDragging.current = true;
       }
       if (loopDragging.current) {
-        const b = clientXToBar(e.clientX, rect);
-        const a = anchorBar.current;
-        const lo = Math.min(a, b);
-        const hi = Math.max(a, b);
-        const region: PlaybackLoopRegion = { startBar: lo, endBar: Math.min(totalBars + 1, hi + 1) };
-        dragPreviewRef.current = region;
-        setDragPreview(region);
+        const b = clientXToBarFloat(e.clientX, rect);
+        if (shiftEndOnly.current) {
+          const lo = loopFixedStart.current;
+          const endBar = Math.max(lo + 1, Math.ceil(b));
+          const region: PlaybackLoopRegion = { startBar: lo, endBar: Math.min(totalBars + 1, endBar) };
+          const clamped = clampPlaybackLoopRegion(region.startBar, region.endBar, totalBars);
+          dragPreviewRef.current = clamped;
+          setDragPreview(clamped);
+        } else {
+          const a = anchorBarFloat.current;
+          const lo = Math.min(a, b);
+          const hi = Math.max(a, b);
+          const raw: PlaybackLoopRegion = { startBar: Math.floor(lo), endBar: Math.min(totalBars + 1, Math.ceil(hi)) };
+          const region =
+            raw.endBar <= raw.startBar
+              ? { startBar: raw.startBar, endBar: Math.min(totalBars + 1, raw.startBar + 1) }
+              : raw;
+          const clamped = clampPlaybackLoopRegion(region.startBar, region.endBar, totalBars);
+          dragPreviewRef.current = clamped;
+          setDragPreview(clamped);
+        }
       }
     };
 
@@ -128,7 +175,7 @@ export function TimeRuler({
       window.removeEventListener('pointercancel', onUp);
       window.removeEventListener('pointermove', onMove);
     };
-  }, [clientXToBar, clientXToBarFloat, onSeek, setPlaybackLoop, totalBars]);
+  }, [clientXToBar, clientXToBarFloat, onSeek, playbackLoop, setPlaybackLoop, totalBars]);
 
   const handleBarRowPointerDown = (e: React.PointerEvent) => {
     e.stopPropagation();
@@ -143,7 +190,16 @@ export function TimeRuler({
     pointerActive.current = true;
     loopDragging.current = false;
     startClientX.current = e.clientX;
-    anchorBar.current = Math.round(clientXToBarFloat(e.clientX, rect));
+    const at = Math.max(1, Math.min(totalBars + 1, clientXToBarFloat(e.clientX, rect)));
+    anchorBarFloat.current = at;
+
+    if (e.shiftKey && playbackLoop) {
+      shiftEndOnly.current = true;
+      loopFixedStart.current = playbackLoop.startBar;
+    } else {
+      shiftEndOnly.current = false;
+      anchorBar.current = Math.round(at);
+    }
   };
 
   const handleBarRowDoubleClick = (e: React.MouseEvent) => {
@@ -213,7 +269,7 @@ export function TimeRuler({
         }}
         onPointerDown={handleBarRowPointerDown}
         onDoubleClick={handleBarRowDoubleClick}
-        title="Click to seek · drag to set loop · Alt-click or double-click to clear loop"
+        title="Click to seek · drag to set loop · Shift+drag adjusts loop end · Alt-click or double-click to clear loop"
       >
         {loopDraw ? (
           <div
@@ -241,8 +297,8 @@ export function TimeRuler({
                     return (
                       <div
                         key={`tick-${barNumber}-${beat}`}
-                        className="absolute bottom-0 top-1 w-px bg-white/[0.06]"
-                        style={{ left: `${beatX}px` }}
+                        className="absolute w-px bg-white/[0.06]"
+                        style={{ left: `${beatX}px`, top: 1, height: `${RULER_BAR_NUMBERS_ROW_PX - 2}px` }}
                       />
                     );
                   })
@@ -251,21 +307,32 @@ export function TimeRuler({
           );
         })}
 
-        {visibleBarNumbers.map((barNumber) => {
+        {labeledBars.map((barNumber) => {
           const barStartBeat = (barNumber - 1) * beatsPerBar;
           const barStartX = barStartBeat * pixelsPerBeat;
+          const timeSec = (barNumber - 1) * beatsPerBar * secondsPerBeat;
 
           return (
             <div
               key={`num-${barNumber}`}
-              className="pointer-events-none absolute top-0"
+              className="pointer-events-none absolute left-0 top-0 flex flex-col"
               style={{
                 left: `${barStartX}px`,
-                width: `${barWidth}px`,
+                width: `${barWidth * barLabelEvery}px`,
                 height: RULER_BAR_ROW_PX
               }}
             >
-              <span className="absolute left-2 top-1 text-[12px] font-medium text-foreground/88">{barNumber}</span>
+              <div
+                className="relative shrink-0 border-b border-white/[0.05]"
+                style={{ height: RULER_BAR_NUMBERS_ROW_PX }}
+              >
+                <span className="absolute left-2 top-1 text-[12px] font-medium text-foreground/88">{barNumber}</span>
+              </div>
+              <div className="flex flex-1 items-start" style={{ height: RULER_TIME_ROW_PX }}>
+                <span className="absolute left-2 top-0.5 font-mono text-[10px] text-muted-foreground/85">
+                  {formatMmSs(timeSec)}
+                </span>
+              </div>
             </div>
           );
         })}

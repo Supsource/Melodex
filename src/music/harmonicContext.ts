@@ -40,6 +40,10 @@ interface PickMelodicPitchParams {
   barsPerChord?: number;
   minMidi?: number;
   maxMidi?: number;
+  /** 0–1: higher = stronger pull toward chord tones (musicalIntent.chordToneBias). */
+  chordTonePreference?: number;
+  /** Nudges stepwise motion for melodic contour. */
+  melodicContourHint?: 'ascending' | 'descending' | 'arch' | 'wave';
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -222,22 +226,66 @@ export function pickMelodicPitchForTime(params: PickMelodicPitchParams): number 
     seed,
     barsPerChord = 1,
     minMidi = DEFAULT_MIN_MIDI,
-    maxMidi = DEFAULT_MAX_MIDI
+    maxMidi = DEFAULT_MAX_MIDI,
+    chordTonePreference,
+    melodicContourHint
   } = params;
 
   const activeChord = getActiveChordAtTime(chordProgression, time, barsPerChord);
   const chordPitchClasses = getChordTones(activeChord, tonic, isMinor);
   const strongBeat = isStrongBeat(time);
-  const chordToneProbability = strongBeat ? 0.8 : 0.3;
-  const useChordTones = deterministicUnit(`${seed}:tone-source`) < chordToneProbability;
+  const baseChordToneProbability = strongBeat ? 1 : 0.38;
+  const pref = chordTonePreference !== undefined ? clamp(chordTonePreference, 0, 1) : 0.5;
+  const chordToneProbability = clamp(baseChordToneProbability * (strongBeat ? 1 : 0.72 + pref * 0.55), 0.12, 0.995);
+  const useChordTones = strongBeat || deterministicUnit(`${seed}:tone-source`) < chordToneProbability;
   const diatonicPassingClasses = scalePitchClasses.filter((entry) => !chordPitchClasses.includes(entry));
   const sourcePitchClasses = useChordTones
     ? chordPitchClasses
     : (diatonicPassingClasses.length > 0 ? diatonicPassingClasses : scalePitchClasses);
 
-  const preferredOffset = Math.round(deterministicRange(`${seed}:preferred-step`, -2, 3));
+  let stepLo = -2;
+  let stepHi = 3;
+  if (melodicContourHint === 'ascending') {
+    stepLo = -1;
+    stepHi = 5;
+  } else if (melodicContourHint === 'descending') {
+    stepLo = -5;
+    stepHi = 1;
+  } else if (melodicContourHint === 'arch') {
+    stepLo = strongBeat ? 0 : -3;
+    stepHi = strongBeat ? 4 : 2;
+  } else if (melodicContourHint === 'wave') {
+    stepLo = -3;
+    stepHi = 3;
+  }
+  const preferredOffset = Math.round(deterministicRange(`${seed}:preferred-step`, stepLo, stepHi + 1));
   const preferredReference = clamp(previousPitch + preferredOffset, minMidi, maxMidi);
-  const chosen = choosePitchNearReference(sourcePitchClasses, preferredReference, seed, minMidi, maxMidi);
+  let chosen = choosePitchNearReference(sourcePitchClasses, preferredReference, seed, minMidi, maxMidi);
+
+  const variationStress = deterministicUnit(`${seed}:interv-limit`);
+  const maxLeap = variationStress > 0.86 ? 10 : variationStress > 0.72 ? 7 : 5;
+  if (Math.abs(chosen - previousPitch) > maxLeap) {
+    chosen = clamp(
+      chosen > previousPitch ? previousPitch + maxLeap : previousPitch - maxLeap,
+      minMidi,
+      maxMidi
+    );
+    chosen = choosePitchNearReference(sourcePitchClasses, chosen, `${seed}:leap-correct`, minMidi, maxMidi);
+  }
+
+  const repeatAvoid = deterministicUnit(`${seed}:repeat`);
+
+  if (chosen === previousPitch && !strongBeat && repeatAvoid > 0.33) {
+    const bump = deterministicUnit(`${seed}:repeat-dir`) > 0.48 ? 2 : -2;
+    chosen = choosePitchNearReference(
+      sourcePitchClasses,
+      clamp(previousPitch + bump, minMidi, maxMidi),
+      `${seed}:repeat-nudge`,
+      minMidi,
+      maxMidi
+    );
+  }
+
   return clamp(chosen, minMidi, maxMidi);
 }
 

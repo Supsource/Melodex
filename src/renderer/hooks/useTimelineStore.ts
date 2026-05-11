@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 
 import type { MidiClip } from '@common/types';
+import type { TimelineGhostLayer } from '../../core/timeline-engine/semanticTimeline';
 
 export type GridSize = 1 | 0.5 | 0.25 | 0.125 | 0.0625;
 
@@ -36,7 +37,6 @@ interface TimelineClipboard {
 }
 
 interface TimelineState {
-  selectedClipId: string | null;
   selectedTrackId: string | null;
   activeClipId: string | null;
   activeClipTrackId: string | null;
@@ -54,7 +54,8 @@ interface TimelineState {
   /** Wall clock when AI edit finished; dims stale clips until TTL */
   lastAiEditAt: number | null;
   focusedSectionId: string | null;
-  setSelectedClip: (clipId: string | null, trackId?: string | null) => void;
+  aiGhostLayers: TimelineGhostLayer[];
+  activeGenerationBranchId: string;
   setClipboard: (clipboard: TimelineClipboard | null) => void;
   setZoomLevel: (zoomLevel: number) => void;
   setGridSize: (gridSize: GridSize) => void;
@@ -66,13 +67,16 @@ interface TimelineState {
   beginAiHighlight: () => void;
   endAiHighlight: () => void;
   clearAiHighlight: () => void;
+  setAiGhostLayers: (layers: TimelineGhostLayer[]) => void;
+  addAiGhostLayer: (layer: TimelineGhostLayer) => void;
+  clearAiGhostLayers: () => void;
+  setActiveGenerationBranch: (branchId: string) => void;
   setFocusedSection: (sectionId: string | null) => void;
   /** Selecting a track in the arrangement clears clip selection (DAW-style focus). */
   setSelectedTrack: (trackId: string | null) => void;
 }
 
 export const useTimelineStore = create<TimelineState>((set) => ({
-  selectedClipId: null,
   selectedTrackId: null,
   activeClipId: null,
   activeClipTrackId: null,
@@ -88,7 +92,8 @@ export const useTimelineStore = create<TimelineState>((set) => ({
   aiHighlightCutoffIso: null,
   lastAiEditAt: null,
   focusedSectionId: null,
-  setSelectedClip: (selectedClipId, selectedTrackId = null) => set({ selectedClipId, selectedTrackId }),
+  aiGhostLayers: [],
+  activeGenerationBranchId: 'main',
   setClipboard: (clipboard) => set({ clipboard }),
   setZoomLevel: (zoomLevel) => set({ zoomLevel }),
   setGridSize: (gridSize) => {
@@ -111,6 +116,10 @@ export const useTimelineStore = create<TimelineState>((set) => ({
     }),
   endAiHighlight: () => set({ lastAiEditAt: Date.now() }),
   clearAiHighlight: () => set({ aiHighlightCutoffIso: null, lastAiEditAt: null }),
+  setAiGhostLayers: (aiGhostLayers) => set({ aiGhostLayers }),
+  addAiGhostLayer: (layer) => set((state) => ({ aiGhostLayers: [...state.aiGhostLayers, layer] })),
+  clearAiGhostLayers: () => set({ aiGhostLayers: [] }),
+  setActiveGenerationBranch: (activeGenerationBranchId) => set({ activeGenerationBranchId }),
   setFocusedSection: (focusedSectionId) => set({ focusedSectionId }),
-  setSelectedTrack: (selectedTrackId) => set({ selectedTrackId, selectedClipId: null }),
+  setSelectedTrack: (selectedTrackId) => set({ selectedTrackId }),
 }));

@@ -25,9 +25,12 @@
       "node",
       "vite/client"
     ],
-    "paths": {
+"paths": {
       "@/*": [
         "./src/renderer/*"
+      ],
+      "@lib/*": [
+        "./src/lib/*"
       ],
       "@common/*": [
         "./src/common/*"
