@@ -177,6 +177,7 @@ export function TimelinePanel({
   toolsRow
 }: TimelinePanelProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const userScrolledRef = useRef(false);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [moveState, setMoveState] = useState<MoveState | null>(null);
   const [resizeState, setResizeState] = useState<ResizeState | null>(null);
@@ -466,13 +467,19 @@ export function TimelinePanel({
       return;
     }
 
+    userScrolledRef.current = false;
     let animationFrameId: number;
 
     const checkPlayheadVisibility = () => {
       const scrollEl = scrollRef.current;
       if (!scrollEl || !currentProject) return;
 
-      const playheadX = playheadXPx(currentPlayhead, zoomLevel, beatsPerBar);
+      if (userScrolledRef.current) {
+        animationFrameId = requestAnimationFrame(checkPlayheadVisibility);
+        return;
+      }
+
+      const playheadX = currentPlayhead * (timelineWidth / timelineBarCount);
       const visibleStart = scrollEl.scrollLeft;
       const visibleEnd = visibleStart + viewportWidth;
       const margin = 50;
@@ -850,6 +857,9 @@ export function TimelinePanel({
                 className="timeline-grid h-full overflow-auto"
                 onWheel={(event) => {
                   if (!event.ctrlKey && !event.metaKey) {
+                    if (isPlaying) {
+                      userScrolledRef.current = true;
+                    }
                     return;
                   }
 
@@ -922,6 +932,7 @@ export function TimelinePanel({
                       );
                       const nextBar = currentProject ? Math.max(1, snapBarWithZoom(rawBar, gridSize, zoomLevel, beatsPerBar)) : Math.max(1, rawBar);
                       onSelectClip(null);
+                      userScrolledRef.current = false;
                       onSeek(Math.max(0, Math.round(nextBar - 1)));
                     }}
                   >
@@ -939,8 +950,10 @@ export function TimelinePanel({
                         totalBars={timelineBarCount}
                         visibleBars={visibleBars}
                         zoomLevel={zoomLevel}
-                        bpm={currentProject?.bpm ?? 120}
-                        onSeek={onSeek}
+                        onSeek={(bar: number) => {
+                          userScrolledRef.current = false;
+                          onSeek(bar);
+                        }}
                         arrangement={arrangement}
                         focusedSectionId={focusedSectionId}
                         onSectionFocus={setFocusedSection}
@@ -973,7 +986,10 @@ export function TimelinePanel({
                           visibleBars={visibleBars}
                           zoomLevel={zoomLevel}
                           onAddClip={onAddClip}
-                          onSeekBar={(barStart) => onSeek(Math.max(0, barStart - 1))}
+                          onSeekBar={(barStart) => {
+                            userScrolledRef.current = false;
+                            onSeek(Math.max(0, Math.round(barStart - 1)));
+                          }}
                           onLaneClearSelection={() => onSelectClip(null)}
                           onClipDoubleClick={(trackId, clipId) => {
                             onSelectClip(clipId, trackId, {});
