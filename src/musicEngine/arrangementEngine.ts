@@ -2,6 +2,7 @@ import type { ArrangementSection, CoreStyle, MusicStyle, TrackType } from '../co
 import { applyDensityLimits } from './instrumentDensity';
 import { coreStyleFor } from './generationVariation';
 import { generateSectionInstrumentation } from './sectionInstrumentation';
+import { deterministicRange, deterministicUnit } from './grooveHumanizer';
 
 type GeneratorStyle = MusicStyle;
 type GeneratorMood = 'chill' | 'focused' | 'emotional' | 'energetic';
@@ -105,43 +106,144 @@ function moodBias(mood: GeneratorMood): { intensity: number; density: number; dr
   return { intensity: -0.02, density: -0.02, drum: -0.04 };
 }
 
-export function generateSectionLengths(durationBars: number): Record<ArrangementSection, number> {
+const GENRE_ARRANGEMENT_TEMPLATES: Record<string, {
+  sections: Array<{ section: ArrangementSection; min: number; max: number; weight: number }>;
+  energyArc: number[];
+  description: string;
+}> = {
+  lofi: {
+    description: 'Chill lo-fi with relaxed pacing',
+    sections: [
+      { section: 'intro', min: 4, max: 8, weight: 1 },
+      { section: 'verse', min: 8, max: 16, weight: 3 },
+      { section: 'chorus', min: 8, max: 8, weight: 3 },
+      { section: 'bridge', min: 4, max: 8, weight: 1.5 },
+      { section: 'outro', min: 4, max: 8, weight: 1 },
+    ],
+    energyArc: [0.18, 0.52, 1.0, 0.68, 0.22]
+  },
+  hiphop: {
+    description: 'Hip-hop with punchy verse-chorus structure',
+    sections: [
+      { section: 'intro', min: 4, max: 8, weight: 1 },
+      { section: 'verse', min: 8, max: 16, weight: 3 },
+      { section: 'chorus', min: 8, max: 8, weight: 3 },
+      { section: 'bridge', min: 4, max: 8, weight: 1 },
+      { section: 'outro', min: 4, max: 8, weight: 1 },
+    ],
+    energyArc: [0.24, 0.66, 1.0, 0.72, 0.32]
+  },
+  cinematic: {
+    description: 'Cinematic with slow build and climax',
+    sections: [
+      { section: 'intro', min: 8, max: 16, weight: 2 },
+      { section: 'verse', min: 8, max: 12, weight: 2 },
+      { section: 'chorus', min: 8, max: 16, weight: 3 },
+      { section: 'bridge', min: 4, max: 8, weight: 1 },
+      { section: 'outro', min: 8, max: 12, weight: 2 },
+    ],
+    energyArc: [0.26, 0.6, 1.0, 0.72, 0.30]
+  },
+  edm: {
+    description: 'EDM with build-drop structure',
+    sections: [
+      { section: 'intro', min: 8, max: 16, weight: 2 },
+      { section: 'build', min: 8, max: 16, weight: 2 },
+      { section: 'chorus', min: 8, max: 16, weight: 3 },
+      { section: 'break', min: 4, max: 8, weight: 1 },
+      { section: 'outro', min: 4, max: 8, weight: 1 },
+    ],
+    energyArc: [0.3, 0.7, 1.0, 0.4, 0.2]
+  },
+  jazz: {
+    description: 'Jazz with loose section pacing',
+    sections: [
+      { section: 'intro', min: 4, max: 8, weight: 1 },
+      { section: 'verse', min: 12, max: 24, weight: 3 },
+      { section: 'chorus', min: 12, max: 24, weight: 3 },
+      { section: 'bridge', min: 8, max: 16, weight: 2 },
+      { section: 'outro', min: 4, max: 8, weight: 1 },
+    ],
+    energyArc: [0.2, 0.6, 1.0, 0.7, 0.25]
+  },
+  bollywood: {
+    description: 'Bollywood with dramatic verse-chorus',
+    sections: [
+      { section: 'intro', min: 4, max: 8, weight: 1 },
+      { section: 'verse', min: 8, max: 12, weight: 2 },
+      { section: 'chorus', min: 8, max: 16, weight: 3 },
+      { section: 'bridge', min: 4, max: 8, weight: 1 },
+      { section: 'outro', min: 4, max: 8, weight: 1 },
+    ],
+    energyArc: [0.22, 0.55, 1.0, 0.65, 0.28]
+  },
+  rock: {
+    description: 'Rock with driving energy',
+    sections: [
+      { section: 'intro', min: 4, max: 8, weight: 1 },
+      { section: 'verse', min: 8, max: 12, weight: 2 },
+      { section: 'chorus', min: 8, max: 8, weight: 3 },
+      { section: 'bridge', min: 4, max: 8, weight: 1 },
+      { section: 'outro', min: 4, max: 8, weight: 1 },
+    ],
+    energyArc: [0.35, 0.7, 1.0, 0.75, 0.4]
+  },
+  ambient: {
+    description: 'Ambient with slow evolution',
+    sections: [
+      { section: 'intro', min: 8, max: 16, weight: 2 },
+      { section: 'verse', min: 8, max: 16, weight: 2 },
+      { section: 'chorus', min: 8, max: 16, weight: 2 },
+      { section: 'bridge', min: 8, max: 16, weight: 2 },
+      { section: 'outro', min: 8, max: 16, weight: 2 },
+    ],
+    energyArc: [0.2, 0.5, 0.85, 0.6, 0.25]
+  }
+};
+
+function getGenreTemplate(style: MusicStyle) {
+  const known: Record<string, string> = {
+    lofi: 'lofi', hiphop: 'hiphop', cinematic: 'cinematic',
+    edm: 'edm', jazz: 'jazz', bollywood: 'bollywood',
+    rock: 'rock', ambient: 'ambient', world: 'cinematic',
+    punjabi: 'bollywood'
+  };
+  return GENRE_ARRANGEMENT_TEMPLATES[known[style] ?? 'lofi'] ?? GENRE_ARRANGEMENT_TEMPLATES.lofi!;
+}
+
+export function generateSectionLengths(durationBars: number, style?: MusicStyle): Record<ArrangementSection, number> {
   const targetBars = Math.max(14, Math.round(durationBars));
-  const minimumTotal = SECTION_ORDER.reduce((total, section) => total + SECTION_MINIMUMS[section], 0);
-  const remainingBars = Math.max(0, targetBars - minimumTotal);
-  const weightTotal = SECTION_ORDER.reduce((total, section) => total + SECTION_WEIGHTS[section], 0);
+  const template = style ? getGenreTemplate(style) : GENRE_ARRANGEMENT_TEMPLATES.lofi!;
   const lengths = Object.fromEntries(
-    SECTION_ORDER.map((section) => [section, SECTION_MINIMUMS[section]])
+    template.sections.map((s) => [s.section, s.min])
   ) as Record<ArrangementSection, number>;
 
-  if (remainingBars === 0) {
-    return lengths;
-  }
+  const minimumTotal = template.sections.reduce((t, s) => t + s.min, 0);
+  const remainingBars = Math.max(0, targetBars - minimumTotal);
+  if (remainingBars === 0) return lengths;
 
-  const exactExtras = SECTION_ORDER.map((section) => ({
-    section,
-    exact: remainingBars * (SECTION_WEIGHTS[section] / weightTotal)
+  const weightTotal = template.sections.reduce((t, s) => t + s.weight, 0);
+  const exactExtras = template.sections.map((s) => ({
+    section: s.section,
+    exact: remainingBars * (s.weight / weightTotal),
+    max: s.max - s.min
   }));
 
   let assigned = 0;
-
   exactExtras.forEach(({ section, exact }) => {
-    const wholeBars = Math.floor(exact);
+    const wholeBars = Math.min(Math.floor(exact), lengths[section] > 0 ? 100 : 100);
     lengths[section] += wholeBars;
     assigned += wholeBars;
   });
 
   let leftover = remainingBars - assigned;
-
   exactExtras
-    .sort((left, right) => (right.exact % 1) - (left.exact % 1))
-    .forEach(({ section }) => {
-      if (leftover <= 0) {
-        return;
-      }
-
-      lengths[section] += 1;
-      leftover -= 1;
+    .sort((a, b) => (b.exact % 1) - (a.exact % 1))
+    .forEach(({ section, max }) => {
+      if (leftover <= 0) return;
+      const canAdd = Math.min(leftover, max - (lengths[section] - template.sections.find(s => s.section === section)!.min));
+      lengths[section] += canAdd;
+      leftover -= canAdd;
     });
 
   return lengths;
@@ -194,6 +296,12 @@ export function arrangementPlanFromTimeline(
       };
     })
   };
+}
+
+export { getGenreTemplate };
+
+export function getEnergyArc(style: MusicStyle): number[] {
+  return [...(getGenreTemplate(style).energyArc)];
 }
 
 export function generateArrangementPlan(
