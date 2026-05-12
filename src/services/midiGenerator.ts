@@ -24,8 +24,14 @@ import {
   type ArrangementPlan,
   type ArrangementSectionPlan
 } from '../musicEngine/arrangementEngine';
-import { applyGrooveHumanization, deterministicRange, deterministicUnit } from '../musicEngine/grooveHumanizer';
+import { applyGenreAwareGroove, applyGrooveHumanization, deterministicRange, deterministicUnit } from '../musicEngine/grooveHumanizer';
 import { humanizeMidi, type GrooveTemplate } from './humanizationEngine';
+import { applyDensityEnrichment, type EnrichmentConfig } from '../musicEngine/occupancyEnricher';
+import { applyTransitionNotes, type TransitionConfig } from '../musicEngine/transitionNoteEngine';
+import { applyVelocityArchitecture, type VelocityArchConfig } from '../musicEngine/velocityArchitecture';
+import { applyRepetitionMutation, type MutationConfig } from '../musicEngine/repetitionMutationEngine';
+import { getDensityProfile, getSectionMultiplier } from '../musicEngine/densityProfiles';
+import { createHarmonicContext, type HarmonicContext } from '../musicEngine/harmonicContext';
 import { parseMusicalIntentFromUnknown } from './musicPlan';
 import { buildSongBrain, type SongBrain } from '../musicEngine/songBrain';
 import {
@@ -86,6 +92,7 @@ import {
   selectAmbientPattern
 } from '../music/generators/patternLibrary';
 import { generateGlobalMotif, getMotifPitch, getMotifRhythm, type GlobalMotif } from '../music/globalMotif';
+import { buildGenerationContext, type GenerationContext } from '../musicEngine/generationContext';
 import { resolveTrackContinuityTier } from '../musicEngine/trackContinuity';
 import { applyTrackMemorySectionVariation } from '../musicEngine/trackMemoryVariation';
 import {
@@ -409,6 +416,9 @@ let _templateChordComplexity = 0.6;
 
 /** Global motif - single source of truth for all track generation. */
 let _globalMotif: GlobalMotif | null = null;
+
+/** GenerationContext — carries harmonic plan, motif bank, groove profile, rhythmic DNA across all generators. */
+let _genCtx: GenerationContext | null = null;
 
 /** Section-specific octave offset calculation - derived from section type */
 function getSectionOctaveOffset(section: ArrangementSection): number {
@@ -2153,6 +2163,11 @@ function motifShapes(): number[][] {
  * Global motif is the single source of truth for all track generation.
  */
 function getSectionMotif(section: ArrangementSection): number[] {
+  if (_genCtx && _genCtx.motifBank[section]) {
+    const motifEntry = _genCtx.motifBank[section]!;
+    const octaveOffset = getSectionOctaveOffset(section);
+    return motifEntry.intervals.map((d) => d + (octaveOffset * 12));
+  }
   const motif = _globalMotif?.intervals ?? [0, 2, 4, 7];
   const octaveOffset = getSectionOctaveOffset(section);
   return motif.map((d) => d + (octaveOffset * 12));
@@ -2205,7 +2220,7 @@ function generatePunjabiMelodicMotif(
   return notes;
 }
 
-/** Lo-fi motif DNA: varied rhythm shapes, phrase mutation, sparse gates — not Punjabi hook grid. */
+/** Lo-fi motif DNA: phrase-based architecture with contour, call-response, chord-tone targeting. */
 function generateLofiMelodicMotif(
   section: ArrangementSectionConfig,
   state: TrackGenerationState,
@@ -2214,16 +2229,6 @@ function generateLofiMelodicMotif(
   trackFlavor: 'piano' | 'lead'
 ): MidiNoteEvent[] {
   const notes: MidiNoteEvent[] = [];
-  const rep = state.genre.motifRepetition;
-  const repeatGate = 1 - rep;
-  let repeatBars =
-    trackFlavor === 'lead' &&
-    deterministicUnit(`${_genToken}:${section.section}:${state.style}:${state.mood}:repeat`) > repeatGate
-      ? 4
-      : 2;
-  if (trackFlavor === 'lead' && state.genre.melodyStyle === 'hooky' && rep >= 0.62) {
-    repeatBars = 4;
-  }
   const octave = trackFlavor === 'piano' ? 4 : 5;
   const baseVelocity = trackFlavor === 'piano' ? 0.46 : 0.58;
   let densityFactor = MELODY_SECTION_DENSITY[section.section] ?? 0.6;
@@ -2234,26 +2239,56 @@ function generateLofiMelodicMotif(
   }
   densityFactor = clamp(densityFactor, 0.14, 1.08);
 
-  for (let phraseBar = 0; phraseBar < section.barLength; phraseBar += repeatBars) {
-    const phraseLength = Math.min(repeatBars, section.barLength - phraseBar);
-    const phraseIndex = Math.floor(phraseBar / 4);
+  const phraseLengthBars = section.section === 'chorus' || state.genre.melodyStyle === 'hooky' ? 4 : 2;
+  const leadLift = trackFlavor === 'lead' ? 12 : 0;
 
-    // ── Theme-derived motif: all sections share musical DNA ──────────────
-    let motif = getSectionMotif(section.section);
+  const sectionOctaveOffset = getSectionOctaveOffset(section.section) * 12;
 
-    // ── Phrase development: additional mutation every 4 bars ─────────────
-    if (phraseIndex % 2 === 1) {
-      // Odd 4-bar phrases: retrograde — creates call-and-response
-      motif = [...motif].reverse();
-    } else if (phraseIndex % 3 === 2) {
-      // Every 3rd phrase: shift chord-degree indices up by one
-      motif = motif.map((d) => d + 1);
+  const contourMap: Record<string, (phraseLen: number, noteIdx: number, totalNotes: number) => number> = {
+    ascending: (_, i, t) => i / Math.max(t - 1, 1),
+    descending: (_, i, t) => 1 - i / Math.max(t - 1, 1),
+    arch: (pl, i, t) => {
+      const mid = Math.floor(t / 2);
+      return i <= mid ? i / Math.max(mid, 1) : 1 - (i - mid) / Math.max(t - mid - 1, 1);
+    },
+    wave: (pl, i, t) => {
+      const waveLen = Math.max(2, Math.floor(t / 3));
+      return Math.sin((i % waveLen) / waveLen * Math.PI);
+    },
+    jagged: (_, i, t) => (i % 2 === 0 ? 0.8 : 0.2)
+  };
+
+  const getContour = (): keyof typeof contourMap => {
+    if (_genCtx && _genCtx.motifBank[section.section]) {
+      const planned = _genCtx.motifBank[section.section]!.contour.shape;
+      if (contourMap[planned]) return planned;
+    }
+    const r = deterministicUnit(`${_genToken}:mel-contour:${section.section}`);
+    if (section.section === 'chorus') return r < 0.4 ? 'ascending' : r < 0.7 ? 'arch' : 'wave';
+    if (section.section === 'intro' || section.section === 'outro') return r < 0.5 ? 'descending' : 'wave';
+    return r < 0.33 ? 'arch' : r < 0.66 ? 'ascending' : 'wave';
+  };
+
+  for (let phraseBar = 0; phraseBar < section.barLength; phraseBar += phraseLengthBars) {
+    const phraseLen = Math.min(phraseLengthBars, section.barLength - phraseBar);
+    const phraseIndex = Math.floor(phraseBar / Math.max(phraseLengthBars, 1));
+    const isCall = phraseIndex % 2 === 0;
+    const isResponse = !isCall && phraseIndex > 0;
+
+    const motif = getSectionMotif(section.section);
+    let workingMotif = [...motif];
+
+    if (isResponse) {
+      const seqInterval = deterministicUnit(`${_genToken}:mel-seq:${section.section}:${phraseIndex}`) > 0.6 ? 2 : -2;
+      workingMotif = motif.map((d) => d + seqInterval);
     }
 
-    // Sparse sections: shorten motif to leave breathing room
-    if (densityFactor < 0.4 && motif.length > 2) {
-      motif = motif.slice(0, 2);
+    if (densityFactor < 0.4 && workingMotif.length > 2) {
+      workingMotif = workingMotif.slice(0, 2);
     }
+
+    const contour = getContour();
+    const contourFn = contourMap[contour] ?? contourMap.arch!;
 
     const motifAbsBar = section.barStart - 1 + phraseBar;
     const symbol = clipChordSymbolAt(motifAbsBar, progression, `${key.tonic}m7`);
@@ -2262,40 +2297,49 @@ function generateLofiMelodicMotif(
       ? chordNotes
       : [getRootMidi(key.tonic, octave), getRootMidi(key.tonic, octave) + 4, getRootMidi(key.tonic, octave) + 7];
 
-    // ── Rhythm shape (per phrase, not per note) ──────────────────────────
     const rhythmShape = pickVariation(MELODY_RHYTHM_SHAPES, _genToken, `rhythm:${trackFlavor}:${section.section}:${phraseBar}`);
-    
-    // Get octave offset for this section to add melodic variety
-    const sectionOctaveOffset = getSectionOctaveOffset(section.section) * 12;
 
-    motif.forEach((degree, index) => {
-      const beatOffset = rhythmShape[index % rhythmShape.length] ?? index * 0.5;
-      if (beatOffset >= phraseLength) return;
+    const totalNotes = Math.min(workingMotif.length, rhythmShape.length);
 
-      // ── Density gate ─────────────────────────────────────────────────
-      if (densityFactor < 1.0 && deterministicUnit(`${_genToken}:density:${section.section}:${phraseBar}:${index}`) > densityFactor) {
-        return;
+    for (let ni = 0; ni < totalNotes; ni++) {
+      const beatOffset = rhythmShape[ni] ?? ni * 0.5;
+      if (beatOffset >= phraseLen) break;
+
+      if (densityFactor < 1.0 && deterministicUnit(`${_genToken}:density:${section.section}:${phraseBar}:${ni}`) > densityFactor) {
+        continue;
       }
 
-      let midi = source[degree % source.length] ?? source[0] ?? 60;
-      if (trackFlavor === 'lead') midi += 12;
-      // Apply section-specific octave offset for variation
+      const degree = Math.abs(workingMotif[ni % workingMotif.length] ?? 0) % Math.max(source.length, 1);
+      let midi = source[degree] ?? source[0] ?? 60;
+      midi += leadLift;
       midi += sectionOctaveOffset;
-      // Add phrase-level octave variation for additional variety
+
+      const contourOffset = contourFn(phraseLen, ni, totalNotes);
+      if (contourOffset > 0.7) {
+        midi += 7;
+      } else if (contourOffset < 0.2) {
+        midi -= deterministicUnit(`${_genToken}:mel-low:${section.section}:${phraseBar}:${ni}`) > 0.5 ? 5 : 0;
+      }
+
       if (phraseIndex > 0 && deterministicUnit(`${_genToken}:phrase-octave:${section.section}:${phraseIndex}`) > 0.7) {
         midi += 12;
       }
 
+      const isApproach = ni > 0 && ni === totalNotes - 1 && deterministicUnit(`${_genToken}:mel-app:${section.section}:${phraseBar}:${ni}`) > 0.55;
+      if (isApproach && source.length > 0) {
+        const targetDegree = Math.abs(workingMotif[0] ?? 0) % Math.max(source.length, 1);
+        midi = source[targetDegree] ?? source[0] ?? 60;
+        midi += leadLift;
+      }
+
       const noteTime = section.barStart - 1 + phraseBar + beatOffset;
-      const noteVel = clamp(baseVelocity + state.intensity * 0.1 - index * 0.02, 0.24, 0.86);
+      const noteVel = clamp(baseVelocity + state.intensity * 0.1 - ni * 0.02, 0.24, 0.86);
       notes.push(note(midi, noteTime, 0.25, noteVel));
 
-      // ── Hook doubling: chorus lead is echoed an octave below ──────────
-      // Creates a thicker, doubled hook effect between lead and piano registers.
       if (section.section === 'chorus' && trackFlavor === 'lead') {
         notes.push(note(midi - 12, noteTime, 0.25, clamp(noteVel * 0.58, 0.18, 0.66)));
       }
-    });
+    }
   }
 
   return notes;
@@ -3007,12 +3051,13 @@ function generateDholakNotes(section: ArrangementSectionConfig, state: TrackGene
   return notes;
 }
 
-/** Lo-fi bass: harmonic rhythm (root → fifth → approach → pickup) tied to chord roots. */
+/** Lo-fi bass: kick-locked root, fifths, octave jumps, anticipation. */
 function generateLofiBassNotes(
   section: ArrangementSectionConfig,
   state: TrackGenerationState,
   key: ReturnType<typeof parseKey>,
-  progression: string[]
+  progression: string[],
+  harmonicCtx?: HarmonicContext
 ): MidiNoteEvent[] {
   const notes: MidiNoteEvent[] = [];
   const octave = state.registerHint === 'high' ? 2 : 1;
@@ -3023,6 +3068,21 @@ function generateLofiBassNotes(
 
   const progSafe = progression.length > 0 ? progression : [`${key.tonic}m7`];
 
+  const defaultKickPatterns: Record<string, number[]> = {
+    intro:  [],
+    verse:  [0, 2.5],
+    chorus: [0, 1.5, 2.5, 3.25],
+    bridge: [0, 2],
+    outro:  [0],
+    build:  [0, 1.5, 2.5, 3.25],
+    break:  [0]
+  };
+
+  const kickPatternSource = _genCtx?.rhythmicDNA.kickPattern ?? defaultKickPatterns[section.section] ?? [0, 2.5];
+
+  const isEnergetic = section.section === 'chorus' || section.section === 'build';
+  const isSparse = section.section === 'intro' || section.section === 'outro';
+
   for (let bar = 0; bar < section.barLength; bar += 1) {
     const barStartTime = section.barStart - 1 + bar;
     if (shouldSkipIntroSparseBar(section, barStartTime, 2)) {
@@ -3030,29 +3090,85 @@ function generateLofiBassNotes(
     }
 
     const expr = barExpressiveEnergy(bar);
-
     const chordIdxAbs = section.barStart - 1 + bar;
-    const sym = clipChordSymbolAt(chordIdxAbs, progSafe, `${key.tonic}m7`);
-    const symNext = clipChordSymbolAt(chordIdxAbs + 1, progSafe, sym);
 
-    const root = chordSymbolHarmonicRootMidi(sym, key, octave);
-    const nextRoot = chordSymbolHarmonicRootMidi(symNext, key, octave);
-    const fifth = root + 7;
+    let root: number;
+    let nextRoot: number;
+    if (harmonicCtx) {
+      root = harmonicCtx.chordRootMidiAt(chordIdxAbs, octave);
+      nextRoot = harmonicCtx.chordRootMidiAt(chordIdxAbs + 1, octave);
+    } else {
+      const sym = clipChordSymbolAt(chordIdxAbs, progSafe, `${key.tonic}m7`);
+      root = chordSymbolHarmonicRootMidi(sym, key, octave);
+      nextRoot = chordSymbolHarmonicRootMidi(clipChordSymbolAt(chordIdxAbs + 1, progSafe, sym), key, octave);
+    }
+    const fifth = clamp(root + 7, 28, 64);
+    const nextFifth = clamp(nextRoot + 7, 28, 64);
 
-    const spec = buildBassBarSpec(
-      barStartTime,
-      root,
-      fifth,
-      nextRoot,
-      section.section,
-      clamp(density * expr.densityMul, 0.2, 1),
-      `${_genToken}:bass:${bar}`,
-      state.genre.id
-    );
+    const kicks = kickPatternSource;
+    const isLastInSection = bar === section.barLength - 1;
+    const isFirstInSection = bar === 0;
+
+    const octaveJump = isEnergetic && deterministicUnit(`${_genToken}:bass-oct-jump:${bar}`) > 0.55 ? 12 : 0;
+    const rootHigh = clamp(root + octaveJump, 28, 64);
+    const fifthHigh = clamp(fifth + octaveJump, 28, 64);
+
+    const events: Array<{ beat: number; midi: number; dur: number; velMul: number }> = [];
+
+    if (isFirstInSection && section.section === 'chorus') {
+      events.push({ beat: 0, midi: rootHigh, dur: 0.28, velMul: 1.0 });
+    } else {
+      events.push({ beat: 0, midi: root, dur: 0.24, velMul: 1.0 });
+    }
+
+    if (!isSparse && kicks.length > 1) {
+      for (let ki = 1; ki < kicks.length; ki++) {
+        const kickBeat = kicks[ki]!;
+        if (kickBeat < 0.5) continue;
+        const useFifth = deterministicUnit(`${_genToken}:bass-kick-fifth:${bar}:${ki}`) > 0.45;
+        events.push({
+          beat: kickBeat,
+          midi: useFifth ? fifthHigh : rootHigh,
+          dur: 0.16,
+          velMul: 0.78 + density * 0.15
+        });
+      }
+    }
+
+    if (density > 0.4 && !isSparse) {
+      const offBeatSync = deterministicUnit(`${_genToken}:bass-sync:${bar}`);
+      if (offBeatSync > 0.5) {
+        events.push({
+          beat: 1.5,
+          midi: fifth,
+          dur: 0.12,
+          velMul: 0.68
+        });
+      }
+      if (offBeatSync > 0.7) {
+        events.push({
+          beat: 3.5,
+          midi: nextRoot - shiftForApproach(root, nextRoot),
+          dur: 0.1,
+          velMul: 0.62
+        });
+      }
+    }
+
+    if (density > 0.3 && !isLastInSection && !isSparse) {
+      const anticBeat = deterministicUnit(`${_genToken}:bass-antic:${bar}`) > 0.5 ? 3.75 : 3.5;
+      events.push({
+        beat: anticBeat,
+        midi: clamp(bassAnticipationApproachTone(root, nextRoot), 26, 60),
+        dur: 0.1,
+        velMul: 0.6
+      });
+    }
+
     const energy = barEnergyCurve(bar) * secRule.velocityScale * expr.velocityMul;
 
-    spec.events.forEach((ev, index) => {
-      const dur = clamp(ev.duration, 0.08, 1.05);
+    events.forEach((ev, index) => {
+      const dur = clamp(ev.dur, 0.08, 1.05);
       const vBase = velocities[index % velocities.length] ?? 0.7;
       notes.push(
         note(
@@ -3060,7 +3176,7 @@ function generateLofiBassNotes(
           barStartTime + beatStepToBars(ev.beat),
           dur,
           humanizeVelocity(
-            vBase * ev.velocityMul * clamp(state.intensity * 0.9 + 0.08, 0.2, 0.92) * energy,
+            vBase * ev.velMul * clamp(state.intensity * 0.85 + 0.1, 0.2, 0.92) * energy,
             bar * 16 + index,
             'bass',
             _genToken
@@ -3071,6 +3187,14 @@ function generateLofiBassNotes(
   }
 
   return notes;
+}
+
+function shiftForApproach(current: number, target: number): number {
+  const diff = target - current;
+  if (diff > 6) return -1;
+  if (diff < -6) return 1;
+  if (diff > 0) return -1;
+  return 1;
 }
 
 /** Punjabi bass: genre pocket — multiple 8th grids + optional anticipation into next bar root. */
@@ -3144,14 +3268,15 @@ function generateBassNotes(
   section: ArrangementSectionConfig,
   state: TrackGenerationState,
   key: ReturnType<typeof parseKey>,
-  progression: string[]
+  progression: string[],
+  harmonicCtx?: HarmonicContext
 ): MidiNoteEvent[] {
   switch (state.genre.id) {
     case 'punjabi':
       return generatePunjabiBassNotes(section, state, key, progression);
     case 'lofi':
     default:
-      return generateLofiBassNotes(section, state, key, progression);
+      return generateLofiBassNotes(section, state, key, progression, harmonicCtx);
   }
 }
 
@@ -3160,10 +3285,13 @@ function generateChordNotes(
   state: TrackGenerationState,
   key: ReturnType<typeof parseKey>,
   progression: string[],
-  trackType?: TrackType
+  trackType?: TrackType,
+  harmonicCtx?: HarmonicContext
 ): MidiNoteEvent[] {
   const notes: MidiNoteEvent[] = [];
-  _voiceLeadPrevChord = null;
+  if (!harmonicCtx) {
+    _voiceLeadPrevChord = null;
+  }
   const voicingMotion = state.musicalIntent?.voicingMotion;
   const octave = state.registerHint === 'low' ? 2 : state.registerHint === 'high' ? 4 : 3;
   const velocities = state.recipe.velocityProfile?.chords ?? [0.68, 0.58, 0.52, 0.46, 0.42];
@@ -3222,7 +3350,7 @@ function generateChordNotes(
       state.harmonicStyle,
       state.genre.chordStyle
     );
-    voiced = advanceVoiceLeadingChord(voiced, voicingMotion);
+    voiced = harmonicCtx ? harmonicCtx.voiceLead(voiced, voicingMotion) : advanceVoiceLeadingChord(voiced, voicingMotion);
 
     const motifPitchClasses = new Set((_globalMotif?.intervals ?? [0, 2, 4, 7]).map((i) => i % 12));
     if (
@@ -3423,7 +3551,8 @@ function generateSimplifiedChordNotes(
   section: ArrangementSectionConfig,
   state: TrackGenerationState,
   key: ReturnType<typeof parseKey>,
-  progression: string[]
+  progression: string[],
+  harmonicCtx?: HarmonicContext
 ): MidiNoteEvent[] {
   const notes: MidiNoteEvent[] = [];
   const octave = 3;
@@ -3442,7 +3571,7 @@ function generateSimplifiedChordNotes(
       state.harmonicStyle,
       state.genre.chordStyle
     );
-    const voiced = advanceVoiceLeadingChord(voicedRaw, voicingMotion);
+    const voiced = harmonicCtx ? harmonicCtx.voiceLead(voicedRaw, voicingMotion) : advanceVoiceLeadingChord(voicedRaw, voicingMotion);
 
     voiced.forEach((midi, index) => {
       notes.push(
@@ -3468,7 +3597,8 @@ function generateLeadNotes(
   section: ArrangementSectionConfig,
   state: TrackGenerationState,
   key: ReturnType<typeof parseKey>,
-  progression: string[]
+  progression: string[],
+  harmonicCtx?: HarmonicContext
 ): MidiNoteEvent[] {
   const notes: MidiNoteEvent[] = [];
   const previousPhraseSignatures: string[][] = [];
@@ -3574,6 +3704,22 @@ function generateLeadNotes(
             clamp(0.54 + state.intensity * 0.18, 0.3, 0.92)
           )
         );
+      }
+    }
+  }
+
+  if (harmonicCtx) {
+    for (let i = 0; i < notes.length; i++) {
+      const n = notes[i]!;
+      const onStrongBeat = Math.abs(n.time - Math.round(n.time)) < 0.01;
+      if (onStrongBeat && !harmonicCtx.isChordTone(n.midi, n.time)) {
+        const chordTones = harmonicCtx.chordTonesAt(n.time, Math.floor(n.midi / 12) - 1);
+        if (chordTones.length > 0) {
+          const nearest = chordTones.reduce((a, b) =>
+            Math.abs(a - n.midi) < Math.abs(b - n.midi) ? a : b
+          );
+          notes[i] = { ...n, midi: nearest };
+        }
       }
     }
   }
@@ -3914,7 +4060,8 @@ function generateGuitarNotes(
   section: ArrangementSectionConfig,
   state: TrackGenerationState,
   key: ReturnType<typeof parseKey>,
-  progression: string[]
+  progression: string[],
+  harmonicCtx?: HarmonicContext
 ): MidiNoteEvent[] {
   const notes: MidiNoteEvent[] = [];
   const strumSpan = section.section === 'chorus' ? 1 : 2;
@@ -4238,7 +4385,8 @@ export function generateGmCatalogBassNotes(
   section: ArrangementSectionConfig,
   state: TrackGenerationState,
   key: ReturnType<typeof parseKey>,
-  progression: string[]
+  progression: string[],
+  harmonicCtx?: HarmonicContext
 ): MidiNoteEvent[] {
   const notes: MidiNoteEvent[] = [];
   const octave = 2;
@@ -4290,7 +4438,8 @@ export function generateGmCatalogPianoKeysNotes(
   section: ArrangementSectionConfig,
   state: TrackGenerationState,
   key: ReturnType<typeof parseKey>,
-  progression: string[]
+  progression: string[],
+  harmonicCtx?: HarmonicContext
 ): MidiNoteEvent[] {
   const notes: MidiNoteEvent[] = [];
   const lhOct = state.registerHint === 'low' ? 2 : 3;
@@ -4323,7 +4472,8 @@ export function generateGmCatalogGuitarNotes(
   section: ArrangementSectionConfig,
   state: TrackGenerationState,
   key: ReturnType<typeof parseKey>,
-  progression: string[]
+  progression: string[],
+  harmonicCtx?: HarmonicContext
 ): MidiNoteEvent[] {
   const notes: MidiNoteEvent[] = [];
   const strumMs = deterministicRange(`${_genToken}:gm-guitar-strum`, 12, 22);
@@ -4363,7 +4513,8 @@ export function generateGmCatalogStringsNotes(
   section: ArrangementSectionConfig,
   state: TrackGenerationState,
   key: ReturnType<typeof parseKey>,
-  progression: string[]
+  progression: string[],
+  harmonicCtx?: HarmonicContext
 ): MidiNoteEvent[] {
   const notes: MidiNoteEvent[] = [];
   const octave = 4;
@@ -4397,7 +4548,8 @@ export function generateGmCatalogBrassNotes(
   section: ArrangementSectionConfig,
   state: TrackGenerationState,
   key: ReturnType<typeof parseKey>,
-  progression: string[]
+  progression: string[],
+  harmonicCtx?: HarmonicContext
 ): MidiNoteEvent[] {
   const notes: MidiNoteEvent[] = [];
   const hits = [0, 0.75, 1.5, 2.25, 3.25];
@@ -4432,7 +4584,8 @@ export function generateGmCatalogSynthLeadNotes(
   section: ArrangementSectionConfig,
   state: TrackGenerationState,
   key: ReturnType<typeof parseKey>,
-  progression: string[]
+  progression: string[],
+  harmonicCtx?: HarmonicContext
 ): MidiNoteEvent[] {
   const notes: MidiNoteEvent[] = [];
   const pcs = getScalePitchClasses(key.tonic, key.isMinor ? 'minor' : 'major');
@@ -4473,7 +4626,8 @@ export function generateGmCatalogSynthPadNotes(
   section: ArrangementSectionConfig,
   state: TrackGenerationState,
   key: ReturnType<typeof parseKey>,
-  progression: string[]
+  progression: string[],
+  harmonicCtx?: HarmonicContext
 ): MidiNoteEvent[] {
   const notes: MidiNoteEvent[] = [];
   const octave = 3;
@@ -4505,7 +4659,8 @@ function generateTextureNotes(
   section: ArrangementSectionConfig,
   state: TrackGenerationState,
   key: ReturnType<typeof parseKey>,
-  progression: string[]
+  progression: string[],
+  harmonicCtx?: HarmonicContext
 ): MidiNoteEvent[] {
   const notes: MidiNoteEvent[] = [];
   const velocities = state.recipe.velocityProfile?.texture ?? [0.4, 0.34, 0.3, 0.26];
@@ -4530,11 +4685,10 @@ function generateTextureNotes(
 
   for (let bar = 0; bar < section.barLength; bar += phraseSpan) {
     const phraseLength = Math.min(phraseSpan, section.barLength - bar);
-    const chord = parseChordSymbol(
-      clipChordSymbolAt(section.barStart - 1 + bar, progression, `${key.tonic}m7`),
-      key,
-      octave
-    );
+    const barTime = section.barStart - 1 + bar;
+    const chord = harmonicCtx
+      ? harmonicCtx.chordTonesAt(barTime, octave)
+      : parseChordSymbol(clipChordSymbolAt(barTime, progression, `${key.tonic}m7`), key, octave);
     const voiced = voiceChord(
       chord,
       clamp(state.intensity + 0.08, 0.1, 1),
@@ -4617,7 +4771,8 @@ function generateAmbientNotes(
   section: ArrangementSectionConfig,
   state: TrackGenerationState,
   key: ReturnType<typeof parseKey>,
-  progression: string[]
+  progression: string[],
+  harmonicCtx?: HarmonicContext
 ): MidiNoteEvent[] {
   const notes: MidiNoteEvent[] = [];
 
@@ -4675,7 +4830,7 @@ function generateAmbientNotes(
   return notes;
 }
 
-function generateFxNotes(section: ArrangementSectionConfig, state: TrackGenerationState, key: ReturnType<typeof parseKey>): MidiNoteEvent[] {
+function generateFxNotes(section: ArrangementSectionConfig, state: TrackGenerationState, key: ReturnType<typeof parseKey>, harmonicCtx?: HarmonicContext): MidiNoteEvent[] {
   const root = getRootMidi(key.tonic, 5);
   const startVelocity = clamp(0.24 + state.intensity * 0.12, 0.18, 0.52);
   const endVelocity = clamp(0.2 + state.noteDensity * 0.1, 0.16, 0.44);
@@ -4701,7 +4856,8 @@ function generateFallbackMelody(
   state: TrackGenerationState,
   key: ReturnType<typeof parseKey>,
   progression: string[],
-  instrumentType: TrackType
+  instrumentType: TrackType,
+  harmonicCtx?: HarmonicContext
 ): MidiNoteEvent[] {
   const notes: MidiNoteEvent[] = [];
   
@@ -4735,7 +4891,8 @@ function generateFallbackAmbient(
   section: ArrangementSectionConfig,
   state: TrackGenerationState,
   key: ReturnType<typeof parseKey>,
-  progression: string[]
+  progression: string[],
+  harmonicCtx?: HarmonicContext
 ): MidiNoteEvent[] {
   const notes: MidiNoteEvent[] = [];
   const root = getRootMidi(key.tonic, 4);
@@ -4755,7 +4912,8 @@ function generateFallbackHarmony(
   section: ArrangementSectionConfig,
   state: TrackGenerationState,
   key: ReturnType<typeof parseKey>,
-  progression: string[]
+  progression: string[],
+  harmonicCtx?: HarmonicContext
 ): MidiNoteEvent[] {
   const notes: MidiNoteEvent[] = [];
   const octave = 4;
@@ -4807,7 +4965,8 @@ function generateFallbackBass(
   section: ArrangementSectionConfig,
   state: TrackGenerationState,
   key: ReturnType<typeof parseKey>,
-  progression: string[]
+  progression: string[],
+  harmonicCtx?: HarmonicContext
 ): MidiNoteEvent[] {
   const notes: MidiNoteEvent[] = [];
   const octave = 1;
@@ -4858,15 +5017,23 @@ function humanizeClipNotes(track: Track, section: ArrangementSectionConfig, stat
   let grooveTemplate: GrooveTemplate =
     state.genre.id === 'punjabi'
       ? 'none'
-      : state.genre.drumStyle === 'edm'
-        ? 'house'
-        : state.genre.id === 'lofi'
-          ? 'lofi'
-          : template === 'lofi'
-            ? 'lofi'
-            : template === 'hiphop'
-              ? 'trap'
-              : 'none';
+      : _genCtx?.grooveProfile?.microtimingTemplate === 'boom-bap-pocket'
+        ? 'trap'
+        : _genCtx?.grooveProfile?.microtimingTemplate === 'trap-push'
+          ? 'trap'
+          : _genCtx?.grooveProfile?.microtimingTemplate === 'house-drive'
+            ? 'house'
+            : _genCtx?.grooveProfile?.microtimingTemplate === 'lofi-lazy'
+              ? 'lofi'
+              : state.genre.drumStyle === 'edm'
+                ? 'house'
+                : state.genre.id === 'lofi'
+                  ? 'lofi'
+                  : template === 'lofi'
+                    ? 'lofi'
+                    : template === 'hiphop'
+                      ? 'trap'
+                      : 'none';
 
   const humanized = humanizeMidi(notes as any, {
     trackType: track.type,
@@ -4878,8 +5045,19 @@ function humanizeClipNotes(track: Track, section: ArrangementSectionConfig, stat
   });
   const grooveSeed = `${_genToken}:${track.id}:${section.section}`;
   const swung = applyGroove(humanized as any, state.genre, grooveSeed) as unknown as MidiNoteEvent[];
+  const genRole = getTrackRole(track.type);
+  const microTimed = _genCtx
+    ? applyGenreAwareGroove(
+        swung as any,
+        _genCtx.grooveProfile.microtimingTemplate,
+        _genCtx.grooveProfile.swing,
+        genRole,
+        section.barStart,
+        `${grooveSeed}:micro`
+      )
+    : swung;
   /** AI paths only: tighten timing toward sixteenth-note grid without killing human feel. */
-  return applyAiQuantizeStrength(swung, state.beatsPerBar, DEFAULT_AI_QUANTIZE_STRENGTH);
+  return applyAiQuantizeStrength(microTimed as MidiNoteEvent[], state.beatsPerBar, DEFAULT_AI_QUANTIZE_STRENGTH);
 }
 
 function clipPatternName(track: Track, section: ArrangementSectionConfig, state: TrackGenerationState, profile?: ArrangementProfile): string {
@@ -4950,6 +5128,19 @@ function buildSectionClip(
 
   const state = sectionState(baseState, section.section, profile);
   const pattern = clipPatternName(track, section, state, profile);
+
+  const harmonicCtx = createHarmonicContext({
+    section: section.section,
+    barStart: section.barStart,
+    barLength: section.barLength,
+    key,
+    chordProgression: progression,
+    intensity: state.intensity,
+    motif: _globalMotif,
+    seed: `${_genToken}:hctx:${section.section}:${track.id}`,
+  });
+  harmonicCtx.resetVoiceLeading();
+
   const gmProgram = effectiveGmProgram(track);
   const gmFamily =
     typeof gmProgram === 'number' ? gmCatalogFamilyForProgram(gmProgram, track.type) : null;
@@ -4973,35 +5164,35 @@ function buildSectionClip(
       rawNotes = generatePercussionNotes(section, state);
     }
   } else if (gmFamily === 'bass') {
-    rawNotes = generateGmCatalogBassNotes(section, state, key, progression);
+    rawNotes = generateGmCatalogBassNotes(section, state, key, progression, harmonicCtx);
   } else if (gmFamily === 'piano_keys') {
     if (isSecondary) {
       console.log(`[buildSectionClip] ${track.name}: secondary harmony - using simplified sustained chords`);
-      rawNotes = generateSimplifiedChordNotes(section, state, key, progression);
+      rawNotes = generateSimplifiedChordNotes(section, state, key, progression, harmonicCtx);
     } else {
-      rawNotes = generateGmCatalogPianoKeysNotes(section, state, key, progression);
+      rawNotes = generateGmCatalogPianoKeysNotes(section, state, key, progression, harmonicCtx);
     }
   } else if (gmFamily === 'guitar') {
-    rawNotes = generateGmCatalogGuitarNotes(section, state, key, progression);
+    rawNotes = generateGmCatalogGuitarNotes(section, state, key, progression, harmonicCtx);
   } else if (gmFamily === 'strings_ensemble') {
-    rawNotes = generateGmCatalogStringsNotes(section, state, key, progression);
+    rawNotes = generateGmCatalogStringsNotes(section, state, key, progression, harmonicCtx);
   } else if (gmFamily === 'brass') {
-    rawNotes = generateGmCatalogBrassNotes(section, state, key, progression);
+    rawNotes = generateGmCatalogBrassNotes(section, state, key, progression, harmonicCtx);
   } else if (gmFamily === 'synth_lead') {
-    rawNotes = generateGmCatalogSynthLeadNotes(section, state, key, progression);
+    rawNotes = generateGmCatalogSynthLeadNotes(section, state, key, progression, harmonicCtx);
   } else if (gmFamily === 'synth_pad') {
-    rawNotes = generateGmCatalogSynthPadNotes(section, state, key, progression);
+    rawNotes = generateGmCatalogSynthPadNotes(section, state, key, progression, harmonicCtx);
   } else if (track.type === 'bass' || track.type === 'sub_bass' || track.type === 'synth_bass') {
-    rawNotes = generateBassNotes(section, state, key, progression);
+    rawNotes = generateBassNotes(section, state, key, progression, harmonicCtx);
   } else if (track.type === 'piano' || track.type === 'electric_piano' || track.type === 'organ') {
     if (isSecondary) {
       console.log(`[buildSectionClip] ${track.name}: secondary harmony - using simplified sustained chords`);
-      rawNotes = generateSimplifiedChordNotes(section, state, key, progression);
+      rawNotes = generateSimplifiedChordNotes(section, state, key, progression, harmonicCtx);
     } else {
-      rawNotes = generateChordNotes(section, state, key, progression, track.type);
+      rawNotes = generateChordNotes(section, state, key, progression, track.type, harmonicCtx);
     }
   } else if (track.type === 'guitar' || track.type === 'acoustic_guitar' || track.type === 'electric_guitar') {
-    rawNotes = generateGuitarNotes(section, state, key, progression);
+    rawNotes = generateGuitarNotes(section, state, key, progression, harmonicCtx);
   } else if (track.type === 'lead' || track.type === 'synth_lead' || track.type === 'pluck' || track.type === 'vocals' || track.type === 'violin' || track.type === 'cello') {
     const mi = state.musicalIntent;
     const rep = mi?.repetitionVsVariation ?? 0;
@@ -5049,22 +5240,22 @@ function buildSectionClip(
         rawNotes = engineNotes.map((n: Note) => note(n.pitch, n.time, n.duration, n.velocity));
       } catch (err) {
         console.warn('[MelodyEngine] Error, falling back to generateLeadNotes:', err);
-        rawNotes = generateLeadNotes(section, state, key, progression);
+        rawNotes = generateLeadNotes(section, state, key, progression, harmonicCtx);
       }
     } else {
-      rawNotes = generateLeadNotes(section, state, key, progression);
+      rawNotes = generateLeadNotes(section, state, key, progression, harmonicCtx);
     }
 
     if (section.section === 'verse' && track.isPrimaryMelody === true && rep >= 0.35 && rawNotes.length > 0) {
       _verseLeadMotifSnapshot = { notes: rawNotes.map((n) => ({ ...n })), sourceBarLength: section.barLength };
     }
   } else if (track.type === 'strings' || track.type === 'pads' || track.type === 'choir_pad' || track.type === 'synth') {
-    rawNotes = generateTextureNotes(track, section, state, key, progression);
+    rawNotes = generateTextureNotes(track, section, state, key, progression, harmonicCtx);
   } else if (track.type === 'ambient' || track.type === 'ambient_pad') {
     // Use ambient generator for ambient and ambient_pad tracks
-    rawNotes = generateAmbientNotes(section, state, key, progression);
+    rawNotes = generateAmbientNotes(section, state, key, progression, harmonicCtx);
   } else {
-    rawNotes = generateFxNotes(section, state, key);
+    rawNotes = generateFxNotes(section, state, key, harmonicCtx);
   }
   
   // SAFETY FALLBACK: If track is active but generated 0 notes, use fallback generator
@@ -5073,16 +5264,16 @@ function buildSectionClip(
     
     if (role === 'melody') {
       console.warn(`[MidiGenerator] Fallback: "${track.name}" (${track.type}) generated 0 notes, using melody fallback`);
-      rawNotes = generateFallbackMelody(section, state, key, progression, track.type);
+      rawNotes = generateFallbackMelody(section, state, key, progression, track.type, harmonicCtx);
     } else if (role === 'ambient') {
       console.warn(`[MidiGenerator] Fallback: "${track.name}" (${track.type}) generated 0 notes, using ambient fallback`);
-      rawNotes = generateFallbackAmbient(section, state, key, progression);
+      rawNotes = generateFallbackAmbient(section, state, key, progression, harmonicCtx);
     } else if (role === 'harmony') {
       console.warn(`[MidiGenerator] Fallback: "${track.name}" (${track.type}) generated 0 notes, using harmony fallback`);
-      rawNotes = generateFallbackHarmony(section, state, key, progression);
+      rawNotes = generateFallbackHarmony(section, state, key, progression, harmonicCtx);
     } else if (role === 'bass') {
       console.warn(`[MidiGenerator] Fallback: "${track.name}" (${track.type}) generated 0 notes, using bass fallback`);
-      rawNotes = generateFallbackBass(section, state, key, progression);
+      rawNotes = generateFallbackBass(section, state, key, progression, harmonicCtx);
     } else if (role === 'percussion') {
       console.warn(`[MidiGenerator] Fallback: "${track.name}" (${track.type}) generated 0 notes, using percussion fallback`);
       rawNotes = generateFallbackPercussion(section, state);
@@ -5091,14 +5282,89 @@ function buildSectionClip(
       rawNotes = generateFallbackRhythm(section, state, track.type);
     } else {
       console.warn(`[MidiGenerator] Fallback: "${track.name}" (${track.type}) generated 0 notes, using FX fallback`);
-      rawNotes = generateFxNotes(section, state, key);
+      rawNotes = generateFxNotes(section, state, key, harmonicCtx);
     }
   }
 
   const loopBars = getLoopLength(`${realismSeed}:loop`);
   const loopedNotes = buildLoopedSectionNotes(rawNotes, section, loopBars);
   const droppedNotes = applyDropouts(loopedNotes as any, section.section, `${realismSeed}:dropout`, track.type) as unknown as MidiNoteEvent[];
-  let notes = humanizeClipNotes(track, section, state, droppedNotes);
+
+  const enrichmentSeed = `${_genToken}:density:${track.id}:${section.section}:${section.barStart}`;
+  const genRole = getTrackRole(track.type);
+  const genGenreId = state.genre.id;
+
+  const densityProfile = getDensityProfile(genGenreId, genRole);
+  const shouldEnrich = densityProfile.targetNotesPerBar > 0.5 && droppedNotes.length > 0;
+
+  let enrichedBeforeHumanize: MidiNoteEvent[] = droppedNotes;
+
+  if (shouldEnrich) {
+    enrichedBeforeHumanize = applyDensityEnrichment(droppedNotes, section.barStart, section.barLength, {
+      genreId: genGenreId,
+      role: genRole,
+      section: section.section,
+      intensity: state.intensity,
+      seed: enrichmentSeed,
+      chordProgression: progression,
+      getChordTonesFn: (time: number) => harmonicCtx.chordTonesAt(time, 4),
+      getScaleNotesFn: (time: number) => harmonicCtx.getScaleNotes(48, 84),
+    });
+  }
+
+  const transitionSeed = `${_genToken}:transition:${track.id}:${section.section}`;
+  const tensionIntensity = clamp(state.intensity + harmonicCtx.tensionAt(section.barStart) * 0.2, 0, 1);
+  const transConfig: TransitionConfig = {
+    genreId: genGenreId,
+    role: genRole,
+    section: section.section,
+    barLength: section.barLength,
+    intensity: tensionIntensity,
+    seed: transitionSeed,
+    profile: densityProfile,
+    getChordTonesFn: (time: number) => harmonicCtx.chordTonesAt(time, 4),
+  };
+  enrichedBeforeHumanize = applyTransitionNotes(
+    enrichedBeforeHumanize,
+    section.barStart,
+    section.barLength,
+    transConfig
+  );
+
+  const mutationSeed = `${_genToken}:mutation:${track.id}:${section.section}`;
+  const phraseIndex = Math.floor((section.barStart - 1) / 4);
+  enrichedBeforeHumanize = applyVelocityArchitecture(
+    enrichedBeforeHumanize,
+    section.barStart,
+    {
+      genreId: genGenreId,
+      role: genRole,
+      section: section.section,
+      barLength: section.barLength,
+      barStart: section.barStart,
+      intensity: state.intensity,
+      seed: mutationSeed,
+      phraseIndex,
+    } as VelocityArchConfig
+  );
+
+  enrichedBeforeHumanize = applyRepetitionMutation(
+    enrichedBeforeHumanize,
+    section.barStart,
+    section.barLength,
+    {
+      genreId: genGenreId,
+      role: genRole,
+      section: section.section,
+      barLength: section.barLength,
+      barStart: section.barStart,
+      intensity: state.intensity,
+      seed: mutationSeed,
+      mutationInterval: 4,
+    } as MutationConfig
+  );
+
+  let notes = humanizeClipNotes(track, section, state, enrichedBeforeHumanize);
 
   if (notes.length === 0) {
     const t0 = section.barStart - 1;
@@ -5724,6 +5990,7 @@ export function generateSongStructure(
   _melodySeed = Math.abs(tokenHash * 2654435761) % 1_000_000_000;
   _voiceLeadPrevChord = null;
   _verseLeadMotifSnapshot = null;
+  _genCtx = null;
   SECTION_PHRASE_MOTIF_DEGREE_CACHE.clear();
   _midiNoteUid = 0;
   _midiClipUid = 0;
@@ -5833,6 +6100,16 @@ const workingProject: MusicProject = {
 
   const arrangement = ensureArrangement(workingProject);
   const key = parseKey(genProject.key);
+
+  _genCtx = buildGenerationContext(
+    _genToken,
+    genProject.key || 'A Minor',
+    genProject.bpm ?? 90,
+    _genre,
+    mood,
+    key,
+    brain.chordProgression?.length ? brain.chordProgression : undefined
+  );
 
   const sections = resolvedOptions.targetSections?.length
     ? arrangement.filter((section) => resolvedOptions.targetSections?.includes(section.section))
