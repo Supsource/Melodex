@@ -950,6 +950,7 @@ export function TimelinePanel({
                         totalBars={timelineBarCount}
                         visibleBars={visibleBars}
                         zoomLevel={zoomLevel}
+                        bpm={currentProject?.bpm ?? 120}
                         onSeek={(bar: number) => {
                           userScrolledRef.current = false;
                           onSeek(bar);

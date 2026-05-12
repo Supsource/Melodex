@@ -2,6 +2,103 @@ import type { MidiGenNote } from '../common/types';
 import type { TrackRole } from '../common/types';
 
 export type GroovePatternType = 'alternating' | 'syncopated' | 'loose' | 'minimal' | 'drive';
+export type MicrotimingTemplate = 'lofi-lazy' | 'trap-push' | 'boom-bap-pocket' | 'house-drive' | 'cinematic-rubato' | 'straight';
+
+export interface GrooveHumanizerOptions {
+  seed?: string;
+  velocityVariation?: number;
+  timingVariation?: number;
+  swing?: number;
+  role?: TrackRole;
+  patternType?: GroovePatternType;
+  barNumber?: number;
+  enableAccents?: boolean;
+  microtimingTemplate?: MicrotimingTemplate;
+  genreSwing?: number;
+}
+
+const MICROTIMING_TEMPLATES: Record<MicrotimingTemplate, {
+  label: string;
+  eighthOffset: (beatInBar: number, subBeat: number) => number;
+  sixteenthOffset: (beatInBar: number, subBeat: number) => number;
+  velocityProfile: number[];
+}> = {
+  'lofi-lazy': {
+    label: 'Lo-fi lazy swing',
+    eighthOffset: (beat, sub) => {
+      if (sub === 0) return 0;
+      if (beat === 2) return 0.014;
+      return 0.008;
+    },
+    sixteenthOffset: (beat, sub) => {
+      if (sub === 2) return 0.006;
+      if (sub === 3) return 0.01;
+      return 0;
+    },
+    velocityProfile: [0.92, 0.48, 0.85, 0.42, 0.88, 0.45, 0.8, 0.40]
+  },
+  'trap-push': {
+    label: 'Trap 808 push',
+    eighthOffset: (beat, sub) => {
+      if (sub === 0 && beat === 0) return 0.018;
+      if (sub === 0) return -0.006;
+      return 0.004;
+    },
+    sixteenthOffset: (beat, sub) => {
+      if (sub === 1) return -0.008;
+      if (sub === 3) return 0.012;
+      return 0;
+    },
+    velocityProfile: [0.95, 0.35, 0.7, 0.30, 0.9, 0.4, 0.65, 0.35]
+  },
+  'boom-bap-pocket': {
+    label: 'Boom-bap pocket',
+    eighthOffset: (beat, sub) => {
+      if (sub === 0 && (beat === 1 || beat === 3)) return 0.012;
+      if (sub === 0) return 0.004;
+      if (sub === 1 && (beat === 0 || beat === 2)) return -0.006;
+      return 0.002;
+    },
+    sixteenthOffset: (beat, sub) => {
+      if (sub === 1) return -0.004;
+      if (sub === 3) return 0.008;
+      return 0;
+    },
+    velocityProfile: [1.0, 0.42, 0.88, 0.38, 0.95, 0.40, 0.82, 0.36]
+  },
+  'house-drive': {
+    label: 'House driving groove',
+    eighthOffset: (beat, sub) => {
+      if (sub === 0 && (beat === 1 || beat === 3)) return -0.006;
+      if (sub === 1) return 0.006;
+      return 0;
+    },
+    sixteenthOffset: (beat, sub) => {
+      if (sub === 1) return -0.005;
+      if (sub === 3) return 0.005;
+      return 0;
+    },
+    velocityProfile: [0.9, 0.55, 0.85, 0.5, 0.92, 0.52, 0.88, 0.48]
+  },
+  'cinematic-rubato': {
+    label: 'Cinematic rubato',
+    eighthOffset: (beat, sub) => {
+      if (beat === 0 && sub === 0) return 0;
+      if (sub === 0) return 0.008;
+      return -0.004;
+    },
+    sixteenthOffset: (beat, sub) => {
+      return (sub - 1.5) * 0.004;
+    },
+    velocityProfile: [0.88, 0.52, 0.82, 0.48, 0.85, 0.50, 0.78, 0.44]
+  },
+  'straight': {
+    label: 'Straight timing',
+    eighthOffset: () => 0,
+    sixteenthOffset: () => 0,
+    velocityProfile: [0.85, 0.5, 0.8, 0.45, 0.85, 0.48, 0.78, 0.42]
+  }
+};
 
 export interface GrooveHumanizerOptions {
   seed?: string;
@@ -254,13 +351,16 @@ export function applyGrooveHumanization(
 ): MidiGenNote[] {
   const role = options.role;
   const barNumber = options.barNumber ?? 0;
-  
+  const genreSwing = options.genreSwing ?? 0;
+
   const patternType = options.patternType ?? getPatternTypeForRole(role, barNumber);
   const timingVariation = options.timingVariation ?? getRoleTimingVariation(role);
   const velocityVariation = options.velocityVariation ?? getRoleVelocityVariation(role);
   const swingAmount = options.swing ?? getRoleSwing(role);
   const enableAccents = options.enableAccents ?? shouldEnableAccents(role);
   const seedBase = options.seed ?? 'groove';
+  const mt = options.microtimingTemplate ?? 'straight';
+  const template = MICROTIMING_TEMPLATES[mt];
 
   const patternSeed = createPatternSeed(seedBase, barNumber);
 
@@ -279,7 +379,13 @@ export function applyGrooveHumanization(
       );
 
       const swingOffset = getSwingOffset(noteEvent.time, swingAmount);
-      
+
+      const sixteenth = Math.round(noteEvent.time * 16) % 16;
+      const beatIdx = Math.floor(sixteenth / 2);
+      const subIdx = sixteenth % 2;
+      const microOffset = template.eighthOffset(beatIdx, subIdx);
+      const micro16thOffset = template.sixteenthOffset(beatIdx, subIdx);
+
       const velocityOffset = getVelocityOffset(
         noteSeed,
         patternType,
@@ -289,10 +395,13 @@ export function applyGrooveHumanization(
         enableAccents
       );
 
+      const templateVel = template.velocityProfile[sixteenth % 8] ?? 0.5;
+      const velAdjust = (templateVel - 0.5) * 0.2;
+
       return {
         ...noteEvent,
-        time: roundTo(Math.max(0, noteEvent.time + timingOffset + swingOffset), 0.001),
-        velocity: roundTo(clamp(noteEvent.velocity + velocityOffset, 0.12, 1), 0.001)
+        time: roundTo(Math.max(0, noteEvent.time + timingOffset + swingOffset + microOffset + micro16thOffset), 0.001),
+        velocity: roundTo(clamp(noteEvent.velocity + velocityOffset + velAdjust, 0.12, 1), 0.001)
       };
     })
     .sort((left, right) => left.time - right.time || left.midi - right.midi);
@@ -370,4 +479,24 @@ export function applyVelocityHumanization(
       velocity: roundTo(clamp(noteEvent.velocity + velocityOffset, 0.12, 1), 0.001)
     };
   }).sort((a, b) => a.time - b.time || a.midi - b.midi);
+}
+
+export function applyGenreAwareGroove(
+  notes: MidiGenNote[],
+  template: MicrotimingTemplate,
+  genreSwing: number,
+  role: TrackRole,
+  barNumber: number,
+  seed: string
+): MidiGenNote[] {
+  return applyGrooveHumanization(notes, {
+    seed,
+    microtimingTemplate: template,
+    genreSwing,
+    role,
+    barNumber,
+    swing: genreSwing * (role === 'drums' || role === 'rhythm' ? 1.0 : role === 'melody' || role === 'lead' ? 0.3 : 0.5),
+    velocityVariation: role === 'drums' || role === 'rhythm' ? 0.12 : role === 'melody' ? 0.05 : 0.08,
+    timingVariation: role === 'drums' || role === 'rhythm' ? 0.02 : role === 'melody' ? 0.006 : 0.01,
+  });
 }
