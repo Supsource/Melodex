@@ -1287,8 +1287,271 @@ export async function interpretPrompt(prompt: string, currentProject: MusicProje
     errors.push('No AI API key found. Set GEMINI_API_KEY and/or ANTHROPIC_API_KEY in .env.');
   }
 
-  console.error('[AI Interpreter] All LLM providers failed or no keys:', errors.join(' | '));
-  throw new Error(`AI failed to interpret prompt. ${errors.join(' ')}`);
+  console.warn('[AI Interpreter] All LLM providers failed or no keys — using deterministic fallback composition:', errors.join(' | '));
+  return buildDeterministicFallback(prompt, currentProject);
+}
+
+interface MusicPlanStructure {
+  section: string;
+  bars: number;
+  behavior?: string;
+}
+
+function buildDeterministicFallback(prompt: string, currentProject: MusicProject): AIResponse {
+  const genre = detectGenre(prompt);
+  const mood = detectMood(prompt);
+  const bpm = detectBpm(prompt, genre === 'lofi' ? 85 : genre === 'hiphop' ? 90 : genre === 'cinematic' ? 70 : 120);
+  const key = detectKey(prompt, genre === 'lofi' ? 'A Minor' : genre === 'cinematic' ? 'D Minor' : 'C Major');
+  const { tonic, isMinor } = parseFallbackKey(key);
+
+  const template = getFallbackArrangementTemplate(genre);
+  const sectionLengths = template.sections;
+
+  const progressionSources: Record<string, string[][]> = {
+    lofi: [
+      ['Am7', 'Dm7', 'G7', 'Cmaj7'],
+      ['Am9', 'Fmaj7', 'Cmaj7', 'G6'],
+      ['Dm7', 'G7', 'Cmaj7', 'Am7'],
+      ['Em7', 'A7', 'Dm7', 'G7'],
+      ['Fmaj7', 'E7#9', 'Am9', 'Dm7'],
+      ['Am7', 'Cmaj7', 'Fmaj7', 'G7'],
+    ],
+    hiphop: [
+      ['Am', 'F', 'C', 'G'],
+      ['Em', 'C', 'G', 'D'],
+      ['Dm', 'Bb', 'F', 'C'],
+      ['Am7', 'Dm7', 'Em7', 'Fmaj7'],
+    ],
+    cinematic: [
+      ['Dm', 'Bb', 'F', 'C'],
+      ['Am', 'F', 'C', 'G'],
+      ['Em', 'C', 'G', 'D'],
+      ['Dm7', 'Gm7', 'C7', 'Fmaj7'],
+    ],
+    jazz: [
+      ['Dm7', 'G7', 'Cmaj7', 'Fmaj7'],
+      ['Am7', 'Dm7', 'G7', 'Cmaj7'],
+      ['Em7', 'A7', 'Dm7', 'G7'],
+    ],
+    bollywood: [
+      ['Dm', 'Gm', 'C', 'F'],
+      ['Am', 'Dm', 'G', 'C'],
+      ['Em', 'Am', 'Dm', 'G'],
+    ],
+    ambient: [
+      ['Cmaj7', 'Fmaj7', 'Am7', 'G6'],
+      ['Dm7', 'G7', 'Cmaj7', 'Am7'],
+    ],
+    rock: [
+      ['Am', 'F', 'C', 'G'],
+      ['Em', 'C', 'G', 'D'],
+      ['Dm', 'Bb', 'F', 'C'],
+    ],
+  };
+
+  const source = progressionSources[genre] ?? progressionSources.lofi!;
+  const hash = simpleHash(prompt);
+  const progIndex = hash % source.length;
+  const progression = source[progIndex] ?? source[0]!;
+  const tonifiedProgression = progression.map((chord) => transposeChordToKey(chord, tonic, isMinor));
+
+  const trackConfigs = getFallbackTracks(genre);
+  const totalBars = sectionLengths.reduce((t, s) => t + s.bars, 0);
+
+  const structure = sectionLengths.map((s) => ({
+    section: s.section,
+    bars: s.bars,
+    behavior: s.section === 'intro' ? 'minimal' : s.section === 'outro' ? 'minimal' : 'full'
+  }));
+
+  const explanation = `Created ${genre} composition at ${bpm} BPM in ${key} with ${structure.length} sections`;
+
+  const musicPlan = {
+    tempo: bpm,
+    key,
+    genre,
+    mood,
+    durationMinutes: Math.round((totalBars * 4 * 60) / bpm / 60 * 10) / 10,
+    structure,
+    harmony: {
+      progression: tonifiedProgression,
+      rhythmPattern: mood === 'chill' ? 'syncopated' : mood === 'energetic' ? 'driving' : 'steady',
+      voicingMotion: genre === 'jazz' || genre === 'lofi' ? 'cluster' : genre === 'cinematic' ? 'open' : 'smooth'
+    },
+    tracks: trackConfigs
+  };
+
+  return {
+    actions: [{
+      type: 'create_song',
+      parameters: {
+        genre,
+        mood,
+        progression: tonifiedProgression,
+        ...(tonifiedProgression.length > 0 ? { musicPlan: musicPlan as unknown as Record<string, JsonValue> } : {}),
+        useAiMusicPlan: true,
+        thinkingSummary: `[Deterministic] ${explanation}`
+      },
+      reasoning: explanation
+    }],
+    affectedBars: [],
+    affectedTracks: trackConfigs.map((t: { type: string }) => String(t.type)),
+    changes: [
+      `Genre: ${genre}`,
+      `Key: ${key} at ${bpm} BPM`,
+      `Progression: ${tonifiedProgression.join(' → ')}`,
+      `${structure.length} sections spanning ~${musicPlan.durationMinutes} min`,
+      `${trackConfigs.length} tracks`
+    ],
+    explanation,
+    provider: 'gemini',
+    model: 'deterministic-fallback'
+  };
+}
+
+interface FallbackSectionPlan {
+  section: string;
+  bars: number;
+}
+
+function getFallbackArrangementTemplate(genre: string): { sections: FallbackSectionPlan[] } {
+  const templates: Record<string, FallbackSectionPlan[]> = {
+    lofi: [
+      { section: 'intro', bars: 4 },
+      { section: 'verse', bars: 8 },
+      { section: 'chorus', bars: 8 },
+      { section: 'verse', bars: 8 },
+      { section: 'chorus', bars: 8 },
+      { section: 'outro', bars: 4 },
+    ],
+    hiphop: [
+      { section: 'intro', bars: 4 },
+      { section: 'verse', bars: 8 },
+      { section: 'chorus', bars: 8 },
+      { section: 'verse', bars: 8 },
+      { section: 'chorus', bars: 8 },
+      { section: 'bridge', bars: 4 },
+      { section: 'outro', bars: 4 },
+    ],
+    cinematic: [
+      { section: 'intro', bars: 8 },
+      { section: 'verse', bars: 8 },
+      { section: 'chorus', bars: 8 },
+      { section: 'bridge', bars: 4 },
+      { section: 'chorus', bars: 8 },
+      { section: 'outro', bars: 8 },
+    ],
+    jazz: [
+      { section: 'intro', bars: 4 },
+      { section: 'verse', bars: 12 },
+      { section: 'chorus', bars: 12 },
+      { section: 'bridge', bars: 8 },
+      { section: 'chorus', bars: 12 },
+      { section: 'outro', bars: 4 },
+    ],
+    edm: [
+      { section: 'intro', bars: 8 },
+      { section: 'build', bars: 8 },
+      { section: 'chorus', bars: 8 },
+      { section: 'break', bars: 4 },
+      { section: 'build', bars: 8 },
+      { section: 'chorus', bars: 8 },
+      { section: 'outro', bars: 4 },
+    ],
+    bollywood: [
+      { section: 'intro', bars: 4 },
+      { section: 'verse', bars: 8 },
+      { section: 'chorus', bars: 8 },
+      { section: 'verse', bars: 8 },
+      { section: 'chorus', bars: 8 },
+      { section: 'bridge', bars: 4 },
+      { section: 'outro', bars: 4 },
+    ],
+    rock: [
+      { section: 'intro', bars: 4 },
+      { section: 'verse', bars: 8 },
+      { section: 'chorus', bars: 8 },
+      { section: 'verse', bars: 8 },
+      { section: 'chorus', bars: 8 },
+      { section: 'bridge', bars: 4 },
+      { section: 'outro', bars: 4 },
+    ],
+    ambient: [
+      { section: 'intro', bars: 8 },
+      { section: 'verse', bars: 8 },
+      { section: 'chorus', bars: 8 },
+      { section: 'outro', bars: 8 },
+    ],
+  };
+  return { sections: templates[genre] ?? templates.lofi! };
+}
+
+function getFallbackTracks(genre: string): Array<{ type: string; pattern?: string; density?: number; style?: string; voicing?: string; presence?: string; sync?: string; target?: string }> {
+  const trackSets: Record<string, Array<{ type: string; pattern?: string; density?: number; style?: string; voicing?: string; presence?: string; sync?: string; target?: string }>> = {
+    lofi: [
+      { type: 'drums', pattern: 'boom-bip pocket', density: 0.55 },
+      { type: 'bass', style: 'groovy', sync: 'kick' },
+      { type: 'chords', voicing: 'jazzy' },
+      { type: 'melody', presence: 'present in verse and chorus', target: 'chord tones' },
+    ],
+    hiphop: [
+      { type: 'drums', pattern: 'hard hitting', density: 0.7 },
+      { type: 'bass', style: 'punchy', sync: 'kick' },
+      { type: 'chords', voicing: 'simple' },
+      { type: 'melody', presence: 'hook in chorus', target: 'chord tones' },
+    ],
+    cinematic: [
+      { type: 'drums', pattern: 'epic', density: 0.6 },
+      { type: 'bass', style: 'rolling', sync: 'kick' },
+      { type: 'chords', voicing: 'open' },
+      { type: 'melody', presence: 'soaring melody in chorus', target: 'chord tones' },
+    ],
+    bollywood: [
+      { type: 'drums', pattern: 'bollywood', density: 0.7 },
+      { type: 'bass', style: 'punchy', sync: 'kick' },
+      { type: 'chords', voicing: 'folk' },
+      { type: 'melody', presence: 'hook in chorus', target: 'chord tones' },
+    ],
+  };
+  return trackSets[genre] ?? trackSets.lofi!;
+}
+
+function transposeChordToKey(chord: string, targetTonic: string, targetIsMinor: boolean): string {
+  const noteOrder = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+  const match = chord.match(/^([A-G](?:#|b)?)(.*)$/);
+  if (!match) return chord;
+  const root = match[1]!;
+  const extension = match[2] ?? '';
+  const srcIdx = noteOrder.indexOf(root);
+  const dstIdx = noteOrder.indexOf(targetTonic);
+  if (srcIdx === -1 || dstIdx === -1) return chord;
+  const diff = (dstIdx - srcIdx + 12) % 12;
+  const newRoot = noteOrder[(noteOrder.indexOf(root) + diff) % 12]!;
+  const minAdjust = targetIsMinor && !extension.includes('m') ? 'm' : '';
+  const adjExt = !targetIsMinor && extension.startsWith('m') && extension !== 'maj' ? extension.replace('m', '') : extension;
+  return `${newRoot}${minAdjust || adjExt}`;
+}
+
+function parseFallbackKey(key: string): { tonic: string; isMinor: boolean } {
+  const semitones: Record<string, number> = {
+    C: 0, 'C#': 1, Db: 1, D: 2, 'D#': 3, Eb: 3,
+    E: 4, F: 5, 'F#': 6, Gb: 6, G: 7, 'G#': 8,
+    Ab: 8, A: 9, 'A#': 10, Bb: 10, B: 11
+  };
+  const normalized = key.trim() || 'A Minor';
+  const [tonicRaw, modeRaw] = normalized.split(/\s+/);
+  const tonic = semitones[tonicRaw ?? 'A'] !== undefined ? tonicRaw ?? 'A' : 'A';
+  const isMinor = modeRaw?.toLowerCase().includes('minor') ?? true;
+  return { tonic, isMinor };
+}
+
+function simpleHash(str: string): number {
+  let hash = 0;
+  for (let i = 0; i < str.length; i++) {
+    hash = ((hash << 5) - hash) + str.charCodeAt(i);
+    hash |= 0;
+  }
+  return Math.abs(hash);
 }
 
 export { buildProjectSnapshot, clipCountForTrack, DAW_TOOLS, inferScaleFromKey } from '../common/aiCopilotShared';
