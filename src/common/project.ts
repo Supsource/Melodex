@@ -75,7 +75,32 @@ function migrateRawNote(raw: unknown, clipStartBar: number, defaultChannel: numb
       ? Math.round(raw.channel)
       : defaultChannel;
 
-  return { id, pitch, startTick, durationTicks, velocity, channel };
+  const midi =
+    typeof raw.midi === 'number' && Number.isFinite(raw.midi)
+      ? Math.round(raw.midi)
+      : pitch;
+
+  const time =
+    typeof raw.time === 'number' && Number.isFinite(raw.time)
+      ? raw.time
+      : undefined;
+
+  const duration =
+    typeof raw.duration === 'number' && Number.isFinite(raw.duration)
+      ? raw.duration
+      : undefined;
+
+  return {
+    id,
+    pitch,
+    startTick,
+    durationTicks,
+    velocity,
+    channel,
+    ...(midi !== undefined ? { midi } : {}),
+    ...(time !== undefined ? { time } : {}),
+    ...(duration !== undefined ? { duration } : {})
+  };
 }
 
 const FALLBACK_SECTION_ORDER: ArrangementSection[] = ['intro', 'verse', 'chorus', 'bridge', 'outro'];
