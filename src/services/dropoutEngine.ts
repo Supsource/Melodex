@@ -30,7 +30,7 @@ export function applyDropouts(
     }
 
     if (section === 'intro') {
-      return r > 0.4;
+      return r > 0.2;
     }
 
     return true;
