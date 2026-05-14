@@ -25,6 +25,7 @@ import {
   type ArrangementSectionPlan
 } from '../musicEngine/arrangementEngine';
 import { applyGenreAwareGroove, applyGrooveHumanization, deterministicRange, deterministicUnit } from '../musicEngine/grooveHumanizer';
+import { applyGrooveProfile } from '../musicEngine/grooveProfile';
 import { humanizeMidi, type GrooveTemplate } from './humanizationEngine';
 import { applyDensityEnrichment, type EnrichmentConfig } from '../musicEngine/occupancyEnricher';
 import { applyTransitionNotes, type TransitionConfig } from '../musicEngine/transitionNoteEngine';
@@ -2679,40 +2680,72 @@ function lofiDrumPatternForBar(
   state: TrackGenerationState
 ): DrumPatternRecipe {
   const sec = section.section;
-  let kick: number[] = [0];
-  let snare: number[] = [2];
-  let hat: number[] = [0.5, 1.5, 2.5];
+  const dc = state.drumComplexity;
+  const nd = state.noteDensity;
+
+  const SECTION_KICK: Record<string, number[][]> = {
+    intro: [[0], [0, 2.5], [0, 1.5]],
+    verse: [[0, 2.5], [0, 2], [0, 2.5, 3.75], [0, 1.5, 2.5, 3.25]],
+    chorus: [[0, 2.5], [0, 1.5, 2.5], [0, 1.5, 2.5, 3.25], [0, 0.75, 2, 3]],
+    bridge: [[0, 2], [0, 2.5], [0, 2, 3.5]],
+    outro: [[0], [0, 2.5]],
+    build: [[0, 1.5, 2.5, 3.25], [0, 0.75, 2, 3]],
+    break: [[0], [0, 2]]
+  };
+
+  const SECTION_SNARE: Record<string, number[][]> = {
+    intro: [[], [], []],
+    verse: [[2], [2], [1.5, 2.5], [2, 3.5]],
+    chorus: [[2], [2, 3.5], [1.5, 2.5, 3.5]],
+    bridge: [[2], [1.5, 2.5], [2, 3.5]],
+    outro: [[2], [2], []],
+    build: [[1.5, 2.5, 3.5], [1.5, 2.5]],
+    break: [[2], [1.5, 2.5]]
+  };
+
+  const snarePool = SECTION_SNARE[sec] ?? SECTION_SNARE.verse as number[][];
+  const kickPool = SECTION_KICK[sec] ?? SECTION_KICK.verse as number[][];
+
+  const patternIdx = clamp(Math.floor((dc + nd) * snarePool.length * 0.6), 0, snarePool.length - 1);
+  let kick: number[] = kickPool[clamp(Math.floor((dc + nd) * kickPool.length * 0.6), 0, kickPool.length - 1)] ?? [0];
+  let snare: number[] = snarePool[patternIdx] ?? [2];
   let ghostSnare: number[] = [];
 
-  if (sec === 'intro') {
-    snare = [];
-    ghostSnare = [];
-    kick = [0];
-    hat = [0.125, 0.25, 0.5, 0.875, 1, 1.5, 2, 2.375, 2.625, 2.875, 3, 3.375, 3.875];
-  } else if (sec === 'outro') {
-    snare = bar >= section.barLength - 2 ? [] : [2];
-    hat = hat.filter((_, i) => i % 2 === 0);
-  } else if (sec === 'verse' || sec === 'bridge') {
-    if (deterministicUnit(`${_genToken}:lofi:hat-skip:${sec}:${bar}`) > 0.62) {
-      hat = [0.25, 0.5, 1, 1.75, 2.75, 3.25];
+  const hatDensity = dc > 0.6 ? 16 : 8;
+  const hatStep = 4 / hatDensity;
+  let hat: number[] = [];
+  for (let s = 0; s < hatDensity; s += 1) {
+    const beatPos = s * hatStep;
+    const skip = sec === 'intro' ? beatPos === 0.5 || beatPos === 2 : false;
+    if (!skip) {
+      hat.push(Number(beatPos.toFixed(3)));
     }
   }
 
-  if (bar > 0 && bar % 8 === 0 && sec !== 'intro') {
-    ghostSnare = [1.75, 3.25];
-    hat = [...hat, 3.5].sort((a, b) => a - b);
-  }
+  const ghostPool: Record<string, number[][]> = {
+    intro: [[], [], []],
+    verse: [[], [1.75, 3.25], [0.75, 1.75, 3.25, 3.75], [0.375, 1.25, 2.375, 3.125]],
+    chorus: [[1.75, 3.25], [0.75, 1.75, 3.25], [0.375, 1.25, 2.375, 3.125]],
+    bridge: [[], [1.75, 3.25]],
+    outro: [[], []],
+    build: [[1.75, 3.25], [0.75, 1.75, 3.25]],
+    break: [[], [1.75]]
+  };
+  const ghostPoolForSec = ghostPool[sec] ?? ghostPool.verse as number[][];
+  ghostSnare = ghostPoolForSec[clamp(Math.floor(dc * ghostPoolForSec.length * 0.8), 0, ghostPoolForSec.length - 1)] ?? [];
 
   const barsInSection = section.barLength;
   const sectionBarIndex = bar;
-  if (sectionBarIndex === barsInSection - 1 && sec !== 'intro') {
-    snare = [...new Set([...snare, 3, 3.25])].sort((a, b) => a - b);
+
+  if (sec !== 'intro' && bar > 0 && bar % 4 === 0) {
+    snare = [...new Set([...snare, 3.5])].sort((a, b) => a - b);
     kick = [...new Set([...kick, 3.5])].sort((a, b) => a - b);
-    hat = [...new Set([...hat, 2.75, 3.125, 3.375])].sort((a, b) => a - b);
   }
 
-  if (sec !== 'intro' && deterministicUnit(`${_genToken}:lofi:evolve-drums:${sec}:${bar}`) > 0.52) {
-    hat = [...new Set([...hat, 0.25, 3.75])].sort((a, b) => a - b);
+  if (sectionBarIndex === barsInSection - 1 && sec !== 'intro') {
+    snare = [...new Set([...snare, 3, 3.25, 3.5])].sort((a, b) => a - b);
+    kick = [...new Set([...kick, 3.5, 3.75])].sort((a, b) => a - b);
+    hat = [0, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 2.75, 3, 3.125, 3.25, 3.375, 3.5, 3.75];
   }
 
   const swing = clamp(0.1 + state.genre.swing * 0.28 + sectionSwing(sec, state.intensity, state.noteDensity) * 0.35, 0.08, 0.38);
@@ -2773,7 +2806,7 @@ function drumPatternForBar(
 /** Full kit: lo-fi rule set (soft kick, swung hats, sparse ghost). */
 function generateLofiDrumNotes(section: ArrangementSectionConfig, state: TrackGenerationState): MidiNoteEvent[] {
   const notes: MidiNoteEvent[] = [];
-  const velocities = state.recipe.velocityProfile?.drums ?? [0.82, 0.66, 0.54];
+  const velocities = state.recipe.velocityProfile?.drums ?? [0.88, 0.78, 0.65];
 
   for (let bar = 0; bar < section.barLength; bar += 1) {
     const barTime = section.barStart - 1 + bar;
@@ -2790,7 +2823,7 @@ function generateLofiDrumNotes(section: ArrangementSectionConfig, state: TrackGe
         36,
         barTime + beatStepToBars(swingTime(step, swing)),
         0.14,
-        humanizeVelocity((velocities[0] ?? 0.82) * clamp(state.intensity * 0.85 + 0.06, 0.1, 0.92), index, 'kick', _genToken)
+        humanizeVelocity((velocities[0] ?? 0.88) * clamp(state.intensity * 0.92 + 0.12, 0.25, 0.98), index, 'kick', _genToken)
       ));
     });
 
@@ -2800,7 +2833,7 @@ function generateLofiDrumNotes(section: ArrangementSectionConfig, state: TrackGe
         pitch,
         barTime + beatStepToBars(swingTime(step, swing)),
         pitch === 39 ? 0.08 : 0.11,
-        humanizeVelocity((velocities[1] ?? 0.66) * clamp(state.intensity * 0.88, 0.1, 0.78), index, 'snare', _genToken)
+        humanizeVelocity((velocities[1] ?? 0.78) * clamp(state.intensity * 0.85 + 0.15, 0.2, 0.95), index, 'snare', _genToken)
       ));
     });
 
@@ -2809,14 +2842,14 @@ function generateLofiDrumNotes(section: ArrangementSectionConfig, state: TrackGe
         37,
         barTime + beatStepToBars(swingTime(step, swing)),
         0.07,
-        humanizeVelocity((velocities[2] ?? 0.54) * clamp(state.intensity - 0.22, 0.1, 0.55), index, 'percussion', _genToken)
+        humanizeVelocity((velocities[2] ?? 0.65) * clamp(state.intensity + 0.1, 0.25, 0.65), index, 'percussion', _genToken)
       ));
     });
 
     hat.forEach((step, index) => {
       const openHat = section.section === 'chorus' && step >= 3.5;
       const pitch = openHat ? 46 : 42;
-      const velocity = humanizeVelocity((velocities[2] ?? 0.52) + state.drumComplexity * 0.05, index, 'hihat', _genToken);
+      const velocity = humanizeVelocity((velocities[2] ?? 0.65) + state.drumComplexity * 0.08, index, 'hihat', _genToken);
       const timedNote = humanizeTiming(barTime + beatStepToBars(swingTime(step, swing)), index, 'hihat', _genToken, swing);
       notes.push(note(pitch, timedNote, openHat ? 0.14 : 0.07, velocity));
     });
@@ -2909,6 +2942,8 @@ function generateDrumNotes(
   switch (state.genre.id) {
     case 'punjabi':
       return generatePunjabiDrumNotes(section, state);
+    case 'lofi':
+      return generateLofiDrumNotes(section, state);
     default:
       return generateGmDrumKitNotes(section, state);
   }
@@ -5366,6 +5401,8 @@ function buildSectionClip(
 
   let notes = humanizeClipNotes(track, section, state, enrichedBeforeHumanize);
 
+  notes = applyGrooveProfile(notes, track.type, state.genre.id, `${_genToken}:${track.id}:${section.section}`);
+
   if (notes.length === 0) {
     const t0 = section.barStart - 1;
     const genRole = getGeneratorRole(track.type);
@@ -5437,7 +5474,6 @@ function generateClipsForSection(
   const sectionEndExclusive = section.barStart + section.barLength;
   let currentBar = sectionStart;
 
-  const backboneTier = resolveTrackContinuityTier(track);
   const primaryAiMelody =
     playOpts?.aiMusicPlanApplied === true &&
     playOpts?.primaryMelody === true &&
@@ -5446,18 +5482,13 @@ function generateClipsForSection(
       track.type === 'pluck' ||
       track.isPrimaryMelody === true);
 
+  const backboneTier = resolveTrackContinuityTier(track);
   const sparseClipPlacement =
     (backboneTier === 'lead' || backboneTier === 'fx') && !primaryAiMelody;
 
-  /** Foundations + rhythm: one contiguous clip per timeline section (groove tracks must not fracture into tiles). */
-  const mergeGrooveAcrossSectionBars =
-    backboneTier === 'foundation' || backboneTier === 'rhythm';
-
   while (currentBar < sectionEndExclusive) {
     const barsLeftInSection = sectionEndExclusive - currentBar;
-    const loopBars = mergeGrooveAcrossSectionBars
-      ? barsLeftInSection
-      : Math.min(barsLeftInSection, Math.max(1, getLoopLength(`${sectionSeed}:loop:${currentBar}`)));
+    const loopBars = Math.min(barsLeftInSection, Math.max(1, getLoopLength(`${sectionSeed}:loop:${currentBar}`)));
     const shouldPlace = sparseClipPlacement
       ? deterministicRange(`${sectionSeed}:place:${currentBar}`, 0, 1) > 0.25
       : true;
