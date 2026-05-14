@@ -3086,7 +3086,7 @@ function generateDholakNotes(section: ArrangementSectionConfig, state: TrackGene
   return notes;
 }
 
-/** Lo-fi bass: kick-locked root, fifths, octave jumps, anticipation. */
+/** Lo-fi bass: groove-pattern-based with root-fifth-octave movement, phrase fills, and kick sync. */
 function generateLofiBassNotes(
   section: ArrangementSectionConfig,
   state: TrackGenerationState,
@@ -3096,128 +3096,116 @@ function generateLofiBassNotes(
 ): MidiNoteEvent[] {
   const notes: MidiNoteEvent[] = [];
   const octave = state.registerHint === 'high' ? 2 : 1;
-  const velocities = state.recipe.velocityProfile?.bass ?? [0.74, 0.62, 0.54];
+  const velocities = state.recipe.velocityProfile?.bass ?? [0.78, 0.68, 0.58];
 
   const secRule = SECTION_RULES[section.section] ?? SECTION_RULES.verse;
-  const density = clamp(state.noteDensity, 0.18, 1);
+  const density = clamp(state.noteDensity, 0.25, 1);
 
   const progSafe = progression.length > 0 ? progression : [`${key.tonic}m7`];
-
-  const defaultKickPatterns: Record<string, number[]> = {
-    intro:  [],
-    verse:  [0, 2.5],
-    chorus: [0, 1.5, 2.5, 3.25],
-    bridge: [0, 2],
-    outro:  [0],
-    build:  [0, 1.5, 2.5, 3.25],
-    break:  [0]
-  };
-
-  const kickPatternSource = _genCtx?.rhythmicDNA.kickPattern ?? defaultKickPatterns[section.section] ?? [0, 2.5];
 
   const isEnergetic = section.section === 'chorus' || section.section === 'build';
   const isSparse = section.section === 'intro' || section.section === 'outro';
 
-  for (let bar = 0; bar < section.barLength; bar += 1) {
-    const barStartTime = section.barStart - 1 + bar;
-    if (shouldSkipIntroSparseBar(section, barStartTime, 2)) {
-      continue;
-    }
+  const GROOVE_PATTERNS: number[][] = [
+    [0, 1.75, 2.75],
+    [0, 2.5],
+    [0, 1.5, 2.5],
+    [0, 2, 2.75],
+    [0, 1.5, 3],
+    [0, 1.75, 2.75, 3.5],
+    [0, 0.5, 2, 2.5],
+    [0, 1.75, 3],
+  ];
 
-    const expr = barExpressiveEnergy(bar);
-    const chordIdxAbs = section.barStart - 1 + bar;
+  const grooveIdx = Math.floor(deterministicUnit(`${_genToken}:bass-groove:${section.section}`) * GROOVE_PATTERNS.length);
+  const activeGroove = isSparse ? (density > 0.35 ? [0, 2.5] : [0]) : (GROOVE_PATTERNS[grooveIdx % GROOVE_PATTERNS.length] ?? [0, 2.5]);
+
+  for (let bar = 0; bar < section.barLength; bar += 1) {
+    const barTime = section.barStart - 1 + bar;
+    const chordIdx = section.barStart - 1 + bar;
 
     let root: number;
     let nextRoot: number;
     if (harmonicCtx) {
-      root = harmonicCtx.chordRootMidiAt(chordIdxAbs, octave);
-      nextRoot = harmonicCtx.chordRootMidiAt(chordIdxAbs + 1, octave);
+      root = harmonicCtx.chordRootMidiAt(chordIdx, octave);
+      nextRoot = harmonicCtx.chordRootMidiAt(chordIdx + 1, octave);
     } else {
-      const sym = clipChordSymbolAt(chordIdxAbs, progSafe, `${key.tonic}m7`);
+      const sym = clipChordSymbolAt(chordIdx, progSafe, `${key.tonic}m7`);
       root = chordSymbolHarmonicRootMidi(sym, key, octave);
-      nextRoot = chordSymbolHarmonicRootMidi(clipChordSymbolAt(chordIdxAbs + 1, progSafe, sym), key, octave);
+      nextRoot = chordSymbolHarmonicRootMidi(clipChordSymbolAt(chordIdx + 1, progSafe, sym), key, octave);
     }
     const fifth = clamp(root + 7, 28, 64);
-    const nextFifth = clamp(nextRoot + 7, 28, 64);
+    const octaveUp = clamp(root + 12, 28, 64);
 
-    const kicks = kickPatternSource;
-    const isLastInSection = bar === section.barLength - 1;
-    const isFirstInSection = bar === 0;
-
-    const octaveJump = isEnergetic && deterministicUnit(`${_genToken}:bass-oct-jump:${bar}`) > 0.55 ? 12 : 0;
-    const rootHigh = clamp(root + octaveJump, 28, 64);
-    const fifthHigh = clamp(fifth + octaveJump, 28, 64);
+    const phrasePos = bar % 2;
+    const phraseIdx = Math.floor(bar / 2);
+    const isLastBar = bar === section.barLength - 1;
 
     const events: Array<{ beat: number; midi: number; dur: number; velMul: number }> = [];
 
-    if (isFirstInSection && section.section === 'chorus') {
-      events.push({ beat: 0, midi: rootHigh, dur: 0.28, velMul: 1.0 });
+    if (phrasePos === 0 && isEnergetic && deterministicUnit(`${_genToken}:bass-oct:${phraseIdx}`) > 0.55) {
+      events.push({ beat: 0, midi: octaveUp, dur: 0.28, velMul: 0.95 });
     } else {
-      events.push({ beat: 0, midi: root, dur: 0.24, velMul: 1.0 });
+      events.push({ beat: 0, midi: root, dur: 0.22, velMul: 1.0 });
     }
 
-    if (!isSparse && kicks.length > 1) {
-      for (let ki = 1; ki < kicks.length; ki++) {
-        const kickBeat = kicks[ki]!;
-        if (kickBeat < 0.5) continue;
-        const useFifth = deterministicUnit(`${_genToken}:bass-kick-fifth:${bar}:${ki}`) > 0.45;
-        events.push({
-          beat: kickBeat,
-          midi: useFifth ? fifthHigh : rootHigh,
-          dur: 0.16,
-          velMul: 0.78 + density * 0.15
-        });
+    for (let gi = 1; gi < activeGroove.length; gi++) {
+      const gBeat = activeGroove[gi]!;
+      if (gBeat < 0.25) continue;
+
+      let pitch: number;
+      const hp = deterministicUnit(`${_genToken}:bass-pitch:${phraseIdx}:${bar}:${gi}`);
+
+      if (gBeat > 3.25) {
+        pitch = clamp(nextRoot - 1, 28, 64);
+      } else if (gBeat > 2.5) {
+        pitch = hp > 0.5 ? fifth : root;
+      } else if (gBeat > 1.5) {
+        pitch = hp > 0.6 ? fifth : hp > 0.3 ? clamp(root + 5, 28, 64) : root;
+      } else if (gBeat > 0.5) {
+        pitch = hp > 0.55 ? root : fifth;
+      } else {
+        pitch = root;
+      }
+
+      if (isEnergetic && phrasePos === 0 && deterministicUnit(`${_genToken}:bass-gr-oct:${phraseIdx}:${gi}`) > 0.6) {
+        pitch = clamp(pitch + 12, 28, 64);
+      }
+
+      const dur = gBeat > 3.25 ? 0.1 : gBeat > 2.5 ? 0.14 : gBeat > 1.5 ? 0.16 : 0.18;
+      events.push({ beat: gBeat, midi: pitch, dur, velMul: 0.72 + density * 0.18 });
+    }
+
+    if (phrasePos === 1 && !isSparse && density > 0.3) {
+      const ft = deterministicUnit(`${_genToken}:bass-fill:${phraseIdx}`);
+      if (ft > 0.5) {
+        events.push({ beat: 3.25, midi: clamp(root + 5, 28, 64), dur: 0.08, velMul: 0.55 });
+        events.push({ beat: 3.5, midi: clamp(root + 7, 28, 64), dur: 0.08, velMul: 0.60 });
+      } else {
+        events.push({ beat: 3.75, midi: clamp(nextRoot - 1, 28, 64), dur: 0.1, velMul: 0.58 });
       }
     }
 
-    if (density > 0.4 && !isSparse) {
-      const offBeatSync = deterministicUnit(`${_genToken}:bass-sync:${bar}`);
-      if (offBeatSync > 0.5) {
-        events.push({
-          beat: 1.5,
-          midi: fifth,
-          dur: 0.12,
-          velMul: 0.68
-        });
-      }
-      if (offBeatSync > 0.7) {
-        events.push({
-          beat: 3.5,
-          midi: nextRoot - shiftForApproach(root, nextRoot),
-          dur: 0.1,
-          velMul: 0.62
-        });
-      }
+    if (isLastBar && !isSparse) {
+      events.push({ beat: 3.5, midi: clamp(root + 7, 28, 64), dur: 0.12, velMul: 0.65 });
+      events.push({ beat: 3.75, midi: clamp(nextRoot - 1, 28, 64), dur: 0.08, velMul: 0.55 });
     }
 
-    if (density > 0.3 && !isLastInSection && !isSparse) {
-      const anticBeat = deterministicUnit(`${_genToken}:bass-antic:${bar}`) > 0.5 ? 3.75 : 3.5;
-      events.push({
-        beat: anticBeat,
-        midi: clamp(bassAnticipationApproachTone(root, nextRoot), 26, 60),
-        dur: 0.1,
-        velMul: 0.6
-      });
-    }
+    const expr = barExpressiveEnergy(bar);
+    const energy = expr.velocityMul * (secRule.velocityScale ?? 0.85);
 
-    const energy = barEnergyCurve(bar) * secRule.velocityScale * expr.velocityMul;
-
-    events.forEach((ev, index) => {
-      const dur = clamp(ev.dur, 0.08, 1.05);
-      const vBase = velocities[index % velocities.length] ?? 0.7;
-      notes.push(
-        note(
-          clamp(ev.midi, 28, 64),
-          barStartTime + beatStepToBars(ev.beat),
-          dur,
-          humanizeVelocity(
-            vBase * ev.velMul * clamp(state.intensity * 0.85 + 0.1, 0.2, 0.92) * energy,
-            bar * 16 + index,
-            'bass',
-            _genToken
-          )
-        )
+    events.forEach((ev, idx) => {
+      const vBase = velocities[idx % velocities.length] ?? 0.7;
+      const vel = humanizeVelocity(
+        vBase * ev.velMul * clamp(state.intensity * 0.5 + 0.4, 0.25, 0.95) * energy,
+        bar * 16 + idx, 'bass', _genToken
       );
+      notes.push(note(
+        clamp(ev.midi, 28, 64),
+        barTime + beatStepToBars(ev.beat),
+        clamp(ev.dur, 0.08, 1.05),
+        vel
+      ));
     });
   }
 
@@ -5431,12 +5419,38 @@ function buildSectionClip(
     ? notes.length / Math.max(1, section.barLength)
     : 0;
 
+  const uniquePitches = new Set(notes.map(n => n.midi ?? n.pitch)).size;
+  const rhythmicBeats = new Set(notes.map(n => {
+    const t = typeof n.time === 'number' ? n.time : 0;
+    return Math.round((t % 1) * 16) / 16;
+  })).size;
+  const velValues = notes.map(n => n.velocity);
+  const velMean = velValues.length > 0 ? velValues.reduce((a, b) => a + b, 0) / velValues.length : 0;
+  const velVariance = velValues.length > 1
+    ? velValues.reduce((sum, v) => sum + (v - velMean) ** 2, 0) / velValues.length
+    : 0;
+  const syncopationScore = notes.filter(n => {
+    const t = typeof n.time === 'number' ? n.time : 0;
+    const beatPos = (t % 1) * 4;
+    return beatPos % 1 > 0.05;
+  }).length;
+  const motifRepeats = uniquePitches <= 2 && rhythmicBeats <= 3 ? 0 : 1;
+
+  const qualityFlags: string[] = [];
+  if (avgDensity < 0.5) qualityFlags.push('LOW_DENSITY');
+  if (uniquePitches <= 1) qualityFlags.push('NO_PITCH_MOVE');
+  if (rhythmicBeats <= 2) qualityFlags.push('NO_RHYTHM');
+  if (velVariance < 0.005) qualityFlags.push('FLAT_VELOCITY');
+  if (syncopationScore === 0) qualityFlags.push('NO_SYNC');
+  const qualityTag = qualityFlags.length > 0 ? ` [${qualityFlags.join('|')}]` : '';
+
   console.log(
     `[MidiGen] Track="${track.name}" Type=${track.type} Section=${section.section} Bars=${section.barLength} ` +
     `Raw=${rawNotesLen} Looped=${loopedLen} Dropped=${droppedLen} Enriched=${enrichedLen} Humanized=${finalLen} ` +
     `Rejected=${rejected} Density=${avgDensity.toFixed(4)}/bar AvgDur=${avgDuration.toFixed(4)} ` +
     `Intensity=${state.intensity.toFixed(3)} NoteDensity=${state.noteDensity.toFixed(4)} ` +
-    `Generator=${getGeneratorRole(track.type)}`
+    `Generator=${getGeneratorRole(track.type)}${qualityTag}` +
+    ` | Pitch=${uniquePitches} Rhythm=${rhythmicBeats} Sync=${syncopationScore} VelVar=${velVariance.toFixed(4)}`
   );
 
   return syncClipFields({
