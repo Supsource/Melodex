@@ -1,5 +1,6 @@
 import { memo, useEffect, useRef, type MouseEvent, type PointerEvent } from 'react';
 
+import { ticksToBars } from '@common/clips';
 import { defaultClipEnergyFromSection } from '@common/timelineRoles';
 import type { MidiClip } from '@common/types';
 
@@ -54,6 +55,28 @@ function getClipBaseColor(trackColor?: string): string {
 
 const CLIP_PREVIEW_MAX_NOTES = 120;
 
+function noteTime(note: MidiClip['notes'][number], clipStart0: number): number {
+  if (typeof note.time === 'number' && Number.isFinite(note.time)) return note.time;
+  if (typeof note.startTick === 'number' && Number.isFinite(note.startTick)) {
+    return clipStart0 + ticksToBars(note.startTick);
+  }
+  return clipStart0;
+}
+
+function noteDuration(note: MidiClip['notes'][number]): number {
+  if (typeof note.duration === 'number' && Number.isFinite(note.duration)) return note.duration;
+  if (typeof note.durationTicks === 'number' && Number.isFinite(note.durationTicks)) {
+    return ticksToBars(note.durationTicks);
+  }
+  return 0.25;
+}
+
+function noteMidi(note: MidiClip['notes'][number]): number {
+  if (typeof note.midi === 'number' && Number.isFinite(note.midi)) return note.midi;
+  if (typeof note.pitch === 'number' && Number.isFinite(note.pitch)) return note.pitch;
+  return 60;
+}
+
 const ClipMidiPreview = memo(function ClipMidiPreview({
   lengthBars,
   notes,
@@ -70,9 +93,10 @@ const ClipMidiPreview = memo(function ClipMidiPreview({
   const span = Math.max(0.05, lengthBars);
   const clipStart0 = startBar - 1;
 
-  const inClip = notes.filter(
-    (note) => note.time >= clipStart0 - 0.001 && note.time < clipStart0 + span + 0.001
-  );
+  const inClip = notes.filter((note) => {
+    const t = noteTime(note, clipStart0);
+    return t >= clipStart0 - 0.001 && t < clipStart0 + span + 0.001;
+  });
   const subset = inClip.slice(0, CLIP_PREVIEW_MAX_NOTES);
 
   if (subset.length === 0) {
@@ -83,7 +107,7 @@ const ClipMidiPreview = memo(function ClipMidiPreview({
     );
   }
 
-  const midiVals = subset.map((n) => n.midi);
+  const midiVals = subset.map((n) => noteMidi(n));
   const dataMin = Math.min(...midiVals);
   const dataMax = Math.max(...midiVals);
   const lo = typeof noteRangeMin === 'number' ? noteRangeMin : dataMin;
@@ -102,11 +126,14 @@ const ClipMidiPreview = memo(function ClipMidiPreview({
     <svg viewBox="0 0 100 32" className="h-full w-full" preserveAspectRatio="none">
       <path d="M0 16 H100" stroke="rgba(255,255,255,0.08)" strokeWidth="0.5" fill="none" />
       {subset.map((note, index) => {
-        const relStart = (note.time - clipStart0) / span;
+        const t = noteTime(note, clipStart0);
+        const relStart = (t - clipStart0) / span;
         const x1 = Math.max(0.2, Math.min(99.2, relStart * 100));
-        const noteW = Math.max(0.35, Math.min(18, (note.duration / span) * 100));
+        const dur = noteDuration(note);
+        const noteW = Math.max(0.35, Math.min(18, (dur / span) * 100));
         const x2 = Math.min(99.5, x1 + noteW);
-        const ny = 4 + (1 - (note.midi - minMidi) / pRange) * 24;
+        const midi = noteMidi(note);
+        const ny = 4 + (1 - (midi - minMidi) / pRange) * 24;
         const strokeW = Math.min(1.35, 0.45 * densityBoost);
         const opacity = velOpacity(note.velocity);
 
