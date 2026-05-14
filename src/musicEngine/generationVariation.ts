@@ -293,14 +293,20 @@ export function pickArrangementTemplate(token: string): ArrangementSection[] {
 // ---------------------------------------------------------------------------
 
 export const CHORD_RHYTHM_PATTERNS: number[][] = [
-  [1, 1, 1, 1],        // even quarter-bar changes
-  [2, 2],              // slow half-bar changes
-  [1, 2, 1],           // short-long-short
-  [1.5, 1.5, 1],       // near-triplet feel
-  [0.5, 0.5, 1, 2],    // quick lead-in, then settle
-  [2, 1, 1],           // long opener, quick close
-  [1, 1, 2],           // build to a sustained chord
-  [0.5, 1.5, 2],       // push then sustain
+  [1, 1, 1, 1],                  // even quarter-bar changes
+  [2, 2],                        // slow half-bar changes
+  [1, 2, 1],                     // short-long-short
+  [1.5, 1.5, 1],                 // near-triplet feel
+  [0.5, 0.5, 1, 2],              // quick lead-in, then settle
+  [2, 1, 1],                     // long opener, quick close
+  [1, 1, 2],                     // build to a sustained chord
+  [0.5, 1.5, 2],                 // push then sustain
+  [0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5],  // eighth-note pulse
+  [0.5, 0.5, 1, 0.5, 0.5, 1],   // eighth-note syncopation
+  [0.25, 0.25, 0.5, 0.25, 0.25, 0.5, 0.25, 0.25, 0.5],  // sixteenth-note drive
+  [1, 0.5, 0.5, 1, 1],          // quarter-eighth bounce
+  [0.5, 1.5, 0.5, 1.5],          // push rhythm
+  [1.5, 0.5, 1, 0.5, 0.5],      // long-short-short
 ];
 
 export function pickChordRhythm(token: string, discriminator: string): number[] {
