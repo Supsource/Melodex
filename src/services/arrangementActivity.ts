@@ -111,7 +111,7 @@ export function shouldTrackPlay(
       bass: true,
       piano: true,
       pads: true,
-      lead: r > 0.62,
+      lead: r > 0.50,
       fx: r > 0.38
     },
     chorus: {
