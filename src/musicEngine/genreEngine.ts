@@ -37,9 +37,9 @@ export const LOFI_CONFIG: GenreConfig = {
   chordDensity: 0.5,
   melodyStyle: 'jazzy',
   motifRepetition: 0.4,
-  introDensity: 0.2,
-  verseDensity: 0.5,
-  chorusDensity: 0.7
+  introDensity: 0.35,
+  verseDensity: 0.65,
+  chorusDensity: 0.85
 };
 
 export const PUNJABI_CONFIG: GenreConfig = {
@@ -54,8 +54,8 @@ export const PUNJABI_CONFIG: GenreConfig = {
   chordDensity: 0.6,
   melodyStyle: 'hooky',
   motifRepetition: 0.8,
-  introDensity: 0.3,
-  verseDensity: 0.7,
+  introDensity: 0.4,
+  verseDensity: 0.75,
   chorusDensity: 1.0
 };
 
