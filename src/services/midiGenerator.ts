@@ -14,7 +14,7 @@ import type {
   TrackType,
   TrackMidiData
 } from '../common/types';
-import { barsToTicks, midiChannelForTrackType, rebaseClipNotesToClipStart, rebaseNoteTicksToClip, syncClipFields } from '../common/clips';
+import { barsToTicks, midiChannelForTrackType, rebaseClipNotesToClipStart, rebaseNoteTicksToClip, syncClipFields, ticksToBars } from '../common/clips';
 import { getTrackClips } from '../common/tracks';
 import { defaultInstrumentForTrackType } from '../common/audio';
 import {
@@ -3064,7 +3064,7 @@ function generateLofiBassNotes(
   const velocities = state.recipe.velocityProfile?.bass ?? [0.74, 0.62, 0.54];
 
   const secRule = SECTION_RULES[section.section] ?? SECTION_RULES.verse;
-  const density = clamp(state.noteDensity * secRule.density * genreSectionDensityFactor(section.section, state.genre), 0.18, 1);
+  const density = clamp(state.noteDensity, 0.18, 1);
 
   const progSafe = progression.length > 0 ? progression : [`${key.tonic}m7`];
 
@@ -5381,7 +5381,26 @@ function buildSectionClip(
     notes = [note(emergencyPitch, t0, genRole === 'drum' ? 0.2 : 0.45, 0.42)];
   }
 
-  console.log(`[MidiGenerator] Generated ${notes.length} notes for "${track.name}" (${track.type}) in ${section.section}`);
+  const rawNotesLen = rawNotes.length;
+  const loopedLen = loopedNotes.length;
+  const droppedLen = droppedNotes.length;
+  const enrichedLen = enrichedBeforeHumanize.length;
+  const finalLen = notes.length;
+  const rejected = Math.max(0, enrichedLen - finalLen);
+  const avgDuration = notes.length > 0
+    ? notes.reduce((s, n) => s + (n.duration ?? ticksToBars(n.durationTicks)), 0) / notes.length
+    : 0;
+  const avgDensity = notes.length > 0
+    ? notes.length / Math.max(1, section.barLength)
+    : 0;
+
+  console.log(
+    `[MidiGen] Track="${track.name}" Type=${track.type} Section=${section.section} Bars=${section.barLength} ` +
+    `Raw=${rawNotesLen} Looped=${loopedLen} Dropped=${droppedLen} Enriched=${enrichedLen} Humanized=${finalLen} ` +
+    `Rejected=${rejected} Density=${avgDensity.toFixed(4)}/bar AvgDur=${avgDuration.toFixed(4)} ` +
+    `Intensity=${state.intensity.toFixed(3)} NoteDensity=${state.noteDensity.toFixed(4)} ` +
+    `Generator=${getGeneratorRole(track.type)}`
+  );
 
   return syncClipFields({
     ...createClip(section, pattern, notes, midiChannelForTrackType(track.type)),
@@ -5440,7 +5459,7 @@ function generateClipsForSection(
       ? barsLeftInSection
       : Math.min(barsLeftInSection, Math.max(1, getLoopLength(`${sectionSeed}:loop:${currentBar}`)));
     const shouldPlace = sparseClipPlacement
-      ? deterministicRange(`${sectionSeed}:place:${currentBar}`, 0, 1) > 0.38
+      ? deterministicRange(`${sectionSeed}:place:${currentBar}`, 0, 1) > 0.25
       : true;
 
     if (shouldPlace) {
@@ -6492,13 +6511,26 @@ const workingProject: MusicProject = {
     resolvedProgression = getFallbackProgression(key, resolvedOptions.harmonicStyle ?? 'standard', style, mood);
   }
 
-  console.log('Per-track note counts: ' + JSON.stringify(
-    workingProject.tracks.map((track) => ({
-      name: track.name,
-      notes: noteCount(track.midiData?.clips ?? []),
-      clips: track.midiData?.clips.map((clip) => ({ section: clip.section, pattern: clip.pattern, notes: clip.notes.length }))
-    }))
-  ));
+  console.log('[MidiGen] === PER-TRACK SECTION SUMMARY ===');
+  for (const track of workingProject.tracks) {
+    const clips = track.midiData?.clips ?? [];
+    const totalNotes = noteCount(clips);
+    const sections: Record<string, { clips: number; notes: number; bars: number }> = {};
+    for (const clip of clips) {
+      const sec = clip.section || 'unknown';
+      if (!sections[sec]) sections[sec] = { clips: 0, notes: 0, bars: 0 };
+      sections[sec].clips += 1;
+      sections[sec].notes += clip.notes.length;
+      sections[sec].bars += clip.lengthBars || 0;
+    }
+    const secDetails = Object.entries(sections).map(
+      ([sec, s]) => `${sec}(clips=${s.clips} notes=${s.notes} bars=${s.bars} density=${(s.notes / Math.max(1, s.bars)).toFixed(2)})`
+    ).join(' ');
+    console.log(
+      `[MidiGen] Track="${track.name}" Type=${track.type} TotalNotes=${totalNotes} TotalClips=${clips.length} | ${secDetails}`
+    );
+  }
+  console.log('[MidiGen] === END PER-TRACK SUMMARY ===');
 
   const stripped = stripSyntheticEmptyClips({
     ...workingProject,
