@@ -3392,7 +3392,7 @@ function generateChordNotes(
     const ambientChord = state.genre.chordStyle === 'ambient';
     const chordHoldBars = Math.max(0.06, actualDuration - 0.045);
     const noteDuration = sustain
-      ? Math.max(ambientChord ? 0.72 : 0.52, chordHoldBars - (ambientChord ? 0.04 : 0.07))
+      ? Math.min(Math.max(ambientChord ? 0.72 : 0.52, chordHoldBars - (ambientChord ? 0.04 : 0.07)), 3)
       : clamp(
           stepDuration <= 1 ? 0.94 + (ambientChord ? 0.06 : 0) : Math.min(1.55 + (ambientChord ? 0.1 : 0), chordHoldBars),
           0.32,
@@ -4723,7 +4723,7 @@ function generateTextureNotes(
     
     // TEXTURE RULE: Long sustain across bars, not short melodic notes
     const duration = isTexture 
-      ? Math.max(2, section.barLength - bar)  // Texture: long sustain across section
+      ? Math.min(Math.max(2, section.barLength - bar), 2.5)  // Cap at 2.5 bars to avoid full-section drone
       : (padStyle.includes('slow attack') ? Math.max(1.6, phraseLength + 0.45) : Math.max(1.2, phraseLength + 0.18));
     
     let textureNotes = track.type === 'strings' ? voiced.slice(-4) : voiced.slice(1, 4);
@@ -4920,14 +4920,15 @@ function generateFallbackAmbient(
   const notes: MidiNoteEvent[] = [];
   const root = getRootMidi(key.tonic, 4);
   
-  notes.push(note(root, section.barStart - 1, section.barLength * 4, clamp(0.3 + state.noteDensity * 0.1, 0.2, 0.5)));
-  notes.push(note(root + 7, section.barStart - 1, section.barLength * 4, clamp(0.2 + state.noteDensity * 0.08, 0.12, 0.35)));
+  const dur = Math.min(section.barLength * 4, 4);
+  notes.push(note(root, section.barStart - 1, dur, clamp(0.3 + state.noteDensity * 0.1, 0.2, 0.5)));
+  notes.push(note(root + 7, section.barStart - 1, dur, clamp(0.2 + state.noteDensity * 0.08, 0.12, 0.35)));
   
   if (state.intensity > 0.5) {
-    notes.push(note(root + 12, section.barStart, section.barLength * 4 - 1, clamp(0.15 + state.noteDensity * 0.05, 0.1, 0.25)));
+    notes.push(note(root + 12, section.barStart, dur - 1, clamp(0.15 + state.noteDensity * 0.05, 0.1, 0.25)));
   }
   
-  console.log(`[FallbackAmbient] Generated ${notes.length} notes`);
+  console.log(`[FallbackAmbient] Generated ${notes.length} notes (capped duration=${dur})`);
   return notes;
 }
 
@@ -6175,6 +6176,16 @@ const workingProject: MusicProject = {
     brain.chordProgression?.length ? brain.chordProgression : undefined
   );
 
+  // New engine integration: log blueprint stats for debugging
+  if (_genCtx) {
+    const bp = _genCtx.arrangementBlueprint;
+    const hp = _genCtx.fullHarmonicPlan;
+    const op = _genCtx.orchestrationBlueprint;
+    console.log(`[NewEngine] Arrangement: ${bp.totalBars} bars, ${bp.sections.length} sections, primaryMoment=bar ${bp.primaryMoment}`);
+    console.log(`[NewEngine] Orchestration: ${op.totalTracks} unique instruments across ${op.sections.length} sections`);
+    console.log(`[NewEngine] Harmonic sections: ${hp.sections.size} planned`);
+  }
+
   const sections = resolvedOptions.targetSections?.length
     ? arrangement.filter((section) => resolvedOptions.targetSections?.includes(section.section))
     : arrangement;
@@ -6602,7 +6613,20 @@ const workingProject: MusicProject = {
       ...(typeof (options.recipe?.padStyle ?? genProject.metadata.padStyle) === 'string' ? { padStyle: (options.recipe?.padStyle ?? genProject.metadata.padStyle) as string } : {}),
       ...(typeof (options.recipe?.melodyIdea ?? genProject.metadata.melodyIdea) === 'string' ? { melodyIdea: (options.recipe?.melodyIdea ?? genProject.metadata.melodyIdea) as string } : {}),
       ...(transitionSummaries.length > 0 ? { midiTransitions: transitionSummaries as unknown as JsonValue } : {}),
-      melodySeed: _melodySeed
+      melodySeed: _melodySeed,
+      ...(_genCtx ? {
+        arrangementBlueprint: _genCtx.arrangementBlueprint as unknown as JsonValue,
+        orchestrationBlueprint: _genCtx.orchestrationBlueprint as unknown as JsonValue,
+        fullHarmonicPlan: {
+          globalKey: _genCtx.fullHarmonicPlan.globalKey,
+          sections: Array.from(_genCtx.fullHarmonicPlan.sections.entries()).map(([k, v]) => ({
+            section: k,
+            progression: v.progression,
+            harmonicRhythm: v.harmonicRhythm
+          }))
+        } as unknown as JsonValue,
+        genreDNA: _genCtx.genreDNA.id
+      } : {})
     }
   });
 

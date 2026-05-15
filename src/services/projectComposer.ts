@@ -10,6 +10,9 @@ import { orchestrateTracks, type TrackPlan } from '../music/trackOrchestrator';
 import { selectInstrumentsForSong, getInstrumentIds } from '../music/instrumentSelector';
 import type { InstrumentId } from '../audio/instruments/instrumentRegistry';
 import { projectHistory, snapshotCommand } from './projectHistory';
+import { buildGenerationContext, type GenerationContext } from '../musicEngine/generationContext';
+import { styleToGenreConfig } from '../musicEngine/genreEngine';
+import type { OrchestrationBlueprint } from '../musicEngine/orchestrationEngine';
 
 interface DrumPatternRecipe {
   kick?: number[];
@@ -1020,6 +1023,116 @@ function coerceExplicitOrchestration(value: unknown): OrchestratedTrack[] | unde
   return out.length > 0 ? out : undefined;
 }
 
+function extractTrackTypesFromBlueprint(blueprint: OrchestrationBlueprint): TrackType[] {
+  const idToType: Record<string, TrackType> = {
+    // Rhythm → drums
+    kick: 'drums',
+    snare: 'drums',
+    hihat: 'drums',
+    clap: 'drums',
+    percussion: 'drums',
+    timpani: 'drums',
+    // Bass
+    bass: 'bass',
+    sub_bass: 'sub_bass',
+    synth_bass: 'synth_bass',
+    upright_bass: 'bass',
+    // Harmony
+    piano: 'piano',
+    electric_piano: 'electric_piano',
+    organ: 'organ',
+    guitar: 'guitar',
+    acoustic_guitar: 'acoustic_guitar',
+    electric_guitar: 'electric_guitar',
+    strings: 'strings',
+    brass: 'synth',
+    synth: 'synth',
+    pads: 'pads',
+    choir_pad: 'pads',
+    harmonium: 'organ',
+    // Melody
+    lead: 'lead',
+    synth_lead: 'synth_lead',
+    pluck: 'pluck',
+    violin: 'violin',
+    cello: 'cello',
+    flute: 'flute',
+    saxophone: 'lead',
+    trumpet: 'lead',
+    bansuri: 'bansuri',
+    sitar: 'sitar',
+    shehnai: 'bansuri',
+    electric_guitar_lead: 'electric_guitar',
+    // Texture
+    ambient: 'ambient',
+    ambient_pad: 'ambient_pad',
+    tanpura: 'ambient',
+    // FX
+    fx: 'fx',
+    riser: 'riser',
+    impact: 'impact',
+    reverse_hit: 'fx',
+    noise: 'noise',
+  };
+
+  const seen = new Set<TrackType>();
+  const result: TrackType[] = [];
+
+  for (const section of blueprint.sections) {
+    for (const track of section.tracks) {
+      const mapped = idToType[track.instrumentId] ?? 'other';
+      if (!seen.has(mapped)) {
+        seen.add(mapped);
+        result.push(mapped);
+      }
+    }
+  }
+
+  return result;
+}
+
+function supplementOrchestrationFromBlueprint(
+  existing: OrchestratedTrack[],
+  blueprint: OrchestrationBlueprint | undefined,
+  instrumentMode: string | undefined
+): OrchestratedTrack[] {
+  if (!blueprint || instrumentMode === 'exclusive') return existing;
+
+  const existingTypes = new Set(existing.map((t) => t.trackType));
+  const blueprintTypes = extractTrackTypesFromBlueprint(blueprint);
+
+  // Types we explicitly want to add when missing (beyond what the AI requested)
+  const essentialSupplemental: TrackType[] = ['pads', 'sub_bass', 'strings', 'fx'];
+
+  const toAdd: OrchestratedTrack[] = [];
+
+  for (const bt of blueprintTypes) {
+    if (existingTypes.has(bt) || bt === 'other') continue;
+    if (!essentialSupplemental.includes(bt)) continue;
+    const inst = defaultInstrumentForTrackType(bt);
+    toAdd.push({
+      name: bt.charAt(0).toUpperCase() + bt.slice(1).replace(/_/g, ' '),
+      trackType: bt,
+      instrumentId: inst,
+    });
+    existingTypes.add(bt);
+  }
+
+  // Also add any essential types the AI missed even if not in blueprint
+  for (const et of essentialSupplemental) {
+    if (existingTypes.has(et)) continue;
+    const inst = defaultInstrumentForTrackType(et);
+    toAdd.push({
+      name: et.charAt(0).toUpperCase() + et.slice(1).replace(/_/g, ' '),
+      trackType: et,
+      instrumentId: inst,
+    });
+    existingTypes.add(et);
+  }
+
+  return [...existing, ...toAdd];
+}
+
 function createOrchestratedTrackList(config: {
   genre: MusicStyle;
   mood: 'chill' | 'focused' | 'emotional' | 'energetic';
@@ -1738,6 +1851,37 @@ export function applyActionsToProject(
           allowedInstruments
         });
 
+        // Build GenerationContext to get orchestration blueprint
+        const genCtx: GenerationContext = buildGenerationContext(
+          generationToken,
+          nextProject.key || 'A Minor',
+          nextProject.bpm ?? 90,
+          styleToGenreConfig(projectState.style),
+          projectState.mood
+        );
+
+        // Log blueprint stats
+        const bp = genCtx.orchestrationBlueprint;
+        console.log('[NewEngine] ProjectComposer orchestration plan:', {
+          totalTracks: bp.totalTracks,
+          sections: bp.sections.length,
+          instruments: [...new Set(bp.sections.flatMap((s) => s.tracks.map((t) => t.instrumentId)))]
+        });
+
+        // Derive TrackType suggestions from orchestration blueprint
+        const blueprintTrackTypes = extractTrackTypesFromBlueprint(bp);
+        console.log('[NewEngine] Blueprint-derived track types:', blueprintTrackTypes);
+
+        // Use blueprint to inform track selection when no user-specified restrictions
+        const effectiveAllowedInstruments: TrackType[] | undefined =
+          !allowedInstruments && !parameters.explicitOrchestration && blueprintTrackTypes.length >= 3
+            ? blueprintTrackTypes
+            : allowedInstruments;
+
+        // Store blueprints in metadata for midiGenerator consumption
+        nextProject.metadata.orchestrationBlueprint = genCtx.orchestrationBlueprint as unknown as JsonValue;
+        nextProject.metadata.arrangementBlueprint = genCtx.arrangementBlueprint as unknown as JsonValue;
+
         if (parameters.useAiMusicPlan === true) {
           nextProject.metadata.aiMusicPlanApplied = true as JsonValue;
           if (typeof parameters.thinkingSummary === 'string' && parameters.thinkingSummary.trim()) {
@@ -1764,15 +1908,26 @@ export function applyActionsToProject(
           prompt: options.userPrompt ?? '',
           tempo: nextProject.bpm,
           ...(instrumentMode !== undefined ? { instrumentMode } : {}),
-          ...(allowedInstruments !== undefined ? { allowedInstruments } : {}),
+          ...(effectiveAllowedInstruments !== undefined ? { allowedInstruments: effectiveAllowedInstruments } : {}),
           ...(explicitOrchestration ? { explicitOrchestration } : {})
         });
         
-        console.log('[TRACE:applyActionsToProject] Creating', orchestratedTracks.length, 'tracks from orchestrator');
+        // Supplement explicit orchestration with blueprint-recommended types
+        const supplementedTracks = supplementOrchestrationFromBlueprint(
+          orchestratedTracks,
+          explicitOrchestration ? bp : undefined,
+          instrumentMode
+        );
+
+        console.log('[TRACE:applyActionsToProject] Creating', supplementedTracks.length, 'tracks (', orchestratedTracks.length, 'explicit +', supplementedTracks.length - orchestratedTracks.length, 'supplemental)');
         
         nextProject.tracks = [];
+        const createdTypes = new Set<TrackType>();
         
-        orchestratedTracks.forEach((orchestrated) => {
+        supplementedTracks.forEach((orchestrated) => {
+          if (createdTypes.has(orchestrated.trackType)) return;
+          createdTypes.add(orchestrated.trackType);
+          
           const track = createTrackWithName(
             nextProject,
             orchestrated.trackType,
