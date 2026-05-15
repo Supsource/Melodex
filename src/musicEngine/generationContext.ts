@@ -1,7 +1,18 @@
 import type { ArrangementSection } from '../common/types';
-import { deterministicRange, deterministicUnit } from './grooveHumanizer';
+import type { GenreDNA, ExtendedSection } from './genreDNA';
+import { getGenreDNA } from './genreDNA';
+import { deterministicUnit, deterministicRange, deterministicBoolean } from './grooveHumanizer';
 import { pickChordProgression, pickEnergyCurve, type GenerationStyle } from './generationVariation';
 import type { GenreConfig } from './genreEngine';
+import { buildArrangementBlueprint, type ArrangementBlueprint } from './arrangementArchitect';
+import { buildOrchestrationBlueprint, type OrchestrationBlueprint } from './orchestrationEngine';
+import { buildFullSongHarmonicPlan, type FullSongHarmonicPlan } from './harmonicArchitect';
+import { buildFullMelodyPlan, type FullMelodyPlan } from './melodyArchitect';
+import { buildGroovePlan, type GroovePlan } from './grooveEngine';
+
+// ---------------------------------------------------------------------------
+// Types
+// ---------------------------------------------------------------------------
 
 type Mood = 'chill' | 'focused' | 'emotional' | 'energetic';
 
@@ -73,16 +84,177 @@ export interface HarmonicPlan {
 export interface GenerationContext {
   token: string;
   genre: GenreConfig;
+  genreDNA: GenreDNA;
   key: { tonic: string; isMinor: boolean };
   bpm: number;
   mood: Mood;
   harmonicPlan: HarmonicPlan;
+  fullHarmonicPlan: FullSongHarmonicPlan;
+  arrangementBlueprint: ArrangementBlueprint;
+  orchestrationBlueprint: OrchestrationBlueprint;
+  melodyPlan: FullMelodyPlan;
+  groovePlan: GroovePlan;
   arrangementArc: ArrangementArc;
   motifBank: SectionMotifBank;
   grooveProfile: GrooveProfile;
   rhythmicDNA: RhythmicDNA;
   emotionalCurve: EmotionalCurve;
 }
+
+// ---------------------------------------------------------------------------
+// Context builder — pure, deterministic, stateless
+// ---------------------------------------------------------------------------
+
+export function buildGenerationContext(
+  token: string,
+  keyString: string,
+  bpm: number,
+  genre: GenreConfig,
+  mood: Mood,
+  scale?: { tonic: string; isMinor: boolean },
+  baseProgressionOverride?: string[]
+): GenerationContext {
+  const parsedKey = scale ?? parseKey(keyString);
+  const genreDNA = getGenreDNA(genre.id);
+  const moodSuffix = mood === 'energetic' ? ':energetic' : mood === 'emotional' ? ':emo' : mood === 'focused' ? ':focused' : '';
+
+  // 1. Chord progression
+  const baseProgression = baseProgressionOverride?.length
+    ? baseProgressionOverride
+    : pickChordProgression(
+        parsedKey.tonic,
+        parsedKey.isMinor,
+        `${token}:prog${moodSuffix}`,
+        genre.id as GenerationStyle
+      );
+
+  // 2. Arrangement blueprint
+  const arrangementBlueprint = buildArrangementBlueprint(genreDNA, `${token}:arr`);
+
+  // 3. Orchestration blueprint
+  const sectionPlans = arrangementBlueprint.sections.map((s) => ({
+    section: s.section,
+    barStart: s.barStart,
+    barLength: s.barLength,
+    density: s.densityTarget,
+    energy: s.energyTarget,
+    activeRoles: ['rhythm', 'bass', 'harmony', 'melody', 'texture'],
+  }));
+  const orchestrationBlueprint = buildOrchestrationBlueprint(genreDNA, sectionPlans, `${token}:orch`);
+
+  // 4. Harmonic plan (full song)
+  const sectionPlanForHarmony = arrangementBlueprint.sections.map((s) => ({
+    section: s.section,
+    barStart: s.barStart,
+    barLength: s.barLength,
+    energy: s.energyTarget,
+    tension: s.tensionTarget,
+  }));
+  const fullHarmonicPlan = buildFullSongHarmonicPlan(genreDNA, parsedKey, sectionPlanForHarmony, `${token}:harm`);
+
+  // 5. Melody plan
+  const sectionPlanForMelody = arrangementBlueprint.sections.map((s) => ({
+    section: s.section,
+    barStart: s.barStart,
+    barLength: s.barLength,
+    energy: s.energyTarget,
+  }));
+
+  // Flatten chord symbols from first section's harmonic plan
+  const firstSectionPlan = fullHarmonicPlan.sections.values().next().value;
+  const chordSymbols = firstSectionPlan?.progression ?? baseProgression;
+  const chordBarMap: Array<{ chord: string; startBar: number; durationBars: number }> = [];
+
+  for (const sp of sectionPlanForHarmony) {
+    const secPlan = fullHarmonicPlan.sections.get(sp.section);
+    if (!secPlan) continue;
+    const rhythm = secPlan.harmonicRhythm;
+    let bar = sp.barStart;
+    for (const dur of rhythm.chordHoldBars) {
+      const chordIdx = (bar - sp.barStart) % secPlan.progression.length;
+      chordBarMap.push({ chord: secPlan.progression[chordIdx] ?? 'C', startBar: bar, durationBars: dur });
+      bar += dur;
+    }
+  }
+
+  const melodyPlan = buildFullMelodyPlan(
+    parsedKey,
+    genreDNA,
+    sectionPlanForMelody,
+    chordSymbols,
+    chordBarMap,
+    `${token}:mel`
+  );
+
+  // 6. Groove plan (use first section as default)
+  const firstSection = arrangementBlueprint.sections[0];
+  const groovePlan = buildGroovePlan(
+    genreDNA,
+    firstSection?.section ?? 'verse',
+    firstSection?.densityTarget ?? 0.5,
+    firstSection?.energyTarget ?? 0.5,
+    firstSection?.barLength ?? 8,
+    `${token}:groove`
+  );
+
+  // 7. Legacy compat — arrangement arc
+  const energyCurve = pickEnergyCurve(token);
+  const allSections: ArrangementSection[] = ['intro', 'verse', 'chorus', 'bridge', 'outro'];
+  const arrangementArc: ArrangementArc = {
+    sections: allSections,
+    energyCurve,
+    entranceMap: new Map<ArrangementSection, number>(),
+  };
+
+  // 8. Legacy compat — motif bank
+  const motifBank = buildMotifBank(token, parsedKey.isMinor, genre, mood);
+
+  // 9. Legacy compat — groove profile
+  const grooveProfile = buildGrooveProfile(token, genre, mood);
+
+  // 10. Legacy compat — rhythmic DNA
+  const rhythmicDNA = buildRhythmicDNA(token, genre, mood);
+
+  // 11. Legacy compat — emotional curve
+  const emotionalCurve = buildEmotionalCurve(token, mood);
+
+  // 12. Legacy compat — harmonic plan
+  const tensionArc = buildTensionArc(token, genre);
+  const progressionBySection = buildProgressionBySection(
+    baseProgression, parsedKey.tonic, parsedKey.isMinor, token, tensionArc, genre
+  );
+
+  return {
+    token,
+    genre,
+    genreDNA,
+    key: parsedKey,
+    bpm,
+    mood,
+    harmonicPlan: {
+      progression: baseProgression,
+      progressionBySection,
+      tensionArc,
+      voicingStyle: genre.chordStyle === 'jazzy' ? 'cluster' : genre.chordStyle === 'folk' ? 'open' : 'smooth',
+      useSecondaryDominants: deterministicUnit(`${token}:sec-dom`) > 0.45,
+      useBorrowedChords: deterministicUnit(`${token}:borrowed`) > 0.55,
+    },
+    fullHarmonicPlan,
+    arrangementBlueprint,
+    orchestrationBlueprint,
+    melodyPlan,
+    groovePlan,
+    arrangementArc,
+    motifBank,
+    grooveProfile,
+    rhythmicDNA,
+    emotionalCurve,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Legacy builders (unchanged from previous implementation)
+// ---------------------------------------------------------------------------
 
 function buildProgressionBySection(
   baseProgression: string[],
@@ -93,7 +265,6 @@ function buildProgressionBySection(
   genre: GenreConfig
 ): Map<ArrangementSection, string[]> {
   const map = new Map<ArrangementSection, string[]>();
-
   const sections: ArrangementSection[] = ['intro', 'verse', 'chorus', 'bridge', 'build', 'break', 'outro'];
 
   for (const section of sections) {
@@ -151,20 +322,17 @@ function buildMotifBank(token: string, isMinor: boolean, genre: GenreConfig, moo
     contour: { shape, peakBar: 2, baseOctave }
   });
 
-  const verseOctave = 5;
-  const chorusOctave = 6;
-
   return {
     intro: makeDev([...baseIntervals].slice(0, 3), [0, 1, 2], 'descending', 4),
-    verse: makeDev(baseIntervals.map((d) => (d + 7) % 12), rhythm, 'arch', verseOctave),
+    verse: makeDev(baseIntervals.map((d) => (d + 7) % 12), rhythm, 'arch', 5),
     chorus: makeDev(
       baseIntervals.map((d) => d + 2),
       [...rhythm, ...rhythm],
       'ascending',
-      chorusOctave
+      6
     ),
     bridge: makeDev([...baseIntervals].reverse(), [0, 1, 2, 3], 'descending', 4),
-    build: makeDev(baseIntervals.map((d) => d + 5), [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5], 'ascending', chorusOctave),
+    build: makeDev(baseIntervals.map((d) => d + 5), [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5], 'ascending', 6),
     break: makeDev([...baseIntervals].slice(0, 2), [0, 2], 'descending', 4),
     outro: makeDev([...baseIntervals].slice(0, 2), [0, 2], 'descending', 4)
   };
@@ -173,27 +341,14 @@ function buildMotifBank(token: string, isMinor: boolean, genre: GenreConfig, moo
 function buildGrooveProfile(token: string, genre: GenreConfig, mood: Mood): GrooveProfile {
   const moodSwingShift = mood === 'energetic' ? 0.03 : mood === 'chill' ? 0.04 : 0;
   const feelMap: Record<string, GrooveProfile['feel']> = {
-    lofi: 'lofi',
-    hiphop: 'boom-bap',
-    cinematic: 'cinematic',
-    edm: 'house',
-    jazz: 'lofi',
-    bollywood: 'punjabi',
-    punjabi: 'punjabi',
-    rock: 'boom-bap',
-    ambient: 'cinematic',
-    world: 'cinematic'
+    lofi: 'lofi', hiphop: 'boom-bap', cinematic: 'cinematic',
+    edm: 'house', jazz: 'lofi', bollywood: 'punjabi',
+    punjabi: 'punjabi', rock: 'boom-bap', ambient: 'cinematic', world: 'cinematic'
   };
-
   const feel = feelMap[genre.id] ?? 'lofi';
-
   const microtimingMap: Record<string, GrooveProfile['microtimingTemplate']> = {
-    lofi: 'lofi-lazy',
-    trap: 'trap-push',
-    'boom-bap': 'boom-bap-pocket',
-    house: 'house-drive',
-    cinematic: 'cinematic-rubato',
-    punjabi: 'straight'
+    lofi: 'lofi-lazy', trap: 'trap-push', 'boom-bap': 'boom-bap-pocket',
+    house: 'house-drive', cinematic: 'cinematic-rubato', punjabi: 'straight'
   };
 
   return {
@@ -210,17 +365,12 @@ function buildRhythmicDNA(token: string, genre: GenreConfig, mood: Mood): Rhythm
   const isChill = mood === 'chill';
 
   const subdivision = genre.id === 'cinematic' ? '8th'
-    : isEnergetic ? '16th'
-    : isChill ? '8th'
-    : '16th';
+    : isEnergetic ? '16th' : isChill ? '8th' : '16th';
 
-  const kickPattern = genre.id === 'lofi'
-    ? [0, 2.5]
-    : genre.id === 'hiphop'
-      ? [0, 1.5, 2.75]
-      : genre.id === 'cinematic'
-        ? [0, 2]
-        : [0, 1.5, 2.5, 3.25];
+  const kickPattern = genre.id === 'lofi' ? [0, 2.5]
+    : genre.id === 'hiphop' ? [0, 1.5, 2.75]
+    : genre.id === 'cinematic' ? [0, 2]
+    : [0, 1.5, 2.5, 3.25];
 
   return {
     subdivision,
@@ -235,12 +385,11 @@ function buildRhythmicDNA(token: string, genre: GenreConfig, mood: Mood): Rhythm
 function buildEmotionalCurve(token: string, mood: Mood): EmotionalCurve {
   const arc = mood === 'energetic' ? 'crescendo'
     : mood === 'emotional' ? 'wave'
-    : mood === 'focused' ? 'lift'
-    : 'neutral';
+    : mood === 'focused' ? 'lift' : 'neutral';
 
   return {
     arc,
-    peakSection: 'chorus',
+    peakSection: 'chorus' as ArrangementSection,
     dynamicRange: deterministicRange(`${token}:dr`, 0.25, 0.5)
   };
 }
@@ -254,60 +403,9 @@ function buildTensionArc(token: string, genre: GenreConfig): TensionArc {
   };
 }
 
-export function buildGenerationContext(
-  token: string,
-  keyString: string,
-  bpm: number,
-  genre: GenreConfig,
-  mood: Mood,
-  scale?: { tonic: string; isMinor: boolean },
-  baseProgressionOverride?: string[]
-): GenerationContext {
-  const parsedKey = scale ?? parseKey(keyString);
-  const moodSuffix = mood === 'energetic' ? ':energetic' : mood === 'emotional' ? ':emo' : mood === 'focused' ? ':focused' : '';
-  const baseProgression = baseProgressionOverride?.length
-    ? baseProgressionOverride
-    : pickChordProgression(
-        parsedKey.tonic,
-        parsedKey.isMinor,
-        `${token}:prog${moodSuffix}`,
-        genre.id as GenerationStyle
-      );
-
-  const energyCurve = pickEnergyCurve(token);
-  const allSections: ArrangementSection[] = ['intro', 'verse', 'chorus', 'bridge', 'outro'];
-  const tensionArc = buildTensionArc(token, genre);
-  const progressionBySection = buildProgressionBySection(
-    baseProgression, parsedKey.tonic, parsedKey.isMinor, token, tensionArc, genre
-  );
-
-  const arrangementArc: ArrangementArc = {
-    sections: allSections,
-    energyCurve,
-    entranceMap: new Map<ArrangementSection, number>()
-  };
-
-  return {
-    token,
-    genre,
-    key: parsedKey,
-    bpm,
-    mood,
-    harmonicPlan: {
-      progression: baseProgression,
-      progressionBySection,
-      tensionArc,
-      voicingStyle: genre.chordStyle === 'jazzy' ? 'cluster' : genre.chordStyle === 'folk' ? 'open' : 'smooth',
-      useSecondaryDominants: deterministicUnit(`${token}:sec-dom`) > 0.45,
-      useBorrowedChords: deterministicUnit(`${token}:borrowed`) > 0.55
-    },
-    arrangementArc,
-    motifBank: buildMotifBank(token, parsedKey.isMinor, genre, mood),
-    grooveProfile: buildGrooveProfile(token, genre, mood),
-    rhythmicDNA: buildRhythmicDNA(token, genre, mood),
-    emotionalCurve: buildEmotionalCurve(token, mood)
-  };
-}
+// ---------------------------------------------------------------------------
+// Key parser
+// ---------------------------------------------------------------------------
 
 const SEMITONE: Record<string, number> = {
   C: 0, 'C#': 1, Db: 1, D: 2, 'D#': 3, Eb: 3,
