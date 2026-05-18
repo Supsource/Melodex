@@ -64,7 +64,7 @@ export function attackReleaseBarsInClipWindow(
     return null;
   }
   const releaseBars = Math.min(naturalEnd, t1);
-  if (releaseBars <= attackBars + CLIP_TIME_EPS) {
+  if (!Number.isFinite(releaseBars) || releaseBars <= attackBars + CLIP_TIME_EPS) {
     return null;
   }
   return { attackBars, releaseBars };
