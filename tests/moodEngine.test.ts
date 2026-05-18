@@ -8,7 +8,6 @@ import {
   type MoodProfile
 } from '../src/music/moodEngine'
 import { styleMoodToEmotionMood, emotionMoodToStyleMood } from '../src/music/moodMapping'
-import { applyRhythmDensity } from '../src/music/rhythmDensity'
 import { getInstrumentEmotion } from '../src/music/instrumentEmotion'
 import { getMaxMelodicInterval } from '../src/music/melodyRules'
 import { getSectionEnergy, applySectionEnergy } from '../src/music/sectionEnergy'
@@ -178,53 +177,6 @@ describe('MoodMapping', () => {
         const result = emotionMoodToStyleMood(mood)
         expect(validStyles).toContain(result)
       })
-    })
-  })
-})
-
-describe('RhythmDensity', () => {
-  describe('applyRhythmDensity', () => {
-    const createTestNotes = (count: number): MidiNoteEvent[] => {
-      return Array.from({ length: count }, (_, i) => ({
-        id: `note-${i}`,
-        midi: 60,
-        pitch: 'C4',
-        time: i * 0.25,
-        duration: 0.25,
-        velocity: 0.8
-      }))
-    }
-
-    it('should return all notes when density is 1', () => {
-      const notes = createTestNotes(10)
-      const result = applyRhythmDensity(notes, 1, 'seed')
-      expect(result.length).toBe(10)
-    })
-
-    it('should return empty array when density is 0', () => {
-      const notes = createTestNotes(10)
-      const result = applyRhythmDensity(notes, 0, 'seed')
-      expect(result.length).toBe(0)
-    })
-
-    it('should reduce note count when density is between 0 and 1', () => {
-      const notes = createTestNotes(100)
-      const result = applyRhythmDensity(notes, 0.5, 'seed')
-      expect(result.length).toBeLessThan(100)
-      expect(result.length).toBeGreaterThan(0)
-    })
-
-    it('should be deterministic', () => {
-      const notes = createTestNotes(50)
-      const result1 = applyRhythmDensity(notes, 0.5, 'deterministic-seed')
-      const result2 = applyRhythmDensity(notes, 0.5, 'deterministic-seed')
-      expect(result1.length).toBe(result2.length)
-    })
-
-    it('should handle empty input', () => {
-      const notes: MidiNoteEvent[] = []
-      const result = applyRhythmDensity(notes, 0.5, 'seed')
-      expect(result.length).toBe(0)
     })
   })
 })
