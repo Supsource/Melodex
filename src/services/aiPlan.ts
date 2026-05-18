@@ -1,6 +1,6 @@
 import { defaultInstrumentForTrackType } from '../common/audio';
 import { arrangementFromUnknown, ensureProjectArrangement } from '../common/project';
-import { barsToTicks } from '../common/clips';
+import { barsToTicks, midiChannelForTrackType } from '../common/clips';
 import { TRACK_COLORS } from '../common/trackColors';
 import { cleanupProjectTracks, getTrackClips, syncProjectTracks, syncTrackClips } from '../common/tracks';
 import { PROJECT_VERSION } from '../common/types';
@@ -201,7 +201,7 @@ function midiToPitch(midi: number): string {
   return `${note}${octave}`;
 }
 
-function normalizePlanNote(note: AIPlanNote): MidiNoteEvent {
+function normalizePlanNote(note: AIPlanNote, channelOverride?: number): MidiNoteEvent {
   const midi =
     typeof note.midi === 'number'
       ? note.midi
@@ -226,7 +226,7 @@ function normalizePlanNote(note: AIPlanNote): MidiNoteEvent {
     duration,
     startTick: typeof note.startTick === 'number' ? note.startTick : barsToTicks(time),
     durationTicks: typeof note.durationTicks === 'number' ? note.durationTicks : Math.max(1, barsToTicks(duration)),
-    channel: 0
+    channel: channelOverride ?? 0
   };
 }
 
@@ -354,6 +354,7 @@ export function applyAIPlan(project: MusicProject, plan: AIProjectPlan): MusicPr
   const plannedTracks = plan.tracks.map((trackPlan) => {
     const existingTrack = trackPlan.id ? existingTrackMap.get(trackPlan.id) : undefined;
     const normalizedTrack = normalizePlanTrack(trackPlan, existingTrack);
+    const clipChannel = midiChannelForTrackType(trackPlan.trackType);
     const clips = trackPlan.clips.map((clip) => ({
       id: clip.id ?? crypto.randomUUID(),
       trackId: normalizedTrack.id,
@@ -365,7 +366,7 @@ export function applyAIPlan(project: MusicProject, plan: AIProjectPlan): MusicPr
       barLength: Math.max(1, Math.round(clip.length ?? clip.lengthBars ?? 1)),
       section: clip.section ?? 'verse',
       pattern: clip.pattern ?? 'generated',
-      notes: clip.notes.map(normalizePlanNote),
+      notes: clip.notes.map((n) => normalizePlanNote(n, clipChannel)),
       updatedAt: new Date().toISOString()
     }));
 
