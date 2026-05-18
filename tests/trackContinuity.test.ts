@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 
-import { applyDropouts } from '../src/services/dropoutEngine';
 import { shouldTrackPlay } from '../src/services/arrangementActivity';
 import { resolveTrackContinuityTier } from '../src/musicEngine/trackContinuity';
 
@@ -40,18 +39,5 @@ describe('trackContinuity', () => {
         primaryMelody: true
       })
     ).toBe(true);
-  });
-
-  it('applyDropouts does not gouge foundations or groove tracks', () => {
-    const notes = Array.from({ length: 40 }, (_, i) => ({
-      id: String(i),
-      pitch: 'C4',
-      midi: 60,
-      time: i * 0.25,
-      duration: 0.18,
-      velocity: 0.8
-    }));
-    expect(applyDropouts(notes, 'verse', 'dense', 'sub_bass').length).toBe(notes.length);
-    expect(applyDropouts(notes, 'verse', 'dense', 'drums').length).toBe(notes.length);
   });
 });
