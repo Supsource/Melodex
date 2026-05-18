@@ -1,0 +1,17 @@
+export * from './types';
+export * from './prng';
+export { buildSongIntent } from './song-brain/SongBrain';
+export { buildFullSongHarmonicPlan, buildProgressionForSection, voiceChord, getChordAtBar, getSectionTensionAtBar } from './harmony/HarmonicArchitect';
+export { buildMotifSignature, generateSectionMotif, generateSectionPhrases, phrasesToNotes } from './melody/MelodyArchitect';
+export { generateDrumTrack, generateKickPattern, generateSnarePattern, generateHihatPattern, generateDrumFill } from './rhythm/GrooveEngine';
+export { buildArrangementPlan, getActiveTracksForSection } from './arrangement/ArrangementEngine';
+export { generateTransitionNotes } from './transitions/TransitionEngine';
+export { applySectionHumanization } from './humanization/Microtiming';
+export { generateSong, generateSongFromIntent } from './generator/SongGenerator';
+export { generateBassLine } from './generator/BassLine';
+export { generateChordVoicing } from './generator/ChordVoicer';
+export { generateTexturePad } from './generator/TexturePad';
+export { applyPatchToIntent, interpretNaturalLanguage } from './patch/PatchEngine';
+export { PlaybackScheduler } from './playback/PlaybackScheduler';
+export * from './timeline/TimelineMath';
+export { genSongToMusicProject } from './bridge/adapter';

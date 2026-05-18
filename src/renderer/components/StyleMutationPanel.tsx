@@ -23,7 +23,8 @@ export function StyleMutationPanel() {
         setActiveMutation(key);
 
         try {
-            await sendMutationPrompt(styleMutations[key]);
+            const mutation = styleMutations[key];
+            if (mutation) await sendMutationPrompt(mutation);
         } finally {
             setActiveMutation(null);
         }

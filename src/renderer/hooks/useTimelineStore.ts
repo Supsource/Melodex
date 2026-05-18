@@ -1,7 +1,14 @@
 import { create } from 'zustand';
 
 import type { MidiClip } from '@common/types';
-import type { TimelineGhostLayer } from '../../core/timeline-engine/semanticTimeline';
+import type { PatchChunk } from '../../core/contracts';
+
+export interface TimelineGhostLayer {
+  branchId: string;
+  operationId: string;
+  confidence: number;
+  patchChunks: PatchChunk[];
+}
 
 export type GridSize = 1 | 0.5 | 0.25 | 0.125 | 0.0625;
 

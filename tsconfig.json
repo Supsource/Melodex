@@ -46,5 +46,8 @@
     "vite.config.ts",
     "tailwind.config.ts"
   ],
+  "exclude": [
+    "src/_archive"
+  ],
   "references": []
 }

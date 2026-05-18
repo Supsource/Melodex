@@ -1733,36 +1733,38 @@ function applyPendingEdits(
           changes: patchInput
         });
 
-        if (patch.operations.length === 0) {
+        const patchOp = patch as { operations?: unknown[] };
+        if (!patchOp.operations || patchOp.operations.length === 0) {
           return;
         }
 
-        const { notes, stats } = applyMidiPatchWithStats(existingClip?.notes ?? [], patch.operations, {
+        const patchResult = applyMidiPatchWithStats(existingClip?.notes ?? [], patchOp.operations, {
           startBar: section.startBar,
           lengthBars: section.length
         });
+        const notes = patchResult.notes as import('../common/types').MidiNoteEvent[];
+        const stats = patchResult.stats;
 
         if (!existingClip && notes.length === 0) {
           return;
         }
 
+        const clipFallback = {
+          id: crypto.randomUUID(),
+          trackId: track.id,
+          sectionId: section.id,
+          startBar: section.startBar,
+          section: section.type,
+          pattern: `patched-${section.type}-${track.type}`,
+        };
         const patchedClip = syncClipFields({
-          ...(existingClip ?? {
-            id: crypto.randomUUID(),
-            trackId: track.id,
-            sectionId: section.id,
-            startBar: section.startBar,
-            section: section.type,
-            pattern: `patched-${section.type}-${track.type}`,
-            notes: [],
-            updatedAt: new Date().toISOString()
-          }),
+          ...(existingClip ?? clipFallback),
           trackId: track.id,
           sectionId: section.id,
           startBar: section.startBar,
           section: section.type,
           length: section.length,
-          pattern: existingClip?.pattern ?? `patched-${section.type}-${track.type}`,
+          pattern: existingClip?.pattern ?? clipFallback.pattern,
           notes,
           updatedAt: new Date().toISOString()
         });
@@ -1772,13 +1774,14 @@ function applyPendingEdits(
           .concat(patchedClip)
           .sort((left, right) => left.startBar - right.startBar);
 
+        const patch2 = patch as { operation?: string; barsModified?: number };
         console.log('[EditEngine]', {
           target_section: section.type,
-          operation: patch.operation,
-          bars_modified: patch.barsModified,
+          operation: patch2.operation,
+          bars_modified: patch2.barsModified,
           track: track.type,
-          notes_added: stats.notesAdded,
-          notes_removed: stats.notesRemoved,
+          notes_added: stats.added,
+          notes_removed: stats.removed,
           velocity_changes: stats.velocityChanges
         });
       });
