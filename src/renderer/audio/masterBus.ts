@@ -14,13 +14,16 @@ export interface MasterBus {
 
 function createSoftClipCurve(samples: number = 256): Float32Array {
   const curve = new Float32Array(samples);
-  const deg = Math.PI / 180;
-  
   for (let i = 0; i < samples; i++) {
     const x = (i * 2) / samples - 1;
-    curve[i] = (3 + 20) * x * 20 * deg / (Math.PI + 20 * Math.abs(x));
+    // Very gentle soft clip: linear below 0.8, smooth saturation above
+    if (Math.abs(x) < 0.8) {
+      curve[i] = x;
+    } else {
+      const sign = x > 0 ? 1 : -1;
+      curve[i] = sign * (0.8 + 0.2 * Math.tanh((Math.abs(x) - 0.8) * 5));
+    }
   }
-  
   return curve as unknown as Float32Array;
 }
 
@@ -31,14 +34,14 @@ export function createMasterBus(context?: AudioContext): MasterBus {
   input.gain.value = 1;
 
   const compressor = audioContext.createDynamicsCompressor();
-  compressor.threshold.value = -6;
-  compressor.knee.value = 6;
-  compressor.ratio.value = 4;
-  compressor.attack.value = 0.003;
-  compressor.release.value = 0.25;
+  compressor.threshold.value = -12;
+  compressor.knee.value = 10;
+  compressor.ratio.value = 3;
+  compressor.attack.value = 0.005;
+  compressor.release.value = 0.15;
 
   const makeupGain = audioContext.createGain();
-  makeupGain.gain.value = 1;
+  makeupGain.gain.value = 1.8;
 
   const softClipper = audioContext.createWaveShaper();
   softClipper.oversample = '4x';
@@ -46,7 +49,7 @@ export function createMasterBus(context?: AudioContext): MasterBus {
   softClipper.curve = createSoftClipCurve(256) as any;
 
   const finalGain = audioContext.createGain();
-  finalGain.gain.value = 0.8;
+  finalGain.gain.value = 1.0;
 
   const meterTap = audioContext.createGain();
   meterTap.gain.value = 1;
