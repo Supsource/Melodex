@@ -56,7 +56,8 @@ function createTrackVoice(
   panNode.pan.value = clamp(track.pan, -1, 1);
 
   const voiceGain = audioContext.createGain();
-  voiceGain.gain.value = clamp(dbToGain(track.volume), 0.05, 1.5);
+  const trackLinearGain = clamp(dbToGain(track.volume), 0.05, 2.0);
+  voiceGain.gain.value = trackLinearGain;
 
   const fxChain = createDynamicTrackFxChain(audioContext, getBpm);
 
@@ -74,7 +75,7 @@ function createTrackVoice(
     trackType: track.type,
     channel,
     pan: clamp(track.pan, -1, 1),
-    velocityScale: clamp(dbToGain(track.volume), 0.05, 1.5),
+    velocityScale: 1.0,
     ...(typeof track.gmProgram === 'number' ? { gmProgram: track.gmProgram } : {}),
     panNode,
     voiceGain,
@@ -178,6 +179,7 @@ export async function connectVoiceFromWorklet(worklet: AudioWorkletNode, voice: 
 }
 
 export function disposeVoice(voice: TrackVoice): void {
+  resolvedInstrumentCache.delete(voice);
   console.warn('[AudioGraph] disposeVoice', {
     instrumentId: voice.instrumentId,
     trackType: voice.trackType,
@@ -223,6 +225,9 @@ export function disposeVoice(voice: TrackVoice): void {
   });
 }
 
+/** Cached resolved instruments to avoid async overhead on every note trigger */
+const resolvedInstrumentCache = new WeakMap<TrackVoice, Awaited<ReturnType<typeof instrumentManager.getInstrument>>>();
+
 export function triggerVoiceAttack(
   voice: TrackVoice,
   noteEvent: MidiNoteEvent,
@@ -239,7 +244,6 @@ export function triggerVoiceAttack(
   const scaledVelocity = (noteEvent.velocity / 127) * voice.velocityScale * trackGain;
   const velocity = clamp(scaledVelocity, 0.02, 1);
 
-  // Log first 5 attacks to verify pipeline is working, then go quiet
   if (attackCounter <= 5) {
     console.log('[Voice] attack', {
       n: attackCounter,
@@ -250,8 +254,15 @@ export function triggerVoiceAttack(
     });
   }
 
+  const cached = resolvedInstrumentCache.get(voice);
+  if (cached) {
+    instrumentManager.noteOn(cached, noteEvent.pitch, velocity, time);
+    return;
+  }
+
   void ensureVoiceInstrument(voice)
     .then((instrument) => {
+      resolvedInstrumentCache.set(voice, instrument);
       return instrumentManager.noteOn(instrument, noteEvent.pitch, velocity, time);
     })
     .catch((error) => {
@@ -261,8 +272,16 @@ export function triggerVoiceAttack(
 
 export function triggerVoiceRelease(voice: TrackVoice, noteEvent: MidiNoteEvent, time: number): void {
   releaseCounter += 1;
+
+  const cached = resolvedInstrumentCache.get(voice);
+  if (cached) {
+    instrumentManager.noteOff(cached, noteEvent.pitch, time);
+    return;
+  }
+
   void ensureVoiceInstrument(voice)
     .then((instrument) => {
+      resolvedInstrumentCache.set(voice, instrument);
       return instrumentManager.noteOff(instrument, noteEvent.pitch, time);
     })
     .catch((error) => {
