@@ -34,25 +34,31 @@ function notesToGenNotes(notes: PhraseNote[], channel: number, token?: string): 
   }));
 }
 
+// ---------------------------------------------------------------------------
+// Per-role generators — each uses the full context it needs
+// ---------------------------------------------------------------------------
+
 function buildMelodyForSection(
   section: SongIntent['sections'][number],
-  motifSeed: number,
-  scale: number[],
-  octave: number,
-  densityMul: number,
+  intent: SongIntent,
   channel: number,
   token: string,
+  octave: number,
+  densityMul: number,
 ): GenNote[] {
+  const motifIdx = Math.floor(section.index / 2) % intent.motifs.length;
+  const motifSeed = intent.motifs[motifIdx]?.seed ?? intent.seed;
   const motif = buildMotifSignature(`melody-${section.id}-${motifSeed}`, 6);
-  const scaleRoot = scale.length > 0 ? (scale[0] ?? 0) : 0;
+  const scaleRoot = intent.scale.length > 0 ? (intent.scale[0] ?? 0) : 0;
   const basePitch = scaleRoot + 60;
+
   const phrases = generateSectionPhrases(
     section.type,
     section.length,
     motif,
     basePitch,
     octave,
-    scale,
+    intent.scale,
     densityMul,
     `${token}:melody-${section.id}`,
   );
@@ -133,6 +139,10 @@ function buildTextureForSection(
   return notesToGenNotes(padNotes, channel, `${token}:pad-${section.id}`);
 }
 
+// ---------------------------------------------------------------------------
+// Transition collection
+// ---------------------------------------------------------------------------
+
 function collectTransitions(
   intent: SongIntent,
   token: string,
@@ -157,9 +167,14 @@ function collectTransitions(
   return transitionMap;
 }
 
+// ---------------------------------------------------------------------------
+// Main generation pipeline
+// ---------------------------------------------------------------------------
+
 export function generateSong(options: GenerateOptions): GenSong {
   const token = createGenToken(options.seed?.toString());
 
+  // Phase 1: Build song intent (structure, motifs, energy, instruments)
   const intent = buildSongIntent({
     tempo: options.tempo,
     key: options.key,
@@ -169,12 +184,16 @@ export function generateSong(options: GenerateOptions): GenSong {
     durationBars: options.durationBars,
   });
 
+  // Phase 2: Build harmonic architecture
   const harmonicPlans = buildFullSongHarmonicPlan(intent, token);
 
+  // Phase 3: Build arrangement plan (which instruments in which sections)
   const arrangementPlan = buildArrangementPlan(intent, token);
 
+  // Phase 4: Generate transitions
   const transitionNotes = collectTransitions(intent, token);
 
+  // Phase 5: Generate per-section, per-track content
   const sectionClips = new Map<string, Map<string, GenNote[]>>();
 
   for (const section of intent.sections) {
@@ -202,8 +221,7 @@ export function generateSong(options: GenerateOptions): GenSong {
           break;
         }
         case 'melody': {
-          const motifSeed = intent.motifs[0]?.seed ?? intent.seed;
-          notes = buildMelodyForSection(section, motifSeed, intent.scale, track.octave, track.densityMultiplier, track.channel, token);
+          notes = buildMelodyForSection(section, intent, track.channel, token, track.octave, track.densityMultiplier);
           break;
         }
         case 'texture': {
@@ -211,19 +229,23 @@ export function generateSong(options: GenerateOptions): GenSong {
           break;
         }
         case 'fx': {
+          // FX plays sparse melodic content in climactic sections
           if (section.dominantRole === 'climax' || section.dominantRole === 'release') {
-            notes = buildMelodyForSection(section, intent.seed, intent.scale, track.octave + 1, 0.5, track.channel, token);
+            notes = buildMelodyForSection(section, intent, track.channel, token, track.octave + 1, 0.3);
           }
           break;
         }
       }
 
+      // Phase 6: Apply genre-aware, role-aware humanization
       if (notes.length > 0) {
         const humanized = applySectionHumanization(
           notes,
           energy,
           section.startBar,
           `${token}:human-${section.id}-${track.id}`,
+          intent.genre,
+          track.role,
         );
         notes = notes.map((n, i) => ({
           ...n,
@@ -239,6 +261,7 @@ export function generateSong(options: GenerateOptions): GenSong {
     sectionClips.set(section.id, sectionClipsMap);
   }
 
+  // Phase 7: Assemble tracks and clips
   const tracks: GenTrack[] = arrangementPlan.tracks.map(track => {
     const clips: GenClip[] = [];
 
@@ -277,6 +300,7 @@ export function generateSong(options: GenerateOptions): GenSong {
     };
   });
 
+  // Phase 8: Place transitions on appropriate tracks
   for (const transition of intent.transitions) {
     const transNotes = transitionNotes.get(transition.id);
     if (!transNotes || transNotes.length === 0) continue;
@@ -289,7 +313,7 @@ export function generateSong(options: GenerateOptions): GenSong {
     const transClip: GenClip = {
       trackId: drumsTrack.id,
       sectionId: `trans-${transition.id}`,
-      startBar: toSection.startBar - 1,
+      startBar: Math.max(1, toSection.startBar - 1),
       length: 1,
       notes: transNotes,
       type: 'midi',
@@ -306,6 +330,10 @@ export function generateSong(options: GenerateOptions): GenSong {
     totalBars: intent.totalBars,
   };
 }
+
+// ---------------------------------------------------------------------------
+// Generate from existing intent (for edit workflows)
+// ---------------------------------------------------------------------------
 
 export function generateSongFromIntent(intent: SongIntent): GenSong {
   const token = createGenToken(intent.seed.toString());
@@ -336,24 +364,27 @@ export function generateSongFromIntent(intent: SongIntent): GenSong {
         case 'harmony':
           notes = buildChordsForSection(section, energy, harmonicPlan, intent, track.octave, track.channel, token);
           break;
-        case 'melody': {
-          const motifSeed = intent.motifs[0]?.seed ?? intent.seed;
-          notes = buildMelodyForSection(section, motifSeed, intent.scale, track.octave, track.densityMultiplier, track.channel, token);
+        case 'melody':
+          notes = buildMelodyForSection(section, intent, track.channel, token, track.octave, track.densityMultiplier);
           break;
-        }
         case 'texture':
           notes = buildTextureForSection(section, energy, harmonicPlan, intent, track.channel, token);
           break;
         case 'fx': {
           if (section.dominantRole === 'climax' || section.dominantRole === 'release') {
-            notes = buildMelodyForSection(section, intent.seed, intent.scale, track.octave + 1, 0.5, track.channel, token);
+            notes = buildMelodyForSection(section, intent, track.channel, token, track.octave + 1, 0.3);
           }
           break;
         }
       }
 
       if (notes.length > 0) {
-        const humanized = applySectionHumanization(notes, energy, section.startBar, `${token}:human-${section.id}-${track.id}`);
+        const humanized = applySectionHumanization(
+          notes, energy, section.startBar,
+          `${token}:human-${section.id}-${track.id}`,
+          intent.genre,
+          track.role,
+        );
         notes = notes.map((n, i) => ({
           ...n,
           startBeat: humanized[i]?.startBeat ?? n.startBeat,
@@ -401,7 +432,7 @@ export function generateSongFromIntent(intent: SongIntent): GenSong {
     drumsTrack.clips.push({
       trackId: drumsTrack.id,
       sectionId: `trans-${transition.id}`,
-      startBar: toSection.startBar - 1,
+      startBar: Math.max(1, toSection.startBar - 1),
       length: 1,
       notes: transNotes,
       type: 'midi',
