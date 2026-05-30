@@ -46,8 +46,19 @@ import { useToastStore } from '@/hooks/useToastStore';
 import { audioEngine } from '@/services/audioEngine';
 import { useLibraryStore } from '@/hooks/useLibraryStore';
 import { hasElectronBridge } from '@/lib/ipc';
-import { createManualMidiClip, moveMidiClip, resizeMidiClip, splitMidiClip } from '../services/clipEditor';
-import { syncClipFields } from '@common/clips';
+import {
+  addClipToProject,
+  moveOneClipInProject,
+  moveClipGroupInProject,
+  resizeClipInProject,
+  splitClipInProject,
+  splitClipsAtPlayheadInProject,
+  duplicateClipsDeltaInProject,
+  deleteClipsInProject,
+  deleteOneClipInProject,
+  updateClipNotesInProject,
+  pasteClipInProject,
+} from '../services/projectMutation';
 import { getPatternById, createMidiNotesFromPattern } from '../music/midiPatterns';
 const QUICK_ACTIONS: Array<{
   action: MenuAction;
@@ -62,130 +73,6 @@ const QUICK_ACTIONS: Array<{
 ];
 
 const COPILOT_VISIBILITY_STORAGE_KEY = 'melodex-studio.copilot.open.v1';
-
-function applyMoveOneClipInProject(
-  project: MusicProject,
-  trackId: string,
-  clipId: string,
-  nextBarStart: number,
-  destinationTrackId?: string
-): MusicProject {
-  const sourceTrack = project.tracks.find((track) => track.id === trackId);
-  const targetTrack = project.tracks.find((track) => track.id === (destinationTrackId ?? trackId));
-
-  if (!sourceTrack || !targetTrack) {
-    return project;
-  }
-
-  const sourceClips = [...(sourceTrack.midiData?.clips ?? [])].sort((a, b) => a.startBar - b.startBar);
-  const targetClips = [...(targetTrack.midiData?.clips ?? [])]
-    .filter((candidate) => candidate.id !== clipId)
-    .sort((a, b) => a.startBar - b.startBar);
-  const clipIndex = sourceClips.findIndex((clip) => clip.id === clipId);
-
-  if (clipIndex === -1) {
-    return project;
-  }
-
-  const clip = sourceClips[clipIndex];
-
-  if (!clip) {
-    return project;
-  }
-
-  const previousClip = [...targetClips].reverse().find((candidate) => candidate.startBar <= nextBarStart);
-  const nextClip = targetClips.find((candidate) => candidate.startBar > nextBarStart);
-  const safeBarStart = Math.max(
-    previousClip ? previousClip.startBar + previousClip.lengthBars : 1,
-    Math.min(
-      nextBarStart,
-      Math.max(1, (nextClip ? nextClip.startBar : getProjectLength(project) + 1) - clip.lengthBars)
-    )
-  );
-  const movedClip = moveMidiClip(project, targetTrack, clip, safeBarStart);
-  const isSameTrackMove = sourceTrack.id === targetTrack.id;
-
-  return {
-    ...project,
-    tracks: project.tracks.map((track) =>
-      isSameTrackMove && track.id === sourceTrack.id
-        ? {
-            ...track,
-            midiData: {
-              ...(track.midiData ?? {}),
-              clips: [...targetClips, movedClip].sort((a, b) => a.startBar - b.startBar)
-            }
-          }
-        : track.id === sourceTrack.id
-          ? {
-              ...track,
-              midiData: {
-                ...(track.midiData ?? {}),
-                clips: (track.midiData?.clips ?? []).filter((currentClip) => currentClip.id !== clipId)
-              }
-            }
-          : track.id === targetTrack.id
-            ? {
-                ...track,
-                midiData: {
-                  ...(track.midiData ?? {}),
-                  clips: [...targetClips, movedClip].sort((a, b) => a.startBar - b.startBar)
-                }
-              }
-            : track
-    )
-  };
-}
-
-function applyDuplicateClipsDelta(
-  project: MusicProject,
-  specs: { trackId: string; clipId: string; originStartBar: number }[],
-  deltaBars: number
-): MusicProject {
-  if (specs.length === 0 || deltaBars === 0) {
-    return project;
-  }
-
-  let next = project;
-  for (const { trackId, clipId, originStartBar } of specs) {
-    const track = next.tracks.find((t) => t.id === trackId);
-    if (!track) continue;
-    const clips = [...(track.midiData?.clips ?? [])].sort((a, b) => a.startBar - b.startBar);
-    const clip = clips.find((c) => c.id === clipId);
-    if (!clip) continue;
-
-    const nextStart = originStartBar + deltaBars;
-    const dup = syncClipFields({
-      ...clip,
-      id: crypto.randomUUID(),
-      trackId: track.id,
-      startBar: nextStart,
-      length: clip.lengthBars,
-      notes: clip.notes.map((n) => ({
-        ...n,
-        id: crypto.randomUUID()
-      })),
-      updatedAt: new Date().toISOString()
-    });
-
-    next = {
-      ...next,
-      tracks: next.tracks.map((t) =>
-        t.id !== trackId
-          ? t
-          : {
-              ...t,
-              midiData: {
-                ...(t.midiData ?? {}),
-                clips: [...clips, dup].sort((a, b) => a.startBar - b.startBar)
-              }
-            }
-      )
-    };
-  }
-
-  return next;
-}
 
 function readCopilotVisibility(): boolean {
   if (typeof window === 'undefined') {
@@ -311,59 +198,10 @@ export default function App() {
   };
 
   const handleAddClip = async (trackId: string, barStart: number) => {
-    console.log('[handleAddClip] Creating clip at track:', trackId, 'bar:', barStart);
-    
-    const changed = await updateProject((project) => {
-      const targetTrack = project.tracks.find((track) => track.id === trackId);
-
-      if (!targetTrack) {
-        console.log('[handleAddClip] Track not found:', trackId);
-        return project;
-      }
-
-      const clips = [...(targetTrack.midiData?.clips ?? [])].sort((a, b) => a.startBar - b.startBar);
-      console.log('[handleAddClip] Existing clips:', clips.length);
-
-      const overlapsExistingClip = clips.some(
-        (clip) => barStart >= clip.startBar && barStart < clip.startBar + clip.lengthBars
-      );
-
-      if (overlapsExistingClip) {
-        console.log('[handleAddClip] Overlaps existing clip, skipping');
-        return project;
-      }
-
-      const nextClip = clips.find((clip) => clip.startBar > barStart);
-      const maxBarLength = nextClip
-        ? Math.max(1, nextClip.startBar - barStart)
-        : Math.max(1, getProjectLength(project) - barStart + 1);
-      
-      const clipLength = Math.min(4, maxBarLength);
-      console.log('[handleAddClip] Creating clip with length:', clipLength, 'bars');
-      
-      const nextClipDraft = createManualMidiClip(project, targetTrack, barStart, clipLength);
-
-      const updatedProject = {
-        ...project,
-        tracks: project.tracks.map((track) =>
-          track.id !== trackId
-            ? track
-            : {
-                ...track,
-                midiData: {
-                  ...(track.midiData ?? {}),
-                  clips: [...clips, nextClipDraft].sort((a, b) => a.startBar - b.startBar)
-                }
-              }
-        )
-      };
-      
-      console.log('[handleAddClip] Clip created:', nextClipDraft.id);
-      return updatedProject;
-    }, {
-      historyLabel: 'Added MIDI clip',
-      preserveStatusLine: true
-    });
+    const changed = await updateProject(
+      (project) => addClipToProject(project, trackId, barStart),
+      { historyLabel: 'Added MIDI clip', preserveStatusLine: true }
+    );
     if (changed) {
       useToastStore.getState().pushToast('Clip added');
     }
@@ -432,57 +270,12 @@ export default function App() {
   };
 
   const handlePasteClip = async (trackId: string, barStart: number, toastMessage = 'Pasted clip') => {
-    if (!clipClipboard) {
-      return;
-    }
+    if (!clipClipboard) return;
 
-    const changed = await updateProject((project) => {
-      const targetTrack = project.tracks.find((track) => track.id === trackId);
-
-      if (!targetTrack) {
-        return project;
-      }
-
-      const clips = [...(targetTrack.midiData?.clips ?? [])].sort((a, b) => a.startBar - b.startBar);
-      const nextClip = clips.find((clip) => clip.startBar > barStart);
-      const availableLength = nextClip
-        ? Math.max(1, nextClip.startBar - barStart)
-        : Math.max(1, getProjectLength(project) - barStart + 1);
-      const baseClip = clipClipboard.clip;
-      const pastedClip: MidiClip = {
-        ...baseClip,
-        id: crypto.randomUUID(),
-        trackId,
-        startBar: barStart,
-        lengthBars: Math.min(baseClip.lengthBars, availableLength),
-        barStart,
-        barLength: Math.min(baseClip.lengthBars, availableLength),
-        updatedAt: new Date().toISOString(),
-        notes: baseClip.notes.map((note) => ({
-          ...note,
-          id: crypto.randomUUID(),
-          time: note.time - (baseClip.startBar - 1) + (barStart - 1)
-        }))
-      };
-
-      return {
-        ...project,
-        tracks: project.tracks.map((track) =>
-          track.id !== trackId
-            ? track
-            : {
-                ...track,
-                midiData: {
-                  ...(track.midiData ?? {}),
-                  clips: [...clips, pastedClip].sort((a, b) => a.startBar - b.startBar)
-                }
-              }
-        )
-      };
-    }, {
-      historyLabel: 'Pasted MIDI clip',
-      preserveStatusLine: true
-    });
+    const changed = await updateProject(
+      (project) => pasteClipInProject(project, trackId, barStart, clipClipboard.clip),
+      { historyLabel: 'Pasted MIDI clip', preserveStatusLine: true }
+    );
     if (changed) {
       useToastStore.getState().pushToast(toastMessage);
     }
@@ -494,58 +287,10 @@ export default function App() {
     nextBarStart: number,
     nextBarLength: number
   ) => {
-    const changed = await updateProject((project) => {
-      const targetTrack = project.tracks.find((track) => track.id === trackId);
-
-      if (!targetTrack) {
-        return project;
-      }
-
-      const clips = [...(targetTrack.midiData?.clips ?? [])].sort((a, b) => a.startBar - b.startBar);
-      const clipIndex = clips.findIndex((clip) => clip.id === clipId);
-
-      if (clipIndex === -1) {
-        return project;
-      }
-
-      const clip = clips[clipIndex];
-
-      if (!clip) {
-        return project;
-      }
-
-      const previousClip = clips[clipIndex - 1];
-      const nextClip = clips[clipIndex + 1];
-      const safeBarStart = Math.max(
-        previousClip ? previousClip.startBar + previousClip.lengthBars : 1,
-        Math.min(nextBarStart, nextClip ? nextClip.startBar - 1 : getProjectLength(project))
-      );
-      const maxBarLength = (nextClip ? nextClip.startBar : getProjectLength(project) + 1) - safeBarStart;
-      const resizedClip = resizeMidiClip(
-        project,
-        clip,
-        safeBarStart,
-        Math.max(1, Math.min(nextBarLength, maxBarLength))
-      );
-
-      return {
-        ...project,
-        tracks: project.tracks.map((track) =>
-          track.id !== trackId
-            ? track
-            : {
-                ...track,
-                midiData: {
-                  ...(track.midiData ?? {}),
-                  clips: clips.map((currentClip) => (currentClip.id === clipId ? resizedClip : currentClip))
-                }
-              }
-        )
-      };
-    }, {
-      historyLabel: 'Resized MIDI clip',
-      preserveStatusLine: true
-    });
+    const changed = await updateProject(
+      (project) => resizeClipInProject(project, trackId, clipId, nextBarStart, nextBarLength),
+      { historyLabel: 'Resized MIDI clip', preserveStatusLine: true }
+    );
     if (changed) {
       useToastStore.getState().pushToast('Clip resized');
     }
@@ -553,11 +298,8 @@ export default function App() {
 
   const handleMoveClip = async (trackId: string, clipId: string, nextBarStart: number, destinationTrackId?: string) => {
     const changed = await updateProject(
-      (project) => applyMoveOneClipInProject(project, trackId, clipId, nextBarStart, destinationTrackId),
-      {
-        historyLabel: 'Moved MIDI clip',
-        preserveStatusLine: true
-      }
+      (project) => moveOneClipInProject(project, trackId, clipId, nextBarStart, destinationTrackId),
+      { historyLabel: 'Moved MIDI clip', preserveStatusLine: true }
     );
     if (changed) {
       useToastStore.getState().pushToast('Clip moved');
@@ -567,21 +309,12 @@ export default function App() {
   const handleMoveClipGroup = async (
     moves: Array<{ trackId: string; clipId: string; nextBarStart: number; destinationTrackId?: string }>
   ) => {
-    if (moves.length === 0) {
-      return;
-    }
-    const ordered = [...moves].sort((a, b) => b.nextBarStart - a.nextBarStart);
+    if (moves.length === 0) return;
     const changed = await updateProject(
-      (project) => {
-        let next = project;
-        for (const m of ordered) {
-          next = applyMoveOneClipInProject(next, m.trackId, m.clipId, m.nextBarStart, m.destinationTrackId);
-        }
-        return next;
-      },
+      (project) => moveClipGroupInProject(project, moves),
       {
         historyLabel: moves.length > 1 ? `Moved ${moves.length} clips` : 'Moved MIDI clip',
-        preserveStatusLine: true
+        preserveStatusLine: true,
       }
     );
     if (changed) {
@@ -593,59 +326,21 @@ export default function App() {
     specs: { trackId: string; clipId: string; originStartBar: number }[],
     deltaBars: number
   ) => {
-    if (specs.length === 0 || deltaBars === 0) {
-      return;
-    }
-    const changed = await updateProject((project) => applyDuplicateClipsDelta(project, specs, deltaBars), {
-      historyLabel: specs.length > 1 ? `Duplicated ${specs.length} clips` : 'Duplicated clip',
-      preserveStatusLine: true
-    });
+    if (specs.length === 0 || deltaBars === 0) return;
+    const changed = await updateProject(
+      (project) => duplicateClipsDeltaInProject(project, specs, deltaBars),
+      { historyLabel: specs.length > 1 ? `Duplicated ${specs.length} clips` : 'Duplicated clip', preserveStatusLine: true }
+    );
     if (changed) {
       useToastStore.getState().pushToast(specs.length > 1 ? 'Clips duplicated' : 'Clip duplicated');
     }
   };
 
   const handleSplitClip = async (trackId: string, clipId: string, splitBar?: number) => {
-    const changed = await updateProject((project) => {
-      const targetTrack = project.tracks.find((track) => track.id === trackId);
-
-      if (!targetTrack) {
-        return project;
-      }
-
-      const clip = targetTrack.midiData?.clips.find((candidate) => candidate.id === clipId);
-
-      if (!clip) {
-        return project;
-      }
-
-      const defaultSplitBar = clip.startBar + Math.floor(clip.lengthBars / 2);
-      const nextSplitBar = typeof splitBar === 'number' ? splitBar : defaultSplitBar;
-      const splitClips = splitMidiClip(project, clip, nextSplitBar);
-
-      if (!splitClips) {
-        return project;
-      }
-
-      return {
-        ...project,
-        tracks: project.tracks.map((track) =>
-          track.id !== trackId
-            ? track
-            : {
-                ...track,
-                midiData: {
-                  ...(track.midiData ?? {}),
-                  clips: [...(track.midiData?.clips ?? []).filter((candidate) => candidate.id !== clipId), ...splitClips]
-                    .sort((a, b) => a.startBar - b.startBar)
-                }
-              }
-        )
-      };
-    }, {
-      historyLabel: 'Split MIDI clip',
-      preserveStatusLine: true
-    });
+    const changed = await updateProject(
+      (project) => splitClipInProject(project, trackId, clipId, splitBar),
+      { historyLabel: 'Split MIDI clip', preserveStatusLine: true }
+    );
     if (changed) {
       useToastStore.getState().pushToast('Clip split');
     }
@@ -657,31 +352,10 @@ export default function App() {
     notes: MidiClip['notes'],
     options?: { historyLabel?: string }
   ) => {
-    const changed = await updateProject((project) => ({
-      ...project,
-      tracks: project.tracks.map((track) =>
-        track.id !== trackId
-          ? track
-          : {
-              ...track,
-              midiData: {
-                ...(track.midiData ?? {}),
-                clips: (track.midiData?.clips ?? []).map((clip) =>
-                  clip.id !== clipId
-                    ? clip
-                    : {
-                        ...clip,
-                        notes,
-                        updatedAt: new Date().toISOString()
-                      }
-                )
-              }
-            }
-      )
-    }), {
-      historyLabel: options?.historyLabel ?? 'Updated clip notes',
-      preserveStatusLine: true
-    });
+    const changed = await updateProject(
+      (project) => updateClipNotesInProject(project, trackId, clipId, notes),
+      { historyLabel: options?.historyLabel ?? 'Updated clip notes', preserveStatusLine: true }
+    );
     if (changed) {
       useToastStore.getState().pushToast('Notes updated');
     }
@@ -733,23 +407,10 @@ export default function App() {
       clearClipSelection();
     }
 
-    const changed = await updateProject((project) => ({
-      ...project,
-      tracks: project.tracks.map((candidateTrack) =>
-        candidateTrack.id !== trackId
-          ? candidateTrack
-          : {
-              ...candidateTrack,
-              midiData: {
-                ...(candidateTrack.midiData ?? {}),
-                clips: (candidateTrack.midiData?.clips ?? []).filter((candidateClip) => candidateClip.id !== clipId)
-              }
-          }
-      )
-    }), {
-      historyLabel: action === 'cut' ? 'Cut MIDI clip' : 'Deleted MIDI clip',
-      preserveStatusLine: true
-    });
+    const changed = await updateProject(
+      (project) => deleteOneClipInProject(project, trackId, clipId),
+      { historyLabel: action === 'cut' ? 'Cut MIDI clip' : 'Deleted MIDI clip', preserveStatusLine: true }
+    );
     if (changed && action === 'cut') {
       useToastStore.getState().pushToast('Clip cut');
     } else if (changed && action === 'delete') {
@@ -759,25 +420,11 @@ export default function App() {
 
   const handleDeleteSelectedClips = async () => {
     const ids = [...selectedClipIds];
-    if (ids.length === 0 || !currentProject) {
-      return;
-    }
-    const idSet = new Set(ids);
+    if (ids.length === 0 || !currentProject) return;
+
     const changed = await updateProject(
-      (project) => ({
-        ...project,
-        tracks: project.tracks.map((candidateTrack) => ({
-          ...candidateTrack,
-          midiData: {
-            ...(candidateTrack.midiData ?? {}),
-            clips: (candidateTrack.midiData?.clips ?? []).filter((c) => !idSet.has(c.id))
-          }
-        }))
-      }),
-      {
-        historyLabel: ids.length > 1 ? `Deleted ${ids.length} clips` : 'Deleted MIDI clip',
-        preserveStatusLine: true
-      }
+      (project) => deleteClipsInProject(project, ids),
+      { historyLabel: ids.length > 1 ? `Deleted ${ids.length} clips` : 'Deleted MIDI clip', preserveStatusLine: true }
     );
     if (changed) {
       clearClipSelection();
@@ -786,44 +433,13 @@ export default function App() {
   };
 
   const handleSplitSelectedAtPlayhead = async () => {
-    if (!currentProject || selectedClipIds.size === 0) {
-      return;
-    }
+    if (!currentProject || selectedClipIds.size === 0) return;
+
     const playhead1Based = audioState.currentPlayhead + 1;
-    const changed = await updateProject((project) => {
-      let next = project;
-      for (const clipId of selectedClipIds) {
-        const track = next.tracks.find((tr) => (tr.midiData?.clips ?? []).some((c) => c.id === clipId));
-        if (!track) continue;
-        const clip = (track.midiData?.clips ?? []).find((c) => c.id === clipId);
-        if (!clip) continue;
-        if (playhead1Based <= clip.startBar || playhead1Based >= clip.startBar + clip.lengthBars) {
-          continue;
-        }
-        const parts = splitMidiClip(next, clip, playhead1Based);
-        if (!parts) continue;
-        next = {
-          ...next,
-          tracks: next.tracks.map((t) =>
-            t.id !== track.id
-              ? t
-              : {
-                  ...t,
-                  midiData: {
-                    ...(t.midiData ?? {}),
-                    clips: [...(t.midiData?.clips ?? []).filter((c) => c.id !== clipId), ...parts].sort(
-                      (a, b) => a.startBar - b.startBar
-                    )
-                  }
-                }
-          )
-        };
-      }
-      return next;
-    }, {
-      historyLabel: 'Split clips at playhead',
-      preserveStatusLine: true
-    });
+    const changed = await updateProject(
+      (project) => splitClipsAtPlayheadInProject(project, selectedClipIds, playhead1Based),
+      { historyLabel: 'Split clips at playhead', preserveStatusLine: true }
+    );
     if (changed) {
       clearClipSelection();
       useToastStore.getState().pushToast('Clip(s) split');
@@ -897,6 +513,37 @@ export default function App() {
           void handleClipAction('duplicate', owningTrack.id, firstId);
           return;
         }
+      }
+
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'c' && !isEditingTarget && !activeClipId && selectedClipIds.size > 0 && currentProject) {
+        const firstId = [...selectedClipIds][0];
+        const owningTrack = currentProject.tracks.find((track) =>
+          (track.midiData?.clips ?? []).some((clip) => clip.id === firstId)
+        );
+        if (owningTrack && firstId) {
+          event.preventDefault();
+          void handleClipAction('copy', owningTrack.id, firstId);
+          return;
+        }
+      }
+
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'x' && !isEditingTarget && !activeClipId && selectedClipIds.size > 0 && currentProject) {
+        const firstId = [...selectedClipIds][0];
+        const owningTrack = currentProject.tracks.find((track) =>
+          (track.midiData?.clips ?? []).some((clip) => clip.id === firstId)
+        );
+        if (owningTrack && firstId) {
+          event.preventDefault();
+          void handleClipAction('cut', owningTrack.id, firstId);
+          return;
+        }
+      }
+
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'v' && !isEditingTarget && !activeClipId && clipClipboard && currentProject) {
+        event.preventDefault();
+        const playheadBar = audioEngine.getPlayheadBars() + 1;
+        void handleClipAction('paste', clipClipboard.trackId, '', playheadBar);
+        return;
       }
 
       if ((event.key === 'm' || event.key === 'M') && !isEditingTarget && !event.metaKey && !event.ctrlKey) {
@@ -1013,6 +660,7 @@ export default function App() {
                 onClick={() => {
                   setIsMetronomeOn((prev) => {
                     const next = !prev;
+                    audioEngine.setMetronome(next);
                     setStatusLine(next ? 'Metronome enabled.' : 'Metronome disabled.');
                     return next;
                   });
@@ -1031,6 +679,7 @@ export default function App() {
                 onClick={() => {
                   setIsCountInOn((prev) => {
                     const next = !prev;
+                    audioEngine.setCountIn(next);
                     setStatusLine(next ? 'Count-in enabled.' : 'Count-in disabled.');
                     return next;
                   });
