@@ -1,10 +1,23 @@
 import type Anthropic from '@anthropic-ai/sdk';
 
-import { defaultInstrumentForTrackType } from '@common/audio';
-import type { AddTrackRequest, Clip, JsonValue, MusicProject, Track, TrackEffectsConfig, TrackMidiData, TrackType } from '@common/types';
+import { defaultInstrumentForTrackType, instrumentIdFromName } from '@common/audio';
+import type { AddTrackRequest, ArrangementSection, Clip, JsonValue, MusicProject, Track, TrackEffectsConfig, TrackMidiData, TrackType } from '@common/types';
 import type { MusicStyle } from '@common/types';
 import { getDesktopApi } from '@/lib/ipc';
 import { generateSongStructure } from '../../services/midiGenerator';
+import {
+  moveOneClipInProject,
+  resizeClipInProject,
+  deleteClipsInProject,
+  transposeClipNotesInProject,
+  quantizeClipNotesInProject,
+  deleteNoteRangeInProject,
+  addSectionToProject,
+  deleteSectionFromProject,
+  setTrackMixerInProject,
+  removeTrackFromProject,
+  setTrackEffectsInProject,
+} from '../../services/projectMutation';
 
 export interface DawToolContext {
   getProject: () => MusicProject | null;
@@ -117,28 +130,23 @@ async function execApplyEffect(
   ctx: DawToolContext
 ): Promise<string> {
   const effect = input.effect;
+  const amt =
+    typeof input.params?.amount === 'number'
+      ? input.params.amount
+      : typeof input.params?.wet === 'number'
+        ? input.params.wet
+        : 0.35;
+  const clamped = Math.min(1, Math.max(0, amt));
+
   await ctx.updateProject(
-    (p) => ({
-      ...p,
-      tracks: p.tracks.map((t) => {
-        if (t.id !== input.trackId) return t;
-        const nextFx: TrackEffectsConfig = { ...(t.effects ?? {}) };
-        const amt =
-          typeof input.params?.amount === 'number'
-            ? input.params.amount
-            : typeof input.params?.wet === 'number'
-              ? input.params.wet
-              : 0.35;
-        if (effect === 'reverb') nextFx.reverb = Math.min(1, Math.max(0, amt));
-        if (effect === 'compressor') nextFx.compression = Math.min(1, Math.max(0, amt));
-        if (effect === 'eq') nextFx.eq = true;
-        return { ...t, effects: nextFx };
-      }),
-      updatedAt: new Date().toISOString()
+    (p) => setTrackEffectsInProject(p, input.trackId, {
+      ...(effect === 'reverb' ? { reverb: clamped } : {}),
+      ...(effect === 'compressor' ? { compression: clamped } : {}),
+      ...(effect === 'eq' ? { eq: true } : {}),
     }),
     { historyLabel: `Effect ${effect}`, statusLine: `Applied ${effect}.` }
   );
-  return `Applied ${effect} on track.`;
+  return `Applied ${effect} (${(clamped * 100).toFixed(0)}%) on track.`;
 }
 
 async function execGenerateMIDI(
@@ -246,14 +254,15 @@ export async function executeDawTool(
       const type = typeof input.type === 'string' ? mapCreateTrackType(input.type) : 'piano';
       const req: AddTrackRequest = { type, name };
       if (typeof input.instrument === 'string' && input.instrument.trim()) {
-        req.instrumentId = defaultInstrumentForTrackType(type);
+        const resolved = instrumentIdFromName(input.instrument, type);
+        req.instrumentId = resolved ?? defaultInstrumentForTrackType(type);
       }
       const beforeIds = new Set((ctx.getProject()?.tracks ?? []).map((t) => t.id));
       await ctx.addTrack(req);
       const p = ctx.getProject();
       const created = p?.tracks.find((t) => !beforeIds.has(t.id));
       return created
-        ? `Created track "${created.name}" id=${created.id} (${created.type}).`
+        ? `Created track "${created.name}" id=${created.id} (${created.type}), instrument=${created.instrumentId ?? 'default'}.`
         : `Requested track "${name}" (${type}).`;
     }
     case 'generateMIDI': {
@@ -327,6 +336,130 @@ export async function executeDawTool(
       return execWebSearch(String(input.query ?? ''));
     case 'explainSelection':
       return execExplainSelection(ctx);
+    case 'editClipNotes': {
+      const trackId = String(input.trackId ?? '');
+      const clipId = String(input.clipId ?? '');
+      const op = String(input.operation ?? '');
+      if (op === 'transpose') {
+        const semitones = Number(input.semitones ?? 0);
+        await ctx.updateProject(
+          (p) => transposeClipNotesInProject(p, trackId, clipId, semitones),
+          { historyLabel: `Transpose ${semitones > 0 ? '+' : ''}${semitones}`, statusLine: `Transposed notes by ${semitones} semitones.` }
+        );
+        return `Transposed clip notes by ${semitones} semitones.`;
+      }
+      if (op === 'quantize') {
+        const gridTicks = Number(input.gridTicks ?? 480);
+        await ctx.updateProject(
+          (p) => quantizeClipNotesInProject(p, trackId, clipId, gridTicks),
+          { historyLabel: 'Quantize notes', statusLine: 'Notes quantized.' }
+        );
+        return `Quantized clip notes to grid (${gridTicks} ticks).`;
+      }
+      if (op === 'deleteRange') {
+        const fromTick = Number(input.fromTick ?? 0);
+        const toTick = Number(input.toTick ?? 0);
+        await ctx.updateProject(
+          (p) => deleteNoteRangeInProject(p, trackId, clipId, fromTick, toTick),
+          { historyLabel: 'Delete note range', statusLine: 'Notes removed.' }
+        );
+        return `Deleted notes in tick range ${fromTick}–${toTick}.`;
+      }
+      return `Unknown editClipNotes operation: ${op}`;
+    }
+    case 'moveClip': {
+      const trackId = String(input.trackId ?? '');
+      const clipId = String(input.clipId ?? '');
+      const toBar = Number(input.toBar ?? 1);
+      const toTrackId = typeof input.toTrackId === 'string' ? input.toTrackId : undefined;
+      await ctx.updateProject(
+        (p) => moveOneClipInProject(p, trackId, clipId, toBar, toTrackId),
+        { historyLabel: 'Move clip', statusLine: `Clip moved to bar ${toBar}.` }
+      );
+      return `Moved clip to bar ${toBar}${toTrackId ? ` on track ${toTrackId}` : ''}.`;
+    }
+    case 'resizeClip': {
+      const trackId = String(input.trackId ?? '');
+      const clipId = String(input.clipId ?? '');
+      const startBar = Number(input.startBar ?? 1);
+      const lengthBars = Number(input.lengthBars ?? 4);
+      await ctx.updateProject(
+        (p) => resizeClipInProject(p, trackId, clipId, startBar, lengthBars),
+        { historyLabel: 'Resize clip', statusLine: `Clip resized to ${lengthBars} bars.` }
+      );
+      return `Resized clip: bar ${startBar}, ${lengthBars} bars.`;
+    }
+    case 'deleteClips': {
+      const clipIds = Array.isArray(input.clipIds) ? input.clipIds.map(String) : [];
+      if (clipIds.length === 0) return 'No clip IDs provided.';
+      await ctx.updateProject(
+        (p) => deleteClipsInProject(p, clipIds),
+        { historyLabel: `Delete ${clipIds.length} clips`, statusLine: 'Clips deleted.' }
+      );
+      return `Deleted ${clipIds.length} clip(s).`;
+    }
+    case 'addSection': {
+      const sectionType = String(input.type ?? 'verse') as ArrangementSection;
+      const startBar = Number(input.startBar ?? 1);
+      const lengthBars = Number(input.lengthBars ?? 8);
+      await ctx.updateProject(
+        (p) => addSectionToProject(p, sectionType, startBar, lengthBars),
+        { historyLabel: `Add ${sectionType}`, statusLine: `Added ${sectionType} section.` }
+      );
+      return `Added ${sectionType} section at bar ${startBar} (${lengthBars} bars).`;
+    }
+    case 'deleteSection': {
+      const sectionId = String(input.sectionId ?? '');
+      await ctx.updateProject(
+        (p) => deleteSectionFromProject(p, sectionId),
+        { historyLabel: 'Delete section', statusLine: 'Section removed.' }
+      );
+      return `Removed section ${sectionId}.`;
+    }
+    case 'setTrackMix': {
+      const trackId = String(input.trackId ?? '');
+      const changes: { volume?: number; pan?: number; muted?: boolean; solo?: boolean } = {};
+      if (typeof input.volume === 'number') changes.volume = input.volume;
+      if (typeof input.pan === 'number') changes.pan = Math.max(-1, Math.min(1, input.pan));
+      if (typeof input.muted === 'boolean') changes.muted = input.muted;
+      if (typeof input.solo === 'boolean') changes.solo = input.solo;
+      await ctx.updateProject(
+        (p) => setTrackMixerInProject(p, trackId, changes),
+        { historyLabel: 'Set track mix', statusLine: 'Track mix updated.' }
+      );
+      return `Updated mix for track: ${Object.entries(changes).map(([k, v]) => `${k}=${v}`).join(', ')}.`;
+    }
+    case 'removeTrack': {
+      const trackId = String(input.trackId ?? '');
+      const project = ctx.getProject();
+      const name = project?.tracks.find((t) => t.id === trackId)?.name ?? trackId;
+      await ctx.updateProject(
+        (p) => removeTrackFromProject(p, trackId),
+        { historyLabel: `Remove ${name}`, statusLine: `Removed track "${name}".` }
+      );
+      return `Removed track "${name}".`;
+    }
+    case 'regenerateRange': {
+      const project = ctx.getProject();
+      if (!project) return 'No project loaded.';
+      const trackIds = Array.isArray(input.trackIds) ? input.trackIds.map(String) : undefined;
+      const sectionIds = Array.isArray(input.sectionIds) ? input.sectionIds.map(String) : undefined;
+      const genOpts: Parameters<typeof generateSongStructure>[3] = {};
+      if (trackIds) genOpts.targetTrackIds = trackIds;
+      if (sectionIds) genOpts.targetSections = sectionIds;
+      if (typeof input.prompt === 'string') genOpts.userPrompt = input.prompt;
+      const styled = generateSongStructure(
+        project,
+        styleFromProject(project),
+        moodFromProject(project),
+        genOpts
+      );
+      await ctx.updateProject(() => styled, {
+        historyLabel: 'Regenerate range',
+        statusLine: 'Regenerated bounded content.'
+      });
+      return `Regenerated MIDI for ${trackIds?.length ?? 'all'} track(s), ${sectionIds?.length ?? 'all'} section(s).`;
+    }
     default:
       return `Unknown tool: ${toolName}`;
   }
