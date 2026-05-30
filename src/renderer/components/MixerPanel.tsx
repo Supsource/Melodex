@@ -119,6 +119,27 @@ function VolumeFader({ volumeDb, onChange }: { volumeDb: number; onChange: (db: 
   );
 }
 
+function MasterStrip({ metering }: { metering: { analyserL?: AnalyserNode; analyserR?: AnalyserNode } }) {
+  const [masterDb, setMasterDb] = useState(0);
+
+  const onMasterVol = useCallback((db: number) => {
+    setMasterDb(db);
+    audioEngine.setMasterVolume(db);
+  }, []);
+
+  return (
+    <div className="flex w-[80px] shrink-0 flex-col items-center gap-1 border-l border-white/10 px-1.5 py-1 pb-2">
+      <div className="h-4 w-full truncate text-center text-[10px] font-semibold text-foreground/88">Master</div>
+      <div className="h-5" />
+      <div className="h-5" />
+      <div className="h-[28px]" />
+      <VUMeterStereo {...(metering.analyserL ? { analyserL: metering.analyserL } : {})} {...(metering.analyserR ? { analyserR: metering.analyserR } : {})} />
+      <VolumeFader volumeDb={masterDb} onChange={onMasterVol} />
+      <span className="text-[9px] tabular-nums text-foreground/45">M</span>
+    </div>
+  );
+}
+
 function ChannelStrip({
   track,
   index,
@@ -162,17 +183,7 @@ function ChannelStrip({
   }, [nameEdit]);
 
   if (isMaster) {
-    return (
-      <div className="flex w-[80px] shrink-0 flex-col items-center gap-1 border-l border-white/10 px-1.5 py-1 pb-2">
-        <div className="h-4 w-full truncate text-center text-[10px] font-semibold text-foreground/88">Master</div>
-        <div className="h-5" />
-        <div className="h-5" />
-        <div className="h-[28px]" />
-        <VUMeterStereo {...(metering.analyserL ? { analyserL: metering.analyserL } : {})} {...(metering.analyserR ? { analyserR: metering.analyserR } : {})} />
-        <div className="h-24 w-7 rounded bg-white/5" title="Master output" />
-        <span className="text-[9px] text-foreground/45">—</span>
-      </div>
-    );
+    return <MasterStrip metering={metering} />;
   }
 
   if (!track) {
