@@ -481,9 +481,10 @@ class SoundfontEngine {
     velocity: number,
     time: number
   ): Promise<void> {
-    const runtime = await this.getRuntime();
-    const boostedVelocity = Math.max(0.3, velocity);
-    const velocityValue = midiVelocity(boostedVelocity);
+    const runtime = this.cachedRuntime ?? await this.getRuntime();
+    if (!this.cachedRuntime) this.cachedRuntime = runtime;
+
+    const velocityValue = midiVelocity(Math.max(0.15, velocity));
     const eventTime = scheduledTime(runtime.context, time);
 
     postEvent(runtime, 'noteOn', {
@@ -494,12 +495,15 @@ class SoundfontEngine {
     });
   }
 
+  private cachedRuntime: SoundfontRuntime | null = null;
+
   async noteOff(
     instrument: SoundfontEngineInstrument,
     midiNote: number,
     time: number
   ): Promise<void> {
-    const runtime = await this.getRuntime();
+    const runtime = this.cachedRuntime ?? await this.getRuntime();
+    if (!this.cachedRuntime) this.cachedRuntime = runtime;
 
     postEvent(runtime, 'noteOff', {
       channel: instrument.channel,
@@ -522,7 +526,9 @@ class SoundfontEngine {
       return;
     }
 
-    postEvent(await runtime, 'stopAll', {
+    const resolved = await runtime;
+    this.cachedRuntime = resolved;
+    postEvent(resolved, 'stopAll', {
       force
     });
   }

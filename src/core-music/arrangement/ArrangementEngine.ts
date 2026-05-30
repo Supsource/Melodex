@@ -19,21 +19,157 @@ export interface ArrangementPlan {
 }
 
 const CHANNEL_MAP: Record<string, number> = {
-  drums: 9, bass: 1, chords: 2, melody: 3, strings: 4, texture: 5, fx: 6,
+  drums: 9, bass: 1, piano: 2, chords: 2, melody: 3, lead: 3,
+  strings: 4, texture: 5, pad: 5, texture2: 5, fx: 6, guitar: 7,
+  brass: 8, woodwind: 10, organ: 11, pluck: 12, arp: 13,
+  bell: 14, vibes: 14, trumpet: 15, sitar: 15, harmonium: 7,
+  perc: 9, vocal: 16,
 };
 
-const SECTION_ACTIVE_ROLES: Record<string, InstrumentRole['role'][]> = {
-  intro: ['texture', 'bass', 'rhythm'],
-  verse: ['rhythm', 'bass', 'harmony', 'melody'],
-  pre_chorus: ['rhythm', 'bass', 'harmony', 'melody', 'texture'],
-  chorus: ['rhythm', 'bass', 'harmony', 'melody', 'texture', 'fx'],
-  bridge: ['harmony', 'bass', 'texture', 'melody'],
-  build: ['rhythm', 'bass', 'texture', 'fx'],
-  break: ['texture', 'melody'],
-  drop: ['rhythm', 'bass', 'harmony', 'melody', 'texture', 'fx'],
-  interlude: ['texture', 'harmony'],
-  outro: ['texture', 'harmony', 'bass'],
-};
+// ---------------------------------------------------------------------------
+// Intelligent section-based activation rules
+// Each role has entry/exit rules based on section type and energy
+// ---------------------------------------------------------------------------
+
+interface ActivationRule {
+  role: InstrumentRole['role'];
+  activeSections: string[];   // Always active in these section types
+  conditionalSections: { type: string; minEnergy: number }[]; // Active if energy threshold met
+  neverSections: string[];    // Never active in these section types
+}
+
+const ACTIVATION_RULES: ActivationRule[] = [
+  {
+    role: 'rhythm',
+    activeSections: ['verse', 'pre_chorus', 'chorus', 'drop', 'build'],
+    conditionalSections: [
+      { type: 'intro', minEnergy: 0.35 },
+      { type: 'bridge', minEnergy: 0.45 },
+      { type: 'outro', minEnergy: 0.3 },
+      { type: 'interlude', minEnergy: 0.4 },
+    ],
+    neverSections: ['break'],
+  },
+  {
+    role: 'bass',
+    activeSections: ['verse', 'pre_chorus', 'chorus', 'drop', 'build', 'bridge'],
+    conditionalSections: [
+      { type: 'intro', minEnergy: 0.25 },
+      { type: 'outro', minEnergy: 0.2 },
+      { type: 'break', minEnergy: 0.3 },
+      { type: 'interlude', minEnergy: 0.25 },
+    ],
+    neverSections: [],
+  },
+  {
+    role: 'harmony',
+    activeSections: ['verse', 'pre_chorus', 'chorus', 'bridge', 'drop', 'interlude', 'outro'],
+    conditionalSections: [
+      { type: 'intro', minEnergy: 0.15 },
+      { type: 'build', minEnergy: 0.4 },
+      { type: 'break', minEnergy: 0.2 },
+    ],
+    neverSections: [],
+  },
+  {
+    role: 'melody',
+    activeSections: ['verse', 'chorus', 'drop'],
+    conditionalSections: [
+      { type: 'pre_chorus', minEnergy: 0.55 },
+      { type: 'bridge', minEnergy: 0.4 },
+      { type: 'outro', minEnergy: 0.3 },
+      { type: 'break', minEnergy: 0.3 },
+      { type: 'interlude', minEnergy: 0.3 },
+    ],
+    neverSections: ['build'],
+  },
+  {
+    role: 'texture',
+    activeSections: ['intro', 'chorus', 'bridge', 'break', 'outro', 'interlude'],
+    conditionalSections: [
+      { type: 'verse', minEnergy: 0.4 },
+      { type: 'pre_chorus', minEnergy: 0.5 },
+      { type: 'build', minEnergy: 0.5 },
+      { type: 'drop', minEnergy: 0.6 },
+    ],
+    neverSections: [],
+  },
+  {
+    role: 'fx',
+    activeSections: ['drop', 'chorus'],
+    conditionalSections: [
+      { type: 'build', minEnergy: 0.7 },
+      { type: 'pre_chorus', minEnergy: 0.65 },
+      { type: 'intro', minEnergy: 0.3 },
+      { type: 'outro', minEnergy: 0.25 },
+    ],
+    neverSections: ['verse', 'bridge', 'break', 'interlude'],
+  },
+];
+
+function isTrackActiveInSection(
+  track: { role: InstrumentRole['role']; densityMultiplier: number },
+  section: SectionIntent,
+  seed: string
+): boolean {
+  const rule = ACTIVATION_RULES.find(r => r.role === track.role);
+  if (!rule) return true; // No rule = always active
+
+  // Never active
+  if (rule.neverSections.includes(section.type)) return false;
+
+  // Always active
+  if (rule.activeSections.includes(section.type)) return true;
+
+  // Conditional based on energy
+  const conditional = rule.conditionalSections.find(c => c.type === section.type);
+  if (conditional) {
+    return section.energy >= conditional.minEnergy;
+  }
+
+  // Default: use density multiplier as probability
+  return deterministicUnit(`${seed}:active-${track.role}-${section.id}`) < track.densityMultiplier;
+}
+
+// ---------------------------------------------------------------------------
+// Progressive layering — instruments enter/exit gradually
+// ---------------------------------------------------------------------------
+
+function applyProgressiveLayering(
+  tracks: TrackConfig[],
+  sections: SectionIntent[],
+  seed: string
+): void {
+  // For multi-instance roles (e.g., two harmony tracks), stagger their entry
+  const roleTrackGroups = new Map<string, TrackConfig[]>();
+  for (const track of tracks) {
+    const existing = roleTrackGroups.get(track.role) ?? [];
+    existing.push(track);
+    roleTrackGroups.set(track.role, existing);
+  }
+
+  for (const [role, groupTracks] of roleTrackGroups) {
+    if (groupTracks.length <= 1) continue;
+
+    // Secondary instruments enter later than primary
+    for (let i = 1; i < groupTracks.length; i++) {
+      const track = groupTracks[i]!;
+      // Remove from early sections
+      const cutoff = Math.min(2, Math.floor(sections.length * 0.3));
+      for (let s = 0; s < cutoff; s++) {
+        const section = sections[s];
+        if (section && section.energy < 0.6) {
+          const idx = track.activeInSections.indexOf(section.id);
+          if (idx >= 0) track.activeInSections.splice(idx, 1);
+        }
+      }
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Main arrangement plan builder
+// ---------------------------------------------------------------------------
 
 export function buildArrangementPlan(intent: SongIntent, seed: string): ArrangementPlan {
   const tracks: TrackConfig[] = intent.instrumentRoles.map((role, index) => ({
@@ -48,18 +184,35 @@ export function buildArrangementPlan(intent: SongIntent, seed: string): Arrangem
     activeInSections: [],
   }));
 
+  // Determine activation for each track in each section
   for (const section of intent.sections) {
-    const activeRoles = SECTION_ACTIVE_ROLES[section.type] ?? ['harmony', 'bass', 'rhythm'];
     for (const track of tracks) {
-      if (activeRoles.includes(track.role)) {
+      if (isTrackActiveInSection(track, section, `${seed}:act-${track.id}`)) {
         track.activeInSections.push(section.id);
       }
     }
   }
 
+  // Apply progressive layering rules
+  applyProgressiveLayering(tracks, intent.sections, seed);
+
+  // Build section -> track map
   const sectionTrackMap: Record<string, TrackConfig[]> = {};
   for (const section of intent.sections) {
     sectionTrackMap[section.id] = tracks.filter(t => t.activeInSections.includes(section.id));
+  }
+
+  // Ensure minimum instrumentation: at least one track in every section
+  for (const section of intent.sections) {
+    const activeTracks = sectionTrackMap[section.id] ?? [];
+    if (activeTracks.length === 0) {
+      // Activate texture as minimum
+      const textureTrack = tracks.find(t => t.role === 'texture');
+      if (textureTrack) {
+        textureTrack.activeInSections.push(section.id);
+        sectionTrackMap[section.id] = [textureTrack];
+      }
+    }
   }
 
   return { tracks, sectionTrackMap };

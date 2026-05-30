@@ -241,7 +241,7 @@ function resolveInstrumentCategory(
 
 class FallbackSynthWrapper implements SynthesizedInstrument {
   private output: GainNode;
-  private active = new Map<number, Array<{ oscillator: OscillatorNode; gain: GainNode; filter?: BiquadFilterNode }>>();
+  private active = new Map<number, Array<{ oscillator: OscillatorNode; oscillator2?: OscillatorNode; gain: GainNode; filter?: BiquadFilterNode }>>();
 
   constructor(
     private readonly context: AudioContext,
@@ -249,7 +249,7 @@ class FallbackSynthWrapper implements SynthesizedInstrument {
     private readonly isPercussion: boolean
   ) {
     this.output = context.createGain();
-    this.output.gain.value = isPercussion || category === 'drums' || category === 'percussion' ? 0.9 : 0.65;
+    this.output.gain.value = isPercussion || category === 'drums' || category === 'percussion' ? 1.0 : 0.85;
   }
 
   noteOn(midi: number, velocity: number, time: number): void {
@@ -289,25 +289,44 @@ class FallbackSynthWrapper implements SynthesizedInstrument {
     }
 
     const osc = this.context.createOscillator();
+    const osc2 = this.context.createOscillator();
     const gain = this.context.createGain();
     const filter = this.context.createBiquadFilter();
 
-    osc.type = this.category === 'bass' ? 'sawtooth' : this.category === 'piano' ? 'triangle' : 'sine';
+    const isBass = this.category === 'bass';
+    const isPiano = this.category === 'piano' || this.category === 'plucks';
+    const isPad = this.category === 'pads' || this.category === 'ambient' || this.category === 'strings';
+
+    osc.type = isBass ? 'sawtooth' : isPiano ? 'triangle' : isPad ? 'sine' : 'triangle';
+    osc2.type = isBass ? 'square' : isPad ? 'triangle' : 'sine';
     osc.frequency.setValueAtTime(freq, startAt);
+    osc2.frequency.setValueAtTime(freq * 1.002, startAt); // slight detune for warmth
+
     filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(this.category === 'bass' ? 900 : 3600, startAt);
-    filter.Q.value = this.category === 'bass' ? 0.8 : 0.4;
+    const filterFreq = isBass ? 1200 : isPiano ? 4500 : isPad ? 2800 : 3600;
+    filter.frequency.setValueAtTime(filterFreq * (0.5 + v * 0.5), startAt);
+    filter.Q.value = isBass ? 1.2 : isPad ? 0.3 : 0.7;
+    // Filter envelope for expressiveness
+    filter.frequency.exponentialRampToValueAtTime(filterFreq * 0.4, startAt + (isPad ? 2.0 : 0.5));
+
+    // ADSR envelope — much more musical
+    const attackTime = isPad ? 0.15 : isPiano ? 0.008 : isBass ? 0.01 : 0.02;
+    const decayTime = isPad ? 0.5 : isPiano ? 0.3 : isBass ? 0.15 : 0.2;
+    const sustainLevel = isPad ? v * 0.6 : isPiano ? v * 0.35 : isBass ? v * 0.55 : v * 0.45;
+
     gain.gain.setValueAtTime(0.0001, startAt);
-    gain.gain.exponentialRampToValueAtTime(Math.max(0.02, v * 0.75), startAt + 0.012);
-    gain.gain.exponentialRampToValueAtTime(Math.max(0.01, v * 0.45), startAt + 0.08);
+    gain.gain.linearRampToValueAtTime(Math.max(0.02, v * 0.7), startAt + attackTime);
+    gain.gain.exponentialRampToValueAtTime(Math.max(0.005, sustainLevel), startAt + attackTime + decayTime);
 
     osc.connect(filter);
+    osc2.connect(filter);
     filter.connect(gain);
     gain.connect(this.output);
     osc.start(startAt);
+    osc2.start(startAt);
 
     const voices = this.active.get(midi) ?? [];
-    voices.push({ oscillator: osc, gain, filter });
+    voices.push({ oscillator: osc, gain, filter, oscillator2: osc2 });
     this.active.set(midi, voices);
   }
 
@@ -317,13 +336,18 @@ class FallbackSynthWrapper implements SynthesizedInstrument {
       return;
     }
     const releaseAt = Math.max(this.context.currentTime + 0.002, Number.isFinite(time) ? time : this.context.currentTime);
+    const isPad = this.category === 'pads' || this.category === 'ambient' || this.category === 'strings';
+    const releaseTime = isPad ? 0.8 : this.category === 'piano' || this.category === 'plucks' ? 0.25 : 0.15;
+
     for (const voice of voices) {
       voice.gain.gain.cancelScheduledValues(releaseAt);
       voice.gain.gain.setValueAtTime(Math.max(0.0001, voice.gain.gain.value), releaseAt);
-      voice.gain.gain.exponentialRampToValueAtTime(0.0001, releaseAt + 0.08);
-      voice.oscillator.stop(releaseAt + 0.1);
+      voice.gain.gain.exponentialRampToValueAtTime(0.0001, releaseAt + releaseTime);
+      voice.oscillator.stop(releaseAt + releaseTime + 0.05);
+      voice.oscillator2?.stop(releaseAt + releaseTime + 0.05);
       voice.oscillator.onended = () => {
         voice.oscillator.disconnect();
+        voice.oscillator2?.disconnect();
         voice.filter?.disconnect();
         voice.gain.disconnect();
       };
@@ -335,6 +359,7 @@ class FallbackSynthWrapper implements SynthesizedInstrument {
     for (const [midi] of this.active) {
       this.noteOff(midi, this.context.currentTime);
     }
+    this.active.clear();
     this.output.disconnect();
   }
 
@@ -387,13 +412,9 @@ class InstrumentManager {
     }
 
     const resolved = resolveInstrumentCategory(instrumentId, request?.trackType);
-    const useSoundfont = (window as { __MELODEX_USE_SOUNDFONT?: boolean }).__MELODEX_USE_SOUNDFONT === true;
+    const useSoundfont = (window as { __MELODEX_USE_SOUNDFONT?: boolean }).__MELODEX_USE_SOUNDFONT !== false;
+
     if (!useSoundfont) {
-      console.warn('[InstrumentManager] Using Web Audio fallback synth. Set window.__MELODEX_USE_SOUNDFONT=true to test SoundFont/Tone instrument playback.', {
-        instrumentId,
-        category: resolved.category,
-        isPercussion: resolved.isPercussion
-      });
       const synthVoice = createFallbackSynth(resolved.category, channel, resolved.isPercussion, instrumentId);
       this.synthesizedVoices.set(cacheKey, synthVoice);
       cache.set(cacheKey, Promise.resolve(synthVoice));
