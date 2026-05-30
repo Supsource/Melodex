@@ -19,6 +19,7 @@ import type {
   CopilotApiMessage,
   CopilotToolCard,
   GenerationStage,
+  JsonValue,
   MenuAction,
   MidiClip,
   MidiCopilotSettings,
@@ -748,6 +749,16 @@ async function tryAnthropicCopilotWithTools(
 
     for (let round = 0; round < maxRounds; round += 1) {
       const projectNow = useAppStore.getState().currentProject ?? snapshot;
+      const playhead = useAppStore.getState().audioState?.currentPlayhead ?? 0;
+      const selected = useAppStore.getState().selectedClipIds;
+      const enrichedProject: MusicProject = {
+        ...projectNow,
+        metadata: {
+          ...projectNow.metadata,
+          copilotPlayheadBar: playhead + 1,
+          copilotSelectedClipIds: [...selected] as unknown as JsonValue,
+        },
+      };
 
       roundStreamBuf = '';
       useAppStore.setState({
@@ -758,7 +769,7 @@ async function tryAnthropicCopilotWithTools(
         statusLine: round === 0 ? 'Copilot is thinking…' : 'Copilot is continuing…'
       });
 
-      const roundResult = await api.ai.copilotRound(projectNow, copilotAnthropicMessages);
+      const roundResult = await api.ai.copilotRound(enrichedProject, copilotAnthropicMessages);
 
       if (!roundResult.success || !roundResult.data) {
         copilotAnthropicMessages.splice(userIdx);
@@ -1586,9 +1597,11 @@ export const useAppStore = create<AppState>((set, get) => ({
         }
       }
     }
+    copilotAnthropicMessages = [];
     set({
       currentProject: structuredClone(normalizedProject) as MusicProject,
-      selectedClipIds: new Set()
+      selectedClipIds: new Set(),
+      messages: [...INITIAL_MESSAGES],
     });
     
     console.log('[AppStore] Final state verification:');
