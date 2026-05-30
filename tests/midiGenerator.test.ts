@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest';
 
 import { buildSongIntent } from '../src/core-music/song-brain/SongBrain';
 import { generateSong } from '../src/core-music/generator/SongGenerator';
-import { generateSongFromParams } from '../src/core-music/bridge/generationService';
+import { generateSongFromParams, generateTrackRange, regenerateFromIntent } from '../src/core-music/bridge/generationService';
 import { genSongToMusicProject } from '../src/core-music/bridge/adapter';
+import { generateMidiPatch, applyMidiPatchWithStats } from '../src/services/midiGenerator';
+import type { MidiNoteEvent, Track } from '../src/common/types';
 
 describe('SongBrain', () => {
   it('builds a SongIntent with sections', () => {
@@ -128,6 +130,81 @@ describe('GenerationService', () => {
         expect(clip.lengthBars).toBeGreaterThan(0);
       }
     }
+  });
+});
+
+describe('Bounded generation', () => {
+  it('generateTrackRange returns clips for overlapping sections only', () => {
+    const intent = buildSongIntent({ tempo: 90, key: 'A Minor', genre: 'lofi', mood: 'chill', seed: 42 });
+    const drumsRole = intent.instrumentRoles.find(r => r.role === 'rhythm');
+    if (!drumsRole) return;
+
+    // Pick a verse/chorus section where drums are guaranteed active
+    const verseSection = intent.sections.find(s => s.type === 'verse' || s.type === 'chorus');
+    if (!verseSection) return;
+
+    const clips = generateTrackRange({
+      intent,
+      trackId: drumsRole.trackId,
+      startBar: verseSection.startBar,
+      lengthBars: verseSection.length,
+    });
+    expect(clips.length).toBeGreaterThan(0);
+    expect(clips.every(c => c.sectionId === verseSection.id)).toBe(true);
+  });
+
+  it('regenerateFromIntent scoped to a section preserves others', () => {
+    const intent = buildSongIntent({ tempo: 100, key: 'C Major', genre: 'lofi', mood: 'chill', seed: 10 });
+    const targetSectionId = intent.sections[0]!.id;
+    const { song } = regenerateFromIntent({
+      intent,
+      targetSectionIds: [targetSectionId],
+    });
+    for (const track of song.tracks) {
+      expect(track.clips.every(c => c.sectionId === targetSectionId)).toBe(true);
+    }
+  });
+});
+
+describe('MIDI patch system', () => {
+  function makeNote(id: string, pitch: number, time: number, duration: number, velocity: number): MidiNoteEvent {
+    return { id, pitch, midi: pitch, startTick: 0, durationTicks: 1, velocity, channel: 0, time, duration };
+  }
+
+  it('velocity patch changes note velocities', () => {
+    const notes = [makeNote('a', 60, 0, 0.5, 80), makeNote('b', 64, 0.5, 0.5, 70)];
+    const patch = generateMidiPatch({
+      track: { id: 't1', name: 'Drums', type: 'drums', clips: [], color: '#fff', volume: 0, pan: 0, muted: false, solo: false },
+      section: { id: 's1', section: 'verse', barStart: 1, barLength: 4 },
+      existingNotes: notes,
+      changes: { velocityDelta: 10 },
+    });
+    expect(patch.operations.length).toBeGreaterThan(0);
+    expect(patch.operations.some(op => op.type === 'change_velocity')).toBe(true);
+
+    const result = applyMidiPatchWithStats(notes, patch.operations, { startBar: 1, lengthBars: 4 });
+    expect(result.stats.velocityChanges).toBe(2);
+    expect(result.notes.every(n => n.velocity > 70)).toBe(true);
+  });
+
+  it('density decrease removes notes', () => {
+    const notes = Array.from({ length: 10 }, (_, i) => makeNote(`n${i}`, 36 + i, i * 0.25, 0.2, 80));
+    const result = applyMidiPatchWithStats(notes, [{ type: 'change_density', percent: -0.5 }], { startBar: 1, lengthBars: 4 });
+    expect(result.stats.notesRemoved).toBeGreaterThan(0);
+    expect(result.notes.length).toBeLessThan(notes.length);
+  });
+
+  it('punchier on drums produces both velocity and density ops', () => {
+    const notes = [makeNote('k1', 36, 0, 0.2, 80), makeNote('s1', 38, 0.5, 0.2, 70)];
+    const track: Track = { id: 't1', name: 'Drums', type: 'drums', clips: [], color: '#fff', volume: 0, pan: 0, muted: false, solo: false };
+    const patch = generateMidiPatch({
+      track,
+      section: { id: 's1', section: 'chorus', barStart: 1, barLength: 4 },
+      existingNotes: notes,
+      changes: { punchier: true },
+    });
+    expect(patch.operations.some(op => op.type === 'change_velocity')).toBe(true);
+    expect(patch.operations.some(op => op.type === 'change_density')).toBe(true);
   });
 });
 
