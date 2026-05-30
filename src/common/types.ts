@@ -53,7 +53,12 @@ export const IPC_CHANNELS = {
   authLogin: 'auth:login',
   authLogout: 'auth:logout',
   authGetSession: 'auth:get-session',
-  authStateChanged: 'auth:state-changed'
+  authStateChanged: 'auth:state-changed',
+  pluginScan: 'plugin:scan',
+  pluginLoad: 'plugin:load',
+  pluginUnload: 'plugin:unload',
+  pluginSetParam: 'plugin:set-param',
+  pluginGetState: 'plugin:get-state',
 } as const;
 
 export interface AuthUser {
@@ -329,6 +334,27 @@ export interface TrackEffectsConfig {
   eq?: boolean;
 }
 
+export type PluginFormat = 'vst3' | 'au';
+
+export interface PluginSlot {
+  id: string;
+  pluginId: string;
+  format: PluginFormat;
+  path: string;
+  params: Record<string, number>;
+  bypass: boolean;
+}
+
+export interface ScannedPlugin {
+  id: string;
+  name: string;
+  vendor: string;
+  category: string;
+  format: PluginFormat;
+  path: string;
+  isInstrument: boolean;
+}
+
 export interface Track {
   id: string;
   name: string;
@@ -355,6 +381,7 @@ export interface Track {
   isPrimaryMelody?: boolean;
   isSecondaryMelody?: boolean;
   effects?: TrackEffectsConfig;
+  pluginChain?: PluginSlot[];
 }
 
 export interface AddTrackRequest {
