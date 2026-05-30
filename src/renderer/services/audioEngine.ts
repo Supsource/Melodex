@@ -78,6 +78,11 @@ class AudioEngine {
 
   private loopEndBar = 9;
 
+  private metronomeEnabled = false;
+  private metronomeSynth: Tone.Synth | null = null;
+  private metronomeEventId: number | null = null;
+  private countInEnabled = false;
+
   private initialized = false;
 
   private loadToken = 0;
@@ -766,9 +771,14 @@ class AudioEngine {
         scheduledEvents: this.scheduledEventIds.length
       });
 
+      if (this.countInEnabled) {
+        await this.playCountIn(this.currentProject.bpm);
+      }
+
       // Start transport (events were already scheduled by loadProject → scheduleProject)
       this.transport.start();
       this.startTransportWatchdog('play');
+      if (this.metronomeEnabled) this.scheduleMetronome();
       this.syncPlayhead(this.currentProject);
 
       if ((this.transport.state as string) !== 'started') {
@@ -830,6 +840,7 @@ class AudioEngine {
 
   stop(): void {
     this.clearPlayheadInterval();
+    this.unscheduleMetronome();
     this.logTransportStop('stop');
     this.transport.stop();
     console.warn('[AudioEngine] instrumentManager.stopAll(true) from stop');
@@ -857,6 +868,68 @@ class AudioEngine {
     if (this.currentProject) {
       this.applyTransportLoopInternal(this.currentProject);
     }
+  }
+
+  setCountIn(enabled: boolean): void {
+    this.countInEnabled = enabled;
+  }
+
+  setMetronome(enabled: boolean): void {
+    this.metronomeEnabled = enabled;
+    if (enabled && !this.metronomeSynth) {
+      this.metronomeSynth = new Tone.Synth({
+        oscillator: { type: 'triangle' },
+        envelope: { attack: 0.001, decay: 0.05, sustain: 0, release: 0.02 },
+        volume: -12,
+      }).toDestination();
+    }
+    if (enabled && this.state.isPlaying) {
+      this.scheduleMetronome();
+    } else {
+      this.unscheduleMetronome();
+    }
+  }
+
+  private scheduleMetronome(): void {
+    this.unscheduleMetronome();
+    if (!this.metronomeSynth || !this.metronomeEnabled) return;
+
+    const synth = this.metronomeSynth;
+    this.metronomeEventId = this.transport.scheduleRepeat((time) => {
+      const position = this.transport.position;
+      const isDownbeat = typeof position === 'string' && position.endsWith(':0:0');
+      synth.triggerAttackRelease(isDownbeat ? 'G5' : 'C5', '32n', time);
+    }, '4n');
+  }
+
+  private unscheduleMetronome(): void {
+    if (this.metronomeEventId !== null) {
+      this.transport.clear(this.metronomeEventId);
+      this.metronomeEventId = null;
+    }
+  }
+
+  private async playCountIn(bpm: number): Promise<void> {
+    const beatDuration = 60 / bpm;
+    const beatsPerBar = this.currentProject ? beatsPerBarFromProject(this.currentProject) : 4;
+    if (!this.metronomeSynth) {
+      this.metronomeSynth = new Tone.Synth({
+        oscillator: { type: 'triangle' },
+        envelope: { attack: 0.001, decay: 0.05, sustain: 0, release: 0.02 },
+        volume: -12,
+      }).toDestination();
+    }
+    const synth = this.metronomeSynth;
+    const now = Tone.now();
+    for (let i = 0; i < beatsPerBar; i++) {
+      synth.triggerAttackRelease(i === 0 ? 'G5' : 'C5', '32n', now + i * beatDuration);
+    }
+    await new Promise((resolve) => setTimeout(resolve, beatsPerBar * beatDuration * 1000));
+  }
+
+  setMasterVolume(db: number): void {
+    const masterBus = getMasterBus();
+    masterBus.finalGain.gain.setTargetAtTime(dbToGain(db), 0, 0.02);
   }
 
   /**
@@ -980,6 +1053,11 @@ class AudioEngine {
   dispose(): void {
     this.loadToken += 1;
     this.currentProject = null;
+    this.unscheduleMetronome();
+    if (this.metronomeSynth) {
+      this.metronomeSynth.dispose();
+      this.metronomeSynth = null;
+    }
     this.logTransportStop('dispose');
     this.transport.stop();
     this.cancelScheduledEvents();
