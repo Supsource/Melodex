@@ -105,27 +105,19 @@ class AudioEngine {
 
   private calculateTrackGain(track: Track, project: MusicProject): number {
     const hasSolo = project.tracks.some((t) => t.solo);
-    console.log('[AudioEngine] calculateTrackGain:', {
-      trackName: track.name,
-      muted: track.muted,
-      solo: track.solo,
-      hasSolo: hasSolo,
-      volume: track.volume
-    });
 
     if (track.muted) {
-      console.log('[AudioEngine] Track is muted, gain = 0');
       return 0;
     }
 
     if (hasSolo && !track.solo) {
-      console.log('[AudioEngine] Track not soloed while others are, gain = 0');
       return 0;
     }
 
-    const gain = Math.max(track.volume ?? 0, 0.15);
-    console.log('[AudioEngine] Track gain:', gain);
-    return gain;
+    // Volume is in dB — convert to linear gain for the velocity multiplier.
+    // The voiceGain node already handles the actual audio-graph attenuation,
+    // so this only gates mute/solo. Return 1.0 for active tracks.
+    return 1.0;
   }
 
   private async buildTrackVoices(project: MusicProject): Promise<Map<string, TrackVoice>> {
@@ -969,10 +961,11 @@ class AudioEngine {
         continue;
       }
       const routeGain = this.calculateTrackGain(track, project);
-      const linear = clamp(dbToGain(track.volume), 0.05, 1.5);
-      const combined = clamp(routeGain * linear, 0.001, 2);
-      voice.velocityScale = clamp(routeGain * linear, 0.05, 1.5);
-      voice.voiceGain.gain.value = combined;
+      const linear = clamp(dbToGain(track.volume), 0.05, 2.0);
+      // voiceGain handles the full volume: mute/solo gate * dB-to-linear
+      voice.voiceGain.gain.value = routeGain * linear;
+      // velocityScale stays at 1.0 — volume is handled by the gain node
+      voice.velocityScale = 1.0;
       if (voice.panNode) {
         voice.panNode.pan.value = clamp(track.pan, -1, 1);
       }
