@@ -4,7 +4,7 @@
 **Goal:** Build a functional MVP in 6–8 weeks using Cursor  
 **MVP Definition:** A desktop app where users can type natural language prompts to generate and semantically edit multitrack MIDI-based music projects with real-time preview and export.
 
-Last Updated: March 28, 2026
+Last Updated: May 30, 2026
 
 ## 1. Project Vision & Philosophy
 
@@ -36,12 +36,12 @@ Users work at the level of musical ideas ("chill lo-fi beat at 85 BPM", "make th
 
 ### Out of Scope for MVP
 - Full neural audio generation (use virtual instruments)
-- Advanced mixing/mastering (simple volume/pan only)
-- Plugin system
+- ~~Advanced mixing/mastering (simple volume/pan only)~~ **Done** — full mixer with per-track FX chains and master fader
+- ~~Plugin system~~ **In progress** — VST3/AU plugin host architecture defined, sidecar stub in place
 - Collaboration
 - JUCE native audio engine
 - Offline local heavy models (cloud LLM + simple MIDI gen for now)
-- Piano roll editor (view only)
+- ~~Piano roll editor (view only)~~ **Done** — full interactive piano roll + drum grid editor with note editing
 
 ## 3. Detailed Phase Breakdown & Timeline
 
