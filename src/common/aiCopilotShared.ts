@@ -19,14 +19,17 @@ export function clipCountForTrack(track: Track): number {
   return Math.max(midi, top);
 }
 
-export function buildProjectSnapshot(project: MusicProject): string {
+export function buildProjectSnapshot(
+  project: MusicProject,
+  extra?: { playheadBar?: number; selectedClipIds?: ReadonlySet<string> }
+): string {
   const meta = project.metadata ?? {};
   const scaleRaw = meta.scale ?? meta.scaleName;
   const scale =
     typeof scaleRaw === 'string' && scaleRaw.trim().length > 0
       ? scaleRaw
       : inferScaleFromKey(project.key);
-  const playheadRaw = meta.playheadBar ?? meta.copilotPlayheadBar;
+  const playheadRaw = extra?.playheadBar ?? meta.playheadBar ?? meta.copilotPlayheadBar;
   const playheadBar =
     typeof playheadRaw === 'number' && Number.isFinite(playheadRaw) ? playheadRaw : 1;
   const totalBars = Math.max(
@@ -35,6 +38,15 @@ export function buildProjectSnapshot(project: MusicProject): string {
     1
   );
 
+  const sections = project.arrangement
+    .map((s) => `  [${s.id}] ${s.type} bars ${s.startBar}–${s.startBar + s.length - 1}`)
+    .join('\n');
+
+  const selectedIds = extra?.selectedClipIds;
+  const selectionLine = selectedIds && selectedIds.size > 0
+    ? `\n- Selected clips: ${[...selectedIds].join(', ')}`
+    : '';
+
   return `
 CURRENT PROJECT STATE:
 - Title: ${project.name}
@@ -42,12 +54,14 @@ CURRENT PROJECT STATE:
 - Key: ${project.key} (${scale})
 - Time signature: ${project.timeSignature ?? '4/4'}
 - Total bars: ${totalBars}
-- Playhead: bar ${playheadBar.toFixed(2)}
+- Playhead: bar ${playheadBar.toFixed(2)}${selectionLine}
+- Sections (${project.arrangement.length}):
+${sections}
 - Tracks (${project.tracks.length}):
 ${project.tracks
   .map(
     (t) =>
-      `  [${t.id}] "${t.name}" (${t.type}) — ${clipCountForTrack(t)} clips, instrument: ${t.instrumentId ?? 'default'}`
+      `  [${t.id}] "${t.name}" (${t.type}) — ${clipCountForTrack(t)} clips, vol=${t.volume}, pan=${t.pan.toFixed(2)}, ${t.muted ? 'MUTED' : 'active'}${t.solo ? ' SOLO' : ''}, instrument: ${t.instrumentId ?? 'default'}`
   )
   .join('\n')}
 `.trim();
@@ -188,6 +202,124 @@ export const DAW_TOOLS: DawToolDefinition[] = [
       type: 'object',
       properties: {}
     }
+  },
+  {
+    name: 'editClipNotes',
+    description: 'Edit notes in a clip: transpose, quantize, or delete a tick range',
+    input_schema: {
+      type: 'object',
+      properties: {
+        trackId: { type: 'string' },
+        clipId: { type: 'string' },
+        operation: { type: 'string', enum: ['transpose', 'quantize', 'deleteRange'] },
+        semitones: { type: 'number', description: 'For transpose: positive = up' },
+        gridTicks: { type: 'number', description: 'For quantize: snap grid in ticks (480 = 1 beat)' },
+        fromTick: { type: 'number', description: 'For deleteRange: start tick (inclusive)' },
+        toTick: { type: 'number', description: 'For deleteRange: end tick (exclusive)' }
+      },
+      required: ['trackId', 'clipId', 'operation']
+    }
+  },
+  {
+    name: 'moveClip',
+    description: 'Move a clip to a new bar start, optionally to a different track',
+    input_schema: {
+      type: 'object',
+      properties: {
+        trackId: { type: 'string' },
+        clipId: { type: 'string' },
+        toBar: { type: 'number' },
+        toTrackId: { type: 'string', description: 'Optional destination track' }
+      },
+      required: ['trackId', 'clipId', 'toBar']
+    }
+  },
+  {
+    name: 'resizeClip',
+    description: 'Resize a clip to a new start bar and length',
+    input_schema: {
+      type: 'object',
+      properties: {
+        trackId: { type: 'string' },
+        clipId: { type: 'string' },
+        startBar: { type: 'number' },
+        lengthBars: { type: 'number' }
+      },
+      required: ['trackId', 'clipId', 'startBar', 'lengthBars']
+    }
+  },
+  {
+    name: 'deleteClips',
+    description: 'Delete one or more clips by ID',
+    input_schema: {
+      type: 'object',
+      properties: {
+        clipIds: { type: 'array', items: { type: 'string' } }
+      },
+      required: ['clipIds']
+    }
+  },
+  {
+    name: 'addSection',
+    description: 'Add a new arrangement section (intro, verse, chorus, bridge, outro)',
+    input_schema: {
+      type: 'object',
+      properties: {
+        type: { type: 'string', enum: ['intro', 'verse', 'chorus', 'bridge', 'outro', 'build', 'break'] },
+        startBar: { type: 'number' },
+        lengthBars: { type: 'number' }
+      },
+      required: ['type', 'startBar', 'lengthBars']
+    }
+  },
+  {
+    name: 'deleteSection',
+    description: 'Remove a section from the arrangement',
+    input_schema: {
+      type: 'object',
+      properties: {
+        sectionId: { type: 'string' }
+      },
+      required: ['sectionId']
+    }
+  },
+  {
+    name: 'setTrackMix',
+    description: 'Set mixer parameters on a track (volume, pan, mute, solo)',
+    input_schema: {
+      type: 'object',
+      properties: {
+        trackId: { type: 'string' },
+        volume: { type: 'number', description: 'Volume in dB (-60 to +6)' },
+        pan: { type: 'number', description: 'Pan -1 (left) to +1 (right)' },
+        muted: { type: 'boolean' },
+        solo: { type: 'boolean' }
+      },
+      required: ['trackId']
+    }
+  },
+  {
+    name: 'removeTrack',
+    description: 'Remove a track from the project',
+    input_schema: {
+      type: 'object',
+      properties: {
+        trackId: { type: 'string' }
+      },
+      required: ['trackId']
+    }
+  },
+  {
+    name: 'regenerateRange',
+    description: 'Regenerate MIDI for specific tracks/sections using the AI engine (bounded, does not touch other content)',
+    input_schema: {
+      type: 'object',
+      properties: {
+        trackIds: { type: 'array', items: { type: 'string' }, description: 'Tracks to regenerate' },
+        sectionIds: { type: 'array', items: { type: 'string' }, description: 'Sections to regenerate' },
+        prompt: { type: 'string', description: 'Musical intent for the regeneration' }
+      }
+    }
   }
 ];
 
@@ -198,6 +330,10 @@ Prefer calling tools instead of only describing what you would do.
 
 Musical workflow:
 - For full beats or songs: setTempo / setKey if the user specified them, createTrack for drums/bass/chords/melody as needed, then generateMIDI per track for concrete musical material.
+- For surgical edits (move/resize/delete clips, transpose notes, adjust mix): use the clip and note tools directly.
+- For re-generating a specific section or track: prefer regenerateRange over generateMIDI — it preserves unaffected content.
+- Use setTrackMix for volume/pan/mute/solo adjustments.
+- Use editClipNotes for transpose, quantize, or removing notes in a range.
 - Keep tool inputs concrete (exact BPM, track names, bar ranges).
 - After tools finish, give a short friendly summary of what you did.
 
