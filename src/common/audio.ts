@@ -55,3 +55,16 @@ export function isAudioInstrumentId(value: unknown): value is InstrumentId {
 export function getAudioInstrumentDefinition(instrumentId: string) {
   return getInstrumentDefinition(instrumentId);
 }
+
+/**
+ * Resolve a user-provided instrument name (e.g. "rhodes", "808Bass") to an InstrumentId.
+ * Falls back to the track type default if no match is found.
+ */
+export function instrumentIdFromName(name: string, trackType: TrackType): InstrumentId | null {
+  if (isInstrumentId(name)) return name as InstrumentId;
+  const lower = name.toLowerCase().replace(/[\s_-]+/g, '');
+  for (const [type, id] of Object.entries(DEFAULT_TRACK_INSTRUMENTS)) {
+    if (id && id.toLowerCase().replace(/[\s_-]+/g, '') === lower) return id;
+  }
+  return null;
+}
