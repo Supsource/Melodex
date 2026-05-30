@@ -1780,8 +1780,8 @@ function applyPendingEdits(
           operation: patch2.operation,
           bars_modified: patch2.barsModified,
           track: track.type,
-          notes_added: stats.added,
-          notes_removed: stats.removed,
+          notes_added: stats.notesAdded,
+          notes_removed: stats.notesRemoved,
           velocity_changes: stats.velocityChanges
         });
       });
