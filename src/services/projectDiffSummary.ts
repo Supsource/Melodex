@@ -75,14 +75,32 @@ export function summarizeProjectDelta(before: MusicProject | null, after: MusicP
     }
   }
 
-  const clipsBefore = clipCount(before);
-  const clipsAfter = clipCount(after);
-  const notesBefore = noteCount(before);
-  const notesAfter = noteCount(after);
-
-  if (clipsBefore !== clipsAfter || notesBefore !== notesAfter) {
-    lines.push(`Clips: ${clipsBefore} → ${clipsAfter}; notes: ${notesBefore} → ${notesAfter}.`);
+  for (const tAfter of after.tracks) {
+    const tBefore = before.tracks.find((t) => t.id === tAfter.id);
+    if (!tBefore) continue;
+    const clipsB = getTrackClips(tBefore);
+    const clipsA = getTrackClips(tAfter);
+    if (clipsB.length === clipsA.length) {
+      const modified = clipsA.filter((ca) => {
+        const cb = clipsB.find((c) => c.id === ca.id);
+        if (!cb) return true;
+        return cb.notes.length !== ca.notes.length || cb.startBar !== ca.startBar || cb.lengthBars !== ca.lengthBars;
+      });
+      if (modified.length > 0) {
+        lines.push(`${tAfter.name}: ${modified.length} clip(s) modified.`);
+      }
+    } else {
+      const diff = clipsA.length - clipsB.length;
+      lines.push(`${tAfter.name}: ${diff > 0 ? `+${diff}` : diff} clip(s) (${clipsB.length} → ${clipsA.length}).`);
+    }
   }
+
+  const beforeSectionIds = new Set(before.arrangement.map((s) => s.id));
+  const afterSectionIds = new Set(after.arrangement.map((s) => s.id));
+  const addedSections = after.arrangement.filter((s) => !beforeSectionIds.has(s.id));
+  const removedSections = before.arrangement.filter((s) => !afterSectionIds.has(s.id));
+  if (addedSections.length) lines.push(`Added section(s): ${addedSections.map((s) => s.type).join(', ')}.`);
+  if (removedSections.length) lines.push(`Removed section(s): ${removedSections.map((s) => s.type).join(', ')}.`);
 
   if (lines.length === 0) {
     lines.push('Project metadata updated (no structural changes detected).');
