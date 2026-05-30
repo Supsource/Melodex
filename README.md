@@ -25,21 +25,28 @@ Melodex Studio is a high-performance desktop workstation designed for the next g
 
 | Feature | Description |
 | :--- | :--- |
-| **Narrative Production** | A dedicated AI chat panel to generate clips, structure tracks, and ask for creative advice. |
-| **Pro Timeline** | A bar-grid focused timeline for granular clip management, resizing, and precision editing. |
-| **Track Inspector** | Professional track management system with gain, pan, and plugin placeholders. |
-| **Native Shell** | Secure project management (New, Open, Save) with `.musicproj` file support. |
-| **Stem Export** | Export your AI-generated ideas into high-quality stems for your favorite DAW. |
+| **Narrative Production** | AI Copilot chat panel to generate clips, structure tracks, and perform surgical edits via natural language. |
+| **Pro Timeline** | Bar-grid timeline with clip move, resize, split, duplicate, copy/cut/paste and multi-select. |
+| **Piano Roll & Drum Grid** | Full interactive MIDI note editor with velocity editing, quantize, transpose, and draw tools. |
+| **Mixer + FX** | Per-track gain, pan, solo/mute, insert effects (reverb, delay, EQ, compressor, chorus, distortion), and master fader. |
+| **Metronome & Count-in** | Scheduled click track with optional one-bar count-in before playback. |
+| **AI Copilot Tools** | Scoped MIDI regeneration, clip/note editing, section management, and mixer control — all available to the AI. |
+| **Plugin System** | VST3/AU plugin host architecture (sidecar pattern) with scan, load, and parameter control IPC. |
+| **Native Shell** | Secure project management (New, Open, Save) with `.musicproj` file support and undo/redo. |
+| **Stem Export** | Export full mix or individual stems as WAV/MP3. |
 
 ---
 
 ## Technology Stack
 
 - **Core**: [Electron](https://www.electronjs.org/) + React 19 + TypeScript
+- **Audio**: [Tone.js](https://tonejs.github.io/) + Web Audio API (soundfont playback, FX, metering)
 - **Styling**: [Tailwind CSS 4](https://tailwindcss.com/) + Shadcn/UI + Radix UI
 - **State**: [Zustand](https://github.com/pmndrs/zustand) (Persistent Layouts & App State)
+- **AI**: Anthropic Claude (structured tool-use Copilot) + modular `core-music` generation engine
 - **Icons**: [Lucide React](https://lucide.dev/)
 - **Build**: [Vite](https://vitejs.dev/) + `electron-vite`
+- **Test**: [Vitest](https://vitest.dev/)
 
 ---
 
@@ -86,10 +93,18 @@ flows/
 
 ## Roadmap
 
-- [ ] **WebAudio / Tone.js Integration**: Real-time synthesized playback.
-- [ ] **VST/AU Support**: (Future) Load your own instruments.
+- [x] **WebAudio / Tone.js Playback**: Real-time soundfont-based playback with per-track instruments.
+- [x] **Piano Roll Editor**: Full interactive MIDI note editing (no longer view-only).
+- [x] **AI Copilot Parity**: Unified mutation layer so AI and manual edits share the same pipeline.
+- [x] **Scoped AI Edits**: Bounded MIDI generation — edit specific tracks/sections without full regeneration.
+- [x] **Mixer & Master Fader**: Per-track FX chains, master bus with soft clipper, and master volume control.
+- [x] **Metronome & Count-in**: Transport click track with count-in support.
+- [x] **Timeline Clipboard**: Cmd/Ctrl+C/X/V for timeline clip operations.
+- [ ] **VST/AU Plugin Host**: Native sidecar for loading third-party instruments and effects (architecture defined, sidecar build pending).
+- [ ] **MIDI & Audio Recording**: Record from MIDI controllers and microphones.
+- [ ] **Automation Lanes**: Visual parameter automation editing.
 - [ ] **Multi-Model Support**: Swap between different AI generation backends.
-- [ ] **Collaborative Sessions**: Real-time project sharing via WebRTC.
+- [ ] **Collaborative Sessions**: Real-time project sharing.
 
 ---
 
