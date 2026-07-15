@@ -209,23 +209,26 @@ function normalizePlanNote(note: AIPlanNote, channelOverride?: number): MidiNote
         ? note.pitch
         : 60;
 
-  const time = typeof note.time === 'number' && Number.isFinite(note.time) ? note.time : 0;
+  const time = typeof note.time === 'number' && Number.isFinite(note.time) ? note.time : undefined;
   const duration =
     typeof note.duration === 'number' && Number.isFinite(note.duration) && note.duration > 0
       ? note.duration
-      : 0.2;
+      : undefined;
   const velocity =
-    typeof note.velocity === 'number' && Number.isFinite(note.velocity) ? note.velocity : 0.75;
+    typeof note.velocity === 'number' && Number.isFinite(note.velocity) ? note.velocity : 100;
+
+  const resolvedTime = time ?? 0;
+  const resolvedDuration = duration ?? 0.2;
 
   return {
     id: note.id ?? crypto.randomUUID(),
     midi,
     pitch: midi,
-    time,
+    ...(time !== undefined ? { time } : {}),
     velocity,
-    duration,
-    startTick: typeof note.startTick === 'number' ? note.startTick : barsToTicks(time),
-    durationTicks: typeof note.durationTicks === 'number' ? note.durationTicks : Math.max(1, barsToTicks(duration)),
+    ...(duration !== undefined ? { duration } : {}),
+    startTick: typeof note.startTick === 'number' ? note.startTick : barsToTicks(resolvedTime),
+    durationTicks: typeof note.durationTicks === 'number' ? note.durationTicks : Math.max(1, barsToTicks(resolvedDuration)),
     channel: channelOverride ?? 0
   };
 }
@@ -395,6 +398,10 @@ export function applyAIPlan(project: MusicProject, plan: AIProjectPlan): MusicPr
 
     const uniqueClips = [...mergedById.values(), ...noIdClips].sort((a, b) => a.startBar - b.startBar);
 
+    const planClipCount = trackPlan.clips.length;
+    const clipNoteCounts = uniqueClips.map(c => c.notes.length).join(',');
+    console.log(`[applyAIPlan] track="${trackPlan.name}" planClips=${planClipCount} uniqueClips=${uniqueClips.length} notesPerClip=[${clipNoteCounts}]`);
+
     return syncTrackClips({
       ...normalizedTrack,
       clips: uniqueClips,
@@ -484,14 +491,18 @@ export function createSong(
   console.log('[TRACE:aiPlan.createSong] after applyActionsToProject:');
   console.log('  tracks count:', generatedProject.tracks.length);
   for (const track of generatedProject.tracks) {
-    console.log(`  - "${track.name}" (type=${track.type})`);
+    const clipCount = getTrackClips(track).length;
+    const noteCount = getTrackClips(track).reduce((sum, c) => sum + c.notes.length, 0);
+    console.log(`  - "${track.name}" (type=${track.type}) clips=${clipCount} notes=${noteCount}`);
   }
 
   const result = materializePlanProject(baseProject, generatedProject);
   
   console.log('[TRACE:aiPlan.createSong] final result project tracks:', result.project.tracks.length);
   for (const track of result.project.tracks) {
-    console.log(`  - "${track.name}" (type=${track.type})`);
+    const clipCount = getTrackClips(track).length;
+    const noteCount = getTrackClips(track).reduce((sum, c) => sum + c.notes.length, 0);
+    console.log(`  - "${track.name}" (type=${track.type}) clips=${clipCount} notes=${noteCount}`);
   }
   console.log('[TRACE:aiPlan.createSong] END');
 
