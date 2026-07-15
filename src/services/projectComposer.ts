@@ -1823,6 +1823,8 @@ export function applyActionsToProject(
       case 'create_song': {
         console.log('[TRACE:applyActionsToProject] create_song case START');
         console.log('[TRACE:applyActionsToProject] Full action:', JSON.stringify(action, null, 2));
+
+        regenerateAll = true;
         
         projectState = applyActionToState(projectState, parameters);
         

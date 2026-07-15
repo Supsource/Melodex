@@ -152,7 +152,12 @@ function persistZoomLevel(value: number): void {
 function trackClips(project: MusicProject | null, track: Track): MidiClip[] {
   const fromGraph = project ? getTrackClipsFromProjectGraph(project, track) : [];
   const clips = fromGraph.length > 0 ? fromGraph : getTrackClips(track);
-  return clips.filter(clipHasTimelineNotes).sort((a, b) => a.startBar - b.startBar);
+  const before = clips.length;
+  const result = clips.filter(clipHasTimelineNotes).sort((a, b) => a.startBar - b.startBar);
+  if (before > 0 && result.length === 0) {
+    console.log(`[DEBUG:trackClips] ALL ${before} clips FILTERED OUT for track "${track.name}" (${track.type})`);
+  }
+  return result;
 }
 
 export function TimelinePanel({

@@ -72,7 +72,17 @@ export function attackReleaseBarsInClipWindow(
 
 /** True if the clip has at least one valid note whose onset lies inside the clip window (same rule as the piano roll / audio schedule). */
 export function clipHasTimelineNotes(clip: MidiClip): boolean {
-  return clip.notes.some((n) =>
+  const result = clip.notes.some((n) =>
     isMidiNoteAudibleInClip(clip, n as Pick<MidiNoteEvent, 'startTick'> & Partial<Pick<MidiNoteEvent, 'time'>>)
   );
+  if (!result && clip.notes.length > 0) {
+    console.log('[DEBUG:clipHasTimelineNotes] CLIP FAILED FILTER', {
+      clipId: clip.id,
+      startBar: clip.startBar,
+      lengthBars: clip.lengthBars,
+      noteCount: clip.notes.length,
+      firstNote: clip.notes[0] ? { startTick: clip.notes[0].startTick, time: (clip.notes[0] as any).time, duration: (clip.notes[0] as any).duration, pitch: (clip.notes[0] as any).pitch } : null
+    });
+  }
+  return result;
 }
