@@ -139,24 +139,44 @@ function generateNotesForRole(
   section: SongIntent['sections'][number],
   intent: SongIntent,
   harmonicPlan: SectionHarmonyPlan,
-  track: { id: string; channel: number; octave: number; densityMultiplier: number },
+  track: {
+    id: string;
+    channel: number;
+    octave: number;
+    densityMultiplier: number;
+    priority?: number;
+    layerIndex?: number;
+  },
   token: string
 ): GenNote[] {
+  const priority = track.priority ?? 0;
+  const layerIndex = track.layerIndex ?? 0;
+  const secondary = priority > 0 || layerIndex > 0;
+  const layerBump = Math.max(0, layerIndex) + (priority >= 2 ? 1 : 0);
+  const octave = secondary && (role === 'melody' || role === 'texture')
+    ? track.octave + Math.min(1, layerBump)
+    : track.octave;
+  const densityMul = secondary
+    ? track.densityMultiplier * (priority >= 2 ? 0.45 : 0.65)
+    : track.densityMultiplier;
+  const energy = section.energy * (secondary ? (priority >= 2 ? 0.7 : 0.85) : 1);
+  const trackToken = `${token}:${track.id}`;
+
   switch (role) {
     case 'rhythm':
       return notesToGenNotes(
-        generateDrumTrack(section.length, section.type, section.energy, intent.genre, `${token}:drums-${section.id}`),
-        track.channel, `${token}:drums-${section.id}`
+        generateDrumTrack(section.length, section.type, energy, intent.genre, `${trackToken}:drums-${section.id}`),
+        track.channel, `${trackToken}:drums-${section.id}`
       );
     case 'bass':
       return notesToGenNotes(
-        generateBassLine(section.length, section.energy, harmonicPlan, intent, `${token}:bass-${section.id}`),
-        track.channel, `${token}:bass-${section.id}`
+        generateBassLine(section.length, energy, harmonicPlan, intent, `${trackToken}:bass-${section.id}`),
+        track.channel, `${trackToken}:bass-${section.id}`
       );
     case 'harmony':
       return notesToGenNotes(
-        generateChordVoicing(section.length, section.energy, harmonicPlan, intent, track.octave, `${token}:chords-${section.id}`),
-        track.channel, `${token}:chords-${section.id}`
+        generateChordVoicing(section.length, energy, harmonicPlan, intent, octave, `${trackToken}:chords-${section.id}`),
+        track.channel, `${trackToken}:chords-${section.id}`
       );
     case 'melody': {
       const motifIdx = Math.floor(section.index / 2) % intent.motifs.length;
@@ -165,16 +185,16 @@ function generateNotesForRole(
       const scaleRoot = intent.scale.length > 0 ? (intent.scale[0] ?? 0) : 0;
       const basePitch = scaleRoot + 60;
       const phrases = generateSectionPhrases(
-        section.type, section.length, motif, basePitch, track.octave,
-        intent.scale, track.densityMultiplier, `${token}:melody-${section.id}`,
+        section.type, section.length, motif, basePitch, octave,
+        intent.scale, densityMul, `${trackToken}:melody-${section.id}`,
         harmonicPlan,
       );
-      return notesToGenNotes(phrasesToNotes(phrases), track.channel, `${token}:melody-${section.id}`);
+      return notesToGenNotes(phrasesToNotes(phrases), track.channel, `${trackToken}:melody-${section.id}`);
     }
     case 'texture':
       return notesToGenNotes(
-        generateTexturePad(section.length, section.energy, harmonicPlan, intent, `${token}:pad-${section.id}`),
-        track.channel, `${token}:pad-${section.id}`
+        generateTexturePad(section.length, energy, harmonicPlan, intent, `${trackToken}:pad-${section.id}`),
+        track.channel, `${trackToken}:pad-${section.id}`
       );
     case 'fx':
       if (section.dominantRole === 'climax' || section.dominantRole === 'release') {
@@ -184,11 +204,11 @@ function generateNotesForRole(
         const scaleRoot = intent.scale.length > 0 ? (intent.scale[0] ?? 0) : 0;
         const basePitch = scaleRoot + 60;
         const phrases = generateSectionPhrases(
-          section.type, section.length, motif, basePitch, track.octave + 1,
-          intent.scale, 0.3, `${token}:melody-${section.id}`,
+          section.type, section.length, motif, basePitch, octave + 1,
+          intent.scale, Math.min(0.3, densityMul), `${trackToken}:melody-${section.id}`,
           harmonicPlan,
         );
-        return notesToGenNotes(phrasesToNotes(phrases), track.channel, `${token}:melody-${section.id}`);
+        return notesToGenNotes(phrasesToNotes(phrases), track.channel, `${trackToken}:melody-${section.id}`);
       }
       return [];
     default:
