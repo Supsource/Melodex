@@ -1,33 +1,23 @@
 import { useEffect, useState } from 'react';
 import {
-  Circle,
-  Clock3,
-  Download,
-  FolderOpen,
-  Guitar,
   Drum,
+  Guitar,
   Library,
-  MessageSquarePlus,
-  Timer,
-  Pause,
-  Play,
-  Save,
-  Sparkles,
-  Square,
-  Upload,
-  Settings
+  MessageSquarePlus
 } from 'lucide-react';
+import { Group, Panel, Separator } from 'react-resizable-panels';
 
 import { filterValidNotes } from '@common/midiViewLayout';
 import { hasPlayableContent } from '@common/playback';
 import { getProjectLength } from '@common/project';
-import { getTrackClips, shouldDisplayTrack } from '@common/tracks';
-import type { ArrangementSection, MenuAction, MidiClip, MusicProject, TrackType } from '@common/types';
-import { AppHeader } from '@/components/layout/AppHeader';
-import { PanelSurface } from '@/components/layout/PanelSurface';
+import { getTrackClips } from '@common/tracks';
+import type { ArrangementSection, MidiClip } from '@common/types';
+import { TransportBar } from '@/components/layout/TransportBar';
+import { StatusBar } from '@/components/layout/StatusBar';
+import { TrackSidebar } from '@/components/layout/TrackSidebar';
+import { EditorDock } from '@/components/layout/EditorDock';
 import { AiChatPanel } from '@/components/AiChatPanel';
 import { MixerPanel } from '@/components/MixerPanel';
-import { ClipEditorPanel } from '@/components/timeline/ClipEditorPanel';
 import { TimelinePanel } from '@/components/timeline/TimelinePanel';
 import { Button } from '@/components/ui/button';
 import { MelodexLogo } from '@/components/ui/MelodexLogo';
@@ -60,18 +50,6 @@ import {
   pasteClipInProject,
 } from '../services/projectMutation';
 import { getPatternById, createMidiNotesFromPattern } from '../music/midiPatterns';
-const QUICK_ACTIONS: Array<{
-  action: MenuAction;
-  label: string;
-  icon: typeof Sparkles;
-}> = [
-  { action: 'project:new', label: 'New', icon: Sparkles },
-  { action: 'project:open', label: 'Open', icon: FolderOpen },
-  { action: 'project:save', label: 'Save', icon: Save },
-  { action: 'project:export', label: 'Export', icon: Download },
-  { action: 'audio:import', label: 'Import Audio', icon: Upload }
-];
-
 const COPILOT_VISIBILITY_STORAGE_KEY = 'melodex-studio.copilot.open.v1';
 
 function readCopilotVisibility(): boolean {
@@ -89,7 +67,6 @@ function readCopilotVisibility(): boolean {
 
 export default function App() {
   const addTrack = useAppStore((state) => state.addTrack);
-  const appInfo = useAppStore((state) => state.appInfo);
   const audioState = useAppStore((state) => state.audioState);
   const currentProject = useAppStore((state) => state.currentProject);
   const draft = useAppStore((state) => state.draft);
@@ -132,7 +109,6 @@ export default function App() {
   const applyMarqueeClipSelection = useAppStore((state) => state.applyMarqueeClipSelection);
   const activeClipId = useTimelineStore((state) => state.activeClipId);
   const activeClipTrackId = useTimelineStore((state) => state.activeClipTrackId);
-  const closeClipEditor = useTimelineStore((state) => state.closeClipEditor);
   const openClipEditor = useTimelineStore((state) => state.openClipEditor);
   const setClipboard = useTimelineStore((state) => state.setClipboard);
   const lastAIResponse = useAppStore((state) => state.lastAIResponse);
@@ -613,179 +589,45 @@ export default function App() {
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-background text-foreground">
       <ToastHost />
-      <div className="pointer-events-none absolute inset-0 bg-white/[0.01]" />
-      {typeof navigator !== 'undefined' && /Mac/.test(navigator.platform) && <div className="h-8 shrink-0" style={{ WebkitAppRegion: 'drag' } as React.CSSProperties} />}
-      <AppHeader
-        appInfo={appInfo}
+      {typeof navigator !== 'undefined' && /Mac/.test(navigator.platform) && (
+        <div className="h-8 shrink-0 bg-[var(--studio-chrome,#161618)]" style={{ WebkitAppRegion: 'drag' } as React.CSSProperties} />
+      )}
+      <TransportBar
         project={currentProject}
-        statusLine={statusLine}
-        quickActions={
-          <div className="flex items-center gap-1.5 whitespace-nowrap">
-            <div className="flex items-center gap-1 rounded-[10px] border border-white/6 bg-black/12 px-1.5 py-1 shadow-[inset_0_1px_0_rgba(255,255,255,0.02)]">
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => setStatusLine('Record is stubbed for the MVP. Composition capture is coming next.')}
-                title="Record"
-                aria-label="Record"
-                className="size-8 rounded-[8px] border-[#d46d6d]/20 bg-[#d46d6d]/10 px-0 text-[#f0b0b0] hover:bg-[#d46d6d]/16"
-              >
-                <Circle className="size-3 fill-current" />
-              </Button>
-              <Button
-                variant={audioState.isPlaying ? 'default' : 'secondary'}
-                size="sm"
-                onClick={() => void togglePlayback()}
-                disabled={!currentProject || isGenerating || (!audioState.isPlaying && !canPlayProject)}
-                aria-label={audioState.isPlaying ? 'Pause' : 'Play'}
-                title={playbackHint ?? undefined}
-                className="size-8 rounded-[8px] border-white/8 bg-black/10 px-0 text-foreground/88 hover:bg-white/[0.08]"
-              >
-                {audioState.isPlaying ? <Pause className="size-3" /> : <Play className="size-3" />}
-              </Button>
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={stopPlayback}
-                disabled={!audioState.isReady}
-                title="Stop"
-                aria-label="Stop"
-                className="size-8 rounded-[8px] border-white/8 bg-black/10 px-0 text-foreground/88 hover:bg-white/[0.08]"
-              >
-                <Square className="size-3" />
-              </Button>
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => {
-                  setIsMetronomeOn((prev) => {
-                    const next = !prev;
-                    audioEngine.setMetronome(next);
-                    setStatusLine(next ? 'Metronome enabled.' : 'Metronome disabled.');
-                    return next;
-                  });
-                }}
-                title={isMetronomeOn ? 'Metronome On' : 'Metronome Off'}
-                aria-label={isMetronomeOn ? 'Metronome On' : 'Metronome Off'}
-                className={`size-8 rounded-[8px] border-white/8 px-0 text-foreground/88 hover:bg-white/[0.08] ${
-                  isMetronomeOn ? 'bg-white/[0.12]' : 'bg-black/10'
-                }`}
-              >
-                <Clock3 className="size-3" />
-              </Button>
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => {
-                  setIsCountInOn((prev) => {
-                    const next = !prev;
-                    audioEngine.setCountIn(next);
-                    setStatusLine(next ? 'Count-in enabled.' : 'Count-in disabled.');
-                    return next;
-                  });
-                }}
-                title={isCountInOn ? 'Count-in On' : 'Count-in Off'}
-                aria-label={isCountInOn ? 'Count-in On' : 'Count-in Off'}
-                className={`size-8 rounded-[8px] border-white/8 px-0 text-foreground/88 hover:bg-white/[0.08] ${
-                  isCountInOn ? 'bg-white/[0.12]' : 'bg-black/10'
-                }`}
-              >
-                <Timer className="size-3" />
-              </Button>
-              <div className="mx-0.5 h-4 w-px bg-white/10" />
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => setSettingsOpen(true)}
-                title="Settings"
-                aria-label="Open settings"
-                className="size-8 rounded-[8px] border-white/8 bg-black/10 px-0 text-foreground/88 hover:bg-white/[0.08]"
-              >
-                <Settings className="size-3" />
-              </Button>
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => useLibraryStore.getState().toggleLibrary()}
-                title={isLibraryOpen ? 'Close Library' : 'Open Library'}
-                aria-label={isLibraryOpen ? 'Close Library' : 'Open Library'}
-                className={`size-8 rounded-[8px] border-white/8 px-0 text-foreground/88 hover:bg-white/[0.08] ${isLibraryOpen ? 'bg-white/[0.08]' : 'bg-black/10'}`}
-              >
-                <Library className={`size-3 ${isLibraryOpen ? 'text-accent' : ''}`} />
-              </Button>
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() =>
-                  setToolsMode((prev) => {
-                    if (prev === 'chord') {
-                      return null;
-                    }
-                    return 'chord';
-                  })
-                }
-                title="Chord assistant"
-                aria-label="Chord assistant"
-                className={`size-8 rounded-[8px] border-white/8 px-0 text-foreground/88 hover:bg-white/[0.08] ${
-                  toolsMode === 'chord' ? 'bg-white/[0.08]' : 'bg-black/10'
-                }`}
-                disabled={Boolean(activeClip && activeClipTrack)}
-              >
-                <Guitar className={`size-3 ${toolsMode === 'chord' ? 'text-accent' : ''}`} />
-              </Button>
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() =>
-                  setToolsMode((prev) => {
-                    if (prev === 'drum') {
-                      return null;
-                    }
-                    return 'drum';
-                  })
-                }
-                title="Drum machine"
-                aria-label="Drum machine"
-                className={`size-8 rounded-[8px] border-white/8 px-0 text-foreground/88 hover:bg-white/[0.08] ${
-                  toolsMode === 'drum' ? 'bg-white/[0.08]' : 'bg-black/10'
-                }`}
-                disabled={Boolean(activeClip && activeClipTrack)}
-              >
-                <Drum className={`size-3 ${toolsMode === 'drum' ? 'text-accent' : ''}`} />
-              </Button>
-            </div>
-            <div className="flex items-center gap-1 rounded-[10px] border border-white/6 bg-black/12 px-1.5 py-1 shadow-[inset_0_1px_0_rgba(255,255,255,0.02)]">
-              {QUICK_ACTIONS.map(({ action, icon: Icon, label }) => (
-                <Button
-                  key={action}
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => void runProjectAction(action)}
-                  disabled={isBusy}
-                  title={label}
-                  aria-label={label}
-                  className="size-8 rounded-[8px] border-white/8 bg-black/10 px-0 text-foreground/88 hover:bg-white/[0.08]"
-                >
-                  <Icon className="size-3" />
-                </Button>
-              ))}
-            </div>
-          </div>
+        currentPlayhead={audioState.currentPlayhead}
+        isPlaying={audioState.isPlaying}
+        canPlay={canPlayProject}
+        playbackHint={playbackHint}
+        isBusy={isBusy}
+        isMetronomeOn={isMetronomeOn}
+        isCountInOn={isCountInOn}
+        onToggleMetronome={() => {
+          setIsMetronomeOn((prev) => {
+            const next = !prev;
+            audioEngine.setMetronome(next);
+            setStatusLine(next ? 'Metronome enabled.' : 'Metronome disabled.');
+            return next;
+          });
+        }}
+        onToggleCountIn={() => {
+          setIsCountInOn((prev) => {
+            const next = !prev;
+            audioEngine.setCountIn(next);
+            setStatusLine(next ? 'Count-in enabled.' : 'Count-in disabled.');
+            return next;
+          });
+        }}
+        onPlayPause={() => void togglePlayback()}
+        onStop={stopPlayback}
+        onRecordStub={() =>
+          setStatusLine('Record is stubbed for the MVP. Composition capture is coming next.')
         }
+        onExport={() => void runProjectAction('project:export')}
+        onOpenSettings={() => setSettingsOpen(true)}
       />
 
-      <div
-        className={`relative flex min-h-0 flex-1 pt-1 pb-2 ${
-          activeClip && activeClipTrack ? 'px-0' : 'px-2'
-        }`}
-      >
-        <div
-          className={`absolute top-0 h-px bg-gradient-to-r from-transparent via-white/8 to-transparent ${
-            activeClip && activeClipTrack ? 'inset-x-0' : 'inset-x-2'
-          }`}
-        />
-        
-        <div className="flex h-full w-full gap-0">
+      <div className="relative flex min-h-0 flex-1">
+        <div className="flex h-full w-full min-w-0">
           {isLibraryOpen && (
             <>
               <LibraryPanel
@@ -797,64 +639,62 @@ export default function App() {
             </>
           )}
 
+          <TrackSidebar project={currentProject} onAddTrack={(request) => void addTrack(request)} />
+
           <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-            {activeClip && activeClipTrack && currentProject ? (
-              <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-                <ClipEditorPanel
-                  clip={activeClip}
-                  isPreviewPlaying={
-                    Boolean(
-                      currentProject &&
-                        activeClip.id === audioState.clipPreviewClipId &&
-                        audioState.isPlaying
-                    )
-                  }
-                  onClose={() => {
-                    if (audioState.clipPreviewClipId) {
-                      stopPlayback();
-                    }
-                    closeClipEditor();
-                  }}
-                  onPlayClipPreview={() =>
-                    void toggleClipEditorPlayback(currentProject, activeClipTrack, activeClip)
-                  }
-                  playDisabled={
-                    !currentProject ||
-                    isGenerating ||
-                    filterValidNotes(activeClip.notes).length === 0
-                  }
-                  playTitle={
-                    filterValidNotes(activeClip.notes).length === 0
-                      ? 'Add at least one note in this clip to hear it.'
-                      : 'Play this clip in isolation (this track’s instrument only)'
-                  }
-                  onUpdateNotes={(notes, opts) => handleUpdateClipNotes(activeClipTrack.id, activeClip.id, notes, opts)}
-                  onSelectTargetTrack={selectEditorTargetTrack}
-                  timeSignature={currentProject.timeSignature ?? '4/4'}
-                  track={activeClipTrack}
-                  currentKey={currentProject.key}
-                  tracksForPicker={currentProject.tracks
-                    .filter(shouldDisplayTrack)
-                    .filter((t) => getTrackClips(t).length > 0)}
-                />
-              </div>
-            ) : (
-              <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+            <Group orientation="vertical" className="h-full w-full" id="studio-split">
+              <Panel id="arrangement" defaultSize={58} minSize={28} className="min-h-0">
                 <TimelinePanel
+                  hideTrackHeaders
+                  compactChrome
                   selectedClipIds={selectedClipIds}
                   currentPlayhead={audioState.currentPlayhead}
                   headerAction={
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-1.5">
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => useLibraryStore.getState().toggleLibrary()}
+                        title={isLibraryOpen ? 'Close Library' : 'Open Library'}
+                        className={`size-7 rounded-md px-0 ${isLibraryOpen ? 'bg-white/[0.1]' : 'bg-black/20'}`}
+                      >
+                        <Library className={`size-3.5 ${isLibraryOpen ? 'text-accent' : ''}`} />
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        onClick={() =>
+                          setToolsMode((prev) => (prev === 'chord' ? null : 'chord'))
+                        }
+                        title="Chord assistant"
+                        className={`size-7 rounded-md px-0 ${toolsMode === 'chord' ? 'bg-white/[0.1]' : 'bg-black/20'}`}
+                      >
+                        <Guitar className={`size-3.5 ${toolsMode === 'chord' ? 'text-accent' : ''}`} />
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        onClick={() =>
+                          setToolsMode((prev) => (prev === 'drum' ? null : 'drum'))
+                        }
+                        title="Drum machine"
+                        className={`size-7 rounded-md px-0 ${toolsMode === 'drum' ? 'bg-white/[0.1]' : 'bg-black/20'}`}
+                      >
+                        <Drum className={`size-3.5 ${toolsMode === 'drum' ? 'text-accent' : ''}`} />
+                      </Button>
                       {!isCopilotOpen && (
                         <Button
                           type="button"
                           variant="secondary"
                           size="sm"
                           onClick={() => setCopilotOpen(true)}
-                          className="h-8 rounded-[6px] border-white/8 bg-black/12 px-3 text-[10px] uppercase tracking-[0.18em] text-foreground/88"
+                          className="h-7 rounded-md border-white/8 bg-black/12 px-2.5 text-[10px] uppercase tracking-[0.14em] text-foreground/88"
                         >
-                          <MessageSquarePlus className="size-3.5 text-[#4d9bff]" />
-                          Prompt
+                          <MessageSquarePlus className="mr-1 size-3.5 text-emerald-400" />
+                          Copilot
                         </Button>
                       )}
                     </div>
@@ -880,6 +720,9 @@ export default function App() {
                     } else {
                       selectOneClip(clipId, trackId ?? null);
                     }
+                    if (clipId && trackId) {
+                      openClipEditor(clipId, trackId);
+                    }
                   }}
                   onSeek={seekPlayback}
                   onSplitClip={handleSplitClip}
@@ -888,11 +731,47 @@ export default function App() {
                     setStatusLine('Describe the project you want to generate in the prompt panel.');
                   }}
                 />
-              </div>
-            )}
+              </Panel>
+              <Separator className="group flex h-1.5 items-center justify-center bg-[#101012] data-[resize-handle-active]:bg-emerald-500/30">
+                <div className="resize-handle-vertical opacity-70" />
+              </Separator>
+              <Panel id="editor" defaultSize={42} minSize={22} className="min-h-0">
+                <EditorDock
+                  project={currentProject}
+                  audioState={audioState}
+                  activeClip={activeClip}
+                  activeClipTrack={activeClipTrack}
+                  onUpdateNotes={handleUpdateClipNotes}
+                  onSelectTargetTrack={selectEditorTargetTrack}
+                  onPlayClipPreview={() => {
+                    if (currentProject && activeClip && activeClipTrack) {
+                      void toggleClipEditorPlayback(currentProject, activeClipTrack, activeClip);
+                    }
+                  }}
+                  playDisabled={
+                    !currentProject ||
+                    isGenerating ||
+                    !activeClip ||
+                    filterValidNotes(activeClip.notes).length === 0
+                  }
+                  playTitle={
+                    !activeClip || filterValidNotes(activeClip.notes).length === 0
+                      ? 'Add at least one note in this clip to hear it.'
+                      : 'Play this clip in isolation (this track’s instrument only)'
+                  }
+                  isPreviewPlaying={Boolean(
+                    currentProject &&
+                      activeClip &&
+                      activeClip.id === audioState.clipPreviewClipId &&
+                      audioState.isPlaying
+                  )}
+                  updateProject={updateProject}
+                />
+              </Panel>
+            </Group>
           </div>
 
-          {toolsMode !== null && !(activeClip && activeClipTrack) && (
+          {toolsMode !== null && (
             <>
               <div className="h-full w-px bg-[var(--panel-divider)]" />
               <div className="flex h-full w-[min(320px,40vw)] shrink-0 flex-col overflow-hidden border-l border-white/6 bg-[#14161b]">
@@ -913,29 +792,32 @@ export default function App() {
             </>
           )}
 
-          <div className="h-full w-px bg-[var(--panel-divider)]" />
-
           {isCopilotOpen && (
-            <div className="flex h-full w-[360px] shrink-0 flex-col">
-              <AiChatPanel
-                draft={draft}
-                generationStage={generationStage}
-                isBusy={isBusy}
-                isGenerating={isGenerating}
-                lastAIResponse={lastAIResponse}
-                messages={messages}
-                currentProject={currentProject}
-                onClose={() => setCopilotOpen(false)}
-                onDraftChange={setDraft}
-                onRegenerate={regenerateLastPrompt}
-                onSend={sendChatMessage}
-                onRetryPrompt={sendMutationPrompt}
-                {...(currentProject?.name ? { projectName: currentProject.name } : {})}
-              />
-            </div>
+            <>
+              <div className="h-full w-px bg-[var(--panel-divider)]" />
+              <div className="flex h-full w-[320px] shrink-0 flex-col">
+                <AiChatPanel
+                  draft={draft}
+                  generationStage={generationStage}
+                  isBusy={isBusy}
+                  isGenerating={isGenerating}
+                  lastAIResponse={lastAIResponse}
+                  messages={messages}
+                  currentProject={currentProject}
+                  onClose={() => setCopilotOpen(false)}
+                  onDraftChange={setDraft}
+                  onRegenerate={regenerateLastPrompt}
+                  onSend={sendChatMessage}
+                  onRetryPrompt={sendMutationPrompt}
+                  {...(currentProject?.name ? { projectName: currentProject.name } : {})}
+                />
+              </div>
+            </>
           )}
         </div>
       </div>
+
+      <StatusBar statusLine={statusLine} />
 
       {isProjectBrowserOpen && (
         <ProjectBrowserModal
