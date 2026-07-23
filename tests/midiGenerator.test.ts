@@ -4,6 +4,8 @@ import { buildSongIntent } from '../src/core-music/song-brain/SongBrain';
 import { generateSong } from '../src/core-music/generator/SongGenerator';
 import { generateSongFromParams, generateTrackRange, regenerateFromIntent } from '../src/core-music/bridge/generationService';
 import { genSongToMusicProject } from '../src/core-music/bridge/adapter';
+import { buildFullSongHarmonicPlan } from '../src/core-music/harmony/HarmonicArchitect';
+import { generateSectionPhrases, buildMotifSignature, phrasesToNotes } from '../src/core-music/melody/MelodyArchitect';
 import { generateMidiPatch, applyMidiPatchWithStats } from '../src/services/midiGenerator';
 import type { MidiNoteEvent, Track } from '../src/common/types';
 
@@ -225,6 +227,110 @@ describe('Adapter', () => {
       expect(track.name).toBeTruthy();
       expect(track.type).toBeTruthy();
       expect(Array.isArray(track.clips)).toBe(true);
+    }
+  });
+
+  it('preserves gmProgram and resolves instrumentId (not generic synth for jazz sax)', () => {
+    const song = generateSong({ tempo: 120, key: 'C Major', genre: 'jazz', mood: 'chill', seed: 7 });
+    const project = genSongToMusicProject(song);
+    const sax = project.tracks.find((t) => t.name.toLowerCase().includes('sax') || t.gmProgram === 66);
+    expect(sax).toBeDefined();
+    expect(typeof sax!.gmProgram).toBe('number');
+    expect(sax!.instrumentId).toBeTruthy();
+    expect(sax!.instrumentId).not.toBe('synth_poly');
+    expect(sax!.type).not.toBe('melody');
+  });
+
+  it('maps pad tracks to pads type with a pad instrument', () => {
+    const song = generateSong({ tempo: 85, key: 'C Minor', genre: 'lofi', mood: 'chill', seed: 3 });
+    const project = genSongToMusicProject(song);
+    const pad = project.tracks.find((t) => t.name.toLowerCase().includes('pad'));
+    expect(pad).toBeDefined();
+    expect(pad!.type).toBe('pads');
+    expect(typeof pad!.gmProgram).toBe('number');
+    expect(pad!.instrumentId).toBeTruthy();
+  });
+});
+
+describe('Transition clips', () => {
+  it('places transition note onsets inside the audible clip window', () => {
+    const song = generateSong({ tempo: 100, key: 'C Major', genre: 'lofi', mood: 'chill', seed: 11 });
+    const drums = song.tracks.find((t) => t.type === 'drums');
+    expect(drums).toBeDefined();
+    const transClips = drums!.clips.filter((c) => c.sectionId?.startsWith('trans-'));
+    expect(transClips.length).toBeGreaterThan(0);
+
+    let crashCount = 0;
+    for (const clip of transClips) {
+      const clipStartBeat = (clip.startBar - 1) * 4;
+      const clipEndBeat = clipStartBeat + clip.length * 4;
+      for (const note of clip.notes) {
+        expect(note.startBeat).toBeGreaterThanOrEqual(clipStartBeat - 1e-6);
+        expect(note.startBeat).toBeLessThan(clipEndBeat - 1e-4);
+        if (note.pitch === 49) crashCount += 1;
+      }
+    }
+    // At least one transition type emits a crash that must remain audible
+    expect(crashCount).toBeGreaterThan(0);
+  });
+});
+
+describe('Chord-aware melody', () => {
+  it('lands strong-beat melody pitches on chord tones', () => {
+    const intent = buildSongIntent({ tempo: 90, key: 'C Major', genre: 'lofi', mood: 'chill', seed: 42 });
+    const harmonicPlans = buildFullSongHarmonicPlan(intent, 'test-token');
+    const section = intent.sections.find((s) => s.type === 'verse' || s.type === 'chorus') ?? intent.sections[0]!;
+    const plan = harmonicPlans.find((p) => p.sectionId === section.id)!;
+    expect(plan).toBeDefined();
+
+    const motif = buildMotifSignature(`melody-${section.id}-42`, 6);
+    const phrases = generateSectionPhrases(
+      section.type,
+      section.length,
+      motif,
+      60,
+      4,
+      intent.scale,
+      1,
+      'test-melody',
+      plan,
+    );
+    const notes = phrasesToNotes(phrases);
+    const strong = notes.filter((n) => {
+      const beatInBar = ((n.startBeat % 4) + 4) % 4;
+      return beatInBar < 0.05 || Math.abs(beatInBar - 2) < 0.05;
+    });
+    expect(strong.length).toBeGreaterThan(0);
+
+    let chordToneHits = 0;
+    for (const n of strong) {
+      const bar = Math.floor(n.startBeat / 4);
+      const chord = plan.progression.chords[bar] ?? plan.progression.chords[0];
+      if (!chord) continue;
+      const pcs = new Set(chord.chordNotes.map((p) => ((p % 12) + 12) % 12));
+      if (pcs.has(((n.pitch % 12) + 12) % 12)) chordToneHits += 1;
+    }
+    expect(chordToneHits / strong.length).toBeGreaterThanOrEqual(0.85);
+  });
+});
+
+describe('Full generate arrangement', () => {
+  it('uses generated arrangement matching clip section layout', () => {
+    const { project } = generateSongFromParams({
+      tempo: 100,
+      key: 'C Major',
+      genre: 'lofi',
+      mood: 'chill',
+      seed: 15,
+    });
+    expect(project.arrangement.length).toBeGreaterThan(0);
+    for (const section of project.arrangement) {
+      expect(section.startBar).toBeGreaterThan(0);
+      expect(section.length).toBeGreaterThan(0);
+      const hasClip = project.tracks.some((t) =>
+        (t.clips ?? []).some((c) => c.sectionId === section.id || c.startBar === section.startBar)
+      );
+      expect(hasClip).toBe(true);
     }
   });
 });

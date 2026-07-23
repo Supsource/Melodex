@@ -1,10 +1,9 @@
-import { generateSong } from '../generator/SongGenerator';
+import { generateSongFromIntent } from '../generator/SongGenerator';
 import { genSongToMusicProject } from './adapter';
 import { buildSongIntent } from '../song-brain/SongBrain';
 import type { SongIntent } from '../types';
 import { buildFullSongHarmonicPlan } from '../harmony/HarmonicArchitect';
 import { interpretNaturalLanguage, applyPatchToIntent } from '../patch/PatchEngine';
-import { generateSongFromIntent } from '../generator/SongGenerator';
 import { buildArrangementPlan, getActiveTracksForSection } from '../arrangement/ArrangementEngine';
 import { createGenToken } from '../prng';
 import { applySectionHumanization } from '../humanization/Microtiming';
@@ -44,16 +43,6 @@ export interface RegenerateFromIntentParams {
 }
 
 export function generateSongFromParams(params: GenerateSongParams) {
-  const song = generateSong({
-    tempo: params.tempo,
-    key: params.key,
-    genre: params.genre,
-    mood: params.mood,
-    seed: params.seed,
-    durationBars: params.durationBars,
-  });
-
-  const project = genSongToMusicProject(song, `${params.genre} Song`);
   const intent = buildSongIntent({
     tempo: params.tempo,
     key: params.key,
@@ -62,6 +51,9 @@ export function generateSongFromParams(params: GenerateSongParams) {
     seed: params.seed,
     durationBars: params.durationBars,
   });
+
+  const song = generateSongFromIntent(intent);
+  const project = genSongToMusicProject(song, `${params.genre} Song`);
 
   return {
     project,
@@ -175,6 +167,7 @@ function generateNotesForRole(
       const phrases = generateSectionPhrases(
         section.type, section.length, motif, basePitch, track.octave,
         intent.scale, track.densityMultiplier, `${token}:melody-${section.id}`,
+        harmonicPlan,
       );
       return notesToGenNotes(phrasesToNotes(phrases), track.channel, `${token}:melody-${section.id}`);
     }
@@ -193,6 +186,7 @@ function generateNotesForRole(
         const phrases = generateSectionPhrases(
           section.type, section.length, motif, basePitch, track.octave + 1,
           intent.scale, 0.3, `${token}:melody-${section.id}`,
+          harmonicPlan,
         );
         return notesToGenNotes(phrasesToNotes(phrases), track.channel, `${token}:melody-${section.id}`);
       }

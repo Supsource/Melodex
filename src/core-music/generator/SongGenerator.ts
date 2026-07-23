@@ -34,6 +34,22 @@ function notesToGenNotes(notes: PhraseNote[], channel: number, token?: string): 
   }));
 }
 
+/** Size a transition clip so every note onset falls inside the half-open clip window. */
+function transitionClipBounds(notes: GenNote[], fallbackStartBar: number): { startBar: number; length: number } {
+  if (notes.length === 0) {
+    return { startBar: Math.max(1, fallbackStartBar), length: 1 };
+  }
+  let minBeat = Infinity;
+  let maxBeat = -Infinity;
+  for (const n of notes) {
+    minBeat = Math.min(minBeat, n.startBeat);
+    maxBeat = Math.max(maxBeat, n.startBeat);
+  }
+  const startBar = Math.max(1, Math.floor(minBeat / 4) + 1);
+  const endBarExclusive = Math.floor(maxBeat / 4) + 2; // include the bar of the last onset
+  return { startBar, length: Math.max(1, endBarExclusive - startBar) };
+}
+
 // ---------------------------------------------------------------------------
 // Per-role generators — each uses the full context it needs
 // ---------------------------------------------------------------------------
@@ -45,6 +61,7 @@ function buildMelodyForSection(
   token: string,
   octave: number,
   densityMul: number,
+  harmonicPlan?: SectionHarmonyPlan,
 ): GenNote[] {
   const motifIdx = Math.floor(section.index / 2) % intent.motifs.length;
   const motifSeed = intent.motifs[motifIdx]?.seed ?? intent.seed;
@@ -61,6 +78,7 @@ function buildMelodyForSection(
     intent.scale,
     densityMul,
     `${token}:melody-${section.id}`,
+    harmonicPlan,
   );
   const allNotes = phrasesToNotes(phrases);
   return notesToGenNotes(allNotes, channel, `${token}:melody-${section.id}`);
@@ -221,7 +239,7 @@ export function generateSong(options: GenerateOptions): GenSong {
           break;
         }
         case 'melody': {
-          notes = buildMelodyForSection(section, intent, track.channel, token, track.octave, track.densityMultiplier);
+          notes = buildMelodyForSection(section, intent, track.channel, token, track.octave, track.densityMultiplier, harmonicPlan);
           break;
         }
         case 'texture': {
@@ -231,7 +249,7 @@ export function generateSong(options: GenerateOptions): GenSong {
         case 'fx': {
           // FX plays sparse melodic content in climactic sections
           if (section.dominantRole === 'climax' || section.dominantRole === 'release') {
-            notes = buildMelodyForSection(section, intent, track.channel, token, track.octave + 1, 0.3);
+            notes = buildMelodyForSection(section, intent, track.channel, token, track.octave + 1, 0.3, harmonicPlan);
           }
           break;
         }
@@ -310,16 +328,15 @@ export function generateSong(options: GenerateOptions): GenSong {
     const toSection = intent.sections.find(s => s.id === transition.toSection);
     if (!toSection) continue;
 
-    const transClip: GenClip = {
+    const { startBar, length } = transitionClipBounds(transNotes, toSection.startBar - 1);
+    drumsTrack.clips.push({
       trackId: drumsTrack.id,
       sectionId: `trans-${transition.id}`,
-      startBar: Math.max(1, toSection.startBar - 1),
-      length: 1,
+      startBar,
+      length,
       notes: transNotes,
       type: 'midi',
-    };
-
-    drumsTrack.clips.push(transClip);
+    });
   }
 
   return {
@@ -365,14 +382,14 @@ export function generateSongFromIntent(intent: SongIntent): GenSong {
           notes = buildChordsForSection(section, energy, harmonicPlan, intent, track.octave, track.channel, token);
           break;
         case 'melody':
-          notes = buildMelodyForSection(section, intent, track.channel, token, track.octave, track.densityMultiplier);
+          notes = buildMelodyForSection(section, intent, track.channel, token, track.octave, track.densityMultiplier, harmonicPlan);
           break;
         case 'texture':
           notes = buildTextureForSection(section, energy, harmonicPlan, intent, track.channel, token);
           break;
         case 'fx': {
           if (section.dominantRole === 'climax' || section.dominantRole === 'release') {
-            notes = buildMelodyForSection(section, intent, track.channel, token, track.octave + 1, 0.3);
+            notes = buildMelodyForSection(section, intent, track.channel, token, track.octave + 1, 0.3, harmonicPlan);
           }
           break;
         }
@@ -429,11 +446,12 @@ export function generateSongFromIntent(intent: SongIntent): GenSong {
     if (!drumsTrack) continue;
     const toSection = intent.sections.find(s => s.id === transition.toSection);
     if (!toSection) continue;
+    const { startBar, length } = transitionClipBounds(transNotes, toSection.startBar - 1);
     drumsTrack.clips.push({
       trackId: drumsTrack.id,
       sectionId: `trans-${transition.id}`,
-      startBar: Math.max(1, toSection.startBar - 1),
-      length: 1,
+      startBar,
+      length,
       notes: transNotes,
       type: 'midi',
     });

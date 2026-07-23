@@ -72,10 +72,10 @@ function generateBuildup(from: SectionIntent, to: SectionIntent, scale: number[]
     });
   }
 
-  // Impact crash at section boundary
+  // Impact crash just before the next section downbeat (half-open clip window)
   notes.push({
     pitch: 49, // crash
-    startBeat: to.startBar * 4 - 4,
+    startBeat: to.startBar * 4 - 4 - 0.01,
     duration: 2.0,
     velocity: 0.95,
   });
@@ -171,10 +171,10 @@ function generateFill(from: SectionIntent, to: SectionIntent, scale: number[], s
     });
   }
 
-  // Crash on downbeat
+  // Crash just before the next section downbeat (half-open clip window)
   notes.push({
     pitch: 49,
-    startBeat: to.startBar * 4 - 4,
+    startBeat: to.startBar * 4 - 4 - 0.01,
     duration: 1.5,
     velocity: 0.88,
   });
@@ -196,7 +196,8 @@ function generateFill(from: SectionIntent, to: SectionIntent, scale: number[], s
 
 function generateDrop(from: SectionIntent, to: SectionIntent, scale: number[], seed: string): PhraseNote[] {
   const notes: PhraseNote[] = [];
-  const dropBeat = to.startBar * 4 - 4;
+  // Place impact just before the section downbeat so it survives half-open clip windows
+  const dropBeat = to.startBar * 4 - 4 - 0.01;
 
   // Silence/tension in the bar before (no notes in first 3 beats)
 
@@ -281,10 +282,10 @@ function generateCut(from: SectionIntent, to: SectionIntent, scale: number[], se
   const notes: PhraseNote[] = [];
 
   if (to.energy > 0.5) {
-    // Just a crash cymbal to mark the boundary
+    // Crash just before the section downbeat (half-open clip window)
     notes.push({
       pitch: 49,
-      startBeat: to.startBar * 4 - 4,
+      startBeat: to.startBar * 4 - 4 - 0.01,
       duration: 1.5,
       velocity: 0.7 + to.energy * 0.2,
     });

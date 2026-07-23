@@ -121,7 +121,6 @@ export function generateProjectMidi(
 
   const fullResult = {
     ...(result as unknown as MusicProject),
-    arrangement: project.arrangement,
     metadata: {
       ...(project.metadata ?? {}),
       coreMusicIntent: intent as unknown as Record<string, unknown>,
@@ -155,7 +154,6 @@ export function generateSongStructure(
 
   const fullResult = {
     ...(result as unknown as MusicProject),
-    arrangement: project.arrangement,
     metadata: {
       ...(project.metadata ?? {}),
       coreMusicIntent: intent as unknown as Record<string, unknown>,
@@ -252,13 +250,15 @@ function normalizePatchRange(range: unknown): MidiPatchRange | undefined {
 
 function normalizePatchVelocityDelta(changes: Record<string, unknown>, track: Track): number {
   if (typeof changes.velocityDelta === 'number' && Number.isFinite(changes.velocityDelta)) {
-    return changes.velocityDelta;
+    // Accept 0–1 deltas from NL patches and scale to MIDI 1–127
+    const d = changes.velocityDelta;
+    return Math.abs(d) <= 1 ? Math.round(d * 127) : d;
   }
   if (track.type === 'drums' || track.type === 'percussion') {
-    if (changes.punchier === true || changes.operation === 'punchier') return 0.14;
+    if (changes.punchier === true || changes.operation === 'punchier') return Math.round(0.14 * 127);
     if (typeof changes.intensity === 'number' && Number.isFinite(changes.intensity)) {
       const current = typeof track.midiData?.intensity === 'number' ? track.midiData.intensity : 0.72;
-      return (changes.intensity - current) * 0.24;
+      return Math.round((changes.intensity - current) * 0.24 * 127);
     }
   }
   return 0;

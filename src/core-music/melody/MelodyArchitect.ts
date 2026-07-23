@@ -1,4 +1,4 @@
-import type { SongIntent, Phrase, PhraseNote, ContourType, MotifSignature } from '../types';
+import type { SongIntent, Phrase, PhraseNote, ContourType, MotifSignature, SectionHarmonyPlan } from '../types';
 import { deterministicInt, deterministicPick, deterministicUnit, deterministicRange } from '../prng';
 
 // ---------------------------------------------------------------------------
@@ -86,6 +86,38 @@ function snapToScale(pitch: number, scale: number[]): number {
   return octave * 12 + closest;
 }
 
+/** Snap pitch to nearest chord tone (preferring root/3rd/5th pitch classes). */
+function snapToChordTone(pitch: number, chordNotes: number[]): number {
+  if (chordNotes.length === 0) return pitch;
+  const pcs = [...new Set(chordNotes.map((n) => ((n % 12) + 12) % 12))];
+  const pc = ((pitch % 12) + 12) % 12;
+  const octave = Math.floor(pitch / 12);
+  if (pcs.includes(pc)) return pitch;
+
+  let closest = pcs[0] ?? 0;
+  let minDist = 12;
+  for (const c of pcs) {
+    const dist = Math.min(Math.abs(pc - c), 12 - Math.abs(pc - c));
+    if (dist < minDist) {
+      minDist = dist;
+      closest = c;
+    }
+  }
+  return octave * 12 + closest;
+}
+
+function isStrongBeat(beatInSection: number): boolean {
+  const beatInBar = ((beatInSection % 4) + 4) % 4;
+  return beatInBar < 0.01 || Math.abs(beatInBar - 2) < 0.01;
+}
+
+function chordNotesAtBeat(harmonicPlan: SectionHarmonyPlan | undefined, beatInSection: number): number[] {
+  if (!harmonicPlan) return [];
+  const bar = Math.max(0, Math.floor(beatInSection / 4));
+  const chord = harmonicPlan.progression.chords[bar] ?? harmonicPlan.progression.chords[0];
+  return chord?.chordNotes ?? [];
+}
+
 // ---------------------------------------------------------------------------
 // Phrase breathing — intelligent rests between musical ideas
 // ---------------------------------------------------------------------------
@@ -111,6 +143,7 @@ function buildMusicalPhrase(
   energy: number,
   phraseBeats: number,
   seed: string,
+  harmonicPlan?: SectionHarmonyPlan,
 ): Phrase {
   const notes: PhraseNote[] = [];
   let currentBeat = startBeat;
@@ -160,7 +193,15 @@ function buildMusicalPhrase(
     if (currentPitch < 48) currentPitch = 48 + (currentPitch % 12);
     if (currentPitch > 84) currentPitch = 72 + (currentPitch % 12);
 
-    const snapped = snapToScale(currentPitch, scale);
+    let snapped = snapToScale(currentPitch, scale);
+    // Strong beats prefer chord tones so melody agrees with harmony
+    if (isStrongBeat(currentBeat)) {
+      const chordNotes = chordNotesAtBeat(harmonicPlan, currentBeat);
+      if (chordNotes.length > 0) {
+        snapped = snapToChordTone(snapped, chordNotes);
+      }
+    }
+    currentPitch = snapped;
 
     // Velocity with phrase-level dynamics
     const phraseArc = Math.sin(phase * Math.PI); // natural phrase arc
@@ -194,9 +235,18 @@ function buildMusicalPhrase(
 // Call and response — musical conversation
 // ---------------------------------------------------------------------------
 
-function generateCallPhrase(motif: MotifSignature, basePitch: number, startBeat: number, scale: number[], energy: number, phraseBeats: number, seed: string): Phrase {
+function generateCallPhrase(
+  motif: MotifSignature,
+  basePitch: number,
+  startBeat: number,
+  scale: number[],
+  energy: number,
+  phraseBeats: number,
+  seed: string,
+  harmonicPlan?: SectionHarmonyPlan,
+): Phrase {
   const contour = deterministicPick(`${seed}:call-contour`, ['ascending', 'arch', 'wave'] as ContourType[]);
-  return buildMusicalPhrase(motif, basePitch, startBeat, contour, scale, energy, phraseBeats, `${seed}:call`);
+  return buildMusicalPhrase(motif, basePitch, startBeat, contour, scale, energy, phraseBeats, `${seed}:call`, harmonicPlan);
 }
 
 function generateResponsePhrase(
@@ -207,7 +257,8 @@ function generateResponsePhrase(
   scale: number[],
   energy: number,
   phraseBeats: number,
-  seed: string
+  seed: string,
+  harmonicPlan?: SectionHarmonyPlan,
 ): Phrase {
   // Response typically descends or mirrors the call
   const contour = deterministicPick(`${seed}:resp-contour`, ['descending', 'arch', 'wave'] as ContourType[]);
@@ -227,7 +278,7 @@ function generateResponsePhrase(
 
   // Response resolves toward the tonic
   const resolveOffset = deterministicPick(`${seed}:resolve`, [0, -2, 2]);
-  return buildMusicalPhrase(responseMotif, basePitch + resolveOffset, startBeat, contour, scale, energy, phraseBeats, `${seed}:resp`);
+  return buildMusicalPhrase(responseMotif, basePitch + resolveOffset, startBeat, contour, scale, energy, phraseBeats, `${seed}:resp`, harmonicPlan);
 }
 
 // ---------------------------------------------------------------------------
@@ -336,6 +387,7 @@ export function generateSectionPhrases(
   scale: number[],
   densityMul: number,
   seed: string,
+  harmonicPlan?: SectionHarmonyPlan,
 ): Phrase[] {
   const phrases: Phrase[] = [];
   const octaveOffset = SECTION_OCTAVE_OFFSETS[sectionType] ?? 0;
@@ -369,7 +421,7 @@ export function generateSectionPhrases(
 
     if (isCall) {
       const phrase = generateCallPhrase(
-        adjustedMotif, actualBase + 12 * octave, currentBeat, scale, energy, phraseBeats, `${seed}:call-${phraseIndex}`
+        adjustedMotif, actualBase + 12 * octave, currentBeat, scale, energy, phraseBeats, `${seed}:call-${phraseIndex}`, harmonicPlan
       );
       phrases.push(phrase);
       currentBeat += phraseBeats;
@@ -377,13 +429,13 @@ export function generateSectionPhrases(
       const callPhrase = phrases[phrases.length - 1];
       if (callPhrase) {
         const phrase = generateResponsePhrase(
-          callPhrase, adjustedMotif, actualBase + 12 * octave, currentBeat, scale, energy, phraseBeats, `${seed}:resp-${phraseIndex}`
+          callPhrase, adjustedMotif, actualBase + 12 * octave, currentBeat, scale, energy, phraseBeats, `${seed}:resp-${phraseIndex}`, harmonicPlan
         );
         phrases.push(phrase);
         currentBeat += phraseBeats;
       } else {
         const phrase = generateCallPhrase(
-          adjustedMotif, actualBase + 12 * octave, currentBeat, scale, energy, phraseBeats, `${seed}:fb-${phraseIndex}`
+          adjustedMotif, actualBase + 12 * octave, currentBeat, scale, energy, phraseBeats, `${seed}:fb-${phraseIndex}`, harmonicPlan
         );
         phrases.push(phrase);
         currentBeat += phraseBeats;
