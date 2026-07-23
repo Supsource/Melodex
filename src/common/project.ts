@@ -27,7 +27,12 @@ function migrateRawNote(raw: unknown, clipStartBar: number, defaultChannel: numb
     return null;
   }
   const idRaw = raw.id;
-  const id = typeof idRaw === 'string' && idRaw.length > 0 ? idRaw.slice(0, 16) : `nte_${Math.random().toString(36).slice(2, 10)}`;
+  // Keep full ids — truncating to 16 chars collided heavily once generation used
+  // tokens like `${seed}:${trackId}-note-${i}` / transition ids (React duplicate keys).
+  const id =
+    typeof idRaw === 'string' && idRaw.length > 0
+      ? idRaw.slice(0, 128)
+      : `nte_${Math.random().toString(36).slice(2, 10)}`;
   const pitch =
     typeof raw.pitch === 'number' && Number.isFinite(raw.pitch)
       ? Math.round(raw.pitch)
