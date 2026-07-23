@@ -2,20 +2,23 @@
 @import "tailwindcss";
 
 :root {
-  --background: #0f1012;
+  --background: #121214;
   --foreground: #eceef0;
-  --surface: #1a1c1f;
-  --surface-elevated: #26292d;
-  --border: rgba(255, 255, 255, 0.09);
-  --muted: rgba(255, 255, 255, 0.045);
-  --muted-foreground: rgba(255, 255, 255, 0.44);
-  --accent: #88d26a;
+  --surface: #1e1e22;
+  --surface-elevated: #26262b;
+  --border: rgba(255, 255, 255, 0.08);
+  --muted: rgba(255, 255, 255, 0.04);
+  --muted-foreground: rgba(255, 255, 255, 0.45);
+  --accent: #5ecf6a;
   --accent-secondary: #a6adb7;
+  --danger: #e25555;
+  --studio-rail: #1a1a1e;
+  --studio-chrome: #161618;
   /* Arrangement timeline (flat, neutral) */
-  --timeline-arrangement-bg: #121418;
-  --timeline-track-well: #0e1115;
-  --timeline-header-column: #15181d;
-  --timeline-grid-bg: #0f1216;
+  --timeline-arrangement-bg: #121214;
+  --timeline-track-well: #0e0e10;
+  --timeline-header-column: #1a1a1e;
+  --timeline-grid-bg: #0e0e10;
   --timeline-border-subtle: rgba(255, 255, 255, 0.06);
   --timeline-section-intro: rgba(148, 163, 184, 0.08);
   --timeline-section-verse: rgba(96, 130, 170, 0.08);
@@ -25,8 +28,7 @@
   --timeline-section-build: rgba(200, 150, 110, 0.07);
   --timeline-section-break: rgba(100, 150, 180, 0.07);
   --timeline-waveform-line: rgba(255, 255, 255, 0.32);
-  --success: #7fe07d;
-  --danger: #d96666;
+  --success: #5ecf6a;
   --font-sans: "Space Grotesk Variable", ui-sans-serif, system-ui, sans-serif;
   --font-display: "Space Grotesk Variable", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "JetBrains Mono Variable", ui-monospace, monospace;
@@ -61,8 +63,7 @@ body {
   margin: 0;
   overflow: hidden;
   color: var(--foreground);
-  background:
-    linear-gradient(180deg, #1a1c1f 0%, #111214 8%, #0b0c0e 100%);
+  background: #121214;
   font-family: var(--font-sans);
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
@@ -197,8 +198,18 @@ textarea {
 }
 
 :root {
-  --panel-bg: rgba(17, 19, 23, 0.95);
-  --panel-divider: rgba(255, 255, 255, 0.06);
+  --panel-bg: #1e1e22;
+  --panel-divider: rgba(255, 255, 255, 0.07);
+}
+
+.studio-panel {
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+
+.bbt-display {
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.04em;
 }
 
 html,
