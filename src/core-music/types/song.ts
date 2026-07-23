@@ -36,6 +36,10 @@ export interface InstrumentRole {
   role: 'melody' | 'harmony' | 'bass' | 'rhythm' | 'texture' | 'fx';
   octave: number;
   densityMultiplier: number;
+  /** 0 = foundation, 1 = color, 2 = accent */
+  priority: number;
+  /** Entry order within the same role / tier */
+  layerIndex: number;
 }
 
 export interface MotifIntent {
