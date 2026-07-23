@@ -171,165 +171,322 @@ function parseKey(key: string): { tonic: number; isMinor: boolean; scale: number
 }
 
 // ---------------------------------------------------------------------------
-// Genre-specific instrument palettes — significantly expanded
+// Genre-specific instrument palettes — 20+ instruments in foundation/color/accent tiers
 // ---------------------------------------------------------------------------
 
+type PaletteInst = {
+  type: string;
+  name: string;
+  gm: number;
+  role: InstrumentRole['role'];
+  octave: number;
+  density: number;
+};
+
 const GENRE_INSTRUMENT_PALETTES: Record<string, {
-  core: { type: string; name: string; gm: number; role: InstrumentRole['role']; octave: number; density: number }[];
-  optional: { type: string; name: string; gm: number; role: InstrumentRole['role']; octave: number; density: number }[];
+  foundation: PaletteInst[];
+  color: PaletteInst[];
+  accent: PaletteInst[];
 }> = {
   lofi: {
-    core: [
-      { type: 'drums', name: 'Drums', gm: 0, role: 'rhythm', octave: 3, density: 1.0 },
-      { type: 'bass', name: 'Bass', gm: 33, role: 'bass', octave: 2, density: 1.0 },
-      { type: 'piano', name: 'Electric Piano', gm: 4, role: 'harmony', octave: 3, density: 0.8 },
-      { type: 'melody', name: 'Synth Lead', gm: 81, role: 'melody', octave: 4, density: 0.7 },
-      { type: 'pad', name: 'Warm Pad', gm: 89, role: 'texture', octave: 3, density: 0.4 },
+    foundation: [
+      { type: 'drums', name: 'Lo-Fi Drums', gm: 0, role: 'rhythm', octave: 3, density: 1.0 },
+      { type: 'perc', name: 'Shaker', gm: 116, role: 'rhythm', octave: 3, density: 0.55 },
+      { type: 'bass', name: 'Warm Bass', gm: 33, role: 'bass', octave: 2, density: 1.0 },
+      { type: 'sub_bass', name: 'Sub Bass', gm: 38, role: 'bass', octave: 1, density: 0.7 },
+      { type: 'piano', name: 'Electric Piano', gm: 4, role: 'harmony', octave: 3, density: 0.85 },
+      { type: 'guitar', name: 'Nylon Guitar', gm: 24, role: 'harmony', octave: 3, density: 0.55 },
+      { type: 'pad', name: 'Warm Pad', gm: 89, role: 'texture', octave: 3, density: 0.45 },
     ],
-    optional: [
-      { type: 'guitar', name: 'Nylon Guitar', gm: 24, role: 'harmony', octave: 3, density: 0.5 },
-      { type: 'strings', name: 'Strings', gm: 49, role: 'texture', octave: 3, density: 0.3 },
+    color: [
+      { type: 'melody', name: 'Soft Lead', gm: 81, role: 'melody', octave: 4, density: 0.65 },
+      { type: 'strings', name: 'Soft Strings', gm: 49, role: 'texture', octave: 3, density: 0.35 },
       { type: 'vibes', name: 'Vibraphone', gm: 11, role: 'melody', octave: 4, density: 0.4 },
+      { type: 'bell', name: 'Bell', gm: 14, role: 'melody', octave: 5, density: 0.3 },
+      { type: 'flute', name: 'Flute', gm: 73, role: 'melody', octave: 4, density: 0.4 },
+      { type: 'texture2', name: 'Tape Atmosphere', gm: 99, role: 'texture', octave: 3, density: 0.25 },
+      { type: 'organ', name: 'Soft Organ', gm: 16, role: 'harmony', octave: 3, density: 0.35 },
+      { type: 'pluck', name: 'Pluck', gm: 11, role: 'harmony', octave: 4, density: 0.4 },
+      { type: 'choir_pad', name: 'Soft Choir', gm: 52, role: 'texture', octave: 3, density: 0.3 },
+    ],
+    accent: [
       { type: 'fx', name: 'Vinyl Crackle', gm: 100, role: 'fx', octave: 4, density: 0.15 },
+      { type: 'arp', name: 'Arp Bells', gm: 98, role: 'texture', octave: 5, density: 0.35 },
+      { type: 'brass', name: 'Muted Brass', gm: 59, role: 'texture', octave: 3, density: 0.25 },
+      { type: 'woodwind', name: 'Clarinet', gm: 71, role: 'melody', octave: 4, density: 0.3 },
+      { type: 'riser', name: 'Soft Riser', gm: 99, role: 'fx', octave: 4, density: 0.2 },
+      { type: 'kick', name: 'Side Perc', gm: 0, role: 'rhythm', octave: 3, density: 0.4 },
+      { type: 'acoustic_guitar', name: 'Acoustic Strum', gm: 25, role: 'harmony', octave: 3, density: 0.4 },
     ],
   },
   hiphop: {
-    core: [
+    foundation: [
       { type: 'drums', name: '808 Kit', gm: 0, role: 'rhythm', octave: 3, density: 1.2 },
+      { type: 'clap', name: 'Claps', gm: 0, role: 'rhythm', octave: 3, density: 0.7 },
       { type: 'bass', name: '808 Bass', gm: 39, role: 'bass', octave: 1, density: 1.0 },
-      { type: 'piano', name: 'Piano', gm: 0, role: 'harmony', octave: 3, density: 0.8 },
-      { type: 'melody', name: 'Flute Lead', gm: 73, role: 'melody', octave: 4, density: 0.7 },
-      { type: 'pad', name: 'Dark Pad', gm: 91, role: 'texture', octave: 3, density: 0.35 },
+      { type: 'sub_bass', name: 'Sub', gm: 38, role: 'bass', octave: 1, density: 0.8 },
+      { type: 'piano', name: 'Keys', gm: 0, role: 'harmony', octave: 3, density: 0.8 },
+      { type: 'pad', name: 'Dark Pad', gm: 91, role: 'texture', octave: 3, density: 0.4 },
+      { type: 'melody', name: 'Flute Lead', gm: 73, role: 'melody', octave: 4, density: 0.65 },
     ],
-    optional: [
+    color: [
       { type: 'strings', name: 'Strings', gm: 49, role: 'texture', octave: 4, density: 0.4 },
       { type: 'bell', name: 'Bell', gm: 14, role: 'melody', octave: 5, density: 0.3 },
-      { type: 'fx', name: 'FX', gm: 100, role: 'fx', octave: 4, density: 0.2 },
+      { type: 'pluck', name: 'Plucky Lead', gm: 80, role: 'harmony', octave: 4, density: 0.45 },
+      { type: 'organ', name: 'Organ', gm: 16, role: 'harmony', octave: 3, density: 0.35 },
+      { type: 'guitar', name: 'Clean Guitar', gm: 27, role: 'harmony', octave: 3, density: 0.4 },
+      { type: 'choir_pad', name: 'Choir Pad', gm: 52, role: 'texture', octave: 3, density: 0.3 },
+      { type: 'texture2', name: 'Atmosphere', gm: 99, role: 'texture', octave: 3, density: 0.25 },
+      { type: 'vibes', name: 'Vibes', gm: 11, role: 'melody', octave: 4, density: 0.35 },
+      { type: 'lead', name: 'Trap Lead', gm: 81, role: 'melody', octave: 5, density: 0.5 },
+    ],
+    accent: [
+      { type: 'fx', name: 'FX Hits', gm: 100, role: 'fx', octave: 4, density: 0.2 },
+      { type: 'riser', name: 'Riser', gm: 99, role: 'fx', octave: 4, density: 0.25 },
+      { type: 'brass', name: 'Horn Stab', gm: 61, role: 'texture', octave: 3, density: 0.3 },
+      { type: 'vocal', name: 'Vocal Chop', gm: 54, role: 'melody', octave: 4, density: 0.3 },
+      { type: 'arp', name: 'Arp', gm: 81, role: 'texture', octave: 4, density: 0.4 },
+      { type: 'perc', name: 'Perc Loop', gm: 116, role: 'rhythm', octave: 3, density: 0.5 },
+      { type: 'hihat', name: 'Open Hats', gm: 0, role: 'rhythm', octave: 3, density: 0.55 },
     ],
   },
   edm: {
-    core: [
+    foundation: [
       { type: 'drums', name: 'EDM Kit', gm: 0, role: 'rhythm', octave: 3, density: 1.3 },
+      { type: 'kick', name: 'Kick Layer', gm: 0, role: 'rhythm', octave: 3, density: 1.0 },
       { type: 'bass', name: 'Synth Bass', gm: 39, role: 'bass', octave: 1, density: 1.0 },
-      { type: 'lead', name: 'Supersaw Lead', gm: 81, role: 'melody', octave: 5, density: 0.8 },
-      { type: 'pad', name: 'Supersaw Pad', gm: 91, role: 'harmony', octave: 3, density: 0.7 },
-      { type: 'pluck', name: 'Pluck Synth', gm: 80, role: 'harmony', octave: 4, density: 0.6 },
+      { type: 'sub_bass', name: 'Sub Bass', gm: 38, role: 'bass', octave: 1, density: 0.9 },
+      { type: 'lead', name: 'Supersaw Lead', gm: 81, role: 'melody', octave: 5, density: 0.85 },
+      { type: 'pad', name: 'Supersaw Pad', gm: 91, role: 'harmony', octave: 3, density: 0.75 },
+      { type: 'pluck', name: 'Pluck Synth', gm: 80, role: 'harmony', octave: 4, density: 0.65 },
     ],
-    optional: [
-      { type: 'arp', name: 'Arpeggio', gm: 81, role: 'texture', octave: 4, density: 0.5 },
-      { type: 'fx', name: 'Risers/Impacts', gm: 100, role: 'fx', octave: 4, density: 0.25 },
-      { type: 'vocal', name: 'Vocal Chops', gm: 54, role: 'melody', octave: 4, density: 0.3 },
+    color: [
+      { type: 'arp', name: 'Arpeggio', gm: 81, role: 'texture', octave: 4, density: 0.55 },
+      { type: 'melody', name: 'Square Lead', gm: 80, role: 'melody', octave: 5, density: 0.5 },
+      { type: 'texture2', name: 'Sidechain Pad', gm: 89, role: 'texture', octave: 3, density: 0.45 },
+      { type: 'choir_pad', name: 'Vocal Pad', gm: 91, role: 'texture', octave: 3, density: 0.35 },
+      { type: 'bell', name: 'Festival Bell', gm: 98, role: 'melody', octave: 5, density: 0.35 },
+      { type: 'piano', name: 'Stab Piano', gm: 0, role: 'harmony', octave: 4, density: 0.4 },
+      { type: 'strings', name: 'Synth Strings', gm: 50, role: 'texture', octave: 3, density: 0.4 },
+      { type: 'organ', name: 'Trance Organ', gm: 17, role: 'harmony', octave: 3, density: 0.35 },
+      { type: 'vocal', name: 'Vocal Chops', gm: 54, role: 'melody', octave: 4, density: 0.35 },
+    ],
+    accent: [
+      { type: 'fx', name: 'Risers/Impacts', gm: 100, role: 'fx', octave: 4, density: 0.3 },
+      { type: 'riser', name: 'Noise Riser', gm: 99, role: 'fx', octave: 4, density: 0.35 },
+      { type: 'impact', name: 'Impact', gm: 116, role: 'fx', octave: 3, density: 0.25 },
+      { type: 'brass', name: 'Synth Brass', gm: 62, role: 'texture', octave: 3, density: 0.35 },
+      { type: 'hihat', name: 'Hat Layer', gm: 0, role: 'rhythm', octave: 3, density: 0.6 },
+      { type: 'snare', name: 'Snare Build', gm: 0, role: 'rhythm', octave: 3, density: 0.5 },
+      { type: 'clap', name: 'Clap Layer', gm: 0, role: 'rhythm', octave: 3, density: 0.45 },
     ],
   },
   cinematic: {
-    core: [
-      { type: 'drums', name: 'Orchestral Percussion', gm: 0, role: 'rhythm', octave: 3, density: 0.8 },
+    foundation: [
+      { type: 'drums', name: 'Orchestral Perc', gm: 0, role: 'rhythm', octave: 3, density: 0.85 },
       { type: 'bass', name: 'Cello Bass', gm: 42, role: 'bass', octave: 2, density: 1.0 },
-      { type: 'strings', name: 'String Ensemble', gm: 49, role: 'harmony', octave: 3, density: 0.9 },
+      { type: 'strings', name: 'String Ensemble', gm: 48, role: 'harmony', octave: 3, density: 0.95 },
       { type: 'melody', name: 'French Horn', gm: 60, role: 'melody', octave: 3, density: 0.7 },
-      { type: 'pad', name: 'Choir', gm: 52, role: 'texture', octave: 3, density: 0.5 },
+      { type: 'pad', name: 'Choir', gm: 52, role: 'texture', octave: 3, density: 0.55 },
+      { type: 'piano', name: 'Grand Piano', gm: 0, role: 'harmony', octave: 4, density: 0.65 },
+      { type: 'brass', name: 'Brass Section', gm: 61, role: 'harmony', octave: 3, density: 0.55 },
     ],
-    optional: [
-      { type: 'piano', name: 'Grand Piano', gm: 0, role: 'harmony', octave: 4, density: 0.6 },
-      { type: 'brass', name: 'Brass Section', gm: 61, role: 'texture', octave: 3, density: 0.5 },
-      { type: 'woodwind', name: 'Oboe', gm: 68, role: 'melody', octave: 4, density: 0.4 },
-      { type: 'fx', name: 'Risers', gm: 100, role: 'fx', octave: 4, density: 0.2 },
+    color: [
+      { type: 'woodwind', name: 'Oboe', gm: 68, role: 'melody', octave: 4, density: 0.45 },
+      { type: 'flute', name: 'Flute', gm: 73, role: 'melody', octave: 4, density: 0.4 },
+      { type: 'violin', name: 'Solo Violin', gm: 40, role: 'melody', octave: 4, density: 0.5 },
+      { type: 'cello', name: 'Cello Line', gm: 42, role: 'texture', octave: 2, density: 0.45 },
+      { type: 'choir_pad', name: 'Choir Aahs', gm: 52, role: 'texture', octave: 3, density: 0.4 },
+      { type: 'trumpet', name: 'Trumpet', gm: 56, role: 'melody', octave: 4, density: 0.4 },
+      { type: 'texture2', name: 'Atmosphere', gm: 99, role: 'texture', octave: 3, density: 0.3 },
+      { type: 'organ', name: 'Church Organ', gm: 19, role: 'harmony', octave: 3, density: 0.3 },
+      { type: 'harp', name: 'Harp', gm: 46, role: 'harmony', octave: 4, density: 0.35 },
+    ],
+    accent: [
+      { type: 'fx', name: 'Risers', gm: 100, role: 'fx', octave: 4, density: 0.25 },
+      { type: 'riser', name: 'Cinematic Riser', gm: 99, role: 'fx', octave: 4, density: 0.3 },
+      { type: 'impact', name: 'Boom', gm: 116, role: 'fx', octave: 2, density: 0.25 },
+      { type: 'perc', name: 'Timpani', gm: 47, role: 'rhythm', octave: 2, density: 0.4 },
+      { type: 'trombone', name: 'Trombone', gm: 57, role: 'texture', octave: 3, density: 0.35 },
+      { type: 'bell', name: 'Orchestral Bells', gm: 14, role: 'melody', octave: 5, density: 0.25 },
+      { type: 'woodwind2', name: 'Clarinet', gm: 71, role: 'melody', octave: 4, density: 0.3 },
     ],
   },
   bollywood: {
-    core: [
+    foundation: [
       { type: 'drums', name: 'Tabla/Kit', gm: 0, role: 'rhythm', octave: 3, density: 1.0 },
+      { type: 'perc', name: 'Dholak', gm: 116, role: 'rhythm', octave: 3, density: 0.7 },
       { type: 'bass', name: 'Bass', gm: 34, role: 'bass', octave: 2, density: 1.0 },
-      { type: 'harmonium', name: 'Harmonium', gm: 24, role: 'harmony', octave: 3, density: 0.9 },
+      { type: 'harmonium', name: 'Harmonium', gm: 20, role: 'harmony', octave: 3, density: 0.9 },
       { type: 'melody', name: 'Bansuri', gm: 74, role: 'melody', octave: 4, density: 0.8 },
-      { type: 'strings', name: 'Strings', gm: 49, role: 'texture', octave: 3, density: 0.6 },
+      { type: 'strings', name: 'Strings', gm: 49, role: 'texture', octave: 3, density: 0.65 },
+      { type: 'pad', name: 'Tanpura Drone', gm: 89, role: 'texture', octave: 2, density: 0.4 },
     ],
-    optional: [
-      { type: 'sitar', name: 'Sitar', gm: 104, role: 'melody', octave: 4, density: 0.5 },
-      { type: 'pad', name: 'Tanpura Drone', gm: 89, role: 'texture', octave: 2, density: 0.3 },
-      { type: 'perc', name: 'Dholak', gm: 116, role: 'rhythm', octave: 3, density: 0.6 },
+    color: [
+      { type: 'sitar', name: 'Sitar', gm: 104, role: 'melody', octave: 4, density: 0.55 },
+      { type: 'guitar', name: 'Acoustic Guitar', gm: 24, role: 'harmony', octave: 3, density: 0.5 },
+      { type: 'violin', name: 'Indian Violin', gm: 40, role: 'melody', octave: 4, density: 0.5 },
+      { type: 'flute', name: 'Flute', gm: 73, role: 'melody', octave: 4, density: 0.4 },
+      { type: 'choir_pad', name: 'Choir', gm: 52, role: 'texture', octave: 3, density: 0.35 },
+      { type: 'piano', name: 'Piano', gm: 0, role: 'harmony', octave: 3, density: 0.45 },
+      { type: 'pluck', name: 'Santoor', gm: 15, role: 'harmony', octave: 4, density: 0.4 },
+      { type: 'bell', name: 'Temple Bells', gm: 14, role: 'melody', octave: 5, density: 0.25 },
+      { type: 'shehnai', name: 'Shehnai', gm: 111, role: 'melody', octave: 4, density: 0.35 },
+    ],
+    accent: [
+      { type: 'fx', name: 'Atmosphere FX', gm: 100, role: 'fx', octave: 4, density: 0.2 },
+      { type: 'riser', name: 'Riser', gm: 99, role: 'fx', octave: 4, density: 0.2 },
+      { type: 'brass', name: 'Brass Hit', gm: 61, role: 'texture', octave: 3, density: 0.3 },
+      { type: 'clap', name: 'Hand Claps', gm: 0, role: 'rhythm', octave: 3, density: 0.45 },
+      { type: 'hihat', name: 'Shaker Hats', gm: 0, role: 'rhythm', octave: 3, density: 0.5 },
+      { type: 'sarangi', name: 'Sarangi', gm: 110, role: 'melody', octave: 4, density: 0.3 },
+      { type: 'vocal', name: 'Vocal Texture', gm: 54, role: 'texture', octave: 4, density: 0.3 },
     ],
   },
   jazz: {
-    core: [
+    foundation: [
       { type: 'drums', name: 'Jazz Kit', gm: 0, role: 'rhythm', octave: 3, density: 0.9 },
       { type: 'bass', name: 'Upright Bass', gm: 32, role: 'bass', octave: 2, density: 1.0 },
-      { type: 'piano', name: 'Jazz Piano', gm: 0, role: 'harmony', octave: 3, density: 0.85 },
-      { type: 'melody', name: 'Tenor Sax', gm: 66, role: 'melody', octave: 4, density: 0.7 },
+      { type: 'piano', name: 'Jazz Piano', gm: 2, role: 'harmony', octave: 3, density: 0.9 },
+      { type: 'melody', name: 'Tenor Sax', gm: 66, role: 'melody', octave: 4, density: 0.75 },
+      { type: 'guitar', name: 'Jazz Guitar', gm: 26, role: 'harmony', octave: 3, density: 0.55 },
+      { type: 'hihat', name: 'Brush Hats', gm: 0, role: 'rhythm', octave: 3, density: 0.5 },
+      { type: 'pad', name: 'Warm Pad', gm: 89, role: 'texture', octave: 3, density: 0.3 },
     ],
-    optional: [
-      { type: 'trumpet', name: 'Trumpet', gm: 56, role: 'melody', octave: 4, density: 0.5 },
-      { type: 'guitar', name: 'Jazz Guitar', gm: 26, role: 'harmony', octave: 3, density: 0.5 },
-      { type: 'vibes', name: 'Vibes', gm: 11, role: 'texture', octave: 4, density: 0.4 },
+    color: [
+      { type: 'trumpet', name: 'Trumpet', gm: 56, role: 'melody', octave: 4, density: 0.55 },
+      { type: 'vibes', name: 'Vibes', gm: 11, role: 'texture', octave: 4, density: 0.45 },
+      { type: 'trombone', name: 'Trombone', gm: 57, role: 'melody', octave: 3, density: 0.4 },
+      { type: 'organ', name: 'Jazz Organ', gm: 17, role: 'harmony', octave: 3, density: 0.4 },
+      { type: 'flute', name: 'Jazz Flute', gm: 73, role: 'melody', octave: 4, density: 0.35 },
+      { type: 'clarinet', name: 'Clarinet', gm: 71, role: 'melody', octave: 4, density: 0.35 },
+      { type: 'strings', name: 'String Quartet', gm: 48, role: 'texture', octave: 3, density: 0.3 },
+      { type: 'bell', name: 'Glockenspiel', gm: 9, role: 'melody', octave: 5, density: 0.25 },
+      { type: 'woodwind', name: 'Alto Sax', gm: 65, role: 'melody', octave: 4, density: 0.4 },
+    ],
+    accent: [
+      { type: 'fx', name: 'Room Ambience', gm: 100, role: 'fx', octave: 4, density: 0.15 },
+      { type: 'brass', name: 'Brass Section', gm: 61, role: 'texture', octave: 3, density: 0.35 },
+      { type: 'perc', name: 'Congas', gm: 116, role: 'rhythm', octave: 3, density: 0.4 },
+      { type: 'clap', name: 'Rimshots', gm: 0, role: 'rhythm', octave: 3, density: 0.35 },
+      { type: 'piano2', name: 'Comp Piano', gm: 0, role: 'harmony', octave: 4, density: 0.4 },
+      { type: 'melody2', name: 'Soprano Sax', gm: 64, role: 'melody', octave: 5, density: 0.3 },
+      { type: 'acoustic_guitar', name: 'Nylon Comp', gm: 24, role: 'harmony', octave: 3, density: 0.35 },
     ],
   },
   ambient: {
-    core: [
-      { type: 'pad', name: 'Evolving Pad', gm: 89, role: 'texture', octave: 3, density: 0.5 },
+    foundation: [
+      { type: 'pad', name: 'Evolving Pad', gm: 89, role: 'texture', octave: 3, density: 0.55 },
       { type: 'bass', name: 'Sub Bass', gm: 39, role: 'bass', octave: 1, density: 0.6 },
       { type: 'melody', name: 'Bell Lead', gm: 14, role: 'melody', octave: 5, density: 0.35 },
-      { type: 'texture2', name: 'Atmosphere', gm: 99, role: 'texture', octave: 3, density: 0.3 },
+      { type: 'texture2', name: 'Atmosphere', gm: 99, role: 'texture', octave: 3, density: 0.4 },
+      { type: 'piano', name: 'Soft Piano', gm: 0, role: 'harmony', octave: 4, density: 0.45 },
+      { type: 'strings', name: 'Soft Strings', gm: 49, role: 'texture', octave: 3, density: 0.4 },
+      { type: 'choir_pad', name: 'Air Choir', gm: 52, role: 'texture', octave: 3, density: 0.35 },
     ],
-    optional: [
-      { type: 'piano', name: 'Soft Piano', gm: 0, role: 'harmony', octave: 4, density: 0.4 },
-      { type: 'strings', name: 'Strings', gm: 49, role: 'texture', octave: 3, density: 0.35 },
-      { type: 'fx', name: 'Granular FX', gm: 100, role: 'fx', octave: 4, density: 0.2 },
+    color: [
+      { type: 'flute', name: 'Pan Flute', gm: 75, role: 'melody', octave: 4, density: 0.3 },
+      { type: 'pluck', name: 'Harp Pluck', gm: 46, role: 'harmony', octave: 4, density: 0.35 },
+      { type: 'organ', name: 'Pad Organ', gm: 16, role: 'harmony', octave: 3, density: 0.3 },
+      { type: 'bell', name: 'Crystal Bell', gm: 98, role: 'melody', octave: 5, density: 0.25 },
+      { type: 'violin', name: 'Soft Violin', gm: 40, role: 'melody', octave: 4, density: 0.3 },
+      { type: 'guitar', name: 'Ambient Guitar', gm: 25, role: 'harmony', octave: 3, density: 0.3 },
+      { type: 'arp', name: 'Slow Arp', gm: 81, role: 'texture', octave: 4, density: 0.3 },
+      { type: 'woodwind', name: 'Soft Oboe', gm: 68, role: 'melody', octave: 4, density: 0.25 },
+      { type: 'cello', name: 'Cello Drone', gm: 42, role: 'bass', octave: 2, density: 0.4 },
+    ],
+    accent: [
+      { type: 'fx', name: 'Granular FX', gm: 100, role: 'fx', octave: 4, density: 0.25 },
+      { type: 'riser', name: 'Wind Texture', gm: 99, role: 'fx', octave: 4, density: 0.2 },
+      { type: 'noise', name: 'Noise Bed', gm: 122, role: 'fx', octave: 3, density: 0.15 },
+      { type: 'impact', name: 'Soft Impact', gm: 116, role: 'fx', octave: 2, density: 0.15 },
+      { type: 'perc', name: 'Soft Perc', gm: 116, role: 'rhythm', octave: 3, density: 0.25 },
+      { type: 'vocal', name: 'Vocal Pad', gm: 54, role: 'texture', octave: 4, density: 0.25 },
+      { type: 'harp', name: 'Harp Swells', gm: 46, role: 'harmony', octave: 4, density: 0.3 },
     ],
   },
   rock: {
-    core: [
+    foundation: [
       { type: 'drums', name: 'Rock Kit', gm: 0, role: 'rhythm', octave: 3, density: 1.2 },
       { type: 'bass', name: 'Electric Bass', gm: 33, role: 'bass', octave: 2, density: 1.0 },
-      { type: 'guitar', name: 'Distortion Guitar', gm: 29, role: 'harmony', octave: 3, density: 0.9 },
-      { type: 'melody', name: 'Lead Guitar', gm: 29, role: 'melody', octave: 4, density: 0.7 },
+      { type: 'guitar', name: 'Rhythm Guitar', gm: 29, role: 'harmony', octave: 3, density: 0.95 },
+      { type: 'melody', name: 'Lead Guitar', gm: 30, role: 'melody', octave: 4, density: 0.75 },
+      { type: 'electric_guitar', name: 'Distortion Guitar', gm: 30, role: 'harmony', octave: 3, density: 0.7 },
+      { type: 'organ', name: 'Rock Organ', gm: 16, role: 'texture', octave: 3, density: 0.45 },
+      { type: 'pad', name: 'Amp Pad', gm: 89, role: 'texture', octave: 3, density: 0.3 },
     ],
-    optional: [
+    color: [
       { type: 'piano', name: 'Piano', gm: 0, role: 'harmony', octave: 3, density: 0.5 },
       { type: 'strings', name: 'Strings', gm: 49, role: 'texture', octave: 3, density: 0.4 },
-      { type: 'organ', name: 'Organ', gm: 16, role: 'texture', octave: 3, density: 0.4 },
+      { type: 'brass', name: 'Horn Section', gm: 61, role: 'texture', octave: 3, density: 0.4 },
+      { type: 'choir_pad', name: 'Backing Vocals', gm: 52, role: 'texture', octave: 3, density: 0.35 },
+      { type: 'acoustic_guitar', name: 'Acoustic', gm: 25, role: 'harmony', octave: 3, density: 0.45 },
+      { type: 'lead', name: 'Synth Lead', gm: 81, role: 'melody', octave: 5, density: 0.4 },
+      { type: 'pluck', name: 'Clean Pluck', gm: 27, role: 'harmony', octave: 4, density: 0.35 },
+      { type: 'hihat', name: 'Hat Layer', gm: 0, role: 'rhythm', octave: 3, density: 0.55 },
+      { type: 'snare', name: 'Snare Layer', gm: 0, role: 'rhythm', octave: 3, density: 0.5 },
+    ],
+    accent: [
+      { type: 'fx', name: 'Amp FX', gm: 100, role: 'fx', octave: 4, density: 0.2 },
+      { type: 'riser', name: 'Noise Sweep', gm: 99, role: 'fx', octave: 4, density: 0.25 },
+      { type: 'trumpet', name: 'Trumpet', gm: 56, role: 'melody', octave: 4, density: 0.3 },
+      { type: 'perc', name: 'Tambourine', gm: 116, role: 'rhythm', octave: 3, density: 0.4 },
+      { type: 'clap', name: 'Claps', gm: 0, role: 'rhythm', octave: 3, density: 0.4 },
+      { type: 'melody2', name: 'Harmony Guitar', gm: 29, role: 'melody', octave: 4, density: 0.4 },
+      { type: 'sub_bass', name: 'Sub', gm: 38, role: 'bass', octave: 1, density: 0.5 },
     ],
   },
 };
 
-function buildInstrumentRoles(genre: string, sections: SectionIntent[], seed: string): InstrumentRole[] {
+function pushPaletteInst(
+  roles: InstrumentRole[],
+  inst: PaletteInst,
+  priority: number,
+): void {
+  const layerIndex = roles.filter((r) => r.role === inst.role).length;
+  roles.push({
+    trackId: `track-${roles.length}`,
+    name: inst.name,
+    type: inst.type,
+    gmProgram: inst.gm,
+    role: inst.role,
+    octave: inst.octave,
+    densityMultiplier: inst.density,
+    priority,
+    layerIndex,
+  });
+}
+
+function pickUniqueBySeed<T>(items: T[], seed: string, count: number): T[] {
+  if (items.length === 0 || count <= 0) return [];
+  const order = items
+    .map((item, index) => ({ item, index, rank: deterministicUnit(`${seed}:pick-${index}`) }))
+    .sort((a, b) => a.rank - b.rank);
+  return order.slice(0, Math.min(count, order.length)).map((o) => o.item);
+}
+
+function buildInstrumentRoles(genre: string, _sections: SectionIntent[], seed: string): InstrumentRole[] {
   const palette = GENRE_INSTRUMENT_PALETTES[genre] ?? GENRE_INSTRUMENT_PALETTES.lofi!;
   const roles: InstrumentRole[] = [];
 
-  for (let i = 0; i < palette.core.length; i++) {
-    const inst = palette.core[i]!;
-    roles.push({
-      trackId: `track-${i}`,
-      name: inst.name,
-      type: inst.type,
-      gmProgram: inst.gm,
-      role: inst.role,
-      octave: inst.octave,
-      densityMultiplier: inst.density,
-    });
+  // Foundation: always include all
+  for (let i = 0; i < palette.foundation.length; i++) {
+    pushPaletteInst(roles, palette.foundation[i]!, 0);
   }
 
-  const numOptional = deterministicInt(`${seed}:opt-count`, 1, Math.min(3, palette.optional.length));
-  const optionalIndices: number[] = [];
-  for (let i = 0; i < numOptional; i++) {
-    const idx = deterministicInt(`${seed}:opt-${i}`, 0, palette.optional.length - 1);
-    if (!optionalIndices.includes(idx)) {
-      optionalIndices.push(idx);
-    }
+  // Color: take all (8–10)
+  for (let i = 0; i < palette.color.length; i++) {
+    pushPaletteInst(roles, palette.color[i]!, 1);
   }
 
-  for (const idx of optionalIndices) {
-    const inst = palette.optional[idx];
-    if (!inst) continue;
-    const trackIdx = roles.length;
-    roles.push({
-      trackId: `track-${trackIdx}`,
-      name: inst.name,
-      type: inst.type,
-      gmProgram: inst.gm,
-      role: inst.role,
-      octave: inst.octave,
-      densityMultiplier: inst.density,
-    });
+  // Accent: shuffle then take 6–8 unique
+  const accentCount = Math.min(
+    palette.accent.length,
+    deterministicInt(`${seed}:accent-count`, 6, Math.min(8, palette.accent.length)),
+  );
+  const accents = pickUniqueBySeed(palette.accent, `${seed}:accents`, accentCount);
+  for (let i = 0; i < accents.length; i++) {
+    pushPaletteInst(roles, accents[i]!, 2);
   }
 
   return roles;
