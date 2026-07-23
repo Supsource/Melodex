@@ -92,8 +92,8 @@ export function midiChannelForTrackType(type: TrackType): number {
 
 export function genNotesToClipTickNotes(notes: MidiGenNote[], clipStartBar: number, channel: number): MidiNoteEvent[] {
   const t0 = clipStartBar - 1;
-  return notes.map((n) => ({
-    id: n.id.slice(0, 16),
+  return notes.map((n, i) => ({
+    id: (n.id && n.id.length > 0 ? n.id : `nte-${clipStartBar}-${i}`).slice(0, 128),
     midi: Math.max(0, Math.min(127, Math.round(n.midi))),
     pitch: Math.max(0, Math.min(127, Math.round(n.midi))),
     startTick: Math.max(0, barsToTicks(n.time - t0)),
