@@ -72,12 +72,12 @@ interface CommonMusicProject {
   updatedAt: string;
 }
 
-function genNoteToMidiEvent(note: GenNote, clipStartBar: number, channel: number): CommonMidiNoteEvent {
+function genNoteToMidiEvent(note: GenNote, clipStartBar: number, channel: number, index: number): CommonMidiNoteEvent {
   const timeInBars = note.startBeat / 4;
   const durationInBars = note.duration / 4;
 
   return {
-    id: note.id ?? `evt-${note.startBeat}-${note.pitch}`,
+    id: note.id && note.id.length > 0 ? note.id : `evt-${clipStartBar}-${note.startBeat}-${note.pitch}-${index}`,
     pitch: note.pitch,
     startTick: barsToTicks(timeInBars - (clipStartBar - 1)),
     durationTicks: Math.max(1, barsToTicks(durationInBars)),
@@ -104,6 +104,7 @@ const TYPE_TO_TRACK_TYPE: Record<string, TrackType> = {
   sub_bass: 'sub_bass',
   synth_bass: 'synth_bass',
   piano: 'piano',
+  piano2: 'piano',
   electric_piano: 'electric_piano',
   organ: 'organ',
   guitar: 'guitar',
@@ -119,6 +120,7 @@ const TYPE_TO_TRACK_TYPE: Record<string, TrackType> = {
   choir_pad: 'choir_pad',
   lead: 'lead',
   melody: 'lead',
+  melody2: 'lead',
   synth: 'synth',
   synth_lead: 'synth_lead',
   pluck: 'pluck',
@@ -133,11 +135,17 @@ const TYPE_TO_TRACK_TYPE: Record<string, TrackType> = {
   flute: 'flute',
   bansuri: 'bansuri',
   sitar: 'sitar',
+  shehnai: 'lead',
+  sarangi: 'strings',
   brass: 'other',
   woodwind: 'flute',
+  woodwind2: 'flute',
+  clarinet: 'flute',
   trumpet: 'lead',
+  trombone: 'other',
   vibes: 'pluck',
   bell: 'pluck',
+  harp: 'pluck',
   harmonium: 'organ',
 };
 
@@ -147,29 +155,45 @@ const GM_TO_INSTRUMENT: Partial<Record<number, InstrumentId>> = {
   2: 'jazzPiano',
   4: 'rhodes',
   5: 'hiphopKeys',
+  9: 'pluck_harp',
   11: 'pluck_marimba',
   14: 'bellLead',
+  15: 'pluck_crystal',
   16: 'organ',
   17: 'rockOrgan',
+  19: 'organ',
+  20: 'harmonium',
   24: 'guitar_nylon',
+  25: 'guitar_acoustic',
   26: 'guitar_jazz',
+  27: 'guitar_clean',
   29: 'distortedGuitar',
+  30: 'leadElectricGuitar',
   32: 'uprightBass',
   33: 'bass_round',
   34: 'bass_finger',
   38: 'lofiSubBass',
   39: '808Bass',
+  40: 'highStrings',
   42: 'lowStrings',
+  46: 'pluck_harp',
+  47: 'percussion_hand',
   48: 'stringEnsemble',
   49: 'stringEnsemble',
+  50: 'stringEnsemble',
   52: 'maleChoir',
+  54: 'femaleChoir',
   56: 'trumpet',
   57: 'trombone',
+  59: 'cinematicBrass',
   60: 'hornEnsemble',
   61: 'cinematicBrass',
+  62: 'cinematicBrass',
   64: 'saxophone',
+  65: 'saxophone',
   66: 'saxophone',
   68: 'bansuriFlute',
+  71: 'bansuriFlute',
   73: 'bansuriFlute',
   74: 'bansuriFlute',
   75: 'panFlute',
@@ -186,35 +210,58 @@ const GM_TO_INSTRUMENT: Partial<Record<number, InstrumentId>> = {
   99: 'riser',
   100: 'fx_riser',
   104: 'sitar',
+  110: 'sarangi',
   111: 'shehnai',
   116: 'dholak',
+  122: 'oceanWaves',
 };
 
 const TYPE_TO_INSTRUMENT: Partial<Record<string, InstrumentId>> = {
   drums: 'drum_acoustic',
+  kick: 'drum_acoustic',
+  snare: 'drum_acoustic',
+  hihat: 'drum_acoustic',
+  clap: 'drum_acoustic',
   perc: 'dholak',
   percussion: 'percussion_shaker',
   bass: 'bass_round',
+  sub_bass: 'bass_sub',
   piano: 'grandPiano',
+  piano2: 'jazzPiano',
   pad: 'pad_warm',
   pads: 'pad_warm',
   texture2: 'ambientPad',
+  choir_pad: 'maleChoir',
   melody: 'lead_bell',
+  melody2: 'saxophone',
   lead: 'supersawLead',
   guitar: 'guitar_clean',
+  acoustic_guitar: 'guitar_acoustic',
+  electric_guitar: 'distortedGuitar',
   strings: 'stringEnsemble',
+  violin: 'highStrings',
+  cello: 'lowStrings',
   organ: 'organ',
   pluck: 'pluck_crystal',
   fx: 'fx_riser',
+  riser: 'riser',
+  impact: 'impactBoom',
+  noise: 'fx_noise',
   trumpet: 'trumpet',
+  trombone: 'trombone',
   vibes: 'pluck_marimba',
   bell: 'bellLead',
+  harp: 'pluck_harp',
   vocal: 'femaleChoir',
   vocals: 'femaleChoir',
   sitar: 'sitar',
+  shehnai: 'shehnai',
+  sarangi: 'sarangi',
   harmonium: 'harmonium',
   brass: 'cinematicBrass',
   woodwind: 'bansuriFlute',
+  woodwind2: 'bansuriFlute',
+  clarinet: 'bansuriFlute',
   flute: 'bansuriFlute',
   bansuri: 'bansuriFlute',
   arp: 'pluckyLead',
@@ -225,10 +272,21 @@ export function resolveTrackInstrument(
   gmProgram: number,
 ): { trackType: TrackType; instrumentId: InstrumentId } {
   const trackType = TYPE_TO_TRACK_TYPE[type] ?? 'other';
-  const fromGm = GM_TO_INSTRUMENT[gmProgram];
-  if (fromGm && isAudioInstrumentId(fromGm)) {
-    return { trackType, instrumentId: fromGm };
+  const isDrum =
+    trackType === 'drums' ||
+    trackType === 'kick' ||
+    trackType === 'snare' ||
+    trackType === 'hihat' ||
+    trackType === 'clap' ||
+    trackType === 'percussion';
+
+  if (!isDrum) {
+    const fromGm = GM_TO_INSTRUMENT[gmProgram];
+    if (fromGm && isAudioInstrumentId(fromGm)) {
+      return { trackType, instrumentId: fromGm };
+    }
   }
+
   const fromType = TYPE_TO_INSTRUMENT[type];
   if (fromType && isAudioInstrumentId(fromType)) {
     return { trackType, instrumentId: fromType };
@@ -239,8 +297,8 @@ export function resolveTrackInstrument(
 export function genSongToMusicProject(song: GenSong, name?: string): CommonMusicProject {
   const tracks: CommonTrack[] = song.tracks.map((track, index) => {
     const { trackType, instrumentId } = resolveTrackInstrument(track.type, track.gmProgram);
-    const clips: CommonClip[] = track.clips.map(clip => ({
-      id: `${track.id}-${clip.sectionId}-${clip.startBar}`,
+    const clips: CommonClip[] = track.clips.map((clip, clipIndex) => ({
+      id: `${track.id}-${clip.sectionId ?? 'sec'}-${clip.startBar}-${clipIndex}`,
       trackId: track.id,
       sectionId: clip.sectionId,
       section: clip.sectionId ?? 'unknown',
@@ -249,7 +307,7 @@ export function genSongToMusicProject(song: GenSong, name?: string): CommonMusic
       lengthBars: clip.length,
       barLength: clip.length,
       pattern: 'midi',
-      notes: clip.notes.map(n => genNoteToMidiEvent(n, clip.startBar, track.channel)),
+      notes: clip.notes.map((n, i) => genNoteToMidiEvent(n, clip.startBar, track.channel, i)),
       updatedAt: new Date().toISOString(),
     }));
 
@@ -319,14 +377,14 @@ export function convertToLegacyTrack(track: GenTrack): Record<string, unknown> {
     type: trackType,
     instrumentId,
     gmProgram: track.gmProgram,
-    clips: track.clips.map(c => ({
-      id: `${track.id}-${c.sectionId}-${c.startBar}`,
+    clips: track.clips.map((c, clipIndex) => ({
+      id: `${track.id}-${c.sectionId ?? 'sec'}-${c.startBar}-${clipIndex}`,
       trackId: track.id,
       sectionId: c.sectionId,
       startBar: c.startBar,
       lengthBars: c.length,
       pattern: 'midi',
-      notes: c.notes.map(n => genNoteToMidiEvent(n, c.startBar, track.channel)),
+      notes: c.notes.map((n, i) => genNoteToMidiEvent(n, c.startBar, track.channel, i)),
       updatedAt: new Date().toISOString(),
     })),
     color: '#4FC3F7',
