@@ -139,7 +139,7 @@ const ClipMidiPreview = memo(function ClipMidiPreview({
 
         return (
           <line
-            key={note.id || `n-${index}`}
+            key={`${note.id || 'n'}-${index}`}
             x1={x1}
             x2={x2}
             y1={ny}
