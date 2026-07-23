@@ -1,5 +1,5 @@
 import type { SongIntent, InstrumentRole, SectionIntent } from '../types';
-import { deterministicPick, deterministicUnit, deterministicInt } from '../prng';
+import { deterministicUnit } from '../prng';
 
 export interface TrackConfig {
   id: string;
@@ -10,6 +10,8 @@ export interface TrackConfig {
   role: InstrumentRole['role'];
   octave: number;
   densityMultiplier: number;
+  priority: number;
+  layerIndex: number;
   activeInSections: string[];
 }
 
@@ -18,79 +20,103 @@ export interface ArrangementPlan {
   sectionTrackMap: Record<string, TrackConfig[]>;
 }
 
-const CHANNEL_MAP: Record<string, number> = {
-  drums: 9, bass: 1, piano: 2, chords: 2, melody: 3, lead: 3,
-  strings: 4, texture: 5, pad: 5, texture2: 5, fx: 6, guitar: 7,
-  brass: 8, woodwind: 10, organ: 11, pluck: 12, arp: 13,
-  bell: 14, vibes: 14, trumpet: 15, sitar: 15, harmonium: 7,
-  perc: 9, vocal: 16,
+/**
+ * Max concurrent tracks — intentionally sparse vs a full roster of 20+.
+ * Real productions rarely stack everything; layers enter over the form.
+ */
+const SECTION_LIVE_BUDGET: Record<string, number> = {
+  intro: 3,
+  break: 3,
+  outro: 4,
+  interlude: 5,
+  verse: 6,
+  bridge: 6,
+  pre_chorus: 8,
+  build: 8,
+  chorus: 10,
+  drop: 10,
+};
+
+const DEFAULT_LIVE_BUDGET = 6;
+
+/** Highest priority (accent tier) allowed to enter each section type. */
+const SECTION_MAX_PRIORITY: Record<string, number> = {
+  intro: 0,       // foundation only
+  break: 0,
+  outro: 1,       // foundation + color
+  interlude: 1,
+  verse: 1,
+  bridge: 1,
+  pre_chorus: 2,  // accents may enter
+  build: 2,
+  chorus: 2,
+  drop: 2,
 };
 
 // ---------------------------------------------------------------------------
-// Intelligent section-based activation rules
-// Each role has entry/exit rules based on section type and energy
+// Role × section activation — sparse early, dense at climax
 // ---------------------------------------------------------------------------
 
 interface ActivationRule {
   role: InstrumentRole['role'];
-  activeSections: string[];   // Always active in these section types
-  conditionalSections: { type: string; minEnergy: number }[]; // Active if energy threshold met
-  neverSections: string[];    // Never active in these section types
+  activeSections: string[];
+  conditionalSections: { type: string; minEnergy: number }[];
+  neverSections: string[];
 }
 
 const ACTIVATION_RULES: ActivationRule[] = [
   {
     role: 'rhythm',
+    // Drums stay out of intro/outro/break — enter with the groove
     activeSections: ['verse', 'pre_chorus', 'chorus', 'drop', 'build'],
     conditionalSections: [
-      { type: 'intro', minEnergy: 0.35 },
-      { type: 'bridge', minEnergy: 0.45 },
-      { type: 'outro', minEnergy: 0.3 },
-      { type: 'interlude', minEnergy: 0.4 },
+      { type: 'bridge', minEnergy: 0.5 },
+      { type: 'interlude', minEnergy: 0.55 },
     ],
-    neverSections: ['break'],
+    neverSections: ['intro', 'break', 'outro'],
   },
   {
     role: 'bass',
     activeSections: ['verse', 'pre_chorus', 'chorus', 'drop', 'build', 'bridge'],
     conditionalSections: [
-      { type: 'intro', minEnergy: 0.25 },
-      { type: 'outro', minEnergy: 0.2 },
-      { type: 'break', minEnergy: 0.3 },
-      { type: 'interlude', minEnergy: 0.25 },
+      { type: 'outro', minEnergy: 0.25 },
+      { type: 'interlude', minEnergy: 0.35 },
     ],
-    neverSections: [],
+    neverSections: ['intro', 'break'],
   },
   {
     role: 'harmony',
-    activeSections: ['verse', 'pre_chorus', 'chorus', 'bridge', 'drop', 'interlude', 'outro'],
+    // Soft harmony can color intro; full stack from verse on
+    activeSections: ['verse', 'pre_chorus', 'chorus', 'bridge', 'drop', 'interlude'],
     conditionalSections: [
-      { type: 'intro', minEnergy: 0.15 },
+      { type: 'intro', minEnergy: 0.12 },
+      { type: 'outro', minEnergy: 0.15 },
       { type: 'build', minEnergy: 0.4 },
-      { type: 'break', minEnergy: 0.2 },
+      { type: 'break', minEnergy: 0.25 },
     ],
     neverSections: [],
   },
   {
     role: 'melody',
+    // Melody never in intro — wait for verse/chorus hook
     activeSections: ['verse', 'chorus', 'drop'],
     conditionalSections: [
       { type: 'pre_chorus', minEnergy: 0.55 },
-      { type: 'bridge', minEnergy: 0.4 },
-      { type: 'outro', minEnergy: 0.3 },
-      { type: 'break', minEnergy: 0.3 },
-      { type: 'interlude', minEnergy: 0.3 },
+      { type: 'bridge', minEnergy: 0.45 },
+      { type: 'outro', minEnergy: 0.35 },
     ],
-    neverSections: ['build'],
+    neverSections: ['intro', 'build', 'break'],
   },
   {
     role: 'texture',
-    activeSections: ['intro', 'chorus', 'bridge', 'break', 'outro', 'interlude'],
+    // One sparse pad bed in intro; richer textures later
+    activeSections: ['chorus', 'bridge', 'break', 'outro', 'interlude'],
     conditionalSections: [
-      { type: 'verse', minEnergy: 0.4 },
+      { type: 'intro', minEnergy: 0.1 },
+      { type: 'verse', minEnergy: 0.45 },
       { type: 'pre_chorus', minEnergy: 0.5 },
-      { type: 'build', minEnergy: 0.5 },
-      { type: 'drop', minEnergy: 0.6 },
+      { type: 'build', minEnergy: 0.55 },
+      { type: 'drop', minEnergy: 0.55 },
     ],
     neverSections: [],
   },
@@ -99,70 +125,133 @@ const ACTIVATION_RULES: ActivationRule[] = [
     activeSections: ['drop', 'chorus'],
     conditionalSections: [
       { type: 'build', minEnergy: 0.7 },
-      { type: 'pre_chorus', minEnergy: 0.65 },
-      { type: 'intro', minEnergy: 0.3 },
-      { type: 'outro', minEnergy: 0.25 },
+      { type: 'pre_chorus', minEnergy: 0.7 },
     ],
-    neverSections: ['verse', 'bridge', 'break', 'interlude'],
+    neverSections: ['intro', 'verse', 'bridge', 'break', 'interlude', 'outro'],
   },
 ];
 
-function isTrackActiveInSection(
-  track: { role: InstrumentRole['role']; densityMultiplier: number },
+function isTrackRoleEligible(
+  track: {
+    id: string;
+    role: InstrumentRole['role'];
+    densityMultiplier: number;
+    priority: number;
+    layerIndex: number;
+  },
   section: SectionIntent,
   seed: string
 ): boolean {
   const rule = ACTIVATION_RULES.find(r => r.role === track.role);
-  if (!rule) return true; // No rule = always active
+  if (!rule) return true;
 
-  // Never active
   if (rule.neverSections.includes(section.type)) return false;
 
-  // Always active
-  if (rule.activeSections.includes(section.type)) return true;
+  const maxPriority = SECTION_MAX_PRIORITY[section.type] ?? 1;
+  if (track.priority > maxPriority) return false;
 
-  // Conditional based on energy
-  const conditional = rule.conditionalSections.find(c => c.type === section.type);
-  if (conditional) {
-    return section.energy >= conditional.minEnergy;
+  // Within intro: only the primary foundation texture/harmony (layerIndex 0)
+  if (section.type === 'intro' && track.layerIndex > 0) return false;
+
+  // Secondary foundation rhythm (shaker/perc) waits until verse is established
+  if (
+    track.role === 'rhythm' &&
+    track.layerIndex > 0 &&
+    (section.type === 'verse' || section.type === 'interlude')
+  ) {
+    return section.energy >= 0.55;
   }
 
-  // Default: use density multiplier as probability
-  return deterministicUnit(`${seed}:active-${track.role}-${section.id}`) < track.densityMultiplier;
+  // Second bass (sub) enters after primary bass is established
+  if (track.role === 'bass' && track.layerIndex > 0 && section.type === 'verse') {
+    return false;
+  }
+
+  if (rule.activeSections.includes(section.type)) {
+    // Primary melody/harmony/bass/rhythm always play when role is active
+    if (track.layerIndex === 0) return true;
+    // Secondary color layers: density roll so not everything stacks
+    if (track.priority >= 1 && (section.type === 'verse' || section.type === 'bridge')) {
+      return deterministicUnit(`${seed}:color-${track.id}-${section.id}`) < track.densityMultiplier * 0.75;
+    }
+    return true;
+  }
+
+  const conditional = rule.conditionalSections.find(c => c.type === section.type);
+  if (conditional) {
+    if (section.energy < conditional.minEnergy) return false;
+    // Intro: only one harmony + one texture — prefer lowest layerIndex via budget sort
+    if (section.type === 'intro' && track.priority > 0) return false;
+    return true;
+  }
+
+  // No open-ended density fallback for unspecified sections — stay off
+  return false;
 }
 
-// ---------------------------------------------------------------------------
-// Progressive layering — instruments enter/exit gradually
-// ---------------------------------------------------------------------------
+function sectionBudget(sectionType: string): number {
+  return SECTION_LIVE_BUDGET[sectionType] ?? DEFAULT_LIVE_BUDGET;
+}
 
-function applyProgressiveLayering(
+/**
+ * Keep only the top `budget` eligible tracks, preferring foundation → color → accent
+ * and earlier layerIndex so instruments enter progressively across the form.
+ */
+function applySectionBudgets(
   tracks: TrackConfig[],
   sections: SectionIntent[],
   seed: string
 ): void {
-  // For multi-instance roles (e.g., two harmony tracks), stagger their entry
-  const roleTrackGroups = new Map<string, TrackConfig[]>();
-  for (const track of tracks) {
-    const existing = roleTrackGroups.get(track.role) ?? [];
-    existing.push(track);
-    roleTrackGroups.set(track.role, existing);
-  }
-
-  for (const [role, groupTracks] of roleTrackGroups) {
-    if (groupTracks.length <= 1) continue;
-
-    // Secondary instruments enter later than primary
-    for (let i = 1; i < groupTracks.length; i++) {
-      const track = groupTracks[i]!;
-      // Remove from early sections
-      const cutoff = Math.min(2, Math.floor(sections.length * 0.3));
-      for (let s = 0; s < cutoff; s++) {
-        const section = sections[s];
-        if (section && section.energy < 0.6) {
-          const idx = track.activeInSections.indexOf(section.id);
-          if (idx >= 0) track.activeInSections.splice(idx, 1);
-        }
+  for (const section of sections) {
+    const eligible = tracks.filter((t) =>
+      isTrackRoleEligible(t, section, `${seed}:act`)
+    );
+    eligible.sort((a, b) => {
+      if (a.priority !== b.priority) return a.priority - b.priority;
+      // Primary voices (layerIndex 0) before doubles/extras
+      if (a.layerIndex !== b.layerIndex) return a.layerIndex - b.layerIndex;
+      const roleOrder = roleSortKey(a.role) - roleSortKey(b.role);
+      if (roleOrder !== 0) return roleOrder;
+      return a.id.localeCompare(b.id);
+    });
+    const budget = sectionBudget(section.type);
+    const kept = new Set(eligible.slice(0, budget).map((t) => t.id));
+    for (const track of tracks) {
+      const idx = track.activeInSections.indexOf(section.id);
+      if (kept.has(track.id)) {
+        if (idx < 0) track.activeInSections.push(section.id);
+      } else if (idx >= 0) {
+        track.activeInSections.splice(idx, 1);
       }
+    }
+  }
+}
+
+function roleSortKey(role: InstrumentRole['role']): number {
+  // Core groove + hook first; atmosphere fills remaining budget
+  switch (role) {
+    case 'rhythm': return 0;
+    case 'bass': return 1;
+    case 'harmony': return 2;
+    case 'melody': return 3;
+    case 'texture': return 4;
+    case 'fx': return 5;
+    default: return 6;
+  }
+}
+
+function assignUniqueChannels(tracks: TrackConfig[]): void {
+  const melodicChannels = [0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15];
+  let melodicIdx = 0;
+  for (const track of tracks) {
+    const isDrum =
+      track.role === 'rhythm' ||
+      ['drums', 'kick', 'snare', 'hihat', 'clap', 'perc', 'percussion'].includes(track.type);
+    if (isDrum) {
+      track.channel = 9;
+    } else {
+      track.channel = melodicChannels[melodicIdx % melodicChannels.length]!;
+      melodicIdx += 1;
     }
   }
 }
@@ -172,31 +261,23 @@ function applyProgressiveLayering(
 // ---------------------------------------------------------------------------
 
 export function buildArrangementPlan(intent: SongIntent, seed: string): ArrangementPlan {
-  const tracks: TrackConfig[] = intent.instrumentRoles.map((role, index) => ({
+  const tracks: TrackConfig[] = intent.instrumentRoles.map((role) => ({
     id: role.trackId,
     name: role.name,
     type: role.type,
     gmProgram: role.gmProgram,
-    channel: CHANNEL_MAP[role.type] ?? (index + 1),
+    channel: 0,
     role: role.role,
     octave: role.octave,
     densityMultiplier: role.densityMultiplier,
+    priority: role.priority ?? 0,
+    layerIndex: role.layerIndex ?? 0,
     activeInSections: [],
   }));
 
-  // Determine activation for each track in each section
-  for (const section of intent.sections) {
-    for (const track of tracks) {
-      if (isTrackActiveInSection(track, section, `${seed}:act-${track.id}`)) {
-        track.activeInSections.push(section.id);
-      }
-    }
-  }
+  assignUniqueChannels(tracks);
+  applySectionBudgets(tracks, intent.sections, seed);
 
-  // Apply progressive layering rules
-  applyProgressiveLayering(tracks, intent.sections, seed);
-
-  // Build section -> track map
   const sectionTrackMap: Record<string, TrackConfig[]> = {};
   for (const section of intent.sections) {
     sectionTrackMap[section.id] = tracks.filter(t => t.activeInSections.includes(section.id));
@@ -206,11 +287,30 @@ export function buildArrangementPlan(intent: SongIntent, seed: string): Arrangem
   for (const section of intent.sections) {
     const activeTracks = sectionTrackMap[section.id] ?? [];
     if (activeTracks.length === 0) {
-      // Activate texture as minimum
-      const textureTrack = tracks.find(t => t.role === 'texture');
-      if (textureTrack) {
-        textureTrack.activeInSections.push(section.id);
-        sectionTrackMap[section.id] = [textureTrack];
+      const fallback =
+        tracks.find(t => t.role === 'harmony' && t.priority === 0 && t.layerIndex === 0) ??
+        tracks.find(t => t.role === 'texture' && t.priority === 0 && t.layerIndex === 0) ??
+        tracks.find(t => t.role === 'texture') ??
+        tracks[0];
+      if (fallback) {
+        fallback.activeInSections.push(section.id);
+        sectionTrackMap[section.id] = [fallback];
+      }
+    }
+  }
+
+  // Intro prefers pad/keys bed: if budget allows, ensure primary texture is present
+  for (const section of intent.sections) {
+    if (section.type !== 'intro') continue;
+    const active = sectionTrackMap[section.id] ?? [];
+    const hasTexture = active.some((t) => t.role === 'texture');
+    if (!hasTexture && active.length < sectionBudget('intro')) {
+      const pad =
+        tracks.find((t) => t.role === 'texture' && t.priority === 0 && t.layerIndex === 0) ??
+        tracks.find((t) => t.role === 'texture' && t.layerIndex === 0);
+      if (pad && !pad.activeInSections.includes(section.id)) {
+        pad.activeInSections.push(section.id);
+        sectionTrackMap[section.id] = [...active, pad];
       }
     }
   }
