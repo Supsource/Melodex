@@ -47,6 +47,10 @@ interface TimelinePanelProps {
   currentPlayhead: number;
   headerAction?: ReactNode;
   isPlaying: boolean;
+  /** Hide the built-in track header column (when using TrackSidebar). */
+  hideTrackHeaders?: boolean;
+  /** Slim arrangement chrome for the studio shell (transport owns play/BPM). */
+  compactChrome?: boolean;
   onAddClip: (trackId: string, barStart: number) => Promise<void>;
   onMoveClip: (trackId: string, clipId: string, barStart: number, destinationTrackId?: string) => Promise<void>;
   onMoveClipGroup?: (
@@ -165,6 +169,8 @@ export function TimelinePanel({
   currentPlayhead,
   headerAction,
   isPlaying,
+  hideTrackHeaders = false,
+  compactChrome = false,
   onAddClip,
   onMoveClip,
   onMoveClipGroup,
@@ -468,6 +474,14 @@ export function TimelinePanel({
   }, [setViewport]);
 
   useEffect(() => {
+    const element = scrollRef.current;
+    if (!element) return;
+    if (Math.abs(element.scrollTop - scrollY) > 1) {
+      element.scrollTop = scrollY;
+    }
+  }, [scrollY]);
+
+  useEffect(() => {
     if (!isPlaying || !scrollRef.current) {
       return;
     }
@@ -695,7 +709,11 @@ export function TimelinePanel({
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-[var(--timeline-arrangement-bg,#121418)]">
-      <div className="flex items-center justify-between border-b border-white/6 px-4 py-3">
+      <div
+        className={`flex items-center justify-between border-b border-white/6 ${
+          compactChrome ? 'px-3 py-1.5' : 'px-4 py-3'
+        }`}
+      >
         <div className="min-w-0">
           <div className="flex items-center gap-2 text-[10px] uppercase tracking-[0.28em] text-muted-foreground">
             <Grid2X2 className="size-3 text-foreground/45" />
@@ -709,9 +727,11 @@ export function TimelinePanel({
               </>
             ) : null}
           </div>
-          <h2 className="mt-1 font-display text-[1.05rem] font-medium text-foreground">
-            {currentProject?.name ?? 'Timeline'}
-          </h2>
+          {!compactChrome ? (
+            <h2 className="mt-1 font-display text-[1.05rem] font-medium text-foreground">
+              {currentProject?.name ?? 'Timeline'}
+            </h2>
+          ) : null}
         </div>
 
         <div className="relative flex items-center gap-2">
@@ -760,70 +780,76 @@ export function TimelinePanel({
             onZoomOut={() => applyZoom(nearestZoomPreset(zoomLevel, -1))}
             zoomLabel={`${zoomLevel.toFixed(2)}×`}
           />
-          <BpmField
-            bpm={currentProject?.bpm ?? 120}
-            onChange={(bpm) => {
-              if (currentProject) {
-                useAppStore.getState().updateProject((p) => ({ ...p, bpm }), {
-                  historyLabel: `Changed tempo to ${bpm} BPM`,
-                  statusLine: `Tempo: ${bpm} BPM`
-                });
-              }
-            }}
-          />
-          <Button
-            variant={isPlaying ? 'default' : 'secondary'}
-            size="sm"
-            className="h-8 rounded-[6px] px-3 text-[10px] uppercase tracking-[0.18em]"
-            onClick={onPlayPause}
-            disabled={!currentProject}
-          >
-            {isPlaying ? <Pause className="size-3.5" /> : <Play className="size-3.5" />}
-            {isPlaying ? 'Pause' : 'Play'}
-          </Button>
+          {!compactChrome ? (
+            <>
+              <BpmField
+                bpm={currentProject?.bpm ?? 120}
+                onChange={(bpm) => {
+                  if (currentProject) {
+                    useAppStore.getState().updateProject((p) => ({ ...p, bpm }), {
+                      historyLabel: `Changed tempo to ${bpm} BPM`,
+                      statusLine: `Tempo: ${bpm} BPM`
+                    });
+                  }
+                }}
+              />
+              <Button
+                variant={isPlaying ? 'default' : 'secondary'}
+                size="sm"
+                className="h-8 rounded-[6px] px-3 text-[10px] uppercase tracking-[0.18em]"
+                onClick={onPlayPause}
+                disabled={!currentProject}
+              >
+                {isPlaying ? <Pause className="size-3.5" /> : <Play className="size-3.5" />}
+                {isPlaying ? 'Pause' : 'Play'}
+              </Button>
+            </>
+          ) : null}
           {headerAction}
         </div>
       </div>
 
       <div className="flex min-h-0 flex-1 flex-col">
         <div className="flex min-h-0 flex-1">
-          <div
-            className="flex shrink-0 flex-col border-r border-[var(--timeline-border-subtle,rgba(255,255,255,0.06))] bg-[var(--timeline-header-column,#15181d)]"
-            style={{ width: TRACK_HEADER_WIDTH }}
-          >
+          {!hideTrackHeaders ? (
             <div
-              className="flex items-center border-b border-[var(--timeline-border-subtle,rgba(255,255,255,0.06))] px-3 text-[11px] font-medium uppercase tracking-[0.16em] text-muted-foreground"
-              style={{ height: RULER_HEIGHT_PX }}
+              className="flex shrink-0 flex-col border-r border-[var(--timeline-border-subtle,rgba(255,255,255,0.06))] bg-[var(--timeline-header-column,#15181d)]"
+              style={{ width: TRACK_HEADER_WIDTH }}
             >
-              Track Headers
-            </div>
-            {hasTracks ? (
-              <div className="flex min-h-0 flex-1 flex-col">
-                <div className="relative min-h-0 flex-1 overflow-hidden">
-                  <div className="relative" style={{ height: trackContentHeight }}>
-                    <TrackHeadersLayer
-                      tracks={visibleTrackSlice}
-                      startIndex={visibleTracks.startIndex}
-                      scrollY={scrollY}
-                      selectedTrackId={selectedTrackId}
-                      onSelectTrack={setSelectedTrack}
-                      roleGroupSeparatorTop={roleGroupSeparatorTop}
-                    />
+              <div
+                className="flex items-center border-b border-[var(--timeline-border-subtle,rgba(255,255,255,0.06))] px-3 text-[11px] font-medium uppercase tracking-[0.16em] text-muted-foreground"
+                style={{ height: RULER_HEIGHT_PX }}
+              >
+                Track Headers
+              </div>
+              {hasTracks ? (
+                <div className="flex min-h-0 flex-1 flex-col">
+                  <div className="relative min-h-0 flex-1 overflow-hidden">
+                    <div className="relative" style={{ height: trackContentHeight }}>
+                      <TrackHeadersLayer
+                        tracks={visibleTrackSlice}
+                        startIndex={visibleTracks.startIndex}
+                        scrollY={scrollY}
+                        selectedTrackId={selectedTrackId}
+                        onSelectTrack={setSelectedTrack}
+                        roleGroupSeparatorTop={roleGroupSeparatorTop}
+                      />
+                    </div>
+                  </div>
+                  <div className="border-t border-white/6 p-2">
+                    <InstrumentPicker onSelect={(request) => onAddTrack?.(request)} />
                   </div>
                 </div>
-                <div className="border-t border-white/6 p-2">
+              ) : (
+                <div className="flex flex-1 flex-col justify-between p-4">
+                  <div className="flex flex-1 items-center justify-center text-center text-xs leading-5 text-muted-foreground">
+                    Tracks will appear here once a project is created.
+                  </div>
                   <InstrumentPicker onSelect={(request) => onAddTrack?.(request)} />
                 </div>
-              </div>
-            ) : (
-              <div className="flex flex-1 flex-col justify-between p-4">
-                <div className="flex flex-1 items-center justify-center text-center text-xs leading-5 text-muted-foreground">
-                  Tracks will appear here once a project is created.
-                </div>
-                <InstrumentPicker onSelect={(request) => onAddTrack?.(request)} />
-              </div>
-            )}
-          </div>
+              )}
+            </div>
+          ) : null}
 
           <div className="relative min-w-0 flex-1 bg-[var(--timeline-track-well,#0e1115)]">
             {currentProject && !hasTracks ? (

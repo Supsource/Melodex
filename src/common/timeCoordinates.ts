@@ -33,6 +33,17 @@ export function barsToTransportPosition(bars: number, beatsPerBar = BEATS_PER_BA
   return `${wholeBars}:${beats}:${sixteenth}`;
 }
 
+/** Classic DAW bar.beat.tick readout (1-based). `bars` is 0-based continuous bar offset. */
+export function formatBbt(bars: number, beatsPerBar = BEATS_PER_BAR): string {
+  const safeBars = Math.max(0, bars);
+  const wholeBars = Math.floor(safeBars);
+  const beatsFloat = (safeBars - wholeBars) * Math.max(1, beatsPerBar);
+  const beatIndex = Math.floor(beatsFloat);
+  const tick = Math.min(4, Math.floor((beatsFloat - beatIndex) * 4) + 1);
+  const bar = String(wholeBars + 1).padStart(3, '0');
+  return `${bar}.${beatIndex + 1}.${tick}`;
+}
+
 export function transportPositionToBars(pos: string | null | undefined): number {
   if (!pos || typeof pos !== 'string') return 0;
   

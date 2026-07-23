@@ -146,6 +146,8 @@ interface ClipEditorPanelProps {
   currentScale?: ScaleType;
   /** True when this exact clip is playing in isolation (not full timeline). */
   isPreviewPlaying: boolean;
+  /** Compact chrome when docked under the arrangement. */
+  embedded?: boolean;
   onClose: () => void;
   onPlayClipPreview: () => void;
   playDisabled: boolean;
@@ -1195,6 +1197,7 @@ export const ClipEditorPanel = memo(function ClipEditorPanel({
   currentKey,
   currentScale,
   isPreviewPlaying,
+  embedded = false,
   onClose,
   onPlayClipPreview,
   playDisabled,
@@ -1328,8 +1331,12 @@ export const ClipEditorPanel = memo(function ClipEditorPanel({
   ]);
 
   return (
-    <div className="flex h-full w-full min-w-0 flex-col bg-[#0B0F1A]">
-      <header className="grid w-full shrink-0 grid-cols-[1fr_minmax(0,auto)_1fr] items-center gap-2 border-b border-white/10 px-4 py-3 min-h-14 sm:px-5">
+    <div className={`flex h-full w-full min-w-0 flex-col ${embedded ? 'bg-[#121214]' : 'bg-[#0B0F1A]'}`}>
+      <header
+        className={`grid w-full shrink-0 grid-cols-[1fr_minmax(0,auto)_1fr] items-center gap-2 border-b border-white/10 ${
+          embedded ? 'min-h-10 px-3 py-1.5' : 'min-h-14 px-4 py-3 sm:px-5'
+        }`}
+      >
         <div className="flex min-w-0 items-center gap-3 pr-2">
           <div className="flex min-w-0 items-center gap-2.5 text-sm">
             <span className="shrink-0 text-sm font-medium text-white/50">Track</span>
@@ -1414,16 +1421,18 @@ export const ClipEditorPanel = memo(function ClipEditorPanel({
           </button>
         </div>
         <div className="flex justify-end pl-2">
-          <button
-            type="button"
-            className="rounded-md p-1.5 text-2xl leading-none text-white/50 transition hover:bg-white/5 hover:text-white"
-            onClick={() => {
-              onClose();
-            }}
-            aria-label="Close clip editor"
-          >
-            ✕
-          </button>
+          {!embedded ? (
+            <button
+              type="button"
+              className="rounded-md p-1.5 text-2xl leading-none text-white/50 transition hover:bg-white/5 hover:text-white"
+              onClick={() => {
+                onClose();
+              }}
+              aria-label="Close clip editor"
+            >
+              ✕
+            </button>
+          ) : null}
         </div>
       </header>
 
