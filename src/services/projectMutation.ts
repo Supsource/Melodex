@@ -299,6 +299,40 @@ export function updateClipNotesInProject(
   };
 }
 
+export type ClipMetaPatch = Partial<
+  Pick<MidiClip, 'name' | 'muted' | 'loop' | 'gainDb' | 'transpose' | 'startBar' | 'lengthBars'>
+>;
+
+export function updateClipMetaInProject(
+  project: MusicProject,
+  trackId: string,
+  clipId: string,
+  patch: ClipMetaPatch
+): MusicProject {
+  return {
+    ...project,
+    tracks: project.tracks.map((t) =>
+      t.id !== trackId
+        ? t
+        : {
+            ...t,
+            midiData: {
+              ...(t.midiData ?? {}),
+              clips: trackClips(t).map((c) =>
+                c.id !== clipId
+                  ? c
+                  : {
+                      ...c,
+                      ...patch,
+                      updatedAt: new Date().toISOString()
+                    }
+              )
+            }
+          }
+    )
+  };
+}
+
 export function pasteClipInProject(
   project: MusicProject,
   trackId: string,
