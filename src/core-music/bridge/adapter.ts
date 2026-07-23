@@ -1,4 +1,7 @@
-import type { GenSong, GenTrack, GenClip, GenNote } from '../types';
+import type { GenSong, GenTrack, GenNote } from '../types';
+import { defaultInstrumentForTrackType, isAudioInstrumentId } from '../../common/audio';
+import type { TrackType } from '../../common/types';
+import type { InstrumentId } from '../../audio/instruments/instrumentRegistry';
 
 /**
  * Convert core-music GenSong to the common MusicProject format
@@ -44,6 +47,8 @@ interface CommonTrack {
   pan: number;
   muted: boolean;
   solo: boolean;
+  instrumentId?: string;
+  gmProgram?: number;
 }
 
 interface CommonArrangementSection {
@@ -86,8 +91,154 @@ const TRACK_COLORS = [
   '#BA68C8', '#64B5F6', '#4DB6AC', '#FF8A65',
 ];
 
+/** Map SongBrain palette types onto valid TrackType values. */
+const TYPE_TO_TRACK_TYPE: Record<string, TrackType> = {
+  drums: 'drums',
+  kick: 'kick',
+  snare: 'snare',
+  hihat: 'hihat',
+  clap: 'clap',
+  perc: 'percussion',
+  percussion: 'percussion',
+  bass: 'bass',
+  sub_bass: 'sub_bass',
+  synth_bass: 'synth_bass',
+  piano: 'piano',
+  electric_piano: 'electric_piano',
+  organ: 'organ',
+  guitar: 'guitar',
+  acoustic_guitar: 'acoustic_guitar',
+  electric_guitar: 'electric_guitar',
+  strings: 'strings',
+  violin: 'violin',
+  cello: 'cello',
+  pad: 'pads',
+  pads: 'pads',
+  texture2: 'ambient_pad',
+  ambient_pad: 'ambient_pad',
+  choir_pad: 'choir_pad',
+  lead: 'lead',
+  melody: 'lead',
+  synth: 'synth',
+  synth_lead: 'synth_lead',
+  pluck: 'pluck',
+  arp: 'pluck',
+  fx: 'fx',
+  riser: 'riser',
+  impact: 'impact',
+  noise: 'noise',
+  ambient: 'ambient',
+  vocals: 'vocals',
+  vocal: 'vocals',
+  flute: 'flute',
+  bansuri: 'bansuri',
+  sitar: 'sitar',
+  brass: 'other',
+  woodwind: 'flute',
+  trumpet: 'lead',
+  vibes: 'pluck',
+  bell: 'pluck',
+  harmonium: 'organ',
+};
+
+/** Prefer specific registry IDs when the GM program is known. */
+const GM_TO_INSTRUMENT: Partial<Record<number, InstrumentId>> = {
+  0: 'grandPiano',
+  2: 'jazzPiano',
+  4: 'rhodes',
+  5: 'hiphopKeys',
+  11: 'pluck_marimba',
+  14: 'bellLead',
+  16: 'organ',
+  17: 'rockOrgan',
+  24: 'guitar_nylon',
+  26: 'guitar_jazz',
+  29: 'distortedGuitar',
+  32: 'uprightBass',
+  33: 'bass_round',
+  34: 'bass_finger',
+  38: 'lofiSubBass',
+  39: '808Bass',
+  42: 'lowStrings',
+  48: 'stringEnsemble',
+  49: 'stringEnsemble',
+  52: 'maleChoir',
+  56: 'trumpet',
+  57: 'trombone',
+  60: 'hornEnsemble',
+  61: 'cinematicBrass',
+  64: 'saxophone',
+  66: 'saxophone',
+  68: 'bansuriFlute',
+  73: 'bansuriFlute',
+  74: 'bansuriFlute',
+  75: 'panFlute',
+  80: 'synth_poly',
+  81: 'supersawLead',
+  88: 'ambientPad',
+  89: 'darkPad',
+  90: 'atmosPad',
+  91: 'maleChoir',
+  92: 'femaleChoir',
+  94: 'shimmerPad',
+  95: 'evolvingPad',
+  98: 'bellLead',
+  99: 'riser',
+  100: 'fx_riser',
+  104: 'sitar',
+  111: 'shehnai',
+  116: 'dholak',
+};
+
+const TYPE_TO_INSTRUMENT: Partial<Record<string, InstrumentId>> = {
+  drums: 'drum_acoustic',
+  perc: 'dholak',
+  percussion: 'percussion_shaker',
+  bass: 'bass_round',
+  piano: 'grandPiano',
+  pad: 'pad_warm',
+  pads: 'pad_warm',
+  texture2: 'ambientPad',
+  melody: 'lead_bell',
+  lead: 'supersawLead',
+  guitar: 'guitar_clean',
+  strings: 'stringEnsemble',
+  organ: 'organ',
+  pluck: 'pluck_crystal',
+  fx: 'fx_riser',
+  trumpet: 'trumpet',
+  vibes: 'pluck_marimba',
+  bell: 'bellLead',
+  vocal: 'femaleChoir',
+  vocals: 'femaleChoir',
+  sitar: 'sitar',
+  harmonium: 'harmonium',
+  brass: 'cinematicBrass',
+  woodwind: 'bansuriFlute',
+  flute: 'bansuriFlute',
+  bansuri: 'bansuriFlute',
+  arp: 'pluckyLead',
+};
+
+export function resolveTrackInstrument(
+  type: string,
+  gmProgram: number,
+): { trackType: TrackType; instrumentId: InstrumentId } {
+  const trackType = TYPE_TO_TRACK_TYPE[type] ?? 'other';
+  const fromGm = GM_TO_INSTRUMENT[gmProgram];
+  if (fromGm && isAudioInstrumentId(fromGm)) {
+    return { trackType, instrumentId: fromGm };
+  }
+  const fromType = TYPE_TO_INSTRUMENT[type];
+  if (fromType && isAudioInstrumentId(fromType)) {
+    return { trackType, instrumentId: fromType };
+  }
+  return { trackType, instrumentId: defaultInstrumentForTrackType(trackType) };
+}
+
 export function genSongToMusicProject(song: GenSong, name?: string): CommonMusicProject {
   const tracks: CommonTrack[] = song.tracks.map((track, index) => {
+    const { trackType, instrumentId } = resolveTrackInstrument(track.type, track.gmProgram);
     const clips: CommonClip[] = track.clips.map(clip => ({
       id: `${track.id}-${clip.sectionId}-${clip.startBar}`,
       trackId: track.id,
@@ -105,13 +256,15 @@ export function genSongToMusicProject(song: GenSong, name?: string): CommonMusic
     return {
       id: track.id,
       name: track.name,
-      type: track.type,
+      type: trackType,
       clips,
       color: TRACK_COLORS[index % TRACK_COLORS.length] ?? '#4FC3F7',
       volume: 0,
       pan: 0,
       muted: false,
       solo: false,
+      instrumentId,
+      gmProgram: track.gmProgram,
     };
   });
 
@@ -137,7 +290,7 @@ function buildArrangementFromClips(tracks: CommonTrack[]): CommonArrangementSect
 
   for (const track of tracks) {
     for (const clip of track.clips) {
-      if (!clip.sectionId) continue;
+      if (!clip.sectionId || clip.sectionId.startsWith('trans-')) continue;
       const existing = sections.get(clip.sectionId);
       if (existing) {
         existing.startBar = Math.min(existing.startBar, clip.startBar);
@@ -149,7 +302,7 @@ function buildArrangementFromClips(tracks: CommonTrack[]): CommonArrangementSect
   }
 
   return Array.from(sections.entries())
-    .map(([id, { startBar, length }], index) => ({
+    .map(([id, { startBar, length }]) => ({
       id,
       type: id.replace(/-\d+$/, ''),
       startBar: startBar ?? 1,
@@ -159,10 +312,13 @@ function buildArrangementFromClips(tracks: CommonTrack[]): CommonArrangementSect
 }
 
 export function convertToLegacyTrack(track: GenTrack): Record<string, unknown> {
+  const { trackType, instrumentId } = resolveTrackInstrument(track.type, track.gmProgram);
   return {
     id: track.id,
     name: track.name,
-    type: track.type,
+    type: trackType,
+    instrumentId,
+    gmProgram: track.gmProgram,
     clips: track.clips.map(c => ({
       id: `${track.id}-${c.sectionId}-${c.startBar}`,
       trackId: track.id,
