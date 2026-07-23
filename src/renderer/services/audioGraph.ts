@@ -39,11 +39,18 @@ let attackCounter = 0;
 let releaseCounter = 0;
 
 function usesDrumChannel(track: Pick<Track, 'type' | 'instrumentId'>): boolean {
-  if (['drums', 'kick', 'snare', 'hihat', 'clap', 'percussion'].includes(track.type)) {
+  if (['drums', 'kick', 'snare', 'hihat', 'clap', 'percussion', 'perc'].includes(track.type as string)) {
     return true;
   }
   const id = (track.instrumentId ?? '').toLowerCase();
-  return id.includes('drum') || id.includes('kit') || id.includes('beat');
+  return (
+    id.includes('drum') ||
+    id.includes('kit') ||
+    id.includes('beat') ||
+    id.includes('dholak') ||
+    id.includes('tabla') ||
+    id.includes('percussion')
+  );
 }
 
 function createTrackVoice(
