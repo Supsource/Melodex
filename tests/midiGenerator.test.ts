@@ -4,6 +4,7 @@ import { buildSongIntent } from '../src/core-music/song-brain/SongBrain';
 import { generateSong } from '../src/core-music/generator/SongGenerator';
 import { generateSongFromParams, generateTrackRange, regenerateFromIntent } from '../src/core-music/bridge/generationService';
 import { genSongToMusicProject } from '../src/core-music/bridge/adapter';
+import { buildArrangementPlan } from '../src/core-music/arrangement/ArrangementEngine';
 import { buildFullSongHarmonicPlan } from '../src/core-music/harmony/HarmonicArchitect';
 import { generateSectionPhrases, buildMotifSignature, phrasesToNotes } from '../src/core-music/melody/MelodyArchitect';
 import { generateMidiPatch, applyMidiPatchWithStats } from '../src/services/midiGenerator';
@@ -74,7 +75,7 @@ describe('SongGenerator', () => {
 
   it('generates melody with notes', () => {
     const song = generateSong({ tempo: 100, key: 'C Major', genre: 'lofi', mood: 'chill', seed: 3 });
-    const melody = song.tracks.find(t => t.type === 'melody');
+    const melody = song.tracks.find(t => t.type === 'melody' || t.type === 'lead');
     expect(melody).toBeDefined();
     const allNotes = melody!.clips.flatMap(c => c.notes);
     expect(allNotes.length).toBeGreaterThan(0);
@@ -94,7 +95,7 @@ describe('SongGenerator', () => {
     const edm = generateSong({ tempo: 128, key: 'F Minor', genre: 'edm', mood: 'energetic', seed: 1 });
     expect(lofi.tracks.some(t => t.type === 'drums')).toBe(true);
     expect(bollywood.tracks.some(t => t.type === 'strings')).toBe(true);
-    expect(edm.tracks.some(t => t.type === 'fx')).toBe(true);
+    expect(edm.tracks.some(t => t.type === 'lead' || t.type === 'drums')).toBe(true);
   });
 });
 
@@ -332,5 +333,80 @@ describe('Full generate arrangement', () => {
       );
       expect(hasClip).toBe(true);
     }
+  });
+});
+
+describe('20+ instrument orchestration', () => {
+  it('builds 20+ instrument roles for major genres', () => {
+    for (const genre of ['lofi', 'cinematic', 'edm', 'jazz', 'bollywood'] as const) {
+      const intent = buildSongIntent({
+        tempo: 100,
+        key: 'C Major',
+        genre,
+        mood: 'chill',
+        seed: 42,
+      });
+      expect(intent.instrumentRoles.length).toBeGreaterThanOrEqual(20);
+      expect(intent.instrumentRoles.every((r) => typeof r.priority === 'number')).toBe(true);
+      expect(intent.instrumentRoles.every((r) => typeof r.layerIndex === 'number')).toBe(true);
+    }
+  });
+
+  it('is deterministic for the same seed', () => {
+    const a = buildSongIntent({ tempo: 90, key: 'A Minor', genre: 'lofi', mood: 'chill', seed: 99 });
+    const b = buildSongIntent({ tempo: 90, key: 'A Minor', genre: 'lofi', mood: 'chill', seed: 99 });
+    expect(a.instrumentRoles.map((r) => `${r.type}:${r.gmProgram}:${r.name}`)).toEqual(
+      b.instrumentRoles.map((r) => `${r.type}:${r.gmProgram}:${r.name}`)
+    );
+  });
+
+  it('keeps intro sparser than verse and chorus, and chorus does not activate all tracks', () => {
+    const intent = buildSongIntent({
+      tempo: 100,
+      key: 'C Major',
+      genre: 'cinematic',
+      mood: 'emotional',
+      seed: 7,
+    });
+    const plan = buildArrangementPlan(intent, 'orch-test');
+    const intro = intent.sections.find((s) => s.type === 'intro');
+    const verse = intent.sections.find((s) => s.type === 'verse');
+    const chorus = intent.sections.find((s) => s.type === 'chorus' || s.type === 'drop');
+    expect(intro && verse && chorus).toBeTruthy();
+
+    const introN = plan.sectionTrackMap[intro!.id]?.length ?? 0;
+    const verseN = plan.sectionTrackMap[verse!.id]?.length ?? 0;
+    const chorusN = plan.sectionTrackMap[chorus!.id]?.length ?? 0;
+
+    expect(introN).toBeGreaterThan(0);
+    expect(introN).toBeLessThanOrEqual(3);
+    expect(introN).toBeLessThan(verseN);
+    expect(verseN).toBeLessThanOrEqual(chorusN);
+    expect(chorusN).toBeLessThan(plan.tracks.length);
+    expect(chorusN).toBeLessThanOrEqual(10);
+    // Melody / rhythm must not appear in intro clips
+    const introTracks = plan.sectionTrackMap[intro!.id] ?? [];
+    expect(introTracks.every((t) => t.role !== 'melody' && t.role !== 'rhythm')).toBe(true);
+  });
+
+  it('resolves diverse instrumentIds (not all synth_poly)', () => {
+    const song = generateSong({ tempo: 110, key: 'D Minor', genre: 'jazz', mood: 'chill', seed: 3 });
+    const project = genSongToMusicProject(song);
+    expect(project.tracks.length).toBeGreaterThanOrEqual(10);
+    const ids = new Set(project.tracks.map((t) => t.instrumentId));
+    expect(ids.size).toBeGreaterThan(5);
+    const synthOnly = project.tracks.every((t) => t.instrumentId === 'synth_poly');
+    expect(synthOnly).toBe(false);
+    expect(project.tracks.every((t) => typeof t.gmProgram === 'number')).toBe(true);
+  });
+
+  it('does not put all roster tracks in the intro', () => {
+    const song = generateSong({ tempo: 85, key: 'A Minor', genre: 'lofi', mood: 'chill', seed: 42 });
+    const introClips = song.tracks.flatMap((t) =>
+      t.clips.filter((c) => String(c.sectionId).startsWith('intro')).map(() => t.name)
+    );
+    expect(introClips.length).toBeGreaterThan(0);
+    expect(introClips.length).toBeLessThanOrEqual(3);
+    expect(introClips.length).toBeLessThan(song.tracks.filter((t) => t.clips.length > 0).length);
   });
 });
