@@ -150,9 +150,10 @@ export async function runLocalAiCommand(
               ...clip,
               notes: clip.notes.map((n) => {
                 const v01 = n.velocity > 1 ? n.velocity / 127 : n.velocity;
+                const boosted = Math.max(0.12, Math.min(1, v01 * cmd.factor));
                 return {
                   ...n,
-                  velocity: Math.max(0.12, Math.min(1, v01 * cmd.factor))
+                  velocity: Math.max(1, Math.min(127, Math.round(boosted * 127)))
                 };
               })
             };
