@@ -287,6 +287,14 @@ export interface Clip {
   /** @deprecated Use lengthBars */
   length?: number;
   pattern: string;
+  /** Optional display name for the inspector (falls back to pattern / section). */
+  name?: string;
+  muted?: boolean;
+  loop?: boolean;
+  /** Clip gain in dB (−24…+12). */
+  gainDb?: number;
+  /** Semitone transpose applied in the editor / playback path when set. */
+  transpose?: number;
   notes: MidiNoteEvent[];
   updatedAt: string;
   /** 0–1 visual energy; when omitted, UI derives from section */
