@@ -34,6 +34,27 @@ function notesToGenNotes(notes: PhraseNote[], channel: number, token?: string): 
   }));
 }
 
+/** Secondary layers play thinner / higher so they don't clone the primary voice. */
+function secondaryLayerAdjust(track: {
+  priority: number;
+  layerIndex: number;
+  octave: number;
+  densityMultiplier: number;
+  role: string;
+}): { octave: number; densityMul: number; energyScale: number } {
+  const secondary = track.priority > 0 || track.layerIndex > 0;
+  const layerBump = Math.max(0, track.layerIndex) + (track.priority >= 2 ? 1 : 0);
+  return {
+    octave: secondary && (track.role === 'melody' || track.role === 'texture')
+      ? track.octave + Math.min(1, layerBump)
+      : track.octave,
+    densityMul: secondary
+      ? track.densityMultiplier * (track.priority >= 2 ? 0.45 : 0.65)
+      : track.densityMultiplier,
+    energyScale: secondary ? (track.priority >= 2 ? 0.7 : 0.85) : 1,
+  };
+}
+
 /** Size a transition clip so every note onset falls inside the half-open clip window. */
 function transitionClipBounds(notes: GenNote[], fallbackStartBar: number): { startBar: number; length: number } {
   if (notes.length === 0) {
@@ -224,32 +245,33 @@ export function generateSong(options: GenerateOptions): GenSong {
 
     for (const track of activeTracks) {
       let notes: GenNote[] = [];
+      const adj = secondaryLayerAdjust(track);
+      const trackToken = `${token}:${track.id}`;
 
       switch (track.role) {
         case 'rhythm': {
-          notes = buildDrumsForSection(section, energy, intent.genre, track.channel, token);
+          notes = buildDrumsForSection(section, energy * adj.energyScale, intent.genre, track.channel, trackToken);
           break;
         }
         case 'bass': {
-          notes = buildBassForSection(section, energy, harmonicPlan, intent, track.channel, token);
+          notes = buildBassForSection(section, energy * adj.energyScale, harmonicPlan, intent, track.channel, trackToken);
           break;
         }
         case 'harmony': {
-          notes = buildChordsForSection(section, energy, harmonicPlan, intent, track.octave, track.channel, token);
+          notes = buildChordsForSection(section, energy * adj.energyScale, harmonicPlan, intent, adj.octave, track.channel, trackToken);
           break;
         }
         case 'melody': {
-          notes = buildMelodyForSection(section, intent, track.channel, token, track.octave, track.densityMultiplier, harmonicPlan);
+          notes = buildMelodyForSection(section, intent, track.channel, trackToken, adj.octave, adj.densityMul, harmonicPlan);
           break;
         }
         case 'texture': {
-          notes = buildTextureForSection(section, energy, harmonicPlan, intent, track.channel, token);
+          notes = buildTextureForSection(section, energy * adj.energyScale, harmonicPlan, intent, track.channel, trackToken);
           break;
         }
         case 'fx': {
-          // FX plays sparse melodic content in climactic sections
           if (section.dominantRole === 'climax' || section.dominantRole === 'release') {
-            notes = buildMelodyForSection(section, intent, track.channel, token, track.octave + 1, 0.3, harmonicPlan);
+            notes = buildMelodyForSection(section, intent, track.channel, trackToken, adj.octave + 1, Math.min(0.3, adj.densityMul), harmonicPlan);
           }
           break;
         }
@@ -370,26 +392,28 @@ export function generateSongFromIntent(intent: SongIntent): GenSong {
 
     for (const track of activeTracks) {
       let notes: GenNote[] = [];
+      const adj = secondaryLayerAdjust(track);
+      const trackToken = `${token}:${track.id}`;
 
       switch (track.role) {
         case 'rhythm':
-          notes = buildDrumsForSection(section, energy, intent.genre, track.channel, token);
+          notes = buildDrumsForSection(section, energy * adj.energyScale, intent.genre, track.channel, trackToken);
           break;
         case 'bass':
-          notes = buildBassForSection(section, energy, harmonicPlan, intent, track.channel, token);
+          notes = buildBassForSection(section, energy * adj.energyScale, harmonicPlan, intent, track.channel, trackToken);
           break;
         case 'harmony':
-          notes = buildChordsForSection(section, energy, harmonicPlan, intent, track.octave, track.channel, token);
+          notes = buildChordsForSection(section, energy * adj.energyScale, harmonicPlan, intent, adj.octave, track.channel, trackToken);
           break;
         case 'melody':
-          notes = buildMelodyForSection(section, intent, track.channel, token, track.octave, track.densityMultiplier, harmonicPlan);
+          notes = buildMelodyForSection(section, intent, track.channel, trackToken, adj.octave, adj.densityMul, harmonicPlan);
           break;
         case 'texture':
-          notes = buildTextureForSection(section, energy, harmonicPlan, intent, track.channel, token);
+          notes = buildTextureForSection(section, energy * adj.energyScale, harmonicPlan, intent, track.channel, trackToken);
           break;
         case 'fx': {
           if (section.dominantRole === 'climax' || section.dominantRole === 'release') {
-            notes = buildMelodyForSection(section, intent, track.channel, token, track.octave + 1, 0.3, harmonicPlan);
+            notes = buildMelodyForSection(section, intent, track.channel, trackToken, adj.octave + 1, Math.min(0.3, adj.densityMul), harmonicPlan);
           }
           break;
         }
