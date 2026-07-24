@@ -14,7 +14,7 @@ training/
   models/           Placeholder nn.Module (no Transformer yet)
   datasets/         Dataset Builder JSON → PyTorch Dataset / DataLoader
   training/         checkpoints, logging, seeding
-  evaluation/       scaffold evaluate runner
+  evaluation/       Evaluation framework (CE, PPL, top-k, music metric interfaces)
   export/           ONNX export for placeholder
   fixtures/         tiny synthetic Dataset Builder artifact
   train.py
@@ -54,10 +54,24 @@ Default config uses `fixtures/sample_dataset`.
 
 ```bash
 python train.py          # load data, build placeholder, write checkpoint — no training loop
-python evaluate.py       # smoke forward pass over val/train loader
+python evaluate.py       # run evaluation framework → JSON + console + TensorBoard + best_* ckpts
 python export_onnx.py    # export PlaceholderModel to ONNX
 pytest
 ```
+
+## Evaluation framework
+
+```python
+from evaluation import evaluate, format_console_report, write_report_json
+
+report = evaluate(model, dataset, split="validation", pad_id=0)
+print(format_console_report(report))
+write_report_json(report, "evaluation_report.json")
+```
+
+Core metrics: cross entropy, perplexity, top-1 / top-5 accuracy.  
+Music metrics (chord/rhythm/note/velocity/timing/structure) are registered placeholders.  
+`BestMetricTracker` writes `best_validation_loss.pt`, `best_perplexity.pt`, and optional custom best checkpoints.
 
 ## Stack
 
@@ -70,9 +84,9 @@ pytest
 | Lightning | optional extra — not required by scaffold |
 | HF Tokenizers | optional extra — reserved for later |
 
-## Non-goals (this milestone)
+## Non-goals (current milestones)
 
 - Transformer architecture
-- Loss / optimizer / training loop
-- Inference server
+- Loss / optimizer / full training loop
+- Music generation / inference server
 - Tokenization (done in TypeScript Melodex AI)
