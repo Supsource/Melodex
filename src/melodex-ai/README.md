@@ -11,7 +11,8 @@ Foundational packages for Melodex’s AI-native music stack.
 | [`analytics/`](./analytics/README.md) | Measurement & quality reports + **runtime** (`createAnalyticsRuntime`). Schema `1.0.0`. |
 | [`datasets/`](./datasets/README.md) | Dataset manifests, capabilities, registry, importer contracts. Schema `1.0.0`. |
 | [`importers/`](./importers/README.md) | Dataset → corpus adapters; **MAESTRO** is the reference end-to-end importer. |
+| [`explorer/`](./explorer/README.md) | Internal developer tooling to inspect / search / diff corpus docs (`createCorpusExplorer`). Schema `1.0.0`. |
 
-**Pipeline:** register dataset → **import** → validate → normalize → analyze → tokenize / train / infer / edit.
+**Pipeline:** register dataset → **import** → validate → normalize → analyze → **explore (dev)** → tokenize / train / infer / edit.
 
-**Rule:** corpus documents reference knowledge via canonical IDs; they never duplicate ontology definitions. Normalization never invents musical content. Analytics only measures and reports. Importers never hardcode instrument ontology outside the Knowledge catalog. Datasets declare source capabilities; Melodex AI speaks `CorpusDocument`. Studio `MusicProject` remains a separate DAW format.
+**Rule:** corpus documents reference knowledge via canonical IDs; they never duplicate ontology definitions. Normalization never invents musical content. Analytics only measures and reports. Importers never hardcode instrument ontology outside the Knowledge catalog. The Corpus Explorer is developer-only debugging tooling—not part of the Melodex UI. Datasets declare source capabilities; Melodex AI speaks `CorpusDocument`. Studio `MusicProject` remains a separate DAW format.
