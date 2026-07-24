@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Melodex AI evaluation entrypoint (scaffold)."""
+"""Melodex AI evaluation entrypoint."""
 
 from __future__ import annotations
 
@@ -11,7 +11,13 @@ from hydra.core.hydra_config import HydraConfig
 from omegaconf import DictConfig
 
 from datasets import create_dataloader, load_builder_artifact
-from evaluation import evaluate_dataloader
+from evaluation import (
+    BestMetricTracker,
+    evaluate,
+    format_console_report,
+    log_report_tensorboard,
+    write_report_json,
+)
 from models import build_placeholder_model
 from training import create_logger, seed_everything
 
@@ -38,25 +44,45 @@ def main(cfg: DictConfig) -> None:
     try:
         loader = create_dataloader(cfg.data, split=split)
     except ValueError:
-        log.warning("No validation split — falling back to train for scaffold evaluate.")
+        log.warning("No validation split — falling back to train.")
         split = "train"
         loader = create_dataloader(cfg.data, split=split)
 
-    summary = evaluate_dataloader(
+    report = evaluate(
         model,
         loader,
+        split=split,
         device=str(cfg.device),
+        pad_id=artifact.pad_id,
         max_batches=int(cfg.trainer.get("limit_val_batches") or 0) or None,
+        metadata={"dataset_id": artifact.dataset_id},
     )
-    log.info("Evaluation summary: %s", summary)
+
+    console = format_console_report(report)
+    log.info("\n%s", console)
+
+    json_path = write_report_json(report, run_dir / "evaluation_report.json")
+    log.info("Wrote JSON report: %s", json_path)
+
+    tb_dir = run_dir / str(cfg.trainer.logging.get("tensorboard_dir", "runs")) / "eval"
+    log_report_tensorboard(report, log_dir=tb_dir, step=0)
     logger.log_metrics(
-        {
-            "eval/batches": summary.batches,
-            "eval/sequences": summary.sequences,
-            "eval/mean_valid_tokens": summary.mean_valid_tokens,
-        },
+        {f"eval/{k}": v for k, v in report.metrics.items() if v == v},
         step=0,
     )
+
+    tracker = BestMetricTracker(
+        run_dir / "checkpoints",
+        custom_metric=cfg.trainer.get("best_custom_metric"),
+    )
+    improved = tracker.update(
+        report,
+        epoch=0,
+        model_state=model.state_dict(),
+    )
+    log.info("Best-metric updates: %s", improved)
+    log.info("Best summary: %s", tracker.summary())
+
     logger.close()
 
 

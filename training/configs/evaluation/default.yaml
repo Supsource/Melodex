@@ -1,0 +1,7 @@
+# Melodex AI evaluation config fragment (composed via defaults if desired).
+# Core metrics are always on; music metrics are placeholders.
+
+metrics:
+  include_music_placeholders: true
+  custom_best_metric: top_1_accuracy
+  custom_higher_is_better: true
