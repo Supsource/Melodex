@@ -3,6 +3,9 @@ Non-trainable placeholder module.
 
 Exists so configs, checkpoints, and export scripts have a real `nn.Module`
 to wire against before the Transformer milestone.
+
+Produces token-level logits ``[B, T, V]`` so the evaluation framework can
+compute CE / perplexity / top-k without a Transformer.
 """
 
 from __future__ import annotations
@@ -15,7 +18,7 @@ from torch import nn
 
 
 class PlaceholderModel(nn.Module):
-    """Identity-style stub that embeds token ids and mean-pools."""
+    """Per-position linear head over embeddings (not a sequence model)."""
 
     def __init__(self, vocab_size: int, *, pad_id: int = 0, d_model: int = 32) -> None:
         super().__init__()
@@ -30,16 +33,10 @@ class PlaceholderModel(nn.Module):
         input_ids: torch.Tensor,
         attention_mask: torch.Tensor | None = None,
     ) -> dict[str, torch.Tensor]:
-        # Scaffold only — not a language model.
+        del attention_mask  # unused by placeholder; kept for EvaluableModel API
         x = self.embed(input_ids)
-        if attention_mask is not None:
-            mask = attention_mask.unsqueeze(-1).to(dtype=x.dtype)
-            denom = mask.sum(dim=1).clamp_min(1.0)
-            pooled = (x * mask).sum(dim=1) / denom
-        else:
-            pooled = x.mean(dim=1)
-        logits = self.proj(pooled)
-        return {"logits": logits, "hidden": pooled}
+        logits = self.proj(x)
+        return {"logits": logits, "hidden": x}
 
 
 def build_placeholder_model(

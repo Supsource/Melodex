@@ -40,7 +40,7 @@ def export_placeholder_onnx(
         dynamic_axes={
             "input_ids": {0: "batch", 1: "time"},
             "attention_mask": {0: "batch", 1: "time"},
-            "logits": {0: "batch"},
+            "logits": {0: "batch", 1: "time"},
         },
         opset_version=opset,
     )
