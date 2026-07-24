@@ -18,3 +18,5 @@ export * from './theory';
 export * from './genres';
 export * from './moods';
 export * from './relationships';
+export * from './catalog';
+export * from './runtime';

@@ -16,7 +16,8 @@ This module is the **single source of truth** for musical knowledge consumed by 
 6. **Endpoint-typed edges** — `KnowledgeEdge<K>` constrains `from`/`to` by kind at compile time.
 7. **Immutable canonical IDs** — never derived from display names (e.g. `instrument.piano.grand`, `genre.lofi`).
 8. **Schema versioning** — `KNOWLEDGE_SCHEMA_VERSION` lets packs and models pin compatibility.
-9. **Query contracts without implementations** — `KnowledgeGraph` defines the API surface; catalogs come later.
+9. **Composable runtime catalogs** — `InMemoryKnowledgeRegistry` resolves IDs from merged packs (`catalog.gm-basic`, `catalog.theory-core`, …).
+10. **Graph contracts** — `KnowledgeGraph` defines relationship queries; graph runtime is a later milestone.
 
 ## Canonical ID forms
 
@@ -44,7 +45,22 @@ knowledge/
   genres/          GenreDefinition as musical characteristics
   moods/           MoodDefinition as attribute vectors
   relationships/   Edge kinds, typed KnowledgeEdge, KnowledgeGraph
+  catalog/         Composable KnowledgeCatalogPacks + merge/load
+  runtime/         InMemoryKnowledgeRegistry + createKnowledgeRuntime
 ```
+
+## Knowledge runtime (Milestone 1)
+
+```ts
+import { createKnowledgeRuntime, asInstrumentId } from '…/knowledge';
+
+const knowledge = createKnowledgeRuntime();
+knowledge.getInstrument(asInstrumentId('instrument.piano.grand'));
+knowledge.getRole(/* MusicalRole.Lead */);
+```
+
+Startup loads `CORE_STARTUP_CATALOG_PACKS` (roles, theory, gm-basic, techniques, moods, genres).
+Extend with `additionalPacks` or `registry.withCatalogs([...])`. Packs merge by entity id; default conflict policy is `throw` (or `override` when extending).
 
 ## Relationships (graph only)
 
@@ -95,6 +111,7 @@ melodex-ai/knowledge  ←── future models / datasets / adapters
 
 ## Non-goals (this layer)
 
-- Instrument / genre / mood / technique **data** catalogs
-- MIDI parsers, tokenizers, embeddings, or model code
+- Full 128-program GM dump (use composable packs such as `catalog.gm-basic` + future packs)
+- Knowledge **graph** edge runtime (contracts exist; runtime is a later milestone)
+- MIDI parsers, tokenizers, embeddings, validation/normalization runtimes, or importers
 - Wiring into the project composer, song pipeline, or UI
