@@ -1,0 +1,92 @@
+{
+  "manifest": {
+    "schemaVersion": "1.0.0",
+    "datasetId": "training.fixture.sample",
+    "createdAt": "2026-01-01T00:00:00.000Z",
+    "tokenizerVersion": "1.0.0",
+    "corpusSchemaVersion": "1.0.0",
+    "vocabularyVersion": "1.0.0",
+    "knowledgeCatalogVersion": "2.0.0",
+    "datasetBuilderVersion": "1.0.0",
+    "sourceDatasets": ["test.synthetic"],
+    "packing": {
+      "mode": "document",
+      "contextLength": 16,
+      "insertEos": true,
+      "skipDuplicateEos": true,
+      "padId": 0,
+      "overflow": "truncate"
+    },
+    "split": {
+      "mode": "metadata",
+      "defaultSplit": "train"
+    },
+    "shardSizeSequences": 8,
+    "shardIds": ["train-00000", "validation-00000"],
+    "statistics": {
+      "documentCount": 2,
+      "sequenceCount": 2,
+      "tokenCount": 32,
+      "shardCount": 2,
+      "tokensPerSplit": { "train": 16, "validation": 16, "test": 0 },
+      "sequencesPerSplit": { "train": 1, "validation": 1, "test": 0 },
+      "documentsPerSplit": { "train": 1, "validation": 1, "test": 0 },
+      "meanSequenceValidTokens": 8,
+      "maxDocumentTokenLength": 8,
+      "minDocumentTokenLength": 8
+    }
+  },
+  "vocabularyManifest": {
+    "vocabularyVersion": "1.0.0",
+    "tokenizerVersion": "1.0.0",
+    "padId": 0,
+    "eosId": 1,
+    "unkId": 2,
+    "vocabSizeHint": 15000,
+    "ranges": {
+      "Special": { "start": 0, "end": 99 },
+      "Pitch": { "start": 100, "end": 227 },
+      "Velocity": { "start": 228, "end": 355 }
+    },
+    "typeIds": {
+      "PAD": 0,
+      "EOS": 1,
+      "UNK": 2,
+      "PROJECT_START": 10
+    }
+  },
+  "shards": [
+    {
+      "id": "train-00000",
+      "split": "train",
+      "index": 0,
+      "sequenceCount": 1,
+      "tokenCount": 16,
+      "sequences": [
+        {
+          "documentId": "doc.fixture.a",
+          "windowIndex": 0,
+          "typeIds": [10, 14, 70, 160, 81, 308, 80, 71, 160, 81, 1, 0, 0, 0, 0, 0],
+          "payloads": [null, "doc.fixture.a", null, 60, 0, 80, 480, null, 60, 480, null, null, null, null, null, null],
+          "validTokenCount": 11
+        }
+      ]
+    },
+    {
+      "id": "validation-00000",
+      "split": "validation",
+      "index": 0,
+      "sequenceCount": 1,
+      "tokenCount": 16,
+      "sequences": [
+        {
+          "documentId": "doc.fixture.b",
+          "windowIndex": 0,
+          "typeIds": [10, 14, 70, 164, 81, 308, 80, 71, 164, 81, 1, 0, 0, 0, 0, 0],
+          "payloads": [null, "doc.fixture.b", null, 64, 0, 80, 480, null, 64, 480, null, null, null, null, null, null],
+          "validTokenCount": 11
+        }
+      ]
+    }
+  ]
+}

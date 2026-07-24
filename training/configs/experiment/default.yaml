@@ -1,0 +1,6 @@
+# Experiment metadata (not model architecture).
+name: melodex_scaffold
+notes: "Scaffold run — no Transformer training."
+tags:
+  - scaffold
+  - melodex-ai
