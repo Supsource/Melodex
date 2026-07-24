@@ -1,8 +1,7 @@
 /**
  * Melodex AI — Normalization Layer
  *
- * Contracts for transforming valid CorpusDocuments into consistent canonical form.
- * Architecture only—no runtime normalization implementations.
+ * Contracts + runtime for transforming valid CorpusDocuments into consistent canonical form.
  *
  * @packageDocumentation
  */
@@ -18,3 +17,4 @@ export * from './rules';
 export * from './pipeline';
 export * from './registry';
 export * from './policy';
+export * from './runtime';

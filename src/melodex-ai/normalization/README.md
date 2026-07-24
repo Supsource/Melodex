@@ -9,7 +9,25 @@ Transforms a **valid** `CorpusDocument` into a **consistent** canonical corpus.
 
 **Schema version:** `1.0.0` (`NORMALIZATION_SCHEMA_VERSION`)
 
-Architecture only—no runtime rule bodies, importers, tokenizers, or AI.
+## Runtime (Milestone 3)
+
+```ts
+import { createKnowledgeRuntime } from '../knowledge';
+import { createCorpusNormalizer, NormalizationProfileId } from '../normalization';
+
+const knowledge = createKnowledgeRuntime();
+const normalizer = createCorpusNormalizer({
+  knowledge,
+  profileId: NormalizationProfileId.Training,
+  defaults: { defaultBpm: 120, moodIds: [...] }, // documented defaults only
+});
+const { normalized, appliedTransforms, warnings } = normalizer.normalize({
+  document, // must already be valid
+  knowledge,
+  profileId: NormalizationProfileId.Training,
+});
+// Second pass → appliedTransforms.transforms.length === 0 (idempotent)
+```
 
 ## Hard rules
 
@@ -30,9 +48,10 @@ normalization/
   context/     NormalizationContext + documented defaults
   profile/     training | inference | editing | dataset.*
   rules/       NormalizationRule + CORE_NORMALIZATION_RULE_CATALOG
-  pipeline/    NormalizationPipeline + CorpusNormalizer
+  pipeline/    NormalizationPipeline + CorpusNormalizer (contracts)
   registry/    CustomNormalizationRegistry
   policy/      content + idempotency contracts
+  runtime/     createCorpusNormalizer + core rule implementations
 ```
 
 ## NormalizationResult
@@ -84,8 +103,8 @@ AI modules register via `CustomNormalizationRegistry` (`custom.<module>.<name>`)
 
 ## Non-goals
 
-- Runtime implementations
-- Content generation / AI composition
+- Inventing notes, clips, harmony, or automation
+- Importers / MIDI / tokenizers / trainers
 - Validation (see `validation/`)
 - Studio DAW adapters
 
