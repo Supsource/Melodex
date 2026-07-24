@@ -4,4 +4,8 @@ export type {
   DatasetImportOptions,
   DatasetImportProgress,
   DatasetImportResult,
+  DatasetImportReport,
+  DatasetImportSkip,
+  DatasetImportValidationFailure,
+  DatasetNormalizationSummary,
 } from './types';

@@ -1,6 +1,8 @@
 import type { CorpusDocument } from '../../corpus/document/types';
+import type { CorpusDocumentId } from '../../corpus/primitives/ids';
 import type { ValidationResult } from '../../validation/result/types';
 import type { NormalizationResult } from '../../normalization/result/types';
+import type { CorpusAnalyticsReport, DatasetAnalyticsReport } from '../../analytics/reports/types';
 import type { DatasetManifest } from '../manifest/types';
 import type { DatasetId } from '../primitives/ids';
 
@@ -9,7 +11,17 @@ import type { DatasetId } from '../primitives/ids';
  */
 export interface DatasetImportProgress {
   datasetId: DatasetId;
-  phase: 'download' | 'verify' | 'parse' | 'validate' | 'normalize' | 'write' | 'done' | 'error';
+  phase:
+    | 'download'
+    | 'discover'
+    | 'verify'
+    | 'parse'
+    | 'validate'
+    | 'normalize'
+    | 'analyze'
+    | 'write'
+    | 'done'
+    | 'error';
   /** 0–1 when known. */
   fraction?: number;
   message?: string;
@@ -19,7 +31,7 @@ export interface DatasetImportProgress {
  * Options passed to an importer (no dataset-specific logic here).
  */
 export interface DatasetImportOptions {
-  /** Local cache / working directory URI. */
+  /** Local cache / working directory URI (often the dataset root). */
   workdirUri?: string;
   /** Split ids to import; omit for all. */
   splits?: readonly string[];
@@ -27,11 +39,45 @@ export interface DatasetImportOptions {
   skipChecksum?: boolean;
   /** Max samples for smoke imports. */
   limit?: number;
+  /** When false, skip analytics phase (default true for reference importers). */
+  runAnalytics?: boolean;
+  /** When false, skip normalization (default true). */
+  runNormalization?: boolean;
   extensions?: Record<string, unknown>;
 }
 
 /**
+ * A source item that was discovered but not imported.
+ */
+export interface DatasetImportSkip {
+  sourceItemId: string;
+  reason: string;
+  path?: string;
+}
+
+/**
+ * Validation failure for one source item (import continues for others).
+ */
+export interface DatasetImportValidationFailure {
+  sourceItemId: string;
+  path?: string;
+  result: ValidationResult;
+}
+
+/**
+ * Compact normalization summary for the import report.
+ */
+export interface DatasetNormalizationSummary {
+  documentId: CorpusDocumentId;
+  sourceItemId: string;
+  transformCount: number;
+  warningCount: number;
+  idempotent?: boolean;
+}
+
+/**
  * Output of a successful import batch (architecture only).
+ * Prefer {@link DatasetImportReport} for end-to-end reference importers.
  */
 export interface DatasetImportResult {
   datasetId: DatasetId;
@@ -46,11 +92,31 @@ export interface DatasetImportResult {
 }
 
 /**
- * Contract that **future** dataset importers must satisfy.
+ * End-to-end import report used by reference importers (MAESTRO, …).
+ */
+export interface DatasetImportReport extends DatasetImportResult {
+  /** Successfully imported (validated + normalized) documents. */
+  imported: readonly CorpusDocument[];
+  /** Discovered items that were skipped (missing file, parse error, …). */
+  skipped: readonly DatasetImportSkip[];
+  /** Items that parsed but failed Validation Runtime. */
+  validationFailures: readonly DatasetImportValidationFailure[];
+  /** Compact normalization summaries for imported documents. */
+  normalizationSummaries: readonly DatasetNormalizationSummary[];
+  /** Dataset-level analytics over imported documents (when analytics ran). */
+  analyticsSummary?: DatasetAnalyticsReport;
+  /** Optional per-document analytics. */
+  documentAnalytics?: readonly CorpusAnalyticsReport[];
+  /** Wall-clock elapsed milliseconds for the import call. */
+  elapsedMs: number;
+}
+
+/**
+ * Contract that dataset importers must satisfy.
  *
- * Do not implement importers in this package.
- * Each dataset (or family) provides a module that registers an importer
- * capable of turning source artifacts into `CorpusDocument`s.
+ * Implementations live under `src/melodex-ai/importers/<dataset>/`.
+ * Each dataset (or family) provides a module that turns source artifacts
+ * into `CorpusDocument`s via validate → normalize → analyze.
  */
 export interface DatasetImporter {
   /** Dataset id this importer handles. */
@@ -64,12 +130,12 @@ export interface DatasetImporter {
 
   /**
    * Import source material into corpus documents.
-   * Runtime implementations perform I/O; this package only declares the signature.
+   * Reference importers return a full {@link DatasetImportReport}.
    */
-  import(options?: DatasetImportOptions): Promise<DatasetImportResult>;
+  import(options?: DatasetImportOptions): Promise<DatasetImportReport>;
 
   /**
-   * Optional dry-run / probe: verify downloads and checksums without full parse.
+   * Optional dry-run / probe: verify layout / metadata without full parse.
    */
   probe?(options?: DatasetImportOptions): Promise<DatasetImportProgress>;
 }

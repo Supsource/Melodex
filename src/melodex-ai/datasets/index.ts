@@ -2,7 +2,7 @@
  * Melodex AI — Dataset Registry
  *
  * Declarative manifests and registry contracts for supported datasets.
- * Architecture only—no importer or runtime registry implementations.
+ * Concrete importers live under `src/melodex-ai/importers/`.
  *
  * @packageDocumentation
  */

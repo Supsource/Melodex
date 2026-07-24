@@ -4,14 +4,15 @@ Declarative registry for **every dataset** Melodex AI supports—public or propr
 
 **Schema version:** `1.0.0` (`DATASET_REGISTRY_SCHEMA_VERSION`)
 
-Architecture only: manifests, capabilities, registry contracts, importer interfaces,
-and extension points. **No importers, downloads, or runtime registry implementations.**
+Architecture: manifests, capabilities, registry contracts, importer interfaces,
+and extension points. Concrete importers live under [`../importers/`](../importers/README.md)
+(MAESTRO is the reference implementation).
 
 ## Role in the stack
 
 ```
-DatasetManifest  →  DatasetImporter (future)  →  CorpusDocument
-                                              →  validate → normalize → train / infer
+DatasetManifest  →  DatasetImporter (importers/*)  →  CorpusDocument
+                                                 →  validate → normalize → analyze
 ```
 
 Datasets describe **source material**. Melodex’s canonical language remains `CorpusDocument`.
@@ -60,10 +61,13 @@ Instrument / Genre / Mood labels, plus optional key / meter / alignment.
 
 Designed for **dozens** of datasets without changing core contracts.
 
-## Importer contract (no implementation)
+## Importer contract
 
-`DatasetImporter` must expose `datasetId`, `supportedManifestVersions`, `getManifest()`,
-and `import()` → `DatasetImportResult` (corpus documents + optional validate/normalize summaries).
+`DatasetImporter` exposes `datasetId`, `supportedManifestVersions`, `getManifest()`,
+and `import()` → `DatasetImportReport` (documents + skipped + validation failures +
+normalization summaries + analytics + elapsedMs).
+
+See [`../importers/maestro/`](../importers/maestro/README.md) for the reference implementation.
 
 ## Third-party extensions
 
@@ -75,8 +79,7 @@ Use stable ids: `dataset.<org>.<name>`.
 
 ## Non-goals
 
-- Actual download / parse / import code
-- Shipping concrete public dataset manifests as data (catalogs come later)
+- Automatic Magenta / cloud downloads (operators provide a local root)
 - Tokenizers, trainers, or Studio DAW wiring
 
 ## Related
