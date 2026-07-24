@@ -1,8 +1,7 @@
 /**
  * Melodex AI — Validation Layer
  *
- * Contracts for validating CorpusDocument instances before AI / dataset use.
- * Architecture only—no runtime validation implementations.
+ * Contracts + runtime for validating CorpusDocument instances before AI / dataset use.
  *
  * @packageDocumentation
  */
@@ -16,3 +15,4 @@ export * from './context';
 export * from './rules';
 export * from './pipeline';
 export * from './registry';
+export * from './runtime';

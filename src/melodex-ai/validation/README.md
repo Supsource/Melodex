@@ -1,13 +1,24 @@
 # Melodex AI Validation Layer
 
-Architectural contracts for validating every {@link CorpusDocument} **before**
+Architectural contracts **and runtime** for validating every `CorpusDocument` **before**
 tokenizers, trainers, inference engines, or AI editors consume it.
 
 **Schema version:** `1.0.0` (`VALIDATION_SCHEMA_VERSION`)
 
-This package is **design-only**: interfaces, error codes, rule descriptors, and
-extension points. It does **not** run validation, import datasets, tokenize, or
-invoke AI.
+## Runtime (Milestone 2)
+
+```ts
+import { createKnowledgeRuntime } from '../knowledge';
+import { createCorpusValidator } from '../validation';
+
+const knowledge = createKnowledgeRuntime();
+const validator = createCorpusValidator({ knowledge });
+const result = validator.validate({ document, knowledge });
+// result.valid / result.errors / result.warnings — never throws for rule findings
+```
+
+Disable rules: `createCorpusValidator({ knowledge, disabledRuleIds: ['core.technique_exists'] })`  
+or `pipeline.withoutRule(id)`.
 
 ## Principles
 
@@ -25,9 +36,10 @@ validation/
   result/       ValidationResult
   error/        ValidationError + ValidationErrorCode
   context/      ValidationContext + options
-  rules/        ValidationRule + CORE_RULE_CATALOG (descriptors only)
-  pipeline/     ValidatorPipeline + CorpusValidator
+  rules/        ValidationRule + CORE_RULE_CATALOG (descriptors)
+  pipeline/     ValidatorPipeline + CorpusValidator (contracts)
   registry/     CustomValidatorRegistry extension points
+  runtime/      createCorpusValidator + core rule implementations
 ```
 
 ## ValidationResult
@@ -85,9 +97,9 @@ Do not add custom codes to `ValidationErrorCode`; use `CUSTOM_CODE_PREFIX`.
 
 ## Non-goals
 
-- Runtime rule implementations
 - Dataset-specific or importer logic
 - Tokenizers / trainers / inference / AI model code
+- Normalization runtime (separate milestone)
 - Studio DAW validation
 
 ## Related

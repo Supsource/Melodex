@@ -38,6 +38,10 @@ export interface ValidationOptions {
   requireTempoCoverage?: boolean;
   /** Allow instrumentId === null without UNKNOWN_INSTRUMENT. */
   allowUnassignedInstrument?: boolean;
+  /** Optional corpus schema pin check (also settable on ValidationContext). */
+  expectedCorpusSchema?: CorpusSchemaMeta['corpusSchemaVersion'];
+  /** Optional knowledge schema pin check. */
+  expectedKnowledgeSchema?: KnowledgeSchemaMeta['schemaVersion'];
   /** Opaque bag for custom validators. */
   extensions?: Record<string, unknown>;
 }
