@@ -55,6 +55,36 @@ export function ProducerBrainInspector({ project }: { project: MusicProject | nu
       </p>
 
       <Row label="Source" value={report.source} />
+      {report.source === 'fallback' ? (
+        <div className="rounded border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-[10px] text-amber-100/90">
+          Rule-composer fallback — not Producer Brain PFM. Do not treat as model
+          authorship.
+        </div>
+      ) : null}
+      {report.melodySource === 'fallback_template' ? (
+        <div className="rounded border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-[10px] text-amber-100/90">
+          Melody is degraded (template fallback)
+          {report.melodyFallbackReason ? `: ${report.melodyFallbackReason}` : ''}.
+        </div>
+      ) : null}
+      <Row
+        label="Ownership %"
+        value={
+          report.ownershipPct !== undefined
+            ? `${report.ownershipPct}% (lead ${report.leadOwnershipPct ?? '—'}%)`
+            : '—'
+        }
+      />
+      <Row
+        label="Bass from model"
+        value={
+          report.bassFromModel === true
+            ? 'Yes'
+            : report.bassFromModel === false
+              ? 'No'
+              : '—'
+        }
+      />
       <Row
         label="Checkpoint"
         value={report.checkpoint ? report.checkpoint.split('/').slice(-3).join('/') : '—'}

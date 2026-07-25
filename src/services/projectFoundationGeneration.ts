@@ -14,6 +14,7 @@ import type {
   ProjectFoundationGenerateResult,
 } from '../common/types';
 import { corpusDocumentToMusicProject } from '../melodex-ai/studio-bridge';
+import { applyCorpusAutomationToTracks } from '../melodex-ai/studio-bridge/applyCorpusAutomation';
 import type { CorpusDocument } from '../melodex-ai/corpus';
 import {
   buildProductionPlanFromCreateSong,
@@ -144,9 +145,10 @@ export async function generateFromProductionPlan(
   }
 
   const corpusDocument = result.document;
-  const project = corpusDocumentToMusicProject(corpusDocument, {
+  let project = corpusDocumentToMusicProject(corpusDocument, {
     name: plan.prompt?.slice(0, 64) || `${plan.genre} · ${plan.mood}`,
   });
+  project = applyCorpusAutomationToTracks(project);
   project.metadata = {
     ...project.metadata,
     source: 'melodex-ai.project_foundation_v0',
@@ -229,17 +231,23 @@ export async function generateFromProductionPlan(
   project.metadata = {
     ...project.metadata,
     producerBrainReport: producerBrainReport as unknown as JsonValue,
+    productionPlan: plan as unknown as JsonValue,
+    generationSource: 'pfm',
+    ...(typeof result.metrics.melodySource === 'string'
+      ? { melodySource: result.metrics.melodySource }
+      : {}),
   };
 
   logProducerBrain([
     `Arrangement score: ${producerBrainReport.arrangementScore}`,
     `Motif count: ${producerBrainReport.motifCount}`,
     `Transition score: ${producerBrainReport.transitionScore}`,
+    `Ownership: ${producerBrainReport.ownershipPct ?? '—'}%`,
     `Melody Source: ${
       producerBrainReport.melodySource === 'model_generated'
         ? 'Model Generated'
         : producerBrainReport.melodySource === 'fallback_template'
-          ? 'Fallback Template'
+          ? 'Fallback Template (DEGRADED)'
           : producerBrainReport.melodySource ?? 'Absent'
     }`,
   ]);

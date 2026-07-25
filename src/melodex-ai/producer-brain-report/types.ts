@@ -51,5 +51,9 @@ export interface ProducerBrainReport {
     readonly cadenceLocations: readonly number[];
   };
   readonly phraseForm?: readonly string[];
+  /** Model vs template ownership (0–100). */
+  readonly ownershipPct?: number;
+  readonly leadOwnershipPct?: number;
+  readonly bassFromModel?: boolean;
   readonly arrangement?: ArrangementMetrics;
 }

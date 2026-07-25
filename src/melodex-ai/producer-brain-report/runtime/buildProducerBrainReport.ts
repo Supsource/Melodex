@@ -29,6 +29,9 @@ function melodySourceFromCorpus(
   reason?: string;
   phraseMetrics?: ProducerBrainReport['phraseMetrics'];
   phraseForm?: string[];
+  ownershipPct?: number;
+  leadOwnershipPct?: number;
+  bassFromModel?: boolean;
 } {
   if (!document?.extensions) return {};
   const pf = document.extensions.projectFoundation;
@@ -70,6 +73,14 @@ function melodySourceFromCorpus(
       phraseForm = form.map(String);
     }
   }
+  const ownership = o.ownership;
+  let ownershipPct: number | undefined;
+  let leadOwnershipPct: number | undefined;
+  if (ownership && typeof ownership === 'object') {
+    const ow = ownership as Record<string, unknown>;
+    if (typeof ow.overallPct === 'number') ownershipPct = ow.overallPct;
+    if (typeof ow.leadPct === 'number') leadOwnershipPct = ow.leadPct;
+  }
   return {
     ...(typeof o.melodySource === 'string' ? { source: o.melodySource } : {}),
     ...(typeof o.melodyFallbackReason === 'string'
@@ -77,6 +88,9 @@ function melodySourceFromCorpus(
       : {}),
     ...(phraseMetrics ? { phraseMetrics } : {}),
     ...(phraseForm ? { phraseForm } : {}),
+    ...(ownershipPct !== undefined ? { ownershipPct } : {}),
+    ...(leadOwnershipPct !== undefined ? { leadOwnershipPct } : {}),
+    ...(typeof o.bassFromModel === 'boolean' ? { bassFromModel: o.bassFromModel } : {}),
   };
 }
 
@@ -95,16 +109,25 @@ export function buildProducerBrainReport(
     input.melodyFallbackReason ?? fromCorpus.reason;
   const phraseMetrics = input.phraseMetrics ?? fromCorpus.phraseMetrics;
   const phraseForm = input.phraseForm ?? fromCorpus.phraseForm;
+  const ownershipPct = fromCorpus.ownershipPct;
+  const leadOwnershipPct = fromCorpus.leadOwnershipPct;
+  const bassFromModel = fromCorpus.bassFromModel;
 
   const warnings = [
     ...(metrics?.warnings ?? []),
     ...(input.extraWarnings ?? []),
     ...(melodySource === 'fallback_template'
       ? [
-          `Melody fallback template${
-            melodyFallbackReason ? `: ${melodyFallbackReason}` : ''
-          }`,
+          `DEGRADED: Melody used fallback template${
+            melodyFallbackReason ? ` (${melodyFallbackReason})` : ''
+          } — not model-authored`,
         ]
+      : []),
+    ...(leadOwnershipPct !== undefined && leadOwnershipPct < 50
+      ? [`Lead ownership ${leadOwnershipPct}% — treat as non-model melody`]
+      : []),
+    ...(input.source === 'fallback'
+      ? ['Generation source is rule-composer fallback — not Producer Brain PFM']
       : []),
   ];
 
@@ -147,6 +170,9 @@ export function buildProducerBrainReport(
       : {}),
     ...(phraseMetrics !== undefined ? { phraseMetrics } : {}),
     ...(phraseForm !== undefined ? { phraseForm } : {}),
+    ...(ownershipPct !== undefined ? { ownershipPct } : {}),
+    ...(leadOwnershipPct !== undefined ? { leadOwnershipPct } : {}),
+    ...(bassFromModel !== undefined ? { bassFromModel } : {}),
     ...(metrics ? { arrangement: metrics } : {}),
   };
 }

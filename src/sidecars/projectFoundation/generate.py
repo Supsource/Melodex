@@ -337,6 +337,8 @@ def main() -> int:
             "melodySource": melody_source,
             "melodyFallbackReason": melody_reason,
             "phraseMetrics": phrase_metrics,
+            "ownership": pf.get("ownership"),
+            "bassFromModel": pf.get("bassFromModel"),
         }
         json.dump(
             {

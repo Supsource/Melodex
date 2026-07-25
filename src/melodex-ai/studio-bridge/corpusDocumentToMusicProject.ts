@@ -58,6 +58,27 @@ const TRACK_COLORS: Partial<Record<TrackType, string>> = {
   other: '#798088',
 };
 
+/** Map Melodex AI instrumentId / role → Studio AudioInstrumentId. */
+function studioInstrumentFor(
+  role: string,
+  corpusInstrumentId: string | undefined,
+): string | undefined {
+  const id = (corpusInstrumentId || '').toLowerCase();
+  if (id.includes('rhodes') || (id.includes('electric') && id.includes('piano'))) return 'rhodes';
+  if (id.includes('bass')) return 'electric_bass_finger';
+  if (id.includes('pad') || id.includes('new_age')) return 'warmPad';
+  if (id.includes('lead') || id.includes('square')) return 'softLead';
+  if (id.includes('kit') || id.includes('percussion') || role === 'role.drums') return 'vinylKit';
+  if (id.includes('piano') || id.includes('grand')) return 'grandPiano';
+  if (role === 'role.bass') return 'electric_bass_finger';
+  if (role === 'role.harmony') return 'rhodes';
+  if (role === 'role.pad') return 'warmPad';
+  if (role === 'role.lead') return 'softLead';
+  if (role === 'role.drums') return 'vinylKit';
+  if (role === 'role.fx') return 'fx_4_atmosphere';
+  return undefined;
+}
+
 function ticksToBars(ticks: number, ppq: number): number {
   const ticksPerBar = ppq * 4;
   return Math.max(1, Math.round(ticks / ticksPerBar));
@@ -134,11 +155,14 @@ function mapTrack(
     });
 
   const studioRole = ROLE_TO_STUDIO_ROLE[role];
-  return {
+  const instrumentId = studioInstrumentFor(
+    role,
+    typeof track.instrumentId === 'string' ? track.instrumentId : undefined,
+  );
+  const base: Track = {
     id: shortId(String(track.id), `trk${track.order}`),
     name: track.name,
     type,
-    ...(studioRole !== undefined ? { role: studioRole } : {}),
     clips: trackClips,
     color: TRACK_COLORS[type] ?? '#798088',
     volume: -6,
@@ -151,6 +175,13 @@ function mapTrack(
       intensity: 0.7,
     },
   };
+  if (studioRole !== undefined) {
+    base.role = studioRole;
+  }
+  if (instrumentId) {
+    base.instrumentId = instrumentId as NonNullable<Track['instrumentId']>;
+  }
+  return base;
 }
 
 export interface CorpusToMusicProjectOptions {
@@ -217,6 +248,8 @@ export function corpusDocumentToMusicProject(
     (typeof roman === 'string' && roman.trim() ? roman : undefined) ??
     (typeof rootSpan?.root === 'number' ? `PC${rootSpan.root}` : 'C major');
 
+  const pf = (document.extensions?.projectFoundation ?? {}) as Record<string, unknown>;
+
   return {
     version: PROJECT_VERSION,
     id: shortId(String(document.id), 'doc.pfm'),
@@ -238,6 +271,16 @@ export function corpusDocumentToMusicProject(
       genreIds: document.metadata.genreIds ?? [],
       moodIds: document.metadata.moodIds ?? [],
       tags: document.metadata.tags ?? [],
+      ...(pf.productionPlan !== undefined
+        ? { productionPlan: pf.productionPlan as never }
+        : {}),
+      ...(Array.isArray(document.automation) && document.automation.length > 0
+        ? { corpusAutomation: document.automation as never }
+        : {}),
+      ...(typeof pf.ownership === 'object' && pf.ownership
+        ? { ownership: pf.ownership as never }
+        : {}),
+      ...(typeof pf.melodySource === 'string' ? { melodySource: pf.melodySource } : {}),
     },
   };
 }
