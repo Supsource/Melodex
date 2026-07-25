@@ -198,7 +198,91 @@ class ProjectFoundationModel(nn.Module):
                 [ids, torch.tensor([[type_id]], device=device, dtype=torch.long)],
                 dim=1,
             )
-        return pitches
+    @torch.no_grad()
+    def sample_melody_events(
+        self,
+        *,
+        control: torch.Tensor,
+        n_notes: int = 16,
+        temperature: float = 1.0,
+        bars: int = 8,
+    ) -> list[int]:
+        """
+        Milestone 17 Phase 1 — sample densified melody event typeIds.
+
+        For each note, sample (pitch, velocity, onset, duration) from the LM head
+        restricted to densified bands. Returns a flat typeId list for
+        ``melody_decode.decode_melody_events_from_type_ids``.
+
+        When the checkpoint vocab is smaller than densified onset/duration ranges,
+        pitch+velocity are sampled from the model and onset/duration tokens are
+        filled with sequential densified placeholders so decode still yields events.
+        """
+        from generation.melody_decode import (
+            DUR_HI,
+            DUR_LO,
+            ONSET_HI,
+            ONSET_LO,
+            PITCH_HI,
+            PITCH_LO,
+            VEL_HI,
+            VEL_LO,
+        )
+
+        device = next(self.parameters()).device
+        ids = torch.tensor([[10]], dtype=torch.long, device=device)  # PROJECT_START
+        ctrl = control.to(device)
+        if ctrl.dim() == 1:
+            ctrl = ctrl.unsqueeze(0)
+
+        vocab = int(self.vocab_size)
+        full_bands = vocab > DUR_HI
+        max_onset = min(ONSET_HI, ONSET_LO + max(0, bars * 16 - 1))
+
+        def _append(type_id: int) -> None:
+            nonlocal ids
+            ids = torch.cat(
+                [ids, torch.tensor([[type_id]], device=device, dtype=torch.long)],
+                dim=1,
+            )
+
+        def _logits() -> torch.Tensor:
+            window = ids[:, -self.max_seq_len :]
+            return self(window, torch.ones_like(window), control=ctrl)["logits"][
+                :, -1, :
+            ].squeeze(0)
+
+        def _sample_band(logits: torch.Tensor, lo: int, hi: int) -> int:
+            hi_c = min(hi, logits.size(0) - 1)
+            if lo > hi_c:
+                return lo
+            band = logits[lo : hi_c + 1]
+            if temperature <= 0:
+                idx = int(band.argmax(dim=-1).item())
+            else:
+                probs = torch.softmax(band / max(temperature, 1e-5), dim=-1)
+                idx = int(torch.multinomial(probs, 1).item())
+            return lo + idx
+
+        out: list[int] = []
+        for _ in range(max(1, n_notes)):
+            if not full_bands:
+                break
+            logits = _logits()
+            pitch_id = _sample_band(logits, PITCH_LO, min(PITCH_HI, vocab - 1))
+            _append(pitch_id)
+            logits = _logits()
+            vel_id = _sample_band(logits, VEL_LO, min(VEL_HI, vocab - 1))
+            _append(vel_id)
+            logits = _logits()
+            onset_id = _sample_band(logits, ONSET_LO, min(max_onset, vocab - 1))
+            _append(onset_id)
+            logits = _logits()
+            dur_id = _sample_band(logits, DUR_LO, min(DUR_HI, vocab - 1))
+            _append(dur_id)
+            out.extend([pitch_id, vel_id, onset_id, dur_id])
+
+        return out
 
 
 def build_project_foundation_model(

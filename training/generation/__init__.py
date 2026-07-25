@@ -61,6 +61,7 @@ def generate_project(
         control_list = request_to_control_vector(req)
 
     type_ids: list[int] = []
+    melody_type_ids: list[int] = []
     model_pitches: list[int] | None = None
 
     if model is not None:
@@ -69,6 +70,14 @@ def generate_project(
             model = model.to(device)
             ctrl = ctrl.to(device)
         model.eval()
+        # Phase 1: sample densified melody events (onset/duration/pitch/velocity)
+        n_melody = max(8, min(24, req.bars * 2))
+        melody_type_ids = model.sample_melody_events(
+            control=ctrl,
+            n_notes=n_melody,
+            temperature=temperature,
+            bars=req.bars,
+        )
         model_pitches = model.sample_pitches(
             control=ctrl,
             n=n_pitch_samples,
@@ -84,12 +93,16 @@ def generate_project(
             temperature=temperature,
         )
         type_ids = [int(x) for x in generated[0].tolist()]
+        # Prefer dedicated melody stream; also try free generate() as supplement
+        if not melody_type_ids:
+            melody_type_ids = type_ids
 
     document = assemble_corpus_document(
         req,
         type_ids=type_ids or None,
         model_pitches=model_pitches,
         production_plan=plan,
+        melody_type_ids=melody_type_ids or None,
     )
     pf = document.setdefault("extensions", {}).setdefault("projectFoundation", {})
     pf["assembledTypeIds"] = encode_minimal_type_ids(document)

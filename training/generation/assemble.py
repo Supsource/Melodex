@@ -581,13 +581,16 @@ def assemble_corpus_document(
     model_pitches: list[int] | None = None,
     document_id: str | None = None,
     production_plan: dict[str, Any] | None = None,
+    melody_type_ids: list[int] | None = None,
 ) -> dict[str, Any]:
     """
     Detokenize / assemble a canonical CorpusDocument (JSON-serializable).
 
-    Arrangement-preserving: section regions, multi-clip tracks with silence,
-    region-linked clips. Track roster follows ProductionPlan (lead optional).
+    Milestone 17 Phase 1: melody/lead uses decoded model events when valid;
+    all other tracks remain rule-assembled. Melody-only fallback on decode failure.
     """
+    from generation.melody_decode import resolve_model_melody
+
     pitches = extract_pitches_from_type_ids(type_ids or [])
     if not pitches and model_pitches:
         pitches = list(model_pitches)
@@ -614,12 +617,32 @@ def assemble_corpus_document(
     regions = _build_regions(structure, bars, PPQ)
     track_specs = _resolve_track_specs(request, production_plan)
 
+    wants_melody = any(t[0] in ("melody", "lead") for t in track_specs)
+    melody_source: str = "absent"
+    melody_fallback_reason: str | None = None
+    model_melody_notes: list[dict[str, Any]] | None = None
+
+    if wants_melody:
+        decode_ids = melody_type_ids if melody_type_ids else type_ids
+        decoded = resolve_model_melody(
+            decode_ids,
+            bars=bars,
+            length_ticks=length_ticks,
+        )
+        if decoded.valid and decoded.notes:
+            melody_source = "model_generated"
+            model_melody_notes = [
+                n.to_corpus_note(f"nte.melody.m17.{i}", channel=0)
+                for i, n in enumerate(decoded.notes)
+            ]
+        else:
+            melody_source = "fallback_template"
+            melody_fallback_reason = decoded.reason or "decode_failed"
+
     note_builders = {
         "drums": lambda: _drum_pattern(bars, request.energy),
         "bass": lambda: _bass_notes(bars, pitches, root, degrees, request.energy),
         "chords": lambda: _chord_notes(bars, root, degrees, request.energy),
-        "melody": lambda: _lead_notes(bars, pitches, degrees, request.energy),
-        "lead": lambda: _lead_notes(bars, pitches, degrees, request.energy),
         "pads": lambda: _pad_notes(bars, root, degrees, request.energy),
         "fx": lambda: _fx_notes(bars, request.energy),
     }
@@ -637,8 +660,16 @@ def assemble_corpus_document(
                 "order": order,
             }
         )
-        builder = note_builders.get(track_type)
-        notes = builder() if builder else []
+        if track_type in ("melody", "lead"):
+            if model_melody_notes is not None:
+                notes = model_melody_notes
+            else:
+                # Melody-only fallback template — never fails the whole project
+                notes = _lead_notes(bars, pitches, degrees, request.energy)
+        else:
+            builder = note_builders.get(track_type)
+            notes = builder() if builder else []
+
         track_clips = _split_notes_into_clips(
             notes,
             track_id=tid,
@@ -690,11 +721,13 @@ def assemble_corpus_document(
             "tags": [
                 "project_foundation_v1",
                 "arrangement_aware",
+                "melody_phase1",
                 "editable",
                 "no_audio",
                 "no_lyrics",
                 request.genre.lower(),
                 f"bars:{bars}",
+                f"melody:{melody_source}",
             ],
         },
         "provenance": {
@@ -714,6 +747,8 @@ def assemble_corpus_document(
                         "type_id_count": len(type_ids or []),
                         "track_types": [t[0] for t in track_specs],
                         "region_count": len(regions),
+                        "melodySource": melody_source,
+                        "melodyFallbackReason": melody_fallback_reason,
                     },
                 }
             ],
@@ -743,6 +778,9 @@ def assemble_corpus_document(
                 "version": "1",
                 "bars": bars,
                 "generatedTypeIds": type_ids or [],
+                "melodyTypeIds": melody_type_ids or [],
+                "melodySource": melody_source,
+                "melodyFallbackReason": melody_fallback_reason,
                 "arrangement": {
                     "regionCount": len(regions),
                     "clipCount": len(clips),
@@ -751,7 +789,7 @@ def assemble_corpus_document(
                 },
                 "notes": [
                     "Editable multi-track CorpusDocument — no rendered audio.",
-                    "Arrangement-preserving assemble: sections, clip gaps, region links.",
+                    "Phase 1: melody from decoded model events; other tracks rule-assembled.",
                 ],
             }
         },
