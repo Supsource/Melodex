@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 import torch
@@ -253,6 +254,31 @@ class ProjectFoundationTrainer:
                 >= self.config.early_stopping_patience
             ):
                 break
+
+        # Persist arrangement benchmark snapshot for this training run
+        try:
+            from benchmarks.producer_brain_benchmark import run_benchmark
+
+            ckpt_dir = Path(self.checkpoint.directory)
+            candidates = [
+                ckpt_dir / "best_validation_loss.pt",
+                ckpt_dir / "best_top_1_accuracy.pt",
+                ckpt_dir / "last.pt",
+            ]
+            ckpt = next((p for p in candidates if p.is_file()), None)
+            bench_dir = ckpt_dir.parent / "benchmarks"
+            run_benchmark(
+                checkpoint=ckpt,
+                out_dir=bench_dir,
+                device=str(self.device),
+                run_id=f"epoch{self.state.epoch}",
+            )
+        except Exception as exc:  # noqa: BLE001
+            self.logger.log_metrics(
+                {"benchmark/error": 1.0},
+                step=self.state.epoch,
+            )
+            print(f"[PFM] arrangement benchmark skipped: {exc}")
 
         return {
             "history": history,
