@@ -39,5 +39,17 @@ export interface ProducerBrainReport {
    */
   readonly melodySource?: 'model_generated' | 'fallback_template' | 'absent' | string;
   readonly melodyFallbackReason?: string;
+  /** Milestone 18 phrase intelligence metrics for the lead melody. */
+  readonly phraseMetrics?: {
+    readonly motifCount: number;
+    readonly repeatedMotifs: number;
+    readonly phraseCount: number;
+    readonly phraseLengthsBeats: readonly number[];
+    readonly meanPhraseLengthBeats: number;
+    readonly phraseSimilarity: number;
+    readonly phraseDiversity: number;
+    readonly cadenceLocations: readonly number[];
+  };
+  readonly phraseForm?: readonly string[];
   readonly arrangement?: ArrangementMetrics;
 }

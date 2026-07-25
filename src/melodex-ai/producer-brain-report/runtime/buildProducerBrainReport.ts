@@ -18,20 +18,65 @@ export interface BuildProducerBrainReportInput {
   readonly extraWarnings?: readonly string[];
   readonly melodySource?: 'model_generated' | 'fallback_template' | 'absent' | string;
   readonly melodyFallbackReason?: string;
+  readonly phraseMetrics?: ProducerBrainReport['phraseMetrics'];
+  readonly phraseForm?: readonly string[];
 }
 
 function melodySourceFromCorpus(
   document: CorpusDocument | undefined,
-): { source?: string; reason?: string } {
+): {
+  source?: string;
+  reason?: string;
+  phraseMetrics?: ProducerBrainReport['phraseMetrics'];
+  phraseForm?: string[];
+} {
   if (!document?.extensions) return {};
   const pf = document.extensions.projectFoundation;
   if (!pf || typeof pf !== 'object') return {};
   const o = pf as Record<string, unknown>;
+  const pi = o.phraseIntelligence;
+  let phraseMetrics: ProducerBrainReport['phraseMetrics'];
+  let phraseForm: string[] | undefined;
+  if (pi && typeof pi === 'object') {
+    const p = pi as Record<string, unknown>;
+    const m = p.metrics;
+    if (m && typeof m === 'object') {
+      const mm = m as Record<string, unknown>;
+      phraseMetrics = {
+        motifCount: Number(mm.motif_count ?? mm.motifCount ?? 0),
+        repeatedMotifs: Number(mm.repeated_motifs ?? mm.repeatedMotifs ?? 0),
+        phraseCount: Number(mm.phrase_count ?? mm.phraseCount ?? 0),
+        phraseLengthsBeats: Array.isArray(mm.phrase_lengths_beats)
+          ? (mm.phrase_lengths_beats as number[])
+          : Array.isArray(mm.phraseLengthsBeats)
+            ? (mm.phraseLengthsBeats as number[])
+            : [],
+        meanPhraseLengthBeats: Number(
+          mm.mean_phrase_length_beats ?? mm.meanPhraseLengthBeats ?? 0,
+        ),
+        phraseSimilarity: Number(mm.phrase_similarity ?? mm.phraseSimilarity ?? 0),
+        phraseDiversity: Number(mm.phrase_diversity ?? mm.phraseDiversity ?? 0),
+        cadenceLocations: Array.isArray(mm.cadence_locations)
+          ? (mm.cadence_locations as number[])
+          : Array.isArray(mm.cadenceLocations)
+            ? (mm.cadenceLocations as number[])
+            : [],
+      };
+    }
+    const form = p.form;
+    if (form && typeof form === 'object' && Array.isArray((form as { form?: unknown }).form)) {
+      phraseForm = ((form as { form: string[] }).form).map(String);
+    } else if (Array.isArray(form)) {
+      phraseForm = form.map(String);
+    }
+  }
   return {
     ...(typeof o.melodySource === 'string' ? { source: o.melodySource } : {}),
     ...(typeof o.melodyFallbackReason === 'string'
       ? { reason: o.melodyFallbackReason }
       : {}),
+    ...(phraseMetrics ? { phraseMetrics } : {}),
+    ...(phraseForm ? { phraseForm } : {}),
   };
 }
 
@@ -48,6 +93,8 @@ export function buildProducerBrainReport(
   const melodySource = input.melodySource ?? fromCorpus.source;
   const melodyFallbackReason =
     input.melodyFallbackReason ?? fromCorpus.reason;
+  const phraseMetrics = input.phraseMetrics ?? fromCorpus.phraseMetrics;
+  const phraseForm = input.phraseForm ?? fromCorpus.phraseForm;
 
   const warnings = [
     ...(metrics?.warnings ?? []),
@@ -79,8 +126,8 @@ export function buildProducerBrainReport(
     noteCount: metrics?.noteCount ?? 0,
     bars: metrics?.barCount ?? input.project?.durationBars ?? 0,
     arrangementScore: metrics?.arrangementScore ?? 0,
-    motifCount: metrics?.motifCount ?? 0,
-    motifReuse: metrics?.motifReuse ?? 0,
+    motifCount: phraseMetrics?.motifCount ?? metrics?.motifCount ?? 0,
+    motifReuse: phraseMetrics?.repeatedMotifs ?? metrics?.motifReuse ?? 0,
     transitionScore: metrics?.transitionScore ?? 0,
     repetitionScore: metrics?.repetitionScore ?? 0,
     harmonyConsistency: metrics?.harmonyConsistency ?? 0,
@@ -98,6 +145,8 @@ export function buildProducerBrainReport(
     ...(melodyFallbackReason !== undefined
       ? { melodyFallbackReason }
       : {}),
+    ...(phraseMetrics !== undefined ? { phraseMetrics } : {}),
+    ...(phraseForm !== undefined ? { phraseForm } : {}),
     ...(metrics ? { arrangement: metrics } : {}),
   };
 }

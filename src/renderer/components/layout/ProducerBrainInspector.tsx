@@ -85,9 +85,50 @@ export function ProducerBrainInspector({ project }: { project: MusicProject | nu
                 : report.melodySource ?? '—'
         }
       />
+      <Row label="Phrase count" value={report.phraseMetrics?.phraseCount ?? '—'} />
+      <Row label="Motifs" value={report.phraseMetrics?.motifCount ?? report.motifCount} />
+      <Row
+        label="Repeated motifs"
+        value={report.phraseMetrics?.repeatedMotifs ?? report.motifReuse}
+      />
+      <Row
+        label="Phrase lengths"
+        value={
+          report.phraseMetrics?.phraseLengthsBeats?.length
+            ? report.phraseMetrics.phraseLengthsBeats.map((b) => `${b}b`).join(', ')
+            : '—'
+        }
+      />
+      <Row
+        label="Phrase similarity"
+        value={
+          report.phraseMetrics
+            ? report.phraseMetrics.phraseSimilarity.toFixed(2)
+            : '—'
+        }
+      />
+      <Row
+        label="Phrase diversity"
+        value={
+          report.phraseMetrics
+            ? report.phraseMetrics.phraseDiversity.toFixed(2)
+            : '—'
+        }
+      />
+      <Row
+        label="Cadences"
+        value={
+          report.phraseMetrics?.cadenceLocations?.length
+            ? report.phraseMetrics.cadenceLocations.join(', ')
+            : '—'
+        }
+      />
+      <Row
+        label="Phrase form"
+        value={report.phraseForm?.length ? report.phraseForm.join(' → ') : '—'}
+      />
       <Row label="Arrangement" value={report.arrangementScore} />
-      <Row label="Motifs" value={report.motifCount} />
-      <Row label="Motif reuse" value={report.motifReuse} />
+      <Row label="Motif reuse (arr)" value={report.motifReuse} />
       <Row label="Transition" value={report.transitionScore} />
       <Row label="Repetition" value={report.repetitionScore} />
       <Row label="Harmony" value={report.harmonyConsistency} />

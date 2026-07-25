@@ -301,6 +301,27 @@ def main() -> int:
         else:
             _log("Melody Source: Absent")
 
+        phrase_intel = pf.get("phraseIntelligence") or {}
+        phrase_metrics = phrase_intel.get("metrics") or {}
+        if phrase_metrics:
+            _log(f"Phrase count: {phrase_metrics.get('phrase_count', 0)}")
+            _log(f"Motif count: {phrase_metrics.get('motif_count', 0)}")
+            _log(f"Repeated motifs: {phrase_metrics.get('repeated_motifs', 0)}")
+            _log(
+                "Phrase lengths (beats): "
+                + ",".join(
+                    str(x) for x in (phrase_metrics.get("phrase_lengths_beats") or [])
+                )
+            )
+            _log(f"Phrase similarity: {phrase_metrics.get('phrase_similarity', 0)}")
+            _log(f"Phrase diversity: {phrase_metrics.get('phrase_diversity', 0)}")
+            _log(
+                "Cadence locations: "
+                + ",".join(
+                    str(x) for x in (phrase_metrics.get("cadence_locations") or [])
+                )
+            )
+
         metrics = {
             "inferenceMs": inference_ms,
             "trackCount": track_count,
@@ -315,6 +336,7 @@ def main() -> int:
             "checkpointPath": str(ckpt_path),
             "melodySource": melody_source,
             "melodyFallbackReason": melody_reason,
+            "phraseMetrics": phrase_metrics,
         }
         json.dump(
             {

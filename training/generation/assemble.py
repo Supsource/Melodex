@@ -621,23 +621,79 @@ def assemble_corpus_document(
     melody_source: str = "absent"
     melody_fallback_reason: str | None = None
     model_melody_notes: list[dict[str, Any]] | None = None
+    phrase_metrics: dict[str, Any] | None = None
+    phrase_form: dict[str, Any] | None = None
 
     if wants_melody:
+        from generation.phrase_intelligence import (
+            compose_phrased_melody,
+            evaluate_melody_phrases,
+            metrics_to_dict,
+        )
+
         decode_ids = melody_type_ids if melody_type_ids else type_ids
         decoded = resolve_model_melody(
             decode_ids,
             bars=bars,
             length_ticks=length_ticks,
         )
+        phrase_bars = 2
+        if production_plan:
+            expressive = production_plan.get("expressive") or {}
+            if isinstance(expressive, dict) and expressive.get("phraseLengthBars") in (
+                2,
+                4,
+            ):
+                phrase_bars = int(expressive["phraseLengthBars"])
+
         if decoded.valid and decoded.notes:
             melody_source = "model_generated"
+            phrased, phrases, form_meta = compose_phrased_melody(
+                list(decoded.notes),
+                bars=bars,
+                phrase_length_bars=phrase_bars,
+            )
+            # Prefer phrased output; if empty, keep raw decoded
+            use_notes = phrased if phrased else list(decoded.notes)
             model_melody_notes = [
-                n.to_corpus_note(f"nte.melody.m17.{i}", channel=0)
-                for i, n in enumerate(decoded.notes)
+                n.to_corpus_note(f"nte.melody.m18.{i}", channel=0)
+                for i, n in enumerate(use_notes)
             ]
+            phrase_metrics = metrics_to_dict(
+                evaluate_melody_phrases(use_notes, bars=bars, phrases=phrases or None)
+            )
+            phrase_form = form_meta
         else:
             melody_source = "fallback_template"
             melody_fallback_reason = decoded.reason or "decode_failed"
+            # Still phrase-shape template material so ideas aren't continuous wandering
+            raw = _lead_notes(bars, pitches, degrees, request.energy)
+            from generation.melody_decode import MelodyNote as _MN
+
+            raw_mn = [
+                _MN(
+                    pitch=int(n["pitch"]),
+                    velocity=int(n["velocity"]),
+                    start_tick=int(n["startTick"]),
+                    duration_ticks=int(n["durationTicks"]),
+                )
+                for n in raw
+            ]
+            phrased, phrases, form_meta = compose_phrased_melody(
+                raw_mn,
+                bars=bars,
+                phrase_length_bars=phrase_bars,
+            )
+            use_notes = phrased if phrased else raw_mn
+            model_melody_notes = [
+                n.to_corpus_note(f"nte.melody.fb.{i}", channel=0)
+                for i, n in enumerate(use_notes)
+            ]
+            phrase_metrics = metrics_to_dict(
+                evaluate_melody_phrases(use_notes, bars=bars, phrases=phrases or None)
+            )
+            phrase_form = form_meta
+            # Keep source as fallback_template (notes still from template seed)
 
     note_builders = {
         "drums": lambda: _drum_pattern(bars, request.energy),
@@ -722,6 +778,7 @@ def assemble_corpus_document(
                 "project_foundation_v1",
                 "arrangement_aware",
                 "melody_phase1",
+                "phrase_intelligence",
                 "editable",
                 "no_audio",
                 "no_lyrics",
@@ -749,6 +806,7 @@ def assemble_corpus_document(
                         "region_count": len(regions),
                         "melodySource": melody_source,
                         "melodyFallbackReason": melody_fallback_reason,
+                        "phraseForm": (phrase_form or {}).get("form"),
                     },
                 }
             ],
@@ -781,6 +839,11 @@ def assemble_corpus_document(
                 "melodyTypeIds": melody_type_ids or [],
                 "melodySource": melody_source,
                 "melodyFallbackReason": melody_fallback_reason,
+                "phraseIntelligence": {
+                    "version": 1,
+                    "metrics": phrase_metrics,
+                    "form": phrase_form,
+                },
                 "arrangement": {
                     "regionCount": len(regions),
                     "clipCount": len(clips),
@@ -789,7 +852,7 @@ def assemble_corpus_document(
                 },
                 "notes": [
                     "Editable multi-track CorpusDocument — no rendered audio.",
-                    "Phase 1: melody from decoded model events; other tracks rule-assembled.",
+                    "Phase 1 melody events + Phase 18 phrase intelligence (motif repeat / Q-A).",
                 ],
             }
         },
@@ -800,9 +863,16 @@ def encode_arrangement_type_ids(document: dict[str, Any]) -> list[int]:
     """
     Arrangement-preserving compact typeId stream for training/smoke.
 
-    Emits SECTION / TRACK / CLIP / TRACK_SILENCE / PITCH / VELOCITY structure
+    Emits SECTION / TRACK / CLIP / TRACK_SILENCE / PHRASE_* / PITCH / VELOCITY
     instead of flattening all notes into a continuous pitch list.
     """
+    from generation.melody_decode import MelodyNote
+    from generation.phrase_intelligence import (
+        PHRASE_END_ID,
+        PHRASE_START_ID,
+        extract_phrases_from_notes,
+    )
+
     # Mirror Melodex tokenizer type ids (subset)
     PROJECT_START, PROJECT_END, EOS = 10, 11, 1
     TIMELINE_START, TIMELINE_END = 30, 31
@@ -815,7 +885,7 @@ def encode_arrangement_type_ids(document: dict[str, Any]) -> list[int]:
     ids: list[int] = [PROJECT_START, TIMELINE_START]
     timeline = document.get("timeline") or {}
     regions = timeline.get("regions") or []
-    for reg in regions:
+    for _reg in regions:
         ids.extend([SECTION_START, SECTION_END])
     ids.append(TIMELINE_END)
 
@@ -837,11 +907,31 @@ def encode_arrangement_type_ids(document: dict[str, Any]) -> list[int]:
         ids.append(CLIP_START)
         content = clip.get("content") or {}
         if content.get("kind") == "midi":
-            for note in content.get("notes") or []:
-                pitch = int(note["pitch"])
-                ids.append(PITCH_TYPE_START + max(0, min(127, pitch)))
-                vel = int(note.get("velocity", 80))
-                ids.append(VELOCITY_TYPE_START + max(0, min(127, vel)))
+            raw_notes = [
+                MelodyNote(
+                    pitch=int(note["pitch"]),
+                    velocity=int(note.get("velocity", 80)),
+                    start_tick=int(note.get("startTick") or 0),
+                    duration_ticks=max(1, int(note.get("durationTicks") or 1)),
+                )
+                for note in content.get("notes") or []
+            ]
+            phrases = extract_phrases_from_notes(raw_notes, min_notes=2)
+            if phrases:
+                for phrase in phrases:
+                    ids.append(PHRASE_START_ID)
+                    for note in phrase.notes:
+                        pitch = int(note.pitch)
+                        ids.append(PITCH_TYPE_START + max(0, min(127, pitch)))
+                        vel = int(note.velocity)
+                        ids.append(VELOCITY_TYPE_START + max(0, min(127, vel)))
+                    ids.append(PHRASE_END_ID)
+            else:
+                for note in raw_notes:
+                    pitch = int(note.pitch)
+                    ids.append(PITCH_TYPE_START + max(0, min(127, pitch)))
+                    vel = int(note.velocity)
+                    ids.append(VELOCITY_TYPE_START + max(0, min(127, vel)))
         elif content.get("kind") == "empty":
             ids.append(TRACK_SILENCE)
         ids.append(CLIP_END)
