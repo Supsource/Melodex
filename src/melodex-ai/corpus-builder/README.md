@@ -70,6 +70,10 @@ Example: [`examples/unified-corpus-report.example.json`](./examples/unified-corp
 5. Build unified report
 6. Optional: `toDatasetBuild()` → training shards
 
+For the **disk export + corpus gate + listening previews** path, use
+[`../corpus-pipeline/`](../corpus-pipeline/) (`npm run corpus:build`).
+Do not densify or train until that validator passes.
+
 ## Non-goals
 
 - Training / inference
