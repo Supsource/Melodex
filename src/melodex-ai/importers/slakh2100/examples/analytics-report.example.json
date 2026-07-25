@@ -1,0 +1,63 @@
+{
+  "schemaVersion": "1.0.0",
+  "kind": "dataset",
+  "metrics": {
+    "documentCount": 1,
+    "averages": {
+      "tracks": 5,
+      "notes": 12,
+      "clips": 5,
+      "durationTicks": 1920
+    },
+    "totals": {
+      "tracks": 5,
+      "notes": 12,
+      "clips": 5,
+      "durationTicks": 1920
+    },
+    "genreDistribution": {
+      "counts": {},
+      "total": 0,
+      "unique": 0
+    },
+    "moodDistribution": {
+      "counts": {},
+      "total": 0,
+      "unique": 0
+    },
+    "instrumentCoverage": {
+      "counts": {
+        "instrument.piano.grand": 1,
+        "instrument.bass.electric_finger": 1,
+        "instrument.guitar.electric_distortion": 1,
+        "instrument.percussion.kit": 1,
+        "instrument.synth.pad_new_age": 1
+      },
+      "total": 5,
+      "unique": 5
+    },
+    "chordCoverage": {
+      "counts": {},
+      "total": 0,
+      "unique": 0
+    },
+    "sectionCoverage": {
+      "counts": {},
+      "total": 0,
+      "unique": 0
+    }
+  },
+  "quality": {
+    "findingCount": 1,
+    "findings": [
+      {
+        "code": "MISSING_METADATA",
+        "severity": "info",
+        "path": "/metadata/genreIds",
+        "message": "No genreIds on metadata"
+      }
+    ]
+  },
+  "custom": [],
+  "notes": "Example DatasetAnalyticsReport from writeSyntheticSlakh2100Fixture import (CI). Stem audio is metadata-only."
+}

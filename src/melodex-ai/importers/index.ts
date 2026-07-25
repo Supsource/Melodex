@@ -9,3 +9,5 @@
 
 export * from './shared';
 export * from './maestro';
+export * from './pop909';
+export * from './slakh2100';

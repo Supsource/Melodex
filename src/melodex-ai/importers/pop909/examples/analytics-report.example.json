@@ -1,0 +1,67 @@
+{
+  "schemaVersion": "1.0.0",
+  "kind": "dataset",
+  "metrics": {
+    "documentCount": 1,
+    "averages": {
+      "tracks": 3,
+      "notes": 9,
+      "clips": 3,
+      "durationTicks": 1920
+    },
+    "totals": {
+      "tracks": 3,
+      "notes": 9,
+      "clips": 3,
+      "durationTicks": 1920
+    },
+    "genreDistribution": {
+      "counts": {
+        "genre.pop": 1
+      },
+      "total": 1,
+      "unique": 1
+    },
+    "moodDistribution": {
+      "counts": {},
+      "total": 0,
+      "unique": 0
+    },
+    "instrumentCoverage": {
+      "counts": {
+        "instrument.piano.grand": 1
+      },
+      "total": 1,
+      "unique": 1
+    },
+    "chordCoverage": {
+      "counts": {
+        "chord.maj": 1,
+        "chord.min": 1
+      },
+      "total": 2,
+      "unique": 2
+    },
+    "sectionCoverage": {
+      "counts": {
+        "chorus": 1,
+        "verse": 1
+      },
+      "total": 2,
+      "unique": 2
+    }
+  },
+  "quality": {
+    "findingCount": 1,
+    "findings": [
+      {
+        "code": "MISSING_METADATA",
+        "severity": "info",
+        "path": "/metadata/moodIds",
+        "message": "No moodIds on metadata"
+      }
+    ]
+  },
+  "custom": [],
+  "notes": "Example DatasetAnalyticsReport from writeSyntheticPop909Fixture import (CI)."
+}
