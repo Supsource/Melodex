@@ -1,4 +1,14 @@
-"""Assemble / detokenize Project Foundation Model outputs into CorpusDocument JSON."""
+"""Assemble / detokenize Project Foundation Model outputs into CorpusDocument JSON.
+
+Preserves arrangement structure:
+  - section regions from ProductionPlan.structure
+  - clip boundaries (split at silence / phrase gaps — not one continuous clip)
+  - empty gap clips for track silence (entrances / exits)
+  - regionId links on clips
+
+Does NOT hardcode intros/choruses or fake sparse layering rules.
+Track set comes from the ProductionPlan (planner); note material from model pitches.
+"""
 
 from __future__ import annotations
 
@@ -13,14 +23,27 @@ PPQ = 480
 PITCH_TYPE_START = 100
 VELOCITY_TYPE_START = 228
 
-ROLE_TRACKS: tuple[tuple[str, str, str, int], ...] = (
-    # role_id, name, instrument_id, channel
-    ("role.drums", "Drums", "instrument.percussion.kit", 9),
-    ("role.bass", "Bass", "instrument.bass.electric_finger", 1),
-    ("role.harmony", "Chords", "instrument.piano.electric", 2),
-    ("role.lead", "Lead", "instrument.synth.lead_square", 0),
-    ("role.pad", "Pads", "instrument.synth.pad_new_age", 3),
-)
+# type → (role_id, name, instrument_id, channel)
+TRACK_TYPE_SPEC: dict[str, tuple[str, str, str, int]] = {
+    "drums": ("role.drums", "Drums", "instrument.percussion.kit", 9),
+    "bass": ("role.bass", "Bass", "instrument.bass.electric_finger", 1),
+    "chords": ("role.harmony", "Rhodes", "instrument.piano.electric", 2),
+    "pads": ("role.pad", "Pads", "instrument.synth.pad_new_age", 3),
+    "melody": ("role.lead", "Lead", "instrument.synth.lead_square", 0),
+    "lead": ("role.lead", "Lead", "instrument.synth.lead_square", 0),
+    "fx": ("role.fx", "FX", "instrument.fx.atmosphere", 4),
+}
+
+SECTION_KIND_MAP: dict[str, str] = {
+    "intro": "intro",
+    "verse": "verse",
+    "chorus": "chorus",
+    "bridge": "bridge",
+    "outro": "outro",
+    "build": "other",
+    "break": "breakdown",
+    "pre_chorus": "pre_chorus",
+}
 
 
 def pitch_from_type_id(type_id: int) -> int | None:
@@ -62,6 +85,9 @@ def _genre_id(genre: str) -> str:
         "classical": "genre.classical",
         "hiphop": "genre.hiphop",
         "cinematic": "genre.cinematic",
+        "ambient": "genre.ambient",
+        "synthwave": "genre.electronic",
+        "trap": "genre.hiphop",
     }
     return mapping.get(g, "genre.electronic")
 
@@ -128,25 +154,35 @@ def _quantize_to_scale(midi: int, degrees: list[int]) -> int:
     return midi - pc + best
 
 
+def _note(
+    nid: str, pitch: int, start: int, dur: int, vel: int, channel: int
+) -> dict[str, Any]:
+    return {
+        "id": nid,
+        "startTick": start,
+        "durationTicks": max(1, dur),
+        "pitch": int(pitch),
+        "velocity": max(1, min(127, int(vel))),
+        "channel": channel,
+    }
+
+
 def _drum_pattern(bars: int, energy: float, ppq: int = PPQ) -> list[dict[str, Any]]:
     notes: list[dict[str, Any]] = []
     ticks_per_bar = ppq * 4
-    step = ppq // 2  # 8ths
+    step = ppq // 2
     n = 0
     for bar in range(bars):
         base = bar * ticks_per_bar
         for beat in range(4):
             t = base + beat * ppq
-            # kick
             notes.append(_note(f"nte.drm.k.{n}", 36, t, ppq // 4, int(90 + 20 * energy), 9))
             n += 1
-            # snare on 2 and 4
             if beat in (1, 3):
                 notes.append(
                     _note(f"nte.drm.s.{n}", 38, t, ppq // 4, int(85 + 15 * energy), 9)
                 )
                 n += 1
-        # hats
         for s in range(0, ticks_per_bar, step):
             notes.append(
                 _note(
@@ -160,19 +196,6 @@ def _drum_pattern(bars: int, energy: float, ppq: int = PPQ) -> list[dict[str, An
             )
             n += 1
     return notes
-
-
-def _note(
-    nid: str, pitch: int, start: int, dur: int, vel: int, channel: int
-) -> dict[str, Any]:
-    return {
-        "id": nid,
-        "startTick": start,
-        "durationTicks": max(1, dur),
-        "pitch": int(pitch),
-        "velocity": max(1, min(127, int(vel))),
-        "channel": channel,
-    }
 
 
 def _bass_notes(
@@ -204,6 +227,10 @@ def _bass_notes(
     return notes
 
 
+def _is_minor_from_degrees(degrees: list[int]) -> bool:
+    return 3 in [(degrees[i] - degrees[0]) % 12 for i in range(len(degrees))]
+
+
 def _chord_notes(
     bars: int,
     root: int,
@@ -211,7 +238,6 @@ def _chord_notes(
     energy: float,
     ppq: int = PPQ,
 ) -> list[dict[str, Any]]:
-    # I – V – vi – IV style loop in pitch classes
     progression = [0, 4, 5, 3] if not _is_minor_from_degrees(degrees) else [0, 3, 4, 5]
     notes: list[dict[str, Any]] = []
     ticks_per_bar = ppq * 4
@@ -236,11 +262,6 @@ def _chord_notes(
             )
             n += 1
     return notes
-
-
-def _is_minor_from_degrees(degrees: list[int]) -> bool:
-    # heuristic: minor has flat 3 relative to major from same root — callers pass minor intervals
-    return 3 in [(degrees[i] - degrees[0]) % 12 for i in range(len(degrees))]
 
 
 def _lead_notes(
@@ -297,7 +318,6 @@ def _pad_notes(
 def _fx_notes(bars: int, energy: float, ppq: int = PPQ) -> list[dict[str, Any]]:
     if energy < 0.55:
         return []
-    # optional riser-ish high notes at phrase ends
     notes: list[dict[str, Any]] = []
     for bar in (bars // 2 - 1, bars - 1):
         if bar < 0:
@@ -307,19 +327,266 @@ def _fx_notes(bars: int, energy: float, ppq: int = PPQ) -> list[dict[str, Any]]:
     return notes
 
 
+def _resolve_track_specs(
+    request: StructuredGenerationRequest,
+    production_plan: dict[str, Any] | None,
+) -> list[tuple[str, str, str, str, int]]:
+    """
+    Returns list of (track_type, role, name, instrument, channel).
+    Prefer ProductionPlan.tracks; genre-aware defaults when absent.
+    Lead is NOT forced for lofi/ambient.
+    """
+    plan_tracks = (production_plan or {}).get("tracks") if production_plan else None
+    if isinstance(plan_tracks, list) and len(plan_tracks) > 0:
+        specs: list[tuple[str, str, str, str, int]] = []
+        seen: set[str] = set()
+        for item in plan_tracks:
+            if not isinstance(item, dict):
+                continue
+            t = str(item.get("type") or "other").lower()
+            if t in ("other",):
+                continue
+            # Deduplicate by role family
+            key = "lead" if t in ("melody", "lead") else t
+            if key in seen:
+                continue
+            seen.add(key)
+            base = TRACK_TYPE_SPEC.get(t) or TRACK_TYPE_SPEC.get(key)
+            if not base:
+                continue
+            role, name, instrument, channel = base
+            hint = item.get("instrumentHint")
+            if isinstance(hint, str) and hint.strip():
+                # Keep role/channel; allow display rename for rhodes etc.
+                if "rhodes" in hint.lower() or "electric" in hint.lower():
+                    name = "Rhodes"
+                    instrument = "instrument.piano.electric"
+                elif "pad" in hint.lower():
+                    name = "Pads"
+            specs.append((key, role, name, instrument, channel))
+        if specs:
+            return specs
+
+    genre = request.genre.lower()
+    if "lofi" in genre or "lo-fi" in genre or "ambient" in genre:
+        types = ["drums", "bass", "chords", "pads"]
+    elif "ballad" in genre or "piano" in (request.prompt or "").lower():
+        types = ["drums", "bass", "chords", "pads"]
+    else:
+        types = ["drums", "bass", "chords", "melody", "pads"]
+
+    # Optional lead only when prompt clearly asks
+    prompt = (request.prompt or "").lower()
+    wants_lead = any(
+        w in prompt
+        for w in ("lead", "melody", "hook", "vocal-like", "solo", "flute", "sax")
+    )
+    if wants_lead and "melody" not in types and "lead" not in types:
+        types.append("melody")
+
+    out: list[tuple[str, str, str, str, int]] = []
+    for t in types:
+        role, name, instrument, channel = TRACK_TYPE_SPEC[t]
+        out.append((t, role, name, instrument, channel))
+    return out
+
+
+def _build_regions(
+    structure: list[dict[str, Any]] | None,
+    bars: int,
+    ppq: int = PPQ,
+) -> list[dict[str, Any]]:
+    ticks_per_bar = ppq * 4
+    if not structure:
+        return [
+            {
+                "id": "reg.idea",
+                "kind": "other",
+                "span": {"startTick": 0, "lengthTicks": bars * ticks_per_bar},
+                "name": "idea",
+            }
+        ]
+
+    # Fit plan structure into the short PFM idea length (preserve order / proportions)
+    total_plan_bars = sum(max(1, int(e.get("bars") or 1)) for e in structure)
+    regions: list[dict[str, Any]] = []
+    cursor = 0
+    for i, entry in enumerate(structure):
+        sec = str(entry.get("section") or "verse").lower()
+        plan_bars = max(1, int(entry.get("bars") or 1))
+        # Proportional share of idea bars
+        share = max(1, round(bars * plan_bars / max(1, total_plan_bars)))
+        if i == len(structure) - 1:
+            share = max(1, bars - cursor)
+        if cursor >= bars:
+            break
+        share = min(share, bars - cursor)
+        kind = SECTION_KIND_MAP.get(sec, "other")
+        start = cursor * ticks_per_bar
+        length = share * ticks_per_bar
+        regions.append(
+            {
+                "id": f"reg.{sec}.{i}",
+                "kind": kind,
+                "span": {"startTick": start, "lengthTicks": length},
+                "name": sec,
+            }
+        )
+        cursor += share
+    if not regions:
+        return _build_regions(None, bars, ppq)
+    # Ensure full coverage
+    last = regions[-1]
+    end = last["span"]["startTick"] + last["span"]["lengthTicks"]
+    target = bars * ticks_per_bar
+    if end < target:
+        last["span"]["lengthTicks"] += target - end
+    return regions
+
+
+def _region_for_tick(
+    regions: list[dict[str, Any]], tick: int
+) -> dict[str, Any] | None:
+    for reg in regions:
+        span = reg["span"]
+        start = int(span["startTick"])
+        end = start + int(span["lengthTicks"])
+        if start <= tick < end:
+            return reg
+    return regions[-1] if regions else None
+
+
+def _split_notes_into_clips(
+    notes: list[dict[str, Any]],
+    *,
+    track_id: str,
+    track_name: str,
+    regions: list[dict[str, Any]],
+    length_ticks: int,
+    ppq: int = PPQ,
+    clip_index_base: int = 0,
+) -> list[dict[str, Any]]:
+    """
+    Split a note stream into discrete clips at silence gaps / region boundaries.
+    Insert empty clips for silence so the model/data see track exits & entrances.
+    """
+    if not notes:
+        return [
+            {
+                "id": f"clp.{track_id}.empty",
+                "trackId": track_id,
+                "startTick": 0,
+                "lengthTicks": length_ticks,
+                "kind": "empty",
+                "name": f"{track_name} (silent)",
+                "content": {"kind": "empty"},
+                "regionId": regions[0]["id"] if regions else None,
+            }
+        ]
+
+    sorted_notes = sorted(notes, key=lambda n: int(n["startTick"]))
+    gap_threshold = ppq * 2  # half-bar silence → new clip
+    groups: list[list[dict[str, Any]]] = []
+    current: list[dict[str, Any]] = [sorted_notes[0]]
+    for note in sorted_notes[1:]:
+        prev = current[-1]
+        prev_end = int(prev["startTick"]) + int(prev["durationTicks"])
+        start = int(note["startTick"])
+        # Also break when crossing region boundary
+        prev_reg = _region_for_tick(regions, int(prev["startTick"]))
+        note_reg = _region_for_tick(regions, start)
+        cross_region = (
+            prev_reg is not None
+            and note_reg is not None
+            and prev_reg["id"] != note_reg["id"]
+        )
+        if start - prev_end >= gap_threshold or cross_region:
+            groups.append(current)
+            current = [note]
+        else:
+            current.append(note)
+    groups.append(current)
+
+    clips: list[dict[str, Any]] = []
+    cursor = 0
+    for gi, group in enumerate(groups):
+        abs_start = min(int(n["startTick"]) for n in group)
+        abs_end = max(
+            int(n["startTick"]) + int(n["durationTicks"]) for n in group
+        )
+        # Pad clip to bar grid lightly
+        clip_start = abs_start
+        clip_end = min(length_ticks, max(abs_end, abs_start + ppq))
+
+        if clip_start > cursor:
+            # Explicit silence / track exit before entrance
+            gap_reg = _region_for_tick(regions, cursor)
+            clips.append(
+                {
+                    "id": f"clp.{track_id}.gap.{gi}",
+                    "trackId": track_id,
+                    "startTick": cursor,
+                    "lengthTicks": clip_start - cursor,
+                    "kind": "empty",
+                    "name": f"{track_name} silence",
+                    "content": {"kind": "empty"},
+                    **({"regionId": gap_reg["id"]} if gap_reg else {}),
+                }
+            )
+
+        rel_notes = []
+        for ni, n in enumerate(group):
+            rel = dict(n)
+            rel["startTick"] = int(n["startTick"]) - clip_start
+            rel["id"] = f"{n['id']}.r"
+            rel_notes.append(rel)
+
+        reg = _region_for_tick(regions, clip_start)
+        clips.append(
+            {
+                "id": f"clp.{track_id}.{clip_index_base + gi}",
+                "trackId": track_id,
+                "startTick": clip_start,
+                "lengthTicks": max(1, clip_end - clip_start),
+                "kind": "midi",
+                "name": track_name if gi == 0 else f"{track_name} {gi + 1}",
+                "content": {"kind": "midi", "notes": rel_notes},
+                **({"regionId": reg["id"]} if reg else {}),
+            }
+        )
+        cursor = clip_end
+
+    if cursor < length_ticks:
+        gap_reg = _region_for_tick(regions, cursor)
+        clips.append(
+            {
+                "id": f"clp.{track_id}.tail",
+                "trackId": track_id,
+                "startTick": cursor,
+                "lengthTicks": length_ticks - cursor,
+                "kind": "empty",
+                "name": f"{track_name} exit",
+                "content": {"kind": "empty"},
+                **({"regionId": gap_reg["id"]} if gap_reg else {}),
+            }
+        )
+
+    return clips
+
+
 def assemble_corpus_document(
     request: StructuredGenerationRequest,
     *,
     type_ids: list[int] | None = None,
     model_pitches: list[int] | None = None,
     document_id: str | None = None,
+    production_plan: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """
     Detokenize / assemble a canonical CorpusDocument (JSON-serializable).
 
-    Prefer pitches extracted from generated typeIds; fall back to model_pitches
-    or scale-based defaults. Always returns a valid multi-track editable project
-    (4–8 bars). No audio / lyrics / vocals.
+    Arrangement-preserving: section regions, multi-clip tracks with silence,
+    region-linked clips. Track roster follows ProductionPlan (lead optional).
     """
     pitches = extract_pitches_from_type_ids(type_ids or [])
     if not pitches and model_pitches:
@@ -340,25 +607,26 @@ def assemble_corpus_document(
         request.prompt or "",
     )
 
-    track_specs = list(ROLE_TRACKS)
-    include_fx = request.energy >= 0.55
-    if include_fx:
-        track_specs = track_specs + [
-            ("role.fx", "FX", "instrument.fx.atmosphere", 4)
-        ]
+    structure = None
+    if production_plan and isinstance(production_plan.get("structure"), list):
+        structure = production_plan["structure"]
+
+    regions = _build_regions(structure, bars, PPQ)
+    track_specs = _resolve_track_specs(request, production_plan)
 
     note_builders = {
-        "role.drums": lambda: _drum_pattern(bars, request.energy),
-        "role.bass": lambda: _bass_notes(bars, pitches, root, degrees, request.energy),
-        "role.harmony": lambda: _chord_notes(bars, root, degrees, request.energy),
-        "role.lead": lambda: _lead_notes(bars, pitches, degrees, request.energy),
-        "role.pad": lambda: _pad_notes(bars, root, degrees, request.energy),
-        "role.fx": lambda: _fx_notes(bars, request.energy),
+        "drums": lambda: _drum_pattern(bars, request.energy),
+        "bass": lambda: _bass_notes(bars, pitches, root, degrees, request.energy),
+        "chords": lambda: _chord_notes(bars, root, degrees, request.energy),
+        "melody": lambda: _lead_notes(bars, pitches, degrees, request.energy),
+        "lead": lambda: _lead_notes(bars, pitches, degrees, request.energy),
+        "pads": lambda: _pad_notes(bars, root, degrees, request.energy),
+        "fx": lambda: _fx_notes(bars, request.energy),
     }
 
     tracks: list[dict[str, Any]] = []
     clips: list[dict[str, Any]] = []
-    for order, (role, name, instrument, channel) in enumerate(track_specs):
+    for order, (track_type, role, name, instrument, channel) in enumerate(track_specs):
         tid = f"trk.{order}"
         tracks.append(
             {
@@ -369,38 +637,43 @@ def assemble_corpus_document(
                 "order": order,
             }
         )
-        notes = note_builders[role]()
-        clips.append(
-            {
-                "id": f"clp.{order}",
-                "trackId": tid,
-                "startTick": 0,
-                "lengthTicks": length_ticks,
-                "kind": "midi" if notes else "empty",
-                "name": name,
-                "content": (
-                    {"kind": "midi", "notes": notes}
-                    if notes
-                    else {"kind": "empty"}
-                ),
-            }
+        builder = note_builders.get(track_type)
+        notes = builder() if builder else []
+        track_clips = _split_notes_into_clips(
+            notes,
+            track_id=tid,
+            track_name=name,
+            regions=regions,
+            length_ticks=length_ticks,
         )
+        clips.extend(track_clips)
 
     harmony_spans: list[dict[str, Any]] = []
     if request.key:
-        mode = "minor" if minor else "major"
-        # Only emit romanOrFunction / root — keyId may not be in catalog
-        harmony_spans.append(
-            {
-                "id": "hrm.key.0",
-                "span": {"startTick": 0, "lengthTicks": length_ticks},
-                "root": root,
-                "romanOrFunction": f"{request.key}",
-                "scaleId": (
-                    "scale.natural_minor" if minor else "scale.major"
-                ),
-            }
-        )
+        # One harmony span per region (section-local harmony changes)
+        progression = []
+        if production_plan:
+            harm = production_plan.get("harmony") or {}
+            if isinstance(harm, dict) and isinstance(harm.get("progression"), list):
+                progression = [str(x) for x in harm["progression"]]
+        for i, reg in enumerate(regions):
+            label = (
+                progression[i % len(progression)]
+                if progression
+                else f"{request.key}"
+            )
+            harmony_spans.append(
+                {
+                    "id": f"hrm.{i}",
+                    "span": {
+                        "startTick": reg["span"]["startTick"],
+                        "lengthTicks": reg["span"]["lengthTicks"],
+                    },
+                    "root": root,
+                    "romanOrFunction": label,
+                    "scaleId": "scale.natural_minor" if minor else "scale.major",
+                }
+            )
 
     return {
         "schema": {
@@ -415,7 +688,8 @@ def assemble_corpus_document(
             "genreIds": [_genre_id(request.genre)],
             "moodIds": [_mood_id(request.mood)],
             "tags": [
-                "project_foundation_v0",
+                "project_foundation_v1",
+                "arrangement_aware",
                 "editable",
                 "no_audio",
                 "no_lyrics",
@@ -424,13 +698,13 @@ def assemble_corpus_document(
             ],
         },
         "provenance": {
-            "source": "model.project_foundation_v0",
+            "source": "model.project_foundation_v1",
             "sourceItemId": doc_id,
             "license": {"spdxOrLabel": "generated"},
-            "attribution": {"name": "Melodex Project Foundation Model v0"},
+            "attribution": {"name": "Melodex Project Foundation Model"},
             "transformHistory": [
                 {
-                    "step": "generate.project_foundation_v0",
+                    "step": "generate.project_foundation_arrangement",
                     "params": {
                         "genre": request.genre,
                         "mood": request.mood,
@@ -438,6 +712,8 @@ def assemble_corpus_document(
                         "bars": bars,
                         "tempo_bpm": bpm,
                         "type_id_count": len(type_ids or []),
+                        "track_types": [t[0] for t in track_specs],
+                        "region_count": len(regions),
                     },
                 }
             ],
@@ -454,14 +730,7 @@ def assemble_corpus_document(
                     "denominator": 4,
                 }
             ],
-            "regions": [
-                {
-                    "id": "reg.idea",
-                    "kind": "other",
-                    "span": {"startTick": 0, "lengthTicks": length_ticks},
-                    "name": "idea",
-                }
-            ],
+            "regions": regions,
             "lengthTicks": length_ticks,
         },
         "tracks": tracks,
@@ -471,32 +740,79 @@ def assemble_corpus_document(
         "relationships": [],
         "extensions": {
             "projectFoundation": {
-                "version": "0",
+                "version": "1",
                 "bars": bars,
                 "generatedTypeIds": type_ids or [],
+                "arrangement": {
+                    "regionCount": len(regions),
+                    "clipCount": len(clips),
+                    "preservesClipBoundaries": True,
+                    "preservesTrackSilence": True,
+                },
                 "notes": [
                     "Editable multi-track CorpusDocument — no rendered audio.",
-                    "Detokenized/assembled from PFM v0 tokens + structured request.",
+                    "Arrangement-preserving assemble: sections, clip gaps, region links.",
                 ],
             }
         },
     }
 
 
-def encode_minimal_type_ids(document: dict[str, Any]) -> list[int]:
+def encode_arrangement_type_ids(document: dict[str, Any]) -> list[int]:
     """
-    Emit a compact typeId stream for training/smoke (not full Melodex tokenizer).
-    PROJECT_START, pitches from notes, PROJECT_END, EOS.
+    Arrangement-preserving compact typeId stream for training/smoke.
+
+    Emits SECTION / TRACK / CLIP / TRACK_SILENCE / PITCH / VELOCITY structure
+    instead of flattening all notes into a continuous pitch list.
     """
-    ids = [10]  # PROJECT_START
-    for clip in document.get("clips", []):
+    # Mirror Melodex tokenizer type ids (subset)
+    PROJECT_START, PROJECT_END, EOS = 10, 11, 1
+    TIMELINE_START, TIMELINE_END = 30, 31
+    SECTION_START, SECTION_END = 43, 44
+    TRACK_START, TRACK_END = 50, 51
+    CLIP_START, CLIP_END = 60, 61
+    TRACK_SILENCE = 67
+    SPAN_START, SPAN_LEN = 98, 99
+
+    ids: list[int] = [PROJECT_START, TIMELINE_START]
+    timeline = document.get("timeline") or {}
+    regions = timeline.get("regions") or []
+    for reg in regions:
+        ids.extend([SECTION_START, SECTION_END])
+    ids.append(TIMELINE_END)
+
+    for _track in document.get("tracks") or []:
+        ids.extend([TRACK_START, TRACK_END])
+
+    clips = sorted(
+        document.get("clips") or [],
+        key=lambda c: (str(c.get("trackId")), int(c.get("startTick") or 0)),
+    )
+    last_end: dict[str, int] = {}
+    for clip in clips:
+        tid = str(clip.get("trackId"))
+        start = int(clip.get("startTick") or 0)
+        length = int(clip.get("lengthTicks") or 1)
+        prev = last_end.get(tid)
+        if prev is not None and start - prev >= PPQ * 2:
+            ids.extend([TRACK_SILENCE, SPAN_START, SPAN_LEN])
+        ids.append(CLIP_START)
         content = clip.get("content") or {}
-        if content.get("kind") != "midi":
-            continue
-        for note in content.get("notes", []):
-            pitch = int(note["pitch"])
-            ids.append(PITCH_TYPE_START + max(0, min(127, pitch)))
-            vel = int(note.get("velocity", 80))
-            ids.append(VELOCITY_TYPE_START + max(0, min(127, vel)))
-    ids.extend([11, 1])  # PROJECT_END (approx), EOS — PROJECT_END may differ in real vocab
+        if content.get("kind") == "midi":
+            for note in content.get("notes") or []:
+                pitch = int(note["pitch"])
+                ids.append(PITCH_TYPE_START + max(0, min(127, pitch)))
+                vel = int(note.get("velocity", 80))
+                ids.append(VELOCITY_TYPE_START + max(0, min(127, vel)))
+        elif content.get("kind") == "empty":
+            ids.append(TRACK_SILENCE)
+        ids.append(CLIP_END)
+        last_end[tid] = start + length
+
+    ids.extend([PROJECT_END, EOS])
     return ids
+
+
+def encode_minimal_type_ids(document: dict[str, Any]) -> list[int]:
+    """Backward-compatible alias — now arrangement-preserving. """
+    return encode_arrangement_type_ids(document)

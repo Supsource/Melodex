@@ -100,6 +100,7 @@ function mapTrack(
   clips: readonly CorpusClip[],
   ppq: number,
   now: string,
+  regions: readonly { id: unknown; kind: string }[],
 ): Track {
   const role = String(track.role);
   const type = ROLE_TO_TRACK_TYPE[role] ?? 'other';
@@ -108,10 +109,17 @@ function mapTrack(
     .map((c, i) => {
       const startBar = Math.floor(c.startTick / (ppq * 4)) + 1;
       const lengthBars = ticksToBars(c.lengthTicks, ppq);
+      const region = regions.find((r) => String(r.id) === String(c.regionId));
+      const sectionType = (
+        region &&
+        ['intro', 'verse', 'chorus', 'bridge', 'outro'].includes(String(region.kind))
+          ? String(region.kind)
+          : 'verse'
+      ) as ArrangementSection;
       return {
         id: shortId(String(c.id), `clp${i}`),
         trackId: shortId(String(track.id), `trk${track.order}`),
-        section: 'verse' as ArrangementSection,
+        section: sectionType,
         startBar,
         lengthBars,
         pattern: c.name ?? track.name,
@@ -169,18 +177,39 @@ export function corpusDocumentToMusicProject(
     );
   const durationBars = ticksToBars(lengthTicks || ppq * 4 * 8, ppq);
 
-  const arrangement: Section[] = [
-    {
-      id: 'sec.idea',
-      type: 'verse',
-      startBar: 1,
-      length: durationBars,
-    },
-  ];
+  const arrangement: Section[] = (() => {
+    const regions = document.timeline.regions ?? [];
+    if (regions.length === 0) {
+      return [
+        {
+          id: 'sec.idea',
+          type: 'verse' as ArrangementSection,
+          startBar: 1,
+          length: durationBars,
+        },
+      ];
+    }
+    return regions.map((reg, i) => {
+      const startBar = Math.floor(reg.span.startTick / (ppq * 4)) + 1;
+      const length = ticksToBars(reg.span.lengthTicks, ppq);
+      const kind = String(reg.kind);
+      const sectionType = (
+        ['intro', 'verse', 'chorus', 'bridge', 'outro'].includes(kind)
+          ? kind
+          : 'verse'
+      ) as ArrangementSection;
+      return {
+        id: shortId(String(reg.id), `sec${i}`),
+        type: sectionType,
+        startBar,
+        length,
+      };
+    });
+  })();
 
   const tracks = [...document.tracks]
     .sort((a, b) => a.order - b.order)
-    .map((t) => mapTrack(t, document.clips, ppq, now));
+    .map((t) => mapTrack(t, document.clips, ppq, now, document.timeline.regions ?? []));
 
   const roman = document.harmony.spans.find((s) => s.romanOrFunction)?.romanOrFunction;
   const rootSpan = document.harmony.spans.find((s) => typeof s.root === 'number');

@@ -89,6 +89,7 @@ def generate_project(
         req,
         type_ids=type_ids or None,
         model_pitches=model_pitches,
+        production_plan=plan,
     )
     pf = document.setdefault("extensions", {}).setdefault("projectFoundation", {})
     pf["assembledTypeIds"] = encode_minimal_type_ids(document)

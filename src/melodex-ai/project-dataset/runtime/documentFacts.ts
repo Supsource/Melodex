@@ -22,6 +22,11 @@ export interface DocumentPromptFacts {
   readonly harmonySpanCount: number;
   readonly keyHints: readonly string[];
   readonly chordHints: readonly string[];
+  /** Bars with notes per track — arrangement activity for training prompts. */
+  readonly trackActivity: readonly string[];
+  readonly silenceGapCount: number;
+  readonly regionLinkedClipCount: number;
+  readonly multiClipTrackCount: number;
 }
 
 const ROLE_LABELS: Readonly<Record<MusicalRole, string>> = {
@@ -128,6 +133,42 @@ export function extractDocumentPromptFacts(
     ),
   ].sort((a, b) => a.localeCompare(b));
 
+  const ppq = document.timeline.ppq || 480;
+  const tpb = ppq * 4;
+  let silenceGapCount = 0;
+  let multiClipTrackCount = 0;
+  let regionLinkedClipCount = 0;
+  const trackActivity: string[] = [];
+
+  for (const track of tracks) {
+    const clips = document.clips
+      .filter((c) => c.trackId === track.id)
+      .sort((a, b) => a.startTick - b.startTick);
+    if (clips.length > 1) multiClipTrackCount += 1;
+    const activeBars = new Set<number>();
+    for (let i = 0; i < clips.length; i++) {
+      const clip = clips[i]!;
+      if (clip.regionId) regionLinkedClipCount += 1;
+      if (clip.content.kind === 'empty') silenceGapCount += 1;
+      if (i > 0) {
+        const prev = clips[i - 1]!;
+        if (clip.startTick - (prev.startTick + prev.lengthTicks) >= tpb / 2) {
+          silenceGapCount += 1;
+        }
+      }
+      if (clip.content.kind === 'midi' || clip.content.kind === 'hybrid') {
+        for (const note of clip.content.notes) {
+          activeBars.add(
+            Math.floor((clip.startTick + note.startTick) / tpb) + 1
+          );
+        }
+      }
+    }
+    trackActivity.push(
+      `${roleLabel(track.role)}: bars ${[...activeBars].sort((a, b) => a - b).join(',') || 'silent'}`
+    );
+  }
+
   return {
     title: document.metadata.title,
     ...(document.metadata.description
@@ -147,6 +188,10 @@ export function extractDocumentPromptFacts(
     harmonySpanCount: document.harmony.spans.length,
     keyHints,
     chordHints,
+    trackActivity,
+    silenceGapCount,
+    regionLinkedClipCount,
+    multiClipTrackCount,
   };
 }
 
