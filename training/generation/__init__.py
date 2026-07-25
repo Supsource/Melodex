@@ -7,7 +7,7 @@ No audio, lyrics, or vocals.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import torch
 
@@ -21,7 +21,9 @@ from generation.structured_request import (
     StructuredGenerationRequest,
     request_to_control_vector,
 )
-from models.project_foundation import ProjectFoundationModel
+
+if TYPE_CHECKING:
+    from models.project_foundation import ProjectFoundationModel
 
 
 def generate_project(
