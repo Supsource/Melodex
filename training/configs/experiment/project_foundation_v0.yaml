@@ -1,0 +1,6 @@
+# Project Foundation Model v0 experiment
+name: project_foundation_v0
+notes: >
+  Causal Transformer over Dataset Builder typeIds, conditioned on a structured
+  generation request. Outputs editable multi-track CorpusDocuments (4–8 bars).
+  No audio / lyrics / vocals.

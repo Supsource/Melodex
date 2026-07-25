@@ -16,6 +16,11 @@ from .harmony_dataset import (
     iter_split_loaders,
     resolve_harmony_documents,
 )
+from .project_lm_dataset import (
+    ProjectLMDataset,
+    collate_project_lm,
+    iter_project_lm_loaders,
+)
 from .types import PackedSequence, TokenShard, TrainingDatasetArtifact
 
 __all__ = [
@@ -25,11 +30,14 @@ __all__ = [
     "HarmonyDocument",
     "HarmonyVocab",
     "PackedSequence",
+    "ProjectLMDataset",
     "TokenShard",
     "TrainingDatasetArtifact",
     "collate_harmony",
+    "collate_project_lm",
     "collate_sequences",
     "create_dataloader",
+    "iter_project_lm_loaders",
     "iter_split_loaders",
     "load_builder_artifact",
     "resolve_dataset_paths",
