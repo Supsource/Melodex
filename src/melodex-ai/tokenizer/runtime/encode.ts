@@ -121,14 +121,32 @@ export function encodeCorpusDocument(document: CorpusDocument): TokenizationResu
     w.emit(TokenType.TrackEnd);
   }
 
-  // Clips
-  for (const clip of sortClips(document.clips)) {
+  // Clips — preserve boundaries, region links, and inter-clip silence (no flatten)
+  const orderedClips = sortClips(document.clips);
+  const lastEndByTrack = new Map<string, number>();
+  for (const clip of orderedClips) {
+    const trackKey = String(clip.trackId);
+    const prevEnd = lastEndByTrack.get(trackKey);
+    if (prevEnd !== undefined && clip.startTick > prevEnd) {
+      const gapTicks = clip.startTick - prevEnd;
+      // Half-bar or longer gaps are structural silence / track exits–entrances
+      if (gapTicks >= document.timeline.ppq * 2) {
+        w.emit(TokenType.TrackSilence, gapTicks);
+        w.emit(TokenType.ClipTrackId, trackKey);
+        w.emit(TokenType.SpanStartTick, prevEnd);
+        w.emit(TokenType.SpanLengthTicks, gapTicks);
+      }
+    }
+
     w.emit(TokenType.ClipStart);
     w.emit(TokenType.ClipId, String(clip.id));
     w.emit(TokenType.ClipTrackId, String(clip.trackId));
     w.emit(TokenType.SpanStartTick, clip.startTick);
     w.emit(TokenType.SpanLengthTicks, clip.lengthTicks);
     w.emit(TokenType.ClipKind, clip.kind);
+    if (clip.regionId !== undefined) {
+      w.emit(TokenType.ClipRegionId, String(clip.regionId));
+    }
     if (clip.name !== undefined) {
       w.emit(TokenType.ClipName, clip.name);
     }
@@ -180,6 +198,7 @@ export function encodeCorpusDocument(document: CorpusDocument): TokenizationResu
     }
 
     w.emit(TokenType.ClipEnd);
+    lastEndByTrack.set(trackKey, clip.startTick + clip.lengthTicks);
   }
 
   // Harmony / chords

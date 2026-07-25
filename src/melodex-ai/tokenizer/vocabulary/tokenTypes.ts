@@ -64,6 +64,13 @@ export const TokenType = {
   ClipKind: 'CLIP_KIND',
   ClipName: 'CLIP_NAME',
   ClipTrackId: 'CLIP_TRACK_ID',
+  /** Arrangement region link — preserves section membership in the LM stream. */
+  ClipRegionId: 'CLIP_REGION_ID',
+  /**
+   * Explicit track silence / entrance gap between clips on the same track.
+   * Payload: gap length in ticks. Teaches entrances, exits, and rests as structure.
+   */
+  TrackSilence: 'TRACK_SILENCE',
 
   // Notes / controls / techniques
   NoteOn: 'NOTE_ON',

@@ -326,9 +326,27 @@ export function decodeCorpusTokens(
     });
   }
 
-  // Clips
+  // Clips (+ optional TrackSilence markers between clips — structural, not flattened)
   const clips: CorpusClip[] = [];
-  while (r.peek()?.type === TokenType.ClipStart) {
+  while (
+    !r.done &&
+    (r.peek()?.type === TokenType.ClipStart ||
+      r.peek()?.type === TokenType.TrackSilence)
+  ) {
+    if (r.peek()?.type === TokenType.TrackSilence) {
+      // Consume silence marker + optional span fields; silence is structural only
+      r.next();
+      while (
+        !r.done &&
+        (r.peek()?.type === TokenType.ClipTrackId ||
+          r.peek()?.type === TokenType.SpanStartTick ||
+          r.peek()?.type === TokenType.SpanLengthTicks)
+      ) {
+        r.next();
+      }
+      continue;
+    }
+
     r.next();
     let clipId = 'clp.unknown';
     let trackId = 'trk.unknown';
@@ -336,6 +354,7 @@ export function decodeCorpusTokens(
     let lengthTicks = 1;
     let kind: ClipKind = 'empty';
     let clipName: string | undefined;
+    let regionId: string | undefined;
     const techniqueIds: string[] = [];
     const notes: NoteEvent[] = [];
     const controls: ControlEvent[] = [];
@@ -353,6 +372,8 @@ export function decodeCorpusTokens(
         lengthTicks = r.requireNumber(r.next());
       } else if (head.type === TokenType.ClipKind) {
         kind = r.requireString(r.next()) as ClipKind;
+      } else if (head.type === TokenType.ClipRegionId) {
+        regionId = r.requireString(r.next());
       } else if (head.type === TokenType.ClipName) {
         clipName = r.requireString(r.next());
       } else if (head.type === TokenType.AudioRefReserved) {
@@ -484,6 +505,7 @@ export function decodeCorpusTokens(
       content,
     };
     if (clipName !== undefined) clip.name = clipName;
+    if (regionId !== undefined) clip.regionId = asRegionId(regionId);
     clips.push(clip);
   }
 
