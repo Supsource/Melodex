@@ -1,0 +1,7 @@
+# Placeholder model config — Transformer arrives in a later milestone.
+name: placeholder
+vocab_size: null  # filled from vocabularyManifest.vocabSizeHint when null
+pad_id: null
+eos_id: null
+# Reserved for future architecture fields (d_model, n_layers, …)
+architecture: null

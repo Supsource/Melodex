@@ -1,0 +1,8 @@
+# Project Foundation Model — arrangement learning (Milestone 16)
+name: project_foundation_arrangement_v1
+notes: >
+  Causal Transformer over Dataset Builder typeIds, conditioned on a structured
+  generation request / ProductionPlan. Training targets preserve clip boundaries,
+  section regions, track silence, and entrances/exits — not flattened continuous
+  clips. Offline arrangement benchmarks are written after each training run.
+  Outputs editable multi-track CorpusDocuments. No audio / lyrics / vocals.

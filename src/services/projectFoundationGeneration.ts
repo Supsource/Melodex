@@ -1,0 +1,287 @@
+/**
+ * Project Foundation Model orchestration for live Melodex generation.
+ *
+ * Prompt → Planner → ProductionPlan → PFM → Generation Validation → open / fallback.
+ * PFM never sees Gemini types — only ProductionPlan.
+ */
+
+import type {
+  IpcResult,
+  JsonValue,
+  MusicAction,
+  MusicProject,
+  ProjectFoundationGenerateRequest,
+  ProjectFoundationGenerateResult,
+} from '../common/types';
+import { corpusDocumentToMusicProject } from '../melodex-ai/studio-bridge';
+import { applyCorpusAutomationToTracks } from '../melodex-ai/studio-bridge/applyCorpusAutomation';
+import type { CorpusDocument } from '../melodex-ai/corpus';
+import {
+  buildProductionPlanFromCreateSong,
+  type ProductionPlan,
+  type ProductionPlanPlannerMeta,
+} from '../melodex-ai/production-plan';
+import {
+  validateGeneratedProject,
+  type GenerationValidationReport,
+} from '../melodex-ai/generation-validation';
+import { buildProducerBrainReport } from '../melodex-ai/producer-brain-report';
+import type {
+  BuildProducerBrainReportInput,
+  ProducerBrainReport,
+} from '../melodex-ai/producer-brain-report';
+
+export type ProjectFoundationIpcFn = (
+  request: ProjectFoundationGenerateRequest,
+) => Promise<IpcResult<ProjectFoundationGenerateResult | null>>;
+
+export interface GenerateFromProductionPlanResult {
+  source: 'pfm' | 'fallback';
+  project: MusicProject | null;
+  corpusDocument?: CorpusDocument;
+  validation?: GenerationValidationReport;
+  inferenceMs?: number;
+  fallbackReason?: string;
+  productionPlan: ProductionPlan;
+  producerBrainReport?: ProducerBrainReport;
+}
+
+function isCorpusDocument(raw: unknown): raw is CorpusDocument {
+  if (!raw || typeof raw !== 'object') return false;
+  const o = raw as Record<string, unknown>;
+  return (
+    typeof o.id === 'string' &&
+    Array.isArray(o.tracks) &&
+    Array.isArray(o.clips) &&
+    o.timeline !== undefined
+  );
+}
+
+function logProducerBrain(lines: string[]): void {
+  for (const line of lines) {
+    console.log(`[ProducerBrain] ${line}`);
+  }
+}
+
+/**
+ * Run PFM from a ProductionPlan. Returns source='fallback' when checkpoint/sidecar/
+ * validation fails — caller must run the rule composer.
+ */
+export async function generateFromProductionPlan(
+  plan: ProductionPlan,
+  options: {
+    checkpoint?: string | null;
+    generate?: ProjectFoundationIpcFn;
+  } = {},
+): Promise<GenerateFromProductionPlanResult> {
+  logProducerBrain(['Loading Producer Brain...']);
+
+  const generate = options.generate;
+  if (!generate) {
+    logProducerBrain(['Fallback used: true (reason: no_ipc_generate_fn)']);
+    return {
+      source: 'fallback',
+      project: null,
+      productionPlan: plan,
+      fallbackReason: 'no_ipc_generate_fn',
+    };
+  }
+
+  let ipcResult: IpcResult<ProjectFoundationGenerateResult | null>;
+  try {
+    ipcResult = await generate({
+      productionPlan: plan as unknown as Record<string, JsonValue>,
+      ...(options.checkpoint !== undefined
+        ? { checkpoint: options.checkpoint }
+        : {}),
+    });
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : 'ipc_error';
+    logProducerBrain([`Fallback used: true (reason: ${reason})`]);
+    return {
+      source: 'fallback',
+      project: null,
+      productionPlan: plan,
+      fallbackReason: reason,
+    };
+  }
+
+  if (!ipcResult.success || !ipcResult.data) {
+    const reason = ipcResult.error ?? ipcResult.message ?? 'ipc_failed';
+    logProducerBrain([`Fallback used: true (reason: ${reason})`]);
+    return {
+      source: 'fallback',
+      project: null,
+      productionPlan: plan,
+      fallbackReason: reason,
+    };
+  }
+
+  const result: ProjectFoundationGenerateResult = ipcResult.data;
+  if (!result.ok || !result.document) {
+    const reason = result.error ?? 'pfm_ok_false';
+    logProducerBrain([
+      `Inference time: ${((result.metrics?.inferenceMs ?? 0) / 1000).toFixed(2)} s`,
+      `Fallback used: true (reason: ${reason})`,
+    ]);
+    return {
+      source: 'fallback',
+      project: null,
+      productionPlan: plan,
+      inferenceMs: result.metrics?.inferenceMs,
+      fallbackReason: reason,
+    };
+  }
+
+  if (!isCorpusDocument(result.document)) {
+    logProducerBrain(['Fallback used: true (reason: invalid_corpus_document)']);
+    return {
+      source: 'fallback',
+      project: null,
+      productionPlan: plan,
+      inferenceMs: result.metrics?.inferenceMs,
+      fallbackReason: 'invalid_corpus_document',
+    };
+  }
+
+  const corpusDocument = result.document;
+  let project = corpusDocumentToMusicProject(corpusDocument, {
+    name: plan.prompt?.slice(0, 64) || `${plan.genre} · ${plan.mood}`,
+  });
+  project = applyCorpusAutomationToTracks(project);
+  project.metadata = {
+    ...project.metadata,
+    source: 'melodex-ai.project_foundation_v0',
+    generationSource: 'pfm',
+    productionPlanSchema: plan.schemaVersion,
+    noAudio: true,
+    noLyrics: true,
+  };
+
+  const validation = validateGeneratedProject(project, {
+    expectedBars: plan.bars ?? 8,
+    minTracks: 3,
+  });
+
+  logProducerBrain([
+    `Generated ${validation.metrics.trackCount} tracks`,
+    `Generated ${validation.metrics.noteCount} notes`,
+    `Generated ${validation.metrics.clipCount} clips`,
+    `Generation validation score: ${validation.score}/100`,
+    `Inference time: ${((result.metrics.inferenceMs ?? 0) / 1000).toFixed(2)} s`,
+  ]);
+
+  if (result.metrics.pythonExecutable) {
+    logProducerBrain([`Python executable: ${result.metrics.pythonExecutable}`]);
+  }
+  if (result.metrics.torchVersion) {
+    logProducerBrain([`Torch version: ${result.metrics.torchVersion}`]);
+  }
+  if (result.metrics.checkpointPath) {
+    logProducerBrain([
+      `Checkpoint type: ${String(result.metrics.checkpointType ?? 'ProjectFoundationModel')}`,
+      `Checkpoint path: ${String(result.metrics.checkpointPath)}`,
+    ]);
+  }
+  if (result.metrics.device) {
+    logProducerBrain([`Device: ${String(result.metrics.device)}`]);
+  }
+
+  if (!validation.healthy) {
+    logProducerBrain([
+      `Failed checks: ${validation.failedChecks.join(', ') || 'none'}`,
+      'Fallback used: true (reason: generation_unhealthy)',
+    ]);
+    return {
+      source: 'fallback',
+      project: null,
+      corpusDocument,
+      validation,
+      inferenceMs: result.metrics.inferenceMs,
+      productionPlan: plan,
+      fallbackReason: `generation_unhealthy:${validation.failedChecks.join(',')}`,
+    };
+  }
+
+  logProducerBrain(['Fallback used: false']);
+
+  const producerBrainReport = buildProducerBrainReport({
+    source: 'pfm',
+    corpusDocument,
+    project,
+    checkpointType: String(result.metrics.checkpointType ?? 'ProjectFoundationModel'),
+    validationScore: validation.score,
+    ...(typeof result.metrics.checkpointPath === 'string'
+      ? { checkpoint: result.metrics.checkpointPath }
+      : {}),
+    ...(typeof result.metrics.device === 'string'
+      ? { device: result.metrics.device }
+      : {}),
+    ...(typeof result.metrics.inferenceMs === 'number'
+      ? { inferenceMs: result.metrics.inferenceMs }
+      : {}),
+    ...(typeof result.metrics.melodySource === 'string'
+      ? { melodySource: result.metrics.melodySource }
+      : {}),
+    ...(typeof result.metrics.melodyFallbackReason === 'string'
+      ? { melodyFallbackReason: result.metrics.melodyFallbackReason }
+      : {}),
+  } satisfies BuildProducerBrainReportInput);
+
+  project.metadata = {
+    ...project.metadata,
+    producerBrainReport: producerBrainReport as unknown as JsonValue,
+    productionPlan: plan as unknown as JsonValue,
+    generationSource: 'pfm',
+    ...(typeof result.metrics.melodySource === 'string'
+      ? { melodySource: result.metrics.melodySource }
+      : {}),
+  };
+
+  logProducerBrain([
+    `Arrangement score: ${producerBrainReport.arrangementScore}`,
+    `Motif count: ${producerBrainReport.motifCount}`,
+    `Transition score: ${producerBrainReport.transitionScore}`,
+    `Ownership: ${producerBrainReport.ownershipPct ?? '—'}%`,
+    `Melody Source: ${
+      producerBrainReport.melodySource === 'model_generated'
+        ? 'Model Generated'
+        : producerBrainReport.melodySource === 'fallback_template'
+          ? 'Fallback Template (DEGRADED)'
+          : producerBrainReport.melodySource ?? 'Absent'
+    }`,
+  ]);
+
+  return {
+    source: 'pfm',
+    project,
+    corpusDocument,
+    validation,
+    inferenceMs: result.metrics.inferenceMs,
+    productionPlan: plan,
+    producerBrainReport,
+  };
+}
+
+/**
+ * Build ProductionPlan from create_song and attempt PFM generation.
+ */
+export async function tryGenerateSongViaPfm(
+  createSongAction: MusicAction,
+  prompt: string,
+  options: {
+    planner?: ProductionPlanPlannerMeta;
+    generate?: ProjectFoundationIpcFn;
+    checkpoint?: string | null;
+  } = {},
+): Promise<GenerateFromProductionPlanResult> {
+  const plan = buildProductionPlanFromCreateSong(
+    createSongAction,
+    prompt,
+    options.planner,
+  );
+  return generateFromProductionPlan(plan, {
+    ...(options.checkpoint !== undefined ? { checkpoint: options.checkpoint } : {}),
+    ...(options.generate ? { generate: options.generate } : {}),
+  });
+}

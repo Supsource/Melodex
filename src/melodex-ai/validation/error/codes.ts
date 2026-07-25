@@ -1,0 +1,66 @@
+/**
+ * Stable machine-readable validation codes.
+ *
+ * Codes are part of the public contract for trainers, editors, and CI.
+ * Renaming or removing a code is a **major** validation-schema bump.
+ * Adding a code is a **minor** bump.
+ *
+ * Custom / AI modules should use the {@link CUSTOM_CODE_PREFIX} namespace
+ * (e.g. `CUSTOM.MY_MODEL_CONSTRAINT`) rather than inventing colliding core codes.
+ */
+export const CUSTOM_CODE_PREFIX = 'CUSTOM.' as const;
+
+export enum ValidationErrorCode {
+  // —— Schema / document ——
+  INVALID_SCHEMA = 'INVALID_SCHEMA',
+  MISSING_DOCUMENT_ID = 'MISSING_DOCUMENT_ID',
+  MISSING_PROVENANCE = 'MISSING_PROVENANCE',
+
+  // —— Knowledge references ——
+  UNKNOWN_INSTRUMENT = 'UNKNOWN_INSTRUMENT',
+  UNKNOWN_ROLE = 'UNKNOWN_ROLE',
+  UNKNOWN_TECHNIQUE = 'UNKNOWN_TECHNIQUE',
+  UNKNOWN_CHORD = 'UNKNOWN_CHORD',
+  UNKNOWN_SCALE = 'UNKNOWN_SCALE',
+  UNKNOWN_KEY = 'UNKNOWN_KEY',
+  UNKNOWN_GENRE = 'UNKNOWN_GENRE',
+  UNKNOWN_MOOD = 'UNKNOWN_MOOD',
+  UNKNOWN_TIME_SIGNATURE = 'UNKNOWN_TIME_SIGNATURE',
+
+  // —— Timeline ——
+  INVALID_TIMELINE = 'INVALID_TIMELINE',
+  MISSING_TEMPO = 'MISSING_TEMPO',
+  TEMPO_MAP_NOT_STARTING_AT_ZERO = 'TEMPO_MAP_NOT_STARTING_AT_ZERO',
+  INVALID_PPQ = 'INVALID_PPQ',
+  INVALID_METER_SPAN = 'INVALID_METER_SPAN',
+  INVALID_REGION_SPAN = 'INVALID_REGION_SPAN',
+
+  // —— Tracks ——
+  DUPLICATE_TRACK_ID = 'DUPLICATE_TRACK_ID',
+  INVALID_TRACK_ORDER = 'INVALID_TRACK_ORDER',
+
+  // —— Clips / notes ——
+  UNKNOWN_TRACK_REF = 'UNKNOWN_TRACK_REF',
+  UNKNOWN_REGION_REF = 'UNKNOWN_REGION_REF',
+  DUPLICATE_CLIP_ID = 'DUPLICATE_CLIP_ID',
+  CLIP_KIND_CONTENT_MISMATCH = 'CLIP_KIND_CONTENT_MISMATCH',
+  NOTE_OUTSIDE_CLIP = 'NOTE_OUTSIDE_CLIP',
+  INVALID_NOTE_RANGE = 'INVALID_NOTE_RANGE',
+  NEGATIVE_DURATION = 'NEGATIVE_DURATION',
+  INVALID_VELOCITY = 'INVALID_VELOCITY',
+  OVERLAPPING_CLIP_RANGES = 'OVERLAPPING_CLIP_RANGES',
+  INVALID_CLIP_PLACEMENT = 'INVALID_CLIP_PLACEMENT',
+
+  // —— Harmony / automation / relationships ——
+  INVALID_HARMONY_SPAN = 'INVALID_HARMONY_SPAN',
+  INVALID_AUTOMATION_TARGET = 'INVALID_AUTOMATION_TARGET',
+  INVALID_CORPUS_EDGE = 'INVALID_CORPUS_EDGE',
+  UNKNOWN_CLIP_REF = 'UNKNOWN_CLIP_REF',
+
+  // —— Catch-all for unclassified core issues ——
+  UNSPECIFIED = 'UNSPECIFIED',
+}
+
+export type ValidationErrorCodeValue =
+  | ValidationErrorCode
+  | `${typeof CUSTOM_CODE_PREFIX}${string}`;

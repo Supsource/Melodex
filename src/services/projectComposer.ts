@@ -231,7 +231,12 @@ function selectInstrumentsDynamic(style: MusicStyle, seed: string): ReturnType<t
     return _lastSelectedInstruments;
   }
 
-  _lastSelectedInstruments = selectInstrumentsForSong(style, seed, true, style === 'cinematic' || style === 'ambient');
+  _lastSelectedInstruments = selectInstrumentsForSong(
+    style,
+    seed,
+    /* includeLead */ style !== 'lofi' && style !== 'ambient',
+    style === 'cinematic' || style === 'ambient' || style === 'lofi'
+  );
   return _lastSelectedInstruments;
 }
 
@@ -977,18 +982,33 @@ interface OrchestratedTrack {
 }
 
 export function orchestratedTracksFromMusicPlanDescriptors(
-  descriptors: readonly { type: 'drums' | 'bass' | 'chords' | 'melody' }[],
+  descriptors: readonly { type: 'drums' | 'bass' | 'chords' | 'pads' | 'melody' | string }[],
   genre: MusicStyle,
   seed: string
 ): OrchestratedTrack[] {
   return descriptors.map((descriptor, index) => {
     const trackType: TrackType =
-      descriptor.type === 'chords' ? 'piano' : descriptor.type === 'melody' ? 'lead' : descriptor.type;
+      descriptor.type === 'chords'
+        ? 'piano'
+        : descriptor.type === 'melody'
+          ? 'lead'
+          : descriptor.type === 'pads'
+            ? 'pads'
+            : (descriptor.type as TrackType);
     const selected = convertTrackTypeToInstrument(trackType, genre, `${seed}:${index}`);
+    const name =
+      genre === 'lofi' && trackType === 'piano'
+        ? 'Rhodes'
+        : selected.name;
     return {
-      name: selected.name,
+      name,
       trackType,
-      instrumentId: selected.instrument,
+      instrumentId:
+        genre === 'lofi' && trackType === 'piano'
+          ? selected.instrument.includes('electric') || selected.instrument.includes('rhodes')
+            ? selected.instrument
+            : 'rhodes'
+          : selected.instrument,
       ...(trackType === 'lead' ? { isPrimaryMelody: true as const } : {})
     };
   });

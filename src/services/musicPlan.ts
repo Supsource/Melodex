@@ -46,7 +46,14 @@ const bassTrackSchema = z.object({
 
 const chordsTrackSchema = z.object({
   type: z.literal('chords'),
-  voicing: z.string().min(1).optional()
+  voicing: z.string().min(1).optional(),
+  instrumentHint: z.string().min(1).optional()
+});
+
+const padsTrackSchema = z.object({
+  type: z.literal('pads'),
+  instrumentHint: z.string().min(1).optional(),
+  density: z.number().min(0).max(1).optional()
 });
 
 const melodyTrackSchema = z.object({
@@ -59,6 +66,7 @@ const musicPlanTrackSchema = z.discriminatedUnion('type', [
   drumTrackSchema,
   bassTrackSchema,
   chordsTrackSchema,
+  padsTrackSchema,
   melodyTrackSchema
 ]);
 

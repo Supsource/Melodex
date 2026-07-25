@@ -1,0 +1,12 @@
+# Default experiment: Harmony Transformer v0
+defaults:
+  - data: harmony
+  - model: harmony_transformer
+  - trainer: harmony
+  - experiment: harmony_v0
+  - evaluation: default
+  - _self_
+
+seed: 42
+device: cpu
+export_onnx: true

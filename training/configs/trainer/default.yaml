@@ -1,0 +1,29 @@
+# Trainer / loop scaffolding — no optimization yet.
+max_epochs: 1
+max_steps: 0
+gradient_clip_val: 1.0
+accumulate_grad_batches: 1
+precision: 32
+limit_train_batches: null
+limit_val_batches: null
+
+checkpoint:
+  dir: checkpoints
+  monitor: null
+  save_last: true
+  save_top_k: 0
+  filename: "epoch-{epoch:04d}"
+
+# Used by evaluate.py BestMetricTracker
+best_custom_metric: top_1_accuracy
+
+logging:
+  tensorboard: true
+  tensorboard_dir: runs
+  wandb: false
+  wandb_project: melodex-ai
+  wandb_entity: null
+  log_every_n_steps: 10
+
+# Optional Lightning (not required for scaffold).
+use_lightning: false

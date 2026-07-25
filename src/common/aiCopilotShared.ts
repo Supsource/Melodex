@@ -320,6 +320,23 @@ export const DAW_TOOLS: DawToolDefinition[] = [
         prompt: { type: 'string', description: 'Musical intent for the regeneration' }
       }
     }
+  },
+  {
+    name: 'regenerateTrackLayer',
+    description:
+      'Regenerate a single musical layer (lead/bass/drums/chords/pads) while preserving other tracks. Prefer this over full create_song.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        layer: {
+          type: 'string',
+          enum: ['lead', 'melody', 'bass', 'drums', 'chords', 'pads'],
+          description: 'Which layer to regenerate'
+        },
+        prompt: { type: 'string', description: 'Optional musical intent for this layer' }
+      },
+      required: ['layer']
+    }
   }
 ];
 
@@ -331,7 +348,8 @@ Prefer calling tools instead of only describing what you would do.
 Musical workflow:
 - For full beats or songs: setTempo / setKey if the user specified them, createTrack for drums/bass/chords/melody as needed, then generateMIDI per track for concrete musical material.
 - For surgical edits (move/resize/delete clips, transpose notes, adjust mix): use the clip and note tools directly.
-- For re-generating a specific section or track: prefer regenerateRange over generateMIDI — it preserves unaffected content.
+- For re-generating a specific section or track: prefer regenerateTrackLayer or regenerateRange over generateMIDI — it preserves unaffected content.
+- regenerateTrackLayer is best when the user says "redo the bass" / "new drums" / "different lead".
 - Use setTrackMix for volume/pan/mute/solo adjustments.
 - Use editClipNotes for transpose, quantize, or removing notes in a range.
 - Keep tool inputs concrete (exact BPM, track names, bar ranges).

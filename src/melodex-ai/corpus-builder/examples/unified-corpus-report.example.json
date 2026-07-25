@@ -1,0 +1,189 @@
+{
+  "averageProjectLengthTicks": 1760,
+  "averageTracks": 3,
+  "corpusId": "corpus.unified.example",
+  "createdAt": "2026-01-01T00:00:00.000Z",
+  "datasetAnalytics": {
+    "custom": [],
+    "kind": "dataset",
+    "metrics": {
+      "averages": {
+        "clips": 3,
+        "durationTicks": 1760,
+        "notes": 8,
+        "tracks": 3
+      },
+      "chordCoverage": {
+        "counts": {
+          "chord.maj": 1,
+          "chord.min": 1
+        },
+        "total": 2,
+        "unique": 2
+      },
+      "documentCount": 3,
+      "genreDistribution": {
+        "counts": {
+          "genre.classical": 1,
+          "genre.pop": 1
+        },
+        "total": 2,
+        "unique": 2
+      },
+      "instrumentCoverage": {
+        "counts": {
+          "instrument.bass.electric_finger": 1,
+          "instrument.guitar.electric_distortion": 1,
+          "instrument.percussion.kit": 1,
+          "instrument.piano.grand": 3,
+          "instrument.synth.pad_new_age": 1
+        },
+        "total": 7,
+        "unique": 5
+      },
+      "moodDistribution": {
+        "counts": {},
+        "total": 0,
+        "unique": 0
+      },
+      "sectionCoverage": {
+        "counts": {
+          "chorus": 1,
+          "verse": 1
+        },
+        "total": 2,
+        "unique": 2
+      },
+      "totals": {
+        "clips": 9,
+        "durationTicks": 5280,
+        "notes": 24,
+        "tracks": 9
+      }
+    },
+    "quality": {
+      "findings": [
+        {
+          "code": "MISSING_METADATA",
+          "message": "No genreIds on metadata",
+          "path": "/metadata/genreIds",
+          "severity": "info"
+        },
+        {
+          "code": "MISSING_METADATA",
+          "message": "No moodIds on metadata",
+          "path": "/metadata/moodIds",
+          "severity": "info"
+        },
+        {
+          "code": "MISSING_METADATA",
+          "message": "No moodIds on metadata",
+          "path": "/metadata/moodIds",
+          "severity": "info"
+        },
+        {
+          "code": "MISSING_METADATA",
+          "message": "No moodIds on metadata",
+          "path": "/metadata/moodIds",
+          "severity": "info"
+        }
+      ],
+      "summary": {
+        "customCount": 0,
+        "duplicateIdCount": 0,
+        "emptyClipCount": 0,
+        "invalidDistributionCount": 0,
+        "missingMetadataCount": 4,
+        "sparseTimelineCount": 0,
+        "total": 4,
+        "unusualNoteRangeCount": 0
+      }
+    },
+    "schemaVersion": "1.0.0"
+  },
+  "datasetDistribution": {
+    "counts": {
+      "dataset.maestro": 1,
+      "dataset.pop909": 1,
+      "dataset.slakh2100": 1
+    },
+    "total": 3,
+    "unique": 3
+  },
+  "documentCount": 3,
+  "instruments": {
+    "counts": {
+      "instrument.bass.electric_finger": 1,
+      "instrument.guitar.electric_distortion": 1,
+      "instrument.percussion.kit": 1,
+      "instrument.piano.grand": 3,
+      "instrument.synth.pad_new_age": 1
+    },
+    "total": 7,
+    "unique": 5
+  },
+  "keys": {
+    "counts": {
+      "key.C_major": 1
+    },
+    "total": 1,
+    "unique": 1
+  },
+  "kind": "unified_corpus",
+  "noteCounts": {
+    "count": 3,
+    "max": 12,
+    "mean": 8,
+    "min": 3,
+    "sum": 24
+  },
+  "provenanceIndex": [
+    {
+      "composer": "Johann Sebastian Bach",
+      "dataset": "dataset.maestro",
+      "documentId": "doc.maestro.2018_synthetic-piano.midi",
+      "license": "CC-BY-NC-SA-4.0",
+      "source": "dataset.maestro",
+      "sourceItemId": "2018/synthetic-piano.midi",
+      "split": "train"
+    },
+    {
+      "composer": "Melodex Test",
+      "dataset": "dataset.pop909",
+      "documentId": "doc.pop909.001",
+      "license": "Research / see POP909 authors",
+      "source": "dataset.pop909",
+      "sourceItemId": "001",
+      "split": "validation"
+    },
+    {
+      "dataset": "dataset.slakh2100",
+      "documentId": "doc.slakh2100.track00001",
+      "license": "Research / see Slakh authors",
+      "source": "dataset.slakh2100",
+      "sourceItemId": "Track00001",
+      "split": "train"
+    }
+  ],
+  "schemaVersion": "1.0.0",
+  "tempos": {
+    "count": 6,
+    "max": 120,
+    "mean": 113.33333333333333,
+    "min": 100,
+    "sum": 680
+  },
+  "timeSignatures": {
+    "counts": {
+      "time_signature.4_4": 3
+    },
+    "total": 3,
+    "unique": 1
+  },
+  "totals": {
+    "clips": 9,
+    "durationTicks": 5280,
+    "notes": 24,
+    "tracks": 9
+  }
+}

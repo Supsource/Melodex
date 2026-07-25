@@ -1,0 +1,76 @@
+{
+  "schemaVersion": "1.0.0",
+  "description": "Synthetic harmony progressions for Harmony Transformer v0 smoke tests",
+  "documents": [
+    {
+      "id": "prog_c_major_1",
+      "split": "train",
+      "chords": ["C:maj", "Am:min", "F:maj", "G:maj", "C:maj"]
+    },
+    {
+      "id": "prog_c_major_2",
+      "split": "train",
+      "chords": ["C:maj", "G:maj", "Am:min", "F:maj", "C:maj", "G:maj"]
+    },
+    {
+      "id": "prog_c_major_3",
+      "split": "train",
+      "chords": ["Am:min", "F:maj", "C:maj", "G:maj", "Am:min", "F:maj", "G:maj", "C:maj"]
+    },
+    {
+      "id": "prog_g_major_1",
+      "split": "train",
+      "chords": ["G:maj", "Em:min", "C:maj", "D:maj", "G:maj"]
+    },
+    {
+      "id": "prog_g_major_2",
+      "split": "train",
+      "chords": ["G:maj", "D:maj", "Em:min", "C:maj", "G:maj", "D:maj"]
+    },
+    {
+      "id": "prog_d_major_1",
+      "split": "train",
+      "chords": ["D:maj", "Bm:min", "G:maj", "A:maj", "D:maj"]
+    },
+    {
+      "id": "prog_a_minor_1",
+      "split": "train",
+      "chords": ["Am:min", "Dm:min", "E:maj", "Am:min", "Dm:min", "E:maj", "Am:min"]
+    },
+    {
+      "id": "prog_f_major_1",
+      "split": "train",
+      "chords": ["F:maj", "Bb:maj", "C:maj", "F:maj", "Dm:min", "Bb:maj", "C:maj", "F:maj"]
+    },
+    {
+      "id": "prog_e_minor_1",
+      "split": "train",
+      "chords": ["Em:min", "Am:min", "B:maj", "Em:min", "C:maj", "Am:min", "B:maj", "Em:min"]
+    },
+    {
+      "id": "prog_bb_major_1",
+      "split": "train",
+      "chords": ["Bb:maj", "Gm:min", "Eb:maj", "F:maj", "Bb:maj"]
+    },
+    {
+      "id": "prog_c_major_val",
+      "split": "validation",
+      "chords": ["C:maj", "Am:min", "F:maj", "G:maj", "C:maj", "Am:min"]
+    },
+    {
+      "id": "prog_g_major_val",
+      "split": "validation",
+      "chords": ["G:maj", "Em:min", "C:maj", "D:maj", "G:maj"]
+    },
+    {
+      "id": "prog_a_minor_val",
+      "split": "validation",
+      "chords": ["Am:min", "F:maj", "C:maj", "G:maj", "Am:min"]
+    },
+    {
+      "id": "prog_d_major_val",
+      "split": "validation",
+      "chords": ["D:maj", "Bm:min", "G:maj", "A:maj", "D:maj", "A:maj"]
+    }
+  ]
+}

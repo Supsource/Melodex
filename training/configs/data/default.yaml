@@ -1,0 +1,13 @@
+# Dataset Builder artifact consumption.
+# Point `root` at a directory containing dataset.json (serialize() output)
+# or manifest.json + vocabulary.json + shards/.
+
+root: ${oc.env:MELODEX_DATASET_ROOT,fixtures/sample_dataset}
+split: train
+batch_size: 4
+num_workers: 0
+pin_memory: false
+shuffle: false
+drop_last: false
+# When true, include payload tensors (object dtype) — usually off for training.
+include_payloads: false

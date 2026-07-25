@@ -1,0 +1,8 @@
+# Dataset Builder export for Project Foundation Model (typeId LM)
+root: ${oc.env:MELODEX_DATASET_ROOT,fixtures/sample_dataset}
+split: train
+batch_size: 8
+num_workers: 0
+max_length: 256
+shuffle: true
+drop_last: false
