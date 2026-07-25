@@ -62,6 +62,7 @@ def generate_project(
 
     type_ids: list[int] = []
     melody_type_ids: list[int] = []
+    bass_type_ids: list[int] = []
     model_pitches: list[int] | None = None
 
     if model is not None:
@@ -71,10 +72,18 @@ def generate_project(
             ctrl = ctrl.to(device)
         model.eval()
         # Phase 1: sample densified melody events (onset/duration/pitch/velocity)
-        n_melody = max(8, min(24, req.bars * 2))
+        n_melody = max(8, min(32, req.bars * 3))
         melody_type_ids = model.sample_melody_events(
             control=ctrl,
             n_notes=n_melody,
+            temperature=temperature,
+            bars=req.bars,
+        )
+        # Phase 3: densified bass events
+        n_bass = max(4, min(16, req.bars * 2))
+        bass_type_ids = model.sample_bass_events(
+            control=ctrl,
+            n_notes=n_bass,
             temperature=temperature,
             bars=req.bars,
         )
@@ -103,6 +112,7 @@ def generate_project(
         model_pitches=model_pitches,
         production_plan=plan,
         melody_type_ids=melody_type_ids or None,
+        bass_type_ids=bass_type_ids or None,
     )
     pf = document.setdefault("extensions", {}).setdefault("projectFoundation", {})
     pf["assembledTypeIds"] = encode_minimal_type_ids(document)

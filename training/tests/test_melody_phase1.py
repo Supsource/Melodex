@@ -85,13 +85,12 @@ def test_assemble_model_melody_other_tracks_rule():
             {"type": "melody"},
         ],
     }
-    melody_ids = encode_melody_event_type_ids(
-        [
-            MelodyNote(72, 100, 0, 240),
-            MelodyNote(74, 90, 480, 240),
-            MelodyNote(76, 95, 960, 480),
-        ]
-    )
+    seed = [
+        MelodyNote(72, 100, 0, 240),
+        MelodyNote(74, 90, 480, 240),
+        MelodyNote(76, 95, 960, 480),
+    ]
+    melody_ids = encode_melody_event_type_ids(seed)
     doc = assemble_corpus_document(
         req,
         production_plan=plan,
@@ -99,6 +98,8 @@ def test_assemble_model_melody_other_tracks_rule():
     )
     pf = doc["extensions"]["projectFoundation"]
     assert pf["melodySource"] == "model_generated"
+    assert pf["phraseIntelligence"]["form"]["composition"] == "disabled"
+    assert pf["phraseIntelligence"]["form"]["form"] == ["model_raw"]
 
     roles = {t["role"]: t["id"] for t in doc["tracks"]}
     assert "role.lead" in roles
@@ -110,12 +111,22 @@ def test_assemble_model_melody_other_tracks_rule():
         if clip["trackId"] != lead_id:
             continue
         content = clip.get("content") or {}
-        if content.get("kind") == "midi":
-            for n in content.get("notes") or []:
-                lead_notes.append(n)
+        if content.get("kind") != "midi":
+            continue
+        clip_start = int(clip.get("startTick") or 0)
+        for n in content.get("notes") or []:
+            lead_notes.append(
+                (
+                    int(n["pitch"]),
+                    int(n["velocity"]),
+                    clip_start + int(n["startTick"]),
+                    int(n["durationTicks"]),
+                )
+            )
+    # Sprint 3 + Phase 2: absolute melody includes decoded notes; motif echo may add copies
     assert len(lead_notes) >= 3
-    pitches = {n["pitch"] for n in lead_notes}
-    assert 72 in pitches and 74 in pitches and 76 in pitches
+    expected = {(n.pitch, n.velocity, n.start_tick, n.duration_ticks) for n in seed}
+    assert expected.issubset(set(lead_notes))
 
 
 def test_assemble_melody_fallback_only():

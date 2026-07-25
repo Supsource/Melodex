@@ -11,7 +11,7 @@ class StructuredGenerationRequest:
     """
     Input to Project Foundation Model v0.
 
-    Produces a short editable multi-track idea (typically 4–8 bars).
+    Produces a short editable multi-track idea (typically 4–16 bars).
     No lyrics, vocals, or audio rendering.
     """
 
@@ -27,7 +27,7 @@ class StructuredGenerationRequest:
 
     def __post_init__(self) -> None:
         energy = max(0.0, min(1.0, float(self.energy)))
-        bars = max(4, min(8, int(self.bars)))
+        bars = max(4, min(16, int(self.bars)))
         object.__setattr__(self, "energy", energy)
         object.__setattr__(self, "bars", bars)
 
@@ -138,7 +138,7 @@ def request_to_control_vector(request: StructuredGenerationRequest) -> list[floa
     vec = [0.0] * CONTROL_DIM
     vec[0] = request.energy
     vec[1] = request.resolved_tempo() / 200.0
-    vec[2] = request.bars / 8.0
+    vec[2] = request.bars / 16.0
 
     def bump(start: int, text: str, n: int = 8) -> None:
         h = 0

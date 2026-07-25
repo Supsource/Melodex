@@ -198,6 +198,29 @@ class ProjectFoundationModel(nn.Module):
                 [ids, torch.tensor([[type_id]], device=device, dtype=torch.long)],
                 dim=1,
             )
+        return pitches
+
+    @torch.no_grad()
+    def sample_bass_events(
+        self,
+        *,
+        control: torch.Tensor,
+        n_notes: int = 12,
+        temperature: float = 1.0,
+        bars: int = 8,
+    ) -> list[int]:
+        """
+        Phase 3 — densified bass events (same typeId bands as melody).
+        Prefer lower MIDI pitches via sampling from the pitch band then
+        octave-folding is applied at assemble time.
+        """
+        return self.sample_melody_events(
+            control=control,
+            n_notes=n_notes,
+            temperature=temperature,
+            bars=bars,
+        )
+
     @torch.no_grad()
     def sample_melody_events(
         self,

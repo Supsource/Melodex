@@ -582,13 +582,25 @@ def assemble_corpus_document(
     document_id: str | None = None,
     production_plan: dict[str, Any] | None = None,
     melody_type_ids: list[int] | None = None,
+    bass_type_ids: list[int] | None = None,
 ) -> dict[str, Any]:
     """
     Detokenize / assemble a canonical CorpusDocument (JSON-serializable).
 
-    Milestone 17 Phase 1: melody/lead uses decoded model events when valid;
-    all other tracks remain rule-assembled. Melody-only fallback on decode failure.
+    Melody/lead: model events when valid (no phrase rewrite).
+    Bass: densified model events when valid, else plan-faithful chord bass.
+    Drums/chords/pads: plan-faithful recipes with section presence masks.
     """
+    from generation.arrangement_recipes import (
+        bass_notes_from_chords,
+        chord_notes_from_plan,
+        compute_ownership,
+        drum_groove,
+        filter_notes_by_mask,
+        pad_notes_sectioned,
+        reinforce_motif_echo,
+        section_presence_mask,
+    )
     from generation.melody_decode import resolve_model_melody
 
     pitches = extract_pitches_from_type_ids(type_ids or [])
@@ -623,6 +635,8 @@ def assemble_corpus_document(
     model_melody_notes: list[dict[str, Any]] | None = None
     phrase_metrics: dict[str, Any] | None = None
     phrase_form: dict[str, Any] | None = None
+    bass_from_model = False
+    model_bass_notes: list[dict[str, Any]] | None = None
 
     if wants_melody:
         from generation.phrase_intelligence import (
@@ -648,25 +662,35 @@ def assemble_corpus_document(
 
         if decoded.valid and decoded.notes:
             melody_source = "model_generated"
-            phrased, phrases, form_meta = compose_phrased_melody(
-                list(decoded.notes),
-                bars=bars,
-                phrase_length_bars=phrase_bars,
+            use_notes = reinforce_motif_echo(list(decoded.notes), bars=bars)
+            # Section mask for lead (thin intro)
+            lead_mask = section_presence_mask(
+                regions, bars=bars, track_type="melody", energy=request.energy
             )
-            # Prefer phrased output; if empty, keep raw decoded
-            use_notes = phrased if phrased else list(decoded.notes)
+            use_notes = [
+                n
+                for n in use_notes
+                if 0 <= (n.start_tick // (PPQ * 4)) < bars
+                and lead_mask[n.start_tick // (PPQ * 4)]
+            ] or use_notes
             model_melody_notes = [
-                n.to_corpus_note(f"nte.melody.m18.{i}", channel=0)
+                n.to_corpus_note(f"nte.melody.model.{i}", channel=0)
                 for i, n in enumerate(use_notes)
             ]
             phrase_metrics = metrics_to_dict(
-                evaluate_melody_phrases(use_notes, bars=bars, phrases=phrases or None)
+                evaluate_melody_phrases(use_notes, bars=bars)
             )
-            phrase_form = form_meta
+            phrase_form = {
+                "form": ["model_raw"],
+                "motifSource": "decoded_events",
+                "composition": "disabled",
+                "motifEcho": True,
+                "reason": "melody_ownership_sprint3",
+            }
         else:
             melody_source = "fallback_template"
             melody_fallback_reason = decoded.reason or "decode_failed"
-            # Still phrase-shape template material so ideas aren't continuous wandering
+            # Explicit degraded mode — still phrase-shape template so UI isn't empty
             raw = _lead_notes(bars, pitches, degrees, request.energy)
             from generation.melody_decode import MelodyNote as _MN
 
@@ -692,15 +716,97 @@ def assemble_corpus_document(
             phrase_metrics = metrics_to_dict(
                 evaluate_melody_phrases(use_notes, bars=bars, phrases=phrases or None)
             )
-            phrase_form = form_meta
-            # Keep source as fallback_template (notes still from template seed)
+            phrase_form = {
+                **(form_meta or {}),
+                "degradedMode": True,
+                "composition": "fallback_template",
+            }
+
+    # Phase 3 bass from densified events
+    if bass_type_ids:
+        bass_decoded = resolve_model_melody(
+            bass_type_ids, bars=bars, length_ticks=length_ticks
+        )
+        if bass_decoded.valid and bass_decoded.notes:
+            bass_from_model = True
+            model_bass_notes = []
+            for i, n in enumerate(bass_decoded.notes):
+                # Fold into bass register
+                pitch = 28 + (n.pitch % 24)
+                model_bass_notes.append(
+                    {
+                        "id": f"nte.bass.model.{i}",
+                        "startTick": n.start_tick,
+                        "durationTicks": n.duration_ticks,
+                        "pitch": pitch,
+                        "velocity": n.velocity,
+                        "channel": 1,
+                    }
+                )
+
+    def _build_drums() -> list[dict[str, Any]]:
+        raw = drum_groove(
+            bars,
+            request.energy,
+            genre=request.genre,
+            production_plan=production_plan,
+        )
+        mask = section_presence_mask(
+            regions, bars=bars, track_type="drums", energy=request.energy
+        )
+        return filter_notes_by_mask(raw, mask)
+
+    def _build_bass() -> list[dict[str, Any]]:
+        if model_bass_notes is not None:
+            mask = section_presence_mask(
+                regions, bars=bars, track_type="bass", energy=request.energy
+            )
+            return filter_notes_by_mask(model_bass_notes, mask)
+        raw = bass_notes_from_chords(
+            bars,
+            root,
+            minor=minor,
+            energy=request.energy,
+            production_plan=production_plan,
+            model_pitches=pitches or None,
+        )
+        mask = section_presence_mask(
+            regions, bars=bars, track_type="bass", energy=request.energy
+        )
+        return filter_notes_by_mask(raw, mask)
+
+    def _build_chords() -> list[dict[str, Any]]:
+        raw = chord_notes_from_plan(
+            bars,
+            root,
+            minor=minor,
+            energy=request.energy,
+            production_plan=production_plan,
+        )
+        mask = section_presence_mask(
+            regions, bars=bars, track_type="chords", energy=request.energy
+        )
+        return filter_notes_by_mask(raw, mask)
+
+    def _build_pads() -> list[dict[str, Any]]:
+        mask = section_presence_mask(
+            regions, bars=bars, track_type="pads", energy=request.energy
+        )
+        return pad_notes_sectioned(bars, root, degrees, request.energy, mask)
+
+    def _build_fx() -> list[dict[str, Any]]:
+        raw = _fx_notes(bars, request.energy)
+        mask = section_presence_mask(
+            regions, bars=bars, track_type="fx", energy=request.energy
+        )
+        return filter_notes_by_mask(raw, mask)
 
     note_builders = {
-        "drums": lambda: _drum_pattern(bars, request.energy),
-        "bass": lambda: _bass_notes(bars, pitches, root, degrees, request.energy),
-        "chords": lambda: _chord_notes(bars, root, degrees, request.energy),
-        "pads": lambda: _pad_notes(bars, root, degrees, request.energy),
-        "fx": lambda: _fx_notes(bars, request.energy),
+        "drums": _build_drums,
+        "bass": _build_bass,
+        "chords": _build_chords,
+        "pads": _build_pads,
+        "fx": _build_fx,
     }
 
     tracks: list[dict[str, Any]] = []
@@ -720,8 +826,9 @@ def assemble_corpus_document(
             if model_melody_notes is not None:
                 notes = model_melody_notes
             else:
-                # Melody-only fallback template — never fails the whole project
                 notes = _lead_notes(bars, pitches, degrees, request.energy)
+                melody_source = "fallback_template"
+                melody_fallback_reason = melody_fallback_reason or "no_melody_notes"
         else:
             builder = note_builders.get(track_type)
             notes = builder() if builder else []
@@ -737,28 +844,69 @@ def assemble_corpus_document(
 
     harmony_spans: list[dict[str, Any]] = []
     if request.key:
-        # One harmony span per region (section-local harmony changes)
         progression = []
         if production_plan:
             harm = production_plan.get("harmony") or {}
             if isinstance(harm, dict) and isinstance(harm.get("progression"), list):
                 progression = [str(x) for x in harm["progression"]]
-        for i, reg in enumerate(regions):
-            label = (
-                progression[i % len(progression)]
-                if progression
-                else f"{request.key}"
-            )
-            harmony_spans.append(
+        # One span per bar when progression exists (heard harmony rhythm)
+        if progression:
+            tpb = PPQ * 4
+            for bar in range(bars):
+                label = progression[bar % len(progression)]
+                harmony_spans.append(
+                    {
+                        "id": f"hrm.{bar}",
+                        "span": {"startTick": bar * tpb, "lengthTicks": tpb},
+                        "root": root,
+                        "romanOrFunction": label,
+                        "scaleId": "scale.natural_minor" if minor else "scale.major",
+                    }
+                )
+        else:
+            for i, reg in enumerate(regions):
+                harmony_spans.append(
+                    {
+                        "id": f"hrm.{i}",
+                        "span": {
+                            "startTick": reg["span"]["startTick"],
+                            "lengthTicks": reg["span"]["lengthTicks"],
+                        },
+                        "root": root,
+                        "romanOrFunction": f"{request.key}",
+                        "scaleId": "scale.natural_minor" if minor else "scale.major",
+                    }
+                )
+
+    ownership = compute_ownership(
+        melody_source=melody_source,
+        track_types=[t[0] for t in track_specs],
+        bass_from_model=bass_from_model,
+    )
+
+    # Simple volume automation from section masks (mute-thin bars → -12dB)
+    automation: list[dict[str, Any]] = []
+    for order, (track_type, role, name, instrument, channel) in enumerate(track_specs):
+        if track_type in ("melody", "lead"):
+            continue
+        mask = section_presence_mask(
+            regions, bars=bars, track_type=track_type, energy=request.energy
+        )
+        points = []
+        for b, on in enumerate(mask):
+            points.append(
                 {
-                    "id": f"hrm.{i}",
-                    "span": {
-                        "startTick": reg["span"]["startTick"],
-                        "lengthTicks": reg["span"]["lengthTicks"],
-                    },
-                    "root": root,
-                    "romanOrFunction": label,
-                    "scaleId": "scale.natural_minor" if minor else "scale.major",
+                    "tick": b * PPQ * 4,
+                    "value": 1.0 if on else 0.15,
+                }
+            )
+        if any(not m for m in mask):
+            automation.append(
+                {
+                    "id": f"auto.vol.{order}",
+                    "trackId": f"trk.{order}",
+                    "target": "volume",
+                    "points": points,
                 }
             )
 
@@ -778,13 +926,15 @@ def assemble_corpus_document(
                 "project_foundation_v1",
                 "arrangement_aware",
                 "melody_phase1",
-                "phrase_intelligence",
+                "melody_ownership",
+                "keepable_arrangement",
                 "editable",
                 "no_audio",
                 "no_lyrics",
                 request.genre.lower(),
                 f"bars:{bars}",
                 f"melody:{melody_source}",
+                f"ownership:{ownership['overallPct']}",
             ],
         },
         "provenance": {
@@ -807,6 +957,9 @@ def assemble_corpus_document(
                         "melodySource": melody_source,
                         "melodyFallbackReason": melody_fallback_reason,
                         "phraseForm": (phrase_form or {}).get("form"),
+                        "melodyComposition": (phrase_form or {}).get("composition"),
+                        "bassFromModel": bass_from_model,
+                        "ownershipPct": ownership["overallPct"],
                     },
                 }
             ],
@@ -829,7 +982,7 @@ def assemble_corpus_document(
         "tracks": tracks,
         "clips": clips,
         "harmony": {"spans": harmony_spans},
-        "automation": [],
+        "automation": automation,
         "relationships": [],
         "extensions": {
             "projectFoundation": {
@@ -837,8 +990,27 @@ def assemble_corpus_document(
                 "bars": bars,
                 "generatedTypeIds": type_ids or [],
                 "melodyTypeIds": melody_type_ids or [],
+                "bassTypeIds": bass_type_ids or [],
                 "melodySource": melody_source,
                 "melodyFallbackReason": melody_fallback_reason,
+                "ownership": ownership,
+                "bassFromModel": bass_from_model,
+                "productionPlan": {
+                    "schemaVersion": (production_plan or {}).get("schemaVersion"),
+                    "genre": request.genre,
+                    "mood": request.mood,
+                    "tempoBpm": bpm,
+                    "key": request.key,
+                    "bars": bars,
+                    "structure": structure,
+                    "harmony": (production_plan or {}).get("harmony"),
+                } if production_plan else {
+                    "genre": request.genre,
+                    "mood": request.mood,
+                    "tempoBpm": bpm,
+                    "key": request.key,
+                    "bars": bars,
+                },
                 "phraseIntelligence": {
                     "version": 1,
                     "metrics": phrase_metrics,
@@ -849,10 +1021,12 @@ def assemble_corpus_document(
                     "clipCount": len(clips),
                     "preservesClipBoundaries": True,
                     "preservesTrackSilence": True,
+                    "sectionMasks": True,
                 },
                 "notes": [
                     "Editable multi-track CorpusDocument — no rendered audio.",
-                    "Phase 1 melody events + Phase 18 phrase intelligence (motif repeat / Q-A).",
+                    "Model owns melody (and bass when densified events decode).",
+                    "Drums/chords/pads use plan-faithful recipes + section masks.",
                 ],
             }
         },

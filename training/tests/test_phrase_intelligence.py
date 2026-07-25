@@ -10,7 +10,11 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from generation.assemble import assemble_corpus_document, encode_arrangement_type_ids
-from generation.melody_decode import MelodyNote, encode_melody_event_type_ids
+from generation.melody_decode import (
+    MelodyNote,
+    encode_melody_event_type_ids,
+    resolve_model_melody,
+)
 from generation.phrase_intelligence import (
     PHRASE_END_ID,
     PHRASE_START_ID,
@@ -95,12 +99,41 @@ def test_assemble_emits_phrase_metrics():
             {"type": "melody"},
         ],
     }
-    melody_ids = encode_melody_event_type_ids(_wandering_notes()[:8])
+    seed = _wandering_notes()[:8]
+    melody_ids = encode_melody_event_type_ids(seed)
+    decoded = resolve_model_melody(melody_ids, bars=8)
+    assert decoded.valid
     doc = assemble_corpus_document(req, production_plan=plan, melody_type_ids=melody_ids)
-    pi = doc["extensions"]["projectFoundation"]["phraseIntelligence"]
-    assert pi["metrics"]["phrase_count"] >= 2
-    assert pi["metrics"]["repeated_motifs"] >= 1
-    assert pi["form"]["form"]
+    pf = doc["extensions"]["projectFoundation"]
+    pi = pf["phraseIntelligence"]
+    # Sprint 3: metrics are observational; form is not rewritten
+    assert pi["form"]["composition"] == "disabled"
+    assert pi["form"]["form"] == ["model_raw"]
+    assert pi["metrics"]["phrase_count"] >= 1
+
+    lead_id = next(t["id"] for t in doc["tracks"] if t["role"] == "role.lead")
+    abs_notes = []
+    for clip in doc["clips"]:
+        if clip["trackId"] != lead_id:
+            continue
+        content = clip.get("content") or {}
+        if content.get("kind") != "midi":
+            continue
+        base = int(clip.get("startTick") or 0)
+        for n in content.get("notes") or []:
+            abs_notes.append(
+                (
+                    int(n["pitch"]),
+                    int(n["velocity"]),
+                    base + int(n["startTick"]),
+                    int(n["durationTicks"]),
+                )
+            )
+    expected = {
+        (n.pitch, n.velocity, n.start_tick, n.duration_ticks) for n in decoded.notes
+    }
+    # Motif echo may append copies later; original decoded events must remain
+    assert expected.issubset(set(abs_notes))
 
 
 def test_training_stream_has_phrase_boundaries():
