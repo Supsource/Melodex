@@ -159,9 +159,25 @@ export async function generateFromProductionPlan(
     `Generated ${validation.metrics.trackCount} tracks`,
     `Generated ${validation.metrics.noteCount} notes`,
     `Generated ${validation.metrics.clipCount} clips`,
-    `Generation score: ${validation.score}/100`,
+    `Generation validation score: ${validation.score}/100`,
     `Inference time: ${((result.metrics.inferenceMs ?? 0) / 1000).toFixed(2)} s`,
   ]);
+
+  if (result.metrics.pythonExecutable) {
+    logProducerBrain([`Python executable: ${result.metrics.pythonExecutable}`]);
+  }
+  if (result.metrics.torchVersion) {
+    logProducerBrain([`Torch version: ${result.metrics.torchVersion}`]);
+  }
+  if (result.metrics.checkpointPath) {
+    logProducerBrain([
+      `Checkpoint type: ${String(result.metrics.checkpointType ?? 'ProjectFoundationModel')}`,
+      `Checkpoint path: ${String(result.metrics.checkpointPath)}`,
+    ]);
+  }
+  if (result.metrics.device) {
+    logProducerBrain([`Device: ${String(result.metrics.device)}`]);
+  }
 
   if (!validation.healthy) {
     logProducerBrain([

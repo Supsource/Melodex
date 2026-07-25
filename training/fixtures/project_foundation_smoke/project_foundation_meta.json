@@ -1,0 +1,13 @@
+{
+  "vocab_size": 512,
+  "pad_id": 0,
+  "model": {
+    "d_model": 64,
+    "n_heads": 4,
+    "n_layers": 2,
+    "dim_feedforward": 128,
+    "dropout": 0.0,
+    "max_seq_len": 64,
+    "control_dim": 32
+  }
+}
