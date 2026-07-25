@@ -218,6 +218,12 @@ export async function generateFromProductionPlan(
     ...(typeof result.metrics.inferenceMs === 'number'
       ? { inferenceMs: result.metrics.inferenceMs }
       : {}),
+    ...(typeof result.metrics.melodySource === 'string'
+      ? { melodySource: result.metrics.melodySource }
+      : {}),
+    ...(typeof result.metrics.melodyFallbackReason === 'string'
+      ? { melodyFallbackReason: result.metrics.melodyFallbackReason }
+      : {}),
   } satisfies BuildProducerBrainReportInput);
 
   project.metadata = {
@@ -229,6 +235,13 @@ export async function generateFromProductionPlan(
     `Arrangement score: ${producerBrainReport.arrangementScore}`,
     `Motif count: ${producerBrainReport.motifCount}`,
     `Transition score: ${producerBrainReport.transitionScore}`,
+    `Melody Source: ${
+      producerBrainReport.melodySource === 'model_generated'
+        ? 'Model Generated'
+        : producerBrainReport.melodySource === 'fallback_template'
+          ? 'Fallback Template'
+          : producerBrainReport.melodySource ?? 'Absent'
+    }`,
   ]);
 
   return {

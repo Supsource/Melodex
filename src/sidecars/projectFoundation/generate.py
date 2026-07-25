@@ -283,11 +283,23 @@ def main() -> int:
         track_count = len(document.get("tracks") or [])
         clip_count = len(document.get("clips") or [])
         note_count = _count_notes(document)
+        pf = (document.get("extensions") or {}).get("projectFoundation") or {}
+        melody_source = pf.get("melodySource") or "absent"
+        melody_reason = pf.get("melodyFallbackReason")
 
         _log(f"Generated tracks: {track_count}")
         _log(f"Generated notes: {note_count}")
         _log(f"Generated clips: {clip_count}")
         _log(f"Inference time: {inference_ms / 1000:.2f} s")
+        if melody_source == "model_generated":
+            _log("Melody Source: Model Generated")
+        elif melody_source == "fallback_template":
+            _log(
+                f"Melody Source: Fallback Template"
+                + (f" ({melody_reason})" if melody_reason else "")
+            )
+        else:
+            _log("Melody Source: Absent")
 
         metrics = {
             "inferenceMs": inference_ms,
@@ -301,6 +313,8 @@ def main() -> int:
             "device": device_label,
             "checkpointType": "ProjectFoundationModel",
             "checkpointPath": str(ckpt_path),
+            "melodySource": melody_source,
+            "melodyFallbackReason": melody_reason,
         }
         json.dump(
             {

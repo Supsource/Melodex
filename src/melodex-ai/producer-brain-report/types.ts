@@ -33,5 +33,11 @@ export interface ProducerBrainReport {
     readonly activeBars: readonly number[];
   }[];
   readonly generationWarnings: readonly string[];
+  /**
+   * Milestone 17 Phase 1 — where melody notes came from.
+   * `model_generated` | `fallback_template` | `absent`
+   */
+  readonly melodySource?: 'model_generated' | 'fallback_template' | 'absent' | string;
+  readonly melodyFallbackReason?: string;
   readonly arrangement?: ArrangementMetrics;
 }

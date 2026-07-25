@@ -16,6 +16,23 @@ export interface BuildProducerBrainReportInput {
   readonly inferenceMs?: number;
   readonly validationScore?: number;
   readonly extraWarnings?: readonly string[];
+  readonly melodySource?: 'model_generated' | 'fallback_template' | 'absent' | string;
+  readonly melodyFallbackReason?: string;
+}
+
+function melodySourceFromCorpus(
+  document: CorpusDocument | undefined,
+): { source?: string; reason?: string } {
+  if (!document?.extensions) return {};
+  const pf = document.extensions.projectFoundation;
+  if (!pf || typeof pf !== 'object') return {};
+  const o = pf as Record<string, unknown>;
+  return {
+    ...(typeof o.melodySource === 'string' ? { source: o.melodySource } : {}),
+    ...(typeof o.melodyFallbackReason === 'string'
+      ? { reason: o.melodyFallbackReason }
+      : {}),
+  };
 }
 
 export function buildProducerBrainReport(
@@ -27,9 +44,21 @@ export function buildProducerBrainReport(
       ? computeArrangementMetricsFromMusicProject(input.project)
       : null;
 
+  const fromCorpus = melodySourceFromCorpus(input.corpusDocument);
+  const melodySource = input.melodySource ?? fromCorpus.source;
+  const melodyFallbackReason =
+    input.melodyFallbackReason ?? fromCorpus.reason;
+
   const warnings = [
     ...(metrics?.warnings ?? []),
     ...(input.extraWarnings ?? []),
+    ...(melodySource === 'fallback_template'
+      ? [
+          `Melody fallback template${
+            melodyFallbackReason ? `: ${melodyFallbackReason}` : ''
+          }`,
+        ]
+      : []),
   ];
 
   return {
@@ -65,6 +94,10 @@ export function buildProducerBrainReport(
       activeBars: t.activeBars,
     })),
     generationWarnings: warnings,
+    ...(melodySource !== undefined ? { melodySource } : {}),
+    ...(melodyFallbackReason !== undefined
+      ? { melodyFallbackReason }
+      : {}),
     ...(metrics ? { arrangement: metrics } : {}),
   };
 }

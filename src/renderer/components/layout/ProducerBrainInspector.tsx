@@ -73,6 +73,18 @@ export function ProducerBrainInspector({ project }: { project: MusicProject | nu
       <Row label="Notes" value={report.noteCount} />
       <Row label="Bars" value={report.bars} />
       <Row label="Validation" value={report.validationScore ?? '—'} />
+      <Row
+        label="Melody Source"
+        value={
+          report.melodySource === 'model_generated'
+            ? 'Model Generated'
+            : report.melodySource === 'fallback_template'
+              ? 'Fallback Template'
+              : report.melodySource === 'absent'
+                ? 'Absent'
+                : report.melodySource ?? '—'
+        }
+      />
       <Row label="Arrangement" value={report.arrangementScore} />
       <Row label="Motifs" value={report.motifCount} />
       <Row label="Motif reuse" value={report.motifReuse} />

@@ -242,6 +242,9 @@ export interface ProjectFoundationGenerateMetrics {
   device?: string;
   checkpointType?: string;
   checkpointPath?: string;
+  /** Milestone 17 Phase 1 — melody event source. */
+  melodySource?: 'model_generated' | 'fallback_template' | 'absent' | string;
+  melodyFallbackReason?: string | null;
 }
 
 export interface ProjectFoundationGenerateResult {
