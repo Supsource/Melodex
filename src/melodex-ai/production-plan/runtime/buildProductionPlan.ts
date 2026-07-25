@@ -192,8 +192,9 @@ function mapStructure(raw: unknown): ProductionPlan['structure'] {
 
 function ideaBarsFromStructure(structure: ProductionPlan['structure']): number {
   const total = structure.reduce((s, e) => s + e.bars, 0);
-  if (total <= 8) return Math.max(4, total);
-  return 8;
+  if (total <= 0) return 8;
+  if (total <= 16) return Math.max(4, total);
+  return 16;
 }
 
 /**
