@@ -68,16 +68,61 @@ function mapExpressive(raw: Record<string, unknown>): ProductionPlanExpressive |
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
-function mapTracks(rawTracks: unknown): ProductionPlanTrack[] {
-  if (!Array.isArray(rawTracks) || rawTracks.length === 0) {
+function defaultTracksForGenre(
+  genre: string,
+  prompt: string,
+  mood: string,
+): ProductionPlanTrack[] {
+  const g = genre.toLowerCase();
+  const p = prompt.toLowerCase();
+  const wantsLead = /\b(lead|melody|hook|solo|flute|sax|vocal-?like)\b/.test(p);
+
+  if (g.includes('lofi') || g.includes('lo-fi') || g.includes('ambient')) {
+    const tracks: ProductionPlanTrack[] = [
+      { type: 'drums', density: mood === 'chill' ? 0.45 : 0.55 },
+      { type: 'bass', style: 'warm' },
+      { type: 'chords', instrumentHint: 'rhodes', voicing: 'jazzy' },
+      { type: 'pads', instrumentHint: 'soft pad' },
+    ];
+    if (wantsLead) {
+      tracks.push({ type: 'melody', presence: 'optional lead' });
+    }
+    return tracks;
+  }
+
+  if (g.includes('ballad') || /\bpiano ballad\b/.test(p)) {
     return [
-      { type: 'drums' },
+      { type: 'drums', density: 0.3 },
       { type: 'bass' },
-      { type: 'chords' },
-      { type: 'melody' },
+      { type: 'chords', instrumentHint: 'piano' },
+      { type: 'pads' },
+      ...(wantsLead ? [{ type: 'melody' as const }] : []),
     ];
   }
-  return rawTracks.map((item) => {
+
+  // Generic default — include melody unless chill ambient-like mood without intent
+  const tracks: ProductionPlanTrack[] = [
+    { type: 'drums' },
+    { type: 'bass' },
+    { type: 'chords' },
+    { type: 'pads' },
+  ];
+  if (wantsLead || mood === 'energetic' || !g.includes('chill')) {
+    tracks.splice(3, 0, { type: 'melody' });
+  }
+  return tracks;
+}
+
+function mapTracks(
+  rawTracks: unknown,
+  genre: string,
+  prompt: string,
+  mood: string,
+): ProductionPlanTrack[] {
+  if (!Array.isArray(rawTracks) || rawTracks.length === 0) {
+    return defaultTracksForGenre(genre, prompt, mood);
+  }
+  const mapped = rawTracks.map((item) => {
     const t = asRecord(item) ?? { type: 'other' };
     const type = str(t.type, 'other');
     const track: ProductionPlanTrack = {
@@ -95,6 +140,36 @@ function mapTracks(rawTracks: unknown): ProductionPlanTrack[] {
     };
     return track;
   });
+
+  // Lofi / ambient: drop planner-forced melody unless prompt asks for lead;
+  // ensure pads are present for the v1 default stack.
+  const g = genre.toLowerCase();
+  if (g.includes('lofi') || g.includes('lo-fi') || g.includes('ambient')) {
+    const wantsLead = /\b(lead|melody|hook|solo|flute|sax)\b/.test(prompt.toLowerCase());
+    let next = wantsLead
+      ? mapped
+      : mapped.filter((t) => t.type !== 'melody' && t.type !== 'lead');
+    if (!next.some((t) => t.type === 'pads')) {
+      next = [...next, { type: 'pads', instrumentHint: 'soft pad' }];
+    }
+    if (
+      !next.some((t) => t.type === 'chords') &&
+      !next.some((t) => t.type === 'pads')
+    ) {
+      next = [
+        ...next,
+        { type: 'chords', instrumentHint: 'rhodes', voicing: 'jazzy' },
+      ];
+    } else {
+      next = next.map((t) =>
+        t.type === 'chords' && !t.instrumentHint
+          ? { ...t, instrumentHint: 'rhodes' }
+          : t,
+      );
+    }
+    return next;
+  }
+  return mapped;
 }
 
 function mapStructure(raw: unknown): ProductionPlan['structure'] {
@@ -167,7 +242,7 @@ export function buildProductionPlanFromCreateSong(
       : {}),
   };
 
-  const tracks = mapTracks(musicPlan?.tracks);
+  const tracks = mapTracks(musicPlan?.tracks, genre, prompt, mood);
   const expressive = musicPlan?.expressive
     ? mapExpressive(asRecord(musicPlan.expressive) ?? {})
     : undefined;

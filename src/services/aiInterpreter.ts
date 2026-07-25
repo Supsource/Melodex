@@ -86,11 +86,14 @@ IMPORTANT — EVERY create_song MUST set parameters.musicPlan (strict JSON valid
 - tracks: non-empty array; each element is ONE of:
     { "type": "drums", optional "pattern" string, optional "density" 0–1 },
     { "type": "bass", optional "style" string, optional "sync" string (e.g. "kick") },
-    { "type": "chords", optional "voicing" string },
+    { "type": "chords", optional "voicing" string, optional "instrumentHint" (e.g. "rhodes") },
+    { "type": "pads", optional "instrumentHint" string, optional "density" 0–1 },
     { "type": "melody", optional "presence" string, optional "target" string (e.g. "chord tones") }
-Include drums, bass, chords, melody entries when appropriate for the user request — be specific (densities, styles, rhythmic intent).
+Default lofi / chill beat orchestration (v1): drums, bass, rhodes/electric-piano chords, pads — do NOT include melody/lead unless the user asks for a lead, melody, hook, solo, or named melodic instrument.
+For other genres, include melody when the musical intent needs a lead line.
+Include drums, bass, chords, pads, and (when appropriate) melody — be specific (densities, styles, rhythmic intent).
 
-CORRECT sketch:
+CORRECT sketch (lofi — no lead):
 { "type": "create_song", "parameters": { "musicPlan": {
   "tempo": 85,
   "key": "A minor",
@@ -105,7 +108,7 @@ CORRECT sketch:
   "harmony": { "progression": ["Am9", "Dm9", "G13", "Cmaj7"], "rhythmPattern": "syncopated", "voicingMotion": "smooth" },
   "expressive": {
     "melodicContour": "arch",
-    "melodicRole": "hook",
+    "melodicRole": "ambient",
     "chordToneBias": 0.72,
     "phraseLengthBars": 4,
     "repetitionVsVariation": 0.75,
@@ -114,10 +117,13 @@ CORRECT sketch:
   "tracks": [
     { "type": "drums", "pattern": "boom-bip pocket", "density": 0.55 },
     { "type": "bass", "style": "groovy", "sync": "kick" },
-    { "type": "chords", "voicing": "jazzy" },
-    { "type": "melody", "presence": "present in verse and chorus", "target": "chord tones" }
+    { "type": "chords", "voicing": "jazzy", "instrumentHint": "rhodes" },
+    { "type": "pads", "instrumentHint": "soft tape pad" }
   ]
 } } }
+
+CORRECT sketch (energetic genre with lead — only when intent needs it):
+Same shape, but tracks may include { "type": "melody", "presence": "chorus hook", "target": "chord tones" }.
 
 Follow-up edits: use modify_section, adjust_track, add_instrument etc. Preserve musicPlan-derived harmony unless user asks for new chords.
 
@@ -159,7 +165,7 @@ Action rules:
 - If you know the exact chord progression, include it directly instead of relying on the generator to invent one.
 
 Production heuristics:
-- "chill lo-fi beat at 85 BPM with jazzy chords" should usually create_song with genre=lofi, bpm=85, mood=chill, harmonicStyle=jazzy, a concrete progression, laid-back drumPattern, bassStyle, and mellow pad/chord guidance.
+- "chill lo-fi beat at 85 BPM with jazzy chords" should usually create_song with genre=lofi, bpm=85, mood=chill, harmonicStyle=jazzy, a concrete progression, laid-back drumPattern, bassStyle, rhodes/electric-piano chords, soft pads — and no melody/lead track unless the user asked for one.
 - "make the drums punchier" should usually adjust_track for trackType=drums with higher intensity, stronger backbeat, more defined kick placements, and updated drumPattern or velocityProfile.
 - "add emotional strings in the chorus" should usually add_instrument for strings with section=chorus and emotional mood, and may also modify_section for chorus lift if needed.
 - If the current project already has useful context, build on it instead of restarting unless the user clearly asks for a new song.
