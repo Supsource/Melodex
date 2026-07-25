@@ -1,10 +1,12 @@
 /**
  * Shared building blocks for Melodex AI dataset importers.
  *
- * Future importers (POP909, Slakh2100, GiantMIDI, Lakh MIDI, …) should reuse:
+ * Reference importers (MAESTRO, POP909, …) should reuse:
  * - {@link midiToCorpusDocument} / {@link parseMidiBytesToCorpus}
  * - {@link runImportPipeline}
  * - knowledge resolvers
+ *
+ * Dataset-specific enrichment (e.g. POP909 chords) happens before the pipeline.
  */
 
 export {

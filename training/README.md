@@ -2,21 +2,28 @@
 
 Python **3.12** workspace for Melodex symbolic-model training.
 
-**Current milestone:** Harmony Transformer v0 — next-chord prediction from
-harmonic context. Not a song / melody / audio generator.
+Melodex is an AI-native DAW. Models generate **editable projects**
+(`CorpusDocument` → Studio `MusicProject`), never audio, lyrics, or vocals.
+
+**Milestones:**
+
+1. **Harmony Transformer v0** — next-chord prediction
+2. **Project Foundation Model v0** — short multi-track ideas (4–8 bars)
 
 ## Layout
 
 ```
 training/
-  configs/          Hydra / OmegaConf configs (harmony defaults)
-  models/           HarmonyTransformer + placeholder scaffold
-  datasets/         Dataset Builder loader + HarmonyDataset
-  training/         checkpoints, logging, HarmonyTrainer
-  evaluation/       CE, PPL, top-k (+ music metric placeholders)
+  configs/          Hydra configs (harmony default; PFM via overrides)
+  models/           HarmonyTransformer + ProjectFoundationModel
+  datasets/         Dataset Builder loader, HarmonyDataset, ProjectLMDataset
+  generation/       Structured request → assemble / detokenize CorpusDocument
+  training/         trainers, checkpoints, logging
+  evaluation/       CE, PPL, top-k
   export/           ONNX export
   fixtures/         sample_dataset + harmony_sample
   train.py
+  generate_project.py
   evaluate.py
   export_onnx.py
 ```
@@ -28,58 +35,65 @@ cd training
 python3.12 -m venv .venv
 source .venv/bin/activate
 pip install -e ".[dev]"
-# optional: pip install -e ".[lightning,wandb,tokenizers]"
 ```
+
+## Project Foundation Model v0
+
+Causal Transformer over Dataset Builder **typeIds**, conditioned on a
+structured generation request (genre / mood / energy / tempo / key / style).
+
+**Output:** canonical multi-track `CorpusDocument` (drums, bass, chords, lead,
+pads, optional FX). Immediately assembled/detokenized for Melodex.
+
+### Train
+
+```bash
+python train.py \
+  model=project_foundation \
+  data=project_foundation \
+  trainer=project_foundation \
+  experiment=project_foundation_v0
+```
+
+Uses `fixtures/sample_dataset` by default (`MELODEX_DATASET_ROOT` for real exports).
+
+### Generate
+
+```bash
+# Scaffold + assemble (no checkpoint) — still a valid editable project
+python generate_project.py --prompt "Generate a melodic house groove." --out idea.json
+
+# With a trained checkpoint
+python generate_project.py \
+  --prompt "Generate a melodic house groove." \
+  --checkpoint outputs/.../checkpoints/last.pt \
+  --out idea.json
+```
+
+Load `idea.json` in Melodex via the TypeScript bridge:
+
+`corpusDocumentToMusicProject` in `src/melodex-ai/studio-bridge/`.
+
+### Success path
+
+User: “Generate a melodic house groove.” → model → `CorpusDocument` → Studio
+timeline → Play → edit notes / clips / instruments.
 
 ## Harmony Transformer v0
 
-Small causal Transformer (~6×256×8) that predicts the next chord given previous chords.
-
-### Data
-
-Prefer Dataset Builder exports (MAESTRO first; POP909 later for denser chords).
-
-`HarmonyDataset` resolves chords from:
-
-1. `harmony.json` / `harmony_sequences.json` beside the export
-2. `CHORD_ID` (typeId 93) payloads in builder shards
-
-Synthetic fixture: `fixtures/harmony_sample/harmony.json`.
-
 ```bash
-export MELODEX_DATASET_ROOT=/path/to/builder/export   # or harmony_sample
-python train.py data.root=/path/to/export
-```
-
-### Train / evaluate / export
-
-```bash
-python train.py                 # train + val metrics + checkpoint + ONNX
+python train.py                 # defaults: harmony
 python evaluate.py checkpoint_path=.../best_validation_loss.pt
-python export_onnx.py checkpoint_path=.../last.pt
 pytest
 ```
 
-Reports: validation loss (cross entropy), perplexity, top-1 / top-5 accuracy.
-Logging: TensorBoard (default); optional W&B via `trainer.logging.wandb=true`.
-
-## Dataset Builder input (general)
+## Dataset Builder input
 
 1. **`dataset.json`** — full `build.serialize()` object
 2. **Directory layout** — `manifest.json` + `vocabulary.json` + `shards/*.json`
 
-## Stack
+## Non-goals
 
-| Piece | Role |
-|-------|------|
-| PyTorch | HarmonyTransformer + DataLoader |
-| Hydra + OmegaConf | configs |
-| TensorBoard | logging (default on) |
-| W&B | optional (`trainer.logging.wandb=true`) |
-
-## Non-goals (this milestone)
-
-- Full song generation
-- Melody / note models
-- Audio generation
-- Inference server
+- Audio / WAV / MP3 generation
+- Lyrics / vocals
+- Finished full-song production (PFM v0 targets 4–8 bar ideas)
