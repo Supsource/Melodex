@@ -12,6 +12,10 @@ from typing import Any
 import torch
 
 from generation.assemble import assemble_corpus_document, encode_minimal_type_ids
+from generation.production_plan import (
+    production_plan_control_vector,
+    production_plan_to_request,
+)
 from generation.structured_request import (
     CONTROL_DIM,
     StructuredGenerationRequest,
@@ -28,28 +32,37 @@ def generate_project(
     max_new_tokens: int = 128,
     n_pitch_samples: int = 32,
     device: str | torch.device | None = None,
+    production_plan: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """
-    End-to-end: structured request → CorpusDocument JSON.
+    End-to-end: structured request or ProductionPlan → CorpusDocument JSON.
 
-    With a model: sample typeIds + pitch band for musical content.
-    Without a model: assemble a valid multi-track scaffold from the request
-    (still editable; useful for wiring / smoke tests).
+    Prefer ``production_plan`` when provided (planner-agnostic contract).
     """
-    if isinstance(request, str):
+    plan = production_plan
+    if plan is None and isinstance(request, dict) and (
+        "schemaVersion" in request or "tempoBpm" in request or "harmony" in request
+    ):
+        plan = request
+
+    if plan is not None:
+        req = production_plan_to_request(plan)
+        control_list = production_plan_control_vector(plan)
+    elif isinstance(request, str):
         req = StructuredGenerationRequest.from_prompt(request)
+        control_list = request_to_control_vector(req)
     elif isinstance(request, dict):
         req = StructuredGenerationRequest.from_dict(request)
+        control_list = request_to_control_vector(req)
     else:
         req = request
+        control_list = request_to_control_vector(req)
 
     type_ids: list[int] = []
     model_pitches: list[int] | None = None
 
     if model is not None:
-        ctrl = torch.tensor(
-            [request_to_control_vector(req)], dtype=torch.float32
-        )
+        ctrl = torch.tensor([control_list], dtype=torch.float32)
         if device is not None:
             model = model.to(device)
             ctrl = ctrl.to(device)
@@ -75,10 +88,17 @@ def generate_project(
         type_ids=type_ids or None,
         model_pitches=model_pitches,
     )
-    # Attach compact token stream for training/debug (not full Melodex encode)
-    document.setdefault("extensions", {}).setdefault("projectFoundation", {})[
-        "assembledTypeIds"
-    ] = encode_minimal_type_ids(document)
+    pf = document.setdefault("extensions", {}).setdefault("projectFoundation", {})
+    pf["assembledTypeIds"] = encode_minimal_type_ids(document)
+    if plan is not None:
+        pf["productionPlan"] = {
+            "schemaVersion": plan.get("schemaVersion"),
+            "genre": plan.get("genre"),
+            "mood": plan.get("mood"),
+            "tempoBpm": plan.get("tempoBpm"),
+            "key": plan.get("key"),
+            "bars": plan.get("bars"),
+        }
     return document
 
 
@@ -88,5 +108,6 @@ __all__ = [
     "assemble_corpus_document",
     "encode_minimal_type_ids",
     "generate_project",
+    "production_plan_to_request",
     "request_to_control_vector",
 ]
