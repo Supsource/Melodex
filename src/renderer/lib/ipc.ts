@@ -501,6 +501,12 @@ const fallbackBridge: DesktopBridge = {
     },
     onCopilotStream(_listener: (event: CopilotStreamEvent) => void) {
       return () => undefined;
+    },
+    async generateProjectFoundation() {
+      return createFallbackResult(
+        'Project Foundation Model requires the Electron shell.',
+        null
+      );
     }
   },
   menu: {

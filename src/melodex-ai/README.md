@@ -16,6 +16,8 @@ Foundational packages for Melodex’s AI-native music stack.
 | [`dataset-builder/`](./dataset-builder/README.md) | Tokenized corpora → versioned training shards + manifests (`createDatasetBuilder`). Schema `1.0.0`. |
 | [`project-dataset/`](./project-dataset/README.md) | CorpusDocument → prompt↔project JSONL pairs (`createProjectDatasetGenerator`). Schema `1.0.0`. |
 | [`project-editor/`](./project-editor/README.md) | NL partial edits over existing CorpusDocuments (`createProjectEditor`). Schema `1.0.0`. |
+| [`production-plan/`](./production-plan/README.md) | Planner-agnostic ProductionPlan contract for PFM. Schema `1.0.0`. |
+| [`generation-validation/`](./generation-validation/) | Musical health checks before opening generated projects. Schema `1.0.0`. |
 | [`corpus-builder/`](./corpus-builder/README.md) | Unified Music Corpus — merge MAESTRO/POP909/Slakh2100 → Dataset Builder (`createUnifiedCorpusBuilder`). Schema `1.0.0`. |
 | [`studio-bridge/`](./studio-bridge/) | CorpusDocument → editable Studio `MusicProject`. |
 

@@ -4,7 +4,7 @@ import Store from 'electron-store';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { copyFile, mkdir, readFile, unlink } from 'node:fs/promises';
-import { existsSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, statSync } from 'node:fs';
 
 import { hasPlayableContent } from '../common/playback';
 import {
@@ -20,6 +20,8 @@ import {
   type MidiCopilotPredictPayload,
   type MidiCopilotPredictResult,
   type MidiCopilotSettings,
+  type ProjectFoundationGenerateRequest,
+  type ProjectFoundationGenerateResult,
   type MusicProject,
   type ProjectMeta,
   type WebSearchResponse,
@@ -184,6 +186,218 @@ function resolveMidiCopilotPredictScript(): string {
     }
   }
   return sibling;
+}
+
+function resolveProjectFoundationScript(): string {
+  const mainDir = dirname(fileURLToPath(import.meta.url));
+  const sibling = join(mainDir, '..', 'sidecars', 'projectFoundation', 'generate.py');
+  if (existsSync(sibling)) {
+    return sibling;
+  }
+  const devSrc = join(process.cwd(), 'src', 'sidecars', 'projectFoundation', 'generate.py');
+  if (existsSync(devSrc)) {
+    return devSrc;
+  }
+  if (process.resourcesPath) {
+    const packaged = join(process.resourcesPath, 'sidecars', 'projectFoundation', 'generate.py');
+    if (existsSync(packaged)) {
+      return packaged;
+    }
+  }
+  return sibling;
+}
+
+/** Resolve PFM checkpoint: env → best/last under training/outputs. */
+export function resolvePfmCheckpointPath(): string | null {
+  const envPath = process.env.MELODEX_PFM_CHECKPOINT?.trim();
+  if (envPath && existsSync(envPath)) {
+    return envPath;
+  }
+  const roots = [
+    join(process.cwd(), 'training', 'outputs'),
+    join(process.cwd(), 'training'),
+  ];
+  const names = ['best_validation_loss.pt', 'last.pt'];
+  for (const root of roots) {
+    if (!existsSync(root)) continue;
+    // shallow walk: root/**/checkpoints/{name}
+    const stack = [root];
+    while (stack.length > 0) {
+      const dir = stack.pop()!;
+      let entries: string[] = [];
+      try {
+        entries = readdirSync(dir);
+      } catch {
+        continue;
+      }
+      for (const name of entries) {
+        const full = join(dir, name);
+        let isDir = false;
+        try {
+          isDir = statSync(full).isDirectory();
+        } catch {
+          continue;
+        }
+        if (isDir) {
+          if (name === 'checkpoints') {
+            for (const ck of names) {
+              const candidate = join(full, ck);
+              if (existsSync(candidate)) return candidate;
+            }
+          }
+          stack.push(full);
+        }
+      }
+    }
+  }
+  return null;
+}
+
+const PFM_TIMEOUT_MS = 60_000;
+
+function runProjectFoundationGenerate(
+  request: ProjectFoundationGenerateRequest
+): Promise<ProjectFoundationGenerateResult> {
+  return new Promise((resolve) => {
+    const scriptPath = resolveProjectFoundationScript();
+    if (!existsSync(scriptPath)) {
+      console.error('[ProducerBrain] Missing generate script:', scriptPath);
+      resolve({
+        ok: false,
+        error: 'missing_sidecar',
+        metrics: {
+          inferenceMs: 0,
+          trackCount: 0,
+          noteCount: 0,
+          clipCount: 0,
+          usedCheckpoint: false
+        }
+      });
+      return;
+    }
+
+    const checkpoint =
+      request.checkpoint === undefined
+        ? resolvePfmCheckpointPath()
+        : request.checkpoint;
+    console.log('[ProducerBrain] Loading Producer Brain...');
+    console.log(
+      '[ProducerBrain] Checkpoint:',
+      checkpoint ?? 'none (scaffold / will fallback if unhealthy)'
+    );
+
+    const py = process.platform === 'win32' ? 'python' : 'python3';
+    const proc = spawn(py, [scriptPath], {
+      env: { ...process.env, PYTHONUNBUFFERED: '1' }
+    });
+    let out = '';
+    let errChunk = '';
+    let settled = false;
+
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      proc.kill('SIGTERM');
+      console.warn('[ProducerBrain] Timeout after', PFM_TIMEOUT_MS, 'ms');
+      resolve({
+        ok: false,
+        error: 'timeout',
+        metrics: {
+          inferenceMs: PFM_TIMEOUT_MS,
+          trackCount: 0,
+          noteCount: 0,
+          clipCount: 0,
+          usedCheckpoint: Boolean(checkpoint)
+        }
+      });
+    }, PFM_TIMEOUT_MS);
+
+    const finish = (result: ProjectFoundationGenerateResult) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(result);
+    };
+
+    proc.stdout.on('data', (chunk: Buffer) => {
+      out += chunk.toString();
+    });
+
+    proc.stderr.on('data', (chunk: Buffer) => {
+      const text = chunk.toString();
+      errChunk += text;
+      for (const line of text.split('\n')) {
+        if (line.trim()) console.log('[ProducerBrain]', line.trim());
+      }
+    });
+
+    proc.on('error', (err) => {
+      console.warn('[ProducerBrain] spawn error:', err);
+      finish({
+        ok: false,
+        error: err.message,
+        metrics: {
+          inferenceMs: 0,
+          trackCount: 0,
+          noteCount: 0,
+          clipCount: 0,
+          usedCheckpoint: Boolean(checkpoint)
+        }
+      });
+    });
+
+    const body: ProjectFoundationGenerateRequest = {
+      productionPlan: request.productionPlan,
+      ...(checkpoint ? { checkpoint } : { checkpoint: null }),
+      ...(request.vocabSize !== undefined ? { vocabSize: request.vocabSize } : {})
+    };
+
+    try {
+      proc.stdin.write(JSON.stringify(body));
+      proc.stdin.end();
+    } catch (e) {
+      console.warn('[ProducerBrain] stdin error:', e);
+      finish({
+        ok: false,
+        error: e instanceof Error ? e.message : 'stdin_error',
+        metrics: {
+          inferenceMs: 0,
+          trackCount: 0,
+          noteCount: 0,
+          clipCount: 0,
+          usedCheckpoint: Boolean(checkpoint)
+        }
+      });
+    }
+
+    proc.on('close', (code) => {
+      if (errChunk.trim() && !errChunk.includes('Producer Brain')) {
+        console.warn('[ProducerBrain] stderr tail:', errChunk.trim().slice(-500));
+      }
+      try {
+        const parsed = JSON.parse(out) as ProjectFoundationGenerateResult;
+        if (parsed.ok) {
+          console.log(
+            `[ProducerBrain] Generated project score pending validation — tracks=${parsed.metrics?.trackCount ?? 0} notes=${parsed.metrics?.noteCount ?? 0}`
+          );
+        }
+        finish(parsed);
+      } catch {
+        console.warn('[ProducerBrain] exit code:', code, 'invalid JSON stdout');
+        finish({
+          ok: false,
+          error: 'invalid_sidecar_output',
+          metrics: {
+            inferenceMs: 0,
+            trackCount: 0,
+            noteCount: 0,
+            clipCount: 0,
+            usedCheckpoint: Boolean(checkpoint)
+          }
+        });
+      }
+    });
+  });
 }
 
 let currentProject: MusicProject | null = null;
@@ -840,6 +1054,7 @@ export function registerIpcHandlers(browserWindow: BrowserWindow): void {
   ipcMain.removeHandler(IPC_CHANNELS.projectCheckAutosaveRecovery);
   ipcMain.removeHandler(IPC_CHANNELS.projectRestoreAutosave);
   ipcMain.removeHandler(IPC_CHANNELS.midiCopilotPredict);
+  ipcMain.removeHandler(IPC_CHANNELS.projectFoundationGenerate);
   ipcMain.removeHandler(IPC_CHANNELS.featuresGetMidiCopilot);
   ipcMain.removeHandler(IPC_CHANNELS.featuresSetMidiCopilot);
   ipcMain.removeHandler(IPC_CHANNELS.webSearch);
@@ -976,6 +1191,23 @@ export function registerIpcHandlers(browserWindow: BrowserWindow): void {
 
   ipcMain.handle(IPC_CHANNELS.midiCopilotPredict, async (_event, payload: MidiCopilotPredictPayload) =>
     runMidiCopilotPredict(payload)
+  );
+
+  ipcMain.handle(
+    IPC_CHANNELS.projectFoundationGenerate,
+    async (_event, request: ProjectFoundationGenerateRequest) => {
+      try {
+        const result = await runProjectFoundationGenerate(request);
+        return ok(
+          result,
+          result.ok
+            ? 'Project Foundation Model generated document.'
+            : 'PFM generation failed.'
+        );
+      } catch (error) {
+        return failure(null, error, 'Unable to run Project Foundation Model.');
+      }
+    }
   );
 
   ipcMain.handle(IPC_CHANNELS.featuresGetMidiCopilot, async () => {

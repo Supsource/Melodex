@@ -27,6 +27,8 @@ import {
   type MidiCopilotPredictPayload,
   type MidiCopilotPredictResult,
   type MidiCopilotSettings,
+  type ProjectFoundationGenerateRequest,
+  type ProjectFoundationGenerateResult,
   type WebSearchResponse,
   type ExportStemTrackProgress,
   type AuthPublicSession
@@ -86,7 +88,11 @@ const bridge: ElectronBridge = {
       return () => {
         ipcRenderer.removeListener(IPC_CHANNELS.aiCopilotStream, handler);
       };
-    }
+    },
+    generateProjectFoundation: (request: ProjectFoundationGenerateRequest) =>
+      ipcRenderer.invoke(IPC_CHANNELS.projectFoundationGenerate, request) as Promise<
+        import('../src/common/types').IpcResult<ProjectFoundationGenerateResult | null>
+      >
   },
   project: {
     newProject: () => ipcRenderer.invoke(IPC_CHANNELS.projectNew),

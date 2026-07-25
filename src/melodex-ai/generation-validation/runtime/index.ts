@@ -1,0 +1,1 @@
+export { validateGeneratedProject } from './validateGeneratedProject';

@@ -47,6 +47,7 @@ export const IPC_CHANNELS = {
   audioResolvePath: 'audio:resolve-path',
   audioReadFile: 'audio:read-file',
   midiCopilotPredict: 'midi:copilot-predict',
+  projectFoundationGenerate: 'ai:project-foundation-generate',
   featuresGetMidiCopilot: 'features:get-midi-copilot',
   featuresSetMidiCopilot: 'features:set-midi-copilot',
   webSearch: 'search:web',
@@ -220,6 +221,29 @@ export interface MidiCopilotPredictPayload {
 
 export interface MidiCopilotPredictResult {
   suggestions: MidiCopilotPredictNote[];
+}
+
+/** Sidecar request: ProductionPlan only (planner-agnostic). */
+export interface ProjectFoundationGenerateRequest {
+  productionPlan: Record<string, JsonValue>;
+  checkpoint?: string | null;
+  vocabSize?: number;
+}
+
+export interface ProjectFoundationGenerateMetrics {
+  inferenceMs: number;
+  trackCount: number;
+  noteCount: number;
+  clipCount: number;
+  usedCheckpoint: boolean;
+  documentId?: string;
+}
+
+export interface ProjectFoundationGenerateResult {
+  ok: boolean;
+  document?: Record<string, JsonValue>;
+  metrics: ProjectFoundationGenerateMetrics;
+  error?: string;
 }
 
 export interface MidiNoteEvent {
@@ -751,6 +775,9 @@ export interface DesktopBridge {
       } | null>
     >;
     onCopilotStream: (listener: (event: CopilotStreamEvent) => void) => () => void;
+    generateProjectFoundation: (
+      request: ProjectFoundationGenerateRequest
+    ) => Promise<IpcResult<ProjectFoundationGenerateResult | null>>;
   };
   menu: {
     onAction: (listener: (action: MenuAction) => void) => () => void;
