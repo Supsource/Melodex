@@ -156,20 +156,47 @@ export function encodeCorpusDocument(document: CorpusDocument): TokenizationResu
         w.emit(TokenType.Technique, tech);
       }
 
-      for (const note of sortNotes(clip.content.notes)) {
-        const offTick = note.startTick + note.durationTicks;
-        w.emit(TokenType.NoteOn);
-        w.emit(TokenType.NoteId, String(note.id));
-        w.emitPitch(note.pitch);
-        w.emit(TokenType.Time, note.startTick);
-        w.emitVelocity(note.velocity);
-        w.emit(TokenType.Duration, note.durationTicks);
-        if (note.channel !== undefined) {
-          w.emit(TokenType.Channel, note.channel);
+      // Milestone 18: emit phrase boundaries around note groups separated by rests
+      const sorted = sortNotes(clip.content.notes);
+      const ppq = document.timeline.ppq || 480;
+      const gapTicks = ppq / 2;
+      const groups: (typeof sorted)[] = [];
+      for (const note of sorted) {
+        const last = groups[groups.length - 1];
+        if (!last || last.length === 0) {
+          groups.push([note]);
+          continue;
         }
-        w.emit(TokenType.NoteOff);
-        w.emitPitch(note.pitch);
-        w.emit(TokenType.Time, offTick);
+        const prev = last[last.length - 1]!;
+        if (note.startTick - (prev.startTick + prev.durationTicks) >= gapTicks) {
+          groups.push([note]);
+        } else {
+          last.push(note);
+        }
+      }
+
+      for (const group of groups) {
+        if (group.length >= 2) {
+          w.emit(TokenType.PhraseStart);
+        }
+        for (const note of group) {
+          const offTick = note.startTick + note.durationTicks;
+          w.emit(TokenType.NoteOn);
+          w.emit(TokenType.NoteId, String(note.id));
+          w.emitPitch(note.pitch);
+          w.emit(TokenType.Time, note.startTick);
+          w.emitVelocity(note.velocity);
+          w.emit(TokenType.Duration, note.durationTicks);
+          if (note.channel !== undefined) {
+            w.emit(TokenType.Channel, note.channel);
+          }
+          w.emit(TokenType.NoteOff);
+          w.emitPitch(note.pitch);
+          w.emit(TokenType.Time, offTick);
+        }
+        if (group.length >= 2) {
+          w.emit(TokenType.PhraseEnd);
+        }
       }
 
       const controls = clip.content.controls ?? [];

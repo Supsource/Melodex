@@ -376,6 +376,10 @@ export function decodeCorpusTokens(
         regionId = r.requireString(r.next());
       } else if (head.type === TokenType.ClipName) {
         clipName = r.requireString(r.next());
+      } else if (head.type === TokenType.PhraseStart) {
+        r.next();
+      } else if (head.type === TokenType.PhraseEnd) {
+        r.next();
       } else if (head.type === TokenType.AudioRefReserved) {
         const raw = r.requireString(r.next());
         const [aid, ...rest] = raw.split('\n');

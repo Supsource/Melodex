@@ -71,6 +71,10 @@ export const TokenType = {
    * Payload: gap length in ticks. Teaches entrances, exits, and rests as structure.
    */
   TrackSilence: 'TRACK_SILENCE',
+  /** Melodic phrase begin — Milestone 18 phrase intelligence. */
+  PhraseStart: 'PHRASE_START',
+  /** Melodic phrase end. */
+  PhraseEnd: 'PHRASE_END',
 
   // Notes / controls / techniques
   NoteOn: 'NOTE_ON',

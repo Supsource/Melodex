@@ -65,6 +65,8 @@ export const TOKEN_TYPE_IDS: Readonly<Record<TokenTypeName, number>> = {
   [TokenType.ClipTrackId]: 65,
   [TokenType.ClipRegionId]: 66,
   [TokenType.TrackSilence]: 67,
+  [TokenType.PhraseStart]: 68,
+  [TokenType.PhraseEnd]: 69,
 
   [TokenType.NoteOn]: 70,
   [TokenType.NoteOff]: 71,
