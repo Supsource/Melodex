@@ -237,6 +237,11 @@ export interface ProjectFoundationGenerateMetrics {
   clipCount: number;
   usedCheckpoint: boolean;
   documentId?: string;
+  pythonExecutable?: string;
+  torchVersion?: string;
+  device?: string;
+  checkpointType?: string;
+  checkpointPath?: string;
 }
 
 export interface ProjectFoundationGenerateResult {

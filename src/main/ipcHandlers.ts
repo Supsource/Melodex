@@ -1,7 +1,7 @@
 import { app, BrowserWindow, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron';
 import { spawn } from 'node:child_process';
 import Store from 'electron-store';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, join, delimiter as pathDelimiter } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { copyFile, mkdir, readFile, unlink } from 'node:fs/promises';
 import { existsSync, readdirSync, statSync } from 'node:fs';
@@ -28,6 +28,10 @@ import {
   type ZipHistoryEntry,
   type AuthPublicSession
 } from '../common/types';
+import {
+  resolvePfmCheckpointPath,
+  resolveProducerBrainPython,
+} from '../services/producerBrainResolve';
 import { clearToken, getMelodexLoginUrl, getPublicSession } from './services/authManager';
 import * as mm from 'music-metadata';
 import { interpretPrompt } from '../services/aiInterpreter';
@@ -207,51 +211,8 @@ function resolveProjectFoundationScript(): string {
   return sibling;
 }
 
-/** Resolve PFM checkpoint: env → best/last under training/outputs. */
-export function resolvePfmCheckpointPath(): string | null {
-  const envPath = process.env.MELODEX_PFM_CHECKPOINT?.trim();
-  if (envPath && existsSync(envPath)) {
-    return envPath;
-  }
-  const roots = [
-    join(process.cwd(), 'training', 'outputs'),
-    join(process.cwd(), 'training'),
-  ];
-  const names = ['best_validation_loss.pt', 'last.pt'];
-  for (const root of roots) {
-    if (!existsSync(root)) continue;
-    // shallow walk: root/**/checkpoints/{name}
-    const stack = [root];
-    while (stack.length > 0) {
-      const dir = stack.pop()!;
-      let entries: string[] = [];
-      try {
-        entries = readdirSync(dir);
-      } catch {
-        continue;
-      }
-      for (const name of entries) {
-        const full = join(dir, name);
-        let isDir = false;
-        try {
-          isDir = statSync(full).isDirectory();
-        } catch {
-          continue;
-        }
-        if (isDir) {
-          if (name === 'checkpoints') {
-            for (const ck of names) {
-              const candidate = join(full, ck);
-              if (existsSync(candidate)) return candidate;
-            }
-          }
-          stack.push(full);
-        }
-      }
-    }
-  }
-  return null;
-}
+/** @deprecated Use resolvePfmCheckpointPath from producerBrainResolve — re-export for callers. */
+export { resolvePfmCheckpointPath } from '../services/producerBrainResolve';
 
 const PFM_TIMEOUT_MS = 60_000;
 
@@ -276,19 +237,68 @@ function runProjectFoundationGenerate(
       return;
     }
 
-    const checkpoint =
-      request.checkpoint === undefined
-        ? resolvePfmCheckpointPath()
-        : request.checkpoint;
-    console.log('[ProducerBrain] Loading Producer Brain...');
-    console.log(
-      '[ProducerBrain] Checkpoint:',
-      checkpoint ?? 'none (scaffold / will fallback if unhealthy)'
+    const { pythonPath, source: pythonSource, trainingRoot } = resolveProducerBrainPython(
+      process.cwd()
     );
+    console.log('[ProducerBrain] === Producer Brain ===');
+    console.log('[ProducerBrain] Python executable:', pythonPath, `(${pythonSource})`);
+    console.log('[ProducerBrain] Training root:', trainingRoot);
 
-    const py = process.platform === 'win32' ? 'python' : 'python3';
-    const proc = spawn(py, [scriptPath], {
-      env: { ...process.env, PYTHONUNBUFFERED: '1' }
+    if (pythonSource === 'system') {
+      console.warn(
+        '[ProducerBrain] WARNING: training/.venv not found — torch import will likely fail. ' +
+          'Create it with: cd training && python3.12 -m venv .venv && pip install -e ".[dev]"'
+      );
+    }
+
+    let checkpoint: string | null | undefined = request.checkpoint;
+    if (checkpoint === undefined) {
+      const resolved = resolvePfmCheckpointPath(process.cwd());
+      if (resolved.error) {
+        console.error('[ProducerBrain]', resolved.error);
+        if (resolved.rejected && resolved.rejected.length > 0) {
+          console.error(
+            '[ProducerBrain] Rejected non-PFM paths:',
+            resolved.rejected.slice(0, 5).join(', ')
+          );
+        }
+      }
+      checkpoint = resolved.path;
+    }
+
+    if (!checkpoint) {
+      console.error(
+        '[ProducerBrain] No valid Project Foundation Model checkpoint. Aborting PFM inference.'
+      );
+      resolve({
+        ok: false,
+        error:
+          'no_pfm_checkpoint: Train with model=project_foundation or set MELODEX_PFM_CHECKPOINT. Harmony checkpoints are rejected.',
+        metrics: {
+          inferenceMs: 0,
+          trackCount: 0,
+          noteCount: 0,
+          clipCount: 0,
+          usedCheckpoint: false
+        }
+      });
+      return;
+    }
+
+    console.log('[ProducerBrain] Checkpoint type: ProjectFoundationModel (path-filtered)');
+    console.log('[ProducerBrain] Checkpoint path:', checkpoint);
+
+    const proc = spawn(pythonPath, [scriptPath], {
+      env: {
+        ...process.env,
+        PYTHONUNBUFFERED: '1',
+        VIRTUAL_ENV: join(trainingRoot, '.venv'),
+        PATH:
+          process.platform === 'win32'
+            ? `${join(trainingRoot, '.venv', 'Scripts')}${pathDelimiter}${process.env.PATH ?? ''}`
+            : `${join(trainingRoot, '.venv', 'bin')}${pathDelimiter}${process.env.PATH ?? ''}`
+      },
+      cwd: process.cwd()
     });
     let out = '';
     let errChunk = '';
@@ -348,7 +358,7 @@ function runProjectFoundationGenerate(
 
     const body: ProjectFoundationGenerateRequest = {
       productionPlan: request.productionPlan,
-      ...(checkpoint ? { checkpoint } : { checkpoint: null }),
+      checkpoint,
       ...(request.vocabSize !== undefined ? { vocabSize: request.vocabSize } : {})
     };
 
@@ -371,19 +381,21 @@ function runProjectFoundationGenerate(
     }
 
     proc.on('close', (code) => {
-      if (errChunk.trim() && !errChunk.includes('Producer Brain')) {
-        console.warn('[ProducerBrain] stderr tail:', errChunk.trim().slice(-500));
-      }
       try {
         const parsed = JSON.parse(out) as ProjectFoundationGenerateResult;
         if (parsed.ok) {
           console.log(
-            `[ProducerBrain] Generated project score pending validation — tracks=${parsed.metrics?.trackCount ?? 0} notes=${parsed.metrics?.noteCount ?? 0}`
+            `[ProducerBrain] Sidecar ok — tracks=${parsed.metrics?.trackCount ?? 0} notes=${parsed.metrics?.noteCount ?? 0} clips=${parsed.metrics?.clipCount ?? 0}`
           );
+        } else {
+          console.error('[ProducerBrain] Sidecar error:', parsed.error);
         }
         finish(parsed);
       } catch {
         console.warn('[ProducerBrain] exit code:', code, 'invalid JSON stdout');
+        if (errChunk.trim()) {
+          console.warn('[ProducerBrain] stderr:', errChunk.trim().slice(-800));
+        }
         finish({
           ok: false,
           error: 'invalid_sidecar_output',
