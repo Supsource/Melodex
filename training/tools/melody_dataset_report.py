@@ -359,6 +359,8 @@ def build_report(
         "duplicateSongGroups": len(duplicate_groups),
         "duplicateExtraSequences": duplicate_sequences,
         "duplicateRate": round(duplicate_rate, 4),
+        "documentIdCollisions": id_collisions,
+        "uniqueMelodyFingerprints": unique_fps,
         "corruptExamples": corrupt,
         "corruptRate": round(corrupt / max(1, n), 4),
         "tokenFrequencyImbalance": imbalance,
@@ -370,6 +372,10 @@ def build_report(
     failures: list[str] = []
     if songs < MIN_SONGS:
         failures.append(f"too_few_songs:{songs}<{MIN_SONGS}")
+    if unique_fps < MIN_SONGS:
+        failures.append(f"too_few_unique_melodies:{unique_fps}<{MIN_SONGS}")
+    if id_collisions > 0:
+        failures.append(f"document_id_collisions:{id_collisions}")
     if issues["emptyRate"] > MAX_EMPTY_RATE:
         failures.append(f"empty_rate:{issues['emptyRate']}>{MAX_EMPTY_RATE}")
     if issues["shortRate"] > MAX_SHORT_RATE:
@@ -393,6 +399,7 @@ def build_report(
         "summary": {
             "numberOfSongs": songs,
             "numberOfMelodies": melodies,
+            "numberOfUniqueMelodyFingerprints": unique_fps,
             "numberOfSequences": n,
             "averageMelodyLengthBeats": round(
                 sum(lengths_beats) / len(lengths_beats), 3
@@ -532,8 +539,9 @@ def write_markdown(
         [
             "## Summary",
             "",
-            f"- Number of songs: **{s['numberOfSongs']}**",
+            f"- Number of songs (unique documentId): **{s['numberOfSongs']}**",
             f"- Number of melodies / sequences: **{s['numberOfMelodies']}**",
+            f"- Unique melody fingerprints: **{s['numberOfUniqueMelodyFingerprints']}**",
             f"- Average melody length: **{s['averageMelodyLengthBeats']}** beats "
             f"({s['averageMelodyLengthBars']} bars)",
             f"- Average bars (metadata): **{s['averageBars']}**",
@@ -593,8 +601,10 @@ def write_markdown(
             f"- Empty melodies: {issues['emptyMelodies']} (rate {issues['emptyRate']})",
             f"- Extremely short (<{MIN_NOTES} notes): {issues['extremelyShortSequences']} "
             f"(rate {issues['shortRate']})",
-            f"- Duplicate song groups: {issues['duplicateSongGroups']} "
+            f"- Duplicate song groups (identical fingerprints): {issues['duplicateSongGroups']} "
             f"(extra seqs {issues['duplicateExtraSequences']}, rate {issues['duplicateRate']})",
+            f"- DocumentId collisions (same id, different music): {issues['documentIdCollisions']}",
+            f"- Unique melody fingerprints: {issues['uniqueMelodyFingerprints']}",
             f"- Corrupt examples: {issues['corruptExamples']} (rate {issues['corruptRate']})",
             f"- Token frequency imbalance: {issues['tokenFrequencyImbalance']} "
             f"(shares {issues['eventBandShares']})",
