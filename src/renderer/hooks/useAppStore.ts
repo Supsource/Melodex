@@ -35,6 +35,7 @@ import { audioEngine } from '@/services/audioEngine';
 import { copilotCapabilityHint, routeUserCommand } from '../../services/aiCommandRouter';
 import { runLocalAiCommand } from '../../services/aiLocalCommandRunner';
 import { createProject, executeAIPlan } from '../../services/aiPlan';
+import { tryGenerateSongViaPfm } from '../../services/projectFoundationGeneration';
 import { summarizeProjectDelta } from '../../services/projectDiffSummary';
 import { projectHistory, snapshotCommand, type ProjectHistoryEntry } from '../../services/projectHistory';
 import { useAudioImportStore } from '@/features/audioImport/useAudioImport';
@@ -1087,8 +1088,72 @@ async function executePrompt(prompt: string): Promise<void> {
       console.log('[TRACE:useAppStore] validatedCreateSongAction.parameters.tracks:', JSON.stringify(validatedCreateSongAction.parameters.tracks));
       useTimelineStore.getState().beginAiHighlight();
       useAppStore.setState({
+        generationStage: 'generating',
+        statusLine: 'Loading Producer Brain...'
+      });
+
+      const plannerId =
+        interpretation.data.provider === 'gemini'
+          ? 'gemini'
+          : interpretation.data.provider === 'anthropic'
+            ? 'anthropic'
+            : 'deterministic';
+
+      const pfmResult = await tryGenerateSongViaPfm(validatedCreateSongAction, prompt, {
+        planner: {
+          id: plannerId,
+          ...(interpretation.data.model ? { model: interpretation.data.model } : {})
+        },
+        generate: (request) => api.ai.generateProjectFoundation(request)
+      });
+
+      if (pfmResult.source === 'pfm' && pfmResult.project) {
+        console.log('[ProducerBrain] Using Project Foundation Model project');
+        useAppStore.setState({
+          generationStage: 'loading_audio',
+          statusLine: `PFM ready (score ${pfmResult.validation?.score ?? '—'}/100). Opening timeline...`
+        });
+
+        // Apply any non-create_song actions on top of the PFM project
+        const followUps = validated.actions.filter((a) => a.type !== 'create_song');
+        let projectFromPfm = pfmResult.project;
+        if (followUps.length > 0) {
+          const follow = executeAIPlan(projectFromPfm, followUps, {
+            historyLabel: createHistoryLabelFromPrompt(prompt),
+            userPrompt: prompt,
+            recordHistory: false
+          });
+          projectFromPfm = follow.project;
+        }
+
+        project = projectFromPfm;
+        await useAppStore.getState().setCurrentProject(project);
+        projectHistory.execute(
+          snapshotCommand(createHistoryLabelFromPrompt(prompt), snapshot, project),
+          snapshot
+        );
+        useTimelineStore.getState().endAiHighlight();
+
+        const finalizedResponse = finalizeAIResponse(interpretation.data, project, rejectionNote);
+        const diffLines = summarizeProjectDelta(snapshot, project);
+        pushAssistantMessage(finalizedResponse, diffLines);
+
+        useAppStore.setState({
+          isDirty: true,
+          generationStage: 'ready',
+          lastAIResponse: finalizedResponse,
+          statusLine: 'Playback ready. Project Foundation Model arrangement committed.'
+        });
+        return;
+      }
+
+      console.log(
+        '[ProducerBrain] Falling back to rule composer:',
+        pfmResult.fallbackReason ?? 'unknown'
+      );
+      useAppStore.setState({
         generationStage: 'applying',
-        statusLine: 'Creating project from AI song plan...'
+        statusLine: `PFM unavailable (${pfmResult.fallbackReason ?? 'fallback'}) — using rule composer...`
       });
 
       const createdProject = createProject(validatedCreateSongAction.parameters, project);
