@@ -460,6 +460,45 @@ export async function executeDawTool(
       });
       return `Regenerated MIDI for ${trackIds?.length ?? 'all'} track(s), ${sectionIds?.length ?? 'all'} section(s).`;
     }
+    case 'regenerateTrackLayer': {
+      const project = ctx.getProject();
+      if (!project) return 'No project loaded.';
+      const layer = String(input.layer ?? 'lead').toLowerCase();
+      const roleMatch: Record<string, string[]> = {
+        lead: ['lead', 'melody'],
+        melody: ['lead', 'melody'],
+        bass: ['bass'],
+        drums: ['drums'],
+        chords: ['harmony', 'chords', 'piano'],
+        pads: ['texture', 'pads', 'pad'],
+      };
+      const roles = roleMatch[layer] ?? [layer];
+      const trackIds = project.tracks
+        .filter((t) => {
+          const role = String(t.role ?? t.type ?? '').toLowerCase();
+          const type = String(t.type ?? '').toLowerCase();
+          return roles.some((r) => role.includes(r) || type.includes(r));
+        })
+        .map((t) => t.id);
+      if (trackIds.length === 0) {
+        return `No tracks found for layer "${layer}".`;
+      }
+      const genOpts: Parameters<typeof generateSongStructure>[3] = {
+        targetTrackIds: trackIds,
+      };
+      if (typeof input.prompt === 'string') genOpts.userPrompt = input.prompt;
+      const styled = generateSongStructure(
+        project,
+        styleFromProject(project),
+        moodFromProject(project),
+        genOpts
+      );
+      await ctx.updateProject(() => styled, {
+        historyLabel: `Regenerate ${layer}`,
+        statusLine: `Regenerated ${layer} layer only.`,
+      });
+      return `Regenerated layer "${layer}" on ${trackIds.length} track(s). Other tracks preserved.`;
+    }
     default:
       return `Unknown tool: ${toolName}`;
   }
