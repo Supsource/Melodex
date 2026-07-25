@@ -24,6 +24,11 @@ import {
   validateGeneratedProject,
   type GenerationValidationReport,
 } from '../melodex-ai/generation-validation';
+import { buildProducerBrainReport } from '../melodex-ai/producer-brain-report';
+import type {
+  BuildProducerBrainReportInput,
+  ProducerBrainReport,
+} from '../melodex-ai/producer-brain-report';
 
 export type ProjectFoundationIpcFn = (
   request: ProjectFoundationGenerateRequest,
@@ -37,6 +42,7 @@ export interface GenerateFromProductionPlanResult {
   inferenceMs?: number;
   fallbackReason?: string;
   productionPlan: ProductionPlan;
+  producerBrainReport?: ProducerBrainReport;
 }
 
 function isCorpusDocument(raw: unknown): raw is CorpusDocument {
@@ -196,6 +202,35 @@ export async function generateFromProductionPlan(
   }
 
   logProducerBrain(['Fallback used: false']);
+
+  const producerBrainReport = buildProducerBrainReport({
+    source: 'pfm',
+    corpusDocument,
+    project,
+    checkpointType: String(result.metrics.checkpointType ?? 'ProjectFoundationModel'),
+    validationScore: validation.score,
+    ...(typeof result.metrics.checkpointPath === 'string'
+      ? { checkpoint: result.metrics.checkpointPath }
+      : {}),
+    ...(typeof result.metrics.device === 'string'
+      ? { device: result.metrics.device }
+      : {}),
+    ...(typeof result.metrics.inferenceMs === 'number'
+      ? { inferenceMs: result.metrics.inferenceMs }
+      : {}),
+  } satisfies BuildProducerBrainReportInput);
+
+  project.metadata = {
+    ...project.metadata,
+    producerBrainReport: producerBrainReport as unknown as JsonValue,
+  };
+
+  logProducerBrain([
+    `Arrangement score: ${producerBrainReport.arrangementScore}`,
+    `Motif count: ${producerBrainReport.motifCount}`,
+    `Transition score: ${producerBrainReport.transitionScore}`,
+  ]);
+
   return {
     source: 'pfm',
     project,
@@ -203,6 +238,7 @@ export async function generateFromProductionPlan(
     validation,
     inferenceMs: result.metrics.inferenceMs,
     productionPlan: plan,
+    producerBrainReport,
   };
 }
 

@@ -5,6 +5,7 @@ import { getTrackClips, shouldDisplayTrack } from '@common/tracks';
 import { sortTracksForTimeline } from '@common/timelineRoles';
 import type { AddTrackRequest, MusicProject, Track, TrackType } from '@common/types';
 import { InstrumentPicker } from '@/components/tracks/InstrumentPicker';
+import { ProducerBrainInspector } from '@/components/layout/ProducerBrainInspector';
 import { useAppStore } from '@/hooks/useAppStore';
 import { useTimelineStore } from '@/hooks/useTimelineStore';
 import { RULER_HEIGHT_PX, TRACK_ROW_HEIGHT_PX } from '@/components/timeline/timelineMath';
@@ -14,7 +15,7 @@ import {
 } from '../../../services/projectMutation';
 
 type SidebarTab = 'tracks' | 'groups';
-type InspectorTab = 'clip' | 'track';
+type InspectorTab = 'clip' | 'track' | 'brain';
 
 interface TrackSidebarProps {
   project: MusicProject | null;
@@ -482,18 +483,18 @@ export function TrackSidebar({
         </div>
       </div>
 
-      <div className="flex h-[220px] shrink-0 flex-col border-t border-white/[0.08]">
+      <div className="flex h-[260px] shrink-0 flex-col border-t border-white/[0.08]">
         <div className="flex shrink-0 border-b border-white/[0.07]">
-          {(['clip', 'track'] as const).map((tab) => (
+          {(['clip', 'track', 'brain'] as const).map((tab) => (
             <button
               key={tab}
               type="button"
               onClick={() => setInspectorTab(tab)}
-              className={`flex-1 px-3 py-2 text-[10px] font-semibold uppercase tracking-[0.16em] ${
+              className={`flex-1 px-2 py-2 text-[10px] font-semibold uppercase tracking-[0.14em] ${
                 inspectorTab === tab ? 'border-b-2 border-white/70 text-white' : 'text-white/40'
               }`}
             >
-              {tab}
+              {tab === 'brain' ? 'brain' : tab}
             </button>
           ))}
         </div>
@@ -502,6 +503,8 @@ export function TrackSidebar({
             <ClipInspector project={project} trackId={focusClipTrackId} clipId={focusClipId} />
           ) : inspectorTab === 'clip' ? (
             <div className="px-3 py-4 text-[11px] text-muted-foreground">Select a clip to inspect.</div>
+          ) : inspectorTab === 'brain' ? (
+            <ProducerBrainInspector project={project} />
           ) : (
             <TrackInspector track={selectedTrack} />
           )}
