@@ -41,7 +41,9 @@
     "protocols": [
       {
         "name": "Melodex Deep Link",
-        "schemes": ["melodex"]
+        "schemes": [
+          "melodex"
+        ]
       }
     ],
     "extraResources": [
@@ -58,7 +60,7 @@
         "to": "sidecars"
       },
       {
-        "from": "public/icon.png",
+        "from": "assets/images/Logo.png",
         "to": "assets/icon.png"
       }
     ],
@@ -132,6 +134,7 @@
     "electron-builder": "^26.8.1",
     "electron-vite": "5.0.0",
     "jsdom": "^29.1.1",
+    "sharp": "^0.35.3",
     "tailwindcss": "4.2.2",
     "typescript": "6.0.2",
     "vite": "7.3.1",
