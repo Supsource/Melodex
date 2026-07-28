@@ -9,8 +9,16 @@ Chosen to fit research vocabs ≥ 512:
 
   Pitch:          100–227  (MIDI 0–127)
   Velocity:       228–355  (MIDI 0–127)
-  Onset (16ths):  356–483  (0–127 sixteenth steps from bar 1)
+  Onset (16ths):  356–483  (encoding depends on onset_mode)
   Duration:       484–499  (1–16 sixteenth notes)
+
+Onset modes
+-----------
+* ``delta`` (default, tokenizer ≥ 2.0): first note = absolute sixteenths from 0;
+  later notes = sixteenths since previous onset. Removes the ~8-bar absolute
+  ceiling so POP909 motif returns remain distinguishable.
+* ``absolute`` (legacy tokenizer 1.x): absolute sixteenths from song start,
+  clamped to 0–127 (~8 bars).
 """
 
 from __future__ import annotations
@@ -25,6 +33,9 @@ PITCH_LO, PITCH_HI = 100, 227
 VEL_LO, VEL_HI = 228, 355
 ONSET_LO, ONSET_HI = 356, 483  # 128 buckets
 DUR_LO, DUR_HI = 484, 499  # 16 buckets → durations 1..16 sixteenths
+
+OnsetMode = Literal["delta", "absolute"]
+DEFAULT_ONSET_MODE: OnsetMode = "delta"
 
 MelodySource = Literal["model_generated", "fallback_template", "absent"]
 
@@ -80,6 +91,7 @@ def velocity_from_type_id(tid: int) -> int:
 
 
 def onset_tick_from_type_id(tid: int) -> int:
+    """Legacy absolute decode helper (single token → tick). Prefer decode stream."""
     return (tid - ONSET_LO) * SIXTEENTH
 
 
@@ -97,7 +109,13 @@ def type_id_from_velocity(velocity: int) -> int:
 
 
 def type_id_from_onset_tick(start_tick: int, *, max_sixteenths: int = 127) -> int:
+    """Legacy absolute onset encode."""
     steps = max(0, min(max_sixteenths, int(start_tick) // SIXTEENTH))
+    return ONSET_LO + steps
+
+
+def type_id_from_onset_delta(delta_sixteenths: int) -> int:
+    steps = max(0, min(127, int(delta_sixteenths)))
     return ONSET_LO + steps
 
 
@@ -106,13 +124,28 @@ def type_id_from_duration_ticks(duration_ticks: int) -> int:
     return DUR_LO + (steps - 1)
 
 
-def encode_melody_event_type_ids(notes: list[MelodyNote]) -> list[int]:
+def encode_melody_event_type_ids(
+    notes: list[MelodyNote],
+    *,
+    onset_mode: OnsetMode = DEFAULT_ONSET_MODE,
+) -> list[int]:
     """Encode notes as PITCH, VELOCITY, ONSET, DURATION typeId quartets."""
+    ordered = sorted(notes, key=lambda n: (n.start_tick, n.pitch))
     ids: list[int] = []
-    for n in notes:
+    prev_steps = 0
+    for i, n in enumerate(ordered):
         ids.append(type_id_from_pitch(n.pitch))
         ids.append(type_id_from_velocity(n.velocity))
-        ids.append(type_id_from_onset_tick(n.start_tick))
+        steps = max(0, int(n.start_tick) // SIXTEENTH)
+        if onset_mode == "absolute":
+            ids.append(type_id_from_onset_tick(n.start_tick))
+        else:
+            if i == 0:
+                delta = min(127, steps)
+            else:
+                delta = max(0, min(127, steps - prev_steps))
+            ids.append(type_id_from_onset_delta(delta))
+            prev_steps = steps
         ids.append(type_id_from_duration_ticks(n.duration_ticks))
     return ids
 
@@ -122,6 +155,7 @@ def decode_melody_events_from_type_ids(
     *,
     bars: int = 8,
     length_ticks: int | None = None,
+    onset_mode: OnsetMode = DEFAULT_ONSET_MODE,
 ) -> list[MelodyNote]:
     """
     Parse densified melody events from a typeId stream.
@@ -136,6 +170,8 @@ def decode_melody_events_from_type_ids(
     notes: list[MelodyNote] = []
     i = 0
     n = len(type_ids)
+    cursor_steps = 0
+    first = True
 
     while i < n:
         tid = int(type_ids[i])
@@ -145,7 +181,7 @@ def decode_melody_events_from_type_ids(
 
         pitch = pitch_from_type_id(tid)
         velocity: int | None = None
-        onset: int | None = None
+        onset_token: int | None = None
         duration: int | None = None
 
         j = i + 1
@@ -153,8 +189,8 @@ def decode_melody_events_from_type_ids(
             t2 = int(type_ids[j])
             if is_velocity_type_id(t2) and velocity is None:
                 velocity = velocity_from_type_id(t2)
-            elif is_onset_type_id(t2) and onset is None:
-                onset = onset_tick_from_type_id(t2)
+            elif is_onset_type_id(t2) and onset_token is None:
+                onset_token = t2
             elif is_duration_type_id(t2) and duration is None:
                 duration = duration_ticks_from_type_id(t2)
             elif is_pitch_type_id(t2):
@@ -162,18 +198,29 @@ def decode_melody_events_from_type_ids(
             j += 1
 
         # Require densified onset + duration for model_generated authenticity.
-        if onset is None or duration is None:
+        if onset_token is None or duration is None:
             i += 1
             continue
 
         if velocity is None:
             velocity = 80
 
+        steps = onset_token - ONSET_LO
+        if onset_mode == "absolute":
+            start_tick = steps * SIXTEENTH
+        else:
+            if first:
+                cursor_steps = steps
+                first = False
+            else:
+                cursor_steps += steps
+            start_tick = cursor_steps * SIXTEENTH
+
         notes.append(
             MelodyNote(
                 pitch=pitch,
                 velocity=velocity,
-                start_tick=onset,
+                start_tick=start_tick,
                 duration_ticks=duration,
             )
         )
@@ -215,12 +262,8 @@ def validate_melody_notes(
                 reason=f"impossible_duration:{n.duration_ticks}",
             )
         if n.start_tick < 0 or n.start_tick >= max_ticks:
-            return MelodyDecodeResult(
-                notes=[],
-                source="fallback_template",
-                valid=False,
-                reason=f"impossible_onset:{n.start_tick}",
-            )
+            # Soft-drop notes past idea length (delta streams can run long)
+            continue
         if not (1 <= n.velocity <= 127):
             return MelodyDecodeResult(
                 notes=[],
@@ -261,17 +304,20 @@ def resolve_model_melody(
     *,
     bars: int,
     length_ticks: int | None = None,
+    onset_mode: OnsetMode = DEFAULT_ONSET_MODE,
 ) -> MelodyDecodeResult:
     """Decode + validate model typeIds into melody notes."""
     raw = decode_melody_events_from_type_ids(
         type_ids,
         bars=bars,
         length_ticks=length_ticks,
+        onset_mode=onset_mode,
     )
     return validate_melody_notes(raw, bars=bars, length_ticks=length_ticks)
 
 
 __all__ = [
+    "DEFAULT_ONSET_MODE",
     "DUR_HI",
     "DUR_LO",
     "MelodyDecodeResult",
@@ -279,6 +325,7 @@ __all__ = [
     "MelodySource",
     "ONSET_HI",
     "ONSET_LO",
+    "OnsetMode",
     "PITCH_HI",
     "PITCH_LO",
     "PPQ",
@@ -288,5 +335,7 @@ __all__ = [
     "decode_melody_events_from_type_ids",
     "encode_melody_event_type_ids",
     "resolve_model_melody",
+    "type_id_from_onset_delta",
+    "type_id_from_onset_tick",
     "validate_melody_notes",
 ]
