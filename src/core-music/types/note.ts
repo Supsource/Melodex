@@ -31,4 +31,5 @@ export interface GenSong {
   key: string;
   tracks: GenTrack[];
   totalBars: number;
+  dna?: import('./songDNA').SongDNA;
 }
