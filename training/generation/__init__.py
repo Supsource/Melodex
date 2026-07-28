@@ -35,11 +35,15 @@ def generate_project(
     n_pitch_samples: int = 32,
     device: str | torch.device | None = None,
     production_plan: dict[str, Any] | None = None,
+    melody_note_budget: int | None = None,
 ) -> dict[str, Any]:
     """
     End-to-end: structured request or ProductionPlan → CorpusDocument JSON.
 
     Prefer ``production_plan`` when provided (planner-agnostic contract).
+
+    ``melody_note_budget`` overrides the default densified lead note count
+    ``max(8, min(32, bars * 3))``. Pass an explicit int for inference experiments.
     """
     plan = production_plan
     if plan is None and isinstance(request, dict) and (
@@ -71,8 +75,11 @@ def generate_project(
             model = model.to(device)
             ctrl = ctrl.to(device)
         model.eval()
-        # Phase 1: sample densified melody events (onset/duration/pitch/velocity)
-        n_melody = max(8, min(32, req.bars * 3))
+        # Densified melody events — note budget is the primary length gate
+        if melody_note_budget is not None:
+            n_melody = max(1, int(melody_note_budget))
+        else:
+            n_melody = max(8, min(32, req.bars * 3))
         melody_type_ids = model.sample_melody_events(
             control=ctrl,
             n_notes=n_melody,
@@ -116,6 +123,11 @@ def generate_project(
     )
     pf = document.setdefault("extensions", {}).setdefault("projectFoundation", {})
     pf["assembledTypeIds"] = encode_minimal_type_ids(document)
+    pf["melodyNoteBudget"] = (
+        int(melody_note_budget)
+        if melody_note_budget is not None
+        else max(8, min(32, req.bars * 3))
+    )
     if plan is not None:
         pf["productionPlan"] = {
             "schemaVersion": plan.get("schemaVersion"),
