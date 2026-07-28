@@ -2,7 +2,8 @@ import type {
   SongIntent, PhraseNote, GenSong, GenTrack, GenClip, GenNote,
   SectionHarmonyPlan,
 } from '../types';
-import { buildSongIntent } from '../song-brain/SongBrain';
+import { buildSongIntent, SongBrain } from '../song-brain/SongBrain';
+import { buildSongDNA } from '../song-dna/SongDNAPlanner';
 import { buildFullSongHarmonicPlan } from '../harmony/HarmonicArchitect';
 import { generateSectionPhrases, buildMotifSignature, phrasesToNotes } from '../melody/MelodyArchitect';
 import { generateDrumTrack } from '../rhythm/GrooveEngine';
@@ -192,7 +193,20 @@ function collectTransitions(
 export function generateSong(options: GenerateOptions): GenSong {
   const token = createGenToken(options.seed?.toString());
 
-  // Phase 1: Build song intent (structure, motifs, energy, instruments)
+  // Phase 1: Planning Stage — Create SongDNA master blueprint
+  const dna = buildSongDNA({
+    tempo: options.tempo,
+    key: options.key,
+    genre: options.genre,
+    mood: options.mood,
+    seed: options.seed ?? undefined,
+    durationBars: options.durationBars,
+  });
+
+  // Phase 2: SongBrain — Plan Musical Structure from SongDNA (NEVER generates notes)
+  const songBrain = new SongBrain();
+  const structurePlan = songBrain.planStructure(dna);
+
   const intent = buildSongIntent({
     tempo: options.tempo,
     key: options.key,
@@ -201,6 +215,8 @@ export function generateSong(options: GenerateOptions): GenSong {
     seed: options.seed ?? undefined,
     durationBars: options.durationBars,
   });
+  intent.dna = dna;
+  intent.structurePlan = structurePlan;
 
   // Phase 2: Build harmonic architecture
   const harmonicPlans = buildFullSongHarmonicPlan(intent, token);
@@ -345,6 +361,7 @@ export function generateSong(options: GenerateOptions): GenSong {
     key: intent.key,
     tracks: tracks.filter(t => t.clips.length > 0),
     totalBars: intent.totalBars,
+    dna: intent.dna,
   };
 }
 
@@ -353,6 +370,20 @@ export function generateSong(options: GenerateOptions): GenSong {
 // ---------------------------------------------------------------------------
 
 export function generateSongFromIntent(intent: SongIntent): GenSong {
+  if (!intent.dna) {
+    intent.dna = buildSongDNA({
+      tempo: intent.tempo,
+      key: intent.key,
+      genre: intent.genre,
+      mood: intent.mood,
+      seed: intent.seed,
+      durationBars: intent.totalBars,
+    });
+  }
+  if (!intent.structurePlan && intent.dna) {
+    const songBrain = new SongBrain();
+    intent.structurePlan = songBrain.planStructure(intent.dna);
+  }
   const token = createGenToken(intent.seed.toString());
   const harmonicPlans = buildFullSongHarmonicPlan(intent, token);
   const arrangementPlan = buildArrangementPlan(intent, token);
@@ -463,5 +494,6 @@ export function generateSongFromIntent(intent: SongIntent): GenSong {
     key: intent.key,
     tracks: tracks.filter(t => t.clips.length > 0),
     totalBars: intent.totalBars,
+    dna: intent.dna,
   };
 }
