@@ -59,6 +59,7 @@ export function generateSongFromParams(params: GenerateSongParams) {
     project,
     intent,
     song,
+    dna: song.dna,
   };
 }
 

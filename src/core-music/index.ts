@@ -1,6 +1,15 @@
 export * from './types';
 export * from './prng';
-export { buildSongIntent } from './song-brain/SongBrain';
+export { buildSongDNA } from './song-dna/SongDNAPlanner';
+export { buildSongIntent, SongBrain, createSongStructurePlan } from './song-brain/SongBrain';
+export { HookBrain, generateHooks } from './hook-brain/HookBrain';
+export { HarmonyBrain, generateHarmonyPlan } from './harmony-brain/HarmonyBrain';
+export { RhythmBrain, generateRhythmPlan } from './rhythm-brain/RhythmBrain';
+export { ArrangementBrain, generateArrangementTimeline } from './arrangement-brain/ArrangementBrain';
+export { MotifEngine, generateMotifStructurePlan } from './motif-engine/MotifEngine';
+export { PerformanceBrain, humanizePerformance } from './performance-brain/PerformanceBrain';
+export { ProductionBrain, generateProductionPlan } from './production-brain/ProductionBrain';
+export { GenerationConductor, runGenerationPipeline } from './conductor/GenerationConductor';
 export { buildFullSongHarmonicPlan, buildProgressionForSection, voiceChord, getChordAtBar, getSectionTensionAtBar } from './harmony/HarmonicArchitect';
 export { buildMotifSignature, generateSectionMotif, generateSectionPhrases, phrasesToNotes } from './melody/MelodyArchitect';
 export { generateDrumTrack, generateKickPattern, generateSnarePattern, generateHihatPattern, generateDrumFill } from './rhythm/GrooveEngine';

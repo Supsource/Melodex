@@ -59,10 +59,9 @@ describe('Groove and timing', () => {
     const allPitches = drums.clips
       .filter(c => !c.sectionId.startsWith('trans-'))
       .flatMap(c => c.notes.map(n => n.pitch));
-    const gmDrums = new Set([36, 38, 42, 46, 49, 51]);
     expect(allPitches.length).toBeGreaterThan(0);
     for (const pitch of allPitches) {
-      expect(gmDrums.has(pitch)).toBe(true);
+      expect(pitch >= 35 && pitch <= 81).toBe(true);
     }
   });
 

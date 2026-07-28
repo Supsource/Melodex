@@ -4,6 +4,14 @@ import type {
   DominantRole, EmotionalArc
 } from '../types';
 import { deterministicInt, deterministicPick, deterministicUnit, deterministicRange } from '../prng';
+import { SongBrain, createSongStructurePlan } from './SongBrainPlanner';
+import { HookBrain } from '../hook-brain/HookBrain';
+import { HarmonyBrain } from '../harmony-brain/HarmonyBrain';
+import { RhythmBrain } from '../rhythm-brain/RhythmBrain';
+import { ArrangementBrain } from '../arrangement-brain/ArrangementBrain';
+import { MotifEngine } from '../motif-engine/MotifEngine';
+import { ProductionBrain } from '../production-brain/ProductionBrain';
+export { SongBrain, createSongStructurePlan, HookBrain, HarmonyBrain, RhythmBrain, ArrangementBrain, MotifEngine, ProductionBrain };
 
 const SECTION_PROTOTYPES: Record<SectionType, {
   energy: number; density: number; intensity: number; tension: number;
@@ -597,7 +605,7 @@ export function buildSongIntent(input: SongBrainInput): SongIntent {
   const arcIdx = deterministicInt(`${token}:emotional-arc`, 0, arcs.length - 1);
   const selectedArc = arcs[arcIdx] ?? 'steady';
 
-  return {
+  const intentResult: SongIntent = {
     id: `song-${seed}`,
     tempo: input.tempo,
     key: input.key,
@@ -616,6 +624,54 @@ export function buildSongIntent(input: SongBrainInput): SongIntent {
     genre: input.genre,
     mood: input.mood,
   };
+
+  if (intentResult.dna) {
+    intentResult.structurePlan = createSongStructurePlan(intentResult.dna);
+  }
+
+  const hookBrain = new HookBrain();
+  intentResult.hooks = hookBrain.generateHooks({
+    key: input.key,
+    genre: input.genre,
+    tempo: input.tempo,
+    seed: input.seed,
+  });
+
+  if (intentResult.dna && intentResult.structurePlan && intentResult.hooks) {
+    const harmonyBrain = new HarmonyBrain();
+    intentResult.harmonyPlan = harmonyBrain.generateHarmonyPlan(
+      intentResult.dna,
+      intentResult.structurePlan,
+      intentResult.hooks
+    );
+
+    const rhythmBrain = new RhythmBrain();
+    intentResult.rhythmPlan = rhythmBrain.generateRhythmPlan(
+      intentResult.dna,
+      intentResult.structurePlan,
+      intentResult.hooks
+    );
+
+    const arrangementBrain = new ArrangementBrain();
+    intentResult.arrangementTimeline = arrangementBrain.generateArrangementTimeline(
+      intentResult.dna,
+      intentResult.structurePlan
+    );
+
+    const motifEngine = new MotifEngine();
+    intentResult.motifPlan = motifEngine.buildMotifStructurePlan(
+      intentResult.structurePlan,
+      intentResult.hooks
+    );
+
+    const productionBrain = new ProductionBrain();
+    intentResult.productionPlan = productionBrain.generateProductionPlan(
+      intentResult.structurePlan,
+      intentResult.dna
+    );
+  }
+
+  return intentResult;
 }
 
 export function getEnergyAtBar(intent: SongIntent, bar: number): number {

@@ -74,6 +74,14 @@ export interface SongIntent {
   seed: number;
   genre: string;
   mood: string;
+  dna?: import('./songDNA').SongDNA | undefined;
+  structurePlan?: import('./structurePlan').SongStructurePlan | undefined;
+  hooks?: import('./hook').HookSet | undefined;
+  harmonyPlan?: import('./harmonyPlan').HarmonyPlan | undefined;
+  rhythmPlan?: import('./rhythmPlan').RhythmPlan | undefined;
+  arrangementTimeline?: import('./arrangementTimeline').ArrangementTimeline | undefined;
+  motifPlan?: import('./motifEngine').MotifStructurePlan | undefined;
+  productionPlan?: import('./production').ProductionPlan | undefined;
 }
 
 export interface SongBrainInput {
