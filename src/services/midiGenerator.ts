@@ -63,6 +63,10 @@ function mergeGeneratedClipsIntoProject(
 
   return {
     ...project,
+    metadata: {
+      ...(project.metadata ?? {}),
+      ...(generatedProject.metadata ?? {}),
+    },
     tracks: project.tracks.map((track) => {
       const genTrack = generatedTrackMap.get(track.id);
       if (!genTrack) return track;
@@ -123,7 +127,9 @@ export function generateProjectMidi(
     ...(result as unknown as MusicProject),
     metadata: {
       ...(project.metadata ?? {}),
+      ...((result as unknown as MusicProject).metadata ?? {}),
       coreMusicIntent: intent as unknown as Record<string, unknown>,
+      coreMusicDNA: (intent.dna ?? (result as any).metadata?.coreMusicDNA) as unknown as Record<string, unknown>,
     },
   } as unknown as MusicProject;
 
@@ -156,7 +162,9 @@ export function generateSongStructure(
     ...(result as unknown as MusicProject),
     metadata: {
       ...(project.metadata ?? {}),
+      ...((result as unknown as MusicProject).metadata ?? {}),
       coreMusicIntent: intent as unknown as Record<string, unknown>,
+      coreMusicDNA: (intent.dna ?? (result as any).metadata?.coreMusicDNA) as unknown as Record<string, unknown>,
     },
   } as unknown as MusicProject;
 
