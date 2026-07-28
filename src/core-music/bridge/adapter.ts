@@ -278,7 +278,9 @@ export function genSongToMusicProject(song: GenSong, name?: string): CommonMusic
     timeSignature: '4/4',
     arrangement,
     tracks,
-    metadata: {},
+    metadata: {
+      ...(song.dna ? { coreMusicDNA: song.dna as unknown as Record<string, unknown> } : {}),
+    },
     durationBars: song.totalBars,
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
