@@ -137,8 +137,16 @@ def main() -> int:
         return 1
 
     checkpoint = payload.get("checkpoint")
-    vocab_size = int(payload.get("vocab_size") or 15000)
+    vocab_size = int(payload.get("vocab_size") or payload.get("vocabSize") or 15000)
     device_pref = str(payload.get("device") or "auto")
+    temperature = float(payload.get("temperature") if payload.get("temperature") is not None else 1.0)
+    seed_raw = payload.get("seed")
+    if seed_raw is None:
+        # Distinct each Generate: hash prompt + wall time
+        prompt = str((plan or {}).get("prompt") or "")
+        seed = (hash(f"{prompt}:{time.time_ns()}") & 0x7FFFFFFF) or 1
+    else:
+        seed = int(seed_raw) & 0x7FFFFFFF
 
     training_root = _resolve_training_root()
     sys.path.insert(0, str(training_root))
@@ -273,11 +281,14 @@ def main() -> int:
         from generation import generate_project
 
         _log("Sampling...")
+        _log(f"Generation seed: {seed} temperature: {temperature}")
         document = generate_project(
             plan,
             model=model,
             production_plan=plan,
             device=device,
+            temperature=temperature,
+            seed=seed,
         )
         inference_ms = int((time.perf_counter() - t0) * 1000)
         track_count = len(document.get("tracks") or [])
@@ -339,6 +350,8 @@ def main() -> int:
             "phraseMetrics": phrase_metrics,
             "ownership": pf.get("ownership"),
             "bassFromModel": pf.get("bassFromModel"),
+            "generationSeed": seed,
+            "temperature": temperature,
         }
         json.dump(
             {

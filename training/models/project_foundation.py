@@ -260,7 +260,9 @@ class ProjectFoundationModel(nn.Module):
 
         vocab = int(self.vocab_size)
         full_bands = vocab > DUR_HI
-        max_onset = min(ONSET_HI, ONSET_LO + max(0, bars * 16 - 1))
+        # Relative-delta onset uses the full 0–127 band (inter-onset gaps),
+        # not absolute song position clamped to bars*16.
+        max_onset = min(ONSET_HI, vocab - 1)
 
         def _append(type_id: int) -> None:
             nonlocal ids

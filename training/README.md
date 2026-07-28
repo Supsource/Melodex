@@ -74,6 +74,25 @@ Load `idea.json` in Melodex via the TypeScript bridge:
 
 `corpusDocumentToMusicProject` in `src/melodex-ai/studio-bridge/`.
 
+### App inference checkpoint (released pack)
+
+The Electron app resolves a PFM `.pt` automatically (see `src/services/producerBrainResolve.ts`):
+
+1. `MELODEX_PFM_CHECKPOINT` if set
+2. `training/outputs/project_foundation/released/checkpoints/best_validation_loss.pt`
+3. Newest `training/outputs/experiments/exp*/**/checkpoints/best_validation_loss.pt`
+4. Smoke fixture last (dev only)
+
+Install / refresh the released pack after training:
+
+```bash
+python training/tools/install_pfm_checkpoint.py
+# or: python training/tools/install_pfm_checkpoint.py --src path/to/best_validation_loss.pt
+```
+
+**Other machines:** copy `training/outputs/project_foundation/released/` and use `training/.venv`.
+You do **not** need the POP909 MIDI dataset for generation — only the released checkpoint.
+
 ### Success path
 
 User: “Generate a melodic house groove.” → model → `CorpusDocument` → Studio
