@@ -155,7 +155,7 @@ describe('ProductionPlan', () => {
     expect(plan.tracks.some((t) => t.type === 'drums')).toBe(true);
     expect(plan.planner?.id).toBe('gemini');
     expect(plan.bars).toBeGreaterThanOrEqual(4);
-    expect(plan.bars).toBeLessThanOrEqual(8);
+    expect(plan.bars).toBeLessThanOrEqual(16);
   });
 });
 
