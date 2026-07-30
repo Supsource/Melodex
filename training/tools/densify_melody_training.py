@@ -29,7 +29,7 @@ from generation.melody_decode import (
 from generation.phrase_intelligence import extract_phrases_from_corpus_document
 from tools.build_phrase_vocabulary import _load_documents
 
-TOKENIZER_VERSION = "1.0.0"
+TOKENIZER_VERSION = "2.0.0-relative-onset"
 VOCAB_SIZE_HINT = 512
 
 
@@ -183,6 +183,7 @@ def densify_documents(
                 "insertEos": True,
                 "padId": 0,
                 "overflow": "window",
+                "onsetEncoding": "delta",
             },
             "split": {"mode": "metadata", "defaultSplit": "train"},
             "shardSizeSequences": 128,

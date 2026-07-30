@@ -27,12 +27,123 @@ VELOCITY_TYPE_START = 228
 TRACK_TYPE_SPEC: dict[str, tuple[str, str, str, int]] = {
     "drums": ("role.drums", "Drums", "instrument.percussion.kit", 9),
     "bass": ("role.bass", "Bass", "instrument.bass.electric_finger", 1),
-    "chords": ("role.harmony", "Rhodes", "instrument.piano.electric", 2),
+    "chords": ("role.harmony", "Keys", "instrument.piano.electric", 2),
     "pads": ("role.pad", "Pads", "instrument.synth.pad_new_age", 3),
     "melody": ("role.lead", "Lead", "instrument.synth.lead_square", 0),
     "lead": ("role.lead", "Lead", "instrument.synth.lead_square", 0),
     "fx": ("role.fx", "FX", "instrument.fx.atmosphere", 4),
 }
+
+# Free-text / studio InstrumentId hints → (display_name, corpus_or_studio_id)
+# Studio IDs are passed through as-is so the TS bridge can use them directly.
+_HINT_INSTRUMENT_MAP: list[tuple[tuple[str, ...], str, str]] = [
+    # (needles, display_name, instrument_id) — longer / specific needles first
+    (("vinylkit",), "Vinyl Kit", "vinylKit"),
+    (("dustydrums", "dustykit"), "Dusty Drums", "dustyDrums"),
+    (("lofibreak", "breakbeat"), "Lo-fi Breakbeat", "lofiBreakbeat"),
+    (("trapkit",), "Trap Kit", "trapKit"),
+    (("boombap", "boombapkit"), "Boom Bap Kit", "boomBapKit"),
+    (("housekit",), "House Kit", "houseKit"),
+    (("bigroom", "bigroomkit"), "Big Room Kit", "bigRoomKit"),
+    (("jazzbrush", "brushkit"), "Jazz Brush Kit", "jazzBrushKit"),
+    (("swingkit",), "Swing Kit", "swingKit"),
+    (("rockkit",), "Rock Kit", "rockKit"),
+    (("cinematicdrum", "epictaik"), "Cinematic Drums", "cinematicDrums"),
+    (("808drum", "808kit"), "808 Drums", "808Drums"),
+    (("drumlofi", "lofikit"), "Lo-fi Kit", "drum_lofi"),
+    (("drumacoustic", "acoustickit"), "Acoustic Kit", "drum_acoustic"),
+    (("drumtrap",), "Trap Kit", "drum_trap"),
+    (("drumhouse",), "House Kit", "drum_house"),
+    (("lofisub", "lofisubbass"), "Lo-fi Sub", "lofiSubBass"),
+    (("warmtape", "warmtapebass", "tapebass"), "Warm Tape Bass", "warmTapeBass"),
+    (("808bass",), "808 Bass", "808Bass"),
+    (("uprightbass", "upright"), "Upright Bass", "uprightBass"),
+    (("sawbass",), "Saw Bass", "sawBass"),
+    (("reesebass", "reese"), "Reese Bass", "reeseBass"),
+    (("futurebass",), "Future Bass", "futureBass"),
+    (("basssub", "subbass"), "Sub Bass", "bass_sub"),
+    (("bassfinger", "electricbass", "electricb"), "Electric Bass", "bass_finger"),
+    (("bassround",), "Round Bass", "bass_round"),
+    (("rhodes", "electricpiano", "epiano"), "Rhodes", "rhodes"),
+    (("feltpiano", "felt"), "Felt Piano", "feltPiano"),
+    (("detunedpiano", "detuned"), "Detuned Piano", "detunedPiano"),
+    (("grandpiano", "acousticpiano"), "Grand Piano", "grandPiano"),
+    (("jazzpiano",), "Jazz Piano", "jazzPiano"),
+    (("hiphopkeys", "hiphopkey"), "Hip-Hop Keys", "hiphopKeys"),
+    (("pianoneo", "neopiano"), "Neo Piano", "piano_neo"),
+    (("harmonium",), "Harmonium", "harmonium"),
+    (("guitarjazz", "jazzguitar"), "Jazz Guitar", "guitar_jazz"),
+    (("guitaracoustic", "acousticguitar"), "Acoustic Guitar", "guitar_acoustic"),
+    (("guitarmuted", "mutedguitar"), "Muted Guitar", "guitar_muted"),
+    (("guitarelectric", "electricguitar"), "Electric Guitar", "guitar_electric"),
+    (("leadelectricguitar",), "Lead Guitar", "leadElectricGuitar"),
+    (("stringensemble",), "String Ensemble", "stringEnsemble"),
+    (("darktrappad",), "Dark Trap Pad", "darkTrapPad"),
+    (("tapepad",), "Tape Pad", "tapePad"),
+    (("analogpad",), "Analog Pad", "analogPad"),
+    (("vintagepad",), "Vintage Pad", "vintagePad"),
+    (("sidechainpad", "sidechain"), "Sidechain Pad", "sidechainPad"),
+    (("airypad",), "Airy Pad", "airyPad"),
+    (("atmospad",), "Atmos Pad", "atmosPad"),
+    (("darkpad",), "Dark Pad", "darkPad"),
+    (("ambientpad",), "Ambient Pad", "ambientPad"),
+    (("spacepad",), "Space Pad", "spacePad"),
+    (("shimmerpad", "shimmer"), "Shimmer Pad", "shimmerPad"),
+    (("warmpad", "padwarm"), "Warm Pad", "warmPad"),
+    (("padglass", "glasspad"), "Glass Pad", "pad_glass"),
+    (("softlead",), "Soft Lead", "softLead"),
+    (("belllead", "lofibell"), "Bell Lead", "bellLead"),
+    (("traplead",), "Trap Lead", "trapLead"),
+    (("supersaw", "supersawlead"), "Supersaw Lead", "supersawLead"),
+    (("pluckylead", "plucky"), "Plucky Lead", "pluckyLead"),
+    (("saxophone", "altosax"), "Saxophone", "saxophone"),
+    (("trumpet",), "Trumpet", "trumpet"),
+    (("bansuri", "bansuriflute"), "Bansuri", "bansuriFlute"),
+    (("sitar",), "Sitar", "sitar"),
+    (("organ",), "Organ", "organ"),
+]
+
+
+def _normalize_hint(hint: str) -> str:
+    return hint.lower().replace(" ", "").replace("-", "").replace("_", "")
+
+
+def _instrument_from_hint(
+    hint: str,
+    fallback_name: str,
+    fallback_instrument: str,
+) -> tuple[str, str]:
+    """Map instrumentHint (studio id or free text) → (display_name, instrument_id)."""
+    raw = hint.strip()
+    if not raw:
+        return fallback_name, fallback_instrument
+    # Pass through exact studio-looking ids (camelCase / snake without instrument. prefix)
+    if "." not in raw and " " not in raw and raw[0].isalpha():
+        # Likely already a studio InstrumentId
+        if any(c.isupper() for c in raw) or "_" in raw or raw in {
+            "rhodes",
+            "organ",
+            "vinylKit",
+            "warmPad",
+            "tapePad",
+            "softLead",
+        }:
+            return raw[:24], raw
+
+    norm = _normalize_hint(raw)
+    for needles, name, instrument_id in _HINT_INSTRUMENT_MAP:
+        if any(n in norm for n in needles):
+            return name, instrument_id
+
+    if "pad" in norm:
+        return "Pads", "warmPad"
+    if "piano" in norm:
+        return "Piano", "grandPiano"
+    if "bass" in norm:
+        return "Bass", "bass_finger"
+    if "kit" in norm or "drum" in norm:
+        return "Drums", "vinylKit"
+    return fallback_name, fallback_instrument
 
 SECTION_KIND_MAP: dict[str, str] = {
     "intro": "intro",
@@ -357,12 +468,7 @@ def _resolve_track_specs(
             role, name, instrument, channel = base
             hint = item.get("instrumentHint")
             if isinstance(hint, str) and hint.strip():
-                # Keep role/channel; allow display rename for rhodes etc.
-                if "rhodes" in hint.lower() or "electric" in hint.lower():
-                    name = "Rhodes"
-                    instrument = "instrument.piano.electric"
-                elif "pad" in hint.lower():
-                    name = "Pads"
+                name, instrument = _instrument_from_hint(hint, name, instrument)
             specs.append((key, role, name, instrument, channel))
         if specs:
             return specs
@@ -384,9 +490,65 @@ def _resolve_track_specs(
     if wants_lead and "melody" not in types and "lead" not in types:
         types.append("melody")
 
+    # Genre default instrument table when plan has no tracks
+    genre_defaults: dict[str, dict[str, tuple[str, str]]] = {
+        "lofi": {
+            "drums": ("Vinyl Kit", "vinylKit"),
+            "bass": ("Lo-fi Sub", "lofiSubBass"),
+            "chords": ("Rhodes", "rhodes"),
+            "pads": ("Warm Pad", "warmPad"),
+            "melody": ("Soft Lead", "softLead"),
+        },
+        "hiphop": {
+            "drums": ("Boom Bap Kit", "boomBapKit"),
+            "bass": ("808 Bass", "808Bass"),
+            "chords": ("Hip-Hop Keys", "hiphopKeys"),
+            "pads": ("Dark Trap Pad", "darkTrapPad"),
+            "melody": ("Trap Lead", "trapLead"),
+        },
+        "edm": {
+            "drums": ("House Kit", "houseKit"),
+            "bass": ("Saw Bass", "sawBass"),
+            "chords": ("Supersaw", "supersawLead"),
+            "pads": ("Sidechain Pad", "sidechainPad"),
+            "melody": ("Plucky Lead", "pluckyLead"),
+        },
+        "jazz": {
+            "drums": ("Jazz Brush Kit", "jazzBrushKit"),
+            "bass": ("Upright Bass", "uprightBass"),
+            "chords": ("Jazz Piano", "jazzPiano"),
+            "pads": ("Warm Pad", "warmPad"),
+            "melody": ("Saxophone", "saxophone"),
+        },
+        "rock": {
+            "drums": ("Rock Kit", "rockKit"),
+            "bass": ("Electric Bass", "bass_finger"),
+            "chords": ("Electric Guitar", "guitar_electric"),
+            "pads": ("Warm Pad", "warmPad"),
+            "melody": ("Lead Guitar", "leadElectricGuitar"),
+        },
+        "cinematic": {
+            "drums": ("Cinematic Drums", "cinematicDrums"),
+            "bass": ("Upright Bass", "uprightBass"),
+            "chords": ("String Ensemble", "stringEnsemble"),
+            "pads": ("Dark Pad", "darkPad"),
+            "melody": ("Cinematic Brass", "cinematicBrass"),
+        },
+    }
+    gkey = "lofi"
+    for k in genre_defaults:
+        if k in genre:
+            gkey = k
+            break
+    if "ambient" in genre:
+        gkey = "lofi"
+    defaults = genre_defaults.get(gkey, genre_defaults["lofi"])
+
     out: list[tuple[str, str, str, str, int]] = []
     for t in types:
         role, name, instrument, channel = TRACK_TYPE_SPEC[t]
+        if t in defaults:
+            name, instrument = defaults[t]
         out.append((t, role, name, instrument, channel))
     return out
 
@@ -583,6 +745,7 @@ def assemble_corpus_document(
     production_plan: dict[str, Any] | None = None,
     melody_type_ids: list[int] | None = None,
     bass_type_ids: list[int] | None = None,
+    arrangement_seed: int | None = None,
 ) -> dict[str, Any]:
     """
     Detokenize / assemble a canonical CorpusDocument (JSON-serializable).
@@ -613,6 +776,10 @@ def assemble_corpus_document(
     minor = _is_minor(request.key)
     degrees = _scale_degrees(root, minor)
     length_ticks = bars * PPQ * 4
+    seed = int(arrangement_seed) if arrangement_seed is not None else 0
+    drum_variant = seed % 3
+    chord_variant = (seed // 3) % 3
+    pad_variant = (seed // 9) % 3
     doc_id = document_id or _stable_id(
         "doc.pfm",
         request.genre,
@@ -750,6 +917,7 @@ def assemble_corpus_document(
             request.energy,
             genre=request.genre,
             production_plan=production_plan,
+            variant=drum_variant,
         )
         mask = section_presence_mask(
             regions, bars=bars, track_type="drums", energy=request.energy
@@ -782,6 +950,7 @@ def assemble_corpus_document(
             minor=minor,
             energy=request.energy,
             production_plan=production_plan,
+            variant=chord_variant,
         )
         mask = section_presence_mask(
             regions, bars=bars, track_type="chords", energy=request.energy
@@ -792,7 +961,9 @@ def assemble_corpus_document(
         mask = section_presence_mask(
             regions, bars=bars, track_type="pads", energy=request.energy
         )
-        return pad_notes_sectioned(bars, root, degrees, request.energy, mask)
+        return pad_notes_sectioned(
+            bars, root, degrees, request.energy, mask, variant=pad_variant
+        )
 
     def _build_fx() -> list[dict[str, Any]]:
         raw = _fx_notes(bars, request.energy)

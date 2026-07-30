@@ -359,7 +359,9 @@ function runProjectFoundationGenerate(
     const body: ProjectFoundationGenerateRequest = {
       productionPlan: request.productionPlan,
       checkpoint,
-      ...(request.vocabSize !== undefined ? { vocabSize: request.vocabSize } : {})
+      ...(request.vocabSize !== undefined ? { vocabSize: request.vocabSize } : {}),
+      ...(request.seed !== undefined ? { seed: request.seed } : {}),
+      ...(request.temperature !== undefined ? { temperature: request.temperature } : {})
     };
 
     try {

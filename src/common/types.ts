@@ -228,7 +228,12 @@ export interface ProjectFoundationGenerateRequest {
   productionPlan: Record<string, JsonValue>;
   checkpoint?: string | null;
   vocabSize?: number;
+  /** RNG seed for melody sampling + arrangement variants (omit → sidecar hashes prompt+time). */
+  seed?: number;
+  /** Softmax temperature for PFM sampling (default ~1.0). */
+  temperature?: number;
 }
+
 
 export interface ProjectFoundationGenerateMetrics {
   inferenceMs: number;

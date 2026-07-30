@@ -35,13 +35,15 @@ const expressiveSchema = z.object({
 const drumTrackSchema = z.object({
   type: z.literal('drums'),
   pattern: z.string().min(1).optional(),
-  density: z.number().min(0).max(1).optional()
+  density: z.number().min(0).max(1).optional(),
+  instrumentHint: z.string().min(1).optional()
 });
 
 const bassTrackSchema = z.object({
   type: z.literal('bass'),
   style: z.string().min(1).optional(),
-  sync: z.string().min(1).optional()
+  sync: z.string().min(1).optional(),
+  instrumentHint: z.string().min(1).optional()
 });
 
 const chordsTrackSchema = z.object({
@@ -59,7 +61,8 @@ const padsTrackSchema = z.object({
 const melodyTrackSchema = z.object({
   type: z.literal('melody'),
   presence: z.string().min(1).optional(),
-  target: z.string().min(1).optional()
+  target: z.string().min(1).optional(),
+  instrumentHint: z.string().min(1).optional()
 });
 
 const musicPlanTrackSchema = z.discriminatedUnion('type', [

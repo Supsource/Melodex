@@ -84,14 +84,15 @@ IMPORTANT — EVERY create_song MUST set parameters.musicPlan (strict JSON valid
 - harmony: { "progression": string[] chord symbols — min length 1, "rhythmPattern": short rhythm label e.g. "syncopated", optional "voicingMotion": "smooth" | "open" | "cluster" (piano chord spacing / voice-leading feel) },
 - optional expressive: { optional "melodicContour": "ascending"|"descending"|"arch"|"wave", "melodicRole": "hook"|"answer"|"counter"|"ambient", "chordToneBias": 0–1, "phraseLengthBars": 2 or 4, "repetitionVsVariation": 0–1 (high = return verse hook in chorus), "dynamicArc": "lift_to_chorus"|"flat"|"crescendo" } — use for memorable, beautiful MIDI (hooks, contour, dynamics).
 - tracks: non-empty array; each element is ONE of:
-    { "type": "drums", optional "pattern" string, optional "density" 0–1 },
-    { "type": "bass", optional "style" string, optional "sync" string (e.g. "kick") },
-    { "type": "chords", optional "voicing" string, optional "instrumentHint" (e.g. "rhodes") },
-    { "type": "pads", optional "instrumentHint" string, optional "density" 0–1 },
-    { "type": "melody", optional "presence" string, optional "target" string (e.g. "chord tones") }
-Default lofi / chill beat orchestration (v1): drums, bass, rhodes/electric-piano chords, pads — do NOT include melody/lead unless the user asks for a lead, melody, hook, solo, or named melodic instrument.
+    { "type": "drums", optional "pattern" string, optional "density" 0–1, optional "instrumentHint" e.g. "vinylKit"|"dustyDrums"|"trapKit"|"boomBapKit"|"houseKit"|"jazzBrushKit" },
+    { "type": "bass", optional "style" string, optional "sync" string (e.g. "kick"), optional "instrumentHint" e.g. "lofiSubBass"|"warmTapeBass"|"808Bass"|"uprightBass"|"sawBass" },
+    { "type": "chords", optional "voicing" string, optional "instrumentHint" e.g. "rhodes"|"feltPiano"|"grandPiano"|"hiphopKeys"|"organ"|"guitar_jazz" },
+    { "type": "pads", optional "instrumentHint" e.g. "warmPad"|"tapePad"|"darkTrapPad"|"sidechainPad"|"atmosPad", optional "density" 0–1 },
+    { "type": "melody", optional "presence" string, optional "target" string (e.g. "chord tones"), optional "instrumentHint" e.g. "softLead"|"bellLead"|"saxophone"|"supersawLead" }
+Vary instrumentHint by genre — do NOT always pick rhodes+vinylKit. Lofi pool: vinylKit/dustyDrums, lofiSubBass/warmTapeBass, rhodes/feltPiano, warmPad/tapePad. Hiphop: trapKit/boomBapKit, 808Bass, hiphopKeys, darkTrapPad. EDM: houseKit, sawBass, supersawLead, sidechainPad. Jazz: jazzBrushKit, uprightBass, jazzPiano/saxophone.
+Default lofi / chill beat orchestration: drums, bass, chords, pads — do NOT include melody/lead unless the user asks for a lead, melody, hook, solo, or named melodic instrument.
 For other genres, include melody when the musical intent needs a lead line.
-Include drums, bass, chords, pads, and (when appropriate) melody — be specific (densities, styles, rhythmic intent).
+Include drums, bass, chords, pads, and (when appropriate) melody — be specific (densities, styles, rhythmic intent, instrumentHint).
 
 CORRECT sketch (lofi — no lead):
 { "type": "create_song", "parameters": { "musicPlan": {
@@ -115,10 +116,10 @@ CORRECT sketch (lofi — no lead):
     "dynamicArc": "lift_to_chorus"
   },
   "tracks": [
-    { "type": "drums", "pattern": "boom-bip pocket", "density": 0.55 },
-    { "type": "bass", "style": "groovy", "sync": "kick" },
-    { "type": "chords", "voicing": "jazzy", "instrumentHint": "rhodes" },
-    { "type": "pads", "instrumentHint": "soft tape pad" }
+    { "type": "drums", "pattern": "boom-bip pocket", "density": 0.55, "instrumentHint": "dustyDrums" },
+    { "type": "bass", "style": "groovy", "sync": "kick", "instrumentHint": "lofiSubBass" },
+    { "type": "chords", "voicing": "jazzy", "instrumentHint": "feltPiano" },
+    { "type": "pads", "instrumentHint": "tapePad" }
   ]
 } } }
 
@@ -165,7 +166,7 @@ Action rules:
 - If you know the exact chord progression, include it directly instead of relying on the generator to invent one.
 
 Production heuristics:
-- "chill lo-fi beat at 85 BPM with jazzy chords" should usually create_song with genre=lofi, bpm=85, mood=chill, harmonicStyle=jazzy, a concrete progression, laid-back drumPattern, bassStyle, rhodes/electric-piano chords, soft pads — and no melody/lead track unless the user asked for one.
+- "chill lo-fi beat at 85 BPM with jazzy chords" should usually create_song with genre=lofi, bpm=85, mood=chill, harmonicStyle=jazzy, a concrete progression, laid-back drumPattern, bassStyle, varied lofi instrumentHints (not always the same rhodes+vinylKit), soft pads — and no melody/lead track unless the user asked for one.
 - "make the drums punchier" should usually adjust_track for trackType=drums with higher intensity, stronger backbeat, more defined kick placements, and updated drumPattern or velocityProfile.
 - "add emotional strings in the chorus" should usually add_instrument for strings with section=chorus and emotional mood, and may also modify_section for chorus lift if needed.
 - If the current project already has useful context, build on it instead of restarting unless the user clearly asks for a new song.

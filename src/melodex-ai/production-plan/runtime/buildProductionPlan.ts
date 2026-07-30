@@ -1,4 +1,8 @@
-import type { JsonValue, MusicAction } from '../../../common/types';
+import type { JsonValue, MusicAction, MusicStyle } from '../../../common/types';
+import {
+  selectInstrumentsForSong,
+  type SelectedInstruments,
+} from '../../../music/instrumentSelector';
 import { PRODUCTION_PLAN_SCHEMA_VERSION } from '../schema/version';
 import type {
   ProductionPlan,
@@ -7,6 +11,97 @@ import type {
   ProductionPlanSectionKind,
   ProductionPlanTrack,
 } from '../types/plan';
+
+const MUSIC_STYLES: readonly MusicStyle[] = [
+  'lofi',
+  'hiphop',
+  'cinematic',
+  'bollywood',
+  'edm',
+  'jazz',
+  'rock',
+  'ambient',
+  'world',
+];
+
+function genreToMusicStyle(genre: string): MusicStyle {
+  const g = genre.toLowerCase().replace(/[\s_-]+/g, '');
+  if (g.includes('lofi') || g.includes('chillhop')) return 'lofi';
+  if (g.includes('hiphop') || g.includes('trap') || g.includes('boom')) return 'hiphop';
+  if (g.includes('cinema') || g.includes('film') || g.includes('epic')) return 'cinematic';
+  if (g.includes('bollywood') || g.includes('indian')) return 'bollywood';
+  if (g.includes('edm') || g.includes('house') || g.includes('techno') || g.includes('dance')) {
+    return 'edm';
+  }
+  if (g.includes('jazz')) return 'jazz';
+  if (g.includes('rock') || g.includes('metal')) return 'rock';
+  if (g.includes('ambient') || g.includes('drone')) return 'ambient';
+  if (g.includes('world') || g.includes('folk') || g.includes('ethnic')) return 'world';
+  for (const style of MUSIC_STYLES) {
+    if (g.includes(style)) return style;
+  }
+  return 'lofi';
+}
+
+/** Pad-like studio ids for the pads track (genre-aware pool). */
+const PAD_INSTRUMENTS_BY_STYLE: Partial<Record<MusicStyle, string[]>> = {
+  lofi: ['warmPad', 'tapePad', 'analogPad', 'pad_warm'],
+  ambient: ['ambientPad', 'spacePad', 'shimmerPad', 'atmosPad'],
+  hiphop: ['darkTrapPad', 'vintagePad', 'warmPad'],
+  edm: ['sidechainPad', 'airyPad', 'warmPad'],
+  cinematic: ['darkPad', 'evolvingPad', 'atmosPad', 'stringEnsemble'],
+  jazz: ['warmPad', 'analogPad'],
+  rock: ['warmPad', 'analogPad'],
+  bollywood: ['warmPad', 'maleChoir', 'atmosPad'],
+  world: ['warmPad', 'atmosPad'],
+};
+
+function pickPadInstrument(style: MusicStyle, seed: string): string {
+  const pool = PAD_INSTRUMENTS_BY_STYLE[style] ?? ['warmPad', 'tapePad', 'analogPad'];
+  let hash = 2166136261;
+  for (let i = 0; i < seed.length; i += 1) {
+    hash ^= seed.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return pool[(hash >>> 0) % pool.length]!;
+}
+
+function applyInstrumentSelection(
+  tracks: ProductionPlanTrack[],
+  genre: string,
+  prompt: string,
+  seedToken: string,
+): ProductionPlanTrack[] {
+  const style = genreToMusicStyle(genre);
+  const includeLead = tracks.some((t) => t.type === 'melody' || t.type === 'lead');
+  const selected: SelectedInstruments = selectInstrumentsForSong(
+    style,
+    seedToken || `${prompt}:${genre}`,
+    includeLead,
+    false,
+  );
+  const padId = pickPadInstrument(style, `${seedToken}:pads`);
+
+  return tracks.map((t) => {
+    if (t.instrumentHint) return t;
+    if (t.type === 'drums') {
+      return { ...t, instrumentHint: selected.drums.instrumentId };
+    }
+    if (t.type === 'bass') {
+      return { ...t, instrumentHint: selected.bass.instrumentId };
+    }
+    if (t.type === 'chords') {
+      return { ...t, instrumentHint: selected.chords.instrumentId };
+    }
+    if (t.type === 'pads') {
+      return { ...t, instrumentHint: padId };
+    }
+    if ((t.type === 'melody' || t.type === 'lead') && selected.lead) {
+      return { ...t, instrumentHint: selected.lead.instrumentId };
+    }
+    return t;
+  });
+}
 
 const SECTION_KINDS = new Set<string>([
   'intro',
@@ -81,8 +176,8 @@ function defaultTracksForGenre(
     const tracks: ProductionPlanTrack[] = [
       { type: 'drums', density: mood === 'chill' ? 0.45 : 0.55 },
       { type: 'bass', style: 'warm' },
-      { type: 'chords', instrumentHint: 'rhodes', voicing: 'jazzy' },
-      { type: 'pads', instrumentHint: 'soft pad' },
+      { type: 'chords', voicing: 'jazzy' },
+      { type: 'pads' },
     ];
     if (wantsLead) {
       tracks.push({ type: 'melody', presence: 'optional lead' });
@@ -94,7 +189,7 @@ function defaultTracksForGenre(
     return [
       { type: 'drums', density: 0.3 },
       { type: 'bass' },
-      { type: 'chords', instrumentHint: 'piano' },
+      { type: 'chords' },
       { type: 'pads' },
       ...(wantsLead ? [{ type: 'melody' as const }] : []),
     ];
@@ -150,22 +245,13 @@ function mapTracks(
       ? mapped
       : mapped.filter((t) => t.type !== 'melody' && t.type !== 'lead');
     if (!next.some((t) => t.type === 'pads')) {
-      next = [...next, { type: 'pads', instrumentHint: 'soft pad' }];
+      next = [...next, { type: 'pads' }];
     }
     if (
       !next.some((t) => t.type === 'chords') &&
       !next.some((t) => t.type === 'pads')
     ) {
-      next = [
-        ...next,
-        { type: 'chords', instrumentHint: 'rhodes', voicing: 'jazzy' },
-      ];
-    } else {
-      next = next.map((t) =>
-        t.type === 'chords' && !t.instrumentHint
-          ? { ...t, instrumentHint: 'rhodes' }
-          : t,
-      );
+      next = [...next, { type: 'chords', voicing: 'jazzy' }];
     }
     return next;
   }
@@ -243,7 +329,15 @@ export function buildProductionPlanFromCreateSong(
       : {}),
   };
 
-  const tracks = mapTracks(musicPlan?.tracks, genre, prompt, mood);
+  const seedToken =
+    (typeof planner?.id === 'string' && planner.id) ||
+    `${prompt.trim()}:${genre}:${Date.now()}`;
+  const tracks = applyInstrumentSelection(
+    mapTracks(musicPlan?.tracks, genre, prompt, mood),
+    genre,
+    prompt,
+    seedToken,
+  );
   const expressive = musicPlan?.expressive
     ? mapExpressive(asRecord(musicPlan.expressive) ?? {})
     : undefined;

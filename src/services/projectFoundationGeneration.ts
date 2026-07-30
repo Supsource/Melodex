@@ -94,6 +94,9 @@ export async function generateFromProductionPlan(
       ...(options.checkpoint !== undefined
         ? { checkpoint: options.checkpoint }
         : {}),
+      // Fresh seed each run so arrangement + melody sampling diverge
+      seed: (Date.now() ^ Math.floor(Math.random() * 0x7fffffff)) >>> 0,
+      temperature: 1.0,
     });
   } catch (error) {
     const reason = error instanceof Error ? error.message : 'ipc_error';

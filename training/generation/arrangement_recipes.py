@@ -207,9 +207,14 @@ def chord_notes_from_plan(
     energy: float,
     production_plan: dict[str, Any] | None,
     ppq: int = PPQ,
+    variant: int = 0,
 ) -> list[dict[str, Any]]:
     tokens = plan_progression_tokens(production_plan, minor=minor)
     pattern = rhythm_pattern_name(production_plan)
+    # Seeded rhythm variant when plan pattern is generic
+    rhythm_pool = ("sustain", "stab", "arp")
+    if pattern in ("", "sustain", "on-the-beat", "pad", "slow pad", "slowpad"):
+        pattern = rhythm_pool[int(variant) % len(rhythm_pool)]
     notes: list[dict[str, Any]] = []
     tpb = ppq * 4
     n = 0
@@ -219,7 +224,8 @@ def chord_notes_from_plan(
         base = bar * tpb
         vel = int(55 + 20 * energy)
         if pattern in ("stab", "stabs", "on-the-beat", "driving"):
-            for beat in (0, 2):
+            beats = (0, 2) if variant % 2 == 0 else (0, 1, 2)
+            for beat in beats:
                 for pc in tones[:3]:
                     notes.append(
                         _note(
@@ -234,6 +240,10 @@ def chord_notes_from_plan(
                     n += 1
         elif pattern in ("arpeggio", "arp", "laid-back", "swing"):
             steps = [0, ppq // 2, ppq, ppq + ppq // 2]
+            if variant % 3 == 1:
+                steps = [0, ppq, 2 * ppq, 3 * ppq]
+            elif variant % 3 == 2:
+                steps = [ppq // 2, ppq, ppq + ppq // 2, 2 * ppq + ppq // 2]
             for i, pc in enumerate(tones[:4]):
                 notes.append(
                     _note(
@@ -303,6 +313,7 @@ def drum_groove(
     genre: str,
     production_plan: dict[str, Any] | None = None,
     ppq: int = PPQ,
+    variant: int = 0,
 ) -> list[dict[str, Any]]:
     g = genre.lower().replace(" ", "")
     plan_tracks = (production_plan or {}).get("tracks") if production_plan else None
@@ -316,6 +327,7 @@ def drum_groove(
     notes: list[dict[str, Any]] = []
     tpb = ppq * 4
     n = 0
+    v = int(variant) % 3
 
     def add(pitch: int, t: int, dur: int, vel: int) -> None:
         nonlocal n
@@ -326,35 +338,63 @@ def drum_groove(
         base = bar * tpb
         if g in ("ambient", "cinematic"):
             # sparse kicks + soft hats
-            if bar % 2 == 0:
+            if bar % 2 == 0 or v == 1:
                 add(36, base, ppq // 4, int(70 + 15 * energy))
+            if v == 2 and bar % 2 == 1:
+                add(36, base + 2 * ppq, ppq // 4, int(60 + 10 * energy))
             for s in range(0, tpb, ppq):
                 add(42, base + s + ppq // 2, ppq // 8, int(35 + 20 * energy))
         elif g in ("lofi", "chill"):
-            add(36, base, ppq // 4, int(80 + 15 * energy))
-            add(36, base + 2 * ppq + ppq // 2, ppq // 4, int(70 + 10 * energy))  # swung kick
-            add(38, base + 2 * ppq, ppq // 4, int(75 + 15 * energy))
+            if v == 0:
+                add(36, base, ppq // 4, int(80 + 15 * energy))
+                add(36, base + 2 * ppq + ppq // 2, ppq // 4, int(70 + 10 * energy))
+                add(38, base + 2 * ppq, ppq // 4, int(75 + 15 * energy))
+            elif v == 1:
+                # Drier boom-bap pocket
+                add(36, base, ppq // 4, int(82 + 12 * energy))
+                add(36, base + 3 * ppq // 2, ppq // 4, int(68 + 10 * energy))
+                add(38, base + 2 * ppq, ppq // 4, int(78 + 12 * energy))
+            else:
+                # Half-time feel
+                add(36, base, ppq // 4, int(85 + 10 * energy))
+                add(38, base + 2 * ppq, ppq // 4, int(80 + 10 * energy))
             step = ppq // 2
             for s in range(0, tpb, step):
-                if s % ppq != 0:
+                if s % ppq != 0 or v == 2:
                     add(42, base + s, step // 2, int(40 + 25 * energy))
-        elif g in ("synthwave", "electronic", "house", "techno"):
+        elif g in ("synthwave", "electronic", "house", "techno", "edm"):
             for beat in range(4):
                 add(36, base + beat * ppq, ppq // 4, int(90 + 20 * energy))
-            add(38, base + ppq, ppq // 4, int(85 + 15 * energy))
-            add(38, base + 3 * ppq, ppq // 4, int(85 + 15 * energy))
+            snare_beats = (1, 3) if v != 2 else (1, 2, 3)
+            for sb in snare_beats:
+                add(38, base + sb * ppq, ppq // 4, int(85 + 15 * energy))
             step = ppq // 2 if complexity < 0.7 else ppq // 4
+            if v == 1:
+                step = ppq // 4
             for s in range(0, tpb, step):
                 add(42, base + s, step // 2, int(50 + 30 * energy))
         elif g in ("jazz",):
             add(36, base, ppq // 4, int(75 + 10 * energy))
             add(38, base + 2 * ppq, ppq // 4, int(70 + 15 * energy))
-            # ride-ish
-            for s in (0, ppq + ppq // 3, 2 * ppq, 3 * ppq + ppq // 3):
+            ride = (0, ppq + ppq // 3, 2 * ppq, 3 * ppq + ppq // 3)
+            if v == 1:
+                ride = (0, ppq, 2 * ppq, 3 * ppq)
+            elif v == 2:
+                ride = (0, ppq // 2, ppq + ppq // 3, 2 * ppq, 2 * ppq + ppq // 2, 3 * ppq + ppq // 3)
+            for s in ride:
                 add(51, base + s, ppq // 6, int(45 + 20 * energy))
+        elif g in ("hiphop", "trap"):
+            add(36, base, ppq // 4, int(95 + 10 * energy))
+            if v != 1:
+                add(36, base + ppq + ppq // 2, ppq // 4, int(80 + 10 * energy))
+            add(38, base + 2 * ppq, ppq // 4, int(90 + 10 * energy))
+            hat_step = ppq // 4 if v == 2 else ppq // 2
+            for s in range(0, tpb, hat_step):
+                add(42, base + s, hat_step // 2, int(45 + 25 * energy))
         else:  # pop / rock / default
             add(36, base, ppq // 4, int(90 + 15 * energy))
-            add(36, base + 2 * ppq, ppq // 4, int(85 + 15 * energy))
+            kick2 = 2 * ppq if v != 1 else 2 * ppq + ppq // 2
+            add(36, base + kick2, ppq // 4, int(85 + 15 * energy))
             add(38, base + ppq, ppq // 4, int(88 + 12 * energy))
             add(38, base + 3 * ppq, ppq // 4, int(88 + 12 * energy))
             for s in range(0, tpb, ppq // 2):
@@ -369,12 +409,15 @@ def pad_notes_sectioned(
     energy: float,
     mask: list[bool],
     ppq: int = PPQ,
+    variant: int = 0,
 ) -> list[dict[str, Any]]:
     notes: list[dict[str, Any]] = []
     tpb = ppq * 4
     # One pad event per contiguous active run
     b = 0
     idx = 0
+    # Density: 0 = full runs, 1 = every other bar chunk, 2 = thinner velocity / shorter
+    dens = int(variant) % 3
     while b < bars:
         if not mask[b]:
             b += 1
@@ -382,16 +425,23 @@ def pad_notes_sectioned(
         start_b = b
         while b < bars and mask[b]:
             b += 1
+        if dens == 1 and (start_b % 2 == 1):
+            continue
         start = start_b * tpb
         length = (b - start_b) * tpb
-        for i, pc in enumerate([root, degrees[2], degrees[4]]):
+        if dens == 2:
+            length = max(tpb, length // 2)
+        pcs = [root, degrees[2], degrees[4]]
+        if dens == 2:
+            pcs = pcs[:2]
+        for i, pc in enumerate(pcs):
             notes.append(
                 _note(
                     f"nte.pad.{idx}.{i}",
                     48 + pc,
                     start,
                     length,
-                    int(35 + 20 * energy),
+                    int(35 + 20 * energy) - (5 if dens == 2 else 0),
                     3,
                 )
             )

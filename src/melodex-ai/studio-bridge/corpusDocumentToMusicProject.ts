@@ -63,18 +63,129 @@ function studioInstrumentFor(
   role: string,
   corpusInstrumentId: string | undefined,
 ): string | undefined {
-  const id = (corpusInstrumentId || '').toLowerCase();
-  if (id.includes('rhodes') || (id.includes('electric') && id.includes('piano'))) return 'rhodes';
-  if (id.includes('bass')) return 'electric_bass_finger';
+  const raw = (corpusInstrumentId || '').trim();
+  const id = raw.toLowerCase();
+
+  // Pass through known studio InstrumentIds (from plan hints / assemble)
+  const STUDIO_PASS_THROUGH = new Set([
+    'vinylkit',
+    'dustydrums',
+    'lofibreakbeat',
+    'trapkit',
+    'boombapkit',
+    'housekit',
+    'bigroomkit',
+    'jazzbrushkit',
+    'swingkit',
+    'rockkit',
+    'cinematicdrums',
+    '808drums',
+    'drum_lofi',
+    'drum_acoustic',
+    'drum_trap',
+    'drum_house',
+    'lofisubbass',
+    'warmtapebass',
+    '808bass',
+    'uprightbass',
+    'sawbass',
+    'reesebass',
+    'futurebass',
+    'bass_sub',
+    'bass_finger',
+    'bass_round',
+    'electric_bass_finger',
+    'rhodes',
+    'feltpiano',
+    'detunedpiano',
+    'grandpiano',
+    'jazzpiano',
+    'hiphopkeys',
+    'piano_neo',
+    'organ',
+    'harmonium',
+    'guitar_jazz',
+    'guitar_acoustic',
+    'guitar_muted',
+    'guitar_electric',
+    'leadelectricguitar',
+    'stringensemble',
+    'warmpad',
+    'tapepad',
+    'analogpad',
+    'darktrappad',
+    'vintagepad',
+    'sidechainpad',
+    'airypad',
+    'atmospad',
+    'darkpad',
+    'ambientpad',
+    'spacepad',
+    'shimmerpad',
+    'pad_warm',
+    'pad_glass',
+    'softlead',
+    'belllead',
+    'traplead',
+    'supersawlead',
+    'pluckylead',
+    'saxophone',
+    'trumpet',
+    'bansuriflute',
+    'sitar',
+  ]);
+
+  // Exact / case-preserving pass-through when raw matches a known id shape
+  if (raw && !raw.includes('instrument.') && !raw.includes(' ')) {
+    const compact = id.replace(/[\s_-]+/g, '');
+    for (const known of STUDIO_PASS_THROUGH) {
+      if (compact === known.replace(/_/g, '')) {
+        // Prefer original camelCase from assemble when provided
+        return raw;
+      }
+    }
+  }
+
+  if (id.includes('rhodes') || (id.includes('electric') && id.includes('piano'))) {
+    return 'rhodes';
+  }
+  if (id.includes('felt')) return 'feltPiano';
+  if (id.includes('detuned')) return 'detunedPiano';
+  if (id.includes('jazz') && id.includes('piano')) return 'jazzPiano';
+  if (id.includes('hiphop') && id.includes('key')) return 'hiphopKeys';
+  if (id.includes('lofi') && id.includes('sub')) return 'lofiSubBass';
+  if (id.includes('warm') && id.includes('tape') && id.includes('bass')) return 'warmTapeBass';
+  if (id.includes('808') && id.includes('bass')) return '808Bass';
+  if (id.includes('upright')) return 'uprightBass';
+  if (id.includes('saw') && id.includes('bass')) return 'sawBass';
+  if (id.includes('dusty')) return 'dustyDrums';
+  if (id.includes('vinyl')) return 'vinylKit';
+  if (id.includes('boom') && id.includes('bap')) return 'boomBapKit';
+  if (id.includes('trap') && id.includes('kit')) return 'trapKit';
+  if (id.includes('house') && id.includes('kit')) return 'houseKit';
+  if (id.includes('jazz') && id.includes('brush')) return 'jazzBrushKit';
+  if (id.includes('rock') && id.includes('kit')) return 'rockKit';
+  if (id.includes('cinematic') && id.includes('drum')) return 'cinematicDrums';
+  if (id.includes('tape') && id.includes('pad')) return 'tapePad';
+  if (id.includes('dark') && id.includes('trap') && id.includes('pad')) return 'darkTrapPad';
+  if (id.includes('sidechain')) return 'sidechainPad';
+  if (id.includes('soft') && id.includes('lead')) return 'softLead';
+  if (id.includes('bell')) return 'bellLead';
+  if (id.includes('supersaw')) return 'supersawLead';
+  if (id.includes('sax')) return 'saxophone';
+  if (id.includes('bass')) return 'bass_finger';
   if (id.includes('pad') || id.includes('new_age')) return 'warmPad';
   if (id.includes('lead') || id.includes('square')) return 'softLead';
-  if (id.includes('kit') || id.includes('percussion') || role === 'role.drums') return 'vinylKit';
+  if (id.includes('kit') || id.includes('percussion') || role === 'role.drums') {
+    // Genre-neutral default kit (not always vinyl)
+    return 'drum_acoustic';
+  }
   if (id.includes('piano') || id.includes('grand')) return 'grandPiano';
-  if (role === 'role.bass') return 'electric_bass_finger';
-  if (role === 'role.harmony') return 'rhodes';
+  if (role === 'role.bass') return 'bass_finger';
+  if (role === 'role.harmony') return 'grandPiano';
   if (role === 'role.pad') return 'warmPad';
   if (role === 'role.lead') return 'softLead';
-  if (role === 'role.drums') return 'vinylKit';
+  if (role === 'role.drums') return 'drum_acoustic';
   if (role === 'role.fx') return 'fx_4_atmosphere';
   return undefined;
 }

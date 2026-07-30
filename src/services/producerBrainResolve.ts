@@ -20,6 +20,21 @@ const PFM_PATH_MARKERS = [
   'project_foundation_v0',
 ];
 
+/** Experiment / corpus markers that indicate a trained PFM run (not harmony). */
+const PFM_EXPERIMENT_MARKERS = [
+  '/exp00',
+  'exp001_',
+  'exp002_',
+  'exp003_',
+  'exp004_',
+  'pop909_baseline',
+  'melody_events',
+  'melody_ownership',
+  'relative_onset',
+  'longer_context',
+  'melody_budget',
+];
+
 const CHECKPOINT_NAMES = [
   'best_validation_loss.pt',
   'last.pt',
@@ -43,7 +58,18 @@ export function isHarmonyCheckpointPath(path: string): boolean {
 export function looksLikePfmCheckpointPath(path: string): boolean {
   const lower = path.replace(/\\/g, '/').toLowerCase();
   if (isHarmonyCheckpointPath(path)) return false;
-  return PFM_PATH_MARKERS.some((m) => lower.includes(m));
+  if (PFM_PATH_MARKERS.some((m) => lower.includes(m))) return true;
+  return PFM_EXPERIMENT_MARKERS.some((m) => lower.includes(m));
+}
+
+export function isSmokeCheckpointPath(path: string): boolean {
+  const lower = path.replace(/\\/g, '/').toLowerCase();
+  return lower.includes('project_foundation_smoke') || lower.includes('/fixtures/');
+}
+
+export function isReleasedCheckpointPath(path: string): boolean {
+  const lower = path.replace(/\\/g, '/').toLowerCase();
+  return lower.includes('/project_foundation/released/') || lower.includes('/project_foundation/released\\');
 }
 
 /**
@@ -135,6 +161,29 @@ function pickCheckpointInDir(checkpointsDir: string): string | null {
   return null;
 }
 
+function checkpointMtimeMs(path: string): number {
+  try {
+    return statSync(path).mtimeMs;
+  } catch {
+    return 0;
+  }
+}
+
+function checkpointRankScore(path: string): number {
+  // Higher = better. Released wins; then experiments; then other PFM; smoke last.
+  let tier = 200;
+  if (isReleasedCheckpointPath(path)) tier = 1000;
+  else if (isSmokeCheckpointPath(path)) tier = 10;
+  else if (/exp00\d_/i.test(path) || path.includes('experiments')) tier = 800;
+  else if (looksLikePfmCheckpointPath(path)) tier = 400;
+
+  // Prefer best_validation_loss over last
+  const nameBonus = basename(path) === 'best_validation_loss.pt' ? 50 : 0;
+  // Newer checkpoints win within a tier
+  const mtime = checkpointMtimeMs(path);
+  return tier * 1e15 + nameBonus * 1e12 + mtime;
+}
+
 export interface ResolvePfmCheckpointResult {
   path: string | null;
   error?: string;
@@ -144,6 +193,9 @@ export interface ResolvePfmCheckpointResult {
 /**
  * Resolve a Project Foundation Model checkpoint only.
  * Never returns Harmony Transformer checkpoints.
+ *
+ * Preference order (after MELODEX_PFM_CHECKPOINT):
+ * released/ → newest experiment PFM → other PFM → smoke fixture last.
  */
 export function resolvePfmCheckpointPath(
   cwd: string = process.cwd(),
@@ -172,14 +224,14 @@ export function resolvePfmCheckpointPath(
 
   const searchRoots = [
     join(cwd, 'training', 'outputs', 'project_foundation'),
+    join(cwd, 'training', 'outputs', 'experiments'),
     join(cwd, 'training', 'outputs'),
     join(cwd, 'training', 'fixtures', 'project_foundation_smoke'),
     join(cwd, 'training', 'fixtures'),
   ];
 
-  // Prefer directories whose path looks like PFM
-  const preferred: string[] = [];
-  const secondary: string[] = [];
+  const candidates: string[] = [];
+  const seen = new Set<string>();
 
   for (const root of searchRoots) {
     if (!existsSync(root)) continue;
@@ -196,30 +248,33 @@ export function resolvePfmCheckpointPath(
         rejected.push(picked);
         continue;
       }
-      if (looksLikePfmCheckpointPath(picked) || looksLikePfmCheckpointPath(dir)) {
-        preferred.push(picked);
-      } else if (
-        dir.includes(`${join('fixtures', 'project_foundation')}`) ||
-        dir.includes('project_foundation_smoke')
-      ) {
-        preferred.push(picked);
-      } else {
-        // Skip ambiguous outputs/* that aren't marked PFM (avoids harmony_smoke)
+      const isPfm =
+        looksLikePfmCheckpointPath(picked) ||
+        looksLikePfmCheckpointPath(dir) ||
+        isSmokeCheckpointPath(picked);
+      if (!isPfm) {
         rejected.push(picked);
+        continue;
+      }
+      if (!seen.has(picked)) {
+        seen.add(picked);
+        candidates.push(picked);
       }
     }
   }
 
-  if (preferred.length > 0) {
-    return { path: preferred[0]!, rejected };
+  if (candidates.length === 0) {
+    return {
+      path: null,
+      error:
+        'No valid Project Foundation Model checkpoint found. ' +
+        'Install one with: python training/tools/install_pfm_checkpoint.py ' +
+        'or set MELODEX_PFM_CHECKPOINT to a PFM .pt file. ' +
+        'Harmony checkpoints are rejected.',
+      rejected,
+    };
   }
 
-  return {
-    path: null,
-    error:
-      'No valid Project Foundation Model checkpoint found. ' +
-      'Train with model=project_foundation or set MELODEX_PFM_CHECKPOINT to a PFM .pt file. ' +
-      'Harmony checkpoints are rejected.',
-    rejected,
-  };
+  candidates.sort((a, b) => checkpointRankScore(b) - checkpointRankScore(a));
+  return { path: candidates[0]!, rejected };
 }

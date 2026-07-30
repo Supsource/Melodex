@@ -31,10 +31,20 @@ describe('Producer Brain resolve', () => {
     ).toBe(false);
   });
 
-  it('accepts project_foundation paths', () => {
+  it('accepts project_foundation and experiment PFM paths', () => {
     expect(
       looksLikePfmCheckpointPath(
         '/x/training/fixtures/project_foundation_smoke/checkpoints/last.pt',
+      ),
+    ).toBe(true);
+    expect(
+      looksLikePfmCheckpointPath(
+        '/x/training/outputs/experiments/exp001_pop909_baseline/20260725T143320Z/checkpoints/best_validation_loss.pt',
+      ),
+    ).toBe(true);
+    expect(
+      looksLikePfmCheckpointPath(
+        '/x/training/outputs/project_foundation/released/checkpoints/best_validation_loss.pt',
       ),
     ).toBe(true);
   });
@@ -57,7 +67,16 @@ describe('Producer Brain resolve', () => {
         expect(isHarmonyCheckpointPath(result.path)).toBe(false);
         expect(result.path.includes('harmony_smoke')).toBe(false);
       }
-      // Prefer smoke fixture when present
+    } finally {
+      if (prev !== undefined) process.env.MELODEX_PFM_CHECKPOINT = prev;
+    }
+  });
+
+  it('prefers released or experiment checkpoints over smoke fixture', () => {
+    const prev = process.env.MELODEX_PFM_CHECKPOINT;
+    delete process.env.MELODEX_PFM_CHECKPOINT;
+    try {
+      const result = resolvePfmCheckpointPath(ROOT);
       const smoke = join(
         ROOT,
         'training',
@@ -66,8 +85,33 @@ describe('Producer Brain resolve', () => {
         'checkpoints',
         'last.pt',
       );
-      if (existsSync(smoke)) {
-        expect(result.path).toBe(smoke);
+      const released = join(
+        ROOT,
+        'training',
+        'outputs',
+        'project_foundation',
+        'released',
+        'checkpoints',
+        'best_validation_loss.pt',
+      );
+      const exp001 = join(
+        ROOT,
+        'training',
+        'outputs',
+        'experiments',
+        'exp001_pop909_baseline',
+        '20260725T143320Z',
+        'checkpoints',
+        'best_validation_loss.pt',
+      );
+      if (!result.path) return;
+      if (existsSync(released) || existsSync(exp001)) {
+        expect(result.path).not.toBe(smoke);
+        expect(
+          result.path.includes('released') ||
+            result.path.includes('experiments') ||
+            result.path.includes('exp00'),
+        ).toBe(true);
       }
     } finally {
       if (prev !== undefined) process.env.MELODEX_PFM_CHECKPOINT = prev;

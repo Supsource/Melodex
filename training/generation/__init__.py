@@ -36,6 +36,7 @@ def generate_project(
     device: str | torch.device | None = None,
     production_plan: dict[str, Any] | None = None,
     melody_note_budget: int | None = None,
+    seed: int | None = None,
 ) -> dict[str, Any]:
     """
     End-to-end: structured request or ProductionPlan → CorpusDocument JSON.
@@ -44,7 +45,14 @@ def generate_project(
 
     ``melody_note_budget`` overrides the default densified lead note count
     ``max(8, min(32, bars * 3))``. Pass an explicit int for inference experiments.
+
+    ``seed`` seeds torch RNG and arrangement recipe variants for run-to-run diversity.
     """
+    if seed is not None:
+        torch.manual_seed(int(seed) & 0xFFFFFFFF)
+        if torch.cuda.is_available():
+            torch.cuda.manual_seed_all(int(seed) & 0xFFFFFFFF)
+
     plan = production_plan
     if plan is None and isinstance(request, dict) and (
         "schemaVersion" in request or "tempoBpm" in request or "harmony" in request
@@ -120,6 +128,7 @@ def generate_project(
         production_plan=plan,
         melody_type_ids=melody_type_ids or None,
         bass_type_ids=bass_type_ids or None,
+        arrangement_seed=seed,
     )
     pf = document.setdefault("extensions", {}).setdefault("projectFoundation", {})
     pf["assembledTypeIds"] = encode_minimal_type_ids(document)
@@ -128,6 +137,9 @@ def generate_project(
         if melody_note_budget is not None
         else max(8, min(32, req.bars * 3))
     )
+    if seed is not None:
+        pf["generationSeed"] = int(seed)
+    pf["temperature"] = float(temperature)
     if plan is not None:
         pf["productionPlan"] = {
             "schemaVersion": plan.get("schemaVersion"),
