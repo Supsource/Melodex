@@ -1,5 +1,7 @@
 # Phase 6 — Explicitly deferred (not MVP)
 
+See [`roadmap-gap-analysis.md`](roadmap-gap-analysis.md) for the full phased plan (Phases 1–4) and when to revisit these items.
+
 These remain out of the keepable AI-native DAW MVP:
 
 - VST/AU plugin host sidecar

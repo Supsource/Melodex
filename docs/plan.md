@@ -4,7 +4,9 @@
 **Goal:** Build a functional MVP in 6–8 weeks using Cursor  
 **MVP Definition:** A desktop app where users can type natural language prompts to generate and semantically edit multitrack MIDI-based music projects with real-time preview and export.
 
-Last Updated: May 30, 2026
+Last Updated: August 21, 2026
+
+**See also:** [`roadmap-gap-analysis.md`](roadmap-gap-analysis.md) (FL Studio gap analysis & phased roadmap) · [`comparison-fl-studio.md`](comparison-fl-studio.md)
 
 ## 1. Project Vision & Philosophy
 
