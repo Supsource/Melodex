@@ -1,7 +1,6 @@
 import { generateSongFromIntent } from '../generator/SongGenerator';
 import { genSongToMusicProject } from './adapter';
 import { buildSongIntent } from '../song-brain/SongBrain';
-import type { SongIntent } from '../types';
 import { buildFullSongHarmonicPlan } from '../harmony/HarmonicArchitect';
 import { interpretNaturalLanguage, applyPatchToIntent } from '../patch/PatchEngine';
 import { buildArrangementPlan, getActiveTracksForSection } from '../arrangement/ArrangementEngine';
@@ -12,7 +11,130 @@ import { generateBassLine } from '../generator/BassLine';
 import { generateChordVoicing } from '../generator/ChordVoicer';
 import { generateTexturePad } from '../generator/TexturePad';
 import { generateSectionPhrases, buildMotifSignature, phrasesToNotes } from '../melody/MelodyArchitect';
-import type { GenNote, GenClip, GenSong, SectionHarmonyPlan } from '../types';
+import type { SongIntent, GenNote, GenClip, GenSong, SectionHarmonyPlan } from '../types';
+import type { SectionIntent, InstrumentRole } from '../types/song';
+import type { TrackType } from '../../common/types';
+
+export type GenerationRole = InstrumentRole['role'];
+
+/** Map Melodex track types onto core-music generation roles. */
+export function trackTypeToGenerationRole(trackType: string): GenerationRole {
+  switch (trackType as TrackType) {
+    case 'drums':
+    case 'kick':
+    case 'snare':
+    case 'hihat':
+    case 'percussion':
+      return 'rhythm';
+    case 'bass':
+    case 'sub_bass':
+    case 'synth_bass':
+      return 'bass';
+    case 'piano':
+    case 'guitar':
+    case 'acoustic_guitar':
+    case 'electric_guitar':
+    case 'strings':
+    case 'organ':
+    case 'violin':
+    case 'cello':
+      return 'harmony';
+    case 'lead':
+    case 'vocals':
+      return 'melody';
+    case 'pads':
+    case 'ambient':
+    case 'ambient_pad':
+    case 'synth':
+    case 'fx':
+    default:
+      return 'texture';
+  }
+}
+
+export interface GenerateClipsForProjectTrackParams {
+  intent: SongIntent;
+  track: { id: string; type: string };
+  section: { id: string; type: string; startBar: number; length: number };
+  densityMultiplier?: number;
+  seed?: string | number;
+}
+
+function resolveIntentSection(
+  intent: SongIntent,
+  section: GenerateClipsForProjectTrackParams['section']
+): SectionIntent | undefined {
+  return intent.sections.find((entry) => entry.id === section.id)
+    ?? intent.sections.find((entry) => entry.type === section.type)
+    ?? intent.sections.find((entry) => (
+      section.startBar >= entry.startBar && section.startBar < entry.startBar + entry.length
+    ));
+}
+
+/** Generate MIDI clips for an existing project track/section using the core-music pipeline. */
+export function generateClipsForProjectTrack(params: GenerateClipsForProjectTrackParams): GenClip[] {
+  const token = createGenToken(String(params.seed ?? `${params.track.id}:${params.section.id}`));
+  const intentSection = resolveIntentSection(params.intent, params.section);
+  if (!intentSection) {
+    return [];
+  }
+
+  const harmonicPlans = buildFullSongHarmonicPlan(params.intent, token);
+  const harmonicPlan = harmonicPlans.find((plan) => plan.sectionId === intentSection.id) ?? harmonicPlans[0];
+  if (!harmonicPlan) {
+    return [];
+  }
+
+  const role = trackTypeToGenerationRole(params.track.type);
+  const generationSection: SectionIntent = {
+    ...intentSection,
+    id: params.section.id,
+    type: params.section.type as SectionIntent['type'],
+    startBar: params.section.startBar,
+    length: params.section.length,
+  };
+
+  const generationTrack = {
+    id: params.track.id,
+    channel: 0,
+    octave: role === 'bass' ? 2 : role === 'melody' ? 4 : 3,
+    densityMultiplier: params.densityMultiplier ?? 1,
+  };
+
+  let notes = generateNotesForRole(role, generationSection, params.intent, harmonicPlan, generationTrack, token);
+  if (notes.length === 0) {
+    return [];
+  }
+
+  const humanized = applySectionHumanization(
+    notes,
+    generationSection.energy,
+    generationSection.startBar,
+    `${token}:human-${generationSection.id}-${params.track.id}`,
+    params.intent.genre,
+    role,
+  );
+  notes = notes.map((note, index) => ({
+    ...note,
+    startBeat: humanized[index]?.startBeat ?? note.startBeat,
+    duration: humanized[index]?.duration ?? note.duration,
+    velocity: humanized[index]?.velocity ?? note.velocity,
+  }));
+
+  const offsetNotes = notes.map((note) => ({
+    ...note,
+    startBeat: note.startBeat + (params.section.startBar - 1) * 4,
+  })).sort((left, right) => left.startBeat - right.startBeat);
+
+  return [{
+    trackId: params.track.id,
+    sectionId: params.section.id,
+    startBar: params.section.startBar,
+    length: params.section.length,
+    notes: offsetNotes,
+    type: 'midi',
+  }];
+}
 
 export interface GenerateSongParams {
   tempo: number;

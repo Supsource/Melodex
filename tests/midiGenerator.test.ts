@@ -2,12 +2,13 @@ import { describe, expect, it } from 'vitest';
 
 import { buildSongIntent } from '../src/core-music/song-brain/SongBrain';
 import { generateSong } from '../src/core-music/generator/SongGenerator';
-import { generateSongFromParams, generateTrackRange, regenerateFromIntent } from '../src/core-music/bridge/generationService';
+import { generateSongFromParams, generateTrackRange, regenerateFromIntent, generateClipsForProjectTrack } from '../src/core-music/bridge/generationService';
 import { genSongToMusicProject } from '../src/core-music/bridge/adapter';
 import { buildFullSongHarmonicPlan } from '../src/core-music/harmony/HarmonicArchitect';
 import { generateSectionPhrases, buildMotifSignature, phrasesToNotes } from '../src/core-music/melody/MelodyArchitect';
-import { generateMidiPatch, applyMidiPatchWithStats } from '../src/services/midiGenerator';
-import type { MidiNoteEvent, Track } from '../src/common/types';
+import { generateMidiPatch, applyMidiPatchWithStats, generateAddedInstrumentClips } from '../src/services/midiGenerator';
+import type { MidiNoteEvent, MusicProject, Track } from '../src/common/types';
+import { getTrackClips } from '../src/common/tracks';
 
 describe('SongBrain', () => {
   it('builds a SongIntent with sections', () => {
@@ -207,6 +208,71 @@ describe('MIDI patch system', () => {
     });
     expect(patch.operations.some(op => op.type === 'change_velocity')).toBe(true);
     expect(patch.operations.some(op => op.type === 'change_density')).toBe(true);
+  });
+
+  it('generateClipsForProjectTrack creates bass notes for a verse section', () => {
+    const intent = buildSongIntent({ tempo: 85, key: 'A Minor', genre: 'lofi', mood: 'chill', seed: 42 });
+    const track: Track = {
+      id: 'bass-1',
+      name: 'Bass',
+      type: 'bass',
+      clips: [],
+      color: '#58d5ff',
+      volume: -4,
+      pan: 0,
+      muted: false,
+      solo: false,
+    };
+    const clips = generateClipsForProjectTrack({
+      intent,
+      track,
+      section: { id: 'verse-1', type: 'verse', startBar: 5, length: 8 },
+      seed: 'test-bass-verse',
+    });
+    expect(clips.length).toBeGreaterThan(0);
+    expect(clips[0]?.notes.length).toBeGreaterThan(0);
+  });
+
+  it('generateAddedInstrumentClips merges generated clips into a project track', () => {
+    const project: MusicProject = {
+      id: 'proj-1',
+      name: 'Test',
+      bpm: 85,
+      key: 'A Minor',
+      timeSignature: '4/4',
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+      durationBars: 32,
+      arrangement: [
+        { id: 'section-1-intro', type: 'intro', startBar: 1, length: 4 },
+        { id: 'section-2-verse', type: 'verse', startBar: 5, length: 8 },
+      ],
+      tracks: [{
+        id: 'bass-1',
+        name: 'Lofi Sub Bass',
+        type: 'bass',
+        clips: [],
+        color: '#58d5ff',
+        volume: -4,
+        pan: 0,
+        muted: false,
+        solo: false,
+      }],
+      metadata: { style: 'lofi', mood: 'chill' },
+    };
+
+    const result = generateAddedInstrumentClips(
+      project,
+      project.tracks[0]!,
+      [project.arrangement[1]!],
+      { generationToken: 'add-bass-verse' }
+    );
+
+    const bass = result.tracks.find((entry) => entry.id === 'bass-1');
+    const clips = bass ? getTrackClips(bass) : [];
+    expect(clips.length).toBeGreaterThan(0);
+    expect(clips.reduce((total, clip) => total + clip.notes.length, 0)).toBeGreaterThan(0);
+    expect(result.metadata.coreMusicIntent).toBeTruthy();
   });
 });
 

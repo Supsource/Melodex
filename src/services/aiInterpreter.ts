@@ -14,6 +14,11 @@ import type {
 } from '../common/types';
 import { isEditingPrompt, isExplicitNewSongPrompt } from '../musicEngine/actionValidator';
 import { validateAndExpandMusicPlansActions } from './musicPlan';
+import {
+  humanizeLabel,
+  normalizeInstrumentActionParameters,
+  resolveTrackReferenceFromParameters,
+} from '../musicEngine/trackReference';
 
 const GEMINI_MODELS = ['gemini-2.5-flash', 'gemini-2.5-flash-lite'] as const;
 const ANTHROPIC_MODEL = 'claude-3-5-haiku-latest';
@@ -849,14 +854,6 @@ function buildPromptContext(prompt: string, currentProject: MusicProject): strin
   });
 }
 
-function humanizeLabel(value: string): string {
-  return value
-    .replace(/[_-]+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .replace(/\b\w/g, (char) => char.toUpperCase());
-}
-
 function uniqueStrings(values: Array<string | undefined>): string[] {
   return [...new Set(values.map((value) => value?.trim()).filter((value): value is string => Boolean(value)))];
 }
@@ -878,12 +875,18 @@ function barsForSection(project: MusicProject, section: ArrangementSection): num
 }
 
 function trackLabelFromParameters(parameters: Record<string, JsonValue>): string | undefined {
+  const resolved = resolveTrackReferenceFromParameters(parameters as Record<string, unknown>);
+
   if (typeof parameters.trackName === 'string' && parameters.trackName.trim().length > 0) {
     return parameters.trackName.trim();
   }
 
-  if (typeof parameters.trackType === 'string' && parameters.trackType.trim().length > 0) {
-    return humanizeLabel(parameters.trackType);
+  if (resolved.displayName) {
+    return resolved.displayName;
+  }
+
+  if (resolved.trackType !== 'other') {
+    return humanizeLabel(resolved.trackType);
   }
 
   return undefined;
@@ -1004,17 +1007,24 @@ function normalizeParsedResponse(
   currentProject: MusicProject
 ): AIResponse {
   const actions: MusicAction[] = parsed.actions.map((action) => {
+    const rawParameters = {
+      ...(action.parameters as Record<string, JsonValue>),
+      ...(!Array.isArray(action.parameters.chordProgression) && Array.isArray(action.parameters.progression)
+        ? { chordProgression: action.parameters.progression as JsonValue[] }
+        : {}),
+      ...(!Array.isArray(action.parameters.progression) && Array.isArray(action.parameters.chordProgression)
+        ? { progression: action.parameters.chordProgression as JsonValue[] }
+        : {})
+    };
+    const parameters = (
+      action.type === 'add_instrument' || action.type === 'adjust_track'
+    )
+      ? normalizeInstrumentActionParameters(rawParameters as Record<string, unknown>) as Record<string, JsonValue>
+      : rawParameters;
+
     const normalizedAction: MusicAction = {
       type: action.type,
-      parameters: {
-        ...(action.parameters as Record<string, JsonValue>),
-        ...(!Array.isArray(action.parameters.chordProgression) && Array.isArray(action.parameters.progression)
-          ? { chordProgression: action.parameters.progression as JsonValue[] }
-          : {}),
-        ...(!Array.isArray(action.parameters.progression) && Array.isArray(action.parameters.chordProgression)
-          ? { progression: action.parameters.chordProgression as JsonValue[] }
-          : {})
-      },
+      parameters,
       ...(action.reasoning ? { reasoning: action.reasoning } : {})
     };
     

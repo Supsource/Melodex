@@ -7,12 +7,17 @@
  * - applyMidiPatchWithStats → applies patch ops to existing clip notes
  */
 
-import type { MusicProject, MusicStyle, MidiNoteEvent, Track, Clip } from '../common/types';
-import { rebaseNoteTicksToClip } from '../common/clips';
-import { generateSongFromParams, generateTrackRange, regenerateFromIntent, type GenerateTrackRangeParams } from '../core-music/bridge/generationService';
-import { genSongToMusicProject } from '../core-music/bridge/adapter';
+import type { MusicProject, MusicStyle, MidiNoteEvent, Track, Section, JsonValue } from '../common/types';
+import { rebaseNoteTicksToClip, syncClipFields } from '../common/clips';
+import {
+  generateSongFromParams,
+  regenerateFromIntent,
+  generateClipsForProjectTrack,
+} from '../core-music/bridge/generationService';
 import { buildSongIntent } from '../core-music/song-brain/SongBrain';
-import type { SongIntent } from '../core-music/types';
+import type { SongIntent, GenNote } from '../core-music/types';
+import { deterministicInt } from '../core-music/prng';
+import { getTrackClips, setTrackClips } from '../common/tracks';
 
 export interface GenerateMidiOptions {
   seed?: number | undefined;
@@ -91,6 +96,106 @@ function mergeGeneratedClipsIntoProject(
         midiData: { ...(track.midiData ?? {}), clips: merged },
       };
     }),
+  };
+}
+
+function buildIntentFromProject(project: MusicProject, options: GenerateMidiOptions): SongIntent {
+  const stored = getStoredIntent(project);
+  if (stored) {
+    return stored;
+  }
+
+  const style = options.style ?? resolveStyle(project);
+  const mood = options.mood ?? resolveMood(project);
+  const seedToken = options.generationToken ?? `${project.id}:${project.updatedAt ?? project.createdAt}`;
+
+  return buildSongIntent({
+    tempo: project.bpm,
+    key: project.key,
+    genre: style,
+    mood,
+    seed: deterministicInt(seedToken, 1, 999999),
+    durationBars: options.durationBars ?? project.durationBars,
+  });
+}
+
+function genNoteToMidiEvent(note: GenNote, clipStartBar: number, channel: number): MidiNoteEvent {
+  const clipLocalBeat = note.startBeat - (clipStartBar - 1) * 4;
+  return {
+    id: note.id ?? crypto.randomUUID().slice(0, 16),
+    pitch: note.pitch,
+    midi: note.pitch,
+    startTick: 0,
+    durationTicks: 1,
+    velocity: Math.max(1, Math.min(127, Math.round(note.velocity * 127))),
+    channel: note.channel ?? channel,
+    time: clipLocalBeat / 4,
+    duration: note.duration / 4,
+  };
+}
+
+/** Generate and merge clips for a newly added instrument via the core-music pipeline. */
+export function generateAddedInstrumentClips(
+  project: MusicProject,
+  track: Track,
+  sections: Section[],
+  options: GenerateMidiOptions = {}
+): MusicProject {
+  const intent = buildIntentFromProject(project, options);
+  const densityMultiplier = typeof options.noteDensity === 'number' ? options.noteDensity : undefined;
+  let nextClips = [...getTrackClips(track)];
+
+  for (const section of sections) {
+    const generated = generateClipsForProjectTrack({
+      intent,
+      track,
+      section: {
+        id: section.id,
+        type: section.type,
+        startBar: section.startBar,
+        length: section.length,
+      },
+      ...(densityMultiplier !== undefined ? { densityMultiplier } : {}),
+      seed: options.generationToken ?? `${track.id}:${section.id}`,
+    });
+
+    for (const genClip of generated) {
+      const notes = genClip.notes
+        .map((note) => genNoteToMidiEvent(note, genClip.startBar, 0))
+        .map((note) => rebaseNoteTicksToClip(note, genClip.startBar));
+      const existing = nextClips.find((clip) => clip.sectionId === section.id);
+      const patchedClip = syncClipFields({
+        ...(existing ?? {
+          id: crypto.randomUUID(),
+          trackId: track.id,
+          sectionId: section.id,
+          startBar: section.startBar,
+          section: section.type,
+          pattern: `generated-${section.type}-${track.type}`,
+        }),
+        trackId: track.id,
+        sectionId: section.id,
+        startBar: section.startBar,
+        section: section.type,
+        length: section.length,
+        pattern: existing?.pattern ?? `generated-${section.type}-${track.type}`,
+        notes,
+        updatedAt: new Date().toISOString(),
+      });
+      nextClips = nextClips
+        .filter((clip) => clip.id !== existing?.id)
+        .concat(patchedClip);
+    }
+  }
+
+  const updatedTrack = setTrackClips(track, nextClips.sort((left, right) => left.startBar - right.startBar));
+  return {
+    ...project,
+    metadata: {
+      ...(project.metadata ?? {}),
+      coreMusicIntent: intent as unknown as JsonValue,
+    },
+    tracks: project.tracks.map((candidate) => (candidate.id === updatedTrack.id ? updatedTrack : candidate)),
   };
 }
 
@@ -406,42 +511,11 @@ export function generateMidiPatch(input: GenerateMidiPatchInput): GenerateMidiPa
   if (Math.abs(velocityDelta) >= 0.001) operations.push({ type: 'change_velocity', delta: velocityDelta });
   if (Math.abs(densityDelta) >= 0.001) operations.push({ type: 'change_density', percent: densityDelta });
 
-  if (existingNotes.length === 0) {
-    const storedIntent = track.midiData ? getStoredIntentFromTrackMeta(track) : null;
-    if (storedIntent) {
-      const clips = generateTrackRange({
-        intent: storedIntent,
-        trackId: track.id,
-        startBar: section.barStart,
-        lengthBars: section.barLength,
-      });
-      const generated = clips.flatMap((c) => c.notes.map((n) => ({
-        id: n.id ?? crypto.randomUUID().slice(0, 16),
-        pitch: n.pitch,
-        midi: n.pitch,
-        startTick: 0,
-        durationTicks: 1,
-        velocity: Math.max(1, Math.min(127, Math.round(n.velocity * 127))),
-        channel: n.channel ?? 0,
-        time: n.startBeat / 4,
-        duration: n.duration / 4,
-      } as MidiNoteEvent)));
-      if (generated.length > 0) {
-        operations.push({ type: 'add_notes', notes: generated });
-      }
-    }
-  }
-
   const primaryOp = existingNotes.length === 0
     ? 'add_notes'
     : Math.abs(velocityDelta) >= Math.abs(densityDelta) ? 'change_velocity' : 'change_density';
 
   return { operations, operation: primaryOp, barsModified: section.barLength };
-}
-
-function getStoredIntentFromTrackMeta(_track: Track): SongIntent | null {
-  // Intent is stored at project level; will be resolved by caller
-  return null;
 }
 
 export function applyMidiPatchWithStats(

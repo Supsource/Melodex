@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { validateActions } from '../../musicEngine/actionValidator';
+import { resolveTrackReferenceFromParameters } from '../../musicEngine/trackReference';
 
 import { defaultInstrumentForTrackType } from '@common/audio';
 import { syncClipFields } from '@common/clips';
@@ -259,13 +260,18 @@ function barsForSection(project: MusicProject, section: ArrangementSection): num
 
 function trackLabelFromAction(action: MusicAction): string | undefined {
   const parameters = action.parameters as Record<string, unknown>;
+  const resolved = resolveTrackReferenceFromParameters(parameters);
 
   if (typeof parameters.trackName === 'string' && parameters.trackName.trim().length > 0) {
     return parameters.trackName.trim();
   }
 
-  if (typeof parameters.trackType === 'string' && parameters.trackType.trim().length > 0) {
-    return humanizeLabel(parameters.trackType);
+  if (resolved.displayName) {
+    return resolved.displayName;
+  }
+
+  if (resolved.trackType !== 'other') {
+    return humanizeLabel(resolved.trackType);
   }
 
   return undefined;
