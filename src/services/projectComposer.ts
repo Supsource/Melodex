@@ -3,7 +3,14 @@ import { shiftClipNotes, syncClipFields } from '../common/clips';
 import { arrangementFromUnknown, ensureProjectArrangement, getClipLength } from '../common/project';
 import { cleanupProjectTracks, getTrackClips, setTrackClips, syncProjectTracks } from '../common/tracks';
 import type { ArrangementSection, AudioInstrumentId, JsonValue, MusicAction, MusicProject, MusicStyle, Section, Track, TrackMidiData, TrackType } from '../common/types';
-import { applyMidiPatchWithStats, ensureArrangement, generateMidiPatch, generateProjectMidi } from './midiGenerator';
+import { applyMidiPatchWithStats, ensureArrangement, generateAddedInstrumentClips, generateMidiPatch, generateProjectMidi } from './midiGenerator';
+import {
+  humanizeLabel,
+  inferTrackRole,
+  normalizeTrackType,
+  resolveTrackReferenceFromParameters,
+  resolveTrackTarget,
+} from '../musicEngine/trackReference';
 import { coreStyleFor, createGenerationToken, pickStyleInstruments, type SelectedInstrument } from '../musicEngine/generationVariation';
 import { applyGmCatalogToTrackPlans } from '../composition/instrumentSelector';
 import { orchestrateTracks, type TrackPlan } from '../music/trackOrchestrator';
@@ -276,64 +283,7 @@ function convertTrackTypeToInstrument(trackType: string, style: MusicStyle, seed
   };
 }
 
-const INSTRUMENT_NAME_MAP: Record<string, { trackType: TrackType; name: string }> = {
-  tabla: { trackType: 'percussion', name: 'Tabla' },
-  dholak: { trackType: 'percussion', name: 'Dholak' },
-  sitar: { trackType: 'lead', name: 'Sitar' },
-  sarangi: { trackType: 'strings', name: 'Sarangi' },
-  bansuri: { trackType: 'lead', name: 'Bansuri' },
-  tanpura: { trackType: 'ambient', name: 'Tanpura' },
-  harmonium: { trackType: 'piano', name: 'Harmonium' },
-  shehnai: { trackType: 'lead', name: 'Shehnai' },
-  guitar: { trackType: 'guitar', name: 'Guitar' },
-  acoustic_guitar: { trackType: 'acoustic_guitar', name: 'Acoustic Guitar' },
-  electric_guitar: { trackType: 'electric_guitar', name: 'Electric Guitar' },
-  piano: { trackType: 'piano', name: 'Piano' },
-  rhodes: { trackType: 'piano', name: 'Rhodes' },
-  synth: { trackType: 'synth', name: 'Synth' },
-  pad: { trackType: 'pads', name: 'Pads' },
-  pads: { trackType: 'pads', name: 'Pads' },
-  strings: { trackType: 'strings', name: 'Strings' },
-  violin: { trackType: 'violin', name: 'Violin' },
-  cello: { trackType: 'cello', name: 'Cello' },
-  flute: { trackType: 'lead', name: 'Flute' },
-  brass: { trackType: 'lead', name: 'Brass' },
-  sax: { trackType: 'lead', name: 'Saxophone' },
-  saxophone: { trackType: 'lead', name: 'Saxophone' },
-  lead: { trackType: 'lead', name: 'Lead' },
-  pluck: { trackType: 'pluck', name: 'Pluck' },
-  organ: { trackType: 'organ', name: 'Organ' },
-  bass: { trackType: 'bass', name: 'Bass' },
-  drums: { trackType: 'drums', name: 'Drums' },
-  percussion: { trackType: 'percussion', name: 'Percussion' },
-  ambient: { trackType: 'ambient', name: 'Ambient' },
-  fx: { trackType: 'fx', name: 'FX' },
-  vocals: { trackType: 'vocals', name: 'Vocals' }
-};
-
-export function inferTrackRole(instrument: string): { trackType: TrackType; name: string } {
-  const lowered = instrument.toLowerCase().replace(/[_-]/g, ' ');
-  const exactMatch = INSTRUMENT_NAME_MAP[lowered.replace(/\s+/g, '_')];
-  if (exactMatch) {
-    return exactMatch;
-  }
-
-  for (const [key, value] of Object.entries(INSTRUMENT_NAME_MAP)) {
-    if (lowered.includes(key.replace(/_/g, ' '))) {
-      return value;
-    }
-  }
-
-  return { trackType: normalizeTrackType(instrument), name: humanizeLabel(instrument) };
-}
-
-export function humanizeLabel(value: string): string {
-  return value
-    .replace(/[_-]+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .replace(/\b\w/g, (char) => char.toUpperCase());
-}
+export { humanizeLabel, inferTrackRole } from '../musicEngine/trackReference';
 
 function normalizeStyle(value: unknown): MusicStyle {
   if (typeof value !== 'string') {
@@ -446,38 +396,6 @@ function duplicateSectionContent(project: MusicProject, sourceSection: Section, 
       ? setTrackClips(track, [...getTrackClips(track), ...duplicatedClips].sort((a, b) => a.startBar - b.startBar))
       : track;
   });
-}
-
-function normalizeTrackType(value: unknown): TrackType {
-  if (typeof value !== 'string') {
-    return 'other';
-  }
-
-  const lowered = value.toLowerCase();
-  if (lowered.includes('electric guitar')) return 'electric_guitar';
-  if (lowered.includes('acoustic guitar')) return 'acoustic_guitar';
-  if (lowered.includes('bass guitar')) return 'bass';
-  if (lowered.includes('drum') || lowered.includes('beat')) return 'drums';
-  if (lowered.includes('perc') || lowered.includes('shaker') || lowered.includes('rim') || lowered.includes('tamb')) return 'percussion';
-  if (lowered.includes('tabla') || lowered.includes('dholak') || lowered.includes('dhol')) return 'percussion';
-  if (lowered.includes('bass')) return 'bass';
-  if (lowered.includes('violin')) return 'violin';
-  if (lowered.includes('cello')) return 'cello';
-  if (lowered.includes('organ')) return 'organ';
-  if (lowered.includes('harmonium')) return 'piano';
-  if (lowered.includes('pluck')) return 'pluck';
-  if (lowered.includes('piano') || lowered.includes('key') || lowered.includes('chord') || lowered.includes('rhodes') || lowered.includes('wurlitzer')) return 'piano';
-  if (lowered.includes('pad')) return 'pads';
-  if (lowered.includes('lead') || lowered.includes('melody') || lowered.includes('hook')) return 'lead';
-  if (lowered.includes('guitar') || lowered.includes('strum') || lowered.includes('pluck')) return 'guitar';
-  if (lowered.includes('sitar') || lowered.includes('bansuri') || lowered.includes('shehnai') || lowered.includes('sarangi')) return 'lead';
-  if (lowered.includes('string')) return 'strings';
-  if (lowered.includes('ambient') || lowered.includes('atmos') || lowered.includes('drone') || lowered.includes('tanpura')) return 'ambient';
-  if (lowered.includes('vocal')) return 'vocals';
-  if (lowered.includes('fx') || lowered.includes('texture')) return 'fx';
-  if (lowered.includes('synth')) return 'synth';
-  if (lowered.includes('flute') || lowered.includes('sax') || lowered.includes('brass')) return 'lead';
-  return 'other';
 }
 
 function trackMatchesType(existing: TrackType, requested: TrackType): boolean {
@@ -1390,12 +1308,15 @@ function findTrack(project: MusicProject, target: unknown): Track | undefined {
     }
   }
 
-  const type = normalizeTrackType(target);
-  const stringTarget = String(target).toLowerCase();
-  return project.tracks.find((track) => 
-    track.name.toLowerCase() === stringTarget || 
-    trackMatchesType(track.type, type)
-  );
+  const { trackType, displayName } = resolveTrackTarget(target);
+  if (displayName) {
+    const byName = project.tracks.find((track) => track.name.toLowerCase() === displayName.toLowerCase());
+    if (byName) {
+      return byName;
+    }
+  }
+
+  return project.tracks.find((track) => trackMatchesType(track.type, trackType));
 }
 
 function ensureTrack(
@@ -1410,16 +1331,20 @@ function ensureTrack(
     return existing;
   }
 
-  const type = normalizeTrackType(target);
-  
-  if (instrumentName) {
-    const byName = project.tracks.find(t => t.name.toLowerCase() === instrumentName.toLowerCase());
+  const { trackType, displayName, instrumentHint } = resolveTrackTarget(target);
+  const resolvedName = instrumentName ?? displayName ?? humanizeLabel(trackType);
+
+  if (resolvedName) {
+    const byName = project.tracks.find((t) => t.name.toLowerCase() === resolvedName.toLowerCase());
     if (byName) {
       return byName;
     }
   }
 
-  const nextTrack = createTrackWithName(project, type, instrumentName ?? humanizeLabel(String(target)), style);
+  const nextTrack = createTrackWithName(project, trackType, resolvedName, style);
+  if (instrumentHint && !nextTrack.instrumentId) {
+    nextTrack.instrumentId = instrumentHint as AudioInstrumentId;
+  }
   return nextTrack;
 }
 
@@ -1737,6 +1662,9 @@ function applyPendingEdits(
           ...edit.parameters,
           addInstrument: edit.type === 'add_instrument',
           key: nextProject.key,
+          bpm: nextProject.bpm,
+          style: projectState.style,
+          mood: projectState.mood,
           progression: resolveTrackProgression(track, nextProject, projectState),
           timeSignature: nextProject.timeSignature
         };
@@ -1831,6 +1759,7 @@ export function applyActionsToProject(
   const targetTrackIds = new Set<string>();
   const targetSections = new Set<ArrangementSection>();
   const pendingEdits: PendingEditAction[] = [];
+  const addInstrumentTargets: Array<{ trackId: string; sections: Section[] }> = [];
   let regenerateAll = false;
   let projectState = stateFromProject(nextProject);
   const beforeDrumTrack = findTrack(project, 'drums');
@@ -2057,15 +1986,26 @@ export function applyActionsToProject(
         break;
       }
       case 'add_instrument': {
-        const track = ensureTrack(nextProject, parameters.trackType ?? parameters.instrument, projectState.style);
+        const resolved = resolveTrackReferenceFromParameters(parameters);
+        const track = ensureTrack(
+          nextProject,
+          parameters.trackType ?? parameters.instrument ?? parameters.trackName,
+          projectState.style,
+          resolved.displayName
+        );
         if (typeof parameters.trackName === 'string' && parameters.trackName.trim().length > 0) {
           track.name = parameters.trackName;
+        } else if (resolved.displayName) {
+          track.name = resolved.displayName;
+        }
+        if (resolved.instrumentHint && !track.instrumentId) {
+          track.instrumentId = resolved.instrumentHint as AudioInstrumentId;
         }
         const trackState = applyActionToState(stateFromTrack(track, projectState), parameters, track.type);
         persistStateIntoTrack(track, trackState);
-        pendingEdits.push({
-          type: 'add_instrument',
-          parameters
+        addInstrumentTargets.push({
+          trackId: track.id,
+          sections: resolveEditSections(nextProject, parameters),
         });
         break;
       }
@@ -2144,7 +2084,33 @@ export function applyActionsToProject(
     })
     : normalizedProject;
 
-  const editedProject = applyPendingEdits(baseProject, pendingEdits, projectState);
+  const generationOptions = {
+    style: projectState.style,
+    mood: projectState.mood,
+    harmonicStyle: projectState.harmonicStyle,
+    intensity: projectState.intensity,
+    noteDensity: projectState.noteDensity,
+    drumComplexity: projectState.drumComplexity,
+    recipe: projectState.recipe,
+    generationToken,
+    ...(options.userPrompt !== undefined ? { userPrompt: options.userPrompt } : {}),
+  };
+
+  let instrumentProject = baseProject;
+  for (const target of addInstrumentTargets) {
+    const track = instrumentProject.tracks.find((entry) => entry.id === target.trackId);
+    if (!track || target.sections.length === 0) {
+      continue;
+    }
+    instrumentProject = generateAddedInstrumentClips(
+      instrumentProject,
+      track,
+      target.sections,
+      generationOptions
+    );
+  }
+
+  const editedProject = applyPendingEdits(instrumentProject, pendingEdits, projectState);
   const generatedProject = cleanupProjectTracks(syncProjectTracks(editedProject));
 
   for (const tr of generatedProject.tracks) {
