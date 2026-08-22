@@ -1,10 +1,12 @@
 "use client";
 
 import Link from "next/link";
+import { useEffect, useRef, useState } from "react";
 import { motion, type Variants } from "framer-motion";
 import { ArrowDown, ArrowRight } from "lucide-react";
 
 const EASE_OUT = [0.22, 1, 0.36, 1] as const;
+const HERO_POSTER = "/videos/hero-bg-poster.jpg";
 
 const headlineWords = ["Melodex", "Studio"];
 const subheadlineWords = ["AI-native", "composition", "environment"];
@@ -26,19 +28,57 @@ const fadeUp: Variants = {
   }),
 };
 
+function HeroVideoBackground() {
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const [loadVideo, setLoadVideo] = useState(false);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setLoadVideo(true), 0);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  useEffect(() => {
+    if (!loadVideo) return;
+
+    const video = videoRef.current;
+    if (!video) return;
+
+    void video.play().catch(() => {
+      // Autoplay may be blocked; poster remains visible.
+    });
+  }, [loadVideo]);
+
+  return (
+    <>
+      <div
+        aria-hidden
+        className="pointer-events-none absolute inset-0 bg-cover bg-center"
+        style={{ backgroundImage: `url(${HERO_POSTER})` }}
+      />
+      {loadVideo ? (
+        <video
+          ref={videoRef}
+          aria-hidden
+          autoPlay
+          className="pointer-events-none absolute inset-0 h-full w-full object-cover"
+          loop
+          muted
+          playsInline
+          poster={HERO_POSTER}
+          preload="none"
+        >
+          <source src="/videos/hero-bg.webm" type="video/webm" />
+          <source src="/videos/hero-bg.mp4" type="video/mp4" />
+        </video>
+      ) : null}
+    </>
+  );
+}
+
 export function Hero() {
   return (
     <section className="relative flex min-h-svh flex-col items-center justify-center overflow-hidden px-[var(--mdx-content-padding)]">
-      <video
-        aria-hidden
-        autoPlay
-        className="pointer-events-none absolute inset-0 h-full w-full object-cover"
-        loop
-        muted
-        playsInline
-        preload="auto"
-        src="/videos/hero-sample-video.mp4"
-      />
+      <HeroVideoBackground />
 
       <div
         aria-hidden

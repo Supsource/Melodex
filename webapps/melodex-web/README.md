@@ -120,6 +120,27 @@ Use `lib/design-tokens.ts` when you need token values in JavaScript (e.g. Framer
 
 Tier data lives in `components/ui/pricing-section.tsx`.
 
+## Hero Video Assets
+
+The landing hero uses optimized background video in `public/videos/`:
+
+| File | Size (approx.) | Purpose |
+|------|----------------|---------|
+| `hero-bg.webm` | ~1.3 MB | Primary format (smaller) |
+| `hero-bg.mp4` | ~1.7 MB | Fallback for Safari / older browsers |
+| `hero-bg-poster.jpg` | ~250 KB | Instant placeholder while video loads |
+
+The original source (`hero-sample-video.mp4`, ~52 MB) is gitignored. Re-encode after replacing the source:
+
+```bash
+cd public/videos
+ffmpeg -y -i hero-sample-video.mp4 -an -vf "scale=1280:-2" -c:v libx264 -crf 30 -preset medium -movflags +faststart hero-bg.mp4
+ffmpeg -y -i hero-sample-video.mp4 -an -vf "scale=1280:-2" -c:v libvpx-vp9 -crf 35 -b:v 0 -row-mt 1 hero-bg.webm
+ffmpeg -y -i hero-sample-video.mp4 -ss 00:00:01 -vframes 1 -q:v 3 hero-bg-poster.jpg
+```
+
+The hero defers video download until after first paint and shows the poster immediately.
+
 ## Adding Components
 
 Follow the existing shadcn-style pattern:
