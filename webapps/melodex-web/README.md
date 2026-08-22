@@ -10,6 +10,10 @@ Marketing site for **Melodex Studio** — an AI-native composition environment f
 | `/pricing` | Hobby, Creator, and Label plans with monthly/annual billing toggle |
 | `/download` | Platform downloads for macOS, Windows, and Linux |
 | `/login` | Sign in / sign up with Google OAuth or email |
+| `/app` | Authenticated dashboard (requires login) |
+| `/app/account` | Profile and account details |
+| `/app/pricing` | Plan management and upgrades |
+| `/app/usages` | Usage limits and consumption |
 
 ## Tech Stack
 
@@ -53,6 +57,17 @@ In the Supabase dashboard, add this redirect URL for Google OAuth:
 
 - `http://localhost:3000/auth/callback`
 - `https://your-domain.com/auth/callback` (production)
+
+Set the **Site URL** to your production domain (e.g. `https://melodex-web.vercel.app`).
+
+### Vercel deployment
+
+Add these environment variables in the Vercel project settings (required for auth middleware):
+
+- `NEXT_PUBLIC_SUPABASE_URL`
+- `NEXT_PUBLIC_SUPABASE_ANON_KEY`
+
+Redeploy after adding them.
 
 > `.env` is gitignored. Do not commit secrets.
 

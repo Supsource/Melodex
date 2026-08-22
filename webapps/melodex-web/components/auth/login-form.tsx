@@ -38,6 +38,8 @@ export function LoginForm() {
 
   const supabase = createClient();
 
+  const nextPath = searchParams.get("next") ?? "/app";
+
   async function handleGoogleAuth() {
     setLoading(true);
     setError(null);
@@ -46,7 +48,7 @@ export function LoginForm() {
     const { error: oauthError } = await supabase.auth.signInWithOAuth({
       provider: "google",
       options: {
-        redirectTo: `${window.location.origin}/auth/callback`,
+        redirectTo: `${window.location.origin}/auth/callback?next=${encodeURIComponent(nextPath)}`,
       },
     });
 
@@ -63,17 +65,23 @@ export function LoginForm() {
     setMessage(null);
 
     if (mode === "signup") {
-      const { error: signUpError } = await supabase.auth.signUp({
+      const { data, error: signUpError } = await supabase.auth.signUp({
         email,
         password,
         options: {
-          emailRedirectTo: `${window.location.origin}/auth/callback`,
+          emailRedirectTo: `${window.location.origin}/auth/callback?next=${encodeURIComponent(nextPath)}`,
         },
       });
 
       if (signUpError) {
         setError(signUpError.message);
         setLoading(false);
+        return;
+      }
+
+      if (data.session) {
+        router.push(nextPath);
+        router.refresh();
         return;
       }
 
@@ -93,7 +101,7 @@ export function LoginForm() {
       return;
     }
 
-    router.push("/");
+    router.push(nextPath);
     router.refresh();
   }
 
