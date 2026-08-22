@@ -1,5 +1,12 @@
-import { HomePlaceholder } from "@/components/landing";
+import { Footer, Hero } from "@/components/landing";
 
 export default function Home() {
-  return <HomePlaceholder />;
+  return (
+    <>
+      <main className="flex-1">
+        <Hero />
+      </main>
+      <Footer />
+    </>
+  );
 }
