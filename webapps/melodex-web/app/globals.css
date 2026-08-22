@@ -52,6 +52,20 @@
   --mdx-max-width: 72rem;
   --mdx-content-padding: clamp(1.25rem, 4vw, 2.5rem);
 
+  /* shadcn/ui theme bridge (dark) */
+  --primary: #f5f2ea;
+  --primary-foreground: #080808;
+  --secondary: #141414;
+  --secondary-foreground: #f5f2ea;
+  --destructive: #b3402e;
+  --destructive-foreground: #f5f2ea;
+  --muted-foreground: #8a8780;
+  --input: #2a2a2a;
+  --ring: #c4a574;
+  --accent: #1c1c1c;
+  --accent-foreground: #f5f2ea;
+  --border: #1c1c1c;
+
   /* Legacy aliases for Tailwind theme bridge */
   --background: var(--mdx-bg);
   --foreground: var(--mdx-fg);
@@ -70,6 +84,18 @@
   --color-mdx-accent-muted: var(--mdx-accent-muted);
   --color-mdx-border: var(--mdx-border);
   --color-mdx-border-strong: var(--mdx-border-strong);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-border: var(--border);
   --font-sans: var(--font-inter);
   --font-serif: var(--font-instrument-serif);
   --font-mono: var(--font-geist-mono);
