@@ -1,16 +1,8 @@
 "use client";
 
 import { useSyncExternalStore } from "react";
-import { Activity, Map as MapIcon, MessageCircle } from "lucide-react";
+import { Map as MapIcon, MessageCircle } from "lucide-react";
 import DottedMap from "dotted-map";
-import { Area, AreaChart, CartesianGrid } from "recharts";
-
-import {
-  type ChartConfig,
-  ChartContainer,
-  ChartTooltip,
-  ChartTooltipContent,
-} from "@/components/ui/chart";
 
 type MapPoint = { x: number; y: number };
 
@@ -57,84 +49,6 @@ function DottedWorldMap() {
         />
       ))}
     </svg>
-  );
-}
-
-const chartConfig = {
-  stems: {
-    label: "Stems",
-    color: "#c4a574",
-  },
-  mixes: {
-    label: "Mixes",
-    color: "#8a7355",
-  },
-} satisfies ChartConfig;
-
-const chartData = [
-  { month: "May", stems: 56, mixes: 224 },
-  { month: "June", stems: 56, mixes: 224 },
-  { month: "January", stems: 126, mixes: 252 },
-  { month: "February", stems: 205, mixes: 410 },
-  { month: "March", stems: 200, mixes: 126 },
-  { month: "April", stems: 400, mixes: 800 },
-];
-
-function MonitoringChart() {
-  return (
-    <ChartContainer className="aspect-auto h-96 md:h-[30rem]" config={chartConfig}>
-      <AreaChart
-        accessibilityLayer
-        data={chartData}
-        margin={{
-          left: 0,
-          right: 0,
-        }}
-      >
-        <defs>
-          <linearGradient id="fillStems" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="var(--color-stems)" stopOpacity={0.8} />
-            <stop
-              offset="55%"
-              stopColor="var(--color-stems)"
-              stopOpacity={0.1}
-            />
-          </linearGradient>
-          <linearGradient id="fillMixes" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="var(--color-mixes)" stopOpacity={0.8} />
-            <stop
-              offset="55%"
-              stopColor="var(--color-mixes)"
-              stopOpacity={0.1}
-            />
-          </linearGradient>
-        </defs>
-        <CartesianGrid vertical={false} />
-        <ChartTooltip
-          active
-          cursor={false}
-          content={<ChartTooltipContent className="bg-mdx-bg-elevated" />}
-        />
-        <Area
-          strokeWidth={2}
-          dataKey="mixes"
-          type="stepBefore"
-          fill="url(#fillMixes)"
-          fillOpacity={0.1}
-          stroke="var(--color-mixes)"
-          stackId="a"
-        />
-        <Area
-          strokeWidth={2}
-          dataKey="stems"
-          type="stepBefore"
-          fill="url(#fillStems)"
-          fillOpacity={0.1}
-          stroke="var(--color-stems)"
-          stackId="a"
-        />
-      </AreaChart>
-    </ChartContainer>
   );
 }
 
@@ -211,30 +125,13 @@ export function Features() {
           </div>
         </div>
 
-        <div className="col-span-full border-y border-mdx-border p-12">
+        <div className="col-span-full border-t border-mdx-border p-12">
           <p className="text-center font-serif text-4xl font-semibold text-mdx-fg lg:text-7xl">
             Built to stay up.
           </p>
           <p className="mx-auto mt-4 max-w-md text-center text-sm text-mdx-fg-muted lg:text-base">
             99.99% uptime. Your session doesn&apos;t wait for maintenance windows.
           </p>
-        </div>
-
-        <div className="relative col-span-full">
-          <div className="absolute z-10 max-w-lg px-6 pr-12 pt-6 md:px-12 md:pt-12">
-            <span className="flex items-center gap-2 text-mdx-fg-muted">
-              <Activity className="size-4" />
-              Live pulse
-            </span>
-
-            <p className="my-8 text-2xl font-semibold tracking-tight text-mdx-fg">
-              See what&apos;s moving in your studio.
-              <span className="mt-2 block font-normal text-mdx-fg-muted">
-                Stems, mixes, exports — the full pipeline, in real time. No guessing. No spreadsheet.
-              </span>
-            </p>
-          </div>
-          <MonitoringChart />
         </div>
       </div>
     </section>
