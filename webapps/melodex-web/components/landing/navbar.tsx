@@ -15,7 +15,7 @@ type NavLink = {
 
 type NavItem =
   | { type: "link"; label: string; href: string }
-  | { type: "dropdown"; label: string; items: NavLink[] };
+  | { type: "dropdown"; label: string; href?: string; items: NavLink[] };
 
 const leftNav: NavItem[] = [
   { type: "link", label: "Product", href: "/product" },
@@ -33,27 +33,48 @@ const leftNav: NavItem[] = [
   {
     type: "dropdown",
     label: "Blogs",
+    href: "/blog",
     items: [
-      { label: "Product updates", href: "/blog/updates" },
-      { label: "Tutorials", href: "/blog/tutorials" },
-      { label: "Case studies", href: "/blog/case-studies" },
-      { label: "View all posts", href: "/blog" },
+      {
+        label: "Tansen",
+        href: "/blog/tansen",
+        description: "Building a musical AI model for Melodex",
+      },
     ],
   },
   { type: "link", label: "About", href: "/about" },
 ];
 
-function NavDropdown({ label, items }: { label: string; items: NavLink[] }) {
+function NavDropdown({
+  label,
+  href,
+  items,
+}: {
+  label: string;
+  href?: string;
+  items: NavLink[];
+}) {
   return (
     <li className="group relative">
-      <button
-        type="button"
-        className="flex items-center gap-1 rounded-md px-3 py-2 text-sm text-mdx-fg-muted transition-colors duration-[var(--mdx-duration-fast)] hover:text-mdx-fg"
-        aria-haspopup="true"
-      >
-        {label}
-        <ChevronDown className="size-3.5 opacity-60 transition-transform duration-[var(--mdx-duration-base)] group-hover:rotate-180" />
-      </button>
+      {href ? (
+        <Link
+          href={href}
+          className="flex items-center gap-1 rounded-md px-3 py-2 text-sm text-mdx-fg-muted transition-colors duration-[var(--mdx-duration-fast)] hover:text-mdx-fg"
+          aria-haspopup="true"
+        >
+          {label}
+          <ChevronDown className="size-3.5 opacity-60 transition-transform duration-[var(--mdx-duration-base)] group-hover:rotate-180" />
+        </Link>
+      ) : (
+        <button
+          type="button"
+          className="flex items-center gap-1 rounded-md px-3 py-2 text-sm text-mdx-fg-muted transition-colors duration-[var(--mdx-duration-fast)] hover:text-mdx-fg"
+          aria-haspopup="true"
+        >
+          {label}
+          <ChevronDown className="size-3.5 opacity-60 transition-transform duration-[var(--mdx-duration-base)] group-hover:rotate-180" />
+        </button>
+      )}
 
       <div className="invisible absolute left-0 top-full z-50 pt-2 opacity-0 transition-all duration-[var(--mdx-duration-base)] group-hover:visible group-hover:opacity-100">
         <ul className="min-w-52 overflow-hidden rounded-xl border border-mdx-border bg-mdx-bg-elevated/95 p-1.5 shadow-2xl backdrop-blur-xl">
@@ -82,10 +103,12 @@ function NavDropdown({ label, items }: { label: string; items: NavLink[] }) {
 
 function MobileNavDropdown({
   label,
+  href,
   items,
   onNavigate,
 }: {
   label: string;
+  href?: string;
   items: NavLink[];
   onNavigate: () => void;
 }) {
@@ -93,19 +116,35 @@ function MobileNavDropdown({
 
   return (
     <li>
-      <button
-        type="button"
-        onClick={() => setOpen((prev) => !prev)}
-        className="flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-sm text-mdx-fg-muted transition-colors hover:bg-mdx-bg-subtle hover:text-mdx-fg"
-      >
-        {label}
-        <ChevronDown
-          className={cn(
-            "size-4 opacity-60 transition-transform duration-[var(--mdx-duration-base)]",
-            open && "rotate-180"
-          )}
-        />
-      </button>
+      <div className="flex items-center gap-1">
+        {href ? (
+          <Link
+            href={href}
+            onClick={onNavigate}
+            className="flex-1 rounded-lg px-3 py-2.5 text-sm text-mdx-fg-muted transition-colors hover:bg-mdx-bg-subtle hover:text-mdx-fg"
+          >
+            {label}
+          </Link>
+        ) : (
+          <span className="flex-1 px-3 py-2.5 text-sm text-mdx-fg-muted">
+            {label}
+          </span>
+        )}
+        <button
+          type="button"
+          onClick={() => setOpen((prev) => !prev)}
+          className="flex size-9 items-center justify-center rounded-lg text-mdx-fg-muted transition-colors hover:bg-mdx-bg-subtle hover:text-mdx-fg"
+          aria-expanded={open}
+          aria-label={`${open ? "Collapse" : "Expand"} ${label}`}
+        >
+          <ChevronDown
+            className={cn(
+              "size-4 opacity-60 transition-transform duration-[var(--mdx-duration-base)]",
+              open && "rotate-180"
+            )}
+          />
+        </button>
+      </div>
       {open ? (
         <ul className="mt-1 space-y-0.5 border-l border-mdx-border pl-3">
           {items.map((item) => (
@@ -150,6 +189,7 @@ export function Navbar() {
               <NavDropdown
                 key={item.label}
                 label={item.label}
+                href={item.href}
                 items={item.items}
               />
             )
@@ -200,6 +240,7 @@ export function Navbar() {
                 <MobileNavDropdown
                   key={item.label}
                   label={item.label}
+                  href={item.href}
                   items={item.items}
                   onNavigate={() => setMobileOpen(false)}
                 />
