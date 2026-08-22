@@ -47,9 +47,12 @@ export function AuthButton() {
   if (user) {
     return (
       <div className="flex items-center gap-3">
-        <span className="hidden max-w-[10rem] truncate text-sm text-mdx-fg-muted sm:block">
-          {user.email}
-        </span>
+        <Link
+          href="/app"
+          className="hidden max-w-[10rem] truncate text-sm text-mdx-fg-muted transition-colors hover:text-mdx-fg sm:block"
+        >
+          Workspace
+        </Link>
         <button
           type="button"
           onClick={handleSignOut}
