@@ -1,36 +1,140 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Melodex Web
+
+Marketing site for **Melodex Studio** — an AI-native composition environment for music production. Built with Next.js, TypeScript, and Tailwind CSS.
+
+## Pages
+
+| Route | Description |
+|-------|-------------|
+| `/` | Landing page with animated hero and site footer |
+| `/pricing` | Hobby, Creator, and Label plans with monthly/annual billing toggle |
+| `/download` | Platform downloads for macOS, Windows, and Linux |
+
+## Tech Stack
+
+- **Framework:** [Next.js 16](https://nextjs.org) (App Router)
+- **Language:** TypeScript
+- **Styling:** Tailwind CSS v4 with custom Melodex design tokens
+- **UI:** shadcn-style primitives (`Button`, `Separator`) on Radix UI
+- **Animation:** Framer Motion
+- **Icons:** Lucide React, `@aliimam/logos`, inline SVGs (Windows, Linux)
 
 ## Getting Started
 
-First, run the development server:
+### Prerequisites
+
+- Node.js 20+
+- npm (or pnpm / yarn / bun)
+
+### Install
+
+```bash
+cd webapps/melodex-web
+npm install
+```
+
+### Environment variables
+
+Copy the example file and fill in your values:
+
+```bash
+cp .env.example .env
+```
+
+| Variable | Description |
+|----------|-------------|
+| `VITE_SUPABASE_URL` | Supabase project URL |
+| `VITE_SUPABASE_ANON_KEY` | Supabase anonymous key |
+
+> `.env` is gitignored. Do not commit secrets.
+
+### Development
 
 ```bash
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Open [http://localhost:3000](http://localhost:3000).
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+### Production
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+```bash
+npm run build
+npm start
+```
 
-## Learn More
+### Lint
 
-To learn more about Next.js, take a look at the following resources:
+```bash
+npm run lint
+```
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## Project Structure
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+```
+melodex-web/
+├── app/
+│   ├── layout.tsx          # Root layout, fonts, global metadata
+│   ├── page.tsx            # Home (hero + footer)
+│   ├── globals.css         # Design tokens + Tailwind theme
+│   ├── pricing/page.tsx    # Pricing page
+│   └── download/page.tsx   # Download page
+├── components/
+│   ├── landing/            # Page-level sections (hero, footer)
+│   └── ui/                 # Reusable primitives (button, pricing, download)
+├── lib/
+│   ├── design-tokens.ts    # Typed token references for JS/TS
+│   ├── motion.ts           # Shared Framer Motion presets
+│   └── utils.ts            # cn() helper (clsx + tailwind-merge)
+└── public/                 # Static assets
+```
 
-## Deploy on Vercel
+Path alias: `@/*` maps to the project root (see `tsconfig.json`).
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+## Design System
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Melodex uses a dark, warm palette defined as CSS custom properties in `app/globals.css` and exposed to Tailwind via `@theme inline`.
+
+| Token | Purpose |
+|-------|---------|
+| `--mdx-bg`, `--mdx-bg-elevated`, `--mdx-bg-subtle` | Surface colors |
+| `--mdx-fg`, `--mdx-fg-muted`, `--mdx-fg-subtle` | Text hierarchy |
+| `--mdx-accent` | Warm gold accent (`#c4a574`) |
+| `--mdx-border` | Borders and dividers |
+
+Typography:
+
+- **Sans:** Inter (`--font-inter`)
+- **Serif / display:** Instrument Serif (`--font-instrument-serif`)
+- **Mono:** Geist Mono (`--font-geist-mono`)
+
+Use `lib/design-tokens.ts` when you need token values in JavaScript (e.g. Framer Motion). Use `lib/motion.ts` for shared animation variants and easing.
+
+## Pricing Tiers
+
+| Plan | Monthly | Annual (20% off) |
+|------|---------|------------------|
+| Hobby | $15 | $12 |
+| Creator | $35 | $28 |
+| Label | $80 | $64 |
+
+Tier data lives in `components/ui/pricing-section.tsx`.
+
+## Adding Components
+
+Follow the existing shadcn-style pattern:
+
+1. Place reusable primitives in `components/ui/`
+2. Use `cn()` from `@/lib/utils` for conditional classes
+3. Prefer Melodex tokens (`bg-mdx-bg`, `text-mdx-fg`, etc.) over hardcoded colors
+4. Mark client components with `"use client"` when using hooks, state, or Framer Motion
+
+## Notes
+
+- This project targets **Next.js 16** with breaking changes from earlier versions. See `AGENTS.md` for guidance when working with Next APIs.
+- Footer links (`/privacy`, `/terms`, `/contact`) are placeholders for future routes.
+- Download buttons are presentational; wire them to release URLs or an API when builds are available.
+
+## License
+
+Private — part of the Melodex monorepo.
