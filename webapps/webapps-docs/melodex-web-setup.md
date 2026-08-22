@@ -131,7 +131,7 @@ Go to **Authentication → URL Configuration** in the Supabase dashboard:
 
 | Setting | Value |
 |---------|-------|
-| **Site URL** | `https://melodex-web.vercel.app` |
+| **Site URL** | `localhost:3000` |
 | **Redirect URLs** | `https://melodex-web.vercel.app/auth/callback` |
 | **Redirect URLs** (local dev) | `http://localhost:3000/auth/callback` |
 
