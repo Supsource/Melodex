@@ -1,0 +1,73 @@
+"use client";
+
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
+import type { User } from "@supabase/supabase-js";
+import { LogOut } from "lucide-react";
+
+import { createClient } from "@/lib/supabase/client";
+
+export function AuthButton() {
+  const router = useRouter();
+  const [user, setUser] = useState<User | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    const supabase = createClient();
+
+    supabase.auth.getUser().then(({ data }) => {
+      setUser(data.user);
+      setLoading(false);
+    });
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      setUser(session?.user ?? null);
+      setLoading(false);
+    });
+
+    return () => subscription.unsubscribe();
+  }, []);
+
+  async function handleSignOut() {
+    const supabase = createClient();
+    await supabase.auth.signOut();
+    router.push("/");
+    router.refresh();
+  }
+
+  if (loading) {
+    return (
+      <div className="h-9 w-20 animate-pulse rounded-full bg-mdx-bg-subtle" />
+    );
+  }
+
+  if (user) {
+    return (
+      <div className="flex items-center gap-3">
+        <span className="hidden max-w-[10rem] truncate text-sm text-mdx-fg-muted sm:block">
+          {user.email}
+        </span>
+        <button
+          type="button"
+          onClick={handleSignOut}
+          className="inline-flex items-center gap-2 rounded-full border border-mdx-border-strong px-4 py-2 text-sm font-medium text-mdx-fg transition-colors duration-[var(--mdx-duration-base)] hover:border-mdx-accent hover:text-mdx-accent"
+        >
+          <LogOut className="size-3.5" />
+          Sign out
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <Link
+      href="/login"
+      className="rounded-full border border-mdx-border-strong px-5 py-2 text-sm font-medium text-mdx-fg transition-colors duration-[var(--mdx-duration-base)] hover:border-mdx-accent hover:text-mdx-accent"
+    >
+      Login
+    </Link>
+  );
+}
