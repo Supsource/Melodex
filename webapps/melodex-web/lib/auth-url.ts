@@ -10,11 +10,3 @@ export function getAuthCallbackUrl(next = "/app"): string {
 
   return `${base}/auth/callback?next=${encodeURIComponent(next)}`;
 }
-
-export function isLocalhost(): boolean {
-  if (typeof window === "undefined") return false;
-  return (
-    window.location.hostname === "localhost" ||
-    window.location.hostname === "127.0.0.1"
-  );
-}
