@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { ChevronDown, Menu, X } from "lucide-react";
 
+import { AuthButton } from "@/components/auth/auth-button";
 import { cn } from "@/lib/utils";
 
 type NavLink = {
@@ -174,14 +175,9 @@ export function Navbar() {
           Melodex Studio
         </Link>
 
-        {/* Right — login */}
+        {/* Right — auth */}
         <div className="flex justify-end">
-          <Link
-            href="/login"
-            className="rounded-full border border-mdx-border-strong px-5 py-2 text-sm font-medium text-mdx-fg transition-colors duration-[var(--mdx-duration-base)] hover:border-mdx-accent hover:text-mdx-accent"
-          >
-            Login
-          </Link>
+          <AuthButton />
         </div>
       </nav>
 

@@ -9,6 +9,7 @@ Marketing site for **Melodex Studio** — an AI-native composition environment f
 | `/` | Landing page with animated hero and site footer |
 | `/pricing` | Hobby, Creator, and Label plans with monthly/annual billing toggle |
 | `/download` | Platform downloads for macOS, Windows, and Linux |
+| `/login` | Sign in / sign up with Google OAuth or email |
 
 ## Tech Stack
 
@@ -43,8 +44,15 @@ cp .env.example .env
 
 | Variable | Description |
 |----------|-------------|
-| `VITE_SUPABASE_URL` | Supabase project URL |
-| `VITE_SUPABASE_ANON_KEY` | Supabase anonymous key |
+| `NEXT_PUBLIC_SUPABASE_URL` | Supabase project URL |
+| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Supabase anonymous key |
+
+`VITE_SUPABASE_*` names are also supported if you already use them in `.env`.
+
+In the Supabase dashboard, add this redirect URL for Google OAuth:
+
+- `http://localhost:3000/auth/callback`
+- `https://your-domain.com/auth/callback` (production)
 
 > `.env` is gitignored. Do not commit secrets.
 
