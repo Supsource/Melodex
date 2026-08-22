@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
 
@@ -20,10 +21,17 @@ export default async function LoginPage() {
     redirect("/app");
   }
 
+  const host = (await headers()).get("host") ?? "";
+  const showLocalDevHint =
+    host.startsWith("localhost:") ||
+    host.startsWith("127.0.0.1:") ||
+    host === "localhost" ||
+    host === "127.0.0.1";
+
   return (
     <main className="flex min-h-svh flex-1 items-center justify-center px-4 py-24 sm:px-6">
       <Suspense>
-        <LoginForm />
+        <LoginForm showLocalDevHint={showLocalDevHint} />
       </Suspense>
     </main>
   );

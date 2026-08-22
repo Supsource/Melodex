@@ -53,12 +53,16 @@ cp .env.example .env
 
 `VITE_SUPABASE_*` names are also supported if you already use them in `.env`.
 
-In the Supabase dashboard, add this redirect URL for Google OAuth:
+In the Supabase dashboard (**Authentication → URL Configuration**):
 
-- `http://localhost:3000/auth/callback`
-- `https://your-domain.com/auth/callback` (production)
+| Setting | Production | Local dev (add to Redirect URLs) |
+|---------|------------|----------------------------------|
+| **Site URL** | `https://melodex-web.vercel.app` | keep production URL here |
+| **Redirect URLs** | `https://melodex-web.vercel.app/auth/callback` | `http://localhost:3000/auth/callback` |
 
-Set the **Site URL** to your production domain (e.g. `https://melodex-web.vercel.app`).
+`http://localhost:3000/app` alone is **not** enough — OAuth must return to `/auth/callback`.
+
+Optional: set `NEXT_PUBLIC_SITE_URL=http://localhost:3000` in `.env` for local development.
 
 ### Vercel deployment
 

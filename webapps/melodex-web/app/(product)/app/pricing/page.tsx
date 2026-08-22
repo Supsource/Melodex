@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Check } from "lucide-react";
 
+import { ProductPageHeader, ProductPanel } from "@/components/product";
 import { Button } from "@/components/ui/button";
 
 export const metadata: Metadata = {
@@ -34,41 +35,37 @@ const plans = [
 
 export default function ProductPricingPage() {
   return (
-    <main className="flex-1 px-6 py-8 sm:px-8 lg:px-10">
-      <header className="mb-8">
-        <h1 className="font-serif text-3xl tracking-tight text-mdx-fg">
-          Pricing
-        </h1>
-        <p className="mt-2 text-sm text-mdx-fg-muted">
-          Your current plan and upgrade options.
-        </p>
-      </header>
+    <>
+      <ProductPageHeader
+        eyebrow="Billing"
+        title="Your plan"
+        description="Manage your subscription and compare upgrade options."
+      />
 
       <div className="grid gap-4 lg:grid-cols-3">
         {plans.map((plan) => (
-          <div
+          <ProductPanel
             key={plan.name}
-            className={`rounded-xl border p-6 ${
+            className={
               plan.current
-                ? "border-mdx-accent bg-mdx-bg-elevated"
-                : "border-mdx-border bg-mdx-bg-elevated/60"
-            }`}
+                ? "border-mdx-accent/40 bg-mdx-bg-elevated/70"
+                : undefined
+            }
           >
             {plan.current ? (
-              <span className="mb-3 inline-block rounded-full bg-mdx-accent/15 px-2.5 py-0.5 text-xs font-medium text-mdx-accent">
+              <span className="mb-4 inline-flex rounded-full bg-mdx-accent/15 px-2.5 py-0.5 text-xs font-medium text-mdx-accent">
                 Current plan
               </span>
-            ) : null}
+            ) : (
+              <span className="mb-4 inline-flex h-5" />
+            )}
             <h2 className="text-xl font-medium text-mdx-fg">{plan.name}</h2>
             <p className="mt-1 text-sm text-mdx-fg-muted">{plan.description}</p>
-            <p className="mt-4 text-3xl font-medium tracking-tight text-mdx-fg">
+            <p className="mt-5 text-4xl font-medium tracking-tight text-mdx-fg">
               {plan.price}
-              <span className="text-sm font-normal text-mdx-fg-muted">
-                {" "}
-                / mo
-              </span>
+              <span className="text-sm font-normal text-mdx-fg-muted"> /mo</span>
             </p>
-            <ul className="mt-5 space-y-2">
+            <ul className="mt-6 space-y-2.5">
               {plan.features.map((feature) => (
                 <li
                   key={feature}
@@ -80,21 +77,25 @@ export default function ProductPricingPage() {
               ))}
             </ul>
             {!plan.current ? (
-              <Button className="mt-6 w-full bg-mdx-accent text-mdx-bg hover:bg-mdx-fg">
+              <Button className="mt-8 w-full bg-mdx-accent text-mdx-bg hover:bg-mdx-fg">
                 Upgrade to {plan.name}
               </Button>
-            ) : null}
-          </div>
+            ) : (
+              <p className="mt-8 text-sm text-mdx-fg-subtle">
+                You&apos;re on this plan.
+              </p>
+            )}
+          </ProductPanel>
         ))}
       </div>
 
-      <p className="mt-8 text-sm text-mdx-fg-muted">
-        Compare full plan details on the{" "}
+      <p className="mt-8 text-center text-sm text-mdx-fg-muted">
+        Full feature comparison on the{" "}
         <Link href="/pricing" className="text-mdx-accent hover:text-mdx-fg">
           public pricing page
         </Link>
         .
       </p>
-    </main>
+    </>
   );
 }
