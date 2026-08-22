@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { motion, type Variants } from "framer-motion";
 import { ArrowDown, ArrowRight } from "lucide-react";
 
@@ -96,8 +97,8 @@ export function Hero() {
               className="transition-transform duration-[var(--mdx-duration-base)] group-hover:translate-y-0.5"
             />
           </a>
-          <a
-            href="#pricing"
+          <Link
+            href="/pricing"
             className="group inline-flex items-center gap-2 rounded-full border border-mdx-border-strong px-8 py-3.5 text-sm font-medium tracking-wide text-mdx-fg transition-colors duration-[var(--mdx-duration-base)] hover:border-mdx-accent hover:text-mdx-accent"
           >
             See Pricing
@@ -105,7 +106,7 @@ export function Hero() {
               size={16}
               className="transition-transform duration-[var(--mdx-duration-base)] group-hover:translate-x-0.5"
             />
-          </a>
+          </Link>
         </motion.div>
       </div>
 
