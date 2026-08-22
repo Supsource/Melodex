@@ -110,8 +110,9 @@ export function PricingSection() {
           {tiers.map((tier) => (
             <div
               key={tier.name}
+              id={tier.name.toLowerCase()}
               className={cn(
-                "relative flex flex-col rounded-xl border p-8 transition-colors",
+                "relative flex scroll-mt-24 flex-col rounded-xl border p-8 transition-colors",
                 tier.featured
                   ? "border-white/[0.25] bg-black shadow-2xl"
                   : "border-white/[0.08] bg-[#050505] hover:border-white/[0.15]"

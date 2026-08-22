@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import { Geist_Mono, Instrument_Serif, Inter } from "next/font/google";
 
+import { Navbar } from "@/components/landing";
+
 import "./globals.css";
 
 const inter = Inter({
@@ -33,6 +35,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       className={`${inter.variable} ${instrumentSerif.variable} ${geistMono.variable} h-full antialiased`}
     >
       <body className="flex min-h-full flex-col bg-mdx-bg text-mdx-fg">
+        <Navbar />
         {children}
       </body>
     </html>
