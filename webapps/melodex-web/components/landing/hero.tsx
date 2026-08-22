@@ -29,6 +29,21 @@ const fadeUp: Variants = {
 export function Hero() {
   return (
     <section className="relative flex min-h-svh flex-col items-center justify-center overflow-hidden px-[var(--mdx-content-padding)]">
+      <video
+        aria-hidden
+        autoPlay
+        className="pointer-events-none absolute inset-0 h-full w-full object-cover"
+        loop
+        muted
+        playsInline
+        preload="auto"
+        src="/videos/hero-sample-video.mp4"
+      />
+
+      <div
+        aria-hidden
+        className="pointer-events-none absolute inset-0 bg-mdx-bg/75"
+      />
       <div
         aria-hidden
         className="pointer-events-none absolute inset-0"
@@ -38,7 +53,7 @@ export function Hero() {
         }}
       />
 
-      <div className="relative flex flex-col items-center text-center">
+      <div className="relative z-10 flex flex-col items-center text-center">
         <h1
           className="font-serif font-normal tracking-tight text-mdx-fg"
           style={{ fontSize: "clamp(3.5rem, 11vw, 9rem)", lineHeight: 1.02 }}
@@ -112,7 +127,7 @@ export function Hero() {
 
       <motion.div
         aria-hidden
-        className="absolute bottom-8 flex flex-col items-center gap-2 text-mdx-fg-subtle"
+        className="absolute bottom-8 z-10 flex flex-col items-center gap-2 text-mdx-fg-subtle"
         initial={{ opacity: 0 }}
         animate={{ opacity: 1 }}
         transition={{ delay: 1.6, duration: 0.8 }}
