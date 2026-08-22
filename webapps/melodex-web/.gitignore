@@ -33,6 +33,9 @@ yarn-error.log*
 # env files (can opt-in for committing if needed)
 .env
 
+# large source assets (optimized versions are committed instead)
+public/videos/hero-sample-video.mp4
+
 # vercel
 .vercel
 
