@@ -6,6 +6,7 @@ import { useState } from "react";
 import { Loader2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { getAuthCallbackUrl, isLocalhost } from "@/lib/auth-url";
 import { createClient } from "@/lib/supabase/client";
 import { cn } from "@/lib/utils";
 
@@ -48,7 +49,7 @@ export function LoginForm() {
     const { error: oauthError } = await supabase.auth.signInWithOAuth({
       provider: "google",
       options: {
-        redirectTo: `${window.location.origin}/auth/callback?next=${encodeURIComponent(nextPath)}`,
+        redirectTo: getAuthCallbackUrl(nextPath),
       },
     });
 
@@ -69,7 +70,7 @@ export function LoginForm() {
         email,
         password,
         options: {
-          emailRedirectTo: `${window.location.origin}/auth/callback?next=${encodeURIComponent(nextPath)}`,
+          emailRedirectTo: getAuthCallbackUrl(nextPath),
         },
       });
 
@@ -122,6 +123,14 @@ export function LoginForm() {
       </div>
 
       <div className="rounded-2xl border border-mdx-border bg-mdx-bg-elevated/80 p-8 shadow-2xl backdrop-blur-sm">
+        {isLocalhost() ? (
+          <p className="mb-5 rounded-lg border border-mdx-accent/25 bg-mdx-accent/10 px-3 py-2.5 text-xs leading-relaxed text-mdx-fg-muted">
+            <span className="font-medium text-mdx-accent">Local dev:</span> add{" "}
+            <code className="text-mdx-fg">http://localhost:3000/auth/callback</code>{" "}
+            to Supabase → Authentication → URL Configuration → Redirect URLs.
+            Without it, login redirects to production.
+          </p>
+        ) : null}
         <div className="mb-6 grid grid-cols-2 rounded-lg border border-mdx-border bg-mdx-bg-subtle p-1">
           {(["signin", "signup"] as const).map((tab) => (
             <button

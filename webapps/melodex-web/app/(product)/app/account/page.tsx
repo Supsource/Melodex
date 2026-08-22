@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 
+import { ProductPageHeader, ProductPanel } from "@/components/product";
 import { createClient } from "@/lib/supabase/server";
 
 export const metadata: Metadata = {
@@ -16,64 +17,81 @@ export default async function AccountPage() {
     user?.user_metadata?.full_name ?? user?.user_metadata?.name ?? "—";
   const avatar = user?.user_metadata?.avatar_url ?? user?.user_metadata?.picture;
 
+  const fields = [
+    { label: "Email", value: user?.email ?? "—" },
+    { label: "User ID", value: user?.id ?? "—", mono: true },
+    {
+      label: "Sign-in method",
+      value: user?.app_metadata?.provider ?? "email",
+      capitalize: true,
+    },
+    {
+      label: "Member since",
+      value: user?.created_at
+        ? new Date(user.created_at).toLocaleDateString("en-US", {
+            month: "long",
+            day: "numeric",
+            year: "numeric",
+          })
+        : "—",
+    },
+  ];
+
   return (
-    <main className="flex-1 px-6 py-8 sm:px-8 lg:px-10">
-      <header className="mb-8">
-        <h1 className="font-serif text-3xl tracking-tight text-mdx-fg">
-          Account
-        </h1>
-        <p className="mt-2 text-sm text-mdx-fg-muted">
-          Manage your profile and sign-in details.
-        </p>
-      </header>
+    <>
+      <ProductPageHeader
+        eyebrow="Settings"
+        title="Account"
+        description="Your profile, sign-in method, and membership details."
+      />
 
-      <div className="max-w-2xl rounded-xl border border-mdx-border bg-mdx-bg-elevated p-6">
-        <div className="flex items-center gap-4 border-b border-mdx-border pb-6">
-          {avatar ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img
-              src={avatar}
-              alt=""
-              className="size-14 rounded-full border border-mdx-border object-cover"
-            />
-          ) : (
-            <div className="flex size-14 items-center justify-center rounded-full border border-mdx-border bg-mdx-bg-subtle text-lg font-medium text-mdx-fg">
-              {(user?.email?.[0] ?? "U").toUpperCase()}
-            </div>
-          )}
-          <div>
-            <p className="text-lg font-medium text-mdx-fg">{fullName}</p>
-            <p className="text-sm text-mdx-fg-muted">{user?.email}</p>
+      <div className="grid gap-6 lg:grid-cols-3">
+        <ProductPanel className="lg:col-span-1">
+          <div className="flex flex-col items-center text-center">
+            {avatar ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={avatar}
+                alt=""
+                className="size-20 rounded-2xl border border-mdx-border object-cover"
+              />
+            ) : (
+              <div className="flex size-20 items-center justify-center rounded-2xl border border-mdx-border bg-mdx-bg-subtle text-2xl font-medium text-mdx-fg">
+                {(user?.email?.[0] ?? "U").toUpperCase()}
+              </div>
+            )}
+            <h2 className="mt-4 text-xl font-medium text-mdx-fg">{fullName}</h2>
+            <p className="mt-1 text-sm text-mdx-fg-muted">{user?.email}</p>
+            <span className="mt-4 inline-flex rounded-full border border-mdx-accent/30 bg-mdx-accent/10 px-3 py-1 text-xs font-medium text-mdx-accent">
+              Hobby plan
+            </span>
           </div>
-        </div>
+        </ProductPanel>
 
-        <dl className="mt-6 space-y-4 text-sm">
-          <div className="flex justify-between gap-4">
-            <dt className="text-mdx-fg-muted">Email</dt>
-            <dd className="text-mdx-fg">{user?.email}</dd>
-          </div>
-          <div className="flex justify-between gap-4">
-            <dt className="text-mdx-fg-muted">User ID</dt>
-            <dd className="truncate font-mono text-xs text-mdx-fg-subtle">
-              {user?.id}
-            </dd>
-          </div>
-          <div className="flex justify-between gap-4">
-            <dt className="text-mdx-fg-muted">Provider</dt>
-            <dd className="capitalize text-mdx-fg">
-              {user?.app_metadata?.provider ?? "email"}
-            </dd>
-          </div>
-          <div className="flex justify-between gap-4">
-            <dt className="text-mdx-fg-muted">Member since</dt>
-            <dd className="text-mdx-fg">
-              {user?.created_at
-                ? new Date(user.created_at).toLocaleDateString()
-                : "—"}
-            </dd>
-          </div>
-        </dl>
+        <ProductPanel className="lg:col-span-2">
+          <h2 className="text-lg font-medium text-mdx-fg">Profile details</h2>
+          <p className="mt-1 text-sm text-mdx-fg-muted">
+            Information linked to your Melodex Studio account.
+          </p>
+          <dl className="mt-6 divide-y divide-mdx-border">
+            {fields.map((field) => (
+              <div
+                key={field.label}
+                className="flex flex-col gap-1 py-4 sm:flex-row sm:items-center sm:justify-between"
+              >
+                <dt className="text-sm text-mdx-fg-muted">{field.label}</dt>
+                <dd
+                  className={`text-sm text-mdx-fg ${
+                    field.mono ? "font-mono text-xs text-mdx-fg-subtle" : ""
+                  } ${field.capitalize ? "capitalize" : ""}`}
+                >
+                  {field.value}
+                </dd>
+              </div>
+            ))}
+          </dl>
+        </ProductPanel>
       </div>
-    </main>
+    </>
   );
 }
