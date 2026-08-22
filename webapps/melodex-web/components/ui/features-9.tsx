@@ -146,18 +146,21 @@ export function Features() {
           <div className="p-6 sm:p-12">
             <span className="flex items-center gap-2 text-mdx-fg-muted">
               <MapIcon className="size-4" />
-              Cloud project sync
+              Always in sync
             </span>
 
-            <p className="mt-8 text-2xl font-semibold text-mdx-fg">
-              Your sessions and stems, synced everywhere you compose.
+            <p className="mt-8 text-2xl font-semibold tracking-tight text-mdx-fg">
+              Your studio travels with you.
+              <span className="mt-2 block font-normal text-mdx-fg-muted">
+                Sessions, stems, and project state — live wherever you open Melodex.
+              </span>
             </p>
           </div>
 
           <div aria-hidden className="relative">
             <div className="absolute inset-0 z-10 m-auto size-fit">
               <div className="relative z-[1] flex size-fit w-fit items-center gap-2 rounded-[var(--radius)] border border-mdx-border bg-mdx-bg-elevated px-3 py-1 text-xs font-medium text-mdx-fg shadow-md shadow-black/20">
-                <span className="text-lg">🎧</span> Last session from Berlin
+                <span className="text-lg">🎧</span> Just dropped in from Berlin
               </div>
               <div className="absolute inset-2 -bottom-2 mx-auto rounded-[var(--radius)] border border-mdx-border bg-mdx-bg-subtle px-3 py-4 text-xs font-medium shadow-md shadow-black/20" />
             </div>
@@ -173,11 +176,14 @@ export function Features() {
           <div className="relative z-10">
             <span className="flex items-center gap-2 text-mdx-fg-muted">
               <MessageCircle className="size-4" />
-              Community &amp; support
+              Real humans. Real fast.
             </span>
 
-            <p className="my-8 text-2xl font-semibold text-mdx-fg">
-              Reach out for mixing tips, workflow help, or account questions.
+            <p className="my-8 text-2xl font-semibold tracking-tight text-mdx-fg">
+              Stuck on a mix? We&apos;ve got you.
+              <span className="mt-2 block font-normal text-mdx-fg-muted">
+                Workflow, exports, account stuff — talk to people who actually ship music tools.
+              </span>
             </p>
           </div>
 
@@ -190,17 +196,16 @@ export function Features() {
                 <span className="text-xs text-mdx-fg-muted">Sat 22 Feb</span>
               </div>
               <div className="mt-1.5 w-3/5 rounded-[var(--radius)] border border-mdx-border bg-mdx-bg-elevated p-3 text-xs text-mdx-fg">
-                Hey, can you help me export stems from my latest session?
+                Yo — how do I bounce stems without nuking my routing?
               </div>
             </div>
 
             <div>
               <div className="mb-1 ml-auto w-3/5 rounded-[var(--radius)] bg-mdx-accent p-3 text-xs text-mdx-bg">
-                Absolutely — open Project → Export and choose WAV stems. We&apos;ll
-                keep your channel routing intact.
+                Project → Export → WAV stems. Channel routing stays locked. You&apos;re good.
               </div>
               <span className="block text-right text-xs text-mdx-fg-muted">
-                Now
+                Just now
               </span>
             </div>
           </div>
@@ -208,7 +213,10 @@ export function Features() {
 
         <div className="col-span-full border-y border-mdx-border p-12">
           <p className="text-center font-serif text-4xl font-semibold text-mdx-fg lg:text-7xl">
-            99.99% Uptime
+            Built to stay up.
+          </p>
+          <p className="mx-auto mt-4 max-w-md text-center text-sm text-mdx-fg-muted lg:text-base">
+            99.99% uptime. Your session doesn&apos;t wait for maintenance windows.
           </p>
         </div>
 
@@ -216,13 +224,13 @@ export function Features() {
           <div className="absolute z-10 max-w-lg px-6 pr-12 pt-6 md:px-12 md:pt-12">
             <span className="flex items-center gap-2 text-mdx-fg-muted">
               <Activity className="size-4" />
-              Session activity
+              Live pulse
             </span>
 
-            <p className="my-8 text-2xl font-semibold text-mdx-fg">
-              Monitor your production pipeline in real time.{" "}
-              <span className="text-mdx-fg-muted">
-                Spot trends across stems, mixes, and exports.
+            <p className="my-8 text-2xl font-semibold tracking-tight text-mdx-fg">
+              See what&apos;s moving in your studio.
+              <span className="mt-2 block font-normal text-mdx-fg-muted">
+                Stems, mixes, exports — the full pipeline, in real time. No guessing. No spreadsheet.
               </span>
             </p>
           </div>
