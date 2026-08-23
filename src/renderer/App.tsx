@@ -12,6 +12,8 @@ import { hasPlayableContent } from '@common/playback';
 import { getProjectLength } from '@common/project';
 import { getTrackClips } from '@common/tracks';
 import type { ArrangementSection, MidiClip } from '@common/types';
+import { detachPatternRef } from '@common/patterns';
+import { secondsToBars } from '@common/timeCoordinates';
 import { TransportBar } from '@/components/layout/TransportBar';
 import { StatusBar } from '@/components/layout/StatusBar';
 import { TrackSidebar } from '@/components/layout/TrackSidebar';
@@ -245,6 +247,131 @@ export default function App() {
     }
   };
 
+  const handleDropSample = async (
+    sample: { id: string; filePath: string; name: string; duration: number },
+    trackId: string,
+    barStart: number
+  ) => {
+    const changed = await updateProject((project) => {
+      const targetTrack = project.tracks.find((track) => track.id === trackId);
+      if (!targetTrack) {
+        return project;
+      }
+
+      const clips = [...(targetTrack.midiData?.clips ?? [])].sort((a, b) => a.startBar - b.startBar);
+      const overlapsExistingClip = clips.some(
+        (clip) => barStart >= clip.startBar && barStart < clip.startBar + clip.lengthBars
+      );
+      if (overlapsExistingClip) {
+        return project;
+      }
+
+      const nextClip = clips.find((clip) => clip.startBar > barStart);
+      const maxBarLength = nextClip
+        ? Math.max(1, nextClip.startBar - barStart)
+        : Math.max(1, getProjectLength(project) - barStart + 1);
+      const lengthFromDuration = Math.max(1, Math.ceil(secondsToBars(sample.duration, project.bpm)));
+      const clipLength = Math.min(lengthFromDuration, maxBarLength);
+
+      const newClip: MidiClip = {
+        id: crypto.randomUUID(),
+        trackId,
+        startBar: barStart,
+        section: 'verse' as ArrangementSection,
+        lengthBars: clipLength,
+        barStart: barStart,
+        barLength: clipLength,
+        pattern: 'audio',
+        name: sample.name,
+        notes: [],
+        kind: 'audio',
+        audioSource: sample.filePath,
+        audioOffsetSec: 0,
+        audioDurationSec: sample.duration,
+        updatedAt: new Date().toISOString()
+      };
+
+      return {
+        ...project,
+        tracks: project.tracks.map((track) =>
+          track.id !== trackId
+            ? track
+            : {
+                ...track,
+                midiData: {
+                  ...(track.midiData ?? {}),
+                  clips: [...clips, newClip].sort((a, b) => a.startBar - b.startBar)
+                }
+              }
+        )
+      };
+    }, {
+      historyLabel: `Added sample ${sample.name}`,
+      preserveStatusLine: true
+    });
+    if (changed) {
+      useToastStore.getState().pushToast(`Added ${sample.name}`);
+    }
+  };
+
+
+  const handleDropPattern = async (patternId: string, trackId: string, barStart: number) => {
+    const changed = await updateProject((project) => {
+      const pattern = (project.patterns ?? []).find((p) => p.id === patternId);
+      if (!pattern) return project;
+
+      const targetTrack = project.tracks.find((track) => track.id === trackId);
+      if (!targetTrack) return project;
+
+      const clips = [...(targetTrack.midiData?.clips ?? [])].sort((a, b) => a.startBar - b.startBar);
+      const overlapsExistingClip = clips.some(
+        (clip) => barStart >= clip.startBar && barStart < clip.startBar + clip.lengthBars
+      );
+      if (overlapsExistingClip) return project;
+
+      const nextClip = clips.find((clip) => clip.startBar > barStart);
+      const maxBarLength = nextClip
+        ? Math.max(1, nextClip.startBar - barStart)
+        : Math.max(1, getProjectLength(project) - barStart + 1);
+      const clipLength = Math.min(Math.max(1, pattern.lengthBars), maxBarLength);
+
+      const newClip = {
+        id: crypto.randomUUID(),
+        trackId,
+        startBar: barStart,
+        section: 'verse' as const,
+        lengthBars: clipLength,
+        barStart: barStart,
+        barLength: clipLength,
+        pattern: pattern.name,
+        patternRef: pattern.id,
+        notes: [],
+        updatedAt: new Date().toISOString()
+      };
+
+      return {
+        ...project,
+        tracks: project.tracks.map((track) =>
+          track.id !== trackId
+            ? track
+            : {
+                ...track,
+                midiData: {
+                  ...(track.midiData ?? {}),
+                  clips: [...clips, newClip].sort((a, b) => a.startBar - b.startBar)
+                }
+              }
+        )
+      };
+    }, {
+      historyLabel: 'Added pattern instance',
+      preserveStatusLine: true
+    });
+    if (changed) {
+      useToastStore.getState().pushToast('Pattern placed on timeline');
+    }
+  };
+
   const handlePasteClip = async (trackId: string, barStart: number, toastMessage = 'Pasted clip') => {
     if (!clipClipboard) return;
 
@@ -338,11 +465,22 @@ export default function App() {
   };
 
   const handleClipAction = async (
-    action: 'copy' | 'cut' | 'delete' | 'duplicate' | 'paste',
+    action: 'copy' | 'cut' | 'delete' | 'duplicate' | 'paste' | 'makeUnique',
     trackId: string,
     clipId: string,
     barStart?: number
   ) => {
+    if (action === 'makeUnique') {
+      const changed = await updateProject(
+        (project) => detachPatternRef(project, trackId, clipId),
+        { historyLabel: 'Make clip unique', preserveStatusLine: true }
+      );
+      if (changed) {
+        useToastStore.getState().pushToast('Clip made unique');
+      }
+      return;
+    }
+
     if (action === 'paste') {
       if (typeof barStart === 'number') {
         await handlePasteClip(trackId, barStart);
@@ -703,6 +841,8 @@ export default function App() {
                   onAddTrack={(request) => void addTrack(request)}
                   onAddClip={handleAddClip}
                   onDropMidiClip={handleDropMidiClip}
+                  onDropSample={handleDropSample}
+                  onDropPattern={handleDropPattern}
                   onPasteClip={handlePasteClip}
                   onPlayPause={() => void togglePlayback()}
                   onMoveClip={handleMoveClip}
