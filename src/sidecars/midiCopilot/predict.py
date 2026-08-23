@@ -1,12 +1,6 @@
 #!/usr/bin/env python3
-"""
-MIDI Copilot sidecar — reads JSON from stdin, writes prediction JSON to stdout.
-Input: { "notes": [{pitch, startTick, durationTicks, velocity}], "key": "F", "scale": "minor", "bpm": 85, "ppq": 480 }
-Output: { "suggestions": [{pitch, startTick, durationTicks, velocity}] }
-
-For now: implement a rule-based fallback using scale-aware continuation.
-Replace model inference with ONNX or tiny transformer when model is available.
-"""
+"""MIDI Copilot sidecar — deterministic scale-aware continuation (v1 rules)."""
+import hashlib
 import json
 import random
 import sys
@@ -23,6 +17,10 @@ NOTE_NAMES = {
     'C#': 1, 'Db': 1, 'D#': 3, 'Eb': 3, 'F#': 6, 'Gb': 6,
     'G#': 8, 'Ab': 8, 'A#': 10, 'Bb': 10,
 }
+CHORD_TONES_MAJOR = {0, 4, 7}
+CHORD_TONES_MINOR = {0, 3, 7}
+PIANO_MIN = 36
+PIANO_MAX = 84
 
 
 def root_pc(key: str) -> int:
@@ -33,60 +31,74 @@ def root_pc(key: str) -> int:
     return NOTE_NAMES.get(k1, NOTE_NAMES['C'])
 
 
-def scale_pitches_near(root: int, scale_intervals: list[int], center_pitch: int) -> list[int]:
-    pcs = {(root + i) % 12 for i in scale_intervals}
-    lo = max(PIANO_MIN, center_pitch - 12)
-    hi = min(PIANO_MAX, center_pitch + 12)
+def seed_from_payload(data: dict) -> int:
+    raw = json.dumps(
+        {
+            'notes': data.get('notes') or [],
+            'key': data.get('key'),
+            'scale': data.get('scale'),
+            'noteCount': data.get('noteCount'),
+        },
+        sort_keys=True,
+        separators=(',', ':'),
+    )
+    return int(hashlib.sha256(raw.encode('utf-8')).hexdigest()[:16], 16)
+
+
+def scale_pool(root: int, intervals: list[int], center: int) -> list[int]:
+    pcs = {(root + i) % 12 for i in intervals}
+    lo = max(PIANO_MIN, center - 12)
+    hi = min(PIANO_MAX, center + 12)
     return [p for p in range(lo, hi + 1) if (p % 12) in pcs]
-
-
-PIANO_MIN = 0
-PIANO_MAX = 127
 
 
 def predict(data: dict) -> list[dict]:
     notes = data.get('notes') or []
     if not notes:
         return []
+    rng = random.Random(seed_from_payload(data))
     key = data.get('key', 'C')
     scale = (data.get('scale') or 'major').lower()
     ppq = int(data.get('ppq', 480))
-    note_count = int(data.get('noteCount') or 8)
-    note_count = max(1, min(note_count, 32))
-
+    note_count = max(1, min(int(data.get('noteCount') or 8), 32))
     last = max(notes, key=lambda n: n['startTick'] + n['durationTicks'])
     last_end = last['startTick'] + last['durationTicks']
     last_pitch = int(last['pitch'])
     intervals = SCALES.get(scale, SCALES['major'])
     root = root_pc(str(key))
-    pool = scale_pitches_near(root, intervals, last_pitch)
-
-    suggestions: list[dict] = []
+    pool = scale_pool(root, intervals, last_pitch)
+    chord_pcs = {(root + pc) % 12 for pc in (CHORD_TONES_MINOR if 'minor' in scale else CHORD_TONES_MAJOR)}
+    suggestions = []
     tick = last_end
     dur = max(1, ppq // 2)
-    cur_pitch = last_pitch
-
-    for _ in range(note_count):
-        if pool:
-            steps = [x for x in pool if abs(x - cur_pitch) <= 2]
-            choices = steps or pool
-            p = random.choice(choices)
+    cur = last_pitch
+    phrase = 4
+    for i in range(note_count):
+        if i and i % phrase == 0:
+            tick += dur  # rest between phrases
+        candidates = pool or [cur]
+        near = [p for p in candidates if abs(p - cur) <= 3] or candidates
+        chord = [p for p in near if (p % 12) in chord_pcs]
+        weighted = (chord * 3 + near) if chord else near
+        p = rng.choice(weighted)
+        if rng.random() < 0.2:
+            dur = max(1, ppq // 4)
+        elif rng.random() < 0.15:
+            dur = ppq
         else:
-            p = cur_pitch
-        v = max(1, min(127, int(last.get('velocity', 90) * 0.85)))
+            dur = max(1, ppq // 2)
+        vel = max(40, min(120, int(last.get('velocity', 90) * (0.92 - (i % phrase) * 0.04))))
         suggestions.append({
             'pitch': p,
             'startTick': int(tick),
             'durationTicks': int(dur),
-            'velocity': v,
+            'velocity': vel,
         })
         tick += dur
-        cur_pitch = p
-
+        cur = p
     return suggestions
 
 
 if __name__ == '__main__':
     payload = json.loads(sys.stdin.read() or '{}')
-    result = {'suggestions': predict(payload)}
-    print(json.dumps(result))
+    print(json.dumps({'suggestions': predict(payload)}))

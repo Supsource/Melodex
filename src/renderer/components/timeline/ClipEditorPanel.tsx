@@ -1223,6 +1223,7 @@ export const ClipEditorPanel = memo(function ClipEditorPanel({
   const midiCopilotSettings = useAppStore((s) => s.midiCopilotSettings);
   const projectBpm = useAppStore((s) => s.currentProject?.bpm ?? 85);
   const [ghostNotes, setGhostNotes] = useState<MidiNoteEvent[]>([]);
+  const copilotRequestId = useRef(0);
 
   const handlePreviewPlay = useCallback(() => {
     void (async () => {
@@ -1277,6 +1278,7 @@ export const ClipEditorPanel = memo(function ClipEditorPanel({
     const ch = midiChannelForTrackType(track.type);
 
     timerId = setTimeout(() => {
+      const requestId = ++copilotRequestId.current;
       void (async () => {
         try {
           const payload = {
@@ -1293,7 +1295,7 @@ export const ClipEditorPanel = memo(function ClipEditorPanel({
             noteCount: suggestionCount
           };
           const res = await window.electron!.midiCopilot.predict(payload);
-          if (cancelled) {
+          if (cancelled || requestId !== copilotRequestId.current) {
             return;
           }
           const nextGhost: MidiNoteEvent[] = (res.suggestions ?? []).map((s, i) => ({
