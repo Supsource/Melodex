@@ -13,3 +13,4 @@ export {
   type ChartConfig,
 } from "./chart";
 export { Features } from "./features-9";
+export { Integrations } from "./integrations-5";
