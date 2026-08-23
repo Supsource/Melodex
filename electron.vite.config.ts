@@ -21,7 +21,9 @@ function copySidecarsPlugin() {
 
 export default defineConfig({
   main: {
-    plugins: [externalizeDepsPlugin(), copySidecarsPlugin()],
+    // @tonejs/midi ships a minified UMD `main`, so Node's ESM loader cannot see
+    // its named exports. Bundle it instead of leaving it as a bare import.
+    plugins: [externalizeDepsPlugin({ exclude: ['@tonejs/midi'] }), copySidecarsPlugin()],
     resolve: {
       alias: {
         '@lib': resolve(__dirname, 'src/lib')
