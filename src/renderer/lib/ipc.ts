@@ -14,6 +14,7 @@ import type {
   ExportProjectOptions,
   ExportProjectResult,
   IpcResult,
+  LibrarySample,
   MenuAction,
   MissingAssetRef,
   MusicProject,
@@ -399,6 +400,16 @@ const fallbackBridge: DesktopBridge = {
         };
       }
     },
+    async exportMidi(
+      _project: MusicProject,
+      _options?: { directory?: string; selectedTrackIds?: string[] }
+    ): Promise<IpcResult<{ files: string[] } | null>> {
+      return {
+        success: false,
+        data: null,
+        message: 'MIDI export requires the Electron shell.'
+      };
+    },
     async listRecent(): Promise<IpcResult<ProjectMeta[]>> {
       try {
         const stored = localStorage.getItem('melodex-studio.recent-projects');
@@ -557,6 +568,17 @@ const fallbackBridge: DesktopBridge = {
       return null;
     }
   },
+  library: {
+    async scanSamples() {
+      return createFallbackResult('Sample library requires the Electron shell.', [] as LibrarySample[]);
+    },
+    async addSampleFolder() {
+      return createFallbackResult('Sample library requires the Electron shell.', {
+        folderPath: null as string | null,
+        samples: [] as LibrarySample[]
+      });
+    }
+  },
   midiCopilot: {
     async predict() {
       return { suggestions: [] };
@@ -606,6 +628,7 @@ function adaptElectronBridge(bridge: ElectronBridge): DesktopBridge {
     project: {
       ...projectApi,
       exportProject: bridge.project.exportProject,
+      exportMidi: bridge.project.exportMidi,
       onExportProgress: bridge.project.onExportProgress,
       onExportStemTrackProgress:
         projectApi.onExportStemTrackProgress ?? (() => () => undefined)
@@ -618,6 +641,7 @@ function adaptElectronBridge(bridge: ElectronBridge): DesktopBridge {
         (async () => ({ exitCode: 1, stderr: 'FFmpeg bridge unavailable.' }))
     },
     audio: bridge.audio,
+    library: bridge.library ?? fallbackBridge.library,
     midiCopilot: bridge.midiCopilot,
     features: bridge.features,
     webSearch: bridge.webSearch,
