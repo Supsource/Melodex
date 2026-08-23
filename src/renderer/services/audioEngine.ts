@@ -13,6 +13,7 @@ import { getClipLength, getProjectLength } from '@common/project';
 import { attackReleaseBarsInClipWindow } from '@common/midiSchedule';
 import { clipStart0, filterValidNotes } from '@common/midiViewLayout';
 import { getTrackClips } from '@common/tracks';
+import { resolveClipNotes } from '@common/patterns';
 import type {
   AudioEngineMode,
   AudioInstrumentId,
@@ -335,6 +336,69 @@ class AudioEngine {
     console.log('[AudioEngine] Audio track loaded:', track.name);
   }
 
+  /**
+   * Schedule one Tone.Player per `kind === 'audio'` clip on a track.
+   * Keys players as `${trackId}:${clipId}` so multiple one-shots coexist.
+   */
+  private async loadAudioClips(track: Track, project: MusicProject): Promise<void> {
+    if (track.muted) {
+      return;
+    }
+
+    const clips = getTrackClips(track).filter(
+      (clip) => clip.kind === 'audio' && Boolean(clip.audioSource) && !clip.muted
+    );
+    if (clips.length === 0) {
+      return;
+    }
+
+    const trackGain = this.calculateTrackGain(track, project);
+    const finalGain = trackGain * track.volume;
+
+    for (const clip of clips) {
+      const source = clip.audioSource!;
+      const buffer = await this.getAudioBuffer(source);
+      if (!buffer) {
+        console.error('[AudioEngine] Failed to load audio clip buffer:', track.name, clip.id, source);
+        continue;
+      }
+
+      const playerKey = `${track.id}:${clip.id}`;
+      const existing = this.audioPlayers.get(playerKey);
+      if (existing) {
+        existing.dispose();
+      }
+
+      const toneBuffer = new Tone.ToneAudioBuffer(buffer);
+      const player = new Tone.Player(toneBuffer);
+      const clipGain = clip.gainDb != null ? dbToGain(clip.gainDb) : 1;
+      const gainNode = new Tone.Gain(finalGain * clipGain);
+      player.connect(gainNode);
+      gainNode.toDestination();
+
+      const offsetSec = Math.max(0, clip.audioOffsetSec ?? 0);
+      const durationSec =
+        clip.audioDurationSec != null && clip.audioDurationSec > 0
+          ? clip.audioDurationSec
+          : barsToSeconds(clip.lengthBars, project.bpm);
+
+      const startEventId = this.transport.schedule((time) => {
+        player.start(time, offsetSec, durationSec);
+      }, barsToTransportTime(clip.startBar));
+
+      this.scheduledEventIds.push(startEventId);
+      this.audioPlayers.set(playerKey, player);
+    }
+  }
+
+  private trackHasAudioClips(track: Track): boolean {
+    return getTrackClips(track).some((clip) => clip.kind === 'audio' && Boolean(clip.audioSource));
+  }
+
+  private isLegacyStemAudioTrack(track: Track): boolean {
+    return Boolean(track.source) && !this.trackHasAudioClips(track);
+  }
+
   private cancelScheduledEvents(): void {
     console.warn('[AudioEngine] cancelScheduledEvents()', { count: this.scheduledEventIds.length });
     for (const eventId of this.scheduledEventIds) {
@@ -416,31 +480,36 @@ class AudioEngine {
     let totalNotesScheduled = 0;
     const trackNoteCounts: Record<string, number> = {};
 
-    const audioTracks = project.tracks.filter(
-      (track) => track.source && ((track.midiData?.clips?.length ?? 0) > 0 || (track.clips?.length ?? 0) > 0)
-    );
+    // Dispose previous audio players before re-scheduling
+    this.disposeAudioPlayers();
 
     let audioTracksScheduled = 0;
-    for (const track of audioTracks) {
-      console.log('[AudioEngine] Scheduling audio track:', {
-        name: track.name,
-        source: track.source,
-        clips: track.clips?.length,
-        muted: track.muted,
-        volume: track.volume
-      });
-      
-      if (this.audioPlayers.has(track.id)) {
-        const oldPlayer = this.audioPlayers.get(track.id);
-        oldPlayer?.dispose();
+    for (const track of project.tracks) {
+      if (this.trackHasAudioClips(track)) {
+        console.log('[AudioEngine] Scheduling per-clip audio:', {
+          name: track.name,
+          clips: getTrackClips(track).filter((c) => c.kind === 'audio').length
+        });
+        await this.loadAudioClips(track, project);
+        audioTracksScheduled++;
+        continue;
       }
-      
-      await this.loadAudioTrack(track, project);
-      audioTracksScheduled++;
+
+      if (this.isLegacyStemAudioTrack(track) && ((track.midiData?.clips?.length ?? 0) > 0 || (track.clips?.length ?? 0) > 0)) {
+        console.log('[AudioEngine] Scheduling audio track:', {
+          name: track.name,
+          source: track.source,
+          clips: track.clips?.length,
+          muted: track.muted,
+          volume: track.volume
+        });
+        await this.loadAudioTrack(track, project);
+        audioTracksScheduled++;
+      }
     }
 
     for (const track of project.tracks) {
-      if (track.source && ((track.midiData?.clips?.length ?? 0) > 0 || (track.clips?.length ?? 0) > 0)) {
+      if (this.trackHasAudioClips(track) || this.isLegacyStemAudioTrack(track)) {
         continue;
       }
 
@@ -460,7 +529,7 @@ class AudioEngine {
 
       let trackNoteCount = 0;
       for (const clip of getTrackClips(track)) {
-        for (const noteEvent of filterValidNotes(clip.notes)) {
+        for (const noteEvent of filterValidNotes(resolveClipNotes(clip, project))) {
           const windowed = attackReleaseBarsInClipWindow(clip, noteEvent);
           if (!windowed) {
             continue;
@@ -1147,7 +1216,7 @@ class AudioEngine {
 
     const t0 = clipStart0(clip);
     let scheduledAny = false;
-    for (const note of filterValidNotes(clip.notes)) {
+    for (const note of filterValidNotes(resolveClipNotes(clip, project))) {
       const windowed = attackReleaseBarsInClipWindow(clip, note);
       if (!windowed) {
         continue;

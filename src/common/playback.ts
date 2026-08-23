@@ -1,16 +1,20 @@
+import { resolveClipNotes } from './patterns';
 import { getTrackClips } from './tracks';
 import type { MusicProject, Track } from './types';
 
-function trackHasNotes(track: Track): boolean {
-  return getTrackClips(track).some((clip) => clip.notes.length > 0);
+function trackHasNotes(track: Track, project?: MusicProject | null): boolean {
+  return getTrackClips(track).some((clip) => {
+    if (clip.kind === 'audio') return true;
+    return resolveClipNotes(clip, project).length > 0;
+  });
 }
 
 function trackHasAudio(track: Track): boolean {
-  return Boolean(track.source);
+  return Boolean(track.source) || getTrackClips(track).some((clip) => clip.kind === 'audio' && Boolean(clip.audioSource));
 }
 
-function trackIsPlayable(track: Track): boolean {
-  return trackHasNotes(track) || trackHasAudio(track);
+function trackIsPlayable(track: Track, project?: MusicProject | null): boolean {
+  return trackHasNotes(track, project) || trackHasAudio(track);
 }
 
 export function hasPlayableContent(project: MusicProject | null): boolean {
@@ -25,6 +29,6 @@ export function hasPlayableContent(project: MusicProject | null): boolean {
       return false;
     }
 
-    return trackIsPlayable(track);
+    return trackIsPlayable(track, project);
   });
 }

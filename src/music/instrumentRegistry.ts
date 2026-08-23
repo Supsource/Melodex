@@ -755,6 +755,23 @@ export function getAllInstruments(): InstrumentEntry[] {
   return all;
 }
 
+/** Drum / rhythm kits suitable for the drum machine kit picker. */
+export function getDrumKits(): InstrumentEntry[] {
+  return getAllInstruments().filter(
+    (entry) =>
+      entry.trackType === 'drums' ||
+      entry.trackType === 'percussion' ||
+      entry.category === 'rhythm'
+  );
+}
+
+/** Prefer a drum kit that matches the project genre; fall back to LoFi drums. */
+export function defaultDrumKitForGenre(genre: MusicStyle): InstrumentEntry {
+  const kits = getDrumKits();
+  const match = kits.find((k) => k.genres.includes(genre));
+  return match ?? getInstrumentById('lofi_drums') ?? kits[0]!;
+}
+
 export function detectInstrumentFromPrompt(prompt: string): InstrumentEntry[] {
   const lowered = prompt.toLowerCase();
   const detected: InstrumentEntry[] = [];

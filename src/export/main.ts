@@ -5,6 +5,7 @@ import { barsToSeconds, barsToTransportTime, exportStemFileBase, getAudibleTrack
 import { ticksToBars } from '@common/clips';
 import { getProjectLength } from '@common/project';
 import { clipStart0 } from '@common/midiViewLayout';
+import { resolveClipNotes } from '@common/patterns';
 import { parseLoudnormInputIntegrated } from '@common/exportLufs';
 import type { ExportProjectResult, ExportRendererRequest, ExportRunFffmpegRequest, MusicProject, Track } from '@common/types';
 import { hasPlayableContent } from '@common/playback';
@@ -12,7 +13,7 @@ import { buildVoiceMap, prepareVoiceInstrument, triggerVoiceAttack, triggerVoice
 
 const SAMPLE_RATE = 44_100;
 const EXPORT_TAIL_SECONDS = 1.5;
-const MASTER_TARGET_LUFS = -14;
+const DEFAULT_MASTER_TARGET_LUFS = -14;
 
 function requireExporterBridge() {
   const bridge = window.electron?.exporter;
@@ -95,8 +96,10 @@ function activeTracksForExport(project: MusicProject): Track[] {
   }));
 }
 
-function tracksWithMidi(tracks: Track[]): Track[] {
-  return tracks.filter((track) => (track.midiData?.clips ?? []).some((clip) => clip.notes.length > 0));
+function tracksWithMidi(tracks: Track[], project: MusicProject): Track[] {
+  return tracks.filter((track) =>
+    (track.midiData?.clips ?? []).some((clip) => resolveClipNotes(clip, project).length > 0)
+  );
 }
 
 function siblingExportPath(absPath: string, fileName: string): string {
@@ -134,7 +137,7 @@ async function renderOfflineBuffer(project: MusicProject, tracks: Track[]): Prom
 
       for (const clip of track.midiData?.clips ?? []) {
         const t0 = clipStart0(clip);
-        for (const noteEvent of clip.notes) {
+        for (const noteEvent of resolveClipNotes(clip, project)) {
           const attackBars = t0 + ticksToBars(noteEvent.startTick);
           const releaseBars = attackBars + ticksToBars(noteEvent.durationTicks);
           transport.schedule((time) => {
@@ -176,10 +179,17 @@ async function runJobFfmpeg(jobId: string, argv: string[], unlinkAfter?: string[
   return exporterBridge.runFfmpegJob(request);
 }
 
-/** Stereo mix normalization (EBU-style target). */
-function loudnormStereoMixArgs(inputPath: string, outputPath: string, codec: 'mp3' | 'wav24' | 'flac'): string[] {
-  const af = `loudnorm=I=${MASTER_TARGET_LUFS}:LRA=11:TP=-1`;
-  const base = ['-y', '-i', inputPath, '-af', af, '-ar', '44100'];
+/** Stereo mix normalization (EBU-style target). Pass `null` to skip loudnorm and remux/encode only. */
+function loudnormStereoMixArgs(
+  inputPath: string,
+  outputPath: string,
+  codec: 'mp3' | 'wav24' | 'flac',
+  targetLufs: number | null
+): string[] {
+  const base =
+    targetLufs == null
+      ? ['-y', '-i', inputPath, '-ar', '44100']
+      : ['-y', '-i', inputPath, '-af', `loudnorm=I=${targetLufs}:LRA=11:TP=-1`, '-ar', '44100'];
 
   if (codec === 'mp3') {
     return [...base, '-c:a', 'libmp3lame', '-b:a', '320k', outputPath];
@@ -200,7 +210,7 @@ async function runExport(request: ExportRendererRequest): Promise<ExportProjectR
   }
 
   const audible = activeTracksForExport(project);
-  const mixTracks = tracksWithMidi(audible);
+  const mixTracks = tracksWithMidi(audible, project);
 
   if (!options.master && !options.stems) {
     throw new Error('Choose stems, stereo mix, or both.');
@@ -390,7 +400,9 @@ async function runExport(request: ExportRendererRequest): Promise<ExportProjectR
     const outPathMix = siblingExportPath(rawMixPath, suggestedOut);
 
     const codec: 'mp3' | 'wav24' | 'flac' = fmt === 'mp3' ? 'mp3' : fmt === 'flac' ? 'flac' : 'wav24';
-    const argv = loudnormStereoMixArgs(rawMixPath, outPathMix, codec);
+    const targetLufs =
+      options.masterTargetLufs === undefined ? DEFAULT_MASTER_TARGET_LUFS : options.masterTargetLufs;
+    const argv = loudnormStereoMixArgs(rawMixPath, outPathMix, codec, targetLufs);
     const run = await runJobFfmpeg(jobId, argv, [rawMixPath]);
 
     masterMeasuredLufs = parseLoudnormInputIntegrated(run.stderr);
@@ -414,7 +426,19 @@ async function runExport(request: ExportRendererRequest): Promise<ExportProjectR
   return {
     success: true,
     files,
-    ...(typeof masterMeasuredLufs === 'number' ? { masterMeasuredLufs, masterTargetLufs: MASTER_TARGET_LUFS } : {})
+    ...(typeof masterMeasuredLufs === 'number'
+      ? {
+          masterMeasuredLufs,
+          ...(options.masterTargetLufs === null
+            ? {}
+            : {
+                masterTargetLufs:
+                  options.masterTargetLufs === undefined
+                    ? DEFAULT_MASTER_TARGET_LUFS
+                    : options.masterTargetLufs
+              })
+        }
+      : {})
   };
 }
 

@@ -20,12 +20,15 @@ interface LibraryState {
   midiClips: LibraryMidiClip[];
   templates: LibraryTemplate[];
   isLoadingRecent: boolean;
+  isLoadingSamples: boolean;
   isProjectBrowserOpen: boolean;
   setLibraryOpen: (open: boolean) => void;
   toggleLibrary: () => void;
   loadRecentProjects: () => Promise<void>;
   removeRecentProjectEntry: (projectId: string) => Promise<void>;
   setProjectBrowserOpen: (open: boolean) => void;
+  loadSamples: () => Promise<void>;
+  addSampleFolder: () => Promise<void>;
   getMidiPatternNotes: (patternId: string, startBar: number) => MidiNoteEvent[];
   getMidiPattern: (patternId: string) => MidiPattern | undefined;
 }
@@ -251,6 +254,7 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
   midiClips: DEFAULT_MIDI_CLIPS,
   templates: DEFAULT_TEMPLATES,
   isLoadingRecent: false,
+  isLoadingSamples: false,
   isProjectBrowserOpen: false,
 
   setLibraryOpen: (open: boolean) => {
@@ -295,6 +299,40 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
     set({ isProjectBrowserOpen: open });
     if (open) {
       void get().loadRecentProjects();
+    }
+  },
+
+  loadSamples: async () => {
+    set({ isLoadingSamples: true });
+    try {
+      const api = getDesktopApi();
+      if (!api.library?.scanSamples) {
+        return;
+      }
+      const result = await api.library.scanSamples();
+      if (result.success && result.data.length > 0) {
+        set({ samples: result.data });
+      }
+      // Keep DEFAULT_SAMPLES as fallback when scan returns empty
+    } catch {
+      // Keep stub samples on failure
+    } finally {
+      set({ isLoadingSamples: false });
+    }
+  },
+
+  addSampleFolder: async () => {
+    try {
+      const api = getDesktopApi();
+      if (!api.library?.addSampleFolder) {
+        return;
+      }
+      const result = await api.library.addSampleFolder();
+      if (result.success && result.data.samples.length > 0) {
+        set({ samples: result.data.samples });
+      }
+    } catch {
+      // ignore
     }
   },
 

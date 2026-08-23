@@ -3,8 +3,18 @@ import { Drum } from 'lucide-react';
 import * as Tone from 'tone';
 
 import { barsToTicks, midiChannelForTrackType, syncClipFields } from '@common/clips';
+import { duplicatePattern, resolveClipNotes, upsertPattern } from '@common/patterns';
 import { findSectionAtBar } from '@common/project';
-import type { AudioPlaybackState, MidiClip, MidiNoteEvent, MusicProject, Track, TrackType } from '@common/types';
+import type {
+  AudioPlaybackState,
+  MidiNoteEvent,
+  MusicProject,
+  Pattern,
+  Track,
+  TrackType
+} from '@common/types';
+import { isInstrumentId } from '../../audio/instruments/instrumentRegistry';
+import { getDrumKits } from '../../music/instrumentRegistry';
 import { Button } from '@/components/ui/button';
 import { hasElectronBridge, getDesktopApi } from '@/lib/ipc';
 import { useTimelineStore } from '@/hooks/useTimelineStore';
@@ -27,7 +37,7 @@ const DRUMISH: TrackType[] = ['drums', 'kick', 'snare', 'hihat', 'clap', 'percus
 
 const HIT_DUR = 1 / 32;
 
-function isDrumTrack(track: Track | undefined): boolean {
+function isDrumTrack(track: Track | undefined): track is Track {
   return Boolean(track && DRUMISH.includes(track.type));
 }
 
@@ -52,14 +62,10 @@ function notesFromGrid(
   for (let r = 0; r < grid.length; r += 1) {
     const midi = DRUM_ROWS[r]?.midi ?? 36;
     const row = grid[r];
-    if (!row) {
-      continue;
-    }
+    if (!row) continue;
     for (let s = 0; s < stepCount; s += 1) {
       const cell = row[s];
-      if (!cell?.on) {
-        continue;
-      }
+      if (!cell?.on) continue;
       const swingAdd = s % 2 === 1 ? Math.round(swingTicks) : 0;
       const startTick = Math.round(s * stepTicks + swingAdd);
       notes.push({
@@ -76,21 +82,15 @@ function notesFromGrid(
   return notes.sort((a, b) => a.startTick - b.startTick);
 }
 
-function loadGridFromClip(clip: MidiClip | null, steps: number): Cell[][] {
+function loadGridFromNotes(notes: MidiNoteEvent[] | null | undefined, steps: number): Cell[][] {
   const g = emptyGrid(DRUM_ROWS.length, steps);
-  if (!clip?.notes?.length) {
-    return g;
-  }
+  if (!notes?.length) return g;
   const stepTicks = barsToTicks(1 / 16);
-  for (const n of clip.notes) {
+  for (const n of notes) {
     const rowIdx = MIDI_TO_ROW.get(n.pitch);
-    if (rowIdx === undefined) {
-      continue;
-    }
+    if (rowIdx === undefined) continue;
     const step = Math.round(n.startTick / Math.max(1, stepTicks));
-    if (step < 0 || step >= steps) {
-      continue;
-    }
+    if (step < 0 || step >= steps) continue;
     const row = g[rowIdx];
     if (row?.[step]) {
       row[step]!.on = true;
@@ -101,18 +101,52 @@ function loadGridFromClip(clip: MidiClip | null, steps: number): Cell[][] {
 }
 
 let previewSynth: Tone.PolySynth | null = null;
+let kickSynth: Tone.MembraneSynth | null = null;
+let noiseSynth: Tone.NoiseSynth | null = null;
 
-function playMidiHit(midi: number): void {
+function ensureDrumPreviewSynths(): void {
   if (!previewSynth) {
     previewSynth = new Tone.PolySynth(Tone.Synth, {
-      oscillator: { type: 'square' },
-      envelope: { attack: 0.001, decay: 0.05, sustain: 0, release: 0.05 }
+      oscillator: { type: 'triangle' },
+      envelope: { attack: 0.001, decay: 0.08, sustain: 0, release: 0.05 }
     }).toDestination();
-    previewSynth.volume.value = -14;
+    previewSynth.volume.value = -12;
+  }
+  if (!kickSynth) {
+    kickSynth = new Tone.MembraneSynth({
+      pitchDecay: 0.05,
+      octaves: 4,
+      envelope: { attack: 0.001, decay: 0.25, sustain: 0, release: 0.1 }
+    }).toDestination();
+    kickSynth.volume.value = -8;
+  }
+  if (!noiseSynth) {
+    noiseSynth = new Tone.NoiseSynth({
+      noise: { type: 'white' },
+      envelope: { attack: 0.001, decay: 0.12, sustain: 0, release: 0.05 }
+    }).toDestination();
+    noiseSynth.volume.value = -14;
+  }
+}
+
+function playMidiHit(midi: number): void {
+  ensureDrumPreviewSynths();
+  void Tone.start();
+  if (midi <= 37) {
+    kickSynth!.triggerAttackRelease('C1', 0.2);
+    return;
+  }
+  if (midi === 38 || midi === 40 || midi === 39) {
+    noiseSynth!.triggerAttackRelease(0.08);
+    return;
+  }
+  if (midi === 42 || midi === 44 || midi === 46 || midi === 54) {
+    noiseSynth!.envelope.decay = midi === 46 ? 0.25 : 0.05;
+    noiseSynth!.triggerAttackRelease(midi === 46 ? 0.2 : 0.04);
+    return;
   }
   const note = Tone.Frequency(midi, 'midi').toNote();
-  void Tone.start();
-  previewSynth.triggerAttackRelease(note, 0.04);
+  previewSynth!.triggerAttackRelease(note, 0.05);
 }
 
 interface DrumMachinePanelProps {
@@ -132,6 +166,9 @@ export function DrumMachinePanel({ audioState, currentProject, updateProject }: 
   const [fillCells, setFillCells] = useState<Set<string>>(() => new Set());
   const [velEditor, setVelEditor] = useState<{ r: number; s: number } | null>(null);
   const [aiBusy, setAiBusy] = useState(false);
+  const [selectedPatternId, setSelectedPatternId] = useState<string | null>(null);
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState('');
   const skipPushRef = useRef(false);
 
   const selectedTrack = useMemo(
@@ -139,18 +176,29 @@ export function DrumMachinePanel({ audioState, currentProject, updateProject }: 
     [currentProject, selectedTrackId]
   );
 
+  const drumPatterns = useMemo(() => {
+    const all = currentProject?.patterns ?? [];
+    return all.filter(
+      (p) =>
+        p.trackType === 'drums' ||
+        p.trackType === 'kick' ||
+        p.trackType === 'snare' ||
+        p.trackType === 'hihat' ||
+        p.trackType === 'clap' ||
+        p.trackType === 'percussion' ||
+        (selectedTrack ? p.trackType === selectedTrack.type : false)
+    );
+  }, [currentProject?.patterns, selectedTrack]);
+
   const playhead1Based = Math.max(1, Math.floor(audioState.currentPlayhead) + 1);
   const patternBars = stepCount / 16;
 
   const targetClip = useMemo(() => {
-    if (!selectedTrack || !isDrumTrack(selectedTrack)) {
-      return null;
-    }
+    if (!selectedTrack || !isDrumTrack(selectedTrack)) return null;
     const clips = [...(selectedTrack.midiData?.clips ?? [])].sort((a, b) => a.startBar - b.startBar);
     return (
-      clips.find(
-        (c) => playhead1Based >= c.startBar && playhead1Based < c.startBar + c.lengthBars
-      ) ?? null
+      clips.find((c) => playhead1Based >= c.startBar && playhead1Based < c.startBar + c.lengthBars) ??
+      null
     );
   }, [playhead1Based, selectedTrack]);
 
@@ -161,37 +209,104 @@ export function DrumMachinePanel({ audioState, currentProject, updateProject }: 
       setFillCells(new Set());
       return;
     }
-    if (!targetClip) {
-      skipPushRef.current = true;
-      setGrid(emptyGrid(DRUM_ROWS.length, stepCount));
-      setFillCells(new Set());
+
+    const linkedId = targetClip?.patternRef ?? null;
+    if (linkedId && linkedId !== selectedPatternId) {
+      setSelectedPatternId(linkedId);
       return;
     }
+
+    const pattern =
+      (selectedPatternId ? drumPatterns.find((p) => p.id === selectedPatternId) : null) ??
+      (linkedId ? drumPatterns.find((p) => p.id === linkedId) : null);
+
     skipPushRef.current = true;
-    setGrid(loadGridFromClip(targetClip, stepCount));
+    if (pattern) {
+      setGrid(loadGridFromNotes(pattern.notes, stepCount));
+      if (typeof pattern.swing === 'number') setSwing(pattern.swing);
+    } else if (targetClip) {
+      setGrid(loadGridFromNotes(resolveClipNotes(targetClip, currentProject), stepCount));
+    } else {
+      setGrid(emptyGrid(DRUM_ROWS.length, stepCount));
+    }
     setFillCells(new Set());
-  }, [selectedTrack?.id, targetClip?.id, stepCount, selectedTrack, targetClip]);
+  }, [
+    selectedTrack?.id,
+    targetClip?.id,
+    targetClip?.patternRef,
+    stepCount,
+    selectedTrack,
+    targetClip,
+    selectedPatternId,
+    drumPatterns,
+    currentProject
+  ]);
 
   const pushGridToProject = useCallback(async () => {
-    if (!currentProject || !selectedTrackId || !isDrumTrack(selectedTrack)) {
-      return;
-    }
+    if (!currentProject || !selectedTrackId || !isDrumTrack(selectedTrack)) return;
 
-    const channel = midiChannelForTrackType(selectedTrack!.type);
+    const channel = midiChannelForTrackType(selectedTrack.type);
     const notes = notesFromGrid(grid, stepCount, swing, channel);
+    const activePatternId = selectedPatternId ?? targetClip?.patternRef ?? null;
 
     await updateProject(
       (project) => {
         const track = project.tracks.find((t) => t.id === selectedTrackId);
-        if (!track) {
-          return project;
+        if (!track) return project;
+
+        if (activePatternId) {
+          const existing = (project.patterns ?? []).find((p) => p.id === activePatternId);
+          const pattern: Pattern = {
+            id: activePatternId,
+            name: existing?.name ?? 'Pattern',
+            trackType: existing?.trackType ?? track.type,
+            lengthBars: Math.max(existing?.lengthBars ?? 1, patternBars),
+            notes,
+            ...(swing > 0 ? { swing } : {})
+          };
+          let next = upsertPattern(project, pattern);
+
+          const clips = [...(track.midiData?.clips ?? [])].sort((a, b) => a.startBar - b.startBar);
+          const clip = clips.find(
+            (c) => playhead1Based >= c.startBar && playhead1Based < c.startBar + c.lengthBars
+          );
+          if (clip && clip.patternRef !== activePatternId) {
+            const section = findSectionAtBar(next, playhead1Based);
+            const updated = syncClipFields({
+              ...clip,
+              notes: [],
+              patternRef: activePatternId,
+              length: Math.max(clip.lengthBars, patternBars),
+              pattern: existing?.name ?? clip.pattern,
+              section: section?.type ?? clip.section,
+              ...(section?.id ? { sectionId: section.id } : {}),
+              updatedAt: new Date().toISOString()
+            });
+            next = {
+              ...next,
+              tracks: next.tracks.map((tr) =>
+                tr.id !== track.id
+                  ? tr
+                  : {
+                      ...tr,
+                      midiData: {
+                        ...(tr.midiData ?? {}),
+                        clips: clips.map((c) => (c.id === clip.id ? updated : c))
+                      }
+                    }
+              ),
+              updatedAt: new Date().toISOString()
+            };
+          } else {
+            next = { ...next, updatedAt: new Date().toISOString() };
+          }
+          return next;
         }
 
         const clips = [...(track.midiData?.clips ?? [])].sort((a, b) => a.startBar - b.startBar);
-        let clip = clips.find(
+        const clip = clips.find(
           (c) => playhead1Based >= c.startBar && playhead1Based < c.startBar + c.lengthBars
         );
-
         const section = findSectionAtBar(project, playhead1Based);
 
         if (!clip) {
@@ -243,7 +358,7 @@ export function DrumMachinePanel({ audioState, currentProject, updateProject }: 
                   ...tr,
                   midiData: {
                     ...(tr.midiData ?? {}),
-                    clips: clips.map((c) => (c.id === clip!.id ? updated : c))
+                    clips: clips.map((c) => (c.id === clip.id ? updated : c))
                   }
                 }
           ),
@@ -257,10 +372,12 @@ export function DrumMachinePanel({ audioState, currentProject, updateProject }: 
     grid,
     patternBars,
     playhead1Based,
+    selectedPatternId,
     selectedTrack,
     selectedTrackId,
     stepCount,
     swing,
+    targetClip,
     updateProject
   ]);
 
@@ -269,42 +386,90 @@ export function DrumMachinePanel({ audioState, currentProject, updateProject }: 
       skipPushRef.current = false;
       return;
     }
-    if (!isDrumTrack(selectedTrack)) {
-      return;
-    }
-    if (!targetClip && grid.every((row) => row.every((c) => !c.on))) {
-      return;
-    }
+    if (!isDrumTrack(selectedTrack)) return;
+    if (!targetClip && !selectedPatternId && grid.every((row) => row.every((c) => !c.on))) return;
     const t = window.setTimeout(() => {
       void pushGridToProject();
     }, 80);
     return () => window.clearTimeout(t);
-  }, [grid, swing, stepCount, selectedTrack, pushGridToProject, targetClip]);
+  }, [grid, swing, stepCount, selectedTrack, pushGridToProject, targetClip, selectedPatternId]);
+
+  const createPattern = useCallback(async () => {
+    if (!selectedTrack || !isDrumTrack(selectedTrack)) return;
+    const channel = midiChannelForTrackType(selectedTrack.type);
+    const notes = notesFromGrid(grid, stepCount, swing, channel);
+    const id = crypto.randomUUID();
+    const name = `Pattern ${(currentProject?.patterns?.length ?? 0) + 1}`;
+    const pattern: Pattern = {
+      id,
+      name,
+      trackType: selectedTrack.type,
+      lengthBars: Math.max(1, patternBars),
+      notes,
+      ...(swing > 0 ? { swing } : {})
+    };
+    skipPushRef.current = true;
+    await updateProject((project) => upsertPattern(project, pattern), {
+      historyLabel: 'Created drum pattern',
+      preserveStatusLine: true
+    });
+    setSelectedPatternId(id);
+    useToastStore.getState().pushToast(`Created ${name}`);
+  }, [currentProject?.patterns?.length, grid, patternBars, selectedTrack, stepCount, swing, updateProject]);
+
+  const renamePattern = useCallback(
+    async (patternId: string, name: string) => {
+      const trimmed = name.trim();
+      if (!trimmed) {
+        setRenamingId(null);
+        return;
+      }
+      await updateProject(
+        (project) => {
+          const source = (project.patterns ?? []).find((p) => p.id === patternId);
+          if (!source) return project;
+          return upsertPattern(project, { ...source, name: trimmed });
+        },
+        { historyLabel: 'Renamed drum pattern', preserveStatusLine: true }
+      );
+      setRenamingId(null);
+    },
+    [updateProject]
+  );
+
+  const duplicateSelectedPattern = useCallback(async () => {
+    if (!selectedPatternId) return;
+    let newId: string | null = null;
+    await updateProject(
+      (project) => {
+        const before = new Set((project.patterns ?? []).map((p) => p.id));
+        const next = duplicatePattern(project, selectedPatternId);
+        newId = (next.patterns ?? []).find((p) => !before.has(p.id))?.id ?? null;
+        return next;
+      },
+      { historyLabel: 'Duplicated drum pattern', preserveStatusLine: true }
+    );
+    if (newId) setSelectedPatternId(newId);
+  }, [selectedPatternId, updateProject]);
 
   const toggleCell = (r: number, s: number) => {
     setGrid((prev) => {
       const next = prev.map((row) => row.map((c) => ({ ...c })));
       const cell = next[r]?.[s];
-      if (cell) {
-        cell.on = !cell.on;
-      }
+      if (cell) cell.on = !cell.on;
       return next;
     });
   };
 
   const aiFill = useCallback(async () => {
-    if (!currentProject || !isDrumTrack(selectedTrack)) {
-      return;
-    }
+    if (!currentProject || !isDrumTrack(selectedTrack)) return;
     if (!hasElectronBridge()) {
       useToastStore.getState().pushToast('AI fill requires the desktop app.');
       return;
     }
 
     const startStep = stepCount - 4;
-    const snapshot = grid.map((row) =>
-      row.slice(startStep, stepCount).map((c) => (c.on ? 1 : 0))
-    );
+    const snapshot = grid.map((row) => row.slice(startStep, stepCount).map((c) => (c.on ? 1 : 0)));
 
     const prompt = `You generate drum machine fills as JSON only (no markdown).
 Context: ${DRUM_ROWS.map((d) => d.label).join(', ')} rows; steps are 16th notes; fill ONLY the last 4 steps (indices ${startStep}..${
@@ -333,9 +498,7 @@ where r is 0-7 row index, s is absolute step index ${startStep}..${
         return;
       }
       const data = JSON.parse(m[0]) as { hits?: { r: number; s: number; v: number }[] };
-      if (!Array.isArray(data.hits)) {
-        return;
-      }
+      if (!Array.isArray(data.hits)) return;
       const fill = new Set<string>();
       setGrid((prev) => {
         const next = prev.map((row) => row.map((c) => ({ ...c })));
@@ -379,11 +542,112 @@ where r is 0-7 row index, s is absolute step index ${startStep}..${
     );
   }
 
+  const drumTrack = selectedTrack;
+
   return (
     <div className="flex h-full min-h-0 flex-col gap-2 overflow-hidden p-3 text-xs text-foreground">
-      <div className="flex items-center gap-2 border-b border-white/8 pb-2">
+      <div className="flex flex-wrap items-center gap-2 border-b border-white/8 pb-2">
         <Drum className="size-4 text-accent" />
         <span className="font-semibold">Drum Machine</span>
+        <label className="ml-auto flex items-center gap-1 text-[10px] text-muted-foreground">
+          Kit
+          <select
+            className="max-w-[160px] rounded border border-white/10 bg-black/30 px-1 py-0.5 text-foreground"
+            value={drumTrack.instrumentId ?? ''}
+            onChange={(e) => {
+              const nextId = e.target.value;
+              if (!isInstrumentId(nextId)) return;
+              void updateProject(
+                (project) => ({
+                  ...project,
+                  tracks: project.tracks.map((t) =>
+                    t.id === drumTrack.id ? { ...t, instrumentId: nextId } : t
+                  )
+                }),
+                { historyLabel: 'Changed drum kit', preserveStatusLine: true }
+              );
+            }}
+          >
+            {getDrumKits().map((kit) => (
+              <option key={kit.id} value={kit.instrumentId}>
+                {kit.displayName}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+
+      <div className="flex flex-col gap-1 rounded-md border border-white/8 bg-black/20 p-2">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+            Patterns
+          </span>
+          <div className="flex gap-1">
+            <Button type="button" size="sm" className="h-6 px-2 text-[10px]" onClick={() => void createPattern()}>
+              New
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              className="h-6 px-2 text-[10px]"
+              disabled={!selectedPatternId}
+              onClick={() => void duplicateSelectedPattern()}
+            >
+              Dup
+            </Button>
+          </div>
+        </div>
+        <div className="flex flex-wrap gap-1">
+          {drumPatterns.length === 0 ? (
+            <span className="text-[10px] text-muted-foreground">No patterns yet — create one or edit the grid.</span>
+          ) : (
+            drumPatterns.map((p) => (
+              <div
+                key={p.id}
+                draggable
+                onDragStart={(e) => {
+                  e.dataTransfer.setData(
+                    'application/json',
+                    JSON.stringify({ type: 'pattern', id: p.id })
+                  );
+                  e.dataTransfer.effectAllowed = 'copy';
+                }}
+                className={`flex items-center gap-1 rounded border px-1.5 py-0.5 ${
+                  selectedPatternId === p.id
+                    ? 'border-accent/50 bg-accent/20 text-foreground'
+                    : 'border-white/10 bg-black/30 text-muted-foreground'
+                }`}
+              >
+                {renamingId === p.id ? (
+                  <input
+                    autoFocus
+                    className="w-24 rounded border border-white/20 bg-black/40 px-1 text-[10px] text-foreground"
+                    value={renameDraft}
+                    onChange={(e) => setRenameDraft(e.target.value)}
+                    onBlur={() => void renamePattern(p.id, renameDraft)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') void renamePattern(p.id, renameDraft);
+                      if (e.key === 'Escape') setRenamingId(null);
+                    }}
+                  />
+                ) : (
+                  <button
+                    type="button"
+                    className="text-[10px]"
+                    onClick={() => setSelectedPatternId(p.id)}
+                    onDoubleClick={() => {
+                      setRenamingId(p.id);
+                      setRenameDraft(p.name);
+                    }}
+                    title="Click to select · Double-click to rename · Drag onto timeline"
+                  >
+                    {p.name}
+                  </button>
+                )}
+              </div>
+            ))
+          )}
+        </div>
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
@@ -409,14 +673,17 @@ where r is 0-7 row index, s is absolute step index ${startStep}..${
           />
         </label>
         <span className="text-[10px] text-muted-foreground">{currentProject.bpm} BPM</span>
+        {selectedPatternId ? (
+          <span className="text-[10px] text-accent">Editing pattern</span>
+        ) : (
+          <span className="text-[10px] text-muted-foreground">Inline clip</span>
+        )}
       </div>
 
       <div className="min-h-0 flex-1 overflow-auto">
         <div
           className="grid gap-px bg-white/10 p-px"
-          style={{
-            gridTemplateColumns: `100px repeat(${stepCount}, minmax(0, 1fr))`
-          }}
+          style={{ gridTemplateColumns: `100px repeat(${stepCount}, minmax(0, 1fr))` }}
         >
           <div />
           {Array.from({ length: stepCount }, (_, s) => (
