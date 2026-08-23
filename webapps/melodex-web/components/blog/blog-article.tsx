@@ -71,7 +71,7 @@ export function BlogMarkdown({ content }: { content: string }) {
               return (
                 <code
                   className={cn(
-                    "block overflow-x-auto rounded-xl border border-mdx-border bg-mdx-bg-subtle p-4 font-mono text-sm leading-7 text-mdx-fg",
+                    "block font-mono text-sm leading-6 text-mdx-fg",
                     className
                   )}
                 >
@@ -87,9 +87,34 @@ export function BlogMarkdown({ content }: { content: string }) {
             );
           },
           pre: ({ children }) => (
-            <pre className="mb-6 overflow-x-auto rounded-xl border border-mdx-border bg-mdx-bg-subtle p-4">
+            <pre className="mb-6 overflow-x-auto rounded-xl border border-mdx-border bg-mdx-bg-subtle p-4 text-left">
               {children}
             </pre>
+          ),
+          table: ({ children }) => (
+            <div className="mb-8 mt-6 overflow-x-auto rounded-xl border border-mdx-border">
+              <table className="w-full border-collapse text-left text-sm">
+                {children}
+              </table>
+            </div>
+          ),
+          thead: ({ children }) => (
+            <thead className="bg-mdx-bg-subtle">{children}</thead>
+          ),
+          tr: ({ children }) => (
+            <tr className="border-b border-mdx-border last:border-b-0">
+              {children}
+            </tr>
+          ),
+          th: ({ children }) => (
+            <th className="px-4 py-3 text-left align-top font-medium text-mdx-fg">
+              {children}
+            </th>
+          ),
+          td: ({ children }) => (
+            <td className="px-4 py-3 align-top leading-6 text-mdx-fg-muted">
+              {children}
+            </td>
           ),
         }}
       >
