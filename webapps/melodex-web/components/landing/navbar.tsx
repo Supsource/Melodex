@@ -40,6 +40,11 @@ const leftNav: NavItem[] = [
         href: "/blog/tansen",
         description: "Building a musical AI model for Melodex",
       },
+      {
+        label: "Traditional DAWs vs Melodex",
+        href: "/blog/traditional-daws-vs-melodex-studio",
+        description: "What changes when AI becomes part of production",
+      },
     ],
   },
   { type: "link", label: "About", href: "/about" },
