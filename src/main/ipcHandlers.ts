@@ -27,7 +27,9 @@ import {
   type WebSearchResponse,
   type ZipHistoryEntry,
   type AuthPublicSession,
-  type LibrarySample
+  type LibrarySample,
+  type PluginLoadResult,
+  type PluginSlot
 } from '../common/types';
 import {
   resolvePfmCheckpointPath,
@@ -35,6 +37,14 @@ import {
 } from '../services/producerBrainResolve';
 import { clearToken, getMelodexLoginUrl, getPublicSession } from './services/authManager';
 import { pickAndRegisterSampleFolder, scanLibrarySamples } from './services/libraryService';
+import {
+  getPluginState,
+  loadPlugin,
+  openPluginEditor,
+  scanPlugins,
+  setPluginParam,
+  unloadPlugin
+} from './services/pluginHostService';
 import * as mm from 'music-metadata';
 import { interpretPrompt } from '../services/aiInterpreter';
 import {
@@ -1079,6 +1089,12 @@ export function registerIpcHandlers(browserWindow: BrowserWindow): void {
   ipcMain.removeHandler(IPC_CHANNELS.authLogin);
   ipcMain.removeHandler(IPC_CHANNELS.authLogout);
   ipcMain.removeHandler(IPC_CHANNELS.authGetSession);
+  ipcMain.removeHandler(IPC_CHANNELS.pluginScan);
+  ipcMain.removeHandler(IPC_CHANNELS.pluginLoad);
+  ipcMain.removeHandler(IPC_CHANNELS.pluginUnload);
+  ipcMain.removeHandler(IPC_CHANNELS.pluginSetParam);
+  ipcMain.removeHandler(IPC_CHANNELS.pluginGetState);
+  ipcMain.removeHandler(IPC_CHANNELS.pluginOpenEditor);
 
   ipcMain.handle(IPC_CHANNELS.appGetInfo, async () => ({
     name: app.getName(),
@@ -1318,6 +1334,67 @@ export function registerIpcHandlers(browserWindow: BrowserWindow): void {
       return ok(result, result.folderPath ? 'Sample folder added' : 'No folder selected');
     } catch (error) {
       return failure({ folderPath: null, samples: [] as LibrarySample[] }, error, 'Failed to add sample folder');
+    }
+  });
+
+  ipcMain.handle(IPC_CHANNELS.pluginScan, async () => {
+    try {
+      const plugins = await scanPlugins();
+      return ok(plugins, `Found ${plugins.length} plugins`);
+    } catch (error) {
+      return failure([], error, 'Plugin scan failed');
+    }
+  });
+
+  ipcMain.handle(IPC_CHANNELS.pluginLoad, async (_event, trackId: string, slot: PluginSlot) => {
+    try {
+      const result = await loadPlugin(trackId, slot);
+      return ok(result, result.success ? 'Plugin loaded' : result.error ?? 'Plugin load failed');
+    } catch (error) {
+      return failure(
+        { success: false, error: error instanceof Error ? error.message : 'load failed', slot } satisfies PluginLoadResult,
+        error,
+        'Plugin load failed'
+      );
+    }
+  });
+
+  ipcMain.handle(IPC_CHANNELS.pluginUnload, async (_event, slotId: string) => {
+    try {
+      await unloadPlugin(slotId);
+      return ok({ success: true }, 'Plugin unloaded');
+    } catch (error) {
+      return failure({ success: false }, error, 'Plugin unload failed');
+    }
+  });
+
+  ipcMain.handle(IPC_CHANNELS.pluginSetParam, async (_event, slotId: string, paramId: string, value: number) => {
+    try {
+      await setPluginParam(slotId, paramId, value);
+      return ok({ success: true }, 'Parameter updated');
+    } catch (error) {
+      return failure({ success: false }, error, 'Parameter update failed');
+    }
+  });
+
+  ipcMain.handle(IPC_CHANNELS.pluginGetState, async () => {
+    try {
+      return ok(getPluginState(), 'Plugin host status');
+    } catch (error) {
+      return failure(getPluginState(), error, 'Plugin host status unavailable');
+    }
+  });
+
+  ipcMain.handle(IPC_CHANNELS.pluginOpenEditor, async (_event, slotId: string) => {
+    try {
+      const result = await openPluginEditor(slotId);
+      return ok(result, result.success ? 'Editor opened' : result.error ?? 'Editor unavailable');
+    } catch (error) {
+      return failure(
+        { success: false, error: error instanceof Error ? error.message : 'editor failed' },
+        error,
+        'Unable to open plugin editor'
+      );
     }
   });
 }

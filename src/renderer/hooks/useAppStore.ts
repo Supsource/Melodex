@@ -151,6 +151,14 @@ interface AppState {
   setMidiCopilotSettings: (partial: Partial<MidiCopilotSettings>) => Promise<void>;
   isMixerOpen: boolean;
   toggleMixer: () => void;
+  armedTrackId: string | null;
+  isRecording: boolean;
+  pluginPanelTrackId: string | null;
+  automationLaneTrackId: string | null;
+  setArmedTrackId: (trackId: string | null) => void;
+  setRecording: (value: boolean) => void;
+  setPluginPanelTrackId: (trackId: string | null) => void;
+  setAutomationLaneTrackId: (trackId: string | null) => void;
   user: AuthUser | null;
   isAuthenticated: boolean;
   login: () => Promise<void>;
@@ -1289,6 +1297,14 @@ export const useAppStore = create<AppState>((set, get) => ({
   toggleMixer: () => {
     set((s) => ({ isMixerOpen: !s.isMixerOpen }));
   },
+  armedTrackId: null,
+  isRecording: false,
+  pluginPanelTrackId: null,
+  automationLaneTrackId: null,
+  setArmedTrackId: (trackId) => set({ armedTrackId: trackId }),
+  setRecording: (value) => set({ isRecording: value }),
+  setPluginPanelTrackId: (trackId) => set({ pluginPanelTrackId: trackId }),
+  setAutomationLaneTrackId: (trackId) => set({ automationLaneTrackId: trackId }),
   user: null,
   isAuthenticated: false,
   async login() {

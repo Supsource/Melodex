@@ -50,7 +50,8 @@ interface TransportBarProps {
   onToggleCountIn: () => void;
   onPlayPause: () => void;
   onStop: () => void;
-  onRecordStub: () => void;
+  onRecord: () => void;
+  isRecording?: boolean;
   onExport: () => void;
   onOpenSettings: () => void;
 }
@@ -122,7 +123,8 @@ export function TransportBar({
   onToggleCountIn,
   onPlayPause,
   onStop,
-  onRecordStub,
+  onRecord,
+  isRecording = false,
   onExport,
   onOpenSettings
 }: TransportBarProps) {
@@ -194,10 +196,14 @@ export function TransportBar({
           <Button
             variant="secondary"
             size="sm"
-            onClick={onRecordStub}
-            title="Record (coming soon)"
+            onClick={onRecord}
+            title={isRecording ? 'Stop recording' : 'Record MIDI'}
             aria-label="Record"
-            className="size-8 rounded-md border-[#d46d6d]/25 bg-[#d46d6d]/10 px-0 text-[#f0b0b0]"
+            className={`size-8 rounded-md px-0 ${
+              isRecording
+                ? 'border-red-400/60 bg-red-500/40 text-white'
+                : 'border-[#d46d6d]/25 bg-[#d46d6d]/10 text-[#f0b0b0]'
+            }`}
           >
             <Circle className="size-3 fill-current" />
           </Button>

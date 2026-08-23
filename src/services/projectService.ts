@@ -8,6 +8,7 @@ import { app } from 'electron';
 import JSZip from 'jszip';
 
 import { defaultInstrumentForTrackType, isAudioInstrumentId } from '../common/audio';
+import { defaultAuxBuses } from '../common/mixerSends';
 import { ensureProjectArrangement } from '../common/project';
 import { cleanupProjectTracks, getTrackClips, syncTrackClips } from '../common/tracks';
 import { coreStyleFor } from '../musicEngine/generationVariation';
@@ -191,7 +192,10 @@ function validateTrack(value: unknown, index: number): Track {
     ...(typeof value.stemPath === 'string' && value.stemPath.length > 0
       ? { stemPath: value.stemPath }
       : {}),
-    ...(typeof value.source === 'string' && value.source.length > 0 ? { source: value.source } : {})
+    ...(typeof value.source === 'string' && value.source.length > 0 ? { source: value.source } : {}),
+    ...(Array.isArray(value.pluginChain) ? { pluginChain: value.pluginChain as NonNullable<Track['pluginChain']> } : {}),
+    ...(Array.isArray(value.sends) ? { sends: value.sends as NonNullable<Track['sends']> } : {}),
+    ...(typeof value.recordArmed === 'boolean' ? { recordArmed: value.recordArmed } : {})
   });
 }
 
@@ -401,7 +405,10 @@ function serializeTrackForZip(track: Track): { json: Record<string, unknown>; mi
     isPrimaryMelody: track.isPrimaryMelody,
     isSecondaryMelody: track.isSecondaryMelody,
     instrument: track.instrumentId,
-    effectChain: track.effects ? [track.effects] : []
+    effectChain: track.effects ? [track.effects] : [],
+    pluginChain: track.pluginChain ?? [],
+    sends: track.sends ?? [],
+    recordArmed: Boolean(track.recordArmed)
   };
 
   return { json: payload, midiWrites };
@@ -430,7 +437,10 @@ function buildProjectJson(project: MusicProject): ProjectJsonShape {
     trackOrder: normalized.tracks.map((t) => t.id),
     metadata: normalized.metadata,
     ...(typeof normalized.durationBars === 'number' ? { durationBars: normalized.durationBars } : {}),
-    ...(normalized.patterns?.length ? { patterns: normalized.patterns } : {})
+    ...(normalized.patterns?.length ? { patterns: normalized.patterns } : {}),
+    ...(normalized.auxBuses?.length ? { auxBuses: normalized.auxBuses } : {}),
+    ...(normalized.automationLanes?.length ? { automationLanes: normalized.automationLanes } : {}),
+    ...(normalized.sidechain ? { sidechain: normalized.sidechain } : {})
   };
 }
 
@@ -453,7 +463,10 @@ function normalizeProject(project: MusicProject): MusicProject {
     metadata: meta,
     ...(typeof project.durationBars === 'number' ? { durationBars: Math.max(8, Math.round(project.durationBars)) } : {}),
     ...(project.filePath ? { filePath: project.filePath } : {}),
-    ...(Array.isArray(project.patterns) ? { patterns: project.patterns } : {})
+    ...(Array.isArray(project.patterns) ? { patterns: project.patterns } : {}),
+    ...(Array.isArray(project.auxBuses) ? { auxBuses: project.auxBuses } : {}),
+    ...(Array.isArray(project.automationLanes) ? { automationLanes: project.automationLanes } : {}),
+    ...(project.sidechain ? { sidechain: project.sidechain } : {})
   }));
 }
 
@@ -486,6 +499,16 @@ function hydrateCoreProject(
   });
   if (Array.isArray(manifest.patterns)) {
     hydrated.patterns = manifest.patterns as NonNullable<MusicProject['patterns']>;
+  }
+  if (Array.isArray(manifest.auxBuses)) {
+    hydrated.auxBuses = manifest.auxBuses as NonNullable<MusicProject['auxBuses']>;
+  }
+  if (Array.isArray(manifest.automationLanes)) {
+    hydrated.automationLanes = manifest.automationLanes as NonNullable<MusicProject['automationLanes']>;
+  }
+  if (manifest.sidechain && typeof manifest.sidechain === 'object') {
+    const route = manifest.sidechain as NonNullable<MusicProject['sidechain']>;
+    hydrated.sidechain = route;
   }
 
   if (preservedExtract !== undefined) {
@@ -1156,7 +1179,8 @@ export async function createNewProject(
       style: 'lofi',
       sceneLabels: ['intro', 'verse', 'chorus', 'bridge', 'outro']
     },
-    durationBars: DEFAULT_DURATION_BARS
+    durationBars: DEFAULT_DURATION_BARS,
+    auxBuses: defaultAuxBuses()
   });
 }
 

@@ -1,12 +1,17 @@
-# Phase 6 — Explicitly deferred (not MVP)
+# Deferred work (not Phase 2)
 
-See [`roadmap-gap-analysis.md`](roadmap-gap-analysis.md) for the full phased plan (Phases 1–4) and when to revisit these items.
+See [`roadmap-gap-analysis.md`](roadmap-gap-analysis.md) for the full phased plan.
 
-These remain out of the keepable AI-native DAW MVP:
+Phase 2 **does** include a VST3/AU plugin host (macOS, JUCE sidecar), MIDI recording, automation, mixer sends, sidechain, and MIDI Copilot v1. Those are no longer deferred.
 
-- VST/AU plugin host sidecar
-- MIDI / audio recording
-- Collaborative sessions
-- Full neural audio / lyrics / vocals (Melodex AI generates editable projects only)
+Still out of the keepable AI-native DAW MVP:
 
-Revisit after Phase 0–5 exit criteria pass Failure Analyzer + listen tests.
+- Full audio recording + comping
+- Native JUCE audio engine replacing Web Audio for the whole mix
+- Patcher-style modular routing
+- Collaboration / cloud projects
+- Neural vocals / lyrics
+- Windows/Linux plugin host
+- Training MIDI Copilot on POP909 (Phase 3.6)
+
+Revisit after Phase 2 exit criteria (load a VST, record MIDI, automate a filter, export) pass listen tests.

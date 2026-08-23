@@ -83,6 +83,55 @@ describe('project ZIP layout', () => {
     }
   });
 
+  it('round-trips pluginChain, sends, auxBuses and automationLanes', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'melodex-p2-'));
+    try {
+      const base = await createNewProject('P2');
+      let track = createDefaultTrack('bass');
+      track = {
+        ...track,
+        pluginChain: [
+          {
+            id: 'slot-1',
+            pluginId: 'vst3:/tmp/Fake.vst3',
+            format: 'vst3',
+            path: '/tmp/Fake.vst3',
+            params: { gain: 0.4 },
+            bypass: false,
+            name: 'Fake',
+            stateBlob: 'YQ=='
+          }
+        ],
+        sends: [{ busId: 'aux-reverb', level: 0.3 }]
+      };
+      const project = {
+        ...base,
+        tracks: [track],
+        automationLanes: [
+          {
+            id: 'lane-1',
+            trackId: track.id,
+            target: 'volume' as const,
+            interpolation: 'linear' as const,
+            points: [
+              { tick: 0, value: 0.8 },
+              { tick: 960, value: 0.2 }
+            ]
+          }
+        ]
+      };
+      const outPath = join(dir, 'p2.musicproj');
+      await saveProject(project, outPath, { appendHistorySnapshot: false });
+      const loaded = await loadProject(outPath);
+      expect(loaded.tracks[0]?.pluginChain?.[0]?.pluginId).toBe('vst3:/tmp/Fake.vst3');
+      expect(loaded.tracks[0]?.sends?.[0]?.level).toBeCloseTo(0.3);
+      expect(loaded.auxBuses?.length).toBeGreaterThan(0);
+      expect(loaded.automationLanes?.[0]?.points[1]?.value).toBeCloseTo(0.2);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it('appends at most HISTORY_LIMIT snapshots on manual save', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'melodex-hist-'));
 

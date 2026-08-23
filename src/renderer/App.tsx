@@ -20,6 +20,7 @@ import { TrackSidebar } from '@/components/layout/TrackSidebar';
 import { EditorDock } from '@/components/layout/EditorDock';
 import { AiChatPanel } from '@/components/AiChatPanel';
 import { MixerPanel } from '@/components/MixerPanel';
+import { PluginBrowserPanel } from '@/components/PluginBrowserPanel';
 import { TimelinePanel } from '@/components/timeline/TimelinePanel';
 import { Button } from '@/components/ui/button';
 import { MelodexLogo } from '@/components/ui/MelodexLogo';
@@ -36,6 +37,15 @@ import { useAppStore } from '@/hooks/useAppStore';
 import { useTimelineStore } from '@/hooks/useTimelineStore';
 import { useToastStore } from '@/hooks/useToastStore';
 import { audioEngine } from '@/services/audioEngine';
+import {
+  applyTakeToTrack,
+  beginMidiCapture,
+  finishMidiCapture,
+  isMidiCapturing,
+  setCaptureArmedTrack
+} from '@/services/midiRecorder';
+import { requestMidiAccess } from '@/services/midiInput';
+import { getDesktopApi } from '@/lib/ipc';
 import { useLibraryStore } from '@/hooks/useLibraryStore';
 import { hasElectronBridge } from '@/lib/ipc';
 import {
@@ -90,6 +100,11 @@ export default function App() {
   const setExportDialogOpen = useAppStore((state) => state.setExportDialogOpen);
   const isMixerOpen = useAppStore((state) => state.isMixerOpen);
   const toggleMixer = useAppStore((state) => state.toggleMixer);
+  const armedTrackId = useAppStore((state) => state.armedTrackId);
+  const isRecording = useAppStore((state) => state.isRecording);
+  const setRecording = useAppStore((state) => state.setRecording);
+  const pluginPanelTrackId = useAppStore((state) => state.pluginPanelTrackId);
+  const setPluginPanelTrackId = useAppStore((state) => state.setPluginPanelTrackId);
   const seekPlayback = useAppStore((state) => state.seekPlayback);
   const sendChatMessage = useAppStore((state) => state.sendChatMessage);
   const sendMutationPrompt = useAppStore((state) => state.sendMutationPrompt);
@@ -144,6 +159,44 @@ export default function App() {
       window.localStorage.setItem(COPILOT_VISIBILITY_STORAGE_KEY, String(nextValue));
     } catch {
       // Copilot visibility persistence is best-effort only.
+    }
+  };
+
+  const handleRecord = async () => {
+    if (!currentProject) {
+      setStatusLine('Open a project before recording.');
+      return;
+    }
+    const track =
+      currentProject.tracks.find((t) => t.id === armedTrackId) ??
+      currentProject.tracks.find((t) => t.recordArmed) ??
+      currentProject.tracks[0];
+    if (!track) {
+      setStatusLine('Add a track before recording MIDI.');
+      return;
+    }
+    if (isRecording || isMidiCapturing()) {
+      const take = finishMidiCapture(currentProject, track, useTimelineStore.getState().gridSize);
+      setRecording(false);
+      await updateProject((project) => applyTakeToTrack(project, take), {
+        historyLabel: 'Recorded MIDI take',
+        statusLine: `Recorded ${take.notes.length} notes on ${track.name}.`
+      });
+      stopPlayback();
+      return;
+    }
+    try {
+      await requestMidiAccess();
+    } catch (error) {
+      setStatusLine(error instanceof Error ? error.message : 'MIDI access denied.');
+      return;
+    }
+    setCaptureArmedTrack(track.id);
+    beginMidiCapture();
+    setRecording(true);
+    setStatusLine(`Recording MIDI on ${track.name}…`);
+    if (!audioState.isPlaying) {
+      await togglePlayback();
     }
   };
 
@@ -757,9 +810,8 @@ export default function App() {
         }}
         onPlayPause={() => void togglePlayback()}
         onStop={stopPlayback}
-        onRecordStub={() =>
-          setStatusLine('Record is stubbed for the MVP. Composition capture is coming next.')
-        }
+        onRecord={() => void handleRecord()}
+        isRecording={isRecording}
         onExport={() => void runProjectAction('project:export')}
         onOpenSettings={() => setSettingsOpen(true)}
       />
@@ -996,6 +1048,44 @@ export default function App() {
       />
 
       {isMixerOpen ? <MixerPanel /> : null}
+      {pluginPanelTrackId ? (
+        <PluginBrowserPanel
+          targetTrackId={pluginPanelTrackId}
+          onClose={() => setPluginPanelTrackId(null)}
+          onInsertPlugin={(trackId, plugin) => {
+            const slot = {
+              id: `plug-${Date.now().toString(16)}`,
+              pluginId: plugin.id,
+              format: plugin.format,
+              path: plugin.path,
+              params: {},
+              bypass: false,
+              name: plugin.name,
+              vendor: plugin.vendor,
+              isInstrument: plugin.isInstrument
+            };
+            void getDesktopApi().plugins.load(trackId, slot).then((result) => {
+              const loaded = result.data?.slot ?? slot;
+              void updateProject(
+                (project) => ({
+                  ...project,
+                  tracks: project.tracks.map((track) =>
+                    track.id === trackId
+                      ? { ...track, pluginChain: [...(track.pluginChain ?? []), loaded] }
+                      : track
+                  )
+                }),
+                {
+                  historyLabel: `Inserted ${plugin.name}`,
+                  statusLine: result.data?.success
+                    ? `Loaded ${plugin.name}`
+                    : result.data?.error ?? result.message ?? 'Plugin insert stored (host unavailable).'
+                }
+              );
+            });
+          }}
+        />
+      ) : null}
     </div>
   );
 }

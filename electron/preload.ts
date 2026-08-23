@@ -33,7 +33,11 @@ import {
   type ExportStemTrackProgress,
   type AuthPublicSession,
   type IpcResult,
-  type LibrarySample
+  type LibrarySample,
+  type ScannedPlugin,
+  type PluginSlot,
+  type PluginLoadResult,
+  type PluginHostStatus
 } from '../src/common/types';
 
 const PRELOAD_DIR = dirname(fileURLToPath(import.meta.url));
@@ -249,6 +253,18 @@ const bridge: ElectronBridge = {
       ipcRenderer.invoke(IPC_CHANNELS.featuresGetMidiCopilot) as Promise<MidiCopilotSettings>,
     setMidiCopilot: (partial: Partial<MidiCopilotSettings>) =>
       ipcRenderer.invoke(IPC_CHANNELS.featuresSetMidiCopilot, partial) as Promise<void>
+  },
+  plugins: {
+    scan: () => ipcRenderer.invoke(IPC_CHANNELS.pluginScan) as Promise<IpcResult<ScannedPlugin[]>>,
+    load: (trackId: string, slot: PluginSlot) =>
+      ipcRenderer.invoke(IPC_CHANNELS.pluginLoad, trackId, slot) as Promise<IpcResult<PluginLoadResult>>,
+    unload: (slotId: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.pluginUnload, slotId) as Promise<IpcResult<{ success: boolean }>>,
+    setParam: (slotId: string, paramId: string, value: number) =>
+      ipcRenderer.invoke(IPC_CHANNELS.pluginSetParam, slotId, paramId, value) as Promise<IpcResult<{ success: boolean }>>,
+    getState: () => ipcRenderer.invoke(IPC_CHANNELS.pluginGetState) as Promise<IpcResult<PluginHostStatus>>,
+    openEditor: (slotId: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.pluginOpenEditor, slotId) as Promise<IpcResult<{ success: boolean; error?: string }>>
   },
   webSearch: (query: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.webSearch, query) as Promise<WebSearchResponse>,

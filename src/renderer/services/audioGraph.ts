@@ -33,6 +33,9 @@ export interface TrackVoice {
   meterAnalyserL?: AnalyserNode;
   meterAnalyserR?: AnalyserNode;
   meterSplitter?: ChannelSplitterNode;
+  filterNode?: BiquadFilterNode;
+  sidechainGain?: GainNode;
+  sendGains?: Map<string, GainNode>;
 }
 
 let attackCounter = 0;
@@ -76,6 +79,14 @@ function createTrackVoice(
   meterAnalyserL.smoothingTimeConstant = 0.8;
   meterAnalyserR.smoothingTimeConstant = 0.8;
 
+  const filterNode = audioContext.createBiquadFilter();
+  filterNode.type = 'lowpass';
+  filterNode.frequency.value = 12000;
+  filterNode.Q.value = 0.7;
+
+  const sidechainGain = audioContext.createGain();
+  sidechainGain.gain.value = 1;
+
   return {
     kind: 'soundfont',
     instrumentId: track.instrumentId ?? 'synth_poly',
@@ -90,7 +101,10 @@ function createTrackVoice(
     effectsChain: fxChain,
     meterAnalyserL,
     meterAnalyserR,
-    meterSplitter
+    meterSplitter,
+    filterNode,
+    sidechainGain,
+    sendGains: new Map()
   };
 }
 
@@ -113,10 +127,19 @@ export function connectVoiceInternals(voice: TrackVoice): void {
   // the chain, and is idempotent when no effect slots are configured.
   voice.fxChain.rebuild();
 
-  // Wire external connections: panNode → fxChain → voiceGain / meters
-  voice.panNode.connect(voice.fxChain.input);
-  voice.fxChain.output.connect(voice.voiceGain);
-  voice.fxChain.output.connect(voice.meterSplitter);
+  const filter = voice.filterNode;
+  const duck = voice.sidechainGain;
+  if (filter && duck) {
+    voice.panNode.connect(voice.fxChain.input);
+    voice.fxChain.output.connect(filter);
+    filter.connect(duck);
+    duck.connect(voice.voiceGain);
+    duck.connect(voice.meterSplitter);
+  } else {
+    voice.panNode.connect(voice.fxChain.input);
+    voice.fxChain.output.connect(voice.voiceGain);
+    voice.fxChain.output.connect(voice.meterSplitter);
+  }
   voice.meterSplitter.connect(voice.meterAnalyserL!, 0);
   voice.meterSplitter.connect(voice.meterAnalyserR!, 1);
 }
