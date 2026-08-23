@@ -1,0 +1,15 @@
+cmake_minimum_required(VERSION 3.22)
+project(MelodexPluginHost VERSION 0.1.0 LANGUAGES CXX)
+
+# Optional: set -DJUCE_DIR=/path/to/JUCE to compile the real host.
+if(DEFINED JUCE_DIR AND EXISTS "${JUCE_DIR}/CMakeLists.txt")
+  add_subdirectory("${JUCE_DIR}" "${CMAKE_BINARY_DIR}/JUCE" EXCLUDE_FROM_ALL)
+  juce_add_console_app(MelodexPluginHost PRODUCT_NAME "MelodexPluginHost")
+  target_sources(MelodexPluginHost PRIVATE src/main.cpp)
+  target_compile_definitions(MelodexPluginHost PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_PLUGINHOST_VST3=1 JUCE_PLUGINHOST_AU=1)
+  target_link_libraries(MelodexPluginHost PRIVATE juce::juce_audio_utils juce::juce_audio_processors)
+else()
+  add_executable(MelodexPluginHost src/main.cpp)
+  target_compile_features(MelodexPluginHost PRIVATE cxx_std_17)
+  message(STATUS "JUCE_DIR not set — building protocol stub (filesystem scan only).")
+endif()

@@ -20,6 +20,7 @@ import type {
   MusicProject,
   ProjectManifest,
   ProjectMeta,
+  ScannedPlugin,
   Track,
   TrackMidiData,
   TrackType,
@@ -590,6 +591,40 @@ const fallbackBridge: DesktopBridge = {
     },
     async setMidiCopilot() {}
   },
+  plugins: {
+    async scan() {
+      return createFallbackResult('Plugin host requires the Electron shell.', [] as ScannedPlugin[]);
+    },
+    async load(_trackId, slot) {
+      return createFallbackResult('Plugin host requires the Electron shell.', {
+        success: false,
+        error: 'Unavailable in browser mode',
+        slot
+      });
+    },
+    async unload() {
+      return createFallbackResult('Plugin host requires the Electron shell.', { success: false });
+    },
+    async setParam() {
+      return createFallbackResult('Plugin host requires the Electron shell.', { success: false });
+    },
+    async getState() {
+      return createFallbackResult('Plugin host requires the Electron shell.', {
+        available: false,
+        hostKind: 'none' as const,
+        nativeAudio: false,
+        scanning: false,
+        loadedCount: 0,
+        message: 'Browser mode'
+      });
+    },
+    async openEditor() {
+      return createFallbackResult('Plugin host requires the Electron shell.', {
+        success: false,
+        error: 'Unavailable in browser mode'
+      });
+    }
+  },
   async webSearch(_query: string): Promise<WebSearchResponse> {
     return {
       results: [],
@@ -644,6 +679,7 @@ function adaptElectronBridge(bridge: ElectronBridge): DesktopBridge {
     library: bridge.library ?? fallbackBridge.library,
     midiCopilot: bridge.midiCopilot,
     features: bridge.features,
+    plugins: bridge.plugins ?? fallbackBridge.plugins,
     webSearch: bridge.webSearch,
     auth: bridge.auth ?? fallbackBridge.auth
   };

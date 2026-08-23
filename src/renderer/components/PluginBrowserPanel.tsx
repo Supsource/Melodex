@@ -1,6 +1,7 @@
 import { useEffect, useState, useMemo } from 'react';
 import { Search, Plug, RefreshCw, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { getDesktopApi } from '@/lib/ipc';
 import type { ScannedPlugin, PluginSlot } from '@common/types';
 
 interface PluginBrowserPanelProps {
@@ -34,12 +35,16 @@ export function PluginBrowserPanel({ onClose, onInsertPlugin, targetTrackId }: P
     return list;
   }, [plugins, query, categoryFilter]);
 
+  useEffect(() => {
+    void handleScan();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const handleScan = async () => {
     setScanning(true);
     try {
-      // Will call IPC channel plugin:scan when sidecar is available
-      console.log('[PluginBrowser] Scan requested — sidecar not yet built.');
-      setPlugins([]);
+      const result = await getDesktopApi().plugins.scan();
+      setPlugins(result.data ?? []);
     } finally {
       setScanning(false);
     }

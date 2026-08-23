@@ -60,6 +60,8 @@ export const IPC_CHANNELS = {
   pluginUnload: 'plugin:unload',
   pluginSetParam: 'plugin:set-param',
   pluginGetState: 'plugin:get-state',
+  pluginOpenEditor: 'plugin:open-editor',
+  pluginHeartbeat: 'plugin:heartbeat',
   libraryScanSamples: 'library:scan-samples',
   libraryAddSampleFolder: 'library:add-sample-folder',
   projectExportMidi: 'project:export-midi',
@@ -417,6 +419,13 @@ export interface PluginSlot {
   path: string;
   params: Record<string, number>;
   bypass: boolean;
+  name?: string;
+  vendor?: string;
+  isInstrument?: boolean;
+  missing?: boolean;
+  instanceId?: string;
+  /** Base64 plugin chunk from the host (`getStateInformation`). */
+  stateBlob?: string;
 }
 
 export interface ScannedPlugin {
@@ -428,6 +437,31 @@ export interface ScannedPlugin {
   path: string;
   isInstrument: boolean;
 }
+
+export interface PluginHostStatus {
+  available: boolean;
+  hostKind: 'juce' | 'node' | 'none';
+  nativeAudio: boolean;
+  scanning: boolean;
+  loadedCount: number;
+  message?: string;
+}
+
+export interface PluginLoadResult {
+  success: boolean;
+  error?: string;
+  instanceId?: string;
+  nativeAudio?: boolean;
+  slot: PluginSlot;
+}
+
+import type { AutomationLane } from './automation';
+import type { AuxBus, TrackSend } from './mixerSends';
+import type { SidechainRoute } from './sidechain';
+
+export type { AutomationLane, AutomationPoint, StudioAutomationTarget } from './automation';
+export type { AuxBus, TrackSend } from './mixerSends';
+export type { SidechainRoute } from './sidechain';
 
 export interface Track {
   id: string;
@@ -456,6 +490,8 @@ export interface Track {
   isSecondaryMelody?: boolean;
   effects?: TrackEffectsConfig;
   pluginChain?: PluginSlot[];
+  sends?: TrackSend[];
+  recordArmed?: boolean;
 }
 
 export interface AddTrackRequest {
@@ -488,6 +524,9 @@ export interface MusicProject {
   metadata: Record<string, JsonValue>;
   durationBars?: number;
   filePath?: string;
+  auxBuses?: AuxBus[];
+  automationLanes?: AutomationLane[];
+  sidechain?: SidechainRoute | null;
 }
 
 export interface ProjectManifest {
@@ -503,6 +542,9 @@ export interface ProjectManifest {
   tracks: Track[];
   metadata: Record<string, JsonValue>;
   durationBars?: number;
+  auxBuses?: AuxBus[];
+  automationLanes?: AutomationLane[];
+  sidechain?: SidechainRoute | null;
 }
 
 export interface ProjectMeta {
@@ -859,6 +901,14 @@ export interface DesktopBridge {
   features: {
     getMidiCopilot: () => Promise<MidiCopilotSettings>;
     setMidiCopilot: (partial: Partial<MidiCopilotSettings>) => Promise<void>;
+  };
+  plugins: {
+    scan: () => Promise<IpcResult<ScannedPlugin[]>>;
+    load: (trackId: string, slot: PluginSlot) => Promise<IpcResult<PluginLoadResult>>;
+    unload: (slotId: string) => Promise<IpcResult<{ success: boolean }>>;
+    setParam: (slotId: string, paramId: string, value: number) => Promise<IpcResult<{ success: boolean }>>;
+    getState: () => Promise<IpcResult<PluginHostStatus>>;
+    openEditor: (slotId: string) => Promise<IpcResult<{ success: boolean; error?: string }>>;
   };
   webSearch: (query: string) => Promise<WebSearchResponse>;
   auth: {
