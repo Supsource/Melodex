@@ -28,6 +28,10 @@ import { getNativeAudioContext, getToneTransport, resumeNativeAudioContext } fro
 import { instrumentManager } from '../../audio/engine/instrumentManager';
 import { transportPositionToBars } from '@common/timeCoordinates';
 import { buildVoiceMap, disposeVoice, prepareVoiceInstrument, triggerVoiceAttack, triggerVoiceRelease, wireVoicesToMasterBus, type TrackVoice } from './audioGraph';
+import { connectTrackSends } from '../audio/mixerGraph';
+import { sampleAutomationLane, ticksToSeconds, volumeUnitToGain, filterUnitToHz } from '../../common/automation';
+import { duckingGainAt } from '../../common/sidechain';
+import { PPQ } from '@common/types';
 import { getDesktopApi } from '../lib/ipc';
 
 function voiceMode(voices: Iterable<TrackVoice>): AudioEngineMode {
@@ -606,6 +610,7 @@ class AudioEngine {
       }
     }
 
+    this.scheduleMixerModulation(project, voices);
     console.log('[AudioEngine] Scheduling summary:', {
       audioTracksScheduled,
       totalNotesScheduled,
@@ -1111,6 +1116,85 @@ class AudioEngine {
       if (voice.panNode) {
         voice.panNode.pan.value = clamp(track.pan, -1, 1);
       }
+      connectTrackSends(voice, track.sends);
+    }
+  }
+
+  liveNoteOn(trackId: string, pitch: number, velocity: number): void {
+    const voice = this.voices.get(trackId);
+    const project = this.currentProject;
+    if (!voice || !project) return;
+    const gain = this.calculateTrackGain(project.tracks.find((t) => t.id === trackId)!, project);
+    triggerVoiceAttack(
+      voice,
+      { id: `live${pitch}`, pitch, startTick: 0, durationTicks: PPQ, velocity, channel: 0 },
+      project.bpm,
+      this.transport.now(),
+      gain
+    );
+  }
+
+  liveNoteOff(trackId: string, pitch: number): void {
+    const voice = this.voices.get(trackId);
+    if (!voice) return;
+    triggerVoiceRelease(
+      voice,
+      { id: `live${pitch}`, pitch, startTick: 0, durationTicks: 1, velocity: 1, channel: 0 },
+      this.transport.now()
+    );
+  }
+
+  getTransportSeconds(): number {
+    return this.transport.seconds;
+  }
+
+  private scheduleMixerModulation(project: MusicProject, voices: Map<string, TrackVoice>): void {
+    const lengthBars = Math.max(1, getProjectLength(project));
+    const endTick = Math.round(lengthBars * 4 * PPQ);
+    const step = Math.round(PPQ / 4);
+    for (const lane of project.automationLanes ?? []) {
+      const voice = voices.get(lane.trackId);
+      if (!voice) continue;
+      const samples = sampleAutomationLane(lane, 0, endTick, step);
+      for (const point of samples) {
+        const when = ticksToSeconds(point.tick, project.bpm);
+        const id = this.transport.schedule((time) => {
+          if (lane.target === 'volume') {
+            const track = project.tracks.find((t) => t.id === lane.trackId);
+            const base = track ? this.calculateTrackGain(track, project) * clamp(dbToGain(track.volume), 0.05, 2) : 1;
+            voice.voiceGain.gain.setValueAtTime(base * volumeUnitToGain(point.value) / volumeUnitToGain(0.75), time);
+          } else if (lane.target === 'filterCutoff' && voice.filterNode) {
+            voice.filterNode.frequency.setValueAtTime(filterUnitToHz(point.value), time);
+          } else if (lane.target === 'sendLevel' && lane.sendBusId) {
+            const send = voice.sendGains?.get(lane.sendBusId);
+            send?.gain.setValueAtTime(Math.max(0, Math.min(1, point.value)), time);
+          }
+        }, when);
+        this.scheduledEventIds.push(id);
+      }
+    }
+
+    const route = project.sidechain;
+    if (!route?.enabled) return;
+    const source = project.tracks.find((t) => t.id === route.sourceTrackId);
+    const destVoice = voices.get(route.destTrackId);
+    if (!source || !destVoice?.sidechainGain) return;
+    const hits: { timeSeconds: number }[] = [];
+    for (const clip of getTrackClips(source)) {
+      for (const note of filterValidNotes(resolveClipNotes(clip, project))) {
+        if (note.pitch > 48) continue;
+        const windowed = attackReleaseBarsInClipWindow(clip, note);
+        if (!windowed) continue;
+        hits.push({ timeSeconds: barsToSeconds(windowed.attackBars, project.bpm) });
+      }
+    }
+    for (let tick = 0; tick <= endTick; tick += step) {
+      const when = ticksToSeconds(tick, project.bpm);
+      const gain = duckingGainAt(when, hits, route);
+      const id = this.transport.schedule((time) => {
+        destVoice.sidechainGain?.gain.setValueAtTime(gain, time);
+      }, when);
+      this.scheduledEventIds.push(id);
     }
   }
 

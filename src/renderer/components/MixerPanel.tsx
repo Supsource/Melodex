@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { defaultAuxBuses } from '@common/mixerSends';
+import { defaultKickSidechain } from '@common/sidechain';
 import { gainToDb } from '@common/audioRender';
 import type { Track } from '@common/types';
 import { EffectChainPopover } from '@/components/EffectChainPopover';
@@ -242,6 +244,39 @@ function ChannelStrip({
         </button>
         {fxOpen ? <EffectChainPopover trackId={track.id} onClose={() => setFxOpen(false)} /> : null}
       </div>
+      <button
+        type="button"
+        className="rounded border border-white/10 bg-black/20 px-2 py-0.5 text-[9px] text-foreground/70 hover:bg-white/[0.06]"
+        onClick={() => useAppStore.getState().setPluginPanelTrackId(track.id)}
+      >
+        Plug
+      </button>
+      {(track.sends ?? defaultAuxBuses().map((bus) => ({ busId: bus.id, level: 0 }))).length >= 0 &&
+        defaultAuxBuses().map((bus) => {
+        const send = (track.sends ?? []).find((s) => s.busId === bus.id);
+        return (
+          <label key={bus.id} className="flex w-full flex-col items-center gap-0.5 text-[8px] text-foreground/50">
+            {bus.name.slice(0, 3)}
+            <input
+              type="range"
+              min={0}
+              max={100}
+              value={Math.round((send?.level ?? 0) * 100)}
+              onChange={(e) => {
+                const level = Number(e.target.value) / 100;
+                void updateTrack(track.id, (row) => ({
+                  ...row,
+                  sends: defaultAuxBuses().map((b) => ({
+                    busId: b.id,
+                    level: b.id === bus.id ? level : (row.sends ?? []).find((s) => s.busId === b.id)?.level ?? 0
+                  }))
+                }));
+              }}
+              className="h-1 w-[64px] accent-cyan-300"
+            />
+          </label>
+        );
+      })}
       <PanKnob panHundred={panHundred} onChange={onPan} />
       <VUMeterStereo {...(metering.analyserL ? { analyserL: metering.analyserL } : {})} {...(metering.analyserR ? { analyserR: metering.analyserR } : {})} />
       <VolumeFader volumeDb={volDb} onChange={onVol} />
@@ -271,7 +306,26 @@ export function MixerPanel() {
     <div className="flex max-h-[40vh] w-full shrink-0 flex-col border-t border-white/10 bg-[#0c0d10]/95 backdrop-blur-md">
       <div className="flex items-center justify-between border-b border-white/6 px-3 py-1">
         <span className="text-[11px] font-medium text-foreground/80">Mixer</span>
-        <span className="text-[9px] text-foreground/40">M — toggle</span>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            className="rounded border border-white/10 px-2 py-0.5 text-[9px] text-foreground/70 hover:bg-white/[0.06]"
+            onClick={() => {
+              const project = useAppStore.getState().currentProject;
+              if (!project) return;
+              const kick = project.tracks.find((t) => /kick|drum/i.test(t.name) || t.type === 'drums' || t.type === 'kick');
+              const bass = project.tracks.find((t) => /bass/i.test(t.name) || t.type === 'bass' || t.type === 'sub_bass');
+              if (!kick || !bass) return;
+              void useAppStore.getState().updateProject(
+                (p) => ({ ...p, sidechain: defaultKickSidechain(kick.id, bass.id) }),
+                { historyLabel: 'Kick sidechain', statusLine: `Sidechain ${kick.name} → ${bass.name}` }
+              );
+            }}
+          >
+            SC kick
+          </button>
+          <span className="text-[9px] text-foreground/40">M — toggle</span>
+        </div>
       </div>
       <div className="flex flex-1 gap-0 overflow-x-auto overflow-y-hidden px-2 pb-1 pt-1">
         {tracks.map((track, i) => {
