@@ -54,7 +54,7 @@ function DottedWorldMap() {
 
 export function Features() {
   return (
-    <section className="bg-mdx-bg px-4 pb-16 md:pb-24">
+    <section className="bg-mdx-bg px-4 pb-6 md:pb-8">
       <div className="mx-auto grid max-w-5xl border border-mdx-border md:grid-cols-2">
         <div>
           <div className="p-6 sm:p-12">
