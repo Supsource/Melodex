@@ -209,6 +209,7 @@ interface ProjectJsonShape {
   trackOrder: string[];
   metadata: Record<string, JsonValue>;
   durationBars?: number;
+  patterns?: MusicProject['patterns'];
 }
 
 function mixerFromProject(project: MusicProject): MixerStateFile {
@@ -281,34 +282,82 @@ async function packageTrackAudio(
   track: Track,
   previousZip: JSZip | null
 ): Promise<Track> {
-  if (!track.source) {
-    return track;
+  let nextTrack = track;
+
+  // Package track-level stem source (remix / legacy audio tracks)
+  if (track.source) {
+    let logicalPath = track.source.replace(/^\/+/, '');
+    let absolute = resolveAudioSourceOnDisk(project, track.source);
+
+    if (!absolute && previousZip?.file(logicalPath)) {
+      const prev = previousZip.file(logicalPath)!;
+      const buf = Buffer.from(await prev.async('arraybuffer'));
+      zip.file(logicalPath, buf);
+    } else if (absolute) {
+      if (track.source.startsWith('audio/')) {
+        logicalPath = track.source.replace(/^\/+/, '');
+        await copyAudioIntoZip(zip, logicalPath, absolute);
+        nextTrack = { ...nextTrack, source: logicalPath };
+      } else {
+        const ext = extname(absolute) || '.wav';
+        const assetName = `${randomUUID()}${ext}`;
+        logicalPath = join('audio', assetName).replace(/\\/g, '/');
+        await copyAudioIntoZip(zip, logicalPath, absolute);
+        nextTrack = { ...nextTrack, source: logicalPath };
+      }
+    }
   }
 
-  let logicalPath = track.source.replace(/^\/+/, '');
-  let absolute = resolveAudioSourceOnDisk(project, track.source);
+  // Package per-clip audio sources (one-shots / loops on the timeline)
+  const clips = getTrackClips(nextTrack);
+  if (clips.some((c) => c.kind === 'audio' && c.audioSource)) {
+    const packagedClips: Clip[] = [];
+    for (const clip of clips) {
+      if (clip.kind !== 'audio' || !clip.audioSource) {
+        packagedClips.push(clip);
+        continue;
+      }
 
-  if (!absolute && previousZip?.file(logicalPath)) {
-    const prev = previousZip.file(logicalPath)!;
-    const buf = Buffer.from(await prev.async('arraybuffer'));
-    zip.file(logicalPath, buf);
-    return track;
+      let logicalPath = clip.audioSource.replace(/^\/+/, '');
+      const absolute = resolveAudioSourceOnDisk(project, clip.audioSource);
+
+      if (!absolute && previousZip?.file(logicalPath)) {
+        const prev = previousZip.file(logicalPath)!;
+        const buf = Buffer.from(await prev.async('arraybuffer'));
+        zip.file(logicalPath, buf);
+        packagedClips.push({ ...clip, audioSource: logicalPath });
+        continue;
+      }
+
+      if (!absolute) {
+        packagedClips.push(clip);
+        continue;
+      }
+
+      if (clip.audioSource.startsWith('audio/')) {
+        logicalPath = clip.audioSource.replace(/^\/+/, '');
+        await copyAudioIntoZip(zip, logicalPath, absolute);
+        packagedClips.push({ ...clip, audioSource: logicalPath });
+      } else {
+        const ext = extname(absolute) || '.wav';
+        const assetName = `${randomUUID()}${ext}`;
+        logicalPath = join('audio', assetName).replace(/\\/g, '/');
+        await copyAudioIntoZip(zip, logicalPath, absolute);
+        packagedClips.push({ ...clip, audioSource: logicalPath });
+      }
+    }
+
+    nextTrack = {
+      ...nextTrack,
+      clips: packagedClips,
+      midiData: {
+        ...(nextTrack.midiData ?? createEmptyMidiData()),
+        clips: packagedClips
+      }
+    };
   }
 
-  if (!absolute) {
-    return track;
-  }
-
-  const ext = extname(absolute) || '.wav';
-  const assetName = `${randomUUID()}${ext}`;
-  logicalPath = join('audio', assetName).replace(/\\/g, '/');
-
-  await copyAudioIntoZip(zip, logicalPath, absolute);
-
-  return {
-    ...track,
-    source: logicalPath
-  };
+  return nextTrack;
 }
 
 function serializeTrackForZip(track: Track): { json: Record<string, unknown>; midiWrites: Array<{ path: string; notes: Clip['notes'] }> } {
@@ -380,7 +429,8 @@ function buildProjectJson(project: MusicProject): ProjectJsonShape {
     arrangement: normalized.arrangement,
     trackOrder: normalized.tracks.map((t) => t.id),
     metadata: normalized.metadata,
-    ...(typeof normalized.durationBars === 'number' ? { durationBars: normalized.durationBars } : {})
+    ...(typeof normalized.durationBars === 'number' ? { durationBars: normalized.durationBars } : {}),
+    ...(normalized.patterns?.length ? { patterns: normalized.patterns } : {})
   };
 }
 
@@ -402,7 +452,8 @@ function normalizeProject(project: MusicProject): MusicProject {
     tracks: project.tracks.map((track, index) => validateTrack(track, index)),
     metadata: meta,
     ...(typeof project.durationBars === 'number' ? { durationBars: Math.max(8, Math.round(project.durationBars)) } : {}),
-    ...(project.filePath ? { filePath: project.filePath } : {})
+    ...(project.filePath ? { filePath: project.filePath } : {}),
+    ...(Array.isArray(project.patterns) ? { patterns: project.patterns } : {})
   }));
 }
 
@@ -433,6 +484,9 @@ function hydrateCoreProject(
     ...(typeof manifest.durationBars === 'number' ? { durationBars: manifest.durationBars } : {}),
     ...(filePath ? { filePath } : {})
   });
+  if (Array.isArray(manifest.patterns)) {
+    hydrated.patterns = manifest.patterns as NonNullable<MusicProject['patterns']>;
+  }
 
   if (preservedExtract !== undefined) {
     hydrated.metadata[INTERNAL_EXTRACT_KEY] = preservedExtract;
@@ -506,16 +560,27 @@ function collectMissingAudio(tracks: Track[], extractRoot: string): MissingAsset
   const missing: MissingAssetRef[] = [];
 
   for (const track of tracks) {
-    if (!track.source || !track.source.startsWith('audio/')) {
-      continue;
+    if (track.source && track.source.startsWith('audio/')) {
+      const absolute = join(extractRoot, track.source);
+      if (!existsSync(absolute)) {
+        missing.push({
+          clipId: track.id,
+          originalName: basename(track.source)
+        });
+      }
     }
 
-    const absolute = join(extractRoot, track.source);
-    if (!existsSync(absolute)) {
-      missing.push({
-        clipId: track.id,
-        originalName: basename(track.source)
-      });
+    for (const clip of getTrackClips(track)) {
+      if (clip.kind !== 'audio' || !clip.audioSource || !clip.audioSource.startsWith('audio/')) {
+        continue;
+      }
+      const absolute = join(extractRoot, clip.audioSource);
+      if (!existsSync(absolute)) {
+        missing.push({
+          clipId: clip.id,
+          originalName: basename(clip.audioSource)
+        });
+      }
     }
   }
 
@@ -524,15 +589,39 @@ function collectMissingAudio(tracks: Track[], extractRoot: string): MissingAsset
 
 function resolveSourcesAfterExtract(project: MusicProject, extractRoot: string): MusicProject {
   const tracks = project.tracks.map((track) => {
-    if (!track.source || !track.source.startsWith('audio/')) {
-      return track;
+    let next = track;
+
+    if (track.source && track.source.startsWith('audio/')) {
+      const absolute = join(extractRoot, track.source);
+      next = {
+        ...next,
+        source: existsSync(absolute) ? absolute : track.source
+      };
     }
 
-    const absolute = join(extractRoot, track.source);
-    return {
-      ...track,
-      source: existsSync(absolute) ? absolute : track.source
-    };
+    const clips = getTrackClips(next);
+    if (clips.some((c) => c.kind === 'audio' && c.audioSource)) {
+      const resolvedClips = clips.map((clip) => {
+        if (clip.kind !== 'audio' || !clip.audioSource || !clip.audioSource.startsWith('audio/')) {
+          return clip;
+        }
+        const absolute = join(extractRoot, clip.audioSource);
+        return {
+          ...clip,
+          audioSource: existsSync(absolute) ? absolute : clip.audioSource
+        };
+      });
+      next = {
+        ...next,
+        clips: resolvedClips,
+        midiData: {
+          ...(next.midiData ?? createEmptyMidiData()),
+          clips: resolvedClips
+        }
+      };
+    }
+
+    return next;
   });
 
   return {

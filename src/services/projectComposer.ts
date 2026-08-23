@@ -1,4 +1,6 @@
 import { defaultInstrumentForTrackType } from '../common/audio';
+import { isInstrumentId } from '../audio/instruments/instrumentRegistry';
+import { defaultDrumKitForGenre } from '../music/instrumentRegistry';
 import { shiftClipNotes, syncClipFields } from '../common/clips';
 import { arrangementFromUnknown, ensureProjectArrangement, getClipLength } from '../common/project';
 import { cleanupProjectTracks, getTrackClips, setTrackClips, syncProjectTracks } from '../common/tracks';
@@ -820,11 +822,18 @@ function createDefaultTrack(type: TrackType = 'other', style: MusicStyle = 'lofi
   };
 
   const baseTrack = trackMap[type] ?? trackMap.other!;
+  let instrumentId = defaultInstrumentForTrackType(type);
+  if (type === 'drums' || type === 'percussion') {
+    const kitId = defaultDrumKitForGenre(style).instrumentId;
+    if (isInstrumentId(kitId)) {
+      instrumentId = kitId;
+    }
+  }
 
   return {
     id: crypto.randomUUID(),
     clips: [],
-    instrumentId: defaultInstrumentForTrackType(type),
+    instrumentId,
     ...baseTrack,
     type,
     userCreated: false,

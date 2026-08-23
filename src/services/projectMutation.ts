@@ -281,6 +281,35 @@ export function updateClipNotesInProject(
   clipId: string,
   notes: MidiNoteEvent[]
 ): MusicProject {
+  const track = project.tracks.find((t) => t.id === trackId);
+  const clip = track ? trackClips(track).find((c) => c.id === clipId) : undefined;
+
+  // Linked pattern instances write into the pattern bank so every instance updates.
+  if (clip?.patternRef && project.patterns?.some((p) => p.id === clip.patternRef)) {
+    return {
+      ...project,
+      patterns: project.patterns.map((p) => {
+        if (p.id !== clip.patternRef) return p;
+        return p.swing === undefined
+          ? { ...p, notes }
+          : { ...p, notes, swing: p.swing };
+      }),
+      tracks: project.tracks.map((t) =>
+        t.id !== trackId
+          ? t
+          : {
+              ...t,
+              midiData: {
+                ...(t.midiData ?? {}),
+                clips: trackClips(t).map((c) =>
+                  c.id !== clipId ? c : { ...c, updatedAt: new Date().toISOString() }
+                ),
+              },
+            }
+      ),
+    };
+  }
+
   return {
     ...project,
     tracks: project.tracks.map((t) =>
