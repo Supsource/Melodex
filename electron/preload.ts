@@ -31,7 +31,9 @@ import {
   type ProjectFoundationGenerateResult,
   type WebSearchResponse,
   type ExportStemTrackProgress,
-  type AuthPublicSession
+  type AuthPublicSession,
+  type IpcResult,
+  type LibrarySample
 } from '../src/common/types';
 
 const PRELOAD_DIR = dirname(fileURLToPath(import.meta.url));
@@ -101,6 +103,10 @@ const bridge: ElectronBridge = {
     autoSave: (project: MusicProject) => ipcRenderer.invoke(IPC_CHANNELS.projectAutoSave, project),
     exportProject: (project: MusicProject, options?: Partial<ExportProjectOptions>) =>
       ipcRenderer.invoke(IPC_CHANNELS.projectExport, project, options),
+    exportMidi: (
+      project: MusicProject,
+      options?: { directory?: string; selectedTrackIds?: string[] }
+    ) => ipcRenderer.invoke(IPC_CHANNELS.projectExportMidi, project, options),
     listRecent: () => ipcRenderer.invoke(IPC_CHANNELS.projectListRecent),
     removeRecent: (projectId: string) => ipcRenderer.invoke(IPC_CHANNELS.projectRemoveRecent, projectId),
     openProjectPath: (filePath: string) => ipcRenderer.invoke(IPC_CHANNELS.projectOpenPath, filePath),
@@ -223,6 +229,16 @@ const bridge: ElectronBridge = {
       ipcRenderer.invoke(IPC_CHANNELS.audioResolvePath, relativePath),
     readAudioFile: (relativePath: string) =>
       ipcRenderer.invoke(IPC_CHANNELS.audioReadFile, relativePath)
+  },
+  library: {
+    scanSamples: () =>
+      ipcRenderer.invoke(IPC_CHANNELS.libraryScanSamples) as Promise<
+        IpcResult<LibrarySample[]>
+      >,
+    addSampleFolder: () =>
+      ipcRenderer.invoke(IPC_CHANNELS.libraryAddSampleFolder) as Promise<
+        IpcResult<{ folderPath: string | null; samples: LibrarySample[] }>
+      >
   },
   midiCopilot: {
     predict: (payload: MidiCopilotPredictPayload) =>
