@@ -74,6 +74,8 @@ function TrackRow({
   const toggleTrackMute = useAppStore((s) => s.toggleTrackMute);
   const toggleTrackSolo = useAppStore((s) => s.toggleTrackSolo);
   const updateTrack = useAppStore((s) => s.updateTrack);
+  const armedTrackId = useAppStore((s) => s.armedTrackId);
+  const setArmedTrackId = useAppStore((s) => s.setArmedTrackId);
 
   return (
     <div
@@ -118,11 +120,20 @@ function TrackRow({
           </button>
           <button
             type="button"
-            className="flex h-5 w-5 items-center justify-center rounded bg-white/[0.06] text-[10px] text-white/40"
-            title="Record arm (stub)"
-            onClick={(e) => e.stopPropagation()}
+            className={`flex h-5 w-5 items-center justify-center rounded text-[10px] ${
+              armedTrackId === track.id || track.recordArmed
+                ? 'bg-red-500/80 text-white'
+                : 'bg-white/[0.06] text-white/40'
+            }`}
+            title="Arm for MIDI record"
+            onClick={(e) => {
+              e.stopPropagation();
+              const next = armedTrackId === track.id ? null : track.id;
+              setArmedTrackId(next);
+              void updateTrack(track.id, (row) => ({ ...row, recordArmed: next === track.id }));
+            }}
           >
-            ○
+            ●
           </button>
           <VolumeKnob
             valueDb={track.volume}
