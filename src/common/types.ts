@@ -60,6 +60,9 @@ export const IPC_CHANNELS = {
   pluginUnload: 'plugin:unload',
   pluginSetParam: 'plugin:set-param',
   pluginGetState: 'plugin:get-state',
+  libraryScanSamples: 'library:scan-samples',
+  libraryAddSampleFolder: 'library:add-sample-folder',
+  projectExportMidi: 'project:export-midi',
 } as const;
 
 export interface AuthUser {
@@ -310,6 +313,8 @@ export interface MidiTransitionSummary {
   type: 'drum_fill' | 'silence' | 'riser';
 }
 
+export type ClipKind = 'midi' | 'audio';
+
 export interface Clip {
   id: string;
   trackId: string;
@@ -337,6 +342,30 @@ export interface Clip {
   /** 0–1 visual energy; when omitted, UI derives from section */
   energy?: number;
   waveformData?: number[];
+  /**
+   * Discriminator for timeline clips. Absent / `'midi'` = MIDI notes (existing projects).
+   * `'audio'` = one-shot or loop sample referenced by `audioSource`.
+   */
+  kind?: ClipKind;
+  /** Absolute path or project-relative `audio/...` path for `kind === 'audio'` clips. */
+  audioSource?: string;
+  /** Offset into the source file in seconds (one-shot / slice start). */
+  audioOffsetSec?: number;
+  /** Duration to play from the source in seconds; when omitted, use clip length in bars. */
+  audioDurationSec?: number;
+  /** When set, this clip's notes are resolved from `MusicProject.patterns`. */
+  patternRef?: string;
+}
+
+/** Reusable drum (or MIDI) pattern bank entry — linked clips read notes via `patternRef`. */
+export interface Pattern {
+  id: string;
+  name: string;
+  trackType: TrackType;
+  lengthBars: number;
+  notes: MidiNoteEvent[];
+  /** Swing percent 0–100 applied when writing notes into the bank. */
+  swing?: number;
 }
 
 export type MidiClip = Clip;
@@ -453,6 +482,8 @@ export interface MusicProject {
   timeSignature: string;
   arrangement: Section[];
   tracks: Track[];
+  /** Optional reusable pattern bank (drums-first). Clips link via `patternRef`. */
+  patterns?: Pattern[];
   /** May include `midiTransitions` summaries (`MidiTransitionSummary[]`) JSON from the MIDI generator. */
   metadata: Record<string, JsonValue>;
   durationBars?: number;
@@ -661,6 +692,8 @@ export interface ExportProjectOptions {
   masterFormat: ExportMasterFormat;
   stemFormat: ExportStemFormat;
   selectedTrackIds?: string[];
+  /** Integrated loudness target for the stereo mix; `null` skips loudnorm. Default −14. */
+  masterTargetLufs?: number | null;
 }
 
 export interface ExportProjectResult {
@@ -754,6 +787,10 @@ export interface DesktopBridge {
       project: MusicProject,
       options?: Partial<ExportProjectOptions>
     ) => Promise<IpcResult<ExportProjectResult | null>>;
+    exportMidi: (
+      project: MusicProject,
+      options?: { directory?: string; selectedTrackIds?: string[] }
+    ) => Promise<IpcResult<{ files: string[] } | null>>;
     listRecent: () => Promise<IpcResult<ProjectMeta[]>>;
     removeRecent: (projectId: string) => Promise<IpcResult<ProjectMeta[]>>;
     openProjectPath: (filePath: string) => Promise<IpcResult<MusicProject | null>>;
@@ -811,6 +848,10 @@ export interface DesktopBridge {
     onRemixComplete: (listener: (project: MusicProject) => void) => () => void;
     resolveAudioPath: (relativePath: string) => Promise<string | null>;
     readAudioFile: (relativePath: string) => Promise<Uint8Array | null>;
+  };
+  library: {
+    scanSamples: () => Promise<IpcResult<LibrarySample[]>>;
+    addSampleFolder: () => Promise<IpcResult<{ folderPath: string | null; samples: LibrarySample[] }>>;
   };
   midiCopilot: {
     predict: (payload: MidiCopilotPredictPayload) => Promise<MidiCopilotPredictResult>;

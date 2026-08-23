@@ -1,7 +1,8 @@
 import { healMidiNoteTimingForClip, ticksToBars } from './clips';
 import { clipStart0 } from './midiViewLayout';
+import { resolveClipNotes } from './patterns';
 import { getClipLength } from './project';
-import type { Clip, MidiClip, MidiNoteEvent } from './types';
+import type { Clip, MidiClip, MidiNoteEvent, MusicProject } from './types';
 
 /** Aligns with `clipVisibleNotes` / clip editor visibility (half-open clip window on the timeline bar axis). */
 const CLIP_TIME_EPS = 1e-4;
@@ -71,17 +72,26 @@ export function attackReleaseBarsInClipWindow(
 }
 
 /** True if the clip has at least one valid note whose onset lies inside the clip window (same rule as the piano roll / audio schedule). */
-export function clipHasTimelineNotes(clip: MidiClip): boolean {
-  const result = clip.notes.some((n) =>
+export function clipHasTimelineNotes(
+  clip: MidiClip,
+  project?: Pick<MusicProject, 'patterns'> | null
+): boolean {
+  if (clip.kind === 'audio') {
+    return true;
+  }
+  const notes = resolveClipNotes(clip, project);
+  const result = notes.some((n) =>
     isMidiNoteAudibleInClip(clip, n as Pick<MidiNoteEvent, 'startTick'> & Partial<Pick<MidiNoteEvent, 'time'>>)
   );
-  if (!result && clip.notes.length > 0) {
+  if (!result && notes.length > 0) {
     console.log('[DEBUG:clipHasTimelineNotes] CLIP FAILED FILTER', {
       clipId: clip.id,
       startBar: clip.startBar,
       lengthBars: clip.lengthBars,
-      noteCount: clip.notes.length,
-      firstNote: clip.notes[0] ? { startTick: clip.notes[0].startTick, time: (clip.notes[0] as any).time, duration: (clip.notes[0] as any).duration, pitch: (clip.notes[0] as any).pitch } : null
+      noteCount: notes.length,
+      firstNote: notes[0]
+        ? { startTick: notes[0].startTick, time: (notes[0] as { time?: number }).time, duration: (notes[0] as { duration?: number }).duration, pitch: notes[0].pitch }
+        : null
     });
   }
   return result;
