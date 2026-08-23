@@ -325,20 +325,20 @@ export const TimelineClipBlock = memo(function TimelineClipBlock({
         <>
           <div className="flex items-center gap-1 px-[6px] pt-[6px]">
             <span className="rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-[0.08em] bg-black/35 text-white/88" style={{ opacity: 0.85 }}>
-              {clip.pattern === 'audio' ? 'Audio' : clip.section}
+              {clip.pattern === 'audio' || clip.kind === 'audio' ? 'Audio' : clip.section}
             </span>
           </div>
         </>
       ) : (
         <div className="flex h-full items-center justify-center">
           <span className="rounded bg-black/35 px-1 py-0.5 text-[10px] font-semibold uppercase tracking-[0.08em] text-white/88">
-            {clip.pattern === 'audio' ? 'Au' : clip.section?.slice(0, 1) || '?'}
+            {clip.pattern === 'audio' || clip.kind === 'audio' ? 'Au' : clip.section?.slice(0, 1) || '?'}
           </span>
         </div>
       )}
       {clipWidth >= 44 ? (
         <div className="pointer-events-none absolute inset-x-[6px] bottom-1 top-9 overflow-hidden opacity-95">
-          {clip.pattern === 'audio' ? (
+          {clip.pattern === 'audio' || clip.kind === 'audio' ? (
             <AudioWaveformPreviewWithData 
               lengthBars={clip.lengthBars} 
               trackColor={baseColor}

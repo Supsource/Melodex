@@ -4,6 +4,7 @@ import { MelodexLogo } from '@/components/ui/MelodexLogo';
 
 import { buildTimelineSuggestions } from '@common/timelineSuggestions';
 import { clipHasTimelineNotes } from '@common/midiSchedule';
+import { resolveClipNotes } from '@common/patterns';
 import { getTrackClipsFromProjectGraph } from '@common/projectGraphClips';
 import { getProjectLength, normalizeArrangement } from '@common/project';
 import { getTimelineRoleBucket, sortTracksForTimeline } from '@common/timelineRoles';
@@ -63,7 +64,7 @@ interface TimelinePanelProps {
   onPasteClip: (trackId: string, barStart: number) => Promise<void>;
   onPlayPause: () => void;
   onRequestClipAction: (
-    action: 'copy' | 'cut' | 'delete' | 'duplicate' | 'paste',
+    action: 'copy' | 'cut' | 'delete' | 'duplicate' | 'paste' | 'makeUnique',
     trackId: string,
     clipId: string,
     barStart?: number
@@ -83,6 +84,12 @@ interface TimelinePanelProps {
   onSplitClip: (trackId: string, clipId: string, splitBar?: number) => Promise<void>;
   onStartFromPrompt: () => void;
   onDropMidiClip?: (patternId: string, trackId: string, barStart: number) => Promise<void>;
+  onDropSample?: (
+    sample: { id: string; filePath: string; name: string; duration: number },
+    trackId: string,
+    barStart: number
+  ) => Promise<void>;
+  onDropPattern?: (patternId: string, trackId: string, barStart: number) => Promise<void>;
   selectedClipIds: ReadonlySet<string>;
   toolsRow?: ReactNode;
 }
@@ -157,7 +164,14 @@ function trackClips(project: MusicProject | null, track: Track): MidiClip[] {
   const fromGraph = project ? getTrackClipsFromProjectGraph(project, track) : [];
   const clips = fromGraph.length > 0 ? fromGraph : getTrackClips(track);
   const before = clips.length;
-  const result = clips.filter(clipHasTimelineNotes).sort((a, b) => a.startBar - b.startBar);
+  const result = clips
+    .map((clip) =>
+      clip.kind === 'audio' || !clip.patternRef
+        ? clip
+        : { ...clip, notes: resolveClipNotes(clip, project) }
+    )
+    .filter((clip) => clipHasTimelineNotes(clip, project))
+    .sort((a, b) => a.startBar - b.startBar);
   if (before > 0 && result.length === 0) {
     console.log(`[DEBUG:trackClips] ALL ${before} clips FILTERED OUT for track "${track.name}" (${track.type})`);
   }
@@ -184,6 +198,8 @@ export function TimelinePanel({
   onSplitClip,
   onStartFromPrompt,
   onDropMidiClip,
+  onDropSample,
+  onDropPattern,
   selectedClipIds,
   toolsRow
 }: TimelinePanelProps) {
@@ -898,21 +914,28 @@ export function TimelinePanel({
                   applyZoom(zoomLevel + (event.deltaY < 0 ? 0.25 : -0.25));
                 }}
                 onDragOver={(event) => {
-                  if (!onDropMidiClip) return;
+                  if (!onDropMidiClip && !onDropSample && !onDropPattern) return;
                   event.preventDefault();
                   event.dataTransfer.dropEffect = 'copy';
                 }}
                 onDrop={(event) => {
-                  if (!onDropMidiClip) return;
+                  if (!onDropMidiClip && !onDropSample && !onDropPattern) return;
                   event.preventDefault();
                   
                   try {
-                    const raw = event.dataTransfer.getData('application/json');
+                    const raw =
+                      event.dataTransfer.getData('application/json') ||
+                      event.dataTransfer.getData('application/json');
                     if (!raw) return;
                     
-                    const data = JSON.parse(raw);
-                    if (data.type !== 'midiclip') return;
-                    
+                    const data = JSON.parse(raw) as {
+                      type?: string;
+                      id?: string;
+                      filePath?: string;
+                      name?: string;
+                      duration?: number;
+                    };
+
                     const bounds = event.currentTarget.getBoundingClientRect();
                     const rawBar = xToBarPosition(
                       event.clientX - bounds.left + event.currentTarget.scrollLeft,
@@ -933,7 +956,29 @@ export function TimelinePanel({
                     );
                     
                     const targetTrack = tracks[trackIndex];
-                    if (targetTrack) {
+                    if (!targetTrack) return;
+
+                    if (data.type === 'sample' && data.filePath && onDropSample) {
+                      void onDropSample(
+                        {
+                          id: data.id ?? data.filePath,
+                          filePath: data.filePath,
+                          name: data.name ?? 'Sample',
+                          duration: typeof data.duration === 'number' ? data.duration : 1
+                        },
+                        targetTrack.id,
+                        barStart
+                      );
+                      return;
+                    }
+
+                    
+                    if (data.type === 'pattern' && data.id && onDropPattern) {
+                      void onDropPattern(data.id, targetTrack.id, barStart);
+                      return;
+                    }
+
+                    if ((data.type === 'midiclip' || data.type === 'midiclip') && data.id && onDropMidiClip) {
                       void onDropMidiClip(data.id, targetTrack.id, barStart);
                     }
                   } catch {
@@ -1160,7 +1205,8 @@ export function TimelinePanel({
                 { label: 'Cut', action: 'cut' as const },
                 { label: 'Duplicate', action: 'duplicate' as const },
                 { label: 'Split', action: 'split' as const },
-                { label: 'Delete', action: 'delete' as const }
+                { label: 'Delete', action: 'delete' as const },
+                { label: 'Make Unique', action: 'makeUnique' as const }
               ].map((item) => (
                 <button
                   key={item.label}
