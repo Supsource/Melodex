@@ -1,4 +1,4 @@
-import { Features, Footer, Hero, HomeIntro } from "@/components/landing";
+import { Features, Footer, Hero, HomeIntro, Integrations } from "@/components/landing";
 
 export default function Home() {
   return (
@@ -7,6 +7,7 @@ export default function Home() {
         <Hero />
         <HomeIntro />
         <Features />
+        <Integrations />
       </main>
       <Footer />
     </>
