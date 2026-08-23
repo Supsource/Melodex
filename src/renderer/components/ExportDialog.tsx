@@ -2,25 +2,50 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Check, CircleAlert, FolderOpen, Loader2 } from 'lucide-react';
 
 import { getAudibleTracks } from '@common/audioRender';
-import type { ExportMasterFormat, ExportStemFormat, ExportStemTrackProgress, MusicProject } from '@common/types';
+import { getTrackClips } from '@common/tracks';
+import type {
+  ExportMasterFormat,
+  ExportStemFormat,
+  ExportStemTrackProgress,
+  MusicProject,
+  Track
+} from '@common/types';
 import { Button } from '@/components/ui/button';
 import { getDesktopApi, hasElectronBridge } from '@/lib/ipc';
 import { useAppStore } from '@/hooks/useAppStore';
 
-type ExportModeUi = 'stems' | 'stereo_mix' | 'both';
+type ExportModeUi = 'stems' | 'stereo_mix' | 'both' | 'midi';
 type AudioCodecUi = 'wav24' | 'mp3' | 'flac';
+type LoudnessTargetUi = 'streaming' | 'club' | 'off';
+
+const LOUDNESS_TARGET_LUFS: Record<LoudnessTargetUi, number | null> = {
+  streaming: -14,
+  club: -9,
+  off: null
+};
 
 function parentFolder(filePath: string): string {
   const i = Math.max(filePath.lastIndexOf('/'), filePath.lastIndexOf('\\'));
   return i >= 0 ? filePath.slice(0, i) : '';
 }
 
-function hasExportableMidi(track: { midiData?: { clips?: Array<{ notes: unknown[] }> } | null }): boolean {
-  return (track.midiData?.clips ?? []).some((c) => c.notes.length > 0);
+/** True if the track has MIDI notes or audio clips / stem sources worth exporting. */
+function hasExportableContent(track: Track): boolean {
+  const clips = getTrackClips(track);
+  if (clips.some((c) => (c.notes?.length ?? 0) > 0)) return true;
+  if (clips.some((c) => c.kind === 'audio' && Boolean(c.audioSource))) return true;
+  if (Boolean(track.source) || Boolean(track.stemPath)) return true;
+  return false;
 }
 
-function exportableTracks(project: MusicProject) {
-  return getAudibleTracks(project).filter(hasExportableMidi);
+function exportableTracks(project: MusicProject): Track[] {
+  return getAudibleTracks(project).filter(hasExportableContent);
+}
+
+function midiExportableTracks(project: MusicProject): Track[] {
+  return getAudibleTracks(project).filter((track) =>
+    getTrackClips(track).some((c) => c.kind !== 'audio' && (c.notes?.length ?? 0) > 0)
+  );
 }
 
 function mapStemFmt(ui: AudioCodecUi): ExportStemFormat {
@@ -32,13 +57,9 @@ function mapMasterFmt(ui: AudioCodecUi): ExportMasterFormat {
 }
 
 function estimateStemEtaSeconds(doneDurationsMs: readonly number[], stemSelCount: number): number | null {
-  if (stemSelCount <= 0 || doneDurationsMs.length === 0) {
-    return null;
-  }
+  if (stemSelCount <= 0 || doneDurationsMs.length === 0) return null;
   const remaining = stemSelCount - doneDurationsMs.length;
-  if (remaining <= 0) {
-    return 0;
-  }
+  if (remaining <= 0) return 0;
   const avg = doneDurationsMs.reduce((a, b) => a + b, 0) / doneDurationsMs.length;
   return Math.max(1, Math.round((remaining * avg) / 1000));
 }
@@ -49,7 +70,8 @@ interface ExportDialogProps {
 }
 
 export function ExportDialog({ project, onClose }: ExportDialogProps) {
-  const tracks = useMemo(() => exportableTracks(project), [project]);
+  const audioTracks = useMemo(() => exportableTracks(project), [project]);
+  const midiTracks = useMemo(() => midiExportableTracks(project), [project]);
   const setStatusLineGlobal = useAppStore((s) => s.setStatusLine);
 
   const [outputDir, setOutputDir] = useState<string>(() =>
@@ -57,9 +79,8 @@ export function ExportDialog({ project, onClose }: ExportDialogProps) {
   );
   const [codec, setCodec] = useState<AudioCodecUi>('wav24');
   const [exportMode, setExportMode] = useState<ExportModeUi>('both');
-  const [selected, setSelected] = useState<Record<string, boolean>>(() =>
-    Object.fromEntries(tracks.map((t) => [t.id, true]))
-  );
+  const [loudnessTarget, setLoudnessTarget] = useState<LoudnessTargetUi>('streaming');
+  const [selected, setSelected] = useState<Record<string, boolean>>({});
   const [phase, setPhase] = useState<'idle' | 'running' | 'done' | 'error'>('idle');
   const [errorHint, setErrorHint] = useState<string | null>(null);
   const [stemStatus, setStemStatus] = useState<Record<string, ExportStemTrackProgress['status']>>({});
@@ -74,24 +95,26 @@ export function ExportDialog({ project, onClose }: ExportDialogProps) {
   const durationsMs = useRef<number[]>([]);
   const stemStartedAtMs = useRef<number | null>(null);
 
+  const midiOn = exportMode === 'midi';
+  const stemsOn = exportMode === 'stems' || exportMode === 'both';
+  const masterOn = exportMode === 'stereo_mix' || exportMode === 'both';
+  const visibleTracks = midiOn ? midiTracks : audioTracks;
+
   useEffect(() => {
-    setSelected(Object.fromEntries(tracks.map((t) => [t.id, true])));
-  }, [tracks]);
+    setSelected(Object.fromEntries(visibleTracks.map((t) => [t.id, true])));
+  }, [visibleTracks]);
 
   const selectedTrackIds = useMemo(
-    () => tracks.filter((t) => selected[t.id]).map((t) => t.id),
-    [tracks, selected]
+    () => visibleTracks.filter((t) => selected[t.id]).map((t) => t.id),
+    [visibleTracks, selected]
   );
 
   const browse = useCallback(async () => {
-    if (!hasElectronBridge()) {
-      return;
-    }
+    if (!hasElectronBridge()) return;
     const api = getDesktopApi();
-    const picked = await (api.dialog?.openDirectory(outputDir.trim() ? outputDir : null) ?? Promise.resolve(null));
-    if (picked) {
-      setOutputDir(picked);
-    }
+    const picked = await (api.dialog?.openDirectory(outputDir.trim() ? outputDir : null) ??
+      Promise.resolve(null));
+    if (picked) setOutputDir(picked);
   }, [outputDir]);
 
   const toggleTrack = useCallback((id: string) => {
@@ -99,18 +122,11 @@ export function ExportDialog({ project, onClose }: ExportDialogProps) {
   }, []);
 
   const toggleAll = useCallback(() => {
-    const allOn = tracks.every((t) => selected[t.id]);
-    const nextOn = !allOn;
-    setSelected(Object.fromEntries(tracks.map((t) => [t.id, nextOn])));
-  }, [tracks]);
+    const allOn = visibleTracks.every((t) => selected[t.id]);
+    setSelected(Object.fromEntries(visibleTracks.map((t) => [t.id, !allOn])));
+  }, [visibleTracks, selected]);
 
-  const stemsOn = exportMode === 'stems' || exportMode === 'both';
-  const masterOn = exportMode === 'stereo_mix' || exportMode === 'both';
-
-  const finishExportCleanup = (
-    unsubProgress: () => void,
-    unsubStem?: () => void
-  ): void => {
+  const finishExportCleanup = (unsubProgress: () => void, unsubStem?: () => void): void => {
     unsubProgress();
     unsubStem?.();
     useAppStore.setState({ isExporting: false });
@@ -130,14 +146,19 @@ export function ExportDialog({ project, onClose }: ExportDialogProps) {
       return;
     }
 
-    if (stemsOn && selectedTrackIds.length === 0) {
+    if (midiOn && selectedTrackIds.length === 0) {
+      setErrorHint('Select at least one track for MIDI export.');
+      setPhase('error');
+      return;
+    }
+
+    if (!midiOn && stemsOn && selectedTrackIds.length === 0) {
       setErrorHint('Select at least one track for stem export.');
       setPhase('error');
       return;
     }
 
     const api = getDesktopApi();
-
     durationsMs.current = [];
     stemStartedAtMs.current = null;
     setStemStatus({});
@@ -146,8 +167,31 @@ export function ExportDialog({ project, onClose }: ExportDialogProps) {
     setErrorHint(null);
     setPhase('running');
     setResultPayload(null);
-
     useAppStore.setState({ isExporting: true });
+
+    if (midiOn) {
+      try {
+        const res = await api.project.exportMidi(project, {
+          directory: dir,
+          selectedTrackIds
+        });
+        useAppStore.setState({ isExporting: false });
+        if (!res.success || !res.data) {
+          setErrorHint(res.error ?? res.message);
+          setPhase('error');
+          setStatusLineGlobal(res.message);
+          return;
+        }
+        setResultPayload({ files: res.data.files });
+        setPhase('done');
+        setStatusLineGlobal(res.message);
+      } catch (e: unknown) {
+        useAppStore.setState({ isExporting: false });
+        setPhase('error');
+        setErrorHint(e instanceof Error ? e.message : String(e));
+      }
+      return;
+    }
 
     const unsubProgress = api.project.onExportProgress((progress) => {
       setOverallProgress(progress.progress);
@@ -155,18 +199,12 @@ export function ExportDialog({ project, onClose }: ExportDialogProps) {
     });
 
     const stemSelCount = stemsOn ? selectedTrackIds.length : 0;
-
     const unsubStem = api.project.onExportStemTrackProgress((payload) => {
       setStemStatus((prev) => ({ ...prev, [payload.trackId]: payload.status }));
-
-      if (!stemsOn) {
-        return;
-      }
-
+      if (!stemsOn) return;
       if (payload.status === 'rendering') {
         stemStartedAtMs.current = performance.now();
       }
-
       if (payload.status === 'done') {
         const started = stemStartedAtMs.current;
         if (started !== null) {
@@ -177,16 +215,14 @@ export function ExportDialog({ project, onClose }: ExportDialogProps) {
       }
     });
 
-    const stemFmt = mapStemFmt(codec);
-    const masterFmt = mapMasterFmt(codec);
-
     try {
       const res = await api.project.exportProject(project, {
         directory: dir,
         stems: stemsOn,
         master: masterOn,
-        stemFormat: stemFmt,
-        masterFormat: masterFmt,
+        stemFormat: mapStemFmt(codec),
+        masterFormat: mapMasterFmt(codec),
+        masterTargetLufs: LOUDNESS_TARGET_LUFS[loudnessTarget],
         ...(stemsOn ? { selectedTrackIds } : {})
       });
 
@@ -224,19 +260,18 @@ export function ExportDialog({ project, onClose }: ExportDialogProps) {
     }
   }, [
     codec,
+    loudnessTarget,
     masterOn,
+    midiOn,
     outputDir,
     project,
     selectedTrackIds,
     setStatusLineGlobal,
-    stemsOn,
-    tracks.length
+    stemsOn
   ]);
 
   const close = () => {
-    if (phase === 'running') {
-      return;
-    }
+    if (phase === 'running') return;
     onClose();
   };
 
@@ -244,10 +279,10 @@ export function ExportDialog({ project, onClose }: ExportDialogProps) {
     <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/75 backdrop-blur-sm">
       <div className="panel-glow flex max-h-[90vh] w-full max-w-xl flex-col gap-4 overflow-y-auto rounded-[20px] border border-white/12 bg-[linear-gradient(180deg,#252830,#16181d)] p-6 shadow-2xl">
         <div className="flex flex-col gap-1">
-          <h2 className="text-lg font-semibold text-foreground">Export audio</h2>
+          <h2 className="text-lg font-semibold text-foreground">Export</h2>
           <p className="text-sm text-muted-foreground">
-            Offline stems and stereo mix ({project.name}). Stems encode per-track; the mix uses FFmpeg loudnorm to about
-            −14 LUFS.
+            Offline stems, stereo mix, or MIDI ({project.name}). Mix loudness is configurable; MIDI writes one file per
+            track plus a combined multitrack file.
           </p>
         </div>
 
@@ -256,74 +291,98 @@ export function ExportDialog({ project, onClose }: ExportDialogProps) {
             <div className="flex flex-col gap-2">
               <span className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Mode</span>
               <div className="flex flex-wrap gap-3 text-sm">
-                <label className="flex cursor-pointer items-center gap-2">
-                  <input
-                    type="radio"
-                    name="exmode"
-                    checked={exportMode === 'stems'}
-                    onChange={() => setExportMode('stems')}
-                  />
-                  Stems (individual files)
-                </label>
-                <label className="flex cursor-pointer items-center gap-2">
-                  <input
-                    type="radio"
-                    name="exmode"
-                    checked={exportMode === 'stereo_mix'}
-                    onChange={() => setExportMode('stereo_mix')}
-                  />
-                  Stereo mix (single file)
-                </label>
-                <label className="flex cursor-pointer items-center gap-2">
-                  <input
-                    type="radio"
-                    name="exmode"
-                    checked={exportMode === 'both'}
-                    onChange={() => setExportMode('both')}
-                  />
-                  Both
-                </label>
+                {(
+                  [
+                    ['stems', 'Stems'],
+                    ['stereo_mix', 'Stereo mix'],
+                    ['both', 'Both'],
+                    ['midi', 'MIDI']
+                  ] as const
+                ).map(([value, label]) => (
+                  <label key={value} className="flex cursor-pointer items-center gap-2">
+                    <input
+                      type="radio"
+                      name="exmode"
+                      checked={exportMode === value}
+                      onChange={() => setExportMode(value)}
+                    />
+                    {label}
+                  </label>
+                ))}
               </div>
             </div>
 
-            <div className="flex flex-col gap-2">
-              <span className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Format</span>
-              <select
-                className="rounded-lg border border-white/12 bg-black/35 px-3 py-2 text-sm text-foreground outline-none ring-foreground/25 focus-visible:ring-2"
-                value={codec}
-                onChange={(e) => setCodec(e.target.value as AudioCodecUi)}
-              >
-                <option value="wav24">WAV — 24-bit PCM</option>
-                <option value="mp3">MP3 — 320 kbps</option>
-                <option value="flac">FLAC lossless</option>
-              </select>
-            </div>
+            {!midiOn && (
+              <>
+                <div className="flex flex-col gap-2">
+                  <span className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                    Audio format
+                  </span>
+                  <select
+                    className="rounded-lg border border-white/12 bg-black/35 px-3 py-2 text-sm text-foreground outline-none ring-foreground/25 focus-visible:ring-2"
+                    value={codec}
+                    onChange={(e) => setCodec(e.target.value as AudioCodecUi)}
+                  >
+                    <option value="wav24">WAV — 24-bit PCM</option>
+                    <option value="mp3">MP3 — 320 kbps</option>
+                    <option value="flac">FLAC lossless</option>
+                  </select>
+                </div>
 
-            {stemsOn ? (
+                {masterOn && (
+                  <div className="flex flex-col gap-2">
+                    <span className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                      Mix loudness
+                    </span>
+                    <select
+                      className="rounded-lg border border-white/12 bg-black/35 px-3 py-2 text-sm text-foreground outline-none ring-foreground/25 focus-visible:ring-2"
+                      value={loudnessTarget}
+                      onChange={(e) => setLoudnessTarget(e.target.value as LoudnessTargetUi)}
+                    >
+                      <option value="streaming">Streaming (−14 LUFS)</option>
+                      <option value="club">Club (−9 LUFS)</option>
+                      <option value="off">Off (no loudnorm)</option>
+                    </select>
+                  </div>
+                )}
+              </>
+            )}
+
+            {(stemsOn || midiOn) && (
               <div className="flex flex-col gap-2 rounded-xl border border-white/10 bg-black/30 p-3">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Tracks</span>
+                  <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                    Tracks
+                  </span>
                   <Button type="button" variant="secondary" size="sm" className="h-7 text-xs" onClick={toggleAll}>
                     Toggle all
                   </Button>
                 </div>
                 <div className="flex max-h-40 flex-col gap-2 overflow-y-auto pr-1">
-                  {tracks.length === 0 ? (
-                    <p className="text-sm text-amber-300">No audible MIDI clips to export yet.</p>
+                  {visibleTracks.length === 0 ? (
+                    <p className="text-sm text-amber-300">
+                      {midiOn ? 'No MIDI notes to export yet.' : 'No audible clips to export yet.'}
+                    </p>
                   ) : (
-                    tracks.map((t) => (
+                    visibleTracks.map((t) => (
                       <label key={t.id} className="flex cursor-pointer items-center gap-2 text-sm">
-                        <input type="checkbox" checked={Boolean(selected[t.id])} onChange={() => toggleTrack(t.id)} />
+                        <input
+                          type="checkbox"
+                          checked={Boolean(selected[t.id])}
+                          onChange={() => toggleTrack(t.id)}
+                        />
                         <span className="text-foreground">{t.name}</span>
                       </label>
                     ))
                   )}
                 </div>
               </div>
-            ) : null}
+            )}
 
             <div className="flex flex-col gap-2">
-              <span className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Output folder</span>
+              <span className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                Output folder
+              </span>
               <div className="flex gap-2">
                 <input
                   readOnly
@@ -350,7 +409,7 @@ export function ExportDialog({ project, onClose }: ExportDialogProps) {
         {phase === 'running' && (
           <div className="flex flex-col gap-3">
             <p className="text-sm text-muted-foreground">
-              {masterOn ? 'Rendering and encoding with FFmpeg…' : 'Rendering stems…'}
+              {midiOn ? 'Writing MIDI files…' : masterOn ? 'Rendering and encoding…' : 'Rendering stems…'}
             </p>
             {typeof overallProgress === 'number' ? (
               <div className="h-2 w-full overflow-hidden rounded-full bg-black/45">
@@ -363,39 +422,29 @@ export function ExportDialog({ project, onClose }: ExportDialogProps) {
             {stemsOn && typeof etaSeconds === 'number' && etaSeconds >= 1 ? (
               <p className="text-xs text-muted-foreground">Estimated time remaining — about {etaSeconds}s.</p>
             ) : null}
-
-            <div className="flex flex-col gap-2 rounded-xl border border-white/10 bg-black/35 p-3">
-              <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                Export progress
-              </span>
-
-              {stemsOn ? (
-                tracks
+            {(stemsOn || midiOn) && (
+              <div className="flex flex-col gap-2 rounded-xl border border-white/10 bg-black/35 p-3">
+                {visibleTracks
                   .filter((t) => selectedTrackIds.includes(t.id))
                   .map((t) => {
                     const status = stemStatus[t.id];
-
-                    let icon =
-                      status === 'done'
-                        ? <Check className="inline size-4 text-emerald-400" aria-label="Done" />
-                        : status === 'error'
-                          ? <CircleAlert className="inline size-4 text-rose-400" aria-label="Error" />
-                          : <Loader2 className="inline size-4 animate-spin text-sky-300" aria-label="Working" />;
-
+                    const icon =
+                      status === 'done' ? (
+                        <Check className="inline size-4 text-emerald-400" />
+                      ) : status === 'error' ? (
+                        <CircleAlert className="inline size-4 text-rose-400" />
+                      ) : (
+                        <Loader2 className="inline size-4 animate-spin text-sky-300" />
+                      );
                     return (
                       <div key={t.id} className="flex items-center justify-between gap-2 text-sm">
                         <span className="truncate text-foreground">{t.name}</span>
                         <span className="shrink-0 text-muted-foreground">{icon}</span>
                       </div>
                     );
-                  })
-              ) : (
-                <div className="flex items-center gap-2 text-sm text-foreground">
-                  <Loader2 className="size-4 animate-spin text-sky-300" aria-label="Working" />
-                  Stereo mix…
-                </div>
-              )}
-            </div>
+                  })}
+              </div>
+            )}
           </div>
         )}
 
@@ -407,8 +456,10 @@ export function ExportDialog({ project, onClose }: ExportDialogProps) {
                 <p className="font-medium text-emerald-100">Export complete</p>
                 {typeof resultPayload.masterMeasuredLufs === 'number' ? (
                   <p className="text-muted-foreground">
-                    Your mix measured {resultPayload.masterMeasuredLufs.toFixed(1)} LUFS, normalized to{' '}
-                    {resultPayload.masterTargetLufs ?? -14} LUFS.
+                    Your mix measured {resultPayload.masterMeasuredLufs.toFixed(1)} LUFS
+                    {typeof resultPayload.masterTargetLufs === 'number'
+                      ? `, normalized to ${resultPayload.masterTargetLufs} LUFS.`
+                      : '.'}
                   </p>
                 ) : null}
                 <ul className="list-inside list-disc text-muted-foreground">
@@ -431,7 +482,6 @@ export function ExportDialog({ project, onClose }: ExportDialogProps) {
           ) : (
             <span className="mr-auto self-center text-xs text-muted-foreground">Please wait for export…</span>
           )}
-
           {(phase === 'idle' || phase === 'error') && (
             <Button type="button" onClick={() => void runExport()}>
               Export
