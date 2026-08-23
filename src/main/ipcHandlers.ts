@@ -26,13 +26,15 @@ import {
   type ProjectMeta,
   type WebSearchResponse,
   type ZipHistoryEntry,
-  type AuthPublicSession
+  type AuthPublicSession,
+  type LibrarySample
 } from '../common/types';
 import {
   resolvePfmCheckpointPath,
   resolveProducerBrainPython,
 } from '../services/producerBrainResolve';
 import { clearToken, getMelodexLoginUrl, getPublicSession } from './services/authManager';
+import { pickAndRegisterSampleFolder, scanLibrarySamples } from './services/libraryService';
 import * as mm from 'music-metadata';
 import { interpretPrompt } from '../services/aiInterpreter';
 import {
@@ -42,6 +44,7 @@ import {
   runAnthropicCopilotRound
 } from '../services/aiCopilotAnthropic';
 import { exportProject as runExportProject } from '../services/exportService';
+import { exportProjectMidi } from '../services/midiExportService';
 import {
   addRecentProject,
   attachThumbnailToRecent,
@@ -1049,6 +1052,7 @@ export function registerIpcHandlers(browserWindow: BrowserWindow): void {
   ipcMain.removeHandler(IPC_CHANNELS.projectOpen);
   ipcMain.removeHandler(IPC_CHANNELS.projectSave);
   ipcMain.removeHandler(IPC_CHANNELS.projectExport);
+  ipcMain.removeHandler(IPC_CHANNELS.projectExportMidi);
   ipcMain.removeHandler(IPC_CHANNELS.dialogOpenDirectory);
   ipcMain.removeHandler(IPC_CHANNELS.projectListRecent);
   ipcMain.removeHandler(IPC_CHANNELS.projectRemoveRecent);
@@ -1109,6 +1113,46 @@ export function registerIpcHandlers(browserWindow: BrowserWindow): void {
     IPC_CHANNELS.projectExport,
     async (_event, project: MusicProject | null, options?: Partial<ExportProjectOptions>) =>
       handleExportStems(browserWindow, project, options)
+  );
+  ipcMain.handle(
+    IPC_CHANNELS.projectExportMidi,
+    async (
+      _event,
+      project: MusicProject | null,
+      options?: { directory?: string; selectedTrackIds?: string[] }
+    ) => {
+      const projectToExport = project ?? currentProject;
+      if (!projectToExport) {
+        return cancelled(null, 'Create or open a project before exporting MIDI.');
+      }
+
+      try {
+        const defaultDirectory = projectToExport.filePath
+          ? dirname(projectToExport.filePath)
+          : app.getPath('music');
+
+        let directory = typeof options?.directory === 'string' ? options.directory.trim() : '';
+        if (!directory) {
+          const result = await dialog.showOpenDialog(browserWindow, {
+            title: 'Export MIDI',
+            defaultPath: defaultDirectory,
+            properties: ['openDirectory', 'createDirectory']
+          });
+          if (result.canceled || result.filePaths.length === 0) {
+            return cancelled(null, 'MIDI export was cancelled.');
+          }
+          directory = result.filePaths[0]!;
+        }
+
+        const result = await exportProjectMidi(projectToExport, directory, options?.selectedTrackIds);
+        if (result.files.length === 0) {
+          return failure(null, new Error('No MIDI notes'), 'No MIDI notes found to export.');
+        }
+        return ok({ files: result.files }, `Exported ${result.files.length} MIDI file(s).`);
+      } catch (error) {
+        return failure(null, error, 'Unable to export MIDI.');
+      }
+    }
   );
   ipcMain.handle(IPC_CHANNELS.projectListRecent, async () => handleListRecent());
   ipcMain.handle(IPC_CHANNELS.projectRemoveRecent, async (_event, projectId: string) =>
@@ -1257,4 +1301,23 @@ export function registerIpcHandlers(browserWindow: BrowserWindow): void {
   });
 
   ipcMain.handle(IPC_CHANNELS.authGetSession, async () => getPublicSession());
+
+  ipcMain.handle(IPC_CHANNELS.libraryScanSamples, async () => {
+    try {
+      const samples = await scanLibrarySamples();
+      return ok(samples, 'Samples scanned');
+    } catch (error) {
+      return failure([], error, 'Failed to scan samples');
+    }
+  });
+
+  ipcMain.handle(IPC_CHANNELS.libraryAddSampleFolder, async (event) => {
+    try {
+      const win = BrowserWindow.fromWebContents(event.sender) ?? browserWindow;
+      const result = await pickAndRegisterSampleFolder(win);
+      return ok(result, result.folderPath ? 'Sample folder added' : 'No folder selected');
+    } catch (error) {
+      return failure({ folderPath: null, samples: [] as LibrarySample[] }, error, 'Failed to add sample folder');
+    }
+  });
 }
