@@ -13,4 +13,5 @@ export {
   type ChartConfig,
 } from "./chart";
 export { Features } from "./features-9";
+export { default as TextLoop } from "./text-loop";
 export { Integrations } from "./integrations-5";

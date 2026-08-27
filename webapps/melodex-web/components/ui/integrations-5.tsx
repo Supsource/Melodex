@@ -16,7 +16,7 @@ import { cn } from "@/lib/utils";
 export function Integrations() {
   return (
     <section className="bg-mdx-bg">
-      <div className="py-24 md:py-32">
+      <div className="pt-8 pb-24 md:pt-10 md:pb-32">
         <div className="mx-auto max-w-5xl px-6">
           <div className="aspect-16/10 group relative mx-auto flex max-w-[22rem] items-center justify-between sm:max-w-sm">
             <div
