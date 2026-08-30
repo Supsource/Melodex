@@ -48,6 +48,20 @@ def test_tiny_forward_and_generate() -> None:
     assert gen.size(1) > ids.size(1)
     sampled_types = gen[0, ids.size(1) :, 0].tolist()
     assert all(int(t) not in BANNED_SAMPLED_EVENT_TYPES for t in sampled_types)
+    gen_pt = model.generate(
+        ids,
+        control=ctrl,
+        genre_id=g,
+        mood_id=g,
+        key_id=g,
+        max_new_tokens=4,
+        temperature=1.0,
+        pitch_temperature=0.5,
+    )
+    assert gen_pt.size(-1) == NUM_FIELDS
+    assert gen_pt.size(1) > ids.size(1)
+    sampled_pt = gen_pt[0, ids.size(1) :, 0].tolist()
+    assert all(int(t) not in BANNED_SAMPLED_EVENT_TYPES for t in sampled_pt)
 
 
 def test_baseline_parameter_count_in_spec_range() -> None:
