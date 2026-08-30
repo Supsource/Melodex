@@ -45,7 +45,7 @@ def build_tansen_meta(
 ) -> dict[str, Any]:
     params = count_parameters(model)
     meta: dict[str, Any] = {
-        "tansenVersion": TANSEN_VERSION,
+        "tansenVersion": getattr(model, "tansen_version", TANSEN_VERSION),
         "tesVersion": TES_VERSION,
         "arch": "TansenV1",
         "fieldVocabSizes": FIELD_VOCAB_SIZES,
