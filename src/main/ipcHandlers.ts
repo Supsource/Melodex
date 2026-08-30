@@ -34,6 +34,7 @@ import {
 import {
   resolvePfmCheckpointPath,
   resolveProducerBrainPython,
+  resolveTansenCheckpointPath,
 } from '../services/producerBrainResolve';
 import { clearToken, getMelodexLoginUrl, getPublicSession } from './services/authManager';
 import { pickAndRegisterSampleFolder, scanLibrarySamples } from './services/libraryService';
@@ -266,17 +267,26 @@ function runProjectFoundationGenerate(
 
     let checkpoint: string | null | undefined = request.checkpoint;
     if (checkpoint === undefined) {
-      const resolved = resolvePfmCheckpointPath(process.cwd());
-      if (resolved.error) {
-        console.error('[ProducerBrain]', resolved.error);
-        if (resolved.rejected && resolved.rejected.length > 0) {
-          console.error(
-            '[ProducerBrain] Rejected non-PFM paths:',
-            resolved.rejected.slice(0, 5).join(', ')
-          );
+      const ablation = process.env.MELODEX_PFM_V0_ABLATION?.trim();
+      if (!ablation || ablation === '0' || ablation.toLowerCase() === 'false') {
+        const tansen = resolveTansenCheckpointPath(process.cwd());
+        if (tansen.path) {
+          checkpoint = tansen.path;
         }
       }
-      checkpoint = resolved.path;
+      if (!checkpoint) {
+        const resolved = resolvePfmCheckpointPath(process.cwd());
+        if (resolved.error) {
+          console.error('[ProducerBrain]', resolved.error);
+          if (resolved.rejected && resolved.rejected.length > 0) {
+            console.error(
+              '[ProducerBrain] Rejected non-PFM paths:',
+              resolved.rejected.slice(0, 5).join(', ')
+            );
+          }
+        }
+        checkpoint = resolved.path;
+      }
     }
 
     if (!checkpoint) {
@@ -372,6 +382,8 @@ function runProjectFoundationGenerate(
     const body: ProjectFoundationGenerateRequest = {
       productionPlan: request.productionPlan,
       checkpoint,
+      tansenVersion: request.tansenVersion ?? '1.0.0',
+      ...(request.engine !== undefined ? { engine: request.engine } : {}),
       ...(request.vocabSize !== undefined ? { vocabSize: request.vocabSize } : {}),
       ...(request.seed !== undefined ? { seed: request.seed } : {}),
       ...(request.temperature !== undefined ? { temperature: request.temperature } : {})
