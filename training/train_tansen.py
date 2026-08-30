@@ -53,6 +53,11 @@ def main() -> int:
     parser.add_argument("--warmup-steps", type=int, default=100)
     parser.add_argument("--rebuild-data", action="store_true")
     parser.add_argument("--tiny", action="store_true", help="CI-only tiny model — not the real experiment")
+    parser.add_argument(
+        "--local-pitch",
+        action="store_true",
+        help="Previous-melody-pitch conditioning (Tansen 1.1.0-local-pitch)",
+    )
     args = parser.parse_args()
 
     seed_everything(42)
@@ -85,6 +90,7 @@ def main() -> int:
             "dropout": 0.1,
             "max_seq_len": args.max_length if args.tiny else 1024,
             "control_dim": 32,
+            "use_prev_melody_pitch": bool(args.local_pitch),
         }
     }
     if args.tiny:
@@ -95,6 +101,8 @@ def main() -> int:
     if not args.tiny:
         if not (10_000_000 <= params["total"] <= 30_000_000):
             raise SystemExit(f"refusing to train: param count {params['total']} outside spec 10-30M")
+        if args.local_pitch and params["total"] >= 20_000_000:
+            raise SystemExit(f"refusing to train: local-pitch params {params['total']} >= 20M")
 
     run_dir = Path(args.out) / "runs"
     logger = TrainLogger(run_dir, tensorboard=False)
@@ -130,7 +138,7 @@ def main() -> int:
             "model_state": last_cpu,
             "metadata": {
                 "kind": "last_step",
-                "tansenVersion": "1.0.0",
+                "tansenVersion": "1.1.0-local-pitch" if args.local_pitch else "1.0.0",
                 "global_step": result.get("global_step"),
             },
         },
@@ -151,6 +159,8 @@ def main() -> int:
         "defaultGeneratorAllowed": False,
         "researchCheckpoint": True,
         "tiny": args.tiny,
+        "use_prev_melody_pitch": bool(args.local_pitch),
+        "tansenVersion": "1.1.0-local-pitch" if args.local_pitch else "1.0.0",
         "model": cfg["model"],
         "train": {
             "max_steps": args.max_steps,
