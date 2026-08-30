@@ -1,0 +1,35 @@
+{
+  "policyVersion": "1.0.0",
+  "commercialCleared": false,
+  "legalReview": "pending",
+  "allowedSources": [
+    "first_party.synthetic",
+    "melodex.synthetic",
+    "model.project_foundation_v1",
+    "generated"
+  ],
+  "blockedUntilVerified": [
+    {
+      "id": "pop909",
+      "TRAINING_ALLOWED": "NOT_VERIFIED",
+      "COMMERCIAL_USE": "NOT_VERIFIED",
+      "REDISTRIBUTION": "NOT_VERIFIED",
+      "DERIVATIVE_MODEL_USE": "NOT_VERIFIED"
+    },
+    {
+      "id": "slakh2100",
+      "TRAINING_ALLOWED": "NOT_VERIFIED",
+      "COMMERCIAL_USE": "NOT_VERIFIED",
+      "REDISTRIBUTION": "NOT_VERIFIED",
+      "DERIVATIVE_MODEL_USE": "NOT_VERIFIED"
+    },
+    {
+      "id": "maestro",
+      "TRAINING_ALLOWED": "NOT_VERIFIED",
+      "COMMERCIAL_USE": "NOT_VERIFIED",
+      "REDISTRIBUTION": "NOT_VERIFIED",
+      "DERIVATIVE_MODEL_USE": "NOT_VERIFIED"
+    }
+  ],
+  "notes": "Do not train a commercial Tansen checkpoint on blocked sources. Flip commercialCleared only after counsel sign-off."
+}

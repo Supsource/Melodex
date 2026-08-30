@@ -8,6 +8,7 @@ from .project_foundation_trainer import (
     ProjectFoundationTrainerConfig,
 )
 from .seed import seed_everything
+from .tansen_trainer import TansenTrainer, TansenTrainerConfig
 
 __all__ = [
     "CheckpointManager",
@@ -17,5 +18,7 @@ __all__ = [
     "ProjectFoundationTrainerConfig",
     "TrainLogger",
     "create_logger",
+    "TansenTrainer",
+    "TansenTrainerConfig",
     "seed_everything",
 ]

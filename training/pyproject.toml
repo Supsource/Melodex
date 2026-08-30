@@ -20,6 +20,7 @@ dependencies = [
   "tensorboard>=2.16",
   "tqdm>=4.66",
   "onnx>=1.16",
+  "safetensors>=0.4",
 ]
 
 [project.optional-dependencies]

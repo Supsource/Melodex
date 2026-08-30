@@ -251,12 +251,15 @@ def run_benchmark(
             validation_score -= 15
         validation_score = max(0, validation_score)
 
+        from evaluation.metrics.decoded import document_music_metrics
+
         entry = {
             "id": case["id"],
             "prompt": case["prompt"],
             "inferenceMs": round(inference_ms, 1),
             "validationScore": validation_score,
             **metrics,
+            "decodedMusic": document_music_metrics(document),
             "documentId": document.get("id"),
         }
         results.append(entry)

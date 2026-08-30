@@ -1,8 +1,10 @@
 /**
  * Project Foundation Model orchestration for live Melodex generation.
  *
- * Prompt → Planner → ProductionPlan → PFM → Generation Validation → open / fallback.
- * PFM never sees Gemini types — only ProductionPlan.
+ * Prompt → Planner → ProductionPlan → Tansen/PFM sidecar → Generation Validation → open / fallback.
+ * The model never sees Gemini types — only ProductionPlan.
+ * create_song stays fail-closed on core-music until legal hold + quality gates lift
+ * (`training/tansen_gates.py` `default_create_song_uses_tansen()`).
  */
 
 import type {
@@ -95,6 +97,7 @@ export async function generateFromProductionPlan(
         ? { checkpoint: options.checkpoint }
         : {}),
       // Fresh seed each run so arrangement + melody sampling diverge
+      tansenVersion: '1.0.0',
       seed: (Date.now() ^ Math.floor(Math.random() * 0x7fffffff)) >>> 0,
       temperature: 1.0,
     });

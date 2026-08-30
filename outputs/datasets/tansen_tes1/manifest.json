@@ -1,0 +1,23 @@
+{
+  "schemaVersion": "1.0.0",
+  "datasetId": "tansen.tes1.v1",
+  "tesVersion": "1.0.0",
+  "fieldVocabSizes": [
+    8,
+    8,
+    128,
+    128,
+    16,
+    16,
+    64,
+    32
+  ],
+  "maxLength": 128,
+  "syntheticCap": 0.3,
+  "counts": {
+    "train": 11,
+    "validation": 2,
+    "test": 3
+  },
+  "documentCount": 16
+}

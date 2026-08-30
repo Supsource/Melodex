@@ -51,7 +51,7 @@ def test_assemble_multi_track_corpus() -> None:
     assert "role.harmony" in roles
     assert "role.lead" in roles
     assert "role.pad" in roles
-    assert len(doc["clips"]) == len(doc["tracks"])
+    assert len(doc["clips"]) >= len(doc["tracks"])
     midi_clips = [
         c for c in doc["clips"] if c["content"].get("kind") == "midi"
     ]

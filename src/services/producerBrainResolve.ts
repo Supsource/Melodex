@@ -4,7 +4,7 @@
  */
 
 import { existsSync, readdirSync, statSync } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import { basename, join } from 'node:path';
 
 const HARMONY_PATH_MARKERS = [
   'harmony',
@@ -35,11 +35,18 @@ const PFM_EXPERIMENT_MARKERS = [
   'melody_budget',
 ];
 
+const TANSEN_PATH_MARKERS = [
+  '/tansen/',
+  'tansen-1.0',
+  'tansen_v1',
+];
+
 const CHECKPOINT_NAMES = [
   'best_validation_loss.pt',
   'last.pt',
   'best_top_1_accuracy.pt',
 ];
+
 
 export function isHarmonyCheckpointPath(path: string): boolean {
   const lower = path.replace(/\\/g, '/').toLowerCase();
@@ -53,6 +60,40 @@ export function isHarmonyCheckpointPath(path: string): boolean {
   // Filename patterns from harmony trainer
   if (/harmony[-_]epoch/i.test(basename(path))) return true;
   return false;
+}
+
+export function looksLikeTansenCheckpointPath(path: string): boolean {
+  const lower = path.replace(/\\/g, '/').toLowerCase();
+  if (isHarmonyCheckpointPath(path)) return false;
+  return TANSEN_PATH_MARKERS.some((m) => lower.includes(m)) || basename(path).startsWith('tansen-');
+}
+
+export function resolveTansenCheckpointPath(cwd: string = process.cwd()): ResolvePfmCheckpointResult {
+  const rejected: string[] = [];
+  const envPath =
+    process.env.MELODEX_TANSEN_CHECKPOINT?.trim() ||
+    (process.env.MELODEX_PFM_V0_ABLATION ? '' : process.env.MELODEX_PFM_CHECKPOINT?.trim()) ||
+    '';
+  if (envPath && existsSync(envPath) && !isHarmonyCheckpointPath(envPath)) {
+    return { path: envPath, rejected };
+  }
+  const names = ['tansen-1.0.0.safetensors', 'tansen-1.0.0.pt', 'best_validation_loss.pt', 'last.pt'];
+  const roots = [
+    join(cwd, 'training', 'outputs', 'tansen', 'released'),
+    join(cwd, 'training', 'outputs', 'tansen'),
+  ];
+  for (const root of roots) {
+    if (!existsSync(root)) continue;
+    for (const name of names) {
+      const candidate = join(root, name);
+      if (existsSync(candidate)) return { path: candidate, rejected };
+    }
+  }
+  return {
+    path: null,
+    error: 'No Tansen v1 checkpoint found. Train with python training/train_tansen.py --tiny',
+    rejected,
+  };
 }
 
 export function looksLikePfmCheckpointPath(path: string): boolean {

@@ -7,6 +7,7 @@ from .core import (
     TopKAccuracyMetric,
     create_core_metrics,
 )
+from .decoded import document_music_metrics, tes1_role_metrics
 from .music import PlaceholderMusicMetric, create_music_metric_placeholders
 
 
@@ -30,5 +31,7 @@ __all__ = [
     "TopKAccuracyMetric",
     "create_core_metrics",
     "create_music_metric_placeholders",
+    "document_music_metrics",
+    "tes1_role_metrics",
     "default_metric_registry",
 ]
