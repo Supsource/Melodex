@@ -156,3 +156,32 @@ export function withClipPlacement(clip: MidiClip, startBar: number, length: numb
     length
   });
 }
+
+/** Split a clip-relative note at `splitTick`. Returns null if the cut is too close to either edge. */
+export function splitMidiNoteAtTick(note: MidiNoteEvent, splitTick: number): [MidiNoteEvent, MidiNoteEvent] | null {
+  const start = note.startTick;
+  const dur = note.durationTicks;
+  if (!Number.isFinite(splitTick) || !Number.isFinite(start) || !Number.isFinite(dur) || dur <= 2) {
+    return null;
+  }
+  const end = start + dur;
+  if (splitTick <= start + 1 || splitTick >= end - 1) {
+    return null;
+  }
+  const leftDur = splitTick - start;
+  const rightDur = end - splitTick;
+  const left: MidiNoteEvent = {
+    ...note,
+    durationTicks: leftDur,
+    ...(typeof note.duration === 'number' ? { duration: ticksToBars(leftDur) } : {})
+  };
+  const right: MidiNoteEvent = {
+    ...note,
+    id: crypto.randomUUID().slice(0, 16),
+    startTick: splitTick,
+    durationTicks: rightDur,
+    ...(typeof note.time === 'number' ? { time: note.time + ticksToBars(leftDur) } : {}),
+    ...(typeof note.duration === 'number' ? { duration: ticksToBars(rightDur) } : {})
+  };
+  return [left, right];
+}

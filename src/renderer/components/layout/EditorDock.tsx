@@ -6,7 +6,7 @@ import type { AudioPlaybackState, MidiClip, MusicProject, Track } from '@common/
 import { ClipEditorPanel } from '@/components/timeline/ClipEditorPanel';
 import { DrumMachinePanel } from '@/components/DrumMachinePanel';
 import { GridSizeSelector } from '@/components/timeline/GridSizeSelector';
-import { useTimelineStore } from '@/hooks/useTimelineStore';
+import { useTimelineStore, type EditorTool } from '@/hooks/useTimelineStore';
 
 type EditorTab = 'piano' | 'score' | 'step';
 
@@ -47,6 +47,8 @@ export function EditorDock({
 }: EditorDockProps) {
   const [tab, setTab] = useState<EditorTab>('piano');
   const gridSize = useTimelineStore((s) => s.gridSize);
+  const editorTool = useTimelineStore((s) => s.editorTool);
+  const setEditorTool = useTimelineStore((s) => s.setEditorTool);
   const tracksForPicker = useMemo(
     () =>
       (project?.tracks ?? [])
@@ -67,7 +69,11 @@ export function EditorDock({
             : '1/16';
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-[#121214]">
+    <div
+      className="flex h-full min-h-0 flex-col bg-[#121214]"
+      data-editor-dock="true"
+      tabIndex={-1}
+    >
       <div className="flex shrink-0 items-center justify-between border-b border-white/[0.07] bg-[#161618] px-2">
         <div className="flex items-center">
           {(
@@ -92,10 +98,22 @@ export function EditorDock({
           ))}
         </div>
         <div className="flex items-center gap-1.5 py-1">
-          <ToolIcon icon={MousePointer2} title="Select" active />
-          <ToolIcon icon={Pencil} title="Draw" />
-          <ToolIcon icon={Eraser} title="Erase" />
-          <ToolIcon icon={Scissors} title="Split" />
+          {(
+            [
+              ['select', MousePointer2, 'Select'],
+              ['draw', Pencil, 'Draw'],
+              ['erase', Eraser, 'Erase'],
+              ['split', Scissors, 'Split']
+            ] as const
+          ).map(([id, icon, title]) => (
+            <ToolIcon
+              key={id}
+              icon={icon}
+              title={title}
+              active={editorTool === id}
+              onClick={() => setEditorTool(id as EditorTool)}
+            />
+          ))}
           <div className="mx-1 h-4 w-px bg-white/10" />
           <span className="mr-1 text-[9px] uppercase tracking-[0.12em] text-white/40">Snap {snapLabel}</span>
           <GridSizeSelector />
@@ -154,16 +172,19 @@ export function EditorDock({
 function ToolIcon({
   icon: Icon,
   title,
-  active
+  active,
+  onClick
 }: {
   icon: typeof Pencil;
   title: string;
   active?: boolean;
+  onClick?: () => void;
 }) {
   return (
     <button
       type="button"
       title={title}
+      onClick={onClick}
       className={`flex size-7 items-center justify-center rounded border ${
         active
           ? 'border-white/20 bg-white/[0.1] text-white'

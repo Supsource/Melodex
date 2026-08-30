@@ -79,7 +79,7 @@ function TrackRow({
 
   return (
     <div
-      className={`flex h-16 cursor-pointer items-stretch border-b border-white/[0.05] ${
+      className={`flex cursor-pointer items-stretch border-b border-white/[0.05] ${
         selected ? 'bg-white/[0.06]' : 'hover:bg-white/[0.03]'
       }`}
       style={{ height: TRACK_ROW_HEIGHT_PX }}

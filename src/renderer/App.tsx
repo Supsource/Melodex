@@ -37,6 +37,7 @@ import { useAppStore } from '@/hooks/useAppStore';
 import { useTimelineStore } from '@/hooks/useTimelineStore';
 import { useToastStore } from '@/hooks/useToastStore';
 import { audioEngine } from '@/services/audioEngine';
+import { shouldHandleArrangementClipShortcuts } from '@/lib/arrangementShortcuts';
 import {
   applyTakeToTrack,
   beginMidiCapture,
@@ -57,9 +58,9 @@ import {
   splitClipsAtPlayheadInProject,
   duplicateClipsDeltaInProject,
   deleteClipsInProject,
-  deleteOneClipInProject,
   updateClipNotesInProject,
   pasteClipInProject,
+  pasteClipsBundleInProject,
 } from '../services/projectMutation';
 import { getPatternById, createMidiNotesFromPattern } from '../music/midiPatterns';
 const COPILOT_VISIBILITY_STORAGE_KEY = 'melodex-studio.copilot.open.v1';
@@ -229,11 +230,23 @@ export default function App() {
   };
 
   const handleAddClip = async (trackId: string, barStart: number) => {
+    const beforeIds = new Set(
+      (currentProject?.tracks.find((t) => t.id === trackId)
+        ? getTrackClips(currentProject.tracks.find((t) => t.id === trackId)!)
+        : []
+      ).map((c) => c.id)
+    );
     const changed = await updateProject(
       (project) => addClipToProject(project, trackId, barStart),
       { historyLabel: 'Added MIDI clip', preserveStatusLine: true }
     );
     if (changed) {
+      const track = useAppStore.getState().currentProject?.tracks.find((t) => t.id === trackId);
+      const added = track ? getTrackClips(track).find((c) => !beforeIds.has(c.id)) : undefined;
+      if (added) {
+        selectOneClip(added.id, trackId);
+        openClipEditor(added.id, trackId);
+      }
       useToastStore.getState().pushToast('Clip added');
     }
   };
@@ -426,14 +439,16 @@ export default function App() {
   };
 
   const handlePasteClip = async (trackId: string, barStart: number, toastMessage = 'Pasted clip') => {
-    if (!clipClipboard) return;
+    if (!clipClipboard || clipClipboard.items.length === 0) return;
 
     const changed = await updateProject(
-      (project) => pasteClipInProject(project, trackId, barStart, clipClipboard.clip),
-      { historyLabel: 'Pasted MIDI clip', preserveStatusLine: true }
+      (project) => pasteClipsBundleInProject(project, clipClipboard.items, barStart, trackId),
+      { historyLabel: clipClipboard.items.length > 1 ? 'Pasted MIDI clips' : 'Pasted MIDI clip', preserveStatusLine: true }
     );
     if (changed) {
-      useToastStore.getState().pushToast(toastMessage);
+      useToastStore.getState().pushToast(
+        clipClipboard.items.length > 1 && toastMessage === 'Pasted clip' ? 'Clips pasted' : toastMessage
+      );
     }
   };
 
@@ -545,15 +560,26 @@ export default function App() {
     const clip = track?.midiData?.clips.find((candidate) => candidate.id === clipId);
 
     if ((action === 'copy' || action === 'cut') && clip) {
+      const selected = [...selectedClipIds];
+      const items =
+        selected.length > 1
+          ? selected.flatMap((id) => {
+              const owning = currentProject?.tracks.find((t) => getTrackClips(t).some((c) => c.id === id));
+              const found = owning ? getTrackClips(owning).find((c) => c.id === id) : undefined;
+              return owning && found ? [{ clip: found, trackId: owning.id }] : [];
+            })
+          : [{ clip, trackId }];
       setClipboard({
-        clip: {
-          ...clip,
-          notes: clip.notes.map((note) => ({
-            ...note,
-            id: crypto.randomUUID()
-          }))
-        },
-        trackId
+        items: items.map((item) => ({
+          trackId: item.trackId,
+          clip: {
+            ...item.clip,
+            notes: item.clip.notes.map((note) => ({
+              ...note,
+              id: crypto.randomUUID()
+            }))
+          }
+        }))
       });
     }
 
@@ -561,27 +587,57 @@ export default function App() {
       return;
     }
 
-    if (action === 'duplicate' && clip) {
-      await handlePasteClip(
-        trackId,
-        Math.min(currentProject ? getProjectLength(currentProject) : clip.startBar, clip.startBar + clip.lengthBars),
-        'Clip duplicated'
+    if (action === 'duplicate') {
+      if (!clip) {
+        return;
+      }
+      const ids = selectedClipIds.size > 1 ? [...selectedClipIds] : [clipId];
+      await updateProject(
+        (project) => {
+          let next = project;
+          for (const id of ids) {
+            const owning = next.tracks.find((t) => getTrackClips(t).some((c) => c.id === id));
+            const found = owning ? getTrackClips(owning).find((c) => c.id === id) : undefined;
+            if (!owning || !found) {
+              continue;
+            }
+            next = pasteClipInProject(
+              next,
+              owning.id,
+              Math.min(getProjectLength(next), found.startBar + found.lengthBars),
+              found
+            );
+          }
+          return next;
+        },
+        { historyLabel: ids.length > 1 ? 'Duplicated clips' : 'Duplicated clip', preserveStatusLine: true }
       );
+      useToastStore.getState().pushToast(ids.length > 1 ? 'Clips duplicated' : 'Clip duplicated');
       return;
     }
 
     if (action === 'cut' || action === 'delete') {
+      const ids = selectedClipIds.size > 1 ? [...selectedClipIds] : [clipId];
       clearClipSelection();
-    }
-
-    const changed = await updateProject(
-      (project) => deleteOneClipInProject(project, trackId, clipId),
-      { historyLabel: action === 'cut' ? 'Cut MIDI clip' : 'Deleted MIDI clip', preserveStatusLine: true }
-    );
-    if (changed && action === 'cut') {
-      useToastStore.getState().pushToast('Clip cut');
-    } else if (changed && action === 'delete') {
-      useToastStore.getState().pushToast('Clip deleted');
+      const changed = await updateProject(
+        (project) => deleteClipsInProject(project, ids),
+        {
+          historyLabel:
+            action === 'cut'
+              ? ids.length > 1
+                ? 'Cut MIDI clips'
+                : 'Cut MIDI clip'
+              : ids.length > 1
+                ? `Deleted ${ids.length} clips`
+                : 'Deleted MIDI clip',
+          preserveStatusLine: true
+        }
+      );
+      if (changed && action === 'cut') {
+        useToastStore.getState().pushToast(ids.length > 1 ? 'Clips cut' : 'Clip cut');
+      } else if (changed && action === 'delete') {
+        useToastStore.getState().pushToast(ids.length > 1 ? 'Clips deleted' : 'Clip deleted');
+      }
     }
   };
 
@@ -651,13 +707,15 @@ export default function App() {
         return;
       }
 
-      if ((event.key === 'Backspace' || event.key === 'Delete') && !isEditingTarget && !activeClipId && selectedClipIds.size > 0 && currentProject) {
+      const arrangementClipKeys = !isEditingTarget && shouldHandleArrangementClipShortcuts(event);
+
+      if ((event.key === 'Backspace' || event.key === 'Delete') && arrangementClipKeys && selectedClipIds.size > 0 && currentProject) {
         event.preventDefault();
         void handleDeleteSelectedClips();
         return;
       }
 
-      if (event.key === 's' && !isEditingTarget && !activeClipId && !event.metaKey && !event.ctrlKey && selectedClipIds.size > 0 && currentProject) {
+      if (event.key === 's' && arrangementClipKeys && !event.metaKey && !event.ctrlKey && selectedClipIds.size > 0 && currentProject) {
         event.preventDefault();
         void handleSplitSelectedAtPlayhead();
         return;
@@ -669,53 +727,34 @@ export default function App() {
         return;
       }
 
-      if (event.key === 'd' && !isEditingTarget && !activeClipId && !event.metaKey && !event.ctrlKey && selectedClipIds.size > 0 && currentProject) {
-        const firstId = [...selectedClipIds][0];
-        const owningTrack = currentProject.tracks.find((track) =>
-          (track.midiData?.clips ?? []).some((clip) => clip.id === firstId)
-        );
+      const firstSelectedId = [...selectedClipIds][0];
+      const owningTrackForSelection =
+        firstSelectedId && currentProject
+          ? currentProject.tracks.find((track) => getTrackClips(track).some((clip) => clip.id === firstSelectedId))
+          : undefined;
 
-        if (owningTrack && firstId) {
-          event.preventDefault();
-          void handleClipAction('duplicate', owningTrack.id, firstId);
-          return;
-        }
-      }
-
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'c' && !isEditingTarget && !activeClipId && selectedClipIds.size > 0 && currentProject) {
-        const firstId = [...selectedClipIds][0];
-        const owningTrack = currentProject.tracks.find((track) =>
-          (track.midiData?.clips ?? []).some((clip) => clip.id === firstId)
-        );
-        if (owningTrack && firstId) {
-          event.preventDefault();
-          void handleClipAction('copy', owningTrack.id, firstId);
-          return;
-        }
-      }
-
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'x' && !isEditingTarget && !activeClipId && selectedClipIds.size > 0 && currentProject) {
-        const firstId = [...selectedClipIds][0];
-        const owningTrack = currentProject.tracks.find((track) =>
-          (track.midiData?.clips ?? []).some((clip) => clip.id === firstId)
-        );
-        if (owningTrack && firstId) {
-          event.preventDefault();
-          void handleClipAction('cut', owningTrack.id, firstId);
-          return;
-        }
-      }
-
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'v' && !isEditingTarget && !activeClipId && clipClipboard && currentProject) {
+      if (event.key === 'd' && arrangementClipKeys && !event.metaKey && !event.ctrlKey && owningTrackForSelection && firstSelectedId) {
         event.preventDefault();
-        const playheadBar = audioEngine.getPlayheadBars() + 1;
-        void handleClipAction('paste', clipClipboard.trackId, '', playheadBar);
+        void handleClipAction('duplicate', owningTrackForSelection.id, firstSelectedId);
         return;
       }
 
-      if ((event.key === 'm' || event.key === 'M') && !isEditingTarget && !event.metaKey && !event.ctrlKey) {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'c' && arrangementClipKeys && owningTrackForSelection && firstSelectedId) {
         event.preventDefault();
-        toggleMixer();
+        void handleClipAction('copy', owningTrackForSelection.id, firstSelectedId);
+        return;
+      }
+
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'x' && arrangementClipKeys && owningTrackForSelection && firstSelectedId) {
+        event.preventDefault();
+        void handleClipAction('cut', owningTrackForSelection.id, firstSelectedId);
+        return;
+      }
+
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'v' && arrangementClipKeys && clipClipboard && clipClipboard.items.length > 0 && currentProject) {
+        event.preventDefault();
+        const playheadBar = audioEngine.getPlayheadBars() + 1;
+        void handleClipAction('paste', clipClipboard.items[0]!.trackId, '', playheadBar);
         return;
       }
 
@@ -736,9 +775,9 @@ export default function App() {
       window.removeEventListener('keydown', handleKeyDown);
     };
   }, [
-    activeClipId,
-    clearClipSelection,
+    clipClipboard,
     currentProject,
+    handleClipAction,
     handleDeleteSelectedClips,
     handleSplitSelectedAtPlayhead,
     redo,

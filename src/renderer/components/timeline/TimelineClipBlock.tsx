@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, type MouseEvent, type PointerEvent } from 'react';
+import { memo, type MouseEvent, type PointerEvent } from 'react';
 
 import { ticksToBars } from '@common/clips';
 import { defaultClipEnergyFromSection } from '@common/timelineRoles';
@@ -8,23 +8,25 @@ import { useAppStore } from '@/hooks/useAppStore';
 import { useTimelineStore } from '@/hooks/useTimelineStore';
 import { BEATS_PER_BAR, PX_PER_BEAT } from './timelineMath';
 
-function hexToRgba(hex: string | undefined, alpha: number): string {
-  if (!hex) return `rgba(124, 58, 237, ${alpha})`;
+function hexToRgb(hex: string | undefined): { r: number; g: number; b: number } {
+  const fallback = { r: 124, g: 58, b: 237 };
+  if (!hex) return fallback;
   const cleanHex = hex.replace('#', '');
-  if (cleanHex.length !== 6) return `rgba(124, 58, 237, ${alpha})`;
-  
+  if (cleanHex.length !== 6) return fallback;
   const r = parseInt(cleanHex.substring(0, 2), 16);
   const g = parseInt(cleanHex.substring(2, 4), 16);
   const b = parseInt(cleanHex.substring(4, 6), 16);
-  
-  if (Number.isNaN(r) || Number.isNaN(g) || Number.isNaN(b)) {
-    return `rgba(124, 58, 237, ${alpha})`;
-  }
+  if (Number.isNaN(r) || Number.isNaN(g) || Number.isNaN(b)) return fallback;
+  return { r, g, b };
+}
+
+function hexToRgba(hex: string | undefined, alpha: number): string {
+  const { r, g, b } = hexToRgb(hex);
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
 const useWaveformData = (trackId: string | undefined): number[] | undefined => {
-  return useAppStore((state) => trackId ? state.waveformCache[trackId] : undefined);
+  return useAppStore((state) => (trackId ? state.waveformCache[trackId] : undefined));
 };
 
 interface TimelineClipBlockProps {
@@ -36,7 +38,6 @@ interface TimelineClipBlockProps {
   isGhost?: boolean;
   isMoving: boolean;
   isSelected: boolean;
-  /** When a section is focused, clips outside it are visually recessed */
   isSectionDimmed?: boolean;
   onDoubleClick: () => void;
   onContextMenu: (event: MouseEvent<HTMLDivElement>) => void;
@@ -53,28 +54,48 @@ function getClipBaseColor(trackColor?: string): string {
   return '#6b7380';
 }
 
-const CLIP_PREVIEW_MAX_NOTES = 120;
+const CLIP_PREVIEW_MAX_NOTES = 280;
+const PREVIEW_W = 1000;
+const PREVIEW_H = 100;
 
-function noteTime(note: MidiClip['notes'][number], clipStart0: number): number {
-  if (typeof note.time === 'number' && Number.isFinite(note.time)) return note.time;
+function noteRelStartBars(note: MidiClip['notes'][number], clipStart0: number): number {
   if (typeof note.startTick === 'number' && Number.isFinite(note.startTick)) {
-    return clipStart0 + ticksToBars(note.startTick);
+    return ticksToBars(note.startTick);
   }
-  return clipStart0;
+  if (typeof note.time === 'number' && Number.isFinite(note.time)) {
+    return note.time >= clipStart0 - 0.001 ? note.time - clipStart0 : note.time;
+  }
+  return 0;
 }
 
-function noteDuration(note: MidiClip['notes'][number]): number {
-  if (typeof note.duration === 'number' && Number.isFinite(note.duration)) return note.duration;
+function noteDurationBars(note: MidiClip['notes'][number]): number {
   if (typeof note.durationTicks === 'number' && Number.isFinite(note.durationTicks)) {
     return ticksToBars(note.durationTicks);
   }
-  return 0.25;
+  if (typeof note.duration === 'number' && Number.isFinite(note.duration)) {
+    return note.duration;
+  }
+  return 0.125;
 }
 
 function noteMidi(note: MidiClip['notes'][number]): number {
   if (typeof note.midi === 'number' && Number.isFinite(note.midi)) return note.midi;
   if (typeof note.pitch === 'number' && Number.isFinite(note.pitch)) return note.pitch;
   return 60;
+}
+
+function clipTitle(clip: MidiClip): string {
+  if (clip.pattern === 'audio' || clip.kind === 'audio') {
+    return clip.name?.trim() || 'Audio';
+  }
+  const named = clip.name?.trim();
+  if (named && !/\bsilence\b/i.test(named)) {
+    return named;
+  }
+  if (clip.pattern && clip.pattern !== 'audio' && clip.pattern.length <= 28 && !/\bsilence\b/i.test(clip.pattern)) {
+    return clip.pattern;
+  }
+  return clip.section || 'MIDI';
 }
 
 const ClipMidiPreview = memo(function ClipMidiPreview({
@@ -94,17 +115,13 @@ const ClipMidiPreview = memo(function ClipMidiPreview({
   const clipStart0 = startBar - 1;
 
   const inClip = notes.filter((note) => {
-    const t = noteTime(note, clipStart0);
-    return t >= clipStart0 - 0.001 && t < clipStart0 + span + 0.001;
+    const t = noteRelStartBars(note, clipStart0);
+    return t >= -0.001 && t < span + 0.001;
   });
   const subset = inClip.slice(0, CLIP_PREVIEW_MAX_NOTES);
 
   if (subset.length === 0) {
-    return (
-      <svg viewBox="0 0 100 32" className="h-full w-full" preserveAspectRatio="none">
-        <path d="M0 16 H100" stroke="rgba(255,255,255,0.1)" strokeWidth="0.6" fill="none" />
-      </svg>
-    );
+    return null;
   }
 
   const midiVals = subset.map((n) => noteMidi(n));
@@ -115,39 +132,36 @@ const ClipMidiPreview = memo(function ClipMidiPreview({
   const minMidi = Math.min(lo, dataMin);
   const maxMidi = Math.max(hi, dataMax);
   const pRange = Math.max(1, maxMidi - minMidi);
-  const densityBoost = Math.min(1.4, 1 + subset.length / 80);
-
-  const velOpacity = (velocity: number) => {
-    const n01 = velocity > 1 ? velocity / 127 : velocity;
-    return Math.min(0.95, 0.28 + n01 * 0.55);
-  };
+  const noteH = Math.max(3.2, Math.min(7.5, 92 / Math.min(24, pRange + 2)));
 
   return (
-    <svg viewBox="0 0 100 32" className="h-full w-full" preserveAspectRatio="none">
-      <path d="M0 16 H100" stroke="rgba(255,255,255,0.08)" strokeWidth="0.5" fill="none" />
+    <svg
+      viewBox={`0 0 ${PREVIEW_W} ${PREVIEW_H}`}
+      className="h-full w-full"
+      preserveAspectRatio="none"
+      aria-hidden
+    >
       {subset.map((note, index) => {
-        const t = noteTime(note, clipStart0);
-        const relStart = (t - clipStart0) / span;
-        const x1 = Math.max(0.2, Math.min(99.2, relStart * 100));
-        const dur = noteDuration(note);
-        const noteW = Math.max(0.35, Math.min(18, (dur / span) * 100));
-        const x2 = Math.min(99.5, x1 + noteW);
+        const relStart = noteRelStartBars(note, clipStart0) / span;
+        const dur = noteDurationBars(note) / span;
+        const x = Math.max(0, relStart * PREVIEW_W);
+        const w = Math.max(2.2, Math.min(PREVIEW_W - x, dur * PREVIEW_W));
         const midi = noteMidi(note);
-        const ny = 4 + (1 - (midi - minMidi) / pRange) * 24;
-        const strokeW = Math.min(1.35, 0.45 * densityBoost);
-        const opacity = velOpacity(note.velocity);
+        const yNorm = 1 - (midi - minMidi) / pRange;
+        const y = 6 + yNorm * (PREVIEW_H - 14) - noteH / 2;
+        const vel = note.velocity > 1 ? note.velocity / 127 : note.velocity;
+        const opacity = 0.55 + Math.min(0.4, (Number.isFinite(vel) ? vel : 0.7) * 0.4);
 
         return (
-          <line
+          <rect
             key={note.id || `n-${index}`}
-            x1={x1}
-            x2={x2}
-            y1={ny}
-            y2={ny}
-            stroke="rgba(255,255,255,0.92)"
-            strokeWidth={strokeW}
-            strokeOpacity={opacity}
-            strokeLinecap="round"
+            x={x}
+            y={y}
+            width={w}
+            height={noteH}
+            rx={1.2}
+            fill="rgba(255,255,255,0.92)"
+            fillOpacity={opacity}
           />
         );
       })}
@@ -157,63 +171,61 @@ const ClipMidiPreview = memo(function ClipMidiPreview({
 
 const AudioWaveformPreview = memo(function AudioWaveformPreview({
   lengthBars,
-  trackColor,
   waveformData
 }: {
   lengthBars: number;
-  trackColor: string | undefined;
   waveformData: number[] | undefined;
 }) {
-  const accent = getClipBaseColor(trackColor);
-  const placeholderLen = Math.max(1, Math.ceil(lengthBars)) * 4;
+  const placeholderLen = Math.max(48, Math.ceil(lengthBars) * 24);
   const data =
     waveformData && waveformData.length > 0
       ? waveformData
-      : Array.from({ length: placeholderLen }, () => 0.42);
-  
+      : Array.from({ length: placeholderLen }, (_, i) => 0.22 + 0.18 * Math.abs(Math.sin(i * 0.37)));
+
+  const mid = PREVIEW_H / 2;
+  const step = PREVIEW_W / Math.max(1, data.length - 1);
+  let top = `M 0 ${mid}`;
+  let bottom = '';
+  data.forEach((peak, i) => {
+    const x = i * step;
+    const h = Math.max(1.2, Math.min(mid - 4, peak * (mid - 6)));
+    top += ` L ${x} ${mid - h}`;
+    bottom = ` L ${x} ${mid + h}${bottom}`;
+  });
+  const d = `${top} L ${PREVIEW_W} ${mid}${bottom} Z`;
+
   return (
-    <svg viewBox="0 0 100 3" className="h-full w-full" preserveAspectRatio="none">
-      <path d="M0 1.5 H100" stroke="var(--timeline-waveform-line, rgba(255,255,255,0.28))" strokeWidth="1" fill="none" />
-      {data.map((peak, i) => {
-        const x = (i / data.length) * 100;
-        const height = Math.max(0.15, peak * 1.2);
-        const y1 = 1.5 - height;
-        const y2 = 1.5 + height;
-        return (
-          <line
-            key={i}
-            x1={x}
-            y1={y1}
-            x2={x}
-            y2={y2}
-            stroke={accent}
-            strokeWidth="0.8"
-            strokeOpacity="0.7"
-          />
-        );
-      })}
+    <svg
+      viewBox={`0 0 ${PREVIEW_W} ${PREVIEW_H}`}
+      className="h-full w-full"
+      preserveAspectRatio="none"
+      aria-hidden
+    >
+      <path d={d} fill="rgba(255,255,255,0.55)" />
+      <line
+        x1={0}
+        x2={PREVIEW_W}
+        y1={mid}
+        y2={mid}
+        stroke="rgba(255,255,255,0.22)"
+        strokeWidth="1"
+      />
     </svg>
   );
 });
 
 const AudioWaveformPreviewWithData = memo(function AudioWaveformPreviewWithData({
   lengthBars,
-  trackColor,
   trackId,
   clipWaveformData
 }: {
   lengthBars: number;
-  trackColor: string | undefined;
   trackId: string;
   clipWaveformData: number[] | undefined;
 }) {
   const cachedWaveformData = useWaveformData(trackId);
   return (
-    <AudioWaveformPreview
-      lengthBars={lengthBars}
-      trackColor={trackColor}
-      waveformData={clipWaveformData ?? cachedWaveformData}
-    />
+    <AudioWaveformPreview lengthBars={lengthBars} waveformData={clipWaveformData ?? cachedWaveformData} />
   );
 });
 
@@ -241,36 +253,32 @@ export const TimelineClipBlock = memo(function TimelineClipBlock({
   const clipLeft = (clip.startBar - 1) * beatsPerBar * pixelsPerBeat;
   const clipLengthBeats = clip.lengthBars * beatsPerBar;
   const clipWidth = Math.max(pixelsPerBeat, clipLengthBeats * pixelsPerBeat);
-  const clickTimerRef = useRef<number | null>(null);
 
   const baseColor = getClipBaseColor(trackColor);
-  const fillRgb = hexToRgba(baseColor, isSelected ? 0.5 : 0.42);
+  const fillTop = hexToRgba(baseColor, isSelected ? 0.82 : 0.7);
+  const fillBottom = hexToRgba(baseColor, isSelected ? 0.52 : 0.38);
+  const { r, g, b } = hexToRgb(baseColor);
 
   const energy = typeof clip.energy === 'number' ? clip.energy : defaultClipEnergyFromSection(clip.section);
-  const energyFilter = `brightness(${0.94 + energy * 0.08}) saturate(${0.92 + energy * 0.1})`;
+  const energyFilter = `brightness(${0.96 + energy * 0.06}) saturate(${1.02 + energy * 0.08})`;
 
   const aiSessionTtlMs = 90_000;
   const sessionActive =
     lastAiEditAt != null && aiHighlightCutoffIso != null && Date.now() - lastAiEditAt < aiSessionTtlMs;
-  const isAiTouched =
-    aiHighlightCutoffIso != null && clip.updatedAt.localeCompare(aiHighlightCutoffIso) >= 0;
+  const isAiTouched = aiHighlightCutoffIso != null && clip.updatedAt.localeCompare(aiHighlightCutoffIso) >= 0;
 
   let clipOpacity = 1;
   if (!isGhost && !isSelected) {
-    clipOpacity = isSectionDimmed ? 0.5 : 0.8;
+    clipOpacity = isSectionDimmed ? 0.45 : 1;
   }
+
+  const isAudio = clip.pattern === 'audio' || clip.kind === 'audio';
+  const showTitle = clipWidth >= 36;
+  const title = clipTitle(clip);
 
   const transitionStyle = isMoving
     ? undefined
-    : 'left 120ms ease-out, width 120ms ease-out, filter 200ms ease-out, opacity 200ms ease-out, box-shadow 200ms ease-out, transform 120ms ease-out';
-
-  useEffect(() => {
-    return () => {
-      if (clickTimerRef.current !== null) {
-        window.clearTimeout(clickTimerRef.current);
-      }
-    };
-  }, []);
+    : 'left 120ms ease-out, width 120ms ease-out, filter 200ms ease-out, opacity 200ms ease-out, box-shadow 200ms ease-out';
 
   return (
     <div
@@ -278,82 +286,74 @@ export const TimelineClipBlock = memo(function TimelineClipBlock({
       data-clip-id={clip.id}
       onClick={(event) => {
         event.stopPropagation();
-
-        if (isGhost || clickTimerRef.current !== null) {
+        if (isGhost) {
           return;
         }
-
-        clickTimerRef.current = window.setTimeout(() => {
-          onSelect(event);
-          clickTimerRef.current = null;
-        }, 200);
+        onSelect(event);
       }}
       onDoubleClick={(event) => {
         event.stopPropagation();
-        if (clickTimerRef.current !== null) {
-          window.clearTimeout(clickTimerRef.current);
-          clickTimerRef.current = null;
-        }
         onDoubleClick();
       }}
       onPointerDown={isGhost ? undefined : onMoveStart}
       onContextMenu={isGhost ? undefined : onContextMenu}
-      className={`absolute z-10 overflow-hidden rounded-[4px] border ${
-        isGhost
-          ? 'pointer-events-none border-white/[0.08]'
-          : isSelected
-            ? 'border-[rgba(148,163,184,0.45)] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]'
-            : 'border-[var(--timeline-border-subtle,rgba(255,255,255,0.08))]'
-      } ${isGhost ? '' : 'shadow-[0_1px_0_rgba(0,0,0,0.45)]'} ${
-        isAiTouched && sessionActive && !isGhost ? 'ring-1 ring-[rgba(234,179,8,0.25)]' : ''
-      }`}
+      className={`absolute z-10 overflow-hidden rounded-[3px] ${
+        isGhost ? 'pointer-events-none' : ''
+      } ${isAiTouched && sessionActive && !isGhost ? 'ring-1 ring-[rgba(234,179,8,0.28)]' : ''}`}
       style={{
-        top: '5px',
-        bottom: '5px',
+        top: '4px',
+        bottom: '4px',
         left: `${clipLeft}px`,
         width: `${clipWidth}px`,
-        backgroundColor: isGhost ? undefined : fillRgb,
-        opacity: isGhost ? 0.34 : clipOpacity,
-        borderStyle: isGhost ? 'dashed' : undefined,
+        background: isGhost
+          ? hexToRgba(baseColor, 0.18)
+          : `linear-gradient(180deg, ${fillTop} 0%, ${fillBottom} 100%)`,
+        border: isGhost
+          ? '1px dashed rgba(255,255,255,0.22)'
+          : isSelected
+            ? '1px solid rgba(255,255,255,0.78)'
+            : `1px solid rgba(${r},${g},${b},0.55)`,
+        boxShadow: isGhost
+          ? undefined
+          : isSelected
+            ? `inset 0 1px 0 rgba(255,255,255,0.28), 0 0 0 1px rgba(${r},${g},${b},0.35)`
+            : 'inset 0 1px 0 rgba(255,255,255,0.16), 0 1px 2px rgba(0,0,0,0.35)',
+        opacity: isGhost ? 0.4 : clipOpacity,
         filter: isGhost ? undefined : energyFilter,
-        transition: transitionStyle,
-        transform: undefined
+        transition: transitionStyle
       }}
-      title={clip.pattern !== 'audio' ? clip.pattern : undefined}
+      title={title}
     >
-      {clip.lengthBars >= 2 ? (
-        <>
-          <div className="flex items-center gap-1 px-[6px] pt-[6px]">
-            <span className="rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-[0.08em] bg-black/35 text-white/88" style={{ opacity: 0.85 }}>
-              {clip.pattern === 'audio' || clip.kind === 'audio' ? 'Audio' : clip.section}
-            </span>
-          </div>
-        </>
-      ) : (
-        <div className="flex h-full items-center justify-center">
-          <span className="rounded bg-black/35 px-1 py-0.5 text-[10px] font-semibold uppercase tracking-[0.08em] text-white/88">
-            {clip.pattern === 'audio' || clip.kind === 'audio' ? 'Au' : clip.section?.slice(0, 1) || '?'}
+      <div
+        className="pointer-events-none absolute inset-y-0 left-0 w-[3px]"
+        style={{ backgroundColor: baseColor }}
+        aria-hidden
+      />
+      <div className="pointer-events-none absolute inset-0 pl-[5px] pr-[3px] pt-[15px] pb-[3px]">
+        {isAudio ? (
+          <AudioWaveformPreviewWithData
+            lengthBars={clip.lengthBars}
+            trackId={clip.trackId}
+            clipWaveformData={clip.waveformData}
+          />
+        ) : (
+          <ClipMidiPreview
+            lengthBars={clip.lengthBars}
+            notes={clip.notes}
+            startBar={clip.startBar}
+            {...(typeof noteRangeMin === 'number' ? { noteRangeMin } : {})}
+            {...(typeof noteRangeMax === 'number' ? { noteRangeMax } : {})}
+          />
+        )}
+      </div>
+      {showTitle ? (
+        <div className="pointer-events-none absolute inset-x-0 top-0 z-[1] flex h-[15px] items-center pl-[7px] pr-2">
+          <span
+            className="truncate text-[10px] font-semibold leading-none tracking-[0.02em] text-black/75"
+            style={{ textShadow: '0 1px 0 rgba(255,255,255,0.25)' }}
+          >
+            {title}
           </span>
-        </div>
-      )}
-      {clipWidth >= 44 ? (
-        <div className="pointer-events-none absolute inset-x-[6px] bottom-1 top-9 overflow-hidden opacity-95">
-          {clip.pattern === 'audio' || clip.kind === 'audio' ? (
-            <AudioWaveformPreviewWithData 
-              lengthBars={clip.lengthBars} 
-              trackColor={baseColor}
-              trackId={clip.trackId}
-              clipWaveformData={clip.waveformData}
-            />
-          ) : (
-            <ClipMidiPreview
-              lengthBars={clip.lengthBars}
-              notes={clip.notes}
-              startBar={clip.startBar}
-              {...(typeof noteRangeMin === 'number' ? { noteRangeMin } : {})}
-              {...(typeof noteRangeMax === 'number' ? { noteRangeMax } : {})}
-            />
-          )}
         </div>
       ) : null}
       {!isGhost ? (
@@ -362,27 +362,19 @@ export const TimelineClipBlock = memo(function TimelineClipBlock({
             type="button"
             onPointerDown={(event) => {
               event.stopPropagation();
-              if (clickTimerRef.current !== null) {
-                window.clearTimeout(clickTimerRef.current);
-                clickTimerRef.current = null;
-              }
               onResizeStart('start', event);
             }}
-            className="absolute inset-y-0 left-0 w-2 cursor-ew-resize border-r border-white/[0.06] bg-black/10"
-            aria-label={`Resize ${clip.pattern} from start`}
+            className="absolute inset-y-0 left-0 z-[2] w-1.5 cursor-ew-resize bg-transparent"
+            aria-label={`Resize ${title} from start`}
           />
           <button
             type="button"
             onPointerDown={(event) => {
               event.stopPropagation();
-              if (clickTimerRef.current !== null) {
-                window.clearTimeout(clickTimerRef.current);
-                clickTimerRef.current = null;
-              }
               onResizeStart('end', event);
             }}
-            className="absolute inset-y-0 right-0 w-2 cursor-ew-resize border-l border-white/[0.06] bg-black/10"
-            aria-label={`Resize ${clip.pattern} from end`}
+            className="absolute inset-y-0 right-0 z-[2] w-1.5 cursor-ew-resize bg-transparent"
+            aria-label={`Resize ${title} from end`}
           />
         </>
       ) : null}

@@ -12,6 +12,8 @@ export interface TimelineGhostLayer {
 
 export type GridSize = 1 | 0.5 | 0.25 | 0.125 | 0.0625;
 
+export type EditorTool = 'select' | 'draw' | 'erase' | 'split';
+
 export const GRID_SIZE_OPTIONS: { value: GridSize; label: string }[] = [
   { value: 1, label: '1 Bar' },
   { value: 0.5, label: '1/2 Bar' },
@@ -38,9 +40,13 @@ function readGridSize(): GridSize {
 /** Half-open bar range [startBar, endBar) for playback loop, 1-based bars. */
 export type PlaybackLoopRegion = { startBar: number; endBar: number };
 
-interface TimelineClipboard {
+interface TimelineClipboardItem {
   clip: MidiClip;
   trackId: string;
+}
+
+interface TimelineClipboard {
+  items: TimelineClipboardItem[];
 }
 
 interface TimelineState {
@@ -63,7 +69,9 @@ interface TimelineState {
   focusedSectionId: string | null;
   aiGhostLayers: TimelineGhostLayer[];
   activeGenerationBranchId: string;
+  editorTool: EditorTool;
   setClipboard: (clipboard: TimelineClipboard | null) => void;
+  setEditorTool: (editorTool: EditorTool) => void;
   setZoomLevel: (zoomLevel: number) => void;
   setGridSize: (gridSize: GridSize) => void;
   setViewport: (payload: { scrollX?: number; scrollY?: number; viewportWidth?: number; viewportHeight?: number }) => void;
@@ -101,7 +109,9 @@ export const useTimelineStore = create<TimelineState>((set) => ({
   focusedSectionId: null,
   aiGhostLayers: [],
   activeGenerationBranchId: 'main',
+  editorTool: 'select',
   setClipboard: (clipboard) => set({ clipboard }),
+  setEditorTool: (editorTool) => set({ editorTool }),
   setZoomLevel: (zoomLevel) => set({ zoomLevel }),
   setGridSize: (gridSize) => {
     try {

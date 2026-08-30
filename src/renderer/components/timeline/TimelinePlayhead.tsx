@@ -63,10 +63,10 @@ export const TimelinePlayhead = memo(function TimelinePlayhead({
       ref={playheadRef}
       className="pointer-events-none absolute inset-y-0 z-30 will-change-transform"
       style={{
-        width: 2,
-        backgroundColor: 'var(--accent, #9fd18a)',
-        boxShadow: '0 0 4px rgba(0,0,0,0.35)',
-        borderRadius: 1
+        width: 1,
+        backgroundColor: 'rgba(255,255,255,0.92)',
+        boxShadow: '0 0 8px rgba(255,255,255,0.35)',
+        borderRadius: 0
       }}
     />
   );

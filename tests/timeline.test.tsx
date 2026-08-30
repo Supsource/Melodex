@@ -30,6 +30,8 @@ import {
   TIMELINE_ZOOM_LEVELS
 } from '../src/renderer/components/timeline/timelineMath';
 import { TrackHeadersLayer } from '../src/renderer/components/timeline/TrackHeadersLayer';
+import { visibleTrackClips } from '../src/renderer/components/timeline/visibleTrackClips';
+import { shouldHandleArrangementClipShortcuts } from '../src/renderer/lib/arrangementShortcuts';
 
 const baseTrack = (overrides: Partial<Track> = {}): Track => ({
   id: 't1',
@@ -139,5 +141,66 @@ describe('TrackHeadersLayer mute/solo', () => {
     fireEvent.change(slider, { target: { value: '0' } });
     const updater2 = updateTrack.mock.calls[1]![1] as (t: Track) => Track;
     expect(updater2(track).volume).toBe(-48);
+  });
+});
+
+describe('visibleTrackClips', () => {
+  it('hides empty MIDI and silence placeholder clips', () => {
+    const emptyClip = {
+      id: 'empty',
+      trackId: 't1',
+      startBar: 1,
+      lengthBars: 4,
+      length: 4,
+      section: 'intro' as const,
+      pattern: 'keys',
+      notes: [],
+      updatedAt: ''
+    };
+    const silenceClip = {
+      ...emptyClip,
+      id: 'sil',
+      name: 'dustyDrums silence',
+      pattern: 'dustyDrums silence',
+      startBar: 5
+    };
+    const sounding = {
+      ...emptyClip,
+      id: 'hit',
+      startBar: 9,
+      notes: [
+        {
+          id: 'n1',
+          pitch: 60,
+          startTick: 0,
+          durationTicks: 240,
+          velocity: 90,
+          channel: 0
+        }
+      ]
+    };
+    const track = baseTrack({
+      midiData: { clips: [emptyClip, silenceClip, sounding] }
+    });
+    const clips = visibleTrackClips(null, track);
+    expect(clips.map((c) => c.id)).toEqual(['hit']);
+  });
+});
+
+describe('shouldHandleArrangementClipShortcuts', () => {
+  it('allows clip shortcuts when focus is not in the editor dock', () => {
+    const event = { target: document.body } as unknown as KeyboardEvent;
+    expect(shouldHandleArrangementClipShortcuts(event)).toBe(true);
+  });
+
+  it('blocks clip shortcuts when the event target is inside the editor dock', () => {
+    const dock = document.createElement('div');
+    dock.setAttribute('data-editor-dock', 'true');
+    const inner = document.createElement('button');
+    dock.appendChild(inner);
+    document.body.appendChild(dock);
+    const event = { target: inner } as unknown as KeyboardEvent;
+    expect(shouldHandleArrangementClipShortcuts(event)).toBe(false);
+    dock.remove();
   });
 });

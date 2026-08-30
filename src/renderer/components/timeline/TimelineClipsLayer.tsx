@@ -1,8 +1,8 @@
 import { memo, type CSSProperties, type PointerEvent as ReactPointerEvent, type MouseEvent as ReactMouseEvent } from 'react';
 
-import { getTrackClips } from '@common/tracks';
 import type { MidiClip, MusicProject, Track } from '@common/types';
 
+import { visibleTrackClips } from './visibleTrackClips';
 import { TrackLane } from './TrackLane';
 import { TRACK_ROW_HEIGHT_PX, type VisibleBarRange } from './timelineMath';
 
@@ -36,6 +36,7 @@ interface TimelineClipsLayerProps {
   focusedSectionId: string | null;
   beatsPerBar: number;
   onRubberBand?: (payload: { startX: number; startY: number; endX: number; endY: number; shiftKey: boolean }) => void;
+  onRubberBandMove?: (rect: { startX: number; startY: number; endX: number; endY: number } | null) => void;
 }
 
 function intersectsVisibleRange(clip: MidiClip, visibleBars: VisibleBarRange): boolean {
@@ -68,14 +69,15 @@ export const TimelineClipsLayer = memo(function TimelineClipsLayer({
   focusProject,
   focusedSectionId,
   beatsPerBar,
-  onRubberBand
+  onRubberBand,
+  onRubberBandMove
 }: TimelineClipsLayerProps) {
   return (
     <div className="absolute left-0 right-0" style={style}>
       {tracks.map((track, index) => {
-        const clips = [...getTrackClips(track)]
-          .sort((a, b) => a.startBar - b.startBar)
-          .filter((clip) => intersectsVisibleRange(clip, visibleBars));
+        const clips = visibleTrackClips(focusProject, track).filter((clip) =>
+          intersectsVisibleRange(clip, visibleBars)
+        );
         const visibleGhostClip =
           ghostTrackId === track.id && ghostClip && intersectsVisibleRange(ghostClip, visibleBars)
             ? ghostClip
@@ -112,6 +114,7 @@ export const TimelineClipsLayer = memo(function TimelineClipsLayer({
               focusedSectionId={focusedSectionId}
               beatsPerBar={beatsPerBar}
               {...(onRubberBand ? { onRubberBand } : {})}
+              {...(onRubberBandMove ? { onRubberBandMove } : {})}
             />
           </div>
         );

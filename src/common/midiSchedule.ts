@@ -80,19 +80,38 @@ export function clipHasTimelineNotes(
     return true;
   }
   const notes = resolveClipNotes(clip, project);
-  const result = notes.some((n) =>
+  return notes.some((n) =>
     isMidiNoteAudibleInClip(clip, n as Pick<MidiNoteEvent, 'startTick'> & Partial<Pick<MidiNoteEvent, 'time'>>)
   );
-  if (!result && notes.length > 0) {
-    console.log('[DEBUG:clipHasTimelineNotes] CLIP FAILED FILTER', {
-      clipId: clip.id,
-      startBar: clip.startBar,
-      lengthBars: clip.lengthBars,
-      noteCount: notes.length,
-      firstNote: notes[0]
-        ? { startTick: notes[0].startTick, time: (notes[0] as { time?: number }).time, duration: (notes[0] as { duration?: number }).duration, pitch: notes[0].pitch }
-        : null
-    });
+}
+
+/** Live transport should skip inspector-muted clips (MIDI and audio). */
+export function shouldScheduleClip(clip: Pick<MidiClip, 'muted'>): boolean {
+  return !clip.muted;
+}
+
+/**
+ * Piano-roll playhead in clip-local bars.
+ * Clip preview uses a clip-local transport; arrangement playback uses global 0-based bars.
+ */
+export function clipLocalPlayheadBar(
+  clip: TimelineClipPick,
+  playheadBars0: number,
+  isPlaying: boolean,
+  clipPreviewClipId: string | null,
+  clipId: string
+): number | null {
+  const len = getClipLength(clip);
+  if (clipPreviewClipId === clipId) {
+    return Math.max(0, Math.min(len, playheadBars0));
   }
-  return result;
+  if (!isPlaying) {
+    return null;
+  }
+  const t0 = clipStart0(clip);
+  const t1 = t0 + len;
+  if (playheadBars0 < t0 - CLIP_TIME_EPS || playheadBars0 >= t1 - CLIP_TIME_EPS) {
+    return null;
+  }
+  return playheadBars0 - t0;
 }

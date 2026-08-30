@@ -32,13 +32,14 @@ import {
   quantizeStartTickToGrid
 } from '@common/midiViewLayout';
 import { getClipLength } from '@common/project';
-import { isMidiNoteAudibleInClip } from '@common/midiSchedule';
-import { barsToTicks, healMidiNoteTimingForClip, midiChannelForTrackType, ticksToBars } from '@common/clips';
+import { isMidiNoteAudibleInClip, clipLocalPlayheadBar } from '@common/midiSchedule';
+import { barsToTicks, healMidiNoteTimingForClip, midiChannelForTrackType, ticksToBars, splitMidiNoteAtTick } from '@common/clips';
 import { parseTimeSignature, PX_PER_BEAT } from '@/components/timeline/timelineMath';
 import { resumeNativeAudioContext } from '../../../audio/engine/audioContext';
 import { hasElectronBridge } from '@/lib/ipc';
 import { useAppStore } from '@/hooks/useAppStore';
 import { useTimelineStore } from '@/hooks/useTimelineStore';
+import { isInsideEditorDock } from '@/lib/arrangementShortcuts';
 import { getScalePitchClasses, parseProjectKey, type ScaleType } from '../../../music/harmonicContext';
 
 /** Horizontal rules only once per octave to reduce striped visual noise vs every semitone. */
@@ -210,6 +211,7 @@ const PianoRoll = memo(function PianoRoll({
   const [hoveredNoteId, setHoveredNoteId] = useState<string | null>(null);
   const [velocityLive, setVelocityLive] = useState<{ id: string; v: number; x: number; y: number } | null>(null);
   const dragNoteRef = useRef<MidiNoteEvent[] | null>(null);
+  const editorTool = useTimelineStore((s) => s.editorTool);
 
   const clipLen = getClipLength(clip);
   const widthPx = useMemo(() => barToX(clipLen, pixelsPerBar), [clipLen, pixelsPerBar]);
@@ -300,6 +302,10 @@ const PianoRoll = memo(function PianoRoll({
           target.tagName === 'SELECT' ||
           target.isContentEditable)
       ) {
+        return;
+      }
+
+      if (!isInsideEditorDock(event.target)) {
         return;
       }
 
@@ -448,12 +454,16 @@ const PianoRoll = memo(function PianoRoll({
     onUpdateNotes,
     selectedNoteIds,
     snapBars,
-    visibleNotes
+    visibleNotes,
+    editorTool
   ]);
 
   const localBarForNote = (note: MidiNoteEvent) => ticksToBars(note.startTick);
 
   const startNoteDrag = (event: ReactPointerEvent<HTMLButtonElement>, note: MidiNoteEvent) => {
+    if (editorTool === 'erase' || editorTool === 'split') {
+      return;
+    }
     event.preventDefault();
     event.stopPropagation();
     const selectedIds = selectedNoteIds.includes(note.id) ? selectedNoteIds : [note.id];
@@ -591,16 +601,21 @@ const PianoRoll = memo(function PianoRoll({
 
   const gridW = Math.max(2400, widthPx);
 
-  const clipPreviewLocalBar = useAppStore((s) =>
-    s.audioState.clipPreviewClipId === clip.id ? s.audioState.currentPlayhead : null
+  const audioState = useAppStore((s) => s.audioState);
+  const clipPlayheadLocalBar = clipLocalPlayheadBar(
+    clip,
+    audioState.currentPlayhead,
+    audioState.isPlaying,
+    audioState.clipPreviewClipId ?? null,
+    clip.id
   );
   const playheadLeftPx =
-    clipPreviewLocalBar === null
+    clipPlayheadLocalBar === null
       ? null
-      : barToX(Math.min(Math.max(0, clipPreviewLocalBar), clipLen), pixelsPerBar);
+      : barToX(Math.min(Math.max(0, clipPlayheadLocalBar), clipLen), pixelsPerBar);
 
   useEffect(() => {
-    if (clipPreviewLocalBar === null || playheadLeftPx === null || !scrollRef.current) {
+    if (clipPlayheadLocalBar === null || playheadLeftPx === null || !scrollRef.current) {
       return;
     }
     const el = scrollRef.current;
@@ -612,7 +627,7 @@ const PianoRoll = memo(function PianoRoll({
     } else if (playheadScrollX > el.scrollLeft + el.clientWidth - margin) {
       el.scrollLeft = playheadScrollX - el.clientWidth + margin;
     }
-  }, [clipPreviewLocalBar, playheadLeftPx]);
+  }, [clipPlayheadLocalBar, playheadLeftPx]);
 
   const selectedVelocity = useMemo(() => {
     if (selectedNoteIds.length === 0) {
@@ -690,6 +705,8 @@ const PianoRoll = memo(function PianoRoll({
             style={{
               width: gridW,
               height: heightPx,
+              cursor:
+                editorTool === 'draw' ? 'crosshair' : editorTool === 'erase' ? 'cell' : editorTool === 'split' ? 'col-resize' : 'default',
               backgroundImage: `repeating-linear-gradient(to bottom,
               transparent 0,
               transparent ${PIANO_ROLL_H_CYCLE_PX - 1}px,
@@ -697,7 +714,11 @@ const PianoRoll = memo(function PianoRoll({
               rgba(255,255,255,0.04) ${PIANO_ROLL_H_CYCLE_PX}px)`
             }}
             onClick={(e) => {
-              if (e.target !== e.currentTarget) {
+              if ((e.target as HTMLElement).closest('[data-piano-note]')) {
+                return;
+              }
+              if (editorTool !== 'draw') {
+                setSelectedNoteIds([]);
                 return;
               }
               const b = e.currentTarget.getBoundingClientRect();
@@ -801,6 +822,7 @@ const PianoRoll = memo(function PianoRoll({
               return (
                 <div
                   key={note.id}
+                  data-piano-note="true"
                   className={`absolute rounded-[2px] transition-[box-shadow,filter] ${
                     hoveredNoteId === note.id && !selected ? 'brightness-110' : ''
                   }`}
@@ -835,6 +857,32 @@ const PianoRoll = memo(function PianoRoll({
                     className="absolute inset-0 cursor-grab rounded-[2px] bg-transparent"
                     onClick={(e) => {
                       e.stopPropagation();
+                      if (editorTool === 'erase') {
+                        clearGhostNotes();
+                        void onUpdateNotes(
+                          clip.notes.filter((n) => n.id !== note.id),
+                          { historyLabel: 'Erase note' }
+                        );
+                        return;
+                      }
+                      if (editorTool === 'split') {
+                        const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+                        const ratio = Math.min(
+                          0.92,
+                          Math.max(0.08, (e.clientX - rect.left) / Math.max(1, rect.width))
+                        );
+                        const parts = splitMidiNoteAtTick(note, note.startTick + note.durationTicks * ratio);
+                        if (!parts) {
+                          return;
+                        }
+                        clearGhostNotes();
+                        void onUpdateNotes(
+                          clip.notes.flatMap((n) => (n.id === note.id ? parts : [n])),
+                          { historyLabel: 'Split note' }
+                        );
+                        setSelectedNoteIds(parts.map((p) => p.id));
+                        return;
+                      }
                       if (e.shiftKey || e.metaKey || e.ctrlKey) {
                         setSelectedNoteIds((prev) =>
                           prev.includes(note.id) ? prev.filter((id) => id !== note.id) : [...prev, note.id]
@@ -978,6 +1026,7 @@ const DrumRoll = memo(function DrumRoll({
     []
   );
 
+  const editorToolDrum = useTimelineStore((s) => s.editorTool);
   const clipLenDrum = getClipLength(clip);
   const widthPx = useMemo(() => barToX(clipLenDrum, pixelsPerBar), [clipLenDrum, pixelsPerBar]);
   const stepsPerBar = Math.max(4, Math.round(beatsPerBar * 4));
@@ -1001,6 +1050,18 @@ const DrumRoll = memo(function DrumRoll({
     const t = stepStartTick(barIdx, stepIdx);
     const cellIdx = sixteenthIndex(t);
     const existing = drumNotes.find((n) => n.pitch === pitch && sixteenthIndex(n.startTick) === cellIdx);
+    if (editorToolDrum === 'erase') {
+      if (existing) {
+        void onUpdateNotes(clip.notes.filter((n) => n.id !== existing.id), { historyLabel: 'Drum step' });
+      }
+      return;
+    }
+    if (editorToolDrum === 'draw' && existing) {
+      return;
+    }
+    if (editorToolDrum === 'split') {
+      return;
+    }
     if (existing) {
       void onUpdateNotes(clip.notes.filter((n) => n.id !== existing.id), { historyLabel: 'Drum step' });
     } else {
@@ -1017,16 +1078,21 @@ const DrumRoll = memo(function DrumRoll({
     playNotePreview(pitch, 0.08);
   };
 
-  const clipPreviewLocalBarDrum = useAppStore((s) =>
-    s.audioState.clipPreviewClipId === clip.id ? s.audioState.currentPlayhead : null
+  const audioStateDrum = useAppStore((s) => s.audioState);
+  const clipPlayheadLocalBarDrum = clipLocalPlayheadBar(
+    clip,
+    audioStateDrum.currentPlayhead,
+    audioStateDrum.isPlaying,
+    audioStateDrum.clipPreviewClipId ?? null,
+    clip.id
   );
   const playheadLeftPxDrum =
-    clipPreviewLocalBarDrum === null
+    clipPlayheadLocalBarDrum === null
       ? null
-      : barToX(Math.min(Math.max(0, clipPreviewLocalBarDrum), clipLenDrum), pixelsPerBar);
+      : barToX(Math.min(Math.max(0, clipPlayheadLocalBarDrum), clipLenDrum), pixelsPerBar);
 
   useEffect(() => {
-    if (clipPreviewLocalBarDrum === null || playheadLeftPxDrum === null || !scrollRefDrum.current) {
+    if (clipPlayheadLocalBarDrum === null || playheadLeftPxDrum === null || !scrollRefDrum.current) {
       return;
     }
     const el = scrollRefDrum.current;
@@ -1037,7 +1103,7 @@ const DrumRoll = memo(function DrumRoll({
     } else if (playheadScrollX > el.scrollLeft + el.clientWidth - margin) {
       el.scrollLeft = playheadScrollX - el.clientWidth + margin;
     }
-  }, [clipPreviewLocalBarDrum, playheadLeftPxDrum]);
+  }, [clipPlayheadLocalBarDrum, playheadLeftPxDrum]);
 
   const totalH = drumRows.length * DRUM_ROW_HEIGHT;
 
@@ -1213,7 +1279,7 @@ export const ClipEditorPanel = memo(function ClipEditorPanel({
   const gridSize = useTimelineStore((state) => state.gridSize);
   const [editorZoom, setEditorZoom] = useState(1);
   const pixelsPerBar = beatsPerBar * PX_PER_BEAT * editorZoom;
-  const hasMidi = Boolean(track.midiData?.clips?.length);
+  const hasMidi = Boolean(clip) || Boolean(track.midiData?.clips?.length);
   const pickable = useMemo(() => trackPickerList(track, tracksForPicker), [track, tracksForPicker]);
   const instrumentLabel = String(track.instrumentId ?? track.type).replace(/_/g, ' ');
   const snapBars = Math.max(0.03125, gridSize);
