@@ -10,7 +10,7 @@ import {
   dbToGain
 } from '@common/audioRender';
 import { getClipLength, getProjectLength } from '@common/project';
-import { attackReleaseBarsInClipWindow } from '@common/midiSchedule';
+import { attackReleaseBarsInClipWindow, shouldScheduleClip } from '@common/midiSchedule';
 import { clipStart0, filterValidNotes } from '@common/midiViewLayout';
 import { getTrackClips } from '@common/tracks';
 import { resolveClipNotes } from '@common/patterns';
@@ -533,6 +533,9 @@ class AudioEngine {
 
       let trackNoteCount = 0;
       for (const clip of getTrackClips(track)) {
+        if (!shouldScheduleClip(clip)) {
+          continue;
+        }
         for (const noteEvent of filterValidNotes(resolveClipNotes(clip, project))) {
           const windowed = attackReleaseBarsInClipWindow(clip, noteEvent);
           if (!windowed) {

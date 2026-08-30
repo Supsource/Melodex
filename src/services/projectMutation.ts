@@ -396,6 +396,24 @@ export function pasteClipInProject(
   return replaceTrackClips(project, trackId, [...clips, pastedClip]);
 }
 
+export function pasteClipsBundleInProject(
+  project: MusicProject,
+  items: Array<{ clip: MidiClip; trackId: string }>,
+  pasteBarStart: number,
+  fallbackTrackId: string
+): MusicProject {
+  if (items.length === 0) {
+    return project;
+  }
+  const minStart = Math.min(...items.map((item) => item.clip.startBar));
+  let next = project;
+  for (const item of items) {
+    const destTrackId = next.tracks.some((t) => t.id === item.trackId) ? item.trackId : fallbackTrackId;
+    next = pasteClipInProject(next, destTrackId, pasteBarStart + (item.clip.startBar - minStart), item.clip);
+  }
+  return next;
+}
+
 // ---------------------------------------------------------------------------
 // Section operations
 // ---------------------------------------------------------------------------
