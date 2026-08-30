@@ -1,8 +1,9 @@
 import { useEffect, useRef, type ReactNode } from 'react';
-import { Check, ExternalLink, Loader2, RotateCcw, Wand2, X } from 'lucide-react';
+import { Check, ExternalLink, Loader2, Sparkles, X } from 'lucide-react';
 
 import type { AIResponse, ChatMessage, GenerationStage, MusicProject } from '@common/types';
 import { Button } from '@/components/ui/button';
+import { CopilotComposer } from '@/components/CopilotComposer';
 import { useAppStore } from '@/hooks/useAppStore';
 
 const SUGGESTED_PROMPTS = [
@@ -104,71 +105,46 @@ export function AiChatPanel({
   }, [messages.length, isGenerating, copilotStreamText, copilotActiveToolCards.length]);
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-[#1a1a1e]">
-      <div className="flex shrink-0 border-b border-white/[0.07]">
+    <div className="flex h-full min-h-0 flex-col bg-[#141414]">
+      <div className="flex h-10 shrink-0 items-center justify-between border-b border-white/[0.06] px-3">
+        <div className="flex min-w-0 items-center gap-2">
+          <Sparkles className="size-3.5 shrink-0 text-white/40" aria-hidden />
+          <div className="min-w-0 truncate text-[13px] font-medium text-white/85">
+            {_projectName?.trim() || 'Copilot'}
+          </div>
+        </div>
         <button
           type="button"
-          className="flex-1 px-3 py-2 text-[10px] font-semibold uppercase tracking-[0.16em] text-white/35"
-          disabled
-          title="Use the left inspector for clip/track details"
-        >
-          Inspector
-        </button>
-        <button
-          type="button"
-          className="flex-1 border-b-2 border-white/80 px-3 py-2 text-[10px] font-semibold uppercase tracking-[0.16em] text-white"
-        >
-          Assistant
-        </button>
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          className="size-8 shrink-0 rounded-none border-l border-white/[0.07] px-0 text-muted-foreground/70 hover:bg-white/[0.06]"
+          className="flex size-7 items-center justify-center rounded-md text-white/45 hover:bg-white/[0.06] hover:text-white/80"
           onClick={onClose}
           aria-label="Close Copilot panel"
         >
           <X className="size-4" />
-        </Button>
-      </div>
-
-      <div className="border-b border-white/[0.06] px-4 py-3">
-        <div className="text-[13px] font-medium text-white/90">Welcome to your Copilot</div>
-        <p className="mt-1 text-[11px] leading-relaxed text-muted-foreground">
-          Ask for arrangement changes, new parts, or mix tweaks — Melodex can edit the project for you.
-        </p>
+        </button>
       </div>
 
       {(copilotToolsWorking || copilotAwaitingFirstToken) && isGenerating ? (
-        <div className="border-b border-white/[0.06] px-4 pb-3 pt-0">
-          <div className="mb-1.5 text-[10px] uppercase tracking-[0.2em] text-muted-foreground/55">
-            Working on your project…
-          </div>
-          <div className="h-1 overflow-hidden rounded-full bg-white/[0.06]">
-            <div className="h-full w-full animate-pulse rounded-full bg-[#4d9bff]/55" />
-          </div>
+        <div className="h-0.5 w-full overflow-hidden bg-white/[0.06]">
+          <div className="h-full w-full animate-pulse bg-sky-400/70" />
         </div>
       ) : null}
 
-      <div ref={scrollRef} className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-4">
+      <div ref={scrollRef} className="min-h-0 flex-1 space-y-6 overflow-y-auto px-4 py-5">
+        {messages.length === 0 && !isGenerating ? (
+          <div className="px-1 text-[13px] leading-relaxed text-white/45">
+            Ask for arrangement changes, new parts, or mix tweaks. Melodex can edit the project for you.
+          </div>
+        ) : null}
         {messages.map((message) => (
-          <div
-            key={message.id}
-            className={`flex ${message.role === 'user' ? 'justify-end' : 'justify-start'}`}
-          >
-            <div
-              className={`max-w-[95%] space-y-2 rounded-xl px-3.5 py-2.5 text-[13px] leading-relaxed ${
-                message.role === 'user'
-                  ? 'bg-[#1e2a3a] text-white/88'
-                  : 'border border-white/[0.08] bg-black/28 text-white/70'
-              }`}
-            >
-              <div className="text-[10px] uppercase tracking-[0.18em] text-muted-foreground/55">
-                {message.role === 'user' ? 'You' : 'Melodex'}
+          <div key={message.id} className="w-full">
+            {message.role === 'user' ? (
+              <div className="ml-6 rounded-2xl bg-white/[0.06] px-3.5 py-2.5 text-[13px] leading-relaxed text-white/90">
+                <div className="whitespace-pre-wrap">{renderInlineBold(message.content)}</div>
               </div>
+            ) : (
+              <div className="space-y-2 text-[13px] leading-relaxed text-white/78">
               <div className="whitespace-pre-wrap">{renderInlineBold(message.content)}</div>
-              {message.role === 'user' &&
-              (message.webSearchQuery || (message.webSearchResults && message.webSearchResults.length > 0) || message.webSearchError) ? (
+              {(message.webSearchQuery || (message.webSearchResults && message.webSearchResults.length > 0) || message.webSearchError) ? (
                 <div className="mt-2 space-y-1.5 rounded-lg border border-[#4d9bff]/20 bg-[#4d9bff]/[0.05] p-2">
                   <div className="text-[10px] font-medium uppercase tracking-[0.14em] text-[#4d9bff]/85">
                     Web{message.webSearchQuery ? ` · ${message.webSearchQuery}` : ''}
@@ -276,7 +252,8 @@ export function AiChatPanel({
                   ) : null}
                 </div>
               ) : null}
-            </div>
+              </div>
+            )}
           </div>
         ))}
 
@@ -284,9 +261,7 @@ export function AiChatPanel({
         (copilotStreamText !== null ||
           copilotAwaitingFirstToken ||
           copilotActiveToolCards.length > 0) ? (
-          <div className="flex justify-start">
-            <div className="max-w-[95%] space-y-2 rounded-xl border border-white/[0.08] bg-black/28 px-3.5 py-2.5 text-[13px] leading-relaxed text-white/70">
-              <div className="text-[10px] uppercase tracking-[0.18em] text-muted-foreground/55">Melodex</div>
+          <div className="w-full space-y-2 text-[13px] leading-relaxed text-white/78">
               <div className="min-h-[1.25rem] whitespace-pre-wrap">
                 {copilotAwaitingFirstToken && !copilotStreamText ? (
                   <span className="inline-flex items-center gap-1" aria-label="Copilot is typing">
@@ -322,7 +297,6 @@ export function AiChatPanel({
                   ))}
                 </div>
               ) : null}
-            </div>
           </div>
         ) : null}
 
@@ -330,86 +304,39 @@ export function AiChatPanel({
         copilotStreamText === null &&
         !copilotAwaitingFirstToken &&
         copilotActiveToolCards.length === 0 ? (
-          <div className="flex justify-start">
-            <div className="flex items-center gap-2 rounded-xl border border-white/[0.08] bg-black/28 px-3.5 py-2.5 text-[12px] text-white/55">
-              <Loader2 className="size-4 animate-spin text-[#4d9bff]" aria-hidden />
-              <span>Melodex is thinking…</span>
-            </div>
+          <div className="flex items-center gap-2 text-[13px] text-white/45">
+            <Loader2 className="size-3.5 animate-spin text-white/40" aria-hidden />
+            <span>Thinking…</span>
           </div>
         ) : null}
 
         <div ref={endRef} />
       </div>
 
-      <div className="border-t border-white/[0.06] px-4 py-3">
+      <div className="shrink-0 pt-1">
         {showChips ? (
-          <div className="mb-3 flex flex-wrap gap-2">
+          <div className="mb-2 flex flex-wrap gap-1.5 px-4">
             {SUGGESTED_PROMPTS.map((label) => (
               <button
                 key={label}
                 type="button"
                 disabled={isBusy}
                 onClick={() => void onRetryPrompt(label)}
-                className="rounded-full border border-white/[0.1] bg-black/35 px-3 py-1.5 text-left text-[11px] text-white/75 transition-colors hover:border-emerald-400/40 hover:bg-emerald-500/10 disabled:opacity-40"
+                className="rounded-full border border-white/[0.08] bg-white/[0.04] px-2.5 py-1 text-left text-[12px] text-white/60 transition-colors hover:border-white/16 hover:bg-white/[0.07] hover:text-white/85 disabled:opacity-40"
               >
                 {label}
               </button>
             ))}
           </div>
         ) : null}
-        {currentProject ? (
-          <div className="mb-3 rounded-md border border-white/[0.07] bg-black/25 px-3 py-2 text-[11px] text-white/60">
-            <div className="mb-1 text-[9px] uppercase tracking-[0.14em] text-white/35">Project notes</div>
-            <div className="flex flex-wrap gap-x-3 gap-y-1 font-mono tabular-nums">
-              <span>{currentProject.bpm} BPM</span>
-              <span>{currentProject.timeSignature}</span>
-              <span>{currentProject.key}</span>
-            </div>
-          </div>
-        ) : null}
-        <div className="flex flex-col gap-3">
-          <textarea
-            value={draft}
-            onChange={(event) => onDraftChange(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter' && !event.shiftKey && draft.trim().length > 0 && !isBusy) {
-                event.preventDefault();
-                void onSend();
-              }
-            }}
-            placeholder="Ask Copilot anything..."
-            className="min-h-[72px] w-full resize-none rounded-md border border-white/[0.08] bg-black/35 px-3 py-2.5 text-[13px] leading-relaxed text-white/85 placeholder:text-white/30 focus:border-white/[0.15] focus:outline-none focus:ring-0"
-          />
-
-          <div className="flex items-center justify-between gap-3">
-            <div className="min-w-0 text-[11px] text-muted-foreground/60">
-              {statusLabel(generationStage, isBusy)}
-              {providerLabel !== 'AUTO' ? ` · ${providerLabel}` : ''}
-            </div>
-            <div className="flex shrink-0 items-center gap-2">
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                disabled={isBusy}
-                onClick={() => void onRegenerate()}
-                className="h-8 rounded-md border border-white/[0.08] bg-black/20 px-3 text-[11px] text-muted-foreground/70 hover:bg-white/[0.06]"
-              >
-                <RotateCcw className="mr-1.5 size-3" />
-                Again
-              </Button>
-              <Button
-                type="button"
-                disabled={isBusy || draft.trim().length === 0}
-                onClick={() => void onSend()}
-                className="h-8 rounded-md bg-emerald-500/90 px-4 text-[11px] font-medium text-black hover:bg-emerald-400"
-              >
-                <Wand2 className="mr-1.5 size-3" />
-                Send
-              </Button>
-            </div>
-          </div>
-        </div>
+        <CopilotComposer
+          draft={draft}
+          isBusy={isBusy}
+          statusText={`${statusLabel(generationStage, isBusy)}${providerLabel !== 'AUTO' ? ` · ${providerLabel}` : ''}`}
+          onDraftChange={onDraftChange}
+          onSend={onSend}
+          onRegenerate={onRegenerate}
+        />
       </div>
     </div>
   );

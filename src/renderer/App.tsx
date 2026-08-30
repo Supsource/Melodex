@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Drum,
   Guitar,
@@ -64,6 +64,10 @@ import {
 } from '../services/projectMutation';
 import { getPatternById, createMidiNotesFromPattern } from '../music/midiPatterns';
 const COPILOT_VISIBILITY_STORAGE_KEY = 'melodex-studio.copilot.open.v1';
+const COPILOT_WIDTH_STORAGE_KEY = 'melodex-studio.copilot.width.v1';
+const COPILOT_WIDTH_MIN = 280;
+const COPILOT_WIDTH_MAX = 900;
+const COPILOT_WIDTH_DEFAULT = 380;
 
 function readCopilotVisibility(): boolean {
   if (typeof window === 'undefined') {
@@ -75,6 +79,22 @@ function readCopilotVisibility(): boolean {
     return rawValue === null ? true : rawValue === 'true';
   } catch {
     return true;
+  }
+}
+
+function clampCopilotWidth(value: number): number {
+  return Math.max(COPILOT_WIDTH_MIN, Math.min(COPILOT_WIDTH_MAX, Math.round(value)));
+}
+
+function readCopilotWidth(): number {
+  if (typeof window === 'undefined') {
+    return COPILOT_WIDTH_DEFAULT;
+  }
+  try {
+    const value = Number(window.localStorage.getItem(COPILOT_WIDTH_STORAGE_KEY));
+    return Number.isFinite(value) ? clampCopilotWidth(value) : COPILOT_WIDTH_DEFAULT;
+  } catch {
+    return COPILOT_WIDTH_DEFAULT;
   }
 }
 
@@ -131,6 +151,8 @@ export default function App() {
   const setClipboard = useTimelineStore((state) => state.setClipboard);
   const lastAIResponse = useAppStore((state) => state.lastAIResponse);
   const [isCopilotOpen, setIsCopilotOpen] = useState(readCopilotVisibility);
+  const [copilotWidth, setCopilotWidth] = useState(readCopilotWidth);
+  const copilotDragRef = useRef<{ startX: number; startWidth: number } | null>(null);
   const [isMetronomeOn, setIsMetronomeOn] = useState(false);
   const [isCountInOn, setIsCountInOn] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -1025,8 +1047,44 @@ export default function App() {
 
           {isCopilotOpen && (
             <>
-              <div className="h-full w-px bg-[var(--panel-divider)]" />
-              <div className="flex h-full w-[320px] shrink-0 flex-col">
+              <div
+                role="separator"
+                aria-orientation="vertical"
+                aria-label="Resize Copilot panel"
+                title="Drag to resize"
+                className="group relative z-20 h-full w-2.5 shrink-0 cursor-col-resize touch-none bg-transparent hover:bg-sky-400/25 active:bg-sky-400/40"
+                onPointerDown={(event) => {
+                  event.preventDefault();
+                  copilotDragRef.current = { startX: event.clientX, startWidth: copilotWidth };
+                  const target = event.currentTarget;
+                  target.setPointerCapture(event.pointerId);
+                  let latest = copilotWidth;
+                  const onMove = (moveEvent: PointerEvent) => {
+                    const drag = copilotDragRef.current;
+                    if (!drag) {
+                      return;
+                    }
+                    latest = clampCopilotWidth(drag.startWidth - (moveEvent.clientX - drag.startX));
+                    setCopilotWidth(latest);
+                  };
+                  const onUp = (upEvent: PointerEvent) => {
+                    target.releasePointerCapture(upEvent.pointerId);
+                    target.removeEventListener('pointermove', onMove);
+                    target.removeEventListener('pointerup', onUp);
+                    copilotDragRef.current = null;
+                    try {
+                      window.localStorage.setItem(COPILOT_WIDTH_STORAGE_KEY, String(latest));
+                    } catch {
+                      /* ignore */
+                    }
+                  };
+                  target.addEventListener('pointermove', onMove);
+                  target.addEventListener('pointerup', onUp);
+                }}
+              >
+                <div className="absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-white/10 group-hover:bg-sky-400 group-active:bg-sky-400" />
+              </div>
+              <div className="flex h-full min-h-0 shrink-0 flex-col overflow-hidden border-l border-white/[0.04]" style={{ width: copilotWidth }}>
                 <AiChatPanel
                   draft={draft}
                   generationStage={generationStage}
