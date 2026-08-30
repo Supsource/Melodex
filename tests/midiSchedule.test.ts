@@ -4,7 +4,9 @@ import { barsToTicks, ticksToBars } from '../src/common/clips';
 import {
   attackReleaseBarsInClipWindow,
   clipHasTimelineNotes,
-  isMidiNoteAudibleInClip
+  clipLocalPlayheadBar,
+  isMidiNoteAudibleInClip,
+  shouldScheduleClip
 } from '../src/common/midiSchedule';
 import { normalizeClip } from '../src/common/project';
 import type { MidiClip, MidiNoteEvent } from '../src/common/types';
@@ -123,5 +125,19 @@ describe('midiSchedule clip window', () => {
 
     expect(ticksToBars(normalized.notes[0]!.startTick)).toBe(1.25);
     expect(ticksToBars(normalized.notes[0]!.durationTicks)).toBe(0.5);
+  });
+
+  it('shouldScheduleClip skips muted clips', () => {
+    expect(shouldScheduleClip({ muted: true })).toBe(false);
+    expect(shouldScheduleClip({ muted: false })).toBe(true);
+    expect(shouldScheduleClip({})).toBe(true);
+  });
+
+  it('clipLocalPlayheadBar maps arrangement playhead into the clip window', () => {
+    const clip = { startBar: 5, lengthBars: 4 };
+    expect(clipLocalPlayheadBar(clip, 4.5, true, null, 'c1')).toBeCloseTo(0.5, 5);
+    expect(clipLocalPlayheadBar(clip, 2, true, null, 'c1')).toBeNull();
+    expect(clipLocalPlayheadBar(clip, 4.5, false, null, 'c1')).toBeNull();
+    expect(clipLocalPlayheadBar(clip, 0.25, true, 'c1', 'c1')).toBeCloseTo(0.25, 5);
   });
 });
