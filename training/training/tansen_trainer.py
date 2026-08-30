@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
+import json
+import time
 
 import torch
 import torch.nn.functional as F
@@ -28,6 +31,7 @@ class TansenTrainerConfig:
     warmup_steps: int = 20
     device: str = "cpu"
     log_every_n_steps: int = 5
+    history_path: str | None = None
 
 
 @dataclass
@@ -43,6 +47,12 @@ class TansenTrainer:
     def __post_init__(self) -> None:
         self.device = torch.device(self.config.device)
         self.model.to(self.device)
+        self.history: list[dict[str, Any]] = []
+        self._history_file = None
+        if self.config.history_path:
+            p = Path(self.config.history_path)
+            p.parent.mkdir(parents=True, exist_ok=True)
+            self._history_file = p.open("a", encoding="utf-8")
         self.optimizer = AdamW(
             self.model.parameters(),
             lr=self.config.lr,
@@ -123,7 +133,8 @@ class TansenTrainer:
         self.model.train()
         total = 0.0
         steps = 0
-        for batch in tqdm(self.train_loader, desc=f"tansen epoch {self.state.epoch}", leave=False):
+        t_step = time.perf_counter()
+        for batch in tqdm(self.train_loader, desc=f"tansen epoch {self.state.epoch}", leave=True):
             self.optimizer.zero_grad(set_to_none=True)
             loss, metrics = self._step_loss(batch)
             loss.backward()
@@ -134,6 +145,31 @@ class TansenTrainer:
             self.state.global_step += 1
             total += metrics["loss"]
             steps += 1
+            if (
+                self.config.log_every_n_steps
+                and self.state.global_step % self.config.log_every_n_steps == 0
+            ):
+                tok = int(batch["attention_mask"].sum().item())
+                elapsed = max(1e-6, time.perf_counter() - t_step)
+                rec = {
+                    "step": self.state.global_step,
+                    "epoch": self.state.epoch,
+                    "loss": metrics["loss"],
+                    "top_1_accuracy": metrics.get("top_1_accuracy"),
+                    "tokens": tok,
+                    "sec": elapsed,
+                    "tokens_per_sec": tok / elapsed,
+                    "split": "train",
+                }
+                self.history.append(rec)
+                if self._history_file:
+                    self._history_file.write(json.dumps(rec) + "\n")
+                    self._history_file.flush()
+                self.logger.log_metrics(
+                    {"loss": metrics["loss"], "tokens_per_sec": rec["tokens_per_sec"]},
+                    step=self.state.global_step,
+                )
+            t_step = time.perf_counter()
             if self.config.max_steps and self.state.global_step >= self.config.max_steps:
                 break
         return {"loss": total / max(1, steps)}
@@ -158,6 +194,16 @@ class TansenTrainer:
             train_m = self.train_epoch()
             val_m = self.validate()
             val_loss = float(val_m.get("val_loss", train_m["loss"]))
+            vrec = {
+                "step": self.state.global_step,
+                "epoch": epoch,
+                "loss": val_loss,
+                "split": "validation",
+            }
+            self.history.append(vrec)
+            if self._history_file:
+                self._history_file.write(json.dumps(vrec) + "\n")
+                self._history_file.flush()
             self.logger.log_metrics({**train_m, **val_m}, step=self.state.global_step)
             self.checkpoint.save(
                 epoch=epoch,
@@ -176,7 +222,9 @@ class TansenTrainer:
                 )
             if self.config.max_steps and self.state.global_step >= self.config.max_steps:
                 break
-        return {"best": best, "global_step": self.state.global_step}
+        if self._history_file:
+            self._history_file.close()
+        return {"best": best, "global_step": self.state.global_step, "history": self.history}
 
 
 __all__ = ["TansenTrainer", "TansenTrainerConfig"]
