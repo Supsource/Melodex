@@ -80,6 +80,12 @@ def load_sidecar_model(
         }
         if isinstance(tansen_meta.get("model"), dict):
             model_cfg.update(tansen_meta["model"])
+        if tansen_meta.get("use_prev_melody_pitch") or "1.1.0-local-pitch" in str(
+            tansen_meta.get("tansenVersion") or ""
+        ):
+            model_cfg["use_prev_melody_pitch"] = True
+        if any(str(k).startswith("prev_melody") for k in state):
+            model_cfg["use_prev_melody_pitch"] = True
         model = build_tansen_v1({"model": model_cfg})
         incompatible = model.load_state_dict(state, strict=False)
         missing = list(getattr(incompatible, "missing_keys", []) or [])
