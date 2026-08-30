@@ -15,6 +15,7 @@ import torch
 from torch.utils.data import Dataset
 
 from datasets.license_policy import assert_corpus_allowed, legal_override_enabled
+from datasets.synthetic_tes1 import attach_rests_to_tes1_steps, make_diverse_synthetic_example
 from generation.melody_decode import MelodyNote
 from generation.tes1 import (
     EOS_STEP,
@@ -108,56 +109,24 @@ def tes1_steps_from_corpus_document(doc: dict[str, Any]) -> list[list[int]]:
 
 
 def make_synthetic_example(index: int, *, bars: int = 8) -> dict[str, Any]:
-    """Deterministic first-party example — not a copy of a single template."""
-    root = 36 + (index % 12)
-    scale = [0, 2, 4, 5, 7, 9, 11]
-    melody = [
-        MelodyNote(
-            pitch=60 + scale[(i + index) % 7],
-            velocity=70 + (i * 3) % 40,
-            start_tick=i * 240,
-            duration_ticks=180,
-        )
-        for i in range(bars * 2)
-    ]
-    bass = [
-        MelodyNote(
-            pitch=root + (0 if i % 2 == 0 else 7),
-            velocity=90,
-            start_tick=i * 480,
-            duration_ticks=420,
-        )
-        for i in range(bars * 2)
-    ]
-    chords = [
-        MelodyNote(pitch=root + 24 + d, velocity=64, start_tick=b * 1920, duration_ticks=1800)
-        for b in range(bars)
-        for d in (0, 4, 7)
-    ]
-    plan = {
-        "schemaVersion": "1.0.0",
-        "genre": ("lofi", "house", "jazz", "rock")[index % 4],
-        "mood": ("chill", "energetic", "dark", "happy")[index % 4],
-        "tempoBpm": 80 + (index % 8) * 5,
-        "key": "A minor",
-        "bars": bars,
-        "energy": 0.4 + (index % 5) * 0.1,
-        "noteDensity": 0.5,
-        "structure": [
-            {"section": "verse", "bars": bars // 2},
-            {"section": "chorus", "bars": bars - bars // 2},
-        ],
-        "harmony": {"progression": ["Am", "F", "C", "G"], "rhythmPattern": "hold"},
-        "tracks": [{"type": "bass"}, {"type": "chords"}, {"type": "melody"}],
-    }
+    """Deterministic first-party TES-1 example with independent musical axes.
+
+    ``bars`` is ignored when the diverse writer picks a form; kept for API compatibility.
+    """
+    del bars
+    packed = make_diverse_synthetic_example(index)
+    plan = packed["plan"]
     steps = encode_tes1_document(
-        melody=melody,
-        bass=bass,
-        chords=chords,
+        melody=packed["melody"],
+        bass=packed["bass"],
+        chords=packed["chords"],
         structure=plan["structure"],
-        bars=bars,
+        bars=int(plan["bars"]),
         include_prefix=True,
         include_eos=True,
+    )
+    steps = attach_rests_to_tes1_steps(
+        steps, packed.get("rests") or [], int(plan["bars"])
     )
     prefix = forced_prefix_from_plan(plan)
     return {
@@ -232,7 +201,10 @@ def build_tes1_shards(
                     "steps": steps,
                 }
             )
-        path.write_text(json.dumps({"examples": serializable}, indent=2) + "\n", encoding="utf-8")
+        path.write_text(
+            json.dumps({"examples": serializable}, separators=(",", ":")) + "\n",
+            encoding="utf-8",
+        )
 
     manifest = {
         "schemaVersion": "1.0.0",
@@ -267,14 +239,9 @@ class Tes1Dataset(Dataset[dict[str, Any]]):
         if len(steps) > self.max_length:
             steps = steps[: self.max_length]
         seq_len = len(steps)
-        pad_len = self.max_length - seq_len
-        if pad_len > 0:
-            steps = steps + [[EVENT_PAD, 0, 0, 0, 0, 0, 0, 0]] * pad_len
         ids = torch.tensor(steps, dtype=torch.long)
-        mask = torch.zeros(self.max_length, dtype=torch.long)
-        mask[:seq_len] = 1
+        mask = torch.ones(seq_len, dtype=torch.long)
         labels = ids.clone()
-        labels[mask == 0] = -100
         # Mask forced prefix labels so capacity goes to NOTE/REST
         prefix_len = min(int(ex.get("prefixLen") or 0), seq_len)
         if prefix_len > 0:
@@ -293,10 +260,21 @@ class Tes1Dataset(Dataset[dict[str, Any]]):
 
 
 def collate_tes1(batch: list[dict[str, Any]]) -> dict[str, Any]:
+    max_len = max(int(b["input_ids"].size(0)) for b in batch)
+    n_fields = int(batch[0]["input_ids"].size(-1))
+    bsz = len(batch)
+    input_ids = torch.full((bsz, max_len, n_fields), PAD_ID, dtype=torch.long)
+    attention_mask = torch.zeros(bsz, max_len, dtype=torch.long)
+    labels = torch.full((bsz, max_len, n_fields), -100, dtype=torch.long)
+    for i, b in enumerate(batch):
+        t = int(b["input_ids"].size(0))
+        input_ids[i, :t] = b["input_ids"]
+        attention_mask[i, :t] = b["attention_mask"]
+        labels[i, :t] = b["labels"]
     return {
-        "input_ids": torch.stack([b["input_ids"] for b in batch]),
-        "attention_mask": torch.stack([b["attention_mask"] for b in batch]),
-        "labels": torch.stack([b["labels"] for b in batch]),
+        "input_ids": input_ids,
+        "attention_mask": attention_mask,
+        "labels": labels,
         "control": torch.stack([b["control"] for b in batch]),
         "genre_id": torch.stack([b["genre_id"] for b in batch]),
         "mood_id": torch.stack([b["mood_id"] for b in batch]),
