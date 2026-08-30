@@ -186,6 +186,7 @@ class TansenV1(nn.Module):
         max_new_tokens: int = 256,
         eos_id: int = EVENT_EOS,
         temperature: float = 1.0,
+        pitch_temperature: float | None = None,
         top_k: int = 50,
         constrain_plan_tokens: bool = True,
         max_bar_index: int = 31,
@@ -222,10 +223,16 @@ class TansenV1(nn.Module):
                 if f_idx == 0 and constrain_plan_tokens:
                     for banned in BANNED_SAMPLED_EVENT_TYPES:
                         field_logits[:, banned] = -1e9
-                if temperature <= 0:
+                # Field 2 is TES-1 pitch. None → same temperature as all other fields.
+                field_t = (
+                    pitch_temperature
+                    if f_idx == 2 and pitch_temperature is not None
+                    else temperature
+                )
+                if field_t <= 0:
                     next_id = field_logits.argmax(dim=-1, keepdim=True)
                 else:
-                    scaled = field_logits / max(temperature, 1e-5)
+                    scaled = field_logits / max(field_t, 1e-5)
                     if top_k > 0:
                         topv, topi = torch.topk(scaled, min(top_k, scaled.size(-1)))
                         probs = torch.softmax(topv, dim=-1)
@@ -261,6 +268,7 @@ class TansenV1(nn.Module):
         key_id: torch.Tensor,
         max_new_tokens: int = 256,
         temperature: float = 1.0,
+        pitch_temperature: float | None = None,
         top_k: int = 50,
     ) -> list[list[int]]:
         prefix = forced_prefix_from_plan(plan)
@@ -275,6 +283,7 @@ class TansenV1(nn.Module):
             key_id=key_id,
             max_new_tokens=min(max_new_tokens, room),
             temperature=temperature,
+            pitch_temperature=pitch_temperature,
             top_k=top_k,
             max_bar_index=max(0, bars - 1),
         )
