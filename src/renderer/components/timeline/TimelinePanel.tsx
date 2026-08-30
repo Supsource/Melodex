@@ -3,13 +3,10 @@ import { Grid2X2, Pause, Play, Zap } from 'lucide-react';
 import { MelodexLogo } from '@/components/ui/MelodexLogo';
 
 import { buildTimelineSuggestions } from '@common/timelineSuggestions';
-import { clipHasTimelineNotes } from '@common/midiSchedule';
-import { resolveClipNotes } from '@common/patterns';
-import { getTrackClipsFromProjectGraph } from '@common/projectGraphClips';
 import { getProjectLength, normalizeArrangement } from '@common/project';
 import { getTimelineRoleBucket, sortTracksForTimeline } from '@common/timelineRoles';
 import { validateArrangementClips } from '@common/timelineValidation';
-import { getTrackClips, shouldDisplayTrack } from '@common/tracks';
+import { shouldDisplayTrack } from '@common/tracks';
 import type { AddTrackRequest, MidiClip, MusicProject, Track, TrackType } from '@common/types';
 import { Button } from '@/components/ui/button';
 import { useAppStore } from '@/hooks/useAppStore';
@@ -24,6 +21,7 @@ import { TimelinePlayhead } from './TimelinePlayhead';
 import { TrackHeadersLayer } from './TrackHeadersLayer';
 import { ZoomController } from './ZoomController';
 import { GridSizeSelector } from './GridSizeSelector';
+import { visibleTrackClips } from './visibleTrackClips';
 import {
   BEATS_PER_BAR,
   nearestZoomPreset,
@@ -161,21 +159,7 @@ function persistZoomLevel(value: number): void {
 }
 
 function trackClips(project: MusicProject | null, track: Track): MidiClip[] {
-  const fromGraph = project ? getTrackClipsFromProjectGraph(project, track) : [];
-  const clips = fromGraph.length > 0 ? fromGraph : getTrackClips(track);
-  const before = clips.length;
-  const result = clips
-    .map((clip) =>
-      clip.kind === 'audio' || !clip.patternRef
-        ? clip
-        : { ...clip, notes: resolveClipNotes(clip, project) }
-    )
-    .filter((clip) => clipHasTimelineNotes(clip, project))
-    .sort((a, b) => a.startBar - b.startBar);
-  if (before > 0 && result.length === 0) {
-    console.log(`[DEBUG:trackClips] ALL ${before} clips FILTERED OUT for track "${track.name}" (${track.type})`);
-  }
-  return result;
+  return visibleTrackClips(project, track);
 }
 
 export function TimelinePanel({
@@ -212,6 +196,12 @@ export function TimelinePanel({
   const [lastTrackCount, setLastTrackCount] = useState(0);
   const [lastClipCount, setLastClipCount] = useState(0);
   const [hintsOpen, setHintsOpen] = useState(false);
+  const [marquee, setMarquee] = useState<{
+    startX: number;
+    startY: number;
+    endX: number;
+    endY: number;
+  } | null>(null);
 
   const clearClipSelection = useAppStore((s) => s.clearClipSelection);
   const applyMarqueeClipSelection = useAppStore((s) => s.applyMarqueeClipSelection);
@@ -292,7 +282,7 @@ export function TimelinePanel({
         if (idx < tMin || idx > tMax) {
           return;
         }
-        getTrackClips(track).forEach((c) => {
+        trackClips(currentProject, track).forEach((c) => {
           const cEnd = c.startBar + c.lengthBars;
           if (cEnd > lo && c.startBar < hi) {
             ids.push(c.id);
@@ -724,7 +714,7 @@ export function TimelinePanel({
   }, [hintsOpen]);
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-[var(--timeline-arrangement-bg,#121418)]">
+    <div data-timeline-panel="true" className="flex h-full min-h-0 flex-col bg-[var(--timeline-arrangement-bg,#121418)]">
       <div
         className={`flex items-center justify-between border-b border-white/6 ${
           compactChrome ? 'px-3 py-1.5' : 'px-4 py-3'
@@ -1071,6 +1061,9 @@ export function TimelinePanel({
                           onClipDoubleClick={(trackId, clipId) => {
                             onSelectClip(clipId, trackId, {});
                             openClipEditor(clipId, trackId);
+                            requestAnimationFrame(() => {
+                              document.querySelector<HTMLElement>('[data-editor-dock]')?.focus();
+                            });
                           }}
                           onClipSelect={(clipId, trackId, ev) =>
                             onSelectClip(clipId, trackId, { shiftKey: ev.shiftKey })
@@ -1087,6 +1080,7 @@ export function TimelinePanel({
                             });
                           }}
                           onRubberBand={handleRubberBand}
+                          onRubberBandMove={setMarquee}
                           onMoveClipStart={(pointerEvent, trackId, clip, clips) => {
                             if (pointerEvent.button !== 0) {
                               return;
@@ -1105,9 +1099,9 @@ export function TimelinePanel({
 
                             const clipSpecs =
                               selectedClipIds.has(clip.id) && selectedClipIds.size > 0
-                                ? tracks
+                                ?                                     tracks
                                     .flatMap((t) =>
-                                      getTrackClips(t)
+                                      trackClips(currentProject, t)
                                         .filter((c) => selectedClipIds.has(c.id))
                                         .map((c) => ({
                                           trackId: t.id,
@@ -1258,6 +1252,18 @@ export function TimelinePanel({
             </>
           )}
         </div>
+      ) : null}
+      {marquee ? (
+        <div
+          className="pointer-events-none fixed z-[80] border border-sky-400/70 bg-sky-400/15"
+          style={{
+            left: Math.min(marquee.startX, marquee.endX),
+            top: Math.min(marquee.startY, marquee.endY),
+            width: Math.abs(marquee.endX - marquee.startX),
+            height: Math.abs(marquee.endY - marquee.startY)
+          }}
+          aria-hidden
+        />
       ) : null}
     </div>
   );

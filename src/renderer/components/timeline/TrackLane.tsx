@@ -31,6 +31,7 @@ interface TrackLaneProps {
   focusProject: MusicProject | null;
   focusedSectionId: string | null;
   onRubberBand?: (payload: { startX: number; startY: number; endX: number; endY: number; shiftKey: boolean }) => void;
+  onRubberBandMove?: (rect: { startX: number; startY: number; endX: number; endY: number } | null) => void;
   beatsPerBar: number;
 }
 
@@ -54,7 +55,8 @@ export const TrackLane = memo(function TrackLane({
   focusProject,
   focusedSectionId,
   beatsPerBar,
-  onRubberBand
+  onRubberBand,
+  onRubberBandMove
 }: TrackLaneProps) {
   const handleLanePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
     const target = event.target as HTMLElement;
@@ -74,31 +76,50 @@ export const TrackLane = memo(function TrackLane({
     const startX = event.clientX;
     const startY = event.clientY;
     const shiftKey = event.shiftKey;
+    let lastX = startX;
+    let lastY = startY;
+
+    const onMove = (ev: Event) => {
+      const pe = ev as globalThis.PointerEvent;
+      lastX = pe.clientX;
+      lastY = pe.clientY;
+      const w = Math.abs(pe.clientX - startX);
+      const h = Math.abs(pe.clientY - startY);
+      if (w >= 8 || h >= 8) {
+        onRubberBandMove?.({ startX, startY, endX: pe.clientX, endY: pe.clientY });
+      }
+    };
 
     const onUp = (ev: Event) => {
       window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointermove', onMove);
+      onRubberBandMove?.(null);
       const pe = ev as globalThis.PointerEvent;
-      const w = Math.abs(pe.clientX - startX);
-      const h = Math.abs(pe.clientY - startY);
-      if (w < 8 || h < 8) {
+      const endX = pe.clientX || lastX;
+      const endY = pe.clientY || lastY;
+      const w = Math.abs(endX - startX);
+      const h = Math.abs(endY - startY);
+      if (w < 8 && h < 8) {
         onLaneClearSelection();
         onSeekBar(barStart);
       } else if (onRubberBand) {
         onRubberBand({
           startX,
           startY,
-          endX: pe.clientX,
-          endY: pe.clientY,
+          endX,
+          endY,
           shiftKey: shiftKey || pe.shiftKey
         });
       }
     };
+    window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp, { once: true });
   };
 
   const isEven = laneIndex % 2 === 0;
   const laneStyle = {
-    background: isEven ? 'rgba(255,255,255,0.022)' : 'rgba(0,0,0,0.06)'
+    background: isEven ? 'rgba(255,255,255,0.028)' : 'rgba(0,0,0,0.22)',
+    boxShadow: 'inset 0 -1px 0 rgba(255,255,255,0.04)'
   } satisfies CSSProperties;
 
   const clipSectionDimmed = (clip: MidiClip) => {
