@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import resource
 import sys
 import time
@@ -38,6 +39,20 @@ def melody_leap_rate(pitches: list[int]) -> float:
         return 0.0
     leaps = sum(1 for a, b in zip(pitches, pitches[1:]) if abs(b - a) >= 7)
     return leaps / (len(pitches) - 1)
+
+
+def pc_entropy(pcs: list[int]) -> float:
+    if not pcs:
+        return 0.0
+    n = len(pcs)
+    counts: dict[int, int] = {}
+    for p in pcs:
+        counts[p] = counts.get(p, 0) + 1
+    ent = 0.0
+    for c in counts.values():
+        q = c / n
+        ent -= q * math.log2(q)
+    return ent
 
 
 def tes1_generate(
@@ -259,6 +274,10 @@ def main() -> int:
         "meanChordNotesTes1": sum(r["chordNotesTes1"] for r in rows) / max(1, n),
         "meanRestEvents": sum(r["restEvents"] for r in rows) / max(1, n),
         "meanMelodyLeapRate": sum(r["melodyLeapRate"] for r in rows) / max(1, n),
+        "pooledMelodyLeapRate": sum(int(r.get("melodyLeapCount") or 0) for r in rows)
+        / max(1, sum(int(r.get("melodyIntervalCount") or 0) for r in rows)),
+        "sparseMelodyLt4": sum(1 for r in rows if int(r.get("melodyNotesTes1") or 0) < 4),
+        "meanMelodyPcEntropy": sum(pc_entropy(r.get("pc") or []) for r in rows) / max(1, n),
         "meanTesLen": sum(r["tesLen"] for r in rows) / max(1, n),
         "meanMs": sum(r["ms"] for r in rows) / max(1, n),
         "rows": rows,
@@ -280,7 +299,8 @@ def main() -> int:
     print(json.dumps({k: report[k] for k in (
         "melodyModelGenerated", "bassModelGenerated", "chordsModelGenerated",
         "fallbackPct", "meanMelodyNotesTes1", "meanChordNotesTes1",
-        "meanRestEvents", "meanMelodyLeapRate", "diversityMeanTv",
+        "meanRestEvents", "meanMelodyLeapRate", "pooledMelodyLeapRate",
+        "sparseMelodyLt4", "meanMelodyPcEntropy", "diversityMeanTv",
         "loadMs", "warmMs", "device",
     )}, indent=2))
     print("wrote", OUT / "holdout.json")
