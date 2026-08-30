@@ -6,8 +6,10 @@ import { spawn } from 'node:child_process';
 import {
   isHarmonyCheckpointPath,
   looksLikePfmCheckpointPath,
+  looksLikeTansenCheckpointPath,
   resolvePfmCheckpointPath,
   resolveProducerBrainPython,
+  resolveTansenCheckpointPath,
 } from '../../src/services/producerBrainResolve';
 import { buildProductionPlanFromCreateSong } from '../../src/melodex-ai/production-plan';
 import { validateGeneratedProject } from '../../src/melodex-ai/generation-validation';
@@ -115,6 +117,40 @@ describe('Producer Brain resolve', () => {
       }
     } finally {
       if (prev !== undefined) process.env.MELODEX_PFM_CHECKPOINT = prev;
+    }
+  });
+
+  it('recognizes Tansen checkpoint paths and rejects harmony as Tansen', () => {
+    expect(
+      looksLikeTansenCheckpointPath(
+        '/x/training/outputs/tansen/released/tansen-1.0.0.pt',
+      ),
+    ).toBe(true);
+    expect(
+      looksLikeTansenCheckpointPath(
+        '/x/training/outputs/harmony_smoke/checkpoints/best_validation_loss.pt',
+      ),
+    ).toBe(false);
+  });
+
+  it('resolves Tansen released pack when present', () => {
+    const prevT = process.env.MELODEX_TANSEN_CHECKPOINT;
+    const prevP = process.env.MELODEX_PFM_CHECKPOINT;
+    delete process.env.MELODEX_TANSEN_CHECKPOINT;
+    delete process.env.MELODEX_PFM_CHECKPOINT;
+    try {
+      const result = resolveTansenCheckpointPath(ROOT);
+      const released = join(ROOT, 'training', 'outputs', 'tansen', 'released', 'tansen-1.0.0.pt');
+      if (existsSync(released)) {
+        expect(result.path).toBe(released);
+      } else if (result.path) {
+        expect(looksLikeTansenCheckpointPath(result.path) || result.path.includes('tansen')).toBe(
+          true,
+        );
+      }
+    } finally {
+      if (prevT !== undefined) process.env.MELODEX_TANSEN_CHECKPOINT = prevT;
+      if (prevP !== undefined) process.env.MELODEX_PFM_CHECKPOINT = prevP;
     }
   });
 
