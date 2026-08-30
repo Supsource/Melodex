@@ -746,13 +746,14 @@ def assemble_corpus_document(
     melody_type_ids: list[int] | None = None,
     bass_type_ids: list[int] | None = None,
     arrangement_seed: int | None = None,
+    tes1_steps: list[list[int]] | None = None,
 ) -> dict[str, Any]:
     """
     Detokenize / assemble a canonical CorpusDocument (JSON-serializable).
 
-    Melody/lead: model events when valid (no phrase rewrite).
-    Bass: densified model events when valid, else plan-faithful chord bass.
-    Drums/chords/pads: plan-faithful recipes with section presence masks.
+    Melody/lead: TES-1 notes, else densified model events, else template.
+    Bass/chords: TES-1 notes when present; else densified bass / chord recipes.
+    Drums/pads/FX: plan-faithful recipes (Tansen v1 does not generate drums).
     """
     from generation.arrangement_recipes import (
         bass_notes_from_chords,
@@ -804,8 +805,48 @@ def assemble_corpus_document(
     phrase_form: dict[str, Any] | None = None
     bass_from_model = False
     model_bass_notes: list[dict[str, Any]] | None = None
+    chords_from_model = False
+    model_chord_notes: list[dict[str, Any]] | None = None
+    drums_source = "recipe"
+    generation_source = "hybrid"
 
-    if wants_melody:
+    if tes1_steps:
+        from generation.tes1 import notes_by_role, validate_tes1_steps
+
+        ok, tes_err = validate_tes1_steps(tes1_steps)
+        if not ok:
+            tes1_steps = None
+            melody_fallback_reason = tes_err
+        else:
+            by_role = notes_by_role(tes1_steps)
+            if by_role.get("melody"):
+                melody_source = "model_generated"
+                generation_source = "tansen"
+                model_melody_notes = [
+                    n.to_corpus_note(f"nte.melody.tes1.{i}", channel=0)
+                    for i, n in enumerate(by_role["melody"])
+                ]
+            if by_role.get("bass"):
+                bass_from_model = True
+                model_bass_notes = [
+                    {
+                        "id": f"nte.bass.tes1.{i}",
+                        "startTick": n.start_tick,
+                        "durationTicks": n.duration_ticks,
+                        "pitch": 28 + (n.pitch % 24),
+                        "velocity": n.velocity,
+                        "channel": 1,
+                    }
+                    for i, n in enumerate(by_role["bass"])
+                ]
+            if by_role.get("chords"):
+                chords_from_model = True
+                model_chord_notes = [
+                    n.to_corpus_note(f"nte.chords.tes1.{i}", channel=2)
+                    for i, n in enumerate(by_role["chords"])
+                ]
+
+    if wants_melody and model_melody_notes is None:
         from generation.phrase_intelligence import (
             compose_phrased_melody,
             evaluate_melody_phrases,
@@ -944,6 +985,11 @@ def assemble_corpus_document(
         return filter_notes_by_mask(raw, mask)
 
     def _build_chords() -> list[dict[str, Any]]:
+        if model_chord_notes is not None:
+            mask = section_presence_mask(
+                regions, bars=bars, track_type="chords", energy=request.energy
+            )
+            return filter_notes_by_mask(model_chord_notes, mask)
         raw = chord_notes_from_plan(
             bars,
             root,
@@ -1166,6 +1212,10 @@ def assemble_corpus_document(
                 "melodyFallbackReason": melody_fallback_reason,
                 "ownership": ownership,
                 "bassFromModel": bass_from_model,
+                "chordsFromModel": chords_from_model,
+                "drumsSource": drums_source,
+                "generationSource": generation_source,
+                "tes1": tes1_steps is not None,
                 "productionPlan": {
                     "schemaVersion": (production_plan or {}).get("schemaVersion"),
                     "genre": request.genre,
