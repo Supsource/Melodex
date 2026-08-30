@@ -233,10 +233,10 @@ export interface ProjectFoundationGenerateRequest {
   productionPlan: Record<string, JsonValue>;
   checkpoint?: string | null;
   vocabSize?: number;
-  /** RNG seed for melody sampling + arrangement variants (omit → sidecar hashes prompt+time). */
   seed?: number;
-  /** Softmax temperature for PFM sampling (default ~1.0). */
   temperature?: number;
+  tansenVersion?: string;
+  engine?: 'tansen' | 'pfm_v0';
 }
 
 
@@ -255,6 +255,15 @@ export interface ProjectFoundationGenerateMetrics {
   /** Milestone 17 Phase 1 — melody event source. */
   melodySource?: 'model_generated' | 'fallback_template' | 'absent' | string;
   melodyFallbackReason?: string | null;
+  bassFromModel?: boolean;
+  chordsFromModel?: boolean;
+  drumsSource?: string;
+  generationSource?: string;
+  tansenVersion?: string;
+  representationVersion?: string;
+  tokenizerVersion?: string;
+  checkpointHash?: string;
+  warnings?: string[];
 }
 
 export interface ProjectFoundationGenerateResult {
