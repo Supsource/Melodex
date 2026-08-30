@@ -84,6 +84,54 @@ def test_synthetic_cap_when_human_present(tmp_path: Path) -> None:
     assert manifest["documentCount"] == 14
 
 
+def test_diverse_synthetic_not_amfcg_fingerprint() -> None:
+    from datasets.tes1_dataset import make_synthetic_example
+
+    keys = set()
+    progs = set()
+    amfcg = 0
+    n = 80
+    for i in range(n):
+        ex = make_synthetic_example(i)
+        plan = ex["plan"]
+        keys.add(plan["key"])
+        prog = tuple(plan["harmony"]["progression"])
+        progs.add(prog)
+        if list(prog) == ["Am", "F", "C", "G"]:
+            amfcg += 1
+        assert ex["source"] == "first_party.synthetic"
+        assert plan.get("meter") == "4/4"
+    assert len(keys) >= 8
+    assert len(progs) >= 8
+    assert amfcg / n < 0.15
+
+
+def test_synthetic_writer_rests_intervals_chord_density() -> None:
+    from datasets.tes1_dataset import make_synthetic_example
+    from generation.tes1 import EVENT_REST, notes_by_role
+
+    n = 80
+    rest_counts = []
+    leaps = 0
+    intervals = 0
+    chord_notes = []
+    for i in range(n):
+        ex = make_synthetic_example(i)
+        steps = ex["steps"]
+        rest_counts.append(sum(1 for s in steps if s[0] == EVENT_REST))
+        by = notes_by_role(steps)
+        mel = by.get("melody") or []
+        pitches = [m.pitch for m in mel]
+        for a, b in zip(pitches, pitches[1:]):
+            intervals += 1
+            if abs(b - a) >= 7:
+                leaps += 1
+        chord_notes.append(len(by.get("chords") or []))
+    assert sum(rest_counts) / n >= 2.0
+    assert leaps / max(1, intervals) <= 0.25
+    assert sum(chord_notes) / n <= 45
+
+
 def test_decoded_metrics_nonzero() -> None:
     steps = encode_tes1_document(
         melody=[MelodyNote(60, 80, 0, 120), MelodyNote(64, 80, 240, 120)],
