@@ -10,6 +10,7 @@ from .project_foundation import (
     ProjectFoundationModel,
     build_project_foundation_model,
 )
+from .tansen_v1 import TansenV1, build_tansen_v1
 
 __all__ = [
     "HarmonyTransformer",
@@ -17,6 +18,8 @@ __all__ = [
     "ProjectFoundationModel",
     "build_harmony_transformer",
     "build_placeholder_model",
+    "TansenV1",
+    "build_tansen_v1",
     "build_project_foundation_model",
     "count_parameters",
 ]
