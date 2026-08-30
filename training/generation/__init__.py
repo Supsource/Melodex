@@ -24,12 +24,13 @@ from generation.structured_request import (
 
 if TYPE_CHECKING:
     from models.project_foundation import ProjectFoundationModel
+    from models.tansen_v1 import TansenV1
 
 
 def generate_project(
     request: StructuredGenerationRequest | dict[str, Any] | str,
     *,
-    model: ProjectFoundationModel | None = None,
+    model: Any = None,
     temperature: float = 1.0,
     max_new_tokens: int = 128,
     n_pitch_samples: int = 32,
@@ -75,9 +76,33 @@ def generate_project(
     type_ids: list[int] = []
     melody_type_ids: list[int] = []
     bass_type_ids: list[int] = []
+    tes1_steps: list[list[int]] | None = None
     model_pitches: list[int] | None = None
 
-    if model is not None:
+    if model is not None and type(model).__name__ == "TansenV1":
+        from generation.tansen_control import tansen_control_from_plan
+        from generation.tes1 import forced_prefix_from_plan
+
+        plan_for_ctrl = plan if isinstance(plan, dict) else {}
+        packed = tansen_control_from_plan(plan_for_ctrl)
+        ctrl = torch.tensor([packed["control"]], dtype=torch.float32)
+        g = torch.tensor([packed["genre_id"]], dtype=torch.long)
+        mo = torch.tensor([packed["mood_id"]], dtype=torch.long)
+        k = torch.tensor([packed["key_id"]], dtype=torch.long)
+        if device is not None:
+            model = model.to(device)
+            ctrl, g, mo, k = ctrl.to(device), g.to(device), mo.to(device), k.to(device)
+        model.eval()
+        tes1_steps = model.generate_from_plan(
+            plan_for_ctrl or {"bars": req.bars, "structure": []},
+            control=ctrl,
+            genre_id=g,
+            mood_id=mo,
+            key_id=k,
+            max_new_tokens=max(64, min(768, max_new_tokens * 4)),
+            temperature=temperature,
+        )
+    elif model is not None:
         ctrl = torch.tensor([control_list], dtype=torch.float32)
         if device is not None:
             model = model.to(device)
@@ -129,6 +154,7 @@ def generate_project(
         melody_type_ids=melody_type_ids or None,
         bass_type_ids=bass_type_ids or None,
         arrangement_seed=seed,
+        tes1_steps=tes1_steps,
     )
     pf = document.setdefault("extensions", {}).setdefault("projectFoundation", {})
     pf["assembledTypeIds"] = encode_minimal_type_ids(document)
