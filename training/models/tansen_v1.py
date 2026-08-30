@@ -17,9 +17,32 @@ from generation.tes1 import (
     EVENT_NOTE,
     FIELD_VOCAB_SIZES,
     NUM_FIELDS,
+    ROLE_MELODY,
     constrain_sampled_event_type,
     forced_prefix_from_plan,
 )
+
+PREV_MELODY_VOCAB = 129  # 0 = none; 1–128 = MIDI 0–127
+TANSEN_LOCAL_PITCH_VERSION = "1.1.0-local-pitch"
+
+
+def prev_melody_ids(input_ids: torch.Tensor) -> torch.Tensor:
+    """Last melody NOTE pitch in input_ids[:, :t+1] (inclusive of t).
+
+    Returns [B, T] with 0=none and 1–128 = MIDI 0–127.
+    REST / bass / chords do not update state (preserve last melody).
+    """
+    event_type = input_ids[:, :, 0]
+    role = input_ids[:, :, 1]
+    pitch = input_ids[:, :, 2].clamp(0, 127)
+    is_mel_note = (event_type == EVENT_NOTE) & (role == ROLE_MELODY)
+    raw = torch.where(is_mel_note, pitch + 1, torch.zeros_like(pitch))
+    seq_len = raw.size(1)
+    idx = torch.arange(seq_len, device=raw.device).unsqueeze(0).expand_as(raw)
+    marked = torch.where(raw > 0, idx, torch.full_like(idx, -1))
+    last_idx = marked.cummax(dim=1).values
+    gathered = raw.gather(1, last_idx.clamp(min=0))
+    return torch.where(last_idx < 0, torch.zeros_like(gathered), gathered)
 
 
 class TansenV1(nn.Module):
@@ -45,6 +68,7 @@ class TansenV1(nn.Module):
         n_mood: int = len(MOOD_BUCKETS),
         n_key: int = KEY_BUCKET_COUNT,
         embed_dim: int = 16,
+        use_prev_melody_pitch: bool = False,
     ) -> None:
         super().__init__()
         if d_model % n_heads != 0:
@@ -54,7 +78,8 @@ class TansenV1(nn.Module):
         self.pad_id = pad_id
         self.control_dim = control_dim
         self.field_vocab_sizes = list(FIELD_VOCAB_SIZES)
-        self.tansen_version = "1.0.0"
+        self.use_prev_melody_pitch = bool(use_prev_melody_pitch)
+        self.tansen_version = TANSEN_LOCAL_PITCH_VERSION if self.use_prev_melody_pitch else "1.0.0"
         self.tes_version = "1.0.0"
 
         self.field_embeds = nn.ModuleList(
@@ -88,6 +113,14 @@ class TansenV1(nn.Module):
         self.field_heads = nn.ModuleList(
             [nn.Linear(d_model, vs, bias=False) for vs in self.field_vocab_sizes]
         )
+        if self.use_prev_melody_pitch:
+            self.prev_melody_embed = nn.Embedding(PREV_MELODY_VOCAB, d_model, padding_idx=0)
+            self.prev_melody_to_pitch = nn.Linear(d_model, d_model)
+            self.pitch_cond_norm = nn.LayerNorm(d_model)
+        else:
+            self.prev_melody_embed = None
+            self.prev_melody_to_pitch = None
+            self.pitch_cond_norm = None
         self._reset_parameters()
 
     def _reset_parameters(self) -> None:
@@ -104,6 +137,12 @@ class TansenV1(nn.Module):
         nn.init.zeros_(self.control_proj.bias)
         for head in self.field_heads:
             nn.init.normal_(head.weight, mean=0.0, std=0.02)
+        if self.prev_melody_embed is not None:
+            nn.init.normal_(self.prev_melody_embed.weight, mean=0.0, std=0.02)
+            with torch.no_grad():
+                self.prev_melody_embed.weight[0].zero_()
+            nn.init.xavier_uniform_(self.prev_melody_to_pitch.weight)
+            nn.init.zeros_(self.prev_melody_to_pitch.bias)
 
     def encode_control(
         self,
@@ -171,8 +210,14 @@ class TansenV1(nn.Module):
             src_key_padding_mask=key_padding,
         )
         hidden = self.norm(hidden)
-        logits = [head(hidden) for head in self.field_heads]
-        return {"logits": logits, "hidden": hidden}
+        prev = prev_melody_ids(input_ids) if self.use_prev_melody_pitch else None
+        logits = []
+        for f_idx, head in enumerate(self.field_heads):
+            h = hidden
+            if f_idx == 2 and prev is not None and self.prev_melody_embed is not None:
+                h = self.pitch_cond_norm(hidden + self.prev_melody_to_pitch(self.prev_melody_embed(prev)))
+            logits.append(head(h))
+        return {"logits": logits, "hidden": hidden, "prev_melody_ids": prev}
 
     @torch.no_grad()
     def generate(
@@ -305,6 +350,7 @@ def build_tansen_v1(cfg: DictConfig | dict[str, Any] | None = None, pad_id: int 
         max_seq_len=int(getter("max_seq_len", 1024)),
         pad_id=pad_id,
         control_dim=int(getter("control_dim", CONTROL_DIM)),
+        use_prev_melody_pitch=bool(getter("use_prev_melody_pitch", False)),
     )
 
 
@@ -314,4 +360,11 @@ def count_parameters(model: nn.Module) -> dict[str, int]:
     return {"total": total, "trainable": trainable}
 
 
-__all__ = ["TansenV1", "build_tansen_v1", "count_parameters"]
+__all__ = [
+    "PREV_MELODY_VOCAB",
+    "TANSEN_LOCAL_PITCH_VERSION",
+    "TansenV1",
+    "build_tansen_v1",
+    "count_parameters",
+    "prev_melody_ids",
+]
