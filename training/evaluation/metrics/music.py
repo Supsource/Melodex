@@ -1,8 +1,8 @@
 """
 Music-specific metric interfaces.
 
-These are registered as placeholders until token→music decoding is available.
-They participate in the registry / reports but return NaN until implemented.
+These token-eval placeholders remain for PFM v0 typeId reports.
+Decoded-note stats for Tansen live in evaluation.metrics.decoded.
 """
 
 from __future__ import annotations
