@@ -14,6 +14,7 @@ Logs Producer Brain progress to stderr.
 from __future__ import annotations
 
 import json
+import os
 import sys
 import time
 import traceback
@@ -99,6 +100,17 @@ def _assert_pfm_checkpoint(state: dict[str, Any], checkpoint: str) -> None:
         raise RuntimeError(
             f"Checkpoint appears to be Harmony Transformer, not ProjectFoundationModel: {checkpoint}"
         )
+
+
+def _looks_like_tansen_state(state: dict[str, Any]) -> bool:
+    keys = set(state.keys()) if isinstance(state, dict) else set()
+    return any(k.startswith("field_heads.") for k in keys) and any(
+        k.startswith("genre_embed") or k.startswith("field_embeds.6") for k in keys
+    )
+
+
+def _use_pfm_v0_ablation() -> bool:
+    return os.environ.get("MELODEX_PFM_V0_ABLATION", "").strip() in {"1", "true", "TRUE", "yes"}
 
 
 def _empty_metrics(**extra: Any) -> dict[str, Any]:
@@ -193,8 +205,8 @@ def main() -> int:
 
         if not checkpoint:
             raise RuntimeError(
-                "No valid Project Foundation Model checkpoint provided. "
-                "Train with model=project_foundation or set MELODEX_PFM_CHECKPOINT."
+                "No valid Tansen / PFM checkpoint provided. "
+                "Train with python train_tansen.py or set MELODEX_TANSEN_CHECKPOINT / MELODEX_PFM_CHECKPOINT."
             )
 
         ckpt_path = Path(str(checkpoint))
@@ -203,80 +215,23 @@ def main() -> int:
 
         if _is_harmony_path(str(ckpt_path)):
             raise RuntimeError(
-                f"Refusing Harmony checkpoint path: {ckpt_path}. "
-                "Only Project Foundation Model checkpoints are allowed."
+                f"Refusing Harmony checkpoint path: {ckpt_path}."
             )
 
         _log(f"Checkpoint path: {ckpt_path}")
-        _log("Checkpoint type: ProjectFoundationModel (validating...)")
+        from generation.sidecar_load import load_sidecar_model
 
-        from omegaconf import OmegaConf
-        from models.project_foundation import build_project_foundation_model
-
-        model_cfg: dict[str, Any] = {
-            "d_model": 256,
-            "n_heads": 8,
-            "n_layers": 6,
-            "dim_feedforward": 1024,
-            "dropout": 0.1,
-            "max_seq_len": 512,
-            "control_dim": 32,
-        }
-        # Prefer architecture from companion meta or checkpoint metadata
-        meta_path = ckpt_path.parent.parent / "project_foundation_meta.json"
-        if meta_path.is_file():
-            try:
-                meta = json.loads(meta_path.read_text(encoding="utf-8"))
-                vocab_size = int(meta.get("vocab_size") or vocab_size)
-                if isinstance(meta.get("model"), dict):
-                    model_cfg.update(meta["model"])
-            except Exception:  # noqa: BLE001
-                pass
-
-        payload_ckpt = torch.load(str(ckpt_path), map_location="cpu", weights_only=False)
-        state = payload_ckpt.get("model_state", payload_ckpt)
-        if isinstance(payload_ckpt, dict) and isinstance(payload_ckpt.get("metadata"), dict):
-            md = payload_ckpt["metadata"]
-            if isinstance(md.get("model"), dict):
-                model_cfg.update(md["model"])
-            vocab_size = int(md.get("vocab_size") or vocab_size)
-
-        if not isinstance(state, dict):
-            raise RuntimeError(f"Invalid checkpoint payload (no state dict): {ckpt_path}")
-
-        _assert_pfm_checkpoint(state, str(ckpt_path))
-
-        # Infer vocab from embedding rows when present
-        emb = state.get("token_embed.weight")
-        if emb is not None and hasattr(emb, "shape"):
-            vocab_size = int(emb.shape[0])
-
-        cfg = OmegaConf.create({"model": model_cfg})
-        model = build_project_foundation_model(cfg, vocab_size=vocab_size, pad_id=0)
-
-        incompatible = model.load_state_dict(state, strict=False)
-        missing = list(getattr(incompatible, "missing_keys", []) or [])
-        unexpected = list(getattr(incompatible, "unexpected_keys", []) or [])
-        critical_missing = [k for k in missing if k.startswith("control_proj")]
-        if critical_missing:
-            raise RuntimeError(
-                "Checkpoint architecture does not match ProjectFoundationModel "
-                f"(critical missing keys: {critical_missing}). Aborting."
-            )
-        if unexpected and any("harmony" in k.lower() for k in unexpected):
-            raise RuntimeError(
-                f"Checkpoint has Harmony-specific keys; aborting: {unexpected[:8]}"
-            )
-
-        model.to(device)
-        model.eval()
+        force_pfm = _use_pfm_v0_ablation() or str(payload.get("engine") or "").lower() == "pfm_v0"
+        model, load_info = load_sidecar_model(
+            ckpt_path,
+            vocab_size=vocab_size,
+            device=device,
+            force_pfm_v0=force_pfm,
+        )
         used_checkpoint = True
-        diagnostics["checkpointType"] = "ProjectFoundationModel"
-        diagnostics["checkpointPath"] = str(ckpt_path)
-        diagnostics["model"] = model_cfg
-        _log("Checkpoint type: ProjectFoundationModel")
-        _log(f"Model config: d_model={model_cfg.get('d_model')} n_layers={model_cfg.get('n_layers')}")
-        _log("Running Project Foundation Model...")
+        diagnostics.update(load_info)
+        _log(f"Checkpoint type: {load_info.get('checkpointType')}")
+        _log("Running generator...")
 
         from generation import generate_project
 
@@ -343,15 +298,22 @@ def main() -> int:
             "pythonExecutable": sys.executable,
             "torchVersion": torch.__version__,
             "device": device_label,
-            "checkpointType": "ProjectFoundationModel",
+            "checkpointType": str(diagnostics.get("checkpointType") or "ProjectFoundationModel"),
             "checkpointPath": str(ckpt_path),
             "melodySource": melody_source,
             "melodyFallbackReason": melody_reason,
             "phraseMetrics": phrase_metrics,
             "ownership": pf.get("ownership"),
             "bassFromModel": pf.get("bassFromModel"),
+            "chordsFromModel": pf.get("chordsFromModel"),
+            "drumsSource": pf.get("drumsSource") or "recipe",
+            "generationSource": pf.get("generationSource"),
+            "tansenVersion": diagnostics.get("tansenVersion"),
+            "representationVersion": diagnostics.get("tesVersion") or "1.0.0",
+            "tokenizerVersion": "tes1-1.0.0" if diagnostics.get("checkpointType") == "TansenV1" else "typeId-v0",
             "generationSeed": seed,
             "temperature": temperature,
+            "warnings": [],
         }
         json.dump(
             {
