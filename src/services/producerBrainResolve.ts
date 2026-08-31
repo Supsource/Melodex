@@ -79,6 +79,7 @@ export function resolveTansenCheckpointPath(cwd: string = process.cwd()): Resolv
   }
   const names = ['tansen-1.0.0.safetensors', 'tansen-1.0.0.pt', 'best_validation_loss.pt', 'last.pt'];
   const roots = [
+    join(cwd, 'training', 'outputs', 'tansen', 'exp_real_v2_local_pitch'),
     join(cwd, 'training', 'outputs', 'tansen', 'released'),
     join(cwd, 'training', 'outputs', 'tansen'),
   ];
@@ -91,7 +92,8 @@ export function resolveTansenCheckpointPath(cwd: string = process.cwd()): Resolv
   }
   return {
     path: null,
-    error: 'No Tansen v1 checkpoint found. Train with python training/train_tansen.py --tiny',
+    error:
+      'No Tansen v2 checkpoint found. Set MELODEX_TANSEN_CHECKPOINT to tansen-1.0.0.safetensors',
     rejected,
   };
 }
