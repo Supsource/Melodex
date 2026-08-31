@@ -173,10 +173,10 @@ export function Navbar() {
   const [mobileOpen, setMobileOpen] = useState(false);
 
   return (
-    <header className="fixed inset-x-0 top-0 z-50">
+    <header className="fixed inset-x-0 top-0 z-50 isolate overflow-x-clip bg-transparent">
       <nav
         aria-label="Main"
-        className="grid h-16 w-full grid-cols-[1fr_auto_1fr] items-center px-4 sm:px-6 lg:px-8"
+        className="grid h-16 w-full min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 px-4 sm:px-6 lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] lg:gap-0 lg:px-8"
       >
         {/* Left nav — desktop */}
         <ul className="hidden items-center gap-0.5 lg:flex">
@@ -215,13 +215,13 @@ export function Navbar() {
         {/* Center brand */}
         <Link
           href="/"
-          className="font-serif text-lg tracking-tight text-mdx-fg transition-opacity duration-[var(--mdx-duration-fast)] hover:opacity-80 sm:text-xl"
+          className="min-w-0 truncate text-center font-serif text-lg tracking-tight text-mdx-fg transition-opacity duration-[var(--mdx-duration-fast)] hover:opacity-80 sm:text-xl lg:text-left"
         >
           Melodex Studio
         </Link>
 
         {/* Right — auth */}
-        <div className="flex justify-end">
+        <div className="flex min-w-9 justify-end sm:min-w-[7.25rem]">
           <AuthButton />
         </div>
       </nav>
