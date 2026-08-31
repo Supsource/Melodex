@@ -264,6 +264,9 @@ export interface ProjectFoundationGenerateMetrics {
   tokenizerVersion?: string;
   checkpointHash?: string;
   warnings?: string[];
+  generationId?: string;
+  requestId?: string;
+  generationStatus?: string;
 }
 
 export interface ProjectFoundationGenerateResult {
