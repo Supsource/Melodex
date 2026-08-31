@@ -3,6 +3,14 @@
  * Add reusable components (buttons, links, containers) as the site grows.
  */
 export { Button, buttonVariants } from "./button";
+export { Badge, badgeVariants } from "./badge";
+export {
+  Changelog1,
+  type ChangelogEntry,
+  type ChangelogSection,
+  type ChangelogListItem,
+  type ChangelogClosing,
+} from "./changelog-1";
 export { Separator } from "./separator";
 export {
   ChartContainer,
