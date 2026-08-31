@@ -1,4 +1,5 @@
 import {
+  Compare,
   Features,
   Footer,
   Hero,
@@ -15,6 +16,7 @@ export default function Home() {
         <HomeIntro />
         <Features />
         <TextLoopSection />
+        <Compare />
         <Integrations />
       </main>
       <Footer />
