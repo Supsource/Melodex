@@ -97,7 +97,7 @@ export async function generateFromProductionPlan(
         ? { checkpoint: options.checkpoint }
         : {}),
       // Fresh seed each run so arrangement + melody sampling diverge
-      tansenVersion: '1.0.0',
+      tansenVersion: '1.1.0-local-pitch',
       seed: (Date.now() ^ Math.floor(Math.random() * 0x7fffffff)) >>> 0,
       temperature: 1.0,
     });
