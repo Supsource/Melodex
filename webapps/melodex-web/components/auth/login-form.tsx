@@ -7,6 +7,7 @@ import { Loader2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { getAuthCallbackUrl } from "@/lib/auth-url";
+import { postLoginPath } from "@/lib/auth/paths";
 import { createClient } from "@/lib/supabase/client";
 import { cn } from "@/lib/utils";
 
@@ -37,7 +38,7 @@ export function LoginForm({ showLocalDevHint = false }: { showLocalDevHint?: boo
       : null
   );
 
-  const nextPath = searchParams.get("next") ?? "/app";
+  const nextPath = postLoginPath(searchParams);
 
   async function handleGoogleAuth() {
     setLoading(true);
@@ -82,6 +83,10 @@ export function LoginForm({ showLocalDevHint = false }: { showLocalDevHint?: boo
       }
 
       if (data.session) {
+        if (nextPath.startsWith("/auth/desktop/complete")) {
+          window.location.assign(nextPath);
+          return;
+        }
         router.push(nextPath);
         router.refresh();
         return;
@@ -103,6 +108,10 @@ export function LoginForm({ showLocalDevHint = false }: { showLocalDevHint?: boo
       return;
     }
 
+    if (nextPath.startsWith("/auth/desktop/complete")) {
+      window.location.assign(nextPath);
+      return;
+    }
     router.push(nextPath);
     router.refresh();
   }
