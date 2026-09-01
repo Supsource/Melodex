@@ -6,10 +6,13 @@ import {
   BEATS_PER_BAR,
   gridResolutionBars,
   gridResolutionFromZoom,
+  gridStepBars,
   LANE_INSET_PX,
   MAX_VISIBLE_GRID_LINES,
-  PX_PER_BEAT,
   pixelsPerBar,
+  pixelsPerBeatZoom,
+  barToX,
+  barLengthToWidth,
   RULER_HEIGHT_PX
 } from './timelineMath';
 
@@ -20,6 +23,7 @@ interface TimelineGridProps {
   focusedSectionId: string | null;
   arrangement: Section[];
   beatsPerBar?: number;
+  beatUnit?: number;
 }
 
 const BACKGROUND_COLOR = 'var(--timeline-grid-bg, #0f1216)';
@@ -48,19 +52,21 @@ export function TimelineGrid({
   gridSize,
   focusedSectionId,
   arrangement,
-  beatsPerBar = BEATS_PER_BAR
+  beatsPerBar = BEATS_PER_BAR,
+  beatUnit = 4
 }: TimelineGridProps) {
-  const pixelsPerBeat = PX_PER_BEAT * zoomLevel;
+  const pixelsPerBeat = pixelsPerBeatZoom(zoomLevel);
   const pxPerBar = pixelsPerBar(zoomLevel, beatsPerBar);
   const zoomRes = gridResolutionFromZoom(pxPerBar);
-  const zoomStepBars = gridResolutionBars(zoomRes);
+  const zoomStepBars = gridResolutionBars(zoomRes, beatsPerBar);
   const zoomStepBeats = Math.max(1 / 1024, zoomStepBars * beatsPerBar);
 
-  const pixelsPerBarLane = beatsPerBar * pixelsPerBeat;
+  const pixelsPerBarLane = pxPerBar;
   const totalBeats = totalBars * beatsPerBar;
-  const timelineWidth = totalBeats * pixelsPerBeat;
+  const timelineWidth = pixelsPerBarLane * totalBars;
 
-  const userStepBeats = Math.max(1 / 64, Number(gridSize) * beatsPerBar);
+  const userStepBars = gridStepBars(gridSize, beatsPerBar, beatUnit);
+  const userStepBeats = userStepBars > 0 ? userStepBars * beatsPerBar : Number.POSITIVE_INFINITY;
   const userStepPx = userStepBeats * pixelsPerBeat;
 
   type Tier = 'bar' | 'beat' | 'fine';
@@ -106,7 +112,7 @@ export function TimelineGrid({
 
     const lines: { x: number; color: string }[] = [];
     for (const [rounded, tier] of [...linesByBeat.entries()].sort((a, c) => a[0] - c[0])) {
-      const x = rounded * pixelsPerBeat;
+      const x = barLengthToWidth(rounded / beatsPerBar, zoomLevel, beatsPerBar);
       if (x > timelineWidth + 1) continue;
       const color =
         tier === 'bar' ? BAR_LINE : tier === 'beat' ? BEAT_LINE : SUB_LINE;
@@ -114,7 +120,7 @@ export function TimelineGrid({
     }
 
     return lines;
-  }, [beatsPerBar, pixelsPerBeat, timelineWidth, totalBeats, userStepPx, zoomStepBeats]);
+  }, [beatsPerBar, pixelsPerBeat, timelineWidth, totalBeats, userStepPx, zoomLevel, zoomStepBeats]);
 
   const sectionBoundaries = useMemo(() => {
     const sorted = [...arrangement].sort((a, c) => a.startBar - c.startBar);
@@ -122,9 +128,9 @@ export function TimelineGrid({
       .filter((_, index) => index > 0)
       .map((section) => ({
         id: `div-${section.id}`,
-        x: (section.startBar - 1) * pixelsPerBarLane
+        x: barToX(section.startBar, zoomLevel, beatsPerBar)
       }));
-  }, [arrangement, pixelsPerBarLane]);
+  }, [arrangement, beatsPerBar, zoomLevel]);
 
   return (
     <div
@@ -137,8 +143,11 @@ export function TimelineGrid({
       }}
     >
       {arrangement.map((section) => {
-        const sectionStartBeat = (section.startBar - 1) * beatsPerBar;
-        const sectionLengthBeats = section.length * beatsPerBar;
+        const sectionStartX = barToX(section.startBar, zoomLevel, beatsPerBar);
+        const sectionWidth = Math.max(
+          pixelsPerBeat,
+          barLengthToWidth(section.length, zoomLevel, beatsPerBar)
+        );
         const dimmed = Boolean(focusedSectionId && focusedSectionId !== section.id);
 
         return (
@@ -146,9 +155,9 @@ export function TimelineGrid({
             key={section.id}
             className="absolute"
             style={{
-              left: `${sectionStartBeat * pixelsPerBeat}px`,
+              left: `${sectionStartX}px`,
               top: `${RULER_HEIGHT_PX}px`,
-              width: `${Math.max(pixelsPerBeat, sectionLengthBeats * pixelsPerBeat)}px`,
+              width: `${sectionWidth}px`,
               bottom: 0,
               backgroundColor: SECTION_HIGHLIGHT_COLORS[section.type] ?? 'rgba(255,255,255,0.035)',
               opacity: dimmed ? 0.5 : 1
