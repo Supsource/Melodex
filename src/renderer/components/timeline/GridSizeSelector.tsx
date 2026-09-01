@@ -1,6 +1,6 @@
 import { ChevronDown, Grid3X3 } from 'lucide-react';
 
-import { useTimelineStore, GRID_SIZE_OPTIONS, type GridSize } from '@/hooks/useTimelineStore';
+import { useTimelineStore, GRID_SIZE_OPTIONS } from '@/hooks/useTimelineStore';
 import { Button } from '@/components/ui/button';
 
 export function GridSizeSelector() {
@@ -8,7 +8,7 @@ export function GridSizeSelector() {
   const setGridSize = useTimelineStore((s) => s.setGridSize);
 
   const currentOption = GRID_SIZE_OPTIONS.find((opt) => opt.value === gridSize);
-  const currentLabel = currentOption ? currentOption.label : '1 Bar';
+  const currentLabel = currentOption ? currentOption.label : '1/4';
 
   const handleCycle = () => {
     const currentIndex = GRID_SIZE_OPTIONS.findIndex((opt) => opt.value === gridSize);
