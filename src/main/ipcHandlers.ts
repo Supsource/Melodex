@@ -27,13 +27,18 @@ import {
   type WebSearchResponse,
   type ZipHistoryEntry,
   type AuthPublicSession,
+  type EntitlementSnapshot,
   type LibrarySample,
   type PluginLoadResult,
   type PluginSlot
 } from '../common/types';
 import { createTansenProvider } from '../services/tansen/createTansenProvider';
 import type { TansenProvider } from '../services/tansen/TansenProvider';
-import { clearToken, getMelodexLoginUrl, getPublicSession } from './services/authManager';
+import { beginDesktopLogin, clearToken, getPublicSession, melodexApiBaseUrl } from './services/authManager';
+import {
+  clearEntitlementCache,
+  getEntitlements
+} from './services/entitlementsManager';
 import { pickAndRegisterSampleFolder, scanLibrarySamples } from './services/libraryService';
 import {
   getPluginState,
@@ -1098,20 +1103,35 @@ export function registerIpcHandlers(browserWindow: BrowserWindow): void {
   ipcMain.handle(IPC_CHANNELS.webSearch, async (_event, query: string) => handleWebSearch(query));
 
   ipcMain.handle(IPC_CHANNELS.authLogin, async () => {
-    await shell.openExternal(getMelodexLoginUrl());
+    const url = await beginDesktopLogin();
+    await shell.openExternal(url);
   });
 
   ipcMain.handle(IPC_CHANNELS.authLogout, async () => {
     await clearToken();
+    clearEntitlementCache();
     const session: AuthPublicSession = getPublicSession();
     for (const win of BrowserWindow.getAllWindows()) {
       if (!win.isDestroyed()) {
         win.webContents.send(IPC_CHANNELS.authStateChanged, session);
+        win.webContents.send(IPC_CHANNELS.entitlementsChanged, {
+          planId: 'free',
+          entitled: false,
+          status: 'none',
+          currentPeriodEnd: null,
+          cancelAtPeriodEnd: false
+        } satisfies EntitlementSnapshot);
       }
     }
   });
 
   ipcMain.handle(IPC_CHANNELS.authGetSession, async () => getPublicSession());
+
+  ipcMain.handle(IPC_CHANNELS.entitlementsGet, async () => getEntitlements(true));
+
+  ipcMain.handle(IPC_CHANNELS.billingManage, async () => {
+    await shell.openExternal(`${melodexApiBaseUrl()}/app/account`);
+  });
 
   ipcMain.handle(IPC_CHANNELS.libraryScanSamples, async () => {
     try {
