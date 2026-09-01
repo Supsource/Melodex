@@ -6,8 +6,29 @@
  */
 
 import { createClient } from "@/lib/supabase/server";
+import { createAdminClient } from "@/lib/supabase/admin";
 import type { AdminUser, ActivityEvent, ServiceHealth, PlatformMetrics } from "./types";
 import { SERVICES } from "./types";
+
+async function entitlementPlansByUserId(userIds: string[]): Promise<Map<string, string>> {
+  const map = new Map<string, string>();
+  if (userIds.length === 0) {
+    return map;
+  }
+  try {
+    const admin = createAdminClient();
+    const { data } = await admin
+      .from("user_entitlements")
+      .select("user_id, plan_id")
+      .in("user_id", userIds);
+    for (const row of data ?? []) {
+      map.set(row.user_id as string, row.plan_id as string);
+    }
+  } catch {
+    /* service role not configured */
+  }
+  return map;
+}
 
 // ── Platform Metrics ──
 
@@ -68,10 +89,6 @@ export async function getUsers(options: {
     );
   }
 
-  if (plan && plan !== "all") {
-    query = query.eq("raw_user_meta_data->>plan", plan);
-  }
-
   const from = (page - 1) * pageSize;
   const to = from + pageSize - 1;
 
@@ -90,14 +107,22 @@ export async function getUsers(options: {
       email: row.email as string | null,
       full_name: meta.full_name ?? meta.name ?? null,
       avatar_url: meta.avatar_url ?? meta.picture ?? null,
-      plan: meta.plan ?? "free",
+      plan: "free",
       auth_provider: "email",
       created_at: row.created_at as string,
       last_sign_in_at: (row.last_sign_in_at as string) ?? null,
     };
   });
 
-  return { users, total: count ?? 0 };
+  const plans = await entitlementPlansByUserId(users.map((user) => user.id));
+  for (const user of users) {
+    user.plan = plans.get(user.id) ?? "free";
+  }
+
+  const filtered =
+    plan && plan !== "all" ? users.filter((user) => user.plan === plan) : users;
+
+  return { users: filtered, total: count ?? 0 };
 }
 
 /**
@@ -126,13 +151,14 @@ export async function getUserById(
 
   const meta = ((data as Record<string, unknown>).raw_user_meta_data ?? {}) as Record<string, string>;
   const row = data as Record<string, unknown>;
+  const plans = await entitlementPlansByUserId([row.id as string]);
 
   return {
     id: row.id as string,
     email: row.email as string | null,
     full_name: meta.full_name ?? meta.name ?? null,
     avatar_url: meta.avatar_url ?? meta.picture ?? null,
-    plan: meta.plan ?? "free",
+    plan: plans.get(row.id as string) ?? "free",
     auth_provider: "email",
     created_at: row.created_at as string,
     last_sign_in_at: (row.last_sign_in_at as string) ?? null,
