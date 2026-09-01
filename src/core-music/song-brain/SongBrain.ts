@@ -463,6 +463,40 @@ function buildEnergyCurve(sections: SectionIntent[], totalBars: number, seed: st
   return curve;
 }
 
+function buildSectionIntentsFromPlan(
+  planSections: { id: string; type: SectionType; bars: number }[],
+  seed: string
+): SectionIntent[] {
+  let startBar = 1;
+  const sectionOccurrences: Record<string, number> = {};
+
+  return planSections.map((entry, index) => {
+    const proto = SECTION_PROTOTYPES[entry.type] ?? SECTION_PROTOTYPES.verse!;
+    const occurrence = sectionOccurrences[entry.type] ?? 0;
+    sectionOccurrences[entry.type] = occurrence + 1;
+    const bars = Math.max(1, Math.round(entry.bars));
+    const variance = deterministicRange(`${seed}:section-var-${index}`, -0.06, 0.06);
+    const progressionBoost = occurrence * 0.05;
+
+    const section: SectionIntent = {
+      id: entry.id,
+      type: entry.type,
+      index,
+      startBar,
+      length: bars,
+      energy: Math.min(1, Math.max(0, proto.energy + variance + progressionBoost)),
+      density: Math.min(1, Math.max(0, proto.density + variance * 0.7 + progressionBoost * 0.5)),
+      intensity: Math.min(1, Math.max(0, proto.intensity + variance * 0.5 + progressionBoost)),
+      harmonicTension: Math.min(1, Math.max(0, proto.tension + variance * 0.3)),
+      dominantRole: proto.role,
+      transitionIn: index > 0 ? planSections[index - 1]?.id ?? null : null,
+      transitionOut: index < planSections.length - 1 ? planSections[index + 1]?.id ?? null : null,
+    };
+    startBar += bars;
+    return section;
+  });
+}
+
 function buildSectionIntents(
   structure: { type: SectionType; barsMin: number; barsMax: number }[],
   seed: string,
@@ -593,12 +627,15 @@ export function buildSongIntent(input: SongBrainInput): SongIntent {
   const token = `${seed}:main`;
   const { tonic, isMinor, scale } = parseKey(input.key);
 
-  const structure = getGenreStructure(input.genre, token);
-  const sections = buildSectionIntents(structure, token, input.durationBars);
+  const sections = input.planSections && input.planSections.length > 0
+    ? buildSectionIntentsFromPlan(input.planSections, token)
+    : buildSectionIntents(getGenreStructure(input.genre, token), token, input.durationBars);
   const totalBars = sections.reduce((sum, s) => sum + s.length, 0);
   const energyCurve = buildEnergyCurve(sections, totalBars, token);
   const motifs = buildMotifs({ seed: token, tempo: input.tempo, key: input.key, genre: input.genre, isMinor });
-  const instrumentRoles = buildInstrumentRoles(input.genre, sections, token);
+  const instrumentRoles = input.instrumentRoles && input.instrumentRoles.length > 0
+    ? input.instrumentRoles
+    : buildInstrumentRoles(input.genre, sections, token);
   const transitions = buildTransitions(sections, token);
 
   const arcs: EmotionalArc[] = ['dark_to_bright', 'bright_to_dark', 'steady', 'wave', 'climax'];
@@ -623,6 +660,10 @@ export function buildSongIntent(input: SongBrainInput): SongIntent {
     seed: deterministicInt(`${token}:song-seed`, 0, 999999),
     genre: input.genre,
     mood: input.mood,
+    ...(input.explicitProgression && input.explicitProgression.length > 0
+      ? { explicitProgression: [...input.explicitProgression] }
+      : {}),
+    ...(input.harmonyFallbackReason ? { harmonyFallbackReason: input.harmonyFallbackReason } : {}),
   };
 
   if (intentResult.dna) {
