@@ -10,30 +10,55 @@ export interface TimelineGhostLayer {
   patchChunks: PatchChunk[];
 }
 
-export type GridSize = 1 | 0.5 | 0.25 | 0.125 | 0.0625;
+/** Musical grid/snap resolution. `'off'` disables snapping. */
+export type GridSize = 'off' | '1bar' | '1/2' | '1/4' | '1/8' | '1/16' | '1/32' | '1/16T' | '1/32T';
 
 export type EditorTool = 'select' | 'draw' | 'erase' | 'split';
 
 export const GRID_SIZE_OPTIONS: { value: GridSize; label: string }[] = [
-  { value: 1, label: '1 Bar' },
-  { value: 0.5, label: '1/2 Bar' },
-  { value: 0.25, label: '1/4 Bar' },
-  { value: 0.125, label: '1/8 Bar' },
-  { value: 0.0625, label: '1/16 Bar' },
+  { value: 'off', label: 'Off' },
+  { value: '1bar', label: '1 Bar' },
+  { value: '1/2', label: '1/2' },
+  { value: '1/4', label: '1/4' },
+  { value: '1/8', label: '1/8' },
+  { value: '1/16', label: '1/16' },
+  { value: '1/32', label: '1/32' },
+  { value: '1/16T', label: '1/16T' },
+  { value: '1/32T', label: '1/32T' }
 ];
-const GRID_SIZE_STORAGE_KEY = 'melodex-studio.timeline.grid-size.v1';
+const GRID_SIZE_STORAGE_KEY = 'melodex-studio.timeline.grid-size.v2';
+const GRID_SIZE_STORAGE_KEY_V1 = 'melodex-studio.timeline.grid-size.v1';
+export const DEFAULT_GRID_SIZE: GridSize = '1/4';
+
+function migrateLegacyGridSize(raw: string | null): GridSize | null {
+  if (raw == null || raw === '') {
+    return null;
+  }
+  const numeric: Record<string, GridSize> = {
+    '1': '1bar',
+    '0.5': '1/2',
+    '0.25': '1/4',
+    '0.125': '1/8',
+    '0.0625': '1/16'
+  };
+  return numeric[raw] ?? null;
+}
 
 function readGridSize(): GridSize {
   if (typeof window === 'undefined') {
-    return 0.25;
+    return DEFAULT_GRID_SIZE;
   }
 
   try {
-    const value = Number(window.localStorage.getItem(GRID_SIZE_STORAGE_KEY));
-    const option = GRID_SIZE_OPTIONS.find((item) => item.value === value);
-    return option?.value ?? 0.25;
+    const stored = window.localStorage.getItem(GRID_SIZE_STORAGE_KEY);
+    const option = GRID_SIZE_OPTIONS.find((item) => item.value === stored);
+    if (option) {
+      return option.value;
+    }
+    const migrated = migrateLegacyGridSize(window.localStorage.getItem(GRID_SIZE_STORAGE_KEY_V1));
+    return migrated ?? DEFAULT_GRID_SIZE;
   } catch {
-    return 0.25;
+    return DEFAULT_GRID_SIZE;
   }
 }
 
