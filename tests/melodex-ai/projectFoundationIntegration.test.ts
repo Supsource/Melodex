@@ -277,4 +277,48 @@ describe('PFM orchestration', () => {
     expect(result.source).toBe('fallback');
     expect(result.fallbackReason).toContain('generation_unhealthy');
   });
+
+  it('preserves Tansen corpus generationSource on the Brain report', async () => {
+    const doc = healthyCorpus();
+    doc.extensions = {
+      projectFoundation: {
+        generationSource: 'tansen',
+        melodySource: 'model_generated',
+        bassFromModel: true,
+      },
+    };
+    const plan = buildProductionPlanFromCreateSong(createSongAction(), 'lofi');
+    const result = await generateFromProductionPlan(plan, {
+      generate: async () => ({
+        success: true,
+        data: {
+          ok: true,
+          document: doc as unknown as Record<string, never>,
+          metrics: {
+            inferenceMs: 4500,
+            trackCount: 5,
+            noteCount: 5,
+            clipCount: 5,
+            usedCheckpoint: true,
+            device: 'cpu',
+          },
+        },
+        message: 'ok',
+      }),
+    });
+    expect(result.source).toBe('pfm');
+    expect(result.project!.metadata.generationSource).toBe('tansen');
+    const report = result.project!.metadata.producerBrainReport as {
+      source?: string;
+      melodySource?: string;
+      bassFromModel?: boolean;
+      device?: string;
+      checkpoint?: string;
+    };
+    expect(report.source).toBe('tansen');
+    expect(report.melodySource).toBe('model_generated');
+    expect(report.bassFromModel).toBe(true);
+    expect(report.device).toBe('cpu');
+    expect(report.checkpoint).toBe('remote/unavailable');
+  });
 });

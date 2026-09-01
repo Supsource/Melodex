@@ -106,21 +106,23 @@ Do **not** enable a persistent disk (not available on Free). Do **not** attach a
 
 ## Melodex (remote opt-in; default stays local)
 
+The product default is still the local sidecar. Render Free (0.1 CPU) cannot finish generation in time; the live private host is HTTPS `https://tansen.melodexstudio.com`. Do not commit the API key.
+
 Default:
 
 ```bash
 export MELODEX_TANSEN_PROVIDER=local
 ```
 
-After you have a real Render URL:
+Remote opt-in (same secret as the server `TANSEN_API_KEY`; never git):
 
 ```bash
 export MELODEX_TANSEN_PROVIDER=remote
-export MELODEX_TANSEN_API_URL=https://YOUR-SERVICE.onrender.com
-export MELODEX_TANSEN_API_KEY='the-same-secret-as-TANSEN_API_KEY'
+export MELODEX_TANSEN_API_URL=https://tansen.melodexstudio.com
+export MELODEX_TANSEN_API_KEY='<your-key>'
 ```
 
-Restart Electron. Recipe fallback still runs if the remote call fails or times out.
+Put those in repo-root `.env` for development, or in the packaged app’s `resources/.env`. Restart Electron. Recipe fallback still runs if the remote call fails or times out.
 
 ## Rollback
 

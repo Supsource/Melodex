@@ -3,6 +3,13 @@ import { NextResponse, type NextRequest } from "next/server";
 
 import { getSupabaseEnv } from "./env";
 
+/**
+ * Refresh the Supabase session cookie and enforce auth for protected routes.
+ *
+ * Protected route groups:
+ *   - `/app/*`  — user workspace
+ *   - `/admin/*` — admin panel (internal; served via subdomain rewrite)
+ */
 export async function updateSession(request: NextRequest) {
   const { pathname, searchParams } = request.nextUrl;
 
@@ -46,9 +53,11 @@ export async function updateSession(request: NextRequest) {
   }
 
   const isAppRoute = pathname === "/app" || pathname.startsWith("/app/");
+  const isAdminRoute = pathname === "/admin" || pathname.startsWith("/admin/");
+  const isProtectedRoute = isAppRoute || isAdminRoute;
   const isLoginRoute = pathname === "/login";
 
-  if (isAppRoute && !user) {
+  if (isProtectedRoute && !user) {
     const url = request.nextUrl.clone();
     url.pathname = "/login";
     url.searchParams.set("next", pathname);

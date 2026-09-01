@@ -32,6 +32,7 @@ import {
   type PluginSlot
 } from '../common/types';
 import { createTansenProvider } from '../services/tansen/createTansenProvider';
+import type { TansenProvider } from '../services/tansen/TansenProvider';
 import { clearToken, getMelodexLoginUrl, getPublicSession } from './services/authManager';
 import { pickAndRegisterSampleFolder, scanLibrarySamples } from './services/libraryService';
 import {
@@ -205,12 +206,20 @@ function resolveMidiCopilotPredictScript(): string {
 /** @deprecated Use resolvePfmCheckpointPath from producerBrainResolve — re-export for callers. */
 export { resolvePfmCheckpointPath } from '../services/producerBrainResolve';
 
-const tansenProvider = createTansenProvider();
+/** Created on first generate, after electron/main.ts dotenv.config() (dev cwd/.env or packaged resources/.env). */
+let tansenProvider: TansenProvider | null = null;
+
+function getTansenProvider(): TansenProvider {
+  if (!tansenProvider) {
+    tansenProvider = createTansenProvider();
+  }
+  return tansenProvider;
+}
 
 function runProjectFoundationGenerate(
   request: ProjectFoundationGenerateRequest
 ): Promise<ProjectFoundationGenerateResult> {
-  return tansenProvider.generate(request);
+  return getTansenProvider().generate(request);
 }
 
 let currentProject: MusicProject | null = null;
