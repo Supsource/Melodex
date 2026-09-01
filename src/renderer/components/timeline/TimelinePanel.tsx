@@ -24,13 +24,17 @@ import { GridSizeSelector } from './GridSizeSelector';
 import { visibleTrackClips } from './visibleTrackClips';
 import {
   BEATS_PER_BAR,
+  barToX,
+  clipResizeFromMusicalPointer,
+  gridStepBars,
+  minClipLengthBars,
   nearestZoomPreset,
   pixelsPerBar,
   playheadXPx,
+  projectBeatUnit,
   projectBeatsPerBar,
-  PX_PER_BEAT,
   RULER_HEIGHT_PX,
-  snapBarWithZoom,
+  snapMusicalBar,
   TIMELINE_MAX_ZOOM,
   TIMELINE_MIN_ZOOM,
   totalTimelineWidth,
@@ -96,6 +100,7 @@ interface ResizeState {
   edge: 'start' | 'end';
   clipId: string;
   maxBarLength: number;
+  maxEnd: number;
   maxBarStart: number;
   minBarStart: number;
   previewBarLength: number;
@@ -227,6 +232,31 @@ export function TimelinePanel({
   const beatsPerBar = useMemo(
     () => (currentProject ? projectBeatsPerBar(currentProject) : BEATS_PER_BAR),
     [currentProject?.timeSignature, currentProject]
+  );
+  const beatUnit = useMemo(
+    () => (currentProject ? projectBeatUnit(currentProject) : 4),
+    [currentProject?.timeSignature, currentProject]
+  );
+
+  const snapPointerBar = useCallback(
+    (rawBar: number, altKey: boolean) => {
+      if (altKey || gridSize === 'off') {
+        return rawBar;
+      }
+      return snapMusicalBar(rawBar, gridSize, beatsPerBar, beatUnit);
+    },
+    [beatUnit, beatsPerBar, gridSize]
+  );
+
+  const resizeMinLength = useCallback(
+    (altKey: boolean) => {
+      const tick = minClipLengthBars(beatsPerBar, beatUnit);
+      if (altKey || gridSize === 'off') {
+        return tick;
+      }
+      return Math.max(tick, gridStepBars(gridSize, beatsPerBar, beatUnit));
+    },
+    [beatUnit, beatsPerBar, gridSize]
   );
 
   useEffect(() => {
@@ -361,7 +391,7 @@ export function TimelinePanel({
     if (totalClipCount > lastClipCount && lastClipCount > 0 && scrollRef.current) {
       const scrollEl = scrollRef.current;
       const projectDuration = currentProject?.durationBars ?? 0;
-      const targetX = (projectDuration - 1) * beatsPerBar * PX_PER_BEAT * zoomLevel;
+      const targetX = barToX(projectDuration, zoomLevel, beatsPerBar);
       const viewportWidth = scrollEl.clientWidth;
       const currentScrollX = scrollEl.scrollLeft;
       
@@ -504,7 +534,7 @@ export function TimelinePanel({
         return;
       }
 
-      const playheadX = currentPlayhead * (timelineWidth / timelineBarCount);
+      const playheadX = playheadXPx(currentPlayhead, zoomLevel, beatsPerBar);
       const visibleStart = scrollEl.scrollLeft;
       const visibleEnd = visibleStart + viewportWidth;
       const margin = 50;
@@ -547,7 +577,7 @@ export function TimelinePanel({
 
       const barWidth = pixelsPerBar(zoomLevel, beatsPerBar);
       const rawBar = moveState.startBarStart + deltaX / Math.max(barWidth, 1);
-      const snappedBar = snapBarWithZoom(rawBar, gridSize, zoomLevel, beatsPerBar);
+      const snappedBar = snapPointerBar(rawBar, event.altKey);
       const ghostStartBar = Math.max(moveState.minBarStart, Math.min(moveState.maxBarStart, snappedBar));
       const viewportTop = scrollRef.current?.getBoundingClientRect().top ?? 0;
       const trackIndex = Math.max(
@@ -616,11 +646,13 @@ export function TimelinePanel({
     };
   }, [
     currentProject,
+    beatUnit,
     gridSize,
     moveState,
     onDuplicateClipsDelta,
     onMoveClip,
     onMoveClipGroup,
+    snapPointerBar,
     scrollY,
     tracks,
     beatsPerBar,
@@ -634,32 +666,28 @@ export function TimelinePanel({
 
     const handlePointerMove = (event: PointerEvent) => {
       const barWidth = pixelsPerBar(zoomLevel, beatsPerBar);
-      const rawBarDelta = (event.clientX - resizeState.startPointerX) / Math.max(barWidth, 1);
-      const deltaBars = snapBarWithZoom(rawBarDelta, gridSize, zoomLevel, beatsPerBar);
-      const rawPreviewBarStart =
+      const originEdgeBar =
         resizeState.edge === 'start'
-          ? resizeState.startBarStart + deltaBars
-          : resizeState.startBarStart;
-      const previewBarStart = Math.max(resizeState.minBarStart, Math.min(resizeState.maxBarStart, rawPreviewBarStart));
-      const snappedDelta = snapBarWithZoom(
-        resizeState.edge === 'start' 
-          ? resizeState.startBarStart - previewBarStart + resizeState.startBarLength
-          : resizeState.startBarLength + deltaBars,
-        gridSize,
-        zoomLevel,
-        beatsPerBar
-      );
-      const previewBarLength =
-        resizeState.edge === 'start'
-          ? Math.max(0.25, Math.min(resizeState.maxBarLength, snappedDelta))
-          : Math.min(resizeState.maxBarLength, Math.max(0.25, snappedDelta));
+          ? resizeState.startBarStart
+          : resizeState.startBarStart + resizeState.startBarLength;
+      const pointerBarRaw = originEdgeBar + (event.clientX - resizeState.startPointerX) / Math.max(barWidth, 1);
+      const pointerBar = snapPointerBar(pointerBarRaw, event.altKey);
+      const next = clipResizeFromMusicalPointer({
+        edge: resizeState.edge,
+        originStart: resizeState.startBarStart,
+        originLength: resizeState.startBarLength,
+        pointerBar,
+        minStart: resizeState.minBarStart,
+        maxEnd: resizeState.maxEnd,
+        minLength: resizeMinLength(event.altKey)
+      });
 
       setResizeState((current) =>
         current
           ? {
               ...current,
-              previewBarStart,
-              previewBarLength
+              previewBarStart: next.startBar,
+              previewBarLength: next.lengthBars
             }
           : current
       );
@@ -688,7 +716,18 @@ export function TimelinePanel({
       window.removeEventListener('pointermove', handlePointerMove);
       window.removeEventListener('pointerup', handlePointerUp);
     };
-  }, [currentProject, gridSize, onResizeClip, resizeState, timelineBarCount, timelineWidth, beatsPerBar, zoomLevel]);
+  }, [
+    currentProject,
+    gridSize,
+    onResizeClip,
+    resizeMinLength,
+    resizeState,
+    snapPointerBar,
+    timelineBarCount,
+    timelineWidth,
+    beatsPerBar,
+    zoomLevel
+  ]);
 
   useEffect(() => {
     const dismissMenu = () => setContextMenu(null);
@@ -932,8 +971,8 @@ export function TimelinePanel({
                       zoomLevel,
                       beatsPerBar
                     );
-                    const barStart = currentProject 
-                      ? Math.max(1, snapBarWithZoom(rawBar, gridSize, zoomLevel, beatsPerBar))
+                    const barStart = currentProject
+                      ? Math.max(1, snapPointerBar(rawBar, event.altKey))
                       : Math.max(1, Math.round(rawBar));
                     
                     const viewportTop = event.currentTarget.getBoundingClientRect().top;
@@ -996,7 +1035,9 @@ export function TimelinePanel({
                         zoomLevel,
                         beatsPerBar
                       );
-                      const nextBar = currentProject ? Math.max(1, snapBarWithZoom(rawBar, gridSize, zoomLevel, beatsPerBar)) : Math.max(1, rawBar);
+                      const nextBar = currentProject
+                        ? Math.max(1, snapPointerBar(rawBar, event.altKey))
+                        : Math.max(1, rawBar);
                       onSelectClip(null);
                       userScrolledRef.current = false;
                       onSeek(Math.max(0, Math.round(nextBar - 1)));
@@ -1011,6 +1052,7 @@ export function TimelinePanel({
                         focusedSectionId={focusedSectionId}
                         arrangement={arrangement}
                         beatsPerBar={beatsPerBar}
+                        beatUnit={beatUnit}
                       />
                       <TimeRuler
                         totalBars={timelineBarCount}
@@ -1148,17 +1190,18 @@ export function TimelinePanel({
                             const previousClip = clipIndex > 0 ? clips[clipIndex - 1] : undefined;
                             const nextClip = clipIndex >= 0 ? clips[clipIndex + 1] : undefined;
                             const minBarStart = previousClip ? previousClip.startBar + previousClip.lengthBars : 1;
-                            const maxBarStart = nextClip
-                              ? Math.max(minBarStart, nextClip.startBar - 1)
-                              : timelineBarCount;
+                            const maxEnd = nextClip ? nextClip.startBar : timelineBarCount + 1;
+                            const minLen = resizeMinLength(false);
+                            const maxBarStart = Math.max(minBarStart, maxEnd - minLen);
                             const maxBarLength = edge === 'start'
                               ? clip.startBar + clip.lengthBars - minBarStart
-                              : (nextClip ? nextClip.startBar : timelineBarCount + 1) - clip.startBar;
+                              : maxEnd - clip.startBar;
 
                             setResizeState({
                               edge,
                               clipId: clip.id,
-                              maxBarLength: Math.max(1, maxBarLength),
+                              maxBarLength: Math.max(minLen, maxBarLength),
+                              maxEnd,
                               maxBarStart,
                               minBarStart,
                               previewBarLength: clip.lengthBars,
