@@ -96,21 +96,7 @@ Repo root contains [render.yaml](../../render.yaml).
 1. Push this branch (without `*.safetensors`) to GitHub.
 2. Render Dashboard → **New** → **Blueprint** (or **Web Service**) → connect the Melodex repo.
 3. Root directory: repo root. Docker context `./training`, Dockerfile `./training/inference/Dockerfile`, plan **Free**.
-4. Set environment variables in the Render Dashboard (Environment). Mark the API key, HF auth header, and (optionally) the URLs as **secret**. Do **not** put the Hugging Face token in git or in [render.yaml](../../render.yaml).
-
-| Name | Secret? | Value |
-|---|---|---|
-| `TANSEN_API_KEY` | yes | a long random string you generate (Melodex uses the same value) |
-| `TANSEN_CKPT` | no | `/tmp/tansen/tansen-1.0.0.safetensors` |
-| `TANSEN_CKPT_URL` | no | `https://huggingface.co/Supsource/tansen/resolve/main/tansen-1.0.0.safetensors` |
-| `TANSEN_META_URL` | no | `https://huggingface.co/Supsource/tansen/resolve/main/tansen_meta.json` |
-| `TANSEN_CKPT_URL_AUTH` | **yes** | `Authorization: Bearer ` plus your Hugging Face token (one space after `Bearer`) |
-| `TANSEN_DEVICE` | no | `cpu` |
-| `TANSEN_MAX_INFLIGHT` | no | `1` |
-
-`TANSEN_CKPT_URL_AUTH` is consumed by [fetch_weights.py](fetch_weights.py) as an HTTP header. The token is never logged. The Hugging Face repo is private; unauthenticated requests to those URLs must fail.
-
-Do not deploy until those secrets are saved in Render and confirmed.
+4. On first Blueprint apply, Render will prompt only for the two `sync: false` secrets. Do not put them in git. Other env vars are already declared in [render.yaml](../../render.yaml).
 
 5. Deploy. First boot downloads weights, then loads the model once.
 6. Health: `GET https://YOUR-SERVICE.onrender.com/health`
