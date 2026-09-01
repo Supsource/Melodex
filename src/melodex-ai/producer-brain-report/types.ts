@@ -12,7 +12,8 @@ export interface ProducerBrainReport {
   readonly device?: string;
   readonly inferenceMs?: number;
   readonly validationScore?: number;
-  readonly source: 'pfm' | 'fallback' | 'unknown';
+  /** Aligns with corpus `generationSource` plus legacy PFM / unknown. */
+  readonly source: 'pfm' | 'tansen' | 'hybrid' | 'fallback' | 'unknown';
   readonly trackCount: number;
   readonly clipCount: number;
   readonly noteCount: number;
