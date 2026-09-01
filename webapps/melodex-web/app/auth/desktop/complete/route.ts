@@ -6,26 +6,37 @@ import {
   readDesktopChallengeFromCookie,
 } from "@/lib/auth/desktop-cookie";
 import { issueDesktopAuthCode } from "@/lib/auth/desktop-codes";
+import { desktopHandoffErrorHtml, desktopHandoffHtml } from "@/lib/auth/desktop-handoff-html";
 import { createClient } from "@/lib/supabase/server";
 
-function clearPkceCookie(response: NextResponse, requestUrl: string) {
-  response.cookies.set(DESKTOP_PKCE_COOKIE, "", {
-    httpOnly: true,
-    sameSite: "lax",
-    path: "/",
-    maxAge: 0,
-    secure: requestUrl.startsWith("https://"),
+function html(body: string, status = 200, requestUrl?: string) {
+  const response = new NextResponse(body, {
+    status,
+    headers: { "content-type": "text/html; charset=utf-8" },
   });
+  if (requestUrl) {
+    response.cookies.set(DESKTOP_PKCE_COOKIE, "", {
+      httpOnly: true,
+      sameSite: "lax",
+      path: "/",
+      maxAge: 0,
+      secure: requestUrl.startsWith("https://"),
+    });
+  }
+  return response;
 }
 
 export async function GET(request: Request) {
-  const { searchParams } = new URL(request.url);
+  const url = new URL(request.url);
+  const { searchParams } = url;
   const cookieHeader = request.headers.get("cookie") ?? "";
   const cookieMatch = cookieHeader
     .split(";")
     .map((part) => part.trim())
     .find((part) => part.startsWith(`${DESKTOP_PKCE_COOKIE}=`));
-  const cookieValue = cookieMatch?.slice(`${DESKTOP_PKCE_COOKIE}=`.length);
+  const cookieValue = cookieMatch
+    ? decodeURIComponent(cookieMatch.slice(`${DESKTOP_PKCE_COOKIE}=`.length))
+    : undefined;
   const codeChallenge =
     searchParams.get("code_challenge")?.trim() ||
     readDesktopChallengeFromCookie(cookieValue) ||
@@ -33,7 +44,13 @@ export async function GET(request: Request) {
   const method = searchParams.get("code_challenge_method")?.trim() || "S256";
 
   if (method !== "S256" || !isValidS256ChallengeParam(codeChallenge)) {
-    return NextResponse.redirect(new URL("/login?error=desktop_missing_challenge", request.url));
+    return html(
+      desktopHandoffErrorHtml(
+        "The desktop sign-in challenge is missing or invalid. Start Sign in from the Melodex Studio app again."
+      ),
+      400,
+      request.url
+    );
   }
 
   const supabase = await createClient();
@@ -44,13 +61,27 @@ export async function GET(request: Request) {
     data: { session },
   } = await supabase.auth.getSession();
 
-  if (!user || !session?.access_token || !session.refresh_token) {
-    const login = new URL("/login", request.url);
-    login.searchParams.set("desktop", "1");
-    login.searchParams.set("source", "melodex-desktop");
-    login.searchParams.set("code_challenge", codeChallenge);
-    login.searchParams.set("code_challenge_method", method);
-    return NextResponse.redirect(login);
+  if (!user) {
+    const login = `/login?desktop=1&source=melodex-desktop&code_challenge=${encodeURIComponent(codeChallenge)}&code_challenge_method=${encodeURIComponent(method)}`;
+    return html(
+      desktopHandoffErrorHtml(
+        "You are not signed in on this site in a way the desktop handoff can use. Sign in on the website, then try Sign in from Melodex Studio again.",
+        login,
+        "Sign in on the website"
+      ),
+      401,
+      request.url
+    );
+  }
+
+  if (!session?.access_token || !session.refresh_token) {
+    return html(
+      desktopHandoffErrorHtml(
+        "You are signed in on the website, but the session tokens needed for the desktop app were not available. Sign out, then Sign in from Melodex Studio again."
+      ),
+      400,
+      request.url
+    );
   }
 
   try {
@@ -63,14 +94,15 @@ export async function GET(request: Request) {
         expires_at: session.expires_at,
       },
     });
-    const redirect = NextResponse.redirect(`melodex://auth?code=${encodeURIComponent(code)}`);
-    clearPkceCookie(redirect, request.url);
-    return redirect;
-  } catch {
-    const failed = new URL("/login", request.url);
-    failed.searchParams.set("error", "desktop_code_failed");
-    failed.searchParams.set("desktop", "1");
-    failed.searchParams.set("code_challenge", codeChallenge);
-    return NextResponse.redirect(failed);
+    return html(desktopHandoffHtml(code), 200, request.url);
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : "Unknown error";
+    return html(
+      desktopHandoffErrorHtml(
+        `Desktop authorization could not be created (${detail}). Confirm DESKTOP_AUTH_ENCRYPTION_KEY, SUPABASE_SERVICE_ROLE_KEY, and the billing migration are set on the website host.`
+      ),
+      500,
+      request.url
+    );
   }
 }
