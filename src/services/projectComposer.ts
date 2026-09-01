@@ -1852,6 +1852,10 @@ export function applyActionsToProject(
           }
         }
 
+        if (parameters.musicPlan && typeof parameters.musicPlan === 'object') {
+          nextProject.metadata.musicPlan = parameters.musicPlan as JsonValue;
+        }
+
         const musicalIntentParam = parameters.musicalIntent;
         if (
           musicalIntentParam !== undefined &&
