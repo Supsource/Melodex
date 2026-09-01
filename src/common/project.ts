@@ -158,12 +158,16 @@ function normalizeArrangementSequence(arrangement: Section[]): Section[] {
   });
 }
 
+const MIN_CLIP_LENGTH_BARS = 1 / 1920;
+
 export function getClipLength(clip: Pick<Clip, 'length' | 'lengthBars' | 'barLength'>): number {
-  return Math.max(1, Math.round(clip.length ?? clip.lengthBars ?? clip.barLength ?? 1));
+  const raw = clip.length ?? clip.lengthBars ?? clip.barLength ?? 1;
+  return Number.isFinite(raw) ? Math.max(MIN_CLIP_LENGTH_BARS, raw) : 1;
 }
 
 export function getClipStartBar(clip: Pick<Clip, 'startBar' | 'barStart'>): number {
-  return Math.max(1, Math.round(clip.startBar ?? clip.barStart ?? 1));
+  const raw = clip.startBar ?? clip.barStart ?? 1;
+  return Number.isFinite(raw) ? Math.max(1, raw) : 1;
 }
 
 /** Exclusive end bar (first bar after the section). */
