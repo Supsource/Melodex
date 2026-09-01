@@ -1,11 +1,13 @@
 import { NextResponse } from "next/server";
 
+import { isSafeInternalPath } from "@/lib/auth/paths";
 import { createClient } from "@/lib/supabase/server";
 
 export async function GET(request: Request) {
   const { searchParams, origin } = new URL(request.url);
   const code = searchParams.get("code");
-  const next = searchParams.get("next") ?? "/app";
+  const nextRaw = searchParams.get("next") ?? "/app";
+  const next = isSafeInternalPath(nextRaw) ? nextRaw : "/app";
 
   if (code) {
     const supabase = await createClient();

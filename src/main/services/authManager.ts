@@ -2,51 +2,45 @@ import keytar from 'keytar';
 
 import type { AuthPublicSession, AuthUser } from '../../common/types';
 
-export const SERVICE = 'melodex';
-export const ACCOUNT = 'auth_token';
+export {
+  deepLinkContainsJwtParam,
+  parseMelodexAuthCode,
+  parseMelodexAuthCode as parseMelodexAuthUrl
+} from './authDeepLink';
 
-/** Pass-through for Google OAuth; site must redirect here with `?token=` (or hash) after sign-in. */
+export const SERVICE = 'melodex';
+export const ACCOUNT = 'auth_session';
 export const DESKTOP_AUTH_CALLBACK = 'melodex://auth';
 
-const TOKEN_KEYS = ['token', 'access_token', 'jwt', 'session'] as const;
+type StoredSession = {
+  access_token: string;
+  refresh_token: string;
+  expires_at?: number | null;
+};
 
-function pickTokenFromSearchParams(params: URLSearchParams): string | null {
-  for (const key of TOKEN_KEYS) {
-    const v = params.get(key)?.trim();
-    if (v) {
-      return v;
-    }
-  }
-  return null;
+let memorySession: StoredSession | null = null;
+let pkceVerifier: string | null = null;
+
+function melodexApiUrl(): string {
+  return (process.env.MELODEX_API_URL?.trim() || 'https://melodexstudio.com').replace(/\/+$/, '');
 }
 
-function tokenFromMelodexUrl(u: URL): string | null {
-  const fromQuery = pickTokenFromSearchParams(u.searchParams);
-  if (fromQuery) {
-    return fromQuery;
-  }
-  if (u.hash.length > 1) {
-    return pickTokenFromSearchParams(new URLSearchParams(u.hash.startsWith('#') ? u.hash.slice(1) : u.hash));
-  }
-  return null;
+function base64Url(bytes: Uint8Array): string {
+  return Buffer.from(bytes).toString('base64url');
 }
 
-function isAllowedMelodexAuthTarget(u: URL): boolean {
-  const host = u.hostname.toLowerCase();
-  if (['auth', 'oauth', 'desktop', 'callback', 'studio'].includes(host)) {
-    return true;
-  }
-  const path = u.pathname.replace(/\/+$/, '') || '/';
-  return path === '/auth' || path.startsWith('/auth/');
+export async function generateCodeVerifier(): Promise<string> {
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  return base64Url(bytes);
 }
 
-export function getMelodexLoginUrl(): string {
-  const full = process.env.MELODEX_LOGIN_URL?.trim();
-  if (full) {
-    return full;
-  }
+export async function codeChallengeS256(verifier: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier));
+  return base64Url(new Uint8Array(digest));
+}
+
+export function getMelodexLoginUrl(codeChallenge: string): string {
   const page = process.env.MELODEX_LOGIN_PAGE_URL?.trim() ?? 'https://melodexstudio.com/login';
-  const target = DESKTOP_AUTH_CALLBACK;
   let url: URL;
   try {
     url = new URL(page);
@@ -54,25 +48,22 @@ export function getMelodexLoginUrl(): string {
     url = new URL('https://melodexstudio.com/login');
   }
   const q = new URLSearchParams(url.search);
-  q.set('redirect', target);
-  q.set('callbackUrl', target);
-  q.set('next', target);
-  q.set('return_to', target);
   q.set('desktop', '1');
   q.set('source', 'melodex-desktop');
+  q.set('code_challenge', codeChallenge);
+  q.set('code_challenge_method', 'S256');
   url.search = q.toString();
   return url.toString();
 }
 
-let memoryToken: string | null = null;
-
-export function getToken(): string | null {
-  return memoryToken;
+export async function beginDesktopLogin(): Promise<string> {
+  pkceVerifier = await generateCodeVerifier();
+  const challenge = await codeChallengeS256(pkceVerifier);
+  return getMelodexLoginUrl(challenge);
 }
 
-export function basicTokenShapeOk(token: string): boolean {
-  const parts = token.split('.');
-  return parts.length >= 3 && parts.every((p) => p.length > 0) && token.length >= 20;
+export function peekPkceVerifier(): string | null {
+  return pkceVerifier;
 }
 
 function decodeJwtPayload(token: string): Record<string, unknown> | null {
@@ -80,12 +71,11 @@ function decodeJwtPayload(token: string): Record<string, unknown> | null {
   if (!middle) {
     return null;
   }
-  const base64 = middle.replace(/-/g, '+').replace(/_/g, '/');
+  const base64 = middle.replace(/-/g, '+').replace(/\//g, '/');
   const pad = base64.length % 4;
   const padded = pad ? base64 + '='.repeat(4 - pad) : base64;
   try {
-    const json = Buffer.from(padded, 'base64').toString('utf8');
-    return JSON.parse(json) as Record<string, unknown>;
+    return JSON.parse(Buffer.from(padded, 'base64').toString('utf8')) as Record<string, unknown>;
   } catch {
     return null;
   }
@@ -103,52 +93,71 @@ export function userFromJwt(token: string): AuthUser | null {
       ? payload.user_id.trim()
       : sub?.trim().length
         ? sub.trim()
-        : emailRaw) || 'user';
-  const email =
-    emailRaw.length > 0
-      ? emailRaw
-      : sub && sub.includes('@')
-        ? sub
-        : '';
-  return { id, email };
+        : '') || 'user';
+  return { id, email: emailRaw };
+}
+
+export function basicTokenShapeOk(token: string): boolean {
+  const parts = token.split('.');
+  return parts.length >= 3 && parts.every((p) => p.length > 0) && token.length >= 20;
+}
+
+export function getToken(): string | null {
+  return memorySession?.access_token ?? null;
+}
+
+export function getRefreshToken(): string | null {
+  return memorySession?.refresh_token ?? null;
 }
 
 export function getPublicSession(): AuthPublicSession {
-  if (!memoryToken) {
+  if (!memorySession?.access_token) {
     return { isAuthenticated: false, user: null };
   }
-  return { isAuthenticated: true, user: userFromJwt(memoryToken) };
+  return { isAuthenticated: true, user: userFromJwt(memorySession.access_token) };
 }
 
 export function authorizationHeaderRecord(): Record<string, string> {
-  if (!memoryToken) {
+  if (!memorySession?.access_token) {
     return {};
   }
-  return { Authorization: `Bearer ${memoryToken}` };
+  return { Authorization: `Bearer ${memorySession.access_token}` };
+}
+
+async function persistSession(session: StoredSession): Promise<void> {
+  memorySession = session;
+  await keytar.setPassword(SERVICE, ACCOUNT, JSON.stringify(session));
+}
+
+export async function setSession(session: StoredSession): Promise<void> {
+  if (!basicTokenShapeOk(session.access_token) || !session.refresh_token) {
+    throw new Error('Invalid session');
+  }
+  await persistSession(session);
 }
 
 export async function loadStoredToken(): Promise<void> {
   try {
     const stored = await keytar.getPassword(SERVICE, ACCOUNT);
-    if (stored && basicTokenShapeOk(stored)) {
-      memoryToken = stored;
+    if (!stored) {
+      return;
     }
+    if (stored.startsWith('{')) {
+      const parsed = JSON.parse(stored) as StoredSession;
+      if (parsed.access_token && parsed.refresh_token) {
+        memorySession = parsed;
+      }
+      return;
+    }
+    await keytar.deletePassword(SERVICE, ACCOUNT);
   } catch (err) {
     console.warn('[auth] keytar read failed', err);
   }
 }
 
-export async function setToken(token: string): Promise<void> {
-  const trimmed = token.trim();
-  if (!basicTokenShapeOk(trimmed)) {
-    throw new Error('Invalid session token shape.');
-  }
-  memoryToken = trimmed;
-  await keytar.setPassword(SERVICE, ACCOUNT, trimmed);
-}
-
 export async function clearToken(): Promise<void> {
-  memoryToken = null;
+  memorySession = null;
+  pkceVerifier = null;
   try {
     await keytar.deletePassword(SERVICE, ACCOUNT);
   } catch {
@@ -156,18 +165,42 @@ export async function clearToken(): Promise<void> {
   }
 }
 
-export function parseMelodexAuthUrl(raw: string): string | null {
-  try {
-    const u = new URL(raw);
-    if (u.protocol !== 'melodex:') {
-      return null;
-    }
-    if (!isAllowedMelodexAuthTarget(u)) {
-      return null;
-    }
-    const token = tokenFromMelodexUrl(u);
-    return token ?? null;
-  } catch {
-    return null;
+export async function exchangeDesktopCode(code: string): Promise<void> {
+  const verifier = pkceVerifier;
+  if (!verifier) {
+    throw new Error('Missing PKCE verifier');
   }
+  const response = await fetch(`${melodexApiUrl()}/api/auth/desktop/exchange`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ code, code_verifier: verifier })
+  });
+  pkceVerifier = null;
+  if (!response.ok) {
+    throw new Error('Desktop code exchange failed');
+  }
+  const data = (await response.json()) as StoredSession;
+  await setSession(data);
+}
+
+export async function refreshDesktopSession(): Promise<boolean> {
+  const refresh = memorySession?.refresh_token;
+  if (!refresh) {
+    return false;
+  }
+  const response = await fetch(`${melodexApiUrl()}/api/auth/desktop/refresh`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ refresh_token: refresh })
+  });
+  if (!response.ok) {
+    return false;
+  }
+  const data = (await response.json()) as StoredSession;
+  await setSession(data);
+  return true;
+}
+
+export function melodexApiBaseUrl(): string {
+  return melodexApiUrl();
 }

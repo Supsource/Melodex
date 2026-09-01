@@ -32,6 +32,7 @@ import {
   type WebSearchResponse,
   type ExportStemTrackProgress,
   type AuthPublicSession,
+  type EntitlementSnapshot,
   type IpcResult,
   type LibrarySample,
   type ScannedPlugin,
@@ -281,6 +282,19 @@ const bridge: ElectronBridge = {
         ipcRenderer.removeListener(IPC_CHANNELS.authStateChanged, handler);
       };
     }
+  },
+  entitlements: {
+    get: () => ipcRenderer.invoke(IPC_CHANNELS.entitlementsGet) as Promise<EntitlementSnapshot>,
+    onChanged: (listener: (snapshot: EntitlementSnapshot) => void) => {
+      const handler = (_event: Electron.IpcRendererEvent, snapshot: EntitlementSnapshot) => {
+        listener(snapshot);
+      };
+      ipcRenderer.on(IPC_CHANNELS.entitlementsChanged, handler);
+      return () => {
+        ipcRenderer.removeListener(IPC_CHANNELS.entitlementsChanged, handler);
+      };
+    },
+    manageBilling: () => ipcRenderer.invoke(IPC_CHANNELS.billingManage) as Promise<void>
   }
 };
 

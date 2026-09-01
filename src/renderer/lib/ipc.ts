@@ -6,6 +6,7 @@ import type {
   AIResponse,
   AppInfo,
   AuthPublicSession,
+  EntitlementSnapshot,
   AutosaveRecoveryCandidate,
   CopilotStreamEvent,
   DesktopBridge,
@@ -644,6 +645,23 @@ const fallbackBridge: DesktopBridge = {
     onAuthState(_listener: (session: AuthPublicSession) => void): () => void {
       return () => undefined;
     }
+  },
+  entitlements: {
+    async get(): Promise<EntitlementSnapshot> {
+      return {
+        planId: 'free',
+        entitled: false,
+        status: 'none',
+        currentPeriodEnd: null,
+        cancelAtPeriodEnd: false
+      };
+    },
+    onChanged(_listener: (snapshot: EntitlementSnapshot) => void): () => void {
+      return () => undefined;
+    },
+    async manageBilling(): Promise<void> {
+      return undefined;
+    }
   }
 };
 
@@ -681,7 +699,8 @@ function adaptElectronBridge(bridge: ElectronBridge): DesktopBridge {
     features: bridge.features,
     plugins: bridge.plugins ?? fallbackBridge.plugins,
     webSearch: bridge.webSearch,
-    auth: bridge.auth ?? fallbackBridge.auth
+    auth: bridge.auth ?? fallbackBridge.auth,
+    entitlements: bridge.entitlements ?? fallbackBridge.entitlements
   };
 }
 

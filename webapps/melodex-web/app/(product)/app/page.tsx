@@ -16,6 +16,8 @@ import {
   ProductStatCard,
 } from "@/components/product";
 import { Button } from "@/components/ui/button";
+import { loadCurrentEntitlement } from "@/lib/billing/load-current";
+import { PLAN_LABELS } from "@/lib/billing/plans";
 import { createClient } from "@/lib/supabase/server";
 
 export const metadata: Metadata = {
@@ -40,6 +42,7 @@ export default async function DashboardPage() {
     user?.email?.split("@")[0] ??
     "Producer";
 
+  const entitlement = await loadCurrentEntitlement();
   const firstName = displayName.split(" ")[0];
 
   return (
@@ -60,11 +63,15 @@ export default async function DashboardPage() {
         <ProductStatCard label="Projects" value="0" hint="No active sessions" />
         <ProductStatCard
           label="AI generations"
-          value="0 / 50"
-          hint="Resets monthly"
+          value="—"
+          hint="Metering not enabled yet"
         />
-        <ProductStatCard label="Storage" value="0 GB" hint="of 2 GB included" />
-        <ProductStatCard label="Plan" value="Hobby" hint="Upgrade anytime" />
+        <ProductStatCard label="Storage" value="—" hint="Metering not enabled yet" />
+        <ProductStatCard
+          label="Plan"
+          value={PLAN_LABELS[entitlement.planId]}
+          hint={entitlement.entitled ? "Entitled" : "Not entitled"}
+        />
       </div>
 
       <div className="grid gap-6 lg:grid-cols-3">
@@ -137,7 +144,8 @@ export default async function DashboardPage() {
                   Usage
                 </h2>
                 <p className="mt-1 text-sm text-mdx-fg-muted">
-                  0 of 50 AI generations used this month.
+                  {PLAN_LABELS[entitlement.planId]} · {entitlement.entitled ? "entitled" : "not entitled"}.
+                  Usage metering is not enabled yet.
                 </p>
               </div>
               <Clock3 className="size-4 shrink-0 text-mdx-fg-subtle" />
