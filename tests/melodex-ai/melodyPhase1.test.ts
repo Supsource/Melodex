@@ -70,6 +70,20 @@ describe('Milestone 17 Phase 1 — model-driven melody', () => {
     expect(report.melodySource).toBe('model_generated');
   });
 
+  it('maps generationSource tansen onto report.source', () => {
+    const report = buildProducerBrainReport({
+      source: 'tansen',
+      melodySource: 'model_generated',
+      bassFromModel: true,
+      device: 'cpu',
+      checkpoint: 'remote/unavailable',
+    });
+    expect(report.source).toBe('tansen');
+    expect(report.bassFromModel).toBe(true);
+    expect(report.device).toBe('cpu');
+    expect(report.checkpoint).toBe('remote/unavailable');
+  });
+
   it(
     'live sidecar: model melody + rule drums/bass/chords/pads',
     async () => {
