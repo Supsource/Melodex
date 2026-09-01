@@ -392,6 +392,8 @@ export function corpusDocumentToMusicProject(
         ? { ownership: pf.ownership as never }
         : {}),
       ...(typeof pf.melodySource === 'string' ? { melodySource: pf.melodySource } : {}),
+      ...(typeof pf.generationSource === 'string' ? { generationSource: pf.generationSource } : {}),
+      ...(typeof pf.bassFromModel === 'boolean' ? { bassFromModel: pf.bassFromModel } : {}),
     },
   };
 }

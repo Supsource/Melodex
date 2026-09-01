@@ -1,13 +1,40 @@
 import type { ProducerBrainReport } from '../../../melodex-ai/producer-brain-report';
 import type { MusicProject } from '@common/types';
 import { computeArrangementMetricsFromMusicProject } from '../../../melodex-ai/arrangement-metrics';
-import { buildProducerBrainReport } from '../../../melodex-ai/producer-brain-report';
+import {
+  buildProducerBrainReport,
+  resolveProducerBrainSource,
+} from '../../../melodex-ai/producer-brain-report';
 
 function asReport(raw: unknown): ProducerBrainReport | null {
   if (!raw || typeof raw !== 'object') return null;
   const o = raw as Record<string, unknown>;
-  if (o.version !== 1) return null;
+  const source = resolveProducerBrainSource(o.source);
+  if (o.version !== 1 && o.version !== '1' && source === 'unknown') {
+    return null;
+  }
   return raw as ProducerBrainReport;
+}
+
+function reportFromProject(project: MusicProject): ProducerBrainReport {
+  const stored = asReport(project.metadata?.producerBrainReport);
+  if (stored) {
+    return stored;
+  }
+  const md = project.metadata ?? {};
+  const source = resolveProducerBrainSource(md.generationSource);
+  return buildProducerBrainReport({
+    source,
+    project,
+    extraWarnings:
+      source === 'unknown'
+        ? ['Report synthesized from project (no live PFM metadata)']
+        : ['Report reconstructed from project provenance metadata'],
+    ...(typeof md.melodySource === 'string' ? { melodySource: md.melodySource } : {}),
+    ...(typeof md.device === 'string' ? { device: md.device } : {}),
+    ...(typeof md.checkpoint === 'string' ? { checkpoint: md.checkpoint } : {}),
+    ...(typeof md.bassFromModel === 'boolean' ? { bassFromModel: md.bassFromModel } : {}),
+  });
 }
 
 function Row({ label, value }: { label: string; value: string | number }) {
@@ -33,14 +60,7 @@ export function ProducerBrainInspector({ project }: { project: MusicProject | nu
     );
   }
 
-  const stored = asReport(project.metadata?.producerBrainReport);
-  const report =
-    stored ??
-    buildProducerBrainReport({
-      source: 'unknown',
-      project,
-      extraWarnings: ['Report synthesized from project (no live PFM metadata)'],
-    });
+  const report = reportFromProject(project);
 
   const metrics =
     report.arrangement ?? computeArrangementMetricsFromMusicProject(project);

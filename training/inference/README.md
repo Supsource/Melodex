@@ -23,11 +23,24 @@ Ready: `GET http://127.0.0.1:8000/ready`
 
 ## Melodex
 
+Default remains the local Python sidecar. Remote is **opt-in only**. Never commit `MELODEX_TANSEN_API_KEY`.
+
 Default (sidecar):
 
 ```bash
 export MELODEX_TANSEN_PROVIDER=local
 ```
+
+Production HTTPS (operator `.env` or process env; restart Electron after changing):
+
+```bash
+export MELODEX_TANSEN_PROVIDER=remote
+export MELODEX_TANSEN_API_URL=https://tansen.melodexstudio.com
+export MELODEX_TANSEN_API_KEY='<your-key>'
+```
+
+- Development: repo-root `.env` (gitignored), loaded by Electron before the Tansen provider is created.
+- Packaged app: `resources/.env` (`process.resourcesPath`). Do not bake the API key into source or a shared installer; put the secret only in that file on the machine that should call remote Tansen.
 
 Local HTTP (same machine, not public):
 
@@ -39,7 +52,7 @@ export MELODEX_TANSEN_API_KEY=local-dev-key
 
 Tansen is **not** the product default generator. `legalHold=true`, `defaultGeneratorAllowed=false`.
 
-Cloud deploy (Render Free, private HTTPS URLs for weights): see [DEPLOY.md](DEPLOY.md).
+Serving/ops notes: [DEPLOY.md](DEPLOY.md).
 
 ## Bench
 
