@@ -6,8 +6,26 @@ import {
 } from '../../arrangement-metrics';
 import type { ProducerBrainReport } from '../types';
 
+export type ProducerBrainSource = ProducerBrainReport['source'];
+
+const SOURCE_VALUES = new Set<ProducerBrainSource>([
+  'pfm',
+  'tansen',
+  'hybrid',
+  'fallback',
+  'unknown',
+]);
+
+/** Map corpus/metrics `generationSource` onto the existing report vocabulary. */
+export function resolveProducerBrainSource(raw: unknown): ProducerBrainSource {
+  if (typeof raw === 'string' && SOURCE_VALUES.has(raw as ProducerBrainSource)) {
+    return raw as ProducerBrainSource;
+  }
+  return 'unknown';
+}
+
 export interface BuildProducerBrainReportInput {
-  readonly source: 'pfm' | 'fallback' | 'unknown';
+  readonly source: ProducerBrainSource;
   readonly corpusDocument?: CorpusDocument;
   readonly project?: MusicProject;
   readonly checkpoint?: string;
@@ -18,6 +36,7 @@ export interface BuildProducerBrainReportInput {
   readonly extraWarnings?: readonly string[];
   readonly melodySource?: 'model_generated' | 'fallback_template' | 'absent' | string;
   readonly melodyFallbackReason?: string;
+  readonly bassFromModel?: boolean;
   readonly phraseMetrics?: ProducerBrainReport['phraseMetrics'];
   readonly phraseForm?: readonly string[];
 }
@@ -111,7 +130,7 @@ export function buildProducerBrainReport(
   const phraseForm = input.phraseForm ?? fromCorpus.phraseForm;
   const ownershipPct = fromCorpus.ownershipPct;
   const leadOwnershipPct = fromCorpus.leadOwnershipPct;
-  const bassFromModel = fromCorpus.bassFromModel;
+  const bassFromModel = input.bassFromModel ?? fromCorpus.bassFromModel;
 
   const warnings = [
     ...(metrics?.warnings ?? []),
