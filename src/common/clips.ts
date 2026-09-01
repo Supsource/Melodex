@@ -116,8 +116,9 @@ export function syncClipFields<T extends Omit<Clip, 'barStart' | 'barLength' | '
   clip: T
 ): T & Pick<Clip, 'barStart' | 'barLength' | 'lengthBars'> {
   const legacyClip = clip as T & Partial<Pick<Clip, 'barStart' | 'barLength' | 'lengthBars'>>;
-  const startBar = Math.max(1, Math.round(clip.startBar ?? legacyClip.barStart ?? 1));
-  const length = Math.max(1, Math.round(clip.length ?? legacyClip.lengthBars ?? legacyClip.barLength ?? 1));
+  const startBar = Math.max(1, clip.startBar ?? legacyClip.barStart ?? 1);
+  const rawLength = clip.length ?? legacyClip.lengthBars ?? legacyClip.barLength ?? 1;
+  const length = Math.max(1 / 1920, Number.isFinite(rawLength) ? rawLength : 1);
 
   return {
     ...clip,
