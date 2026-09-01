@@ -5,9 +5,10 @@ import {
   computeArrangementMetricsFromMusicProject,
 } from '../../arrangement-metrics';
 import type { ProducerBrainReport } from '../types';
+import { resolveProducerBrainSource, type ProducerBrainSource } from './resolveProducerBrainSource';
 
 export interface BuildProducerBrainReportInput {
-  readonly source: 'pfm' | 'fallback' | 'unknown';
+  readonly source: ProducerBrainSource;
   readonly corpusDocument?: CorpusDocument;
   readonly project?: MusicProject;
   readonly checkpoint?: string;
@@ -20,6 +21,11 @@ export interface BuildProducerBrainReportInput {
   readonly melodyFallbackReason?: string;
   readonly phraseMetrics?: ProducerBrainReport['phraseMetrics'];
   readonly phraseForm?: readonly string[];
+  readonly bassFromModel?: boolean;
+  readonly drumsSource?: string;
+  readonly chordsFromModel?: boolean;
+  readonly generationSource?: string;
+  readonly tansenVersion?: string;
 }
 
 function melodySourceFromCorpus(
@@ -32,6 +38,10 @@ function melodySourceFromCorpus(
   ownershipPct?: number;
   leadOwnershipPct?: number;
   bassFromModel?: boolean;
+  chordsFromModel?: boolean;
+  drumsSource?: string;
+  generationSource?: string;
+  tansenVersion?: string;
 } {
   if (!document?.extensions) return {};
   const pf = document.extensions.projectFoundation;
@@ -91,6 +101,10 @@ function melodySourceFromCorpus(
     ...(ownershipPct !== undefined ? { ownershipPct } : {}),
     ...(leadOwnershipPct !== undefined ? { leadOwnershipPct } : {}),
     ...(typeof o.bassFromModel === 'boolean' ? { bassFromModel: o.bassFromModel } : {}),
+    ...(typeof o.chordsFromModel === 'boolean' ? { chordsFromModel: o.chordsFromModel } : {}),
+    ...(typeof o.drumsSource === 'string' ? { drumsSource: o.drumsSource } : {}),
+    ...(typeof o.generationSource === 'string' ? { generationSource: o.generationSource } : {}),
+    ...(typeof o.tansenVersion === 'string' ? { tansenVersion: o.tansenVersion } : {}),
   };
 }
 
@@ -111,7 +125,25 @@ export function buildProducerBrainReport(
   const phraseForm = input.phraseForm ?? fromCorpus.phraseForm;
   const ownershipPct = fromCorpus.ownershipPct;
   const leadOwnershipPct = fromCorpus.leadOwnershipPct;
-  const bassFromModel = fromCorpus.bassFromModel;
+  const bassFromModel = input.bassFromModel ?? fromCorpus.bassFromModel;
+  const chordsFromModel = input.chordsFromModel ?? fromCorpus.chordsFromModel;
+  const drumsSource = input.drumsSource ?? fromCorpus.drumsSource;
+  const generationSource =
+    input.generationSource ??
+    fromCorpus.generationSource ??
+    (input.source !== 'unknown' ? input.source : undefined);
+  const tansenVersion = input.tansenVersion ?? fromCorpus.tansenVersion;
+  const resolvedFromGeneration = resolveProducerBrainSource(generationSource);
+  const source = resolvedFromGeneration !== 'unknown' ? resolvedFromGeneration : input.source;
+
+  const trackRows: ProducerBrainReport['tracks'] | undefined = input.project
+    ? input.project.tracks.map((t) => ({
+        name: t.name,
+        role: t.role ?? t.type,
+        ...(t.instrumentId ? { instrumentId: String(t.instrumentId) } : {}),
+        ...(t.source ? { source: t.source } : {}),
+      }))
+    : undefined;
 
   const warnings = [
     ...(metrics?.warnings ?? []),
@@ -143,7 +175,7 @@ export function buildProducerBrainReport(
     ...(input.validationScore !== undefined
       ? { validationScore: input.validationScore }
       : {}),
-    source: input.source,
+    source,
     trackCount: metrics?.trackCount ?? input.project?.tracks.length ?? 0,
     clipCount: metrics?.clipCount ?? 0,
     noteCount: metrics?.noteCount ?? 0,
@@ -173,6 +205,11 @@ export function buildProducerBrainReport(
     ...(ownershipPct !== undefined ? { ownershipPct } : {}),
     ...(leadOwnershipPct !== undefined ? { leadOwnershipPct } : {}),
     ...(bassFromModel !== undefined ? { bassFromModel } : {}),
+    ...(chordsFromModel !== undefined ? { chordsFromModel } : {}),
+    ...(drumsSource !== undefined ? { drumsSource } : {}),
+    ...(generationSource !== undefined ? { generationSource } : {}),
+    ...(tansenVersion !== undefined ? { tansenVersion } : {}),
+    ...(trackRows !== undefined ? { tracks: trackRows } : {}),
     ...(metrics ? { arrangement: metrics } : {}),
   };
 }
