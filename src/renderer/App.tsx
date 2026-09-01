@@ -165,6 +165,7 @@ export default function App() {
   const playbackLoop = useTimelineStore((s) => s.playbackLoop);
   const isAuthenticated = useAppStore((state) => state.isAuthenticated);
   const user = useAppStore((state) => state.user);
+  const entitlement = useAppStore((state) => state.entitlement);
   const login = useAppStore((state) => state.login);
   const logout = useAppStore((state) => state.logout);
 
@@ -827,16 +828,12 @@ export default function App() {
           </div>
           <h1 className="mt-5 font-display text-xl font-semibold tracking-tight text-white">Melodex Studio</h1>
           <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
-            Sign in with your Melodex account in your browser. After Google sign-in the site must open this app via{' '}
-            <code className="rounded bg-white/10 px-1 py-0.5 font-mono text-[11px] text-white/80">melodex://</code>{' '}
-            with your session token.
+            Sign in with your Melodex account in your browser. After sign-in the site opens this app with a one-time
+            authorization code — never a session token in the URL.
           </p>
           <p className="mt-3 text-xs leading-relaxed text-muted-foreground/85">
-            If you end up on the web dashboard instead, the melodexstudio.com app is not performing that redirect yet: the
-            server should redirect to{' '}
-            <code className="rounded bg-white/10 px-1 py-0.5 font-mono text-[10px]">melodex://auth?token=…</code> (or{' '}
-            <code className="rounded bg-white/10 px-1 py-0.5 font-mono text-[10px]">#token=…</code>
-            ) after login when opened from the desktop app.
+            Expected callback:{' '}
+            <code className="rounded bg-white/10 px-1 py-0.5 font-mono text-[10px]">melodex://auth?code=…</code>
           </p>
           <Button className="mt-8 h-11 w-full text-[13px] font-medium" type="button" onClick={() => void login()}>
             Sign in
@@ -1143,10 +1140,14 @@ export default function App() {
         onClose={() => setSettingsOpen(false)}
         userEmail={user?.email ?? null}
         isAuthenticated={isAuthenticated}
+        entitlement={entitlement}
         {...(hasElectronBridge() && isAuthenticated
           ? {
               onSignOut: () => {
                 void logout();
+              },
+              onManageBilling: () => {
+                void getDesktopApi().entitlements.manageBilling();
               }
             }
           : {})}
