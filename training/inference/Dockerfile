@@ -34,7 +34,5 @@ RUN pip install --no-cache-dir --upgrade pip \
 
 USER tansen
 
-EXPOSE 8000
-
-# Weights are mounted at /models. Do not bake secrets or checkpoints into the image.
-CMD ["python", "/opt/tansen/tools/serve_tansen.py", "--host", "0.0.0.0", "--port", "8000"]
+# Listen on 0.0.0.0. Port comes from PORT (Render) or TANSEN_PORT (default 8000).
+CMD ["python", "/opt/tansen/tools/serve_tansen.py", "--host", "0.0.0.0"]
