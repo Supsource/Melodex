@@ -30,7 +30,11 @@ export default async function LoginPage({
     }
   }
 
-  if (user) {
+  const desktopHandoffFailed =
+    query.get("error") === "desktop_code_failed" ||
+    query.get("error") === "desktop_missing_challenge";
+
+  if (user && !desktopHandoffFailed) {
     redirect(postLoginPath(query));
   }
 

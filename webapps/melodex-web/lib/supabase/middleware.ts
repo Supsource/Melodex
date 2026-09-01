@@ -37,6 +37,7 @@ function applyDesktopPkceCookie(
  */
 export async function updateSession(request: NextRequest) {
   const { pathname, searchParams } = request.nextUrl;
+  const path = pathname.replace(/\/+$/, "") || "/";
 
   const queryChallenge = searchParams.get("code_challenge")?.trim() ?? "";
   const incomingDesktop =
@@ -49,12 +50,17 @@ export async function updateSession(request: NextRequest) {
     ? queryChallenge
     : null;
   const activeChallenge = challengeToStore ?? cookieChallenge;
+  const desktopHandoffFailed =
+    searchParams.get("error") === "desktop_code_failed" ||
+    searchParams.get("error") === "desktop_missing_challenge";
 
-  // Supabase sometimes redirects OAuth to Site URL (/) instead of /auth/callback
+  // Supabase sometimes redirects OAuth to Site URL (/) instead of /auth/callback.
+  // Do not treat PKCE `code_challenge` as an OAuth `code`.
   if (
     searchParams.has("code") &&
-    pathname !== "/auth/callback" &&
-    !pathname.startsWith("/api/")
+    !searchParams.has("code_challenge") &&
+    path !== "/auth/callback" &&
+    !path.startsWith("/api/")
   ) {
     const url = request.nextUrl.clone();
     url.pathname = "/auth/callback";
@@ -94,14 +100,22 @@ export async function updateSession(request: NextRequest) {
     return applyDesktopPkceCookie(supabaseResponse, challengeToStore, request.url);
   }
 
-  const isAppRoute = pathname === "/app" || pathname.startsWith("/app/");
-  const isAdminRoute = pathname === "/admin" || pathname.startsWith("/admin/");
+  const isAppRoute = path === "/app" || path.startsWith("/app/");
+  const isAdminRoute = path === "/admin" || path.startsWith("/admin/");
   const isProtectedRoute = isAppRoute || isAdminRoute;
-  const isLoginRoute = pathname === "/login";
-  const isDesktopComplete = pathname === "/auth/desktop/complete";
-  const isAuthCallback = pathname === "/auth/callback";
+  const isLoginRoute = path === "/login";
+  const isDesktopComplete = path === "/auth/desktop/complete";
+  const isAuthCallback = path === "/auth/callback";
 
-  if (user && activeChallenge && !isDesktopComplete && !isAuthCallback && !pathname.startsWith("/api/")) {
+  if (
+    user &&
+    activeChallenge &&
+    !desktopHandoffFailed &&
+    !isDesktopComplete &&
+    !isAuthCallback &&
+    !path.startsWith("/api/") &&
+    !path.startsWith("/auth/")
+  ) {
     if (incomingDesktop || cookieChallenge || isLoginRoute || isAppRoute) {
       const dest = desktopCompletePath(activeChallenge);
       const redirectResponse = NextResponse.redirect(new URL(dest, request.url));
@@ -118,7 +132,7 @@ export async function updateSession(request: NextRequest) {
   }
 
   if (isLoginRoute && user) {
-    if (activeChallenge) {
+    if (activeChallenge && !desktopHandoffFailed) {
       const dest = desktopCompletePath(activeChallenge);
       const redirectResponse = NextResponse.redirect(new URL(dest, request.url));
       return applyDesktopPkceCookie(redirectResponse, activeChallenge, request.url);
