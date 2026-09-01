@@ -1,6 +1,9 @@
 import type { Metadata } from "next";
 
+import { ManageBillingButton } from "@/components/billing/manage-billing-button";
 import { ProductPageHeader, ProductPanel } from "@/components/product";
+import { loadCurrentEntitlement } from "@/lib/billing/load-current";
+import { PLAN_LABELS } from "@/lib/billing/plans";
 import { createClient } from "@/lib/supabase/server";
 
 export const metadata: Metadata = {
@@ -12,6 +15,7 @@ export default async function AccountPage() {
   const {
     data: { user },
   } = await supabase.auth.getUser();
+  const entitlement = await loadCurrentEntitlement();
 
   const fullName =
     user?.user_metadata?.full_name ?? user?.user_metadata?.name ?? "—";
@@ -63,8 +67,15 @@ export default async function AccountPage() {
             <h2 className="mt-4 text-xl font-medium text-mdx-fg">{fullName}</h2>
             <p className="mt-1 text-sm text-mdx-fg-muted">{user?.email}</p>
             <span className="mt-4 inline-flex rounded-full border border-mdx-accent/30 bg-mdx-accent/10 px-3 py-1 text-xs font-medium text-mdx-accent">
-              Hobby plan
+              {PLAN_LABELS[entitlement.planId]} plan
             </span>
+            <p className="mt-2 text-xs text-mdx-fg-muted">
+              {entitlement.status}
+              {entitlement.entitled ? " · entitled" : " · not entitled"}
+            </p>
+            <div className="mt-4">
+              <ManageBillingButton />
+            </div>
           </div>
         </ProductPanel>
 
