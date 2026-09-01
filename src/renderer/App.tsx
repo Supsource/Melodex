@@ -22,6 +22,7 @@ import { AiChatPanel } from '@/components/AiChatPanel';
 import { MixerPanel } from '@/components/MixerPanel';
 import { PluginBrowserPanel } from '@/components/PluginBrowserPanel';
 import { TimelinePanel } from '@/components/timeline/TimelinePanel';
+import { gridStepBars, parseTimeSignature } from '@/components/timeline/timelineMath';
 import { Button } from '@/components/ui/button';
 import { MelodexLogo } from '@/components/ui/MelodexLogo';
 import { LibraryPanel } from '@/components/LibraryPanel';
@@ -199,7 +200,14 @@ export default function App() {
       return;
     }
     if (isRecording || isMidiCapturing()) {
-      const take = finishMidiCapture(currentProject, track, useTimelineStore.getState().gridSize);
+      const ts = parseTimeSignature(currentProject.timeSignature ?? '4/4');
+      const grid = useTimelineStore.getState().gridSize;
+      const stepBars = gridStepBars(grid, ts.beatsPerBar, ts.beatUnit);
+      const take = finishMidiCapture(
+        currentProject,
+        track,
+        stepBars > 0 ? stepBars : 1 / (ts.beatsPerBar * 480)
+      );
       setRecording(false);
       await updateProject((project) => applyTakeToTrack(project, take), {
         historyLabel: 'Recorded MIDI take',
