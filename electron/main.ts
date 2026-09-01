@@ -6,12 +6,12 @@ import { fileURLToPath } from 'node:url';
 import { IPC_CHANNELS } from '../src/common/types';
 import { registerIpcHandlers } from '../src/main/ipcHandlers';
 import {
-  basicTokenShapeOk,
+  exchangeDesktopCode,
   getPublicSession,
   loadStoredToken,
-  parseMelodexAuthUrl,
-  setToken
+  parseMelodexAuthCode
 } from '../src/main/services/authManager';
+import { fetchEntitlements } from '../src/main/services/entitlementsManager';
 import { createAppMenu } from '../src/main/menu';
 import { registerExportFileHandler, registerExportFfmpegJobHandler, configureExportService } from '../src/services/exportService';
 
@@ -47,14 +47,23 @@ function sendAuthState(win: BrowserWindow | null): void {
   win.webContents.send(IPC_CHANNELS.authStateChanged, getPublicSession());
 }
 
+function sendEntitlements(win: BrowserWindow | null, snapshot: Awaited<ReturnType<typeof fetchEntitlements>>): void {
+  if (!win || win.isDestroyed()) {
+    return;
+  }
+  win.webContents.send(IPC_CHANNELS.entitlementsChanged, snapshot);
+}
+
 async function ingestMelodexDeepLink(rawUrl: string): Promise<void> {
-  const token = parseMelodexAuthUrl(rawUrl);
-  if (!token || !basicTokenShapeOk(token)) {
+  const code = parseMelodexAuthCode(rawUrl);
+  if (!code) {
     return;
   }
   try {
-    await setToken(token);
+    await exchangeDesktopCode(code);
     sendAuthState(mainWindow);
+    const snapshot = await fetchEntitlements();
+    sendEntitlements(mainWindow, snapshot);
   } catch {
     /* invalid */
   }
@@ -116,6 +125,9 @@ async function bootstrap(): Promise<void> {
   }
 
   await loadStoredToken();
+  if (getPublicSession().isAuthenticated) {
+    void fetchEntitlements();
+  }
 
   const argvUrl = process.argv.find((a) => typeof a === 'string' && a.startsWith('melodex://'));
   if (argvUrl) {
