@@ -1,16 +1,18 @@
-# Render Blueprint: private Tansen v2 CPU inference (Free plan).
-# Hugging Face token and API keys: set only in the Render Dashboard (sync: false).
-# Do not commit tokens. Artifact URLs are dashboard secrets too so they are not required in git.
-# Do not commit API keys or safetensors files.
+# Render Blueprint for Tansen v2 CPU inference (Free).
+# Secrets (TANSEN_API_KEY, TANSEN_CKPT_URL_AUTH) are dashboard-only: sync false.
+# Do not commit tokens, API keys, or safetensors.
 
 services:
   - type: web
     name: melodex-tansen-infer
     runtime: docker
     plan: free
+    repo: https://github.com/Supsource/Melodex
+    branch: "feat(tansen)/cloud"
     dockerfilePath: ./training/inference/Dockerfile
     dockerContext: ./training
     healthCheckPath: /health
+    autoDeployTrigger: "off"
     envVars:
       - key: TANSEN_DEVICE
         value: cpu
@@ -20,11 +22,11 @@ services:
         value: "1"
       - key: TANSEN_CKPT
         value: /tmp/tansen/tansen-1.0.0.safetensors
-      - key: TANSEN_API_KEY
-        sync: false
       - key: TANSEN_CKPT_URL
-        sync: false
+        value: https://huggingface.co/Supsource/tansen/resolve/main/tansen-1.0.0.safetensors
       - key: TANSEN_META_URL
+        value: https://huggingface.co/Supsource/tansen/resolve/main/tansen_meta.json
+      - key: TANSEN_API_KEY
         sync: false
       - key: TANSEN_CKPT_URL_AUTH
         sync: false
