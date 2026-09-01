@@ -28,7 +28,13 @@ const navItems = [
   { label: "Usage", href: "/app/usages", icon: BarChart3 },
 ];
 
-export function ProductNavbar({ user }: { user: ProductUser }) {
+export function ProductNavbar({
+  user,
+  planLabel,
+}: {
+  user: ProductUser;
+  planLabel: string;
+}) {
   const pathname = usePathname();
   const router = useRouter();
   const [menuOpen, setMenuOpen] = useState(false);
@@ -82,7 +88,7 @@ export function ProductNavbar({ user }: { user: ProductUser }) {
 
         <div className="ml-auto flex items-center gap-3">
           <span className="hidden rounded-full border border-mdx-accent/30 bg-mdx-accent/10 px-2.5 py-0.5 text-xs font-medium text-mdx-accent sm:inline">
-            Hobby
+            {planLabel}
           </span>
 
           <div className="relative">
