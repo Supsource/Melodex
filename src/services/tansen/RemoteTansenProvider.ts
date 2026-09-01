@@ -99,31 +99,37 @@ export class RemoteTansenProvider implements TansenProvider {
 
       const metricsIn = asRecord(body.metrics) ?? {};
       const document = body.document;
-      return {
+      const tansenVersion =
+        typeof body.modelVersion === 'string'
+          ? body.modelVersion
+          : typeof metricsIn.tansenVersion === 'string'
+            ? metricsIn.tansenVersion
+            : undefined;
+      const result: ProjectFoundationGenerateResult = {
         ok: body.ok === true && document != null,
-        document: document as Record<string, JsonValue> | undefined,
-        error: typeof body.error === 'string' ? body.error : undefined,
-        metrics: {
+        metrics: emptyTansenMetrics({
           inferenceMs: Number(metricsIn.inferenceMs ?? 0),
           trackCount: Number(metricsIn.trackCount ?? 0),
           noteCount: Number(metricsIn.noteCount ?? 0),
           clipCount: Number(metricsIn.clipCount ?? 0),
           usedCheckpoint: Boolean(metricsIn.usedCheckpoint ?? true),
-          device: typeof metricsIn.device === 'string' ? metricsIn.device : undefined,
-          tansenVersion:
-            typeof body.modelVersion === 'string'
-              ? body.modelVersion
-              : typeof metricsIn.tansenVersion === 'string'
-                ? metricsIn.tansenVersion
-                : undefined,
-          representationVersion:
-            typeof body.tesVersion === 'string' ? body.tesVersion : undefined,
-          generationId: typeof body.generationId === 'string' ? body.generationId : undefined,
-          requestId: typeof body.requestId === 'string' ? body.requestId : undefined,
-          generationStatus:
-            typeof body.generationStatus === 'string' ? body.generationStatus : undefined,
-        },
+          ...(typeof metricsIn.device === 'string' ? { device: metricsIn.device } : {}),
+          ...(tansenVersion ? { tansenVersion } : {}),
+          ...(typeof body.tesVersion === 'string' ? { representationVersion: body.tesVersion } : {}),
+          ...(typeof body.generationId === 'string' ? { generationId: body.generationId } : {}),
+          ...(typeof body.requestId === 'string' ? { requestId: body.requestId } : {}),
+          ...(typeof body.generationStatus === 'string'
+            ? { generationStatus: body.generationStatus }
+            : {})
+        })
       };
+      if (document != null) {
+        result.document = document as Record<string, JsonValue>;
+      }
+      if (typeof body.error === 'string') {
+        result.error = body.error;
+      }
+      return result;
     } catch (error) {
       const aborted = error instanceof Error && error.name === 'AbortError';
       return {
