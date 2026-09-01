@@ -39,7 +39,7 @@ export MELODEX_TANSEN_API_KEY=local-dev-key
 
 Tansen is **not** the product default generator. `legalHold=true`, `defaultGeneratorAllowed=false`.
 
-Cloud deploy (Fly.io, private volume, not Docker Hub): see [DEPLOY.md](DEPLOY.md).
+Cloud deploy (Render Free, private HTTPS URLs for weights): see [DEPLOY.md](DEPLOY.md).
 
 ## Bench
 
