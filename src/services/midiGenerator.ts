@@ -14,6 +14,7 @@ import {
   regenerateFromIntent,
   generateClipsForProjectTrack,
 } from '../core-music/bridge/generationService';
+import type { MusicPlanCompileInput, ExistingTrackRef } from '../core-music/bridge/compileMusicPlan';
 import { buildSongIntent } from '../core-music/song-brain/SongBrain';
 import type { SongIntent, GenNote } from '../core-music/types';
 import { deterministicInt } from '../core-music/prng';
@@ -33,6 +34,7 @@ export interface GenerateMidiOptions {
   recipe?: unknown;
   generationToken?: string;
   targetSections?: string[];
+  musicPlan?: MusicPlanCompileInput;
 }
 
 function resolveStyle(project: MusicProject): MusicStyle {
@@ -50,9 +52,54 @@ function resolveMood(project: MusicProject): string {
   return 'chill';
 }
 
+function isMusicPlanCompileInput(value: unknown): value is MusicPlanCompileInput {
+  if (!value || typeof value !== 'object') return false;
+  const o = value as Record<string, unknown>;
+  const harmony = o.harmony;
+  return (
+    typeof o.tempo === 'number' &&
+    typeof o.key === 'string' &&
+    typeof o.genre === 'string' &&
+    typeof o.mood === 'string' &&
+    Array.isArray(o.structure) &&
+    Array.isArray(o.tracks) &&
+    Boolean(harmony) &&
+    typeof harmony === 'object' &&
+    Array.isArray((harmony as { progression?: unknown }).progression)
+  );
+}
+
+function resolveMusicPlan(
+  project: MusicProject,
+  options: GenerateMidiOptions
+): MusicPlanCompileInput | undefined {
+  if (options.musicPlan && isMusicPlanCompileInput(options.musicPlan)) {
+    return options.musicPlan;
+  }
+  const fromMeta = project.metadata?.musicPlan;
+  if (isMusicPlanCompileInput(fromMeta)) {
+    return fromMeta;
+  }
+  return undefined;
+}
+
+function existingTrackRefs(project: MusicProject): ExistingTrackRef[] {
+  return project.tracks.map((track) => ({
+    id: track.id,
+    type: track.type,
+    name: track.name,
+    ...(track.instrumentId ? { instrumentId: track.instrumentId } : {}),
+    ...(typeof track.gmProgram === 'number'
+      ? { gmProgram: track.gmProgram }
+      : typeof track.midiData?.gmProgram === 'number'
+        ? { gmProgram: track.midiData.gmProgram }
+        : {}),
+  }));
+}
+
 function getStoredIntent(project: MusicProject): SongIntent | null {
   const raw = project.metadata?.coreMusicIntent;
-  if (raw && typeof raw === 'object' && 'sections' in (raw as any)) {
+  if (raw && typeof raw === 'object' && 'sections' in (raw as object)) {
     return raw as unknown as SongIntent;
   }
   return null;
@@ -83,6 +130,7 @@ function mergeGeneratedClipsIntoProject(
       if (!targetSectionIds) {
         return {
           ...track,
+          clips: genClips,
           midiData: { ...(track.midiData ?? {}), clips: genClips },
         };
       }
@@ -93,6 +141,7 @@ function mergeGeneratedClipsIntoProject(
 
       return {
         ...track,
+        clips: merged,
         midiData: { ...(track.midiData ?? {}), clips: merged },
       };
     }),
@@ -206,6 +255,44 @@ export function generateProjectMidi(
   const style = resolveStyle(project);
   const mood = resolveMood(project);
   const hasTargets = (options.targetTrackIds?.length ?? 0) > 0 || (options.targetSections?.length ?? 0) > 0;
+  const musicPlan = resolveMusicPlan(project, options);
+
+  if (musicPlan) {
+    const seed = options.seed
+      ?? (options.generationToken ? deterministicInt(options.generationToken, 1, 999999) : 1);
+    const { project: generated, intent } = generateSongFromParams({
+      tempo: project.bpm,
+      key: project.key,
+      genre: style,
+      mood,
+      seed,
+      durationBars: options.durationBars ?? project.durationBars,
+      musicPlan,
+      existingTracks: existingTrackRefs(project),
+    });
+    const targetTrackIds = intent.instrumentRoles.map((role) => role.trackId);
+    const merged = mergeGeneratedClipsIntoProject(
+      project,
+      generated as unknown as MusicProject,
+      targetTrackIds,
+      options.targetSections
+    );
+    return {
+      ...merged,
+      id: project.id,
+      arrangement: project.arrangement,
+      durationBars: intent.totalBars,
+      metadata: {
+        ...(project.metadata ?? {}),
+        ...(merged.metadata ?? {}),
+        coreMusicIntent: intent as unknown as JsonValue,
+        coreMusicDNA: (intent.dna ?? merged.metadata?.coreMusicDNA) as unknown as JsonValue,
+        ...(intent.harmonyFallbackReason
+          ? { harmonyFallbackReason: intent.harmonyFallbackReason }
+          : {}),
+      },
+    };
+  }
 
   const storedIntent = getStoredIntent(project);
   if (hasTargets && storedIntent) {
@@ -252,6 +339,10 @@ export function generateSongStructure(
   mood: string,
   options: GenerateMidiOptions = {}
 ): MusicProject {
+  if (resolveMusicPlan(project, options)) {
+    return generateProjectMidi(project, { ...options, style, mood });
+  }
+
   const hasTargets = (options.targetTrackIds?.length ?? 0) > 0 || (options.targetSections?.length ?? 0) > 0;
 
   const { project: result, intent } = generateSongFromParams({
