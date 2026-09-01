@@ -1,4 +1,4 @@
-import type { MidiCopilotAggressiveness } from '@common/types';
+import type { EntitlementSnapshot, MidiCopilotAggressiveness } from '@common/types';
 import { CreditCard, LogOut, Settings2, UserRound, X } from 'lucide-react';
 import { useState } from 'react';
 
@@ -10,7 +10,9 @@ interface SettingsPanelProps {
   onClose: () => void;
   userEmail?: string | null;
   isAuthenticated?: boolean;
+  entitlement?: EntitlementSnapshot | null;
   onSignOut?: () => void;
+  onManageBilling?: () => void;
 }
 
 const AGG_OPTIONS: { value: MidiCopilotAggressiveness; label: string }[] = [
@@ -27,7 +29,15 @@ const TABS: Array<{ id: SettingsTab; label: string; icon: typeof UserRound }> = 
   { id: 'preferences', label: 'Preferences', icon: Settings2 }
 ];
 
-export function SettingsPanel({ open, onClose, userEmail, isAuthenticated, onSignOut }: SettingsPanelProps) {
+export function SettingsPanel({
+  open,
+  onClose,
+  userEmail,
+  isAuthenticated,
+  entitlement,
+  onSignOut,
+  onManageBilling
+}: SettingsPanelProps) {
   const midiCopilotSettings = useAppStore((s) => s.midiCopilotSettings);
   const setMidiCopilotSettings = useAppStore((s) => s.setMidiCopilotSettings);
   const [tab, setTab] = useState<SettingsTab>('account');
@@ -118,18 +128,27 @@ export function SettingsPanel({ open, onClose, userEmail, isAuthenticated, onSig
               <div className="space-y-4">
                 <div>
                   <div className="text-[11px] font-semibold uppercase tracking-[0.16em] text-white/55">Billing</div>
-                  <h3 className="mt-1 text-base font-medium text-white/95">Plan & Usage</h3>
+                  <h3 className="mt-1 text-base font-medium text-white/95">Plan & subscription</h3>
                 </div>
                 <div className="rounded-lg border border-white/10 bg-black/25 p-3">
                   <div className="text-xs text-white/55">Current plan</div>
-                  <div className="mt-1 text-sm text-white/90">Free Beta</div>
+                  <div className="mt-1 text-sm capitalize text-white/90">{entitlement?.planId ?? 'free'}</div>
                   <p className="mt-2 text-[11px] leading-relaxed text-white/50">
-                    Billing details, invoices, payment methods, and upgrade controls will be added in upcoming releases.
+                    Status: {entitlement?.status ?? 'none'}
+                    <br />
+                    Entitled: {entitlement?.entitled ? 'yes' : 'no'}
+                    <br />
+                    Period ends:{' '}
+                    {entitlement?.currentPeriodEnd
+                      ? new Date(entitlement.currentPeriodEnd).toLocaleDateString()
+                      : '—'}
                   </p>
                 </div>
-                <div className="rounded-lg border border-white/10 bg-black/25 p-3 text-[11px] text-white/50">
-                  Placeholder for usage stats and add-on purchases.
-                </div>
+                {typeof onManageBilling === 'function' ? (
+                  <Button type="button" variant="secondary" className="w-full" onClick={onManageBilling}>
+                    Manage billing
+                  </Button>
+                ) : null}
               </div>
             ) : null}
 
