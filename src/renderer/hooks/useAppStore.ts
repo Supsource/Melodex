@@ -1171,6 +1171,10 @@ async function executePrompt(prompt: string): Promise<void> {
       });
 
       const createdProject = createProject(validatedCreateSongAction.parameters, project);
+      createdProject.metadata = {
+        ...createdProject.metadata,
+        generationSource: 'fallback',
+      };
       console.log('[AI Pipeline] createProject called', createdProject);
       console.log('[AI Pipeline] createProject track count:', createdProject.tracks.length);
       await useAppStore.getState().setCurrentProject(createdProject);
