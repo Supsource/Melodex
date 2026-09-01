@@ -6,7 +6,7 @@ import type { MidiClip } from '@common/types';
 
 import { useAppStore } from '@/hooks/useAppStore';
 import { useTimelineStore } from '@/hooks/useTimelineStore';
-import { BEATS_PER_BAR, PX_PER_BEAT } from './timelineMath';
+import { BEATS_PER_BAR, barToX, clipWidthPx } from './timelineMath';
 
 function hexToRgb(hex: string | undefined): { r: number; g: number; b: number } {
   const fallback = { r: 124, g: 58, b: 237 };
@@ -249,10 +249,8 @@ export const TimelineClipBlock = memo(function TimelineClipBlock({
   const aiHighlightCutoffIso = useTimelineStore((s) => s.aiHighlightCutoffIso);
   const lastAiEditAt = useTimelineStore((s) => s.lastAiEditAt);
 
-  const pixelsPerBeat = PX_PER_BEAT * zoomLevel;
-  const clipLeft = (clip.startBar - 1) * beatsPerBar * pixelsPerBeat;
-  const clipLengthBeats = clip.lengthBars * beatsPerBar;
-  const clipWidth = Math.max(pixelsPerBeat, clipLengthBeats * pixelsPerBeat);
+  const clipLeft = barToX(clip.startBar, zoomLevel, beatsPerBar);
+  const clipWidth = clipWidthPx(clip.lengthBars, zoomLevel, beatsPerBar);
 
   const baseColor = getClipBaseColor(trackColor);
   const fillTop = hexToRgba(baseColor, isSelected ? 0.82 : 0.7);

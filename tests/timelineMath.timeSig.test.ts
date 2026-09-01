@@ -2,7 +2,20 @@ import { describe, expect, it } from 'vitest';
 
 import {
   BEATS_PER_BAR,
+  PX_PER_BEAT,
+  barToX,
+  clipLeftPx,
+  clipResizeFromMusicalPointer,
+  clipWidthPx,
+  formatMusicalRulerLabel,
+  gridStepBars,
+  gridStepTicks,
+  musicalRulerMarks,
+  parseTimeSignature,
+  pixelsPerBar,
   projectBeatsPerBar,
+  snapMusicalBar,
+  ticksPerBar,
   totalTimelineWidth,
   xToBar,
   xToBarPosition
@@ -44,5 +57,135 @@ describe('timelineMath time signature', () => {
     const pos = xToBarPosition(xMid, zoom, 3);
     expect(pos).toBeCloseTo(5.5 / 3 + 1, 5);
     expect(xToBar(0, zoom, BEATS_PER_BAR)).toBe(1);
+  });
+
+  it('round-trips musical position through pixels', () => {
+    for (const zoom of [0.5, 1, 2, 8, 16]) {
+      for (const bpb of [3, 4, 6]) {
+        for (const bar of [1, 1.25, 2, 5, 9.5]) {
+          const x = barToX(bar, zoom, bpb);
+          expect(xToBarPosition(x, zoom, bpb)).toBeCloseTo(bar, 10);
+        }
+      }
+    }
+  });
+
+  it('spaces 4/4 beats by PX_PER_BEAT at any zoom', () => {
+    const zoom = 2.5;
+    const bpb = 4;
+    const beatXs = [1, 2, 3, 4, 5].map((beat) => barToX(1 + (beat - 1) / bpb, zoom, bpb));
+    for (let i = 1; i < beatXs.length; i += 1) {
+      expect(beatXs[i]! - beatXs[i - 1]!).toBeCloseTo(PX_PER_BEAT * zoom, 8);
+    }
+  });
+
+  it('uses 3 beats per bar in 3/4', () => {
+    expect(pixelsPerBar(1, 3)).toBe(3 * PX_PER_BEAT);
+    expect(barToX(2, 1, 3)).toBe(3 * PX_PER_BEAT);
+  });
+
+  it('uses 6 pulses per bar in 6/8', () => {
+    const ts = parseTimeSignature('6/8');
+    expect(ts.beatsPerBar).toBe(6);
+    expect(ts.beatUnit).toBe(8);
+    expect(pixelsPerBar(1, ts.beatsPerBar)).toBe(6 * PX_PER_BEAT);
+    expect(ticksPerBar(ts.beatsPerBar, ts.beatUnit)).toBe(1440);
+  });
+
+  it('does not change musical clip geometry when zoom changes', () => {
+    const start = 5;
+    const length = 2;
+    const z1 = clipLeftPx(start, 1, 4);
+    const z2 = clipLeftPx(start, 2, 4);
+    expect(z2 / z1).toBeCloseTo(2, 8);
+    expect(clipWidthPx(length, 8, 4) / clipWidthPx(length, 2, 4)).toBeCloseTo(4, 8);
+  });
+});
+
+describe('musical snap and ruler labels', () => {
+  it('snaps 4/4 1/4 through 1/32 and triplets in ticks', () => {
+    expect(snapMusicalBar(1.1, '1/4', 4, 4)).toBeCloseTo(1, 8);
+    expect(snapMusicalBar(1.2, '1/4', 4, 4)).toBeCloseTo(1.25, 8);
+    expect(snapMusicalBar(1.08, '1/8', 4, 4)).toBeCloseTo(1.125, 8);
+    expect(snapMusicalBar(1.04, '1/16', 4, 4)).toBeCloseTo(1.0625, 8);
+    expect(gridStepBars('1/32', 4, 4)).toBeCloseTo(1 / 32, 8);
+    expect(snapMusicalBar(1 + 1 / 32 / 2 + 0.0001, '1/32', 4, 4)).toBeCloseTo(1 + 1 / 32, 8);
+    expect(gridStepTicks('1/16T', 4, 4)).toBe(80);
+    expect(gridStepTicks('1/32T', 4, 4)).toBe(40);
+    expect(snapMusicalBar(1.04, 'off', 4, 4)).toBeCloseTo(1.04, 8);
+  });
+
+  it('converts 1/4 note to one third of a 3/4 bar', () => {
+    expect(gridStepBars('1/4', 3, 4)).toBeCloseTo(1 / 3, 8);
+  });
+
+  it('never labels bars with wall-clock MM:SS', () => {
+    const marks = musicalRulerMarks({ startBar: 1, endBar: 8 }, 1, 4);
+    const texts = marks.map((m) => m.label).filter((t): t is string => Boolean(t));
+    expect(texts.some((t) => t.includes(':'))).toBe(false);
+    expect(formatMusicalRulerLabel(2, 4, 'barNumber')).toBe('2');
+    expect(formatMusicalRulerLabel(2, 4, 'bbt')).toBe('002.1.1');
+    expect(formatMusicalRulerLabel(2, 4, 'barNumber')).not.toBe('2:02');
+    expect(formatMusicalRulerLabel(2, 4, 'barNumber')).not.toBe('0:02');
+  });
+
+  it('resizes from musical pointer with min duration and no negative length', () => {
+    const origin = { originStart: 4, originLength: 4, minStart: 1, maxEnd: 16, minLength: 0.25 };
+    const right = clipResizeFromMusicalPointer({
+      ...origin,
+      edge: 'end',
+      pointerBar: 8
+    });
+    expect(right.startBar).toBe(4);
+    expect(right.lengthBars).toBe(4);
+
+    const rightOut = clipResizeFromMusicalPointer({
+      ...origin,
+      edge: 'end',
+      pointerBar: 6
+    });
+    expect(rightOut).toEqual({ startBar: 4, lengthBars: 2 });
+
+    const left = clipResizeFromMusicalPointer({
+      ...origin,
+      edge: 'start',
+      pointerBar: 5
+    });
+    expect(left.startBar).toBe(5);
+    expect(left.lengthBars).toBe(3);
+
+    const tooSmall = clipResizeFromMusicalPointer({
+      ...origin,
+      edge: 'end',
+      pointerBar: 4.01,
+      minLength: 0.25
+    });
+    expect(tooSmall.lengthBars).toBeCloseTo(0.25, 8);
+    expect(tooSmall.startBar).toBe(4);
+  });
+
+  it('resize result is identical at two zoom levels for the same musical pointer', () => {
+    const pointerBar = snapMusicalBar(xToBarPosition(barToX(6.2, 1, 4), 1, 4), '1/4', 4, 4);
+    const pointerBarZ = snapMusicalBar(xToBarPosition(barToX(6.2, 8, 4), 8, 4), '1/4', 4, 4);
+    expect(pointerBarZ).toBeCloseTo(pointerBar, 8);
+    const a = clipResizeFromMusicalPointer({
+      edge: 'end',
+      originStart: 4,
+      originLength: 4,
+      pointerBar,
+      minStart: 1,
+      maxEnd: 32,
+      minLength: 0.25
+    });
+    const b = clipResizeFromMusicalPointer({
+      edge: 'end',
+      originStart: 4,
+      originLength: 4,
+      pointerBar: pointerBarZ,
+      minStart: 1,
+      maxEnd: 32,
+      minLength: 0.25
+    });
+    expect(a).toEqual(b);
   });
 });

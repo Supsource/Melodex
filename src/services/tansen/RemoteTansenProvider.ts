@@ -118,30 +118,31 @@ export class RemoteTansenProvider implements TansenProvider {
           : typeof metricsIn.tansenVersion === 'string'
             ? metricsIn.tansenVersion
             : undefined;
-      const resultError =
-        typeof body.error === 'string' ? withoutSecret(body.error, this.apiKey) : undefined;
-      return {
+      const result: ProjectFoundationGenerateResult = {
         ok: body.ok === true && document != null,
-        ...(document != null ? { document: document as Record<string, JsonValue> } : {}),
-        ...(resultError !== undefined ? { error: resultError } : {}),
-        metrics: {
+        metrics: emptyTansenMetrics({
           inferenceMs: Number(metricsIn.inferenceMs ?? 0),
           trackCount: Number(metricsIn.trackCount ?? 0),
           noteCount: Number(metricsIn.noteCount ?? 0),
           clipCount: Number(metricsIn.clipCount ?? 0),
           usedCheckpoint: Boolean(metricsIn.usedCheckpoint ?? true),
           ...(typeof metricsIn.device === 'string' ? { device: metricsIn.device } : {}),
-          ...(tansenVersion !== undefined ? { tansenVersion } : {}),
-          ...(typeof body.tesVersion === 'string'
-            ? { representationVersion: body.tesVersion }
-            : {}),
+          ...(tansenVersion ? { tansenVersion } : {}),
+          ...(typeof body.tesVersion === 'string' ? { representationVersion: body.tesVersion } : {}),
           ...(typeof body.generationId === 'string' ? { generationId: body.generationId } : {}),
           ...(typeof body.requestId === 'string' ? { requestId: body.requestId } : {}),
           ...(typeof body.generationStatus === 'string'
             ? { generationStatus: body.generationStatus }
-            : {}),
-        },
+            : {})
+        })
       };
+      if (document != null) {
+        result.document = document as Record<string, JsonValue>;
+      }
+      if (typeof body.error === 'string') {
+        result.error = body.error;
+      }
+      return result;
     } catch (error) {
       const aborted = error instanceof Error && error.name === 'AbortError';
       if (aborted) {

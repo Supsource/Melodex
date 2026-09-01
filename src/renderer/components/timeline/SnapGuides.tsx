@@ -1,5 +1,5 @@
 import { useTimelineStore } from '@/hooks/useTimelineStore';
-import { barToX, BEATS_PER_BAR, pixelsPerBar } from './timelineMath';
+import { barToX, BEATS_PER_BAR } from './timelineMath';
 
 interface SnapGuidesProps {
   ghostBarStart: number;
@@ -23,7 +23,6 @@ export function SnapGuides({
   
   const showStartGuide = rawX !== undefined && Math.abs(rawX - ghostX) > 2;
   
-  const barWidth = pixelsPerBar(zoomLevel, beatsPerBar);
   const numGridLines = Math.ceil(ghostBarStart + ghostBarLength) + 2;
   
   return (
@@ -50,7 +49,7 @@ export function SnapGuides({
         style={{ opacity: 0.15 }}
       >
         {Array.from({ length: Math.max(0, numGridLines) }, (_, i) => i + 1).map((bar) => {
-          const x = (bar - 1) * barWidth;
+          const x = barToX(bar, zoomLevel, beatsPerBar);
           return (
             <line
               key={bar}

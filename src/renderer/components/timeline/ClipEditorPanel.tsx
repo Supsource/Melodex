@@ -34,7 +34,7 @@ import {
 import { getClipLength } from '@common/project';
 import { isMidiNoteAudibleInClip, clipLocalPlayheadBar } from '@common/midiSchedule';
 import { barsToTicks, healMidiNoteTimingForClip, midiChannelForTrackType, ticksToBars, splitMidiNoteAtTick } from '@common/clips';
-import { parseTimeSignature, PX_PER_BEAT } from '@/components/timeline/timelineMath';
+import { parseTimeSignature, PX_PER_BEAT, gridStepBars, minClipLengthBars } from '@/components/timeline/timelineMath';
 import { resumeNativeAudioContext } from '../../../audio/engine/audioContext';
 import { hasElectronBridge } from '@/lib/ipc';
 import { useAppStore } from '@/hooks/useAppStore';
@@ -1274,7 +1274,7 @@ export const ClipEditorPanel = memo(function ClipEditorPanel({
   track,
   tracksForPicker
 }: ClipEditorPanelProps) {
-  const { beatsPerBar: tsBeats } = parseTimeSignature(timeSignature);
+  const { beatsPerBar: tsBeats, beatUnit } = parseTimeSignature(timeSignature);
   const beatsPerBar = tsBeats > 0 ? tsBeats : 4;
   const gridSize = useTimelineStore((state) => state.gridSize);
   const [editorZoom, setEditorZoom] = useState(1);
@@ -1282,7 +1282,10 @@ export const ClipEditorPanel = memo(function ClipEditorPanel({
   const hasMidi = Boolean(clip) || Boolean(track.midiData?.clips?.length);
   const pickable = useMemo(() => trackPickerList(track, tracksForPicker), [track, tracksForPicker]);
   const instrumentLabel = String(track.instrumentId ?? track.type).replace(/_/g, ' ');
-  const snapBars = Math.max(0.03125, gridSize);
+  const snapBars = Math.max(
+    minClipLengthBars(beatsPerBar, beatUnit),
+    gridStepBars(gridSize, beatsPerBar, beatUnit) || minClipLengthBars(beatsPerBar, beatUnit)
+  );
   const highlightScale =
     currentKey?.trim().length ? currentScale ?? inferScaleTypeFromKey(currentKey) : undefined;
 

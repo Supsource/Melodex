@@ -149,12 +149,17 @@ export function resizeClipInProject(
   const clip = clips[idx]!;
   const prevClip = clips[idx - 1];
   const nextClip = clips[idx + 1];
-  const safeBarStart = Math.max(
-    prevClip ? prevClip.startBar + prevClip.lengthBars : 1,
-    Math.min(nextBarStart, nextClip ? nextClip.startBar - 1 : getProjectLength(project))
+  const prevEnd = prevClip ? prevClip.startBar + prevClip.lengthBars : 1;
+  const nextStart = nextClip ? nextClip.startBar : getProjectLength(project) + 1;
+  const minLen = 1 / 1920;
+  const safeBarStart = Math.max(prevEnd, Math.min(nextBarStart, nextStart - minLen));
+  const maxLen = nextStart - safeBarStart;
+  const resized = resizeMidiClip(
+    project,
+    clip,
+    safeBarStart,
+    Math.max(minLen, Math.min(nextBarLength, maxLen))
   );
-  const maxLen = (nextClip ? nextClip.startBar : getProjectLength(project) + 1) - safeBarStart;
-  const resized = resizeMidiClip(project, clip, safeBarStart, Math.max(1, Math.min(nextBarLength, maxLen)));
 
   return replaceTrackClips(
     project,

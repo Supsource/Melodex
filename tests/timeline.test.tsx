@@ -72,11 +72,13 @@ describe('timeline pixel & beat math', () => {
     expect(playheadBarsFromSeconds(sec2, 140)).toBeCloseTo(2, 5);
   });
 
-  it('steps zoom between bar / beat / sixteenth presets', () => {
-    expect(TIMELINE_ZOOM_LEVELS.length).toBe(3);
+  it('steps zoom between structure and 1/32 presets', () => {
+    expect(TIMELINE_ZOOM_LEVELS.length).toBe(8);
     expect(nearestZoomPreset(TIMELINE_ZOOM_LEVELS[0]!, -1)).toBe(TIMELINE_ZOOM_LEVELS[0]);
     expect(nearestZoomPreset(TIMELINE_ZOOM_LEVELS[0]!, 1)).toBe(TIMELINE_ZOOM_LEVELS[1]);
-    expect(nearestZoomPreset(TIMELINE_ZOOM_LEVELS[2]!, 1)).toBe(TIMELINE_ZOOM_LEVELS[2]);
+    expect(nearestZoomPreset(TIMELINE_ZOOM_LEVELS[TIMELINE_ZOOM_LEVELS.length - 1]!, 1)).toBe(
+      TIMELINE_ZOOM_LEVELS[TIMELINE_ZOOM_LEVELS.length - 1]
+    );
   });
 });
 

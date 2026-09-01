@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 
 import { useTimelineStore } from '@/hooks/useTimelineStore';
-import { BEATS_PER_BAR, LANE_INSET_PX, pixelsPerBar, RULER_HEIGHT_PX } from './timelineMath';
+import { BEATS_PER_BAR, LANE_INSET_PX, barLengthToWidth, barToX, pixelsPerBar, RULER_HEIGHT_PX } from './timelineMath';
 
 const DEFAULT_BEATS = BEATS_PER_BAR;
 
@@ -65,9 +65,11 @@ export function TimelineLoopOverlay({
     return null;
   }
 
-  const barW = pixelsPerBar(zoomLevel, beatsPerBar);
-  const left = LANE_INSET_PX + (playbackLoop.startBar - 1) * barW;
-  const width = Math.max(barW, (playbackLoop.endBar - playbackLoop.startBar) * barW);
+  const left = LANE_INSET_PX + barToX(playbackLoop.startBar, zoomLevel, beatsPerBar);
+  const width = Math.max(
+    pixelsPerBar(zoomLevel, beatsPerBar),
+    barLengthToWidth(playbackLoop.endBar - playbackLoop.startBar, zoomLevel, beatsPerBar)
+  );
 
   const onHandleDown = (edge: 'start' | 'end', e: React.PointerEvent) => {
     e.preventDefault();

@@ -6,7 +6,7 @@ import type { AudioPlaybackState, MidiClip, MusicProject, Track } from '@common/
 import { ClipEditorPanel } from '@/components/timeline/ClipEditorPanel';
 import { DrumMachinePanel } from '@/components/DrumMachinePanel';
 import { GridSizeSelector } from '@/components/timeline/GridSizeSelector';
-import { useTimelineStore, type EditorTool } from '@/hooks/useTimelineStore';
+import { useTimelineStore, GRID_SIZE_OPTIONS, type EditorTool } from '@/hooks/useTimelineStore';
 
 type EditorTab = 'piano' | 'score' | 'step';
 
@@ -57,16 +57,7 @@ export function EditorDock({
     [project]
   );
 
-  const snapLabel =
-    gridSize === 1
-      ? '1 Bar'
-      : gridSize === 0.5
-        ? '1/2'
-        : gridSize === 0.25
-          ? '1/4'
-          : gridSize === 0.125
-            ? '1/8'
-            : '1/16';
+  const snapLabel = GRID_SIZE_OPTIONS.find((opt) => opt.value === gridSize)?.label ?? '1/4';
 
   return (
     <div

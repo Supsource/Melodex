@@ -7,27 +7,23 @@ import type { PlaybackLoopRegion } from '@/hooks/useTimelineStore';
 import {
   BEATS_PER_BAR,
   LANE_INSET_PX,
-  PX_PER_BEAT,
   RULER_BAR_NUMBERS_ROW_PX,
   RULER_BAR_ROW_PX,
   RULER_HEIGHT_PX,
   RULER_SECTION_STRIP_PX,
   RULER_TIME_ROW_PX,
+  barLengthToWidth,
+  barToX,
   clampPlaybackLoopRegion,
+  musicalRulerMarks,
+  pixelsPerBar,
+  pixelsPerBeatZoom,
   xToBar,
   xToBarPosition,
   type VisibleBarRange
 } from './timelineMath';
 
 const DRAG_PX = 6;
-const MIN_BAR_LABEL_WIDTH_PX = 40;
-
-function formatMmSs(totalSeconds: number): string {
-  const s = Math.max(0, Math.floor(totalSeconds));
-  const m = Math.floor(s / 60);
-  const r = s % 60;
-  return `${m}:${String(r).padStart(2, '0')}`;
-}
 
 interface TimeRulerProps {
   totalBars: number;
@@ -45,7 +41,7 @@ export function TimeRuler({
   totalBars,
   visibleBars,
   zoomLevel,
-  bpm,
+  bpm: _bpm,
   onSeek,
   arrangement,
   focusedSectionId,
@@ -67,27 +63,14 @@ export function TimeRuler({
   const anchorBarFloat = useRef(1);
   const startClientX = useRef(0);
 
-  const pixelsPerBeat = PX_PER_BEAT * zoomLevel;
-  const totalBeats = totalBars * beatsPerBar;
-  const totalWidth = totalBeats * pixelsPerBeat;
-  const barWidth = beatsPerBar * pixelsPerBeat;
+  const pixelsPerBeat = pixelsPerBeatZoom(zoomLevel);
+  const barWidth = pixelsPerBar(zoomLevel, beatsPerBar);
+  const totalWidth = totalBars * barWidth;
   const showBeatTicks = pixelsPerBeat >= 18;
 
-  const barLabelEvery = useMemo(
-    () => Math.max(1, Math.ceil(MIN_BAR_LABEL_WIDTH_PX / Math.max(barWidth, 1))),
-    [barWidth]
-  );
-
-  const secondsPerBeat = 60 / Math.max(bpm, 1);
-
-  const visibleBarNumbers = Array.from(
-    { length: Math.max(0, visibleBars.endBar - visibleBars.startBar + 1) },
-    (_, index) => visibleBars.startBar + index
-  );
-
-  const labeledBars = useMemo(
-    () => visibleBarNumbers.filter((b) => (b - 1) % barLabelEvery === 0),
-    [visibleBarNumbers, barLabelEvery]
+  const rulerMarks = useMemo(
+    () => musicalRulerMarks(visibleBars, zoomLevel, beatsPerBar),
+    [visibleBars, zoomLevel, beatsPerBar]
   );
 
   const clientXToBar = useCallback(
@@ -208,8 +191,10 @@ export function TimeRuler({
   };
 
   const loopDraw = dragPreview ?? playbackLoop;
-  const loopLeftPx = loopDraw ? (loopDraw.startBar - 1) * barWidth : 0;
-  const loopWidthPx = loopDraw ? Math.max(barWidth, (loopDraw.endBar - loopDraw.startBar) * barWidth) : 0;
+  const loopLeftPx = loopDraw ? barToX(loopDraw.startBar, zoomLevel, beatsPerBar) : 0;
+  const loopWidthPx = loopDraw
+    ? Math.max(barWidth, barLengthToWidth(loopDraw.endBar - loopDraw.startBar, zoomLevel, beatsPerBar))
+    : 0;
 
   return (
     <div
@@ -226,10 +211,8 @@ export function TimeRuler({
         }}
       >
         {arrangement.map((section) => {
-          const sectionStartBeat = (section.startBar - 1) * beatsPerBar;
-          const sectionWidthBeats = section.length * beatsPerBar;
-          const left = sectionStartBeat * pixelsPerBeat;
-          const width = Math.max(pixelsPerBeat, sectionWidthBeats * pixelsPerBeat);
+          const left = barToX(section.startBar, zoomLevel, beatsPerBar);
+          const width = Math.max(pixelsPerBeat, barLengthToWidth(section.length, zoomLevel, beatsPerBar));
           const isFocused = focusedSectionId === section.id;
 
           return (
@@ -283,8 +266,7 @@ export function TimeRuler({
 
         {Array.from({ length: totalBars }, (_, index) => {
           const barNumber = index + 1;
-          const barStartBeat = index * beatsPerBar;
-          const barStartX = barStartBeat * pixelsPerBeat;
+          const barStartX = barToX(barNumber, zoomLevel, beatsPerBar);
           return (
             <div
               key={`bg-${barNumber}`}
@@ -293,7 +275,7 @@ export function TimeRuler({
             >
               {showBeatTicks
                 ? Array.from({ length: Math.max(0, beatsPerBar - 1) }, (_, i) => i + 1).map((beat) => {
-                    const beatX = beat * pixelsPerBeat;
+                    const beatX = barLengthToWidth(beat / beatsPerBar, zoomLevel, beatsPerBar);
                     return (
                       <div
                         key={`tick-${barNumber}-${beat}`}
@@ -307,32 +289,46 @@ export function TimeRuler({
           );
         })}
 
-        {labeledBars.map((barNumber) => {
-          const barStartBeat = (barNumber - 1) * beatsPerBar;
-          const barStartX = barStartBeat * pixelsPerBeat;
-          const timeSec = (barNumber - 1) * beatsPerBar * secondsPerBeat;
-
+        {rulerMarks.map((mark, index) => {
+          const left = barToX(mark.barPosition, zoomLevel, beatsPerBar);
+          const isBar = mark.kind === 'bar';
           return (
             <div
-              key={`num-${barNumber}`}
-              className="pointer-events-none absolute left-0 top-0 flex flex-col"
+              key={`mark-${mark.kind}-${mark.barPosition}-${index}`}
+              className="pointer-events-none absolute left-0 top-0"
               style={{
-                left: `${barStartX}px`,
-                width: `${barWidth * barLabelEvery}px`,
+                left: `${left}px`,
+                width: isBar ? `${barWidth}px` : undefined,
                 height: RULER_BAR_ROW_PX
               }}
             >
-              <div
-                className="relative shrink-0 border-b border-white/[0.05]"
-                style={{ height: RULER_BAR_NUMBERS_ROW_PX }}
-              >
-                <span className="absolute left-2 top-1 text-[12px] font-medium text-foreground/88">{barNumber}</span>
-              </div>
-              <div className="flex flex-1 items-start" style={{ height: RULER_TIME_ROW_PX }}>
-                <span className="absolute left-2 top-0.5 font-mono text-[10px] text-muted-foreground/85">
-                  {formatMmSs(timeSec)}
+              {mark.kind !== 'bar' ? (
+                <div
+                  className="absolute w-px bg-white/[0.08]"
+                  style={{
+                    left: 0,
+                    top: mark.kind === 'beat' ? 1 : RULER_BAR_NUMBERS_ROW_PX,
+                    height:
+                      mark.kind === 'beat' ? RULER_BAR_NUMBERS_ROW_PX - 2 : RULER_TIME_ROW_PX - 2
+                  }}
+                />
+              ) : null}
+              {mark.label ? (
+                <span
+                  className={
+                    isBar
+                      ? 'absolute left-2 top-1 text-[12px] font-medium text-foreground/88'
+                      : 'absolute left-1 top-[22px] font-mono text-[10px] text-muted-foreground/85'
+                  }
+                >
+                  {mark.label}
                 </span>
-              </div>
+              ) : isBar ? (
+                <div
+                  className="relative shrink-0 border-b border-white/[0.05]"
+                  style={{ height: RULER_BAR_NUMBERS_ROW_PX }}
+                />
+              ) : null}
             </div>
           );
         })}
