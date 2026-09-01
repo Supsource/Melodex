@@ -14,9 +14,10 @@ if str(_TRAINING_ROOT) not in sys.path:
 
 
 def main() -> None:
+    default_port = int((os.environ.get("PORT") or os.environ.get("TANSEN_PORT") or "8000").strip())
     parser = argparse.ArgumentParser(description="Serve frozen Tansen v2 over HTTP.")
     parser.add_argument("--host", default=os.environ.get("TANSEN_HOST", "127.0.0.1"))
-    parser.add_argument("--port", type=int, default=int(os.environ.get("TANSEN_PORT", "8000")))
+    parser.add_argument("--port", type=int, default=default_port)
     parser.add_argument(
         "--ckpt",
         default=os.environ.get("TANSEN_CKPT", ""),
