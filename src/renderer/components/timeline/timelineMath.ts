@@ -4,25 +4,29 @@ import type { GridSize } from '@/hooks/useTimelineStore';
 
 export const PX_PER_BEAT = 40;
 export const BEATS_PER_BAR = 4;
+/** Quarter-note PPQ used for timeline snap (matches MIDI PPQ). */
+export const TIMELINE_PPQ = 480;
 export const TIMELINE_MIN_ZOOM = 0.5;
-export const TIMELINE_MAX_ZOOM = 4;
+export const TIMELINE_MAX_ZOOM = 16;
 export const TRACK_HEADER_WIDTH = 170;
 export const TRACK_ROW_HEIGHT_PX = 72;
-/** Total sticky ruler height (section strip + bar numbers + time row). */
+/** Total sticky ruler height (section strip + bar numbers + BBT row). */
 export const RULER_HEIGHT_PX = 56;
 /** Upper strip for section names (INTRO / VERSE / …). */
 export const RULER_SECTION_STRIP_PX = 18;
 /** Bar number row (top). */
 export const RULER_BAR_NUMBERS_ROW_PX = 20;
-/** MM:SS row (bottom). */
+/** Adaptive beat / BBT row (bottom). */
 export const RULER_TIME_ROW_PX = 18;
-/** Combined bar + time area below section strip. */
+/** Combined bar + subdivision area below section strip. */
 export const RULER_BAR_ROW_PX = RULER_BAR_NUMBERS_ROW_PX + RULER_TIME_ROW_PX;
 export const LANE_INSET_PX = 0;
 export const MAX_VISIBLE_GRID_LINES = 120;
 export const TIMELINE_BASE_PIXELS_PER_BAR = PX_PER_BEAT * BEATS_PER_BAR;
+const MIN_RULER_LABEL_PX = 40;
+const MIN_RULER_SUB_PX = 7;
 
-/** Zoom-driven grid / snap resolution (4/4-style bar subdivision labels). */
+/** Zoom-driven grid / snap resolution (pulse subdivisions of the current meter). */
 export type GridResolution = 'bar' | 'beat' | '1/4' | '1/8' | '1/16' | '1/32';
 
 export function gridResolutionFromZoom(pxPerBar: number): GridResolution {
@@ -34,20 +38,27 @@ export function gridResolutionFromZoom(pxPerBar: number): GridResolution {
   return 'bar';
 }
 
-export function gridResolutionBars(res: GridResolution): number {
-  const map: Record<GridResolution, number> = {
-    bar: 1,
-    beat: 0.25,
-    '1/4': 0.25,
-    '1/8': 0.125,
-    '1/16': 0.0625,
-    '1/32': 0.03125
-  };
-  return map[res];
+export function gridResolutionBars(res: GridResolution, beatsPerBar: number = BEATS_PER_BAR): number {
+  const beat = 1 / Math.max(1, beatsPerBar);
+  switch (res) {
+    case 'bar':
+      return 1;
+    case 'beat':
+    case '1/4':
+      return beat;
+    case '1/8':
+      return beat / 2;
+    case '1/16':
+      return beat / 4;
+    case '1/32':
+      return beat / 8;
+    default:
+      return beat;
+  }
 }
 
-export function snapToBars(rawBar: number, res: GridResolution): number {
-  const q = gridResolutionBars(res);
+export function snapToBars(rawBar: number, res: GridResolution, beatsPerBar: number = BEATS_PER_BAR): number {
+  const q = gridResolutionBars(res, beatsPerBar);
   if (q <= 0) return rawBar;
   return Number((Math.round(rawBar / q) * q).toFixed(6));
 }
@@ -81,12 +92,95 @@ export function projectBeatsPerBar(project: Pick<MusicProject, 'timeSignature'> 
   return parseTimeSignature(project.timeSignature ?? '4/4').beatsPerBar;
 }
 
+export function projectBeatUnit(project: Pick<MusicProject, 'timeSignature'> | null | undefined): number {
+  if (!project) return 4;
+  return parseTimeSignature(project.timeSignature ?? '4/4').beatUnit;
+}
+
+/** Ticks in one time-signature pulse (numerator beat). 4/4 and 3/4: 480; 6/8: 240. */
+export function ticksPerPulse(beatUnit: number = 4): number {
+  const unit = Number.isFinite(beatUnit) && beatUnit > 0 ? beatUnit : 4;
+  return Math.max(1, Math.round(TIMELINE_PPQ * (4 / unit)));
+}
+
+export function ticksPerBar(beatsPerBar: number = BEATS_PER_BAR, beatUnit: number = 4): number {
+  return Math.max(1, beatsPerBar) * ticksPerPulse(beatUnit);
+}
+
+export function barPositionToTicks(
+  barPosition: number,
+  beatsPerBar: number = BEATS_PER_BAR,
+  beatUnit: number = 4
+): number {
+  return Math.round((barPosition - 1) * ticksPerBar(beatsPerBar, beatUnit));
+}
+
+export function ticksToBarPosition(
+  ticks: number,
+  beatsPerBar: number = BEATS_PER_BAR,
+  beatUnit: number = 4
+): number {
+  const tpb = ticksPerBar(beatsPerBar, beatUnit);
+  return tpb > 0 ? ticks / tpb + 1 : 1;
+}
+
+export function gridStepTicks(
+  gridSize: GridSize,
+  beatsPerBar: number = BEATS_PER_BAR,
+  beatUnit: number = 4
+): number {
+  if (gridSize === 'off') {
+    return 0;
+  }
+  const quarter = TIMELINE_PPQ;
+  switch (gridSize) {
+    case '1bar':
+      return ticksPerBar(beatsPerBar, beatUnit);
+    case '1/2':
+      return quarter * 2;
+    case '1/4':
+      return quarter;
+    case '1/8':
+      return Math.max(1, Math.round(quarter / 2));
+    case '1/16':
+      return Math.max(1, Math.round(quarter / 4));
+    case '1/32':
+      return Math.max(1, Math.round(quarter / 8));
+    case '1/16T':
+      return Math.max(1, Math.round(quarter / 6));
+    case '1/32T':
+      return Math.max(1, Math.round(quarter / 12));
+    default:
+      return quarter;
+  }
+}
+
+export function gridStepBars(
+  gridSize: GridSize,
+  beatsPerBar: number = BEATS_PER_BAR,
+  beatUnit: number = 4
+): number {
+  const stepTicks = gridStepTicks(gridSize, beatsPerBar, beatUnit);
+  if (stepTicks <= 0) {
+    return 0;
+  }
+  return stepTicks / ticksPerBar(beatsPerBar, beatUnit);
+}
+
+export function minClipLengthBars(beatsPerBar: number = BEATS_PER_BAR, beatUnit: number = 4): number {
+  return 1 / ticksPerBar(beatsPerBar, beatUnit);
+}
+
 export function pixelsPerBar(zoomLevel: number, beatsPerBar: number = BEATS_PER_BAR): number {
   return beatsPerBar * PX_PER_BEAT * zoomLevel;
 }
 
-export function pixelsPerBeat(project: MusicProject, zoomLevel: number): number {
+export function pixelsPerBeatZoom(zoomLevel: number): number {
   return PX_PER_BEAT * zoomLevel;
+}
+
+export function pixelsPerBeat(project: MusicProject, zoomLevel: number): number {
+  return pixelsPerBeatZoom(zoomLevel);
 }
 
 export function totalTimelineWidth(project: MusicProject, zoomLevel: number, totalBars = getProjectLength(project) + 32): number {
@@ -102,41 +196,159 @@ export function barLengthToWidth(barLength: number, zoomLevel: number, beatsPerB
 }
 
 export function xToBar(x: number, zoomLevel: number, beatsPerBar: number = BEATS_PER_BAR): number {
-  const pxPerBeat = PX_PER_BEAT * zoomLevel;
-  const beat = x / pxPerBeat;
-  return Math.floor(beat / beatsPerBar) + 1;
+  return Math.floor(x / Math.max(1e-9, pixelsPerBar(zoomLevel, beatsPerBar))) + 1;
 }
 
 export function xToBarPosition(x: number, zoomLevel: number, beatsPerBar: number = BEATS_PER_BAR): number {
-  const pxPerBeat = PX_PER_BEAT * zoomLevel;
-  const beat = x / pxPerBeat;
-  return beat / beatsPerBar + 1;
+  return x / Math.max(1e-9, pixelsPerBar(zoomLevel, beatsPerBar)) + 1;
 }
 
-export function snapBar(
+export function snapBar(rawBar: number, stepBars: number): number {
+  if (!Number.isFinite(stepBars) || stepBars <= 0) {
+    return rawBar;
+  }
+  return Number((Math.round(rawBar / stepBars) * stepBars).toFixed(8));
+}
+
+/** Snap a 1-based bar position to the user grid in integer ticks. Zoom does not change the quantum. */
+export function snapMusicalBar(
   rawBar: number,
-  gridSize: GridSize = 1,
-  _zoomLevel: number = 1
+  gridSize: GridSize,
+  beatsPerBar: number,
+  beatUnit: number = 4
 ): number {
-  const step = gridSize;
-  return Number((Math.round(rawBar / step) * step).toFixed(4));
+  const stepTicks = gridStepTicks(gridSize, beatsPerBar, beatUnit);
+  if (stepTicks <= 0) {
+    return rawBar;
+  }
+  const ticks = barPositionToTicks(rawBar, beatsPerBar, beatUnit);
+  const snapped = Math.round(ticks / stepTicks) * stepTicks;
+  return ticksToBarPosition(snapped, beatsPerBar, beatUnit);
 }
 
-/** Combines user grid size with zoom-resolution quantum (whichever is finer). */
+/** @deprecated Snap uses the user grid only; zoom is ignored. Kept for call-site compatibility. */
 export function snapBarWithZoom(
   rawBar: number,
   gridSize: GridSize,
-  zoomLevel: number,
-  beatsPerBar: number
+  _zoomLevel: number,
+  beatsPerBar: number,
+  beatUnit: number = 4
 ): number {
-  const pxPerBar = pixelsPerBar(zoomLevel, beatsPerBar);
-  const zoomQ = gridResolutionBars(gridResolutionFromZoom(pxPerBar));
-  const step = Math.max(Number(gridSize), zoomQ);
-  return Number((Math.round(rawBar / step) * step).toFixed(6));
+  return snapMusicalBar(rawBar, gridSize, beatsPerBar, beatUnit);
 }
 
 export function snapBarToGrid(bar: number, gridSizeBars: number): number {
-  return Math.max(1, snapBar(bar, gridSizeBars as GridSize));
+  return Math.max(1, snapBar(bar, gridSizeBars));
+}
+
+export function clipResizeFromMusicalPointer(input: {
+  edge: 'start' | 'end';
+  originStart: number;
+  originLength: number;
+  pointerBar: number;
+  minStart: number;
+  maxEnd: number;
+  minLength: number;
+}): { startBar: number; lengthBars: number } {
+  const originEnd = input.originStart + input.originLength;
+  const minLen = Math.max(input.minLength, 1e-9);
+  if (input.edge === 'start') {
+    const maxStart = originEnd - minLen;
+    const startBar = Math.min(maxStart, Math.max(input.minStart, input.pointerBar));
+    return { startBar, lengthBars: originEnd - startBar };
+  }
+  const minEnd = input.originStart + minLen;
+  const endBar = Math.min(input.maxEnd, Math.max(minEnd, input.pointerBar));
+  return { startBar: input.originStart, lengthBars: endBar - input.originStart };
+}
+
+export type MusicalRulerLabelMode = 'barNumber' | 'barBeat' | 'bbt';
+
+export function formatMusicalRulerLabel(
+  barPosition: number,
+  beatsPerBar: number = BEATS_PER_BAR,
+  mode: MusicalRulerLabelMode = 'barNumber'
+): string {
+  const bpb = Math.max(1, beatsPerBar);
+  const offset = Math.max(0, barPosition - 1);
+  const whole = Math.floor(offset + 1e-9);
+  const beatsFloat = (offset - whole) * bpb;
+  const beatIndex = Math.min(bpb - 1, Math.floor(beatsFloat + 1e-9));
+  const tick = Math.min(4, Math.floor((beatsFloat - beatIndex) * 4 + 1e-9) + 1);
+  const barNum = whole + 1;
+  if (mode === 'barNumber') {
+    return String(barNum);
+  }
+  if (mode === 'barBeat') {
+    return `${barNum}.${beatIndex + 1}`;
+  }
+  return `${String(barNum).padStart(3, '0')}.${beatIndex + 1}.${tick}`;
+}
+
+export interface MusicalRulerMark {
+  barPosition: number;
+  kind: 'bar' | 'beat' | 'sub';
+  label: string | null;
+}
+
+export function musicalRulerMarks(
+  visible: VisibleBarRange,
+  zoomLevel: number,
+  beatsPerBar: number = BEATS_PER_BAR
+): MusicalRulerMark[] {
+  const bpb = Math.max(1, beatsPerBar);
+  const pxBar = pixelsPerBar(zoomLevel, bpb);
+  const pxBeat = pixelsPerBeatZoom(zoomLevel);
+  const barEvery = Math.max(1, Math.ceil(MIN_RULER_LABEL_PX / Math.max(pxBar, 1)));
+  const showBeatTicks = pxBeat >= 18;
+  const showBeatLabels = pxBeat >= 40;
+  const showBbtLabels = pxBeat >= 88;
+  const subDiv = pxBeat >= 160 ? 4 : pxBeat >= 80 ? 2 : 1;
+  const subPx = pxBeat / subDiv;
+  const showSubs = subDiv > 1 && subPx >= MIN_RULER_SUB_PX;
+
+  const marks: MusicalRulerMark[] = [];
+  const startBar = Math.max(1, visible.startBar);
+  const endBar = Math.max(startBar, visible.endBar);
+
+  for (let bar = startBar; bar <= endBar; bar += 1) {
+    const onMajor = (bar - 1) % barEvery === 0;
+    marks.push({
+      barPosition: bar,
+      kind: 'bar',
+      label: onMajor ? formatMusicalRulerLabel(bar, bpb, 'barNumber') : null
+    });
+
+    if (!showBeatTicks) {
+      continue;
+    }
+
+    for (let beat = 1; beat < bpb; beat += 1) {
+      const pos = bar + beat / bpb;
+      marks.push({
+        barPosition: pos,
+        kind: 'beat',
+        label: showBeatLabels ? formatMusicalRulerLabel(pos, bpb, showBbtLabels ? 'bbt' : 'barBeat') : null
+      });
+    }
+
+    if (!showSubs) {
+      continue;
+    }
+
+    for (let beat = 0; beat < bpb; beat += 1) {
+      for (let s = 1; s < subDiv; s += 1) {
+        const pos = bar + (beat + s / subDiv) / bpb;
+        marks.push({
+          barPosition: pos,
+          kind: 'sub',
+          label: showBbtLabels && subPx >= 28 ? formatMusicalRulerLabel(pos, bpb, 'bbt') : null
+        });
+      }
+    }
+  }
+
+  return marks;
 }
 
 export interface VisibleBarRange {
@@ -184,8 +396,8 @@ export function snapToGrid(position: number, gridSizeBars: number): number {
   return Math.round(position / gridSizeBars) * gridSizeBars;
 }
 
-/** Timeline zoom presets: bar overview, beat-level, sixteenth-level (approx). */
-export const TIMELINE_ZOOM_LEVELS = [0.65, 1.55, 3.35] as const;
+/** Timeline zoom presets spanning structure through 1/32 editing. */
+export const TIMELINE_ZOOM_LEVELS = [0.5, 0.65, 1, 1.55, 3.35, 6, 10, 16] as const;
 
 export type TimelineZoomPreset = (typeof TIMELINE_ZOOM_LEVELS)[number];
 
@@ -209,7 +421,7 @@ export function clipLeftPx(
   zoomLevel: number,
   beatsPerBar: number = BEATS_PER_BAR
 ): number {
-  return clipStartBeat(startBar, beatsPerBar) * PX_PER_BEAT * zoomLevel;
+  return barToX(startBar, zoomLevel, beatsPerBar);
 }
 
 /** Clip block width in px from bar length. */
@@ -218,7 +430,7 @@ export function clipWidthPx(
   zoomLevel: number,
   beatsPerBar: number = BEATS_PER_BAR
 ): number {
-  return Math.max(PX_PER_BEAT * zoomLevel, clipDurationBeats(lengthBars, beatsPerBar) * PX_PER_BEAT * zoomLevel);
+  return Math.max(pixelsPerBeatZoom(zoomLevel), barLengthToWidth(lengthBars, zoomLevel, beatsPerBar));
 }
 
 /** Playhead X in timeline content space; `playheadOffsetBars` is 0-based bars from project start. */
@@ -227,22 +439,25 @@ export function playheadXPx(
   zoomLevel: number,
   beatsPerBar: number = BEATS_PER_BAR
 ): number {
-  const b = Math.max(1, beatsPerBar);
-  return Math.max(0, playheadOffsetBars * b * PX_PER_BEAT * zoomLevel);
+  return Math.max(0, barLengthToWidth(playheadOffsetBars, zoomLevel, beatsPerBar));
 }
 
 /**
- * Bar seconds for one bar at BPM (4/4 quarter = one beat = 60/bpm s).
+ * Seconds for one bar at BPM. Pulse = 60/bpm seconds (quarter when denominator is 4).
  */
-export function barDurationSecondsAtBpm(bpm: number): number {
-  return 240 / Math.max(bpm, 1);
+export function barDurationSecondsAtBpm(bpm: number, beatsPerBar: number = BEATS_PER_BAR): number {
+  return (Math.max(1, beatsPerBar) * 60) / Math.max(bpm, 1);
 }
 
 /**
  * 0-based playhead position in bars from transport time and BPM (no lookup — derive from seconds).
  */
-export function playheadBarsFromSeconds(seconds: number, bpm: number): number {
-  const barSec = barDurationSecondsAtBpm(bpm);
+export function playheadBarsFromSeconds(
+  seconds: number,
+  bpm: number,
+  beatsPerBar: number = BEATS_PER_BAR
+): number {
+  const barSec = barDurationSecondsAtBpm(bpm, beatsPerBar);
   return barSec > 0 ? seconds / barSec : 0;
 }
 
