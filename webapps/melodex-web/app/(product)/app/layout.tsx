@@ -1,6 +1,8 @@
 import { redirect } from "next/navigation";
 
 import { ProductNavbar } from "@/components/product";
+import { loadCurrentEntitlement } from "@/lib/billing/load-current";
+import { PLAN_LABELS } from "@/lib/billing/plans";
 import { createClient } from "@/lib/supabase/server";
 
 export default async function ProductLayout({
@@ -16,6 +18,8 @@ export default async function ProductLayout({
   if (!user) {
     redirect("/login?next=/app");
   }
+
+  const entitlement = await loadCurrentEntitlement();
 
   const displayName =
     user.user_metadata?.full_name ??
@@ -51,6 +55,7 @@ export default async function ProductLayout({
             avatar:
               user.user_metadata?.avatar_url ?? user.user_metadata?.picture,
           }}
+          planLabel={PLAN_LABELS[entitlement.planId]}
         />
         <div className="mx-auto w-full max-w-7xl flex-1 px-4 py-8 sm:px-6 lg:px-8 lg:py-10">
           {children}
