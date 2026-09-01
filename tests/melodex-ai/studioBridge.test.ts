@@ -138,7 +138,16 @@ function ideaDocument(): CorpusDocument {
     automation: [],
     relationships: [],
     extensions: {
-      projectFoundation: { version: '0', bars: 8 },
+      projectFoundation: {
+        version: '0',
+        bars: 8,
+        generationSource: 'tansen',
+        melodySource: 'model_generated',
+        bassFromModel: true,
+        chordsFromModel: true,
+        drumsSource: 'recipe',
+        tansenVersion: '1.1.0-local-pitch',
+      },
     },
   };
 }
@@ -174,5 +183,15 @@ describe('studio-bridge / corpusDocumentToMusicProject', () => {
       'lead',
       'pads',
     ]);
+    expect(project.tracks.find((t) => t.type === 'lead')?.role).toBe('lead');
+    expect(project.metadata.generationSource).toBe('tansen');
+    expect(project.metadata.melodySource).toBe('model_generated');
+    expect(project.metadata.bassFromModel).toBe(true);
+    expect(project.metadata.drumsSource).toBe('recipe');
+    expect(project.tracks.find((t) => t.type === 'lead')?.source).toBe('model_generated');
+    expect(project.tracks.find((t) => t.type === 'bass')?.source).toBe('model_generated');
+    expect(project.tracks.find((t) => t.type === 'piano')?.source).toBe('model_generated');
+    expect(project.tracks.find((t) => t.type === 'drums')?.source).toBe('recipe');
+    expect(project.tracks.find((t) => t.type === 'pads')?.source).toBe('recipe');
   });
 });
