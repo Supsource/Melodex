@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useState } from "react";
 import { ArrowRight, Check } from "lucide-react";
 
@@ -141,7 +142,8 @@ export function PricingSection() {
                 </span>
               </div>
 
-              <button
+              <Link
+                href="/login?next=/app/pricing"
                 className={cn(
                   "mb-8 flex h-10 w-full items-center justify-center gap-2 rounded-md text-sm font-medium transition-all active:scale-[0.98]",
                   tier.featured
@@ -151,7 +153,7 @@ export function PricingSection() {
               >
                 {tier.cta}
                 {tier.featured && <ArrowRight className="h-4 w-4" />}
-              </button>
+              </Link>
 
               <div className="mb-6 h-px w-full bg-white/[0.08]" />
 
@@ -175,6 +177,7 @@ export function PricingSection() {
         <div className="mt-12 flex items-center justify-center gap-2 text-sm text-zinc-500">
           <span className="flex h-2 w-2 rounded-full bg-zinc-700" />
           All plans include a 14-day money-back guarantee. Cancel anytime.
+          Annual prices shown here are marketing-only; checkout is monthly.
         </div>
       </div>
     </section>
