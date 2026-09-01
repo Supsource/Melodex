@@ -27,7 +27,10 @@ import {
   validateGeneratedProject,
   type GenerationValidationReport,
 } from '../melodex-ai/generation-validation';
-import { buildProducerBrainReport } from '../melodex-ai/producer-brain-report';
+import {
+  buildProducerBrainReport,
+  resolveProducerBrainSource,
+} from '../melodex-ai/producer-brain-report';
 import type {
   BuildProducerBrainReportInput,
   ProducerBrainReport,
@@ -151,6 +154,13 @@ export async function generateFromProductionPlan(
   }
 
   const corpusDocument = result.document;
+  const pfExt = (corpusDocument.extensions?.projectFoundation ?? {}) as Record<string, unknown>;
+  const provenanceSource = (() => {
+    const resolved = resolveProducerBrainSource(
+      result.metrics.generationSource ?? pfExt.generationSource,
+    );
+    return resolved === 'unknown' ? 'pfm' : resolved;
+  })();
   let project = corpusDocumentToMusicProject(corpusDocument, {
     name: plan.prompt?.slice(0, 64) || `${plan.genre} · ${plan.mood}`,
   });
@@ -158,7 +168,7 @@ export async function generateFromProductionPlan(
   project.metadata = {
     ...project.metadata,
     source: 'melodex-ai.project_foundation_v0',
-    generationSource: 'pfm',
+    generationSource: provenanceSource,
     productionPlanSchema: plan.schemaVersion,
     noAudio: true,
     noLyrics: true,
@@ -211,24 +221,44 @@ export async function generateFromProductionPlan(
 
   logProducerBrain(['Fallback used: false']);
 
+  const checkpointPath =
+    typeof result.metrics.checkpointPath === 'string' ? result.metrics.checkpointPath : undefined;
+  const deviceFromMetrics =
+    typeof result.metrics.device === 'string' ? result.metrics.device : undefined;
+  const bassFromMetrics =
+    typeof result.metrics.bassFromModel === 'boolean'
+      ? result.metrics.bassFromModel
+      : typeof pfExt.bassFromModel === 'boolean'
+        ? pfExt.bassFromModel
+        : undefined;
+  const melodyFromDoc =
+    typeof result.metrics.melodySource === 'string'
+      ? result.metrics.melodySource
+      : typeof pfExt.melodySource === 'string'
+        ? pfExt.melodySource
+        : undefined;
+
   const producerBrainReport = buildProducerBrainReport({
-    source: 'pfm',
+    source: provenanceSource,
     corpusDocument,
     project,
     checkpointType: String(result.metrics.checkpointType ?? 'ProjectFoundationModel'),
     validationScore: validation.score,
-    ...(typeof result.metrics.checkpointPath === 'string'
-      ? { checkpoint: result.metrics.checkpointPath }
-      : {}),
-    ...(typeof result.metrics.device === 'string'
-      ? { device: result.metrics.device }
-      : {}),
+    ...(checkpointPath
+      ? { checkpoint: checkpointPath }
+      : provenanceSource === 'tansen'
+        ? { checkpoint: 'remote/unavailable' }
+        : {}),
+    ...(deviceFromMetrics
+      ? { device: deviceFromMetrics }
+      : provenanceSource === 'tansen'
+        ? { device: 'remote/unavailable' }
+        : {}),
     ...(typeof result.metrics.inferenceMs === 'number'
       ? { inferenceMs: result.metrics.inferenceMs }
       : {}),
-    ...(typeof result.metrics.melodySource === 'string'
-      ? { melodySource: result.metrics.melodySource }
-      : {}),
+    ...(melodyFromDoc !== undefined ? { melodySource: melodyFromDoc } : {}),
+    ...(bassFromMetrics !== undefined ? { bassFromModel: bassFromMetrics } : {}),
     ...(typeof result.metrics.melodyFallbackReason === 'string'
       ? { melodyFallbackReason: result.metrics.melodyFallbackReason }
       : {}),
@@ -238,10 +268,19 @@ export async function generateFromProductionPlan(
     ...project.metadata,
     producerBrainReport: producerBrainReport as unknown as JsonValue,
     productionPlan: plan as unknown as JsonValue,
-    generationSource: 'pfm',
-    ...(typeof result.metrics.melodySource === 'string'
-      ? { melodySource: result.metrics.melodySource }
-      : {}),
+    generationSource: provenanceSource,
+    ...(melodyFromDoc !== undefined ? { melodySource: melodyFromDoc } : {}),
+    ...(bassFromMetrics !== undefined ? { bassFromModel: bassFromMetrics } : {}),
+    ...(deviceFromMetrics
+      ? { device: deviceFromMetrics }
+      : provenanceSource === 'tansen'
+        ? { device: 'remote/unavailable' }
+        : {}),
+    ...(checkpointPath
+      ? { checkpoint: checkpointPath }
+      : provenanceSource === 'tansen'
+        ? { checkpoint: 'remote/unavailable' }
+        : {}),
   };
 
   logProducerBrain([
