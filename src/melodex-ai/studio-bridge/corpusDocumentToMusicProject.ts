@@ -227,12 +227,49 @@ function channelForRole(role: string): number {
   return 0;
 }
 
+function projectFoundationRecord(
+  document: CorpusDocument | undefined,
+): Record<string, unknown> {
+  const pf = document?.extensions?.projectFoundation;
+  return pf && typeof pf === 'object' ? (pf as Record<string, unknown>) : {};
+}
+
+/** Note authorship for a corpus role using existing projectFoundation flags. */
+export function trackNoteSourceForRole(
+  corpusRole: string,
+  pf: Record<string, unknown>,
+): string | undefined {
+  switch (corpusRole) {
+    case 'role.lead':
+    case 'role.counter_melody':
+      return typeof pf.melodySource === 'string' ? pf.melodySource : undefined;
+    case 'role.bass':
+      if (typeof pf.bassFromModel === 'boolean') {
+        return pf.bassFromModel ? 'model_generated' : 'recipe';
+      }
+      return 'recipe';
+    case 'role.harmony':
+      if (typeof pf.chordsFromModel === 'boolean') {
+        return pf.chordsFromModel ? 'model_generated' : 'recipe';
+      }
+      return 'recipe';
+    case 'role.drums':
+      return typeof pf.drumsSource === 'string' ? pf.drumsSource : 'recipe';
+    case 'role.pad':
+    case 'role.fx':
+      return 'recipe';
+    default:
+      return undefined;
+  }
+}
+
 function mapTrack(
   track: CorpusTrack,
   clips: readonly CorpusClip[],
   ppq: number,
   now: string,
   regions: readonly { id: unknown; kind: string }[],
+  pf: Record<string, unknown>,
 ): Track {
   const role = String(track.role);
   const type = ROLE_TO_TRACK_TYPE[role] ?? 'other';
@@ -292,6 +329,10 @@ function mapTrack(
   if (instrumentId) {
     base.instrumentId = instrumentId as NonNullable<Track['instrumentId']>;
   }
+  const noteSource = trackNoteSourceForRole(role, pf);
+  if (noteSource) {
+    base.source = noteSource;
+  }
   return base;
 }
 
@@ -349,17 +390,17 @@ export function corpusDocumentToMusicProject(
     });
   })();
 
+  const pf = projectFoundationRecord(document);
+
   const tracks = [...document.tracks]
     .sort((a, b) => a.order - b.order)
-    .map((t) => mapTrack(t, document.clips, ppq, now, document.timeline.regions ?? []));
+    .map((t) => mapTrack(t, document.clips, ppq, now, document.timeline.regions ?? [], pf));
 
   const roman = document.harmony.spans.find((s) => s.romanOrFunction)?.romanOrFunction;
   const rootSpan = document.harmony.spans.find((s) => typeof s.root === 'number');
   const keyLabel =
     (typeof roman === 'string' && roman.trim() ? roman : undefined) ??
     (typeof rootSpan?.root === 'number' ? `PC${rootSpan.root}` : 'C major');
-
-  const pf = (document.extensions?.projectFoundation ?? {}) as Record<string, unknown>;
 
   return {
     version: PROJECT_VERSION,
@@ -394,6 +435,9 @@ export function corpusDocumentToMusicProject(
       ...(typeof pf.melodySource === 'string' ? { melodySource: pf.melodySource } : {}),
       ...(typeof pf.generationSource === 'string' ? { generationSource: pf.generationSource } : {}),
       ...(typeof pf.bassFromModel === 'boolean' ? { bassFromModel: pf.bassFromModel } : {}),
+      ...(typeof pf.chordsFromModel === 'boolean' ? { chordsFromModel: pf.chordsFromModel } : {}),
+      ...(typeof pf.drumsSource === 'string' ? { drumsSource: pf.drumsSource } : {}),
+      ...(typeof pf.tansenVersion === 'string' ? { tansenVersion: pf.tansenVersion } : {}),
     },
   };
 }

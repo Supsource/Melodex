@@ -1,41 +1,7 @@
 import type { ProducerBrainReport } from '../../../melodex-ai/producer-brain-report';
 import type { MusicProject } from '@common/types';
 import { computeArrangementMetricsFromMusicProject } from '../../../melodex-ai/arrangement-metrics';
-import {
-  buildProducerBrainReport,
-  resolveProducerBrainSource,
-} from '../../../melodex-ai/producer-brain-report';
-
-function asReport(raw: unknown): ProducerBrainReport | null {
-  if (!raw || typeof raw !== 'object') return null;
-  const o = raw as Record<string, unknown>;
-  const source = resolveProducerBrainSource(o.source);
-  if (o.version !== 1 && o.version !== '1' && source === 'unknown') {
-    return null;
-  }
-  return raw as ProducerBrainReport;
-}
-
-function reportFromProject(project: MusicProject): ProducerBrainReport {
-  const stored = asReport(project.metadata?.producerBrainReport);
-  if (stored) {
-    return stored;
-  }
-  const md = project.metadata ?? {};
-  const source = resolveProducerBrainSource(md.generationSource);
-  return buildProducerBrainReport({
-    source,
-    project,
-    extraWarnings:
-      source === 'unknown'
-        ? ['Report synthesized from project (no live PFM metadata)']
-        : ['Report reconstructed from project provenance metadata'],
-    ...(typeof md.melodySource === 'string' ? { melodySource: md.melodySource } : {}),
-    ...(typeof md.device === 'string' ? { device: md.device } : {}),
-    ...(typeof md.checkpoint === 'string' ? { checkpoint: md.checkpoint } : {}),
-    ...(typeof md.bassFromModel === 'boolean' ? { bassFromModel: md.bassFromModel } : {}),
-  });
-}
+import { reportFromProject } from '../../../melodex-ai/producer-brain-report';
 
 function Row({ label, value }: { label: string; value: string | number }) {
   return (
@@ -46,6 +12,33 @@ function Row({ label, value }: { label: string; value: string | number }) {
       </span>
     </div>
   );
+}
+
+function formatSource(source: ProducerBrainReport['source'], report: ProducerBrainReport): string {
+  if (source === 'tansen') {
+    const remoteHint =
+      (typeof report.device === 'string' && /remote/i.test(report.device)) ||
+      (typeof report.checkpoint === 'string' && /remote/i.test(report.checkpoint));
+    return remoteHint ? 'Tansen remote' : 'Tansen';
+  }
+  if (source === 'hybrid') return 'Hybrid (Tansen + recipe)';
+  if (source === 'pfm') return 'PFM';
+  if (source === 'fallback') return 'fallback';
+  return source;
+}
+
+function formatLayerSource(value: string | boolean | undefined, recipeDefault?: string): string {
+  if (value === true || value === 'model_generated') return 'model_generated';
+  if (value === false) return 'recipe';
+  if (typeof value === 'string' && value.length > 0) return value;
+  return recipeDefault ?? '—';
+}
+
+function roleLabel(role: string): string {
+  if (role === 'lead') return 'Melody (lead)';
+  if (role === 'harmony') return 'Chords (harmony)';
+  if (role === 'texture') return 'Pads (texture)';
+  return role;
 }
 
 /**
@@ -65,16 +58,22 @@ export function ProducerBrainInspector({ project }: { project: MusicProject | nu
   const metrics =
     report.arrangement ?? computeArrangementMetricsFromMusicProject(project);
 
+  const padFxSource =
+    report.tracks?.find((t) => t.role === 'texture' || t.role === 'fx')?.source ?? 'recipe';
+
   return (
     <div className="space-y-2 px-3 py-2">
       <div className="text-[11px] font-semibold uppercase tracking-[0.14em] text-white/75">
         Producer Brain Report
       </div>
       <p className="text-[10px] leading-4 text-white/35">
-        Internal model-quality diagnostics — not shown to end users.
+        Internal model-quality diagnostics — not shown to end users. Instrument names come from
+        ProductionPlan / instrumentSelector, not Tansen.
       </p>
 
-      <Row label="Source" value={report.source} />
+      <Row label="Source" value={formatSource(report.source, report)} />
+      <Row label="Generation source" value={report.generationSource ?? report.source} />
+      {report.tansenVersion ? <Row label="Tansen version" value={report.tansenVersion} /> : null}
       {report.source === 'fallback' ? (
         <div className="rounded border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-[10px] text-amber-100/90">
           Rule-composer fallback — not Producer Brain PFM. Do not treat as model
@@ -88,21 +87,19 @@ export function ProducerBrainInspector({ project }: { project: MusicProject | nu
         </div>
       ) : null}
       <Row
+        label="Melody"
+        value={formatLayerSource(report.melodySource)}
+      />
+      <Row label="Bass" value={formatLayerSource(report.bassFromModel)} />
+      <Row label="Chords" value={formatLayerSource(report.chordsFromModel)} />
+      <Row label="Drums" value={formatLayerSource(report.drumsSource, 'recipe')} />
+      <Row label="Pads / FX" value={formatLayerSource(padFxSource, 'recipe')} />
+      <Row
         label="Ownership %"
         value={
           report.ownershipPct !== undefined
             ? `${report.ownershipPct}% (lead ${report.leadOwnershipPct ?? '—'}%)`
             : '—'
-        }
-      />
-      <Row
-        label="Bass from model"
-        value={
-          report.bassFromModel === true
-            ? 'Yes'
-            : report.bassFromModel === false
-              ? 'No'
-              : '—'
         }
       />
       <Row
@@ -123,18 +120,6 @@ export function ProducerBrainInspector({ project }: { project: MusicProject | nu
       <Row label="Notes" value={report.noteCount} />
       <Row label="Bars" value={report.bars} />
       <Row label="Validation" value={report.validationScore ?? '—'} />
-      <Row
-        label="Melody Source"
-        value={
-          report.melodySource === 'model_generated'
-            ? 'Model Generated'
-            : report.melodySource === 'fallback_template'
-              ? 'Fallback Template'
-              : report.melodySource === 'absent'
-                ? 'Absent'
-                : report.melodySource ?? '—'
-        }
-      />
       <Row label="Phrase count" value={report.phraseMetrics?.phraseCount ?? '—'} />
       <Row label="Motifs" value={report.phraseMetrics?.motifCount ?? report.motifCount} />
       <Row
@@ -185,6 +170,20 @@ export function ProducerBrainInspector({ project }: { project: MusicProject | nu
       <Row label="Harmony sum" value={report.harmonySummary || '—'} />
       <Row label="Note density" value={report.noteDensity} />
       <Row label="Vel variance" value={report.velocityVariance} />
+
+      <div className="pt-2 text-[10px] font-semibold uppercase tracking-wide text-white/50">
+        Tracks (role / instrument / notes)
+      </div>
+      {(report.tracks ?? []).map((t) => (
+        <div key={`${t.name}-${t.role}`} className="text-[10px] text-white/65">
+          <span className="text-white/85">{t.name}</span>
+          <span className="text-white/35"> · {roleLabel(t.role)}</span>
+          {t.instrumentId ? (
+            <span className="text-white/35"> · {t.instrumentId}</span>
+          ) : null}
+          <span className="text-white/50"> · {t.source ?? '—'}</span>
+        </div>
+      ))}
 
       <div className="pt-2 text-[10px] font-semibold uppercase tracking-wide text-white/50">
         Active bars / track
