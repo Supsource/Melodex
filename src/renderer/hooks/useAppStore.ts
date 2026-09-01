@@ -16,6 +16,7 @@ import type {
   AudioPlaybackState,
   AuthPublicSession,
   AuthUser,
+  EntitlementSnapshot,
   ChatMessage,
   CopilotApiMessage,
   CopilotToolCard,
@@ -161,6 +162,7 @@ interface AppState {
   setAutomationLaneTrackId: (trackId: string | null) => void;
   user: AuthUser | null;
   isAuthenticated: boolean;
+  entitlement: EntitlementSnapshot;
   login: () => Promise<void>;
   logout: () => Promise<void>;
   setAuthState: (session: AuthPublicSession) => void;
@@ -182,6 +184,7 @@ const INITIAL_MESSAGES: ChatMessage[] = [
 
 let hasAudioSubscription = false;
 let hasAuthStateSubscription = false;
+let hasEntitlementSubscription = false;
 let hasExportProgressSubscription = false;
 let hasHistorySubscription = false;
 let hasAssetsMissingSubscription = false;
@@ -1311,6 +1314,13 @@ export const useAppStore = create<AppState>((set, get) => ({
   setAutomationLaneTrackId: (trackId) => set({ automationLaneTrackId: trackId }),
   user: null,
   isAuthenticated: false,
+  entitlement: {
+    planId: 'free',
+    entitled: false,
+    status: 'none',
+    currentPeriodEnd: null,
+    cancelAtPeriodEnd: false
+  },
   async login() {
     if (!hasElectronBridge()) {
       return;
@@ -1433,6 +1443,19 @@ export const useAppStore = create<AppState>((set, get) => ({
       });
     } else if (!hasElectronBridge()) {
       set({ isAuthenticated: true, user: null });
+    }
+
+    if (hasElectronBridge() && !hasEntitlementSubscription) {
+      hasEntitlementSubscription = true;
+      try {
+        const entitlement = await getDesktopApi().entitlements.get();
+        set({ entitlement });
+      } catch {
+        /* keep default */
+      }
+      getDesktopApi().entitlements.onChanged((entitlement) => {
+        set({ entitlement });
+      });
     }
 
     try {
