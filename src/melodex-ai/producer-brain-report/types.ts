@@ -12,7 +12,7 @@ export interface ProducerBrainReport {
   readonly device?: string;
   readonly inferenceMs?: number;
   readonly validationScore?: number;
-  readonly source: 'pfm' | 'fallback' | 'unknown';
+  readonly source: 'pfm' | 'tansen' | 'hybrid' | 'fallback' | 'unknown';
   readonly trackCount: number;
   readonly clipCount: number;
   readonly noteCount: number;
@@ -55,5 +55,16 @@ export interface ProducerBrainReport {
   readonly ownershipPct?: number;
   readonly leadOwnershipPct?: number;
   readonly bassFromModel?: boolean;
+  readonly chordsFromModel?: boolean;
+  readonly drumsSource?: string;
+  readonly generationSource?: string;
+  readonly tansenVersion?: string;
+  /** Per-track role / instrument / note authorship (instrumentSelector names, not Tansen picks). */
+  readonly tracks?: readonly {
+    readonly name: string;
+    readonly role: string;
+    readonly instrumentId?: string;
+    readonly source?: string;
+  }[];
   readonly arrangement?: ArrangementMetrics;
 }
