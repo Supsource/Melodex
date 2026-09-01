@@ -1,6 +1,7 @@
 import { generateSongFromIntent } from '../generator/SongGenerator';
 import { genSongToMusicProject } from './adapter';
 import { buildSongIntent } from '../song-brain/SongBrain';
+import { compileMusicPlanToSongIntent, type MusicPlanCompileInput, type ExistingTrackRef } from './compileMusicPlan';
 import { buildFullSongHarmonicPlan } from '../harmony/HarmonicArchitect';
 import { interpretNaturalLanguage, applyPatchToIntent } from '../patch/PatchEngine';
 import { buildArrangementPlan, getActiveTracksForSection } from '../arrangement/ArrangementEngine';
@@ -143,6 +144,9 @@ export interface GenerateSongParams {
   mood: string;
   seed?: number | undefined;
   durationBars?: number | undefined;
+  musicPlan?: MusicPlanCompileInput;
+  existingTracks?: ExistingTrackRef[];
+  intent?: SongIntent;
 }
 
 export interface EditSongParams {
@@ -165,14 +169,18 @@ export interface RegenerateFromIntentParams {
 }
 
 export function generateSongFromParams(params: GenerateSongParams) {
-  const intent = buildSongIntent({
-    tempo: params.tempo,
-    key: params.key,
-    genre: params.genre,
-    mood: params.mood,
-    seed: params.seed,
-    durationBars: params.durationBars,
-  });
+  const intent = params.intent ?? (
+    params.musicPlan
+      ? compileMusicPlanToSongIntent(params.musicPlan, params.seed ?? 1, params.existingTracks)
+      : buildSongIntent({
+        tempo: params.tempo,
+        key: params.key,
+        genre: params.genre,
+        mood: params.mood,
+        seed: params.seed,
+        durationBars: params.durationBars,
+      })
+  );
 
   const song = generateSongFromIntent(intent);
   const project = genSongToMusicProject(song, `${params.genre} Song`);

@@ -208,8 +208,6 @@ export function scaleStructureToTargetBars(
   return working;
 }
 
-const DEFAULT_TARGET_SONG_MINUTES = 3;
-
 function normalizeGenreToken(raw: string): MusicStyle {
   const lowered = raw.toLowerCase().trim();
   if (lowered.includes('bollywood') || lowered.includes('desi') || lowered.includes('indian')) return 'bollywood';
@@ -363,18 +361,14 @@ export function validateAndExpandMusicPlansActions(actions: MusicAction[]): void
 
     const genre = normalizeGenreToken(musicPlan.genre);
 
-    const rawBarsBeforeScale = structureBarSum(musicPlan.structure);
     const durationTargetBars =
       musicPlan.durationMinutes !== undefined
         ? barsForDurationMinutesFourFour(musicPlan.tempo, musicPlan.durationMinutes)
         : null;
-    const implicitFullSongBars = barsForDurationMinutesFourFour(musicPlan.tempo, DEFAULT_TARGET_SONG_MINUTES);
 
     let structure = musicPlan.structure;
     if (durationTargetBars !== null) {
       structure = scaleStructureToTargetBars(structure, durationTargetBars);
-    } else if (rawBarsBeforeScale < implicitFullSongBars) {
-      structure = scaleStructureToTargetBars(structure, implicitFullSongBars);
     }
 
     const expandedPlan: MusicPlan = { ...musicPlan, structure };

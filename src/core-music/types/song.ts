@@ -74,6 +74,10 @@ export interface SongIntent {
   seed: number;
   genre: string;
   mood: string;
+  /** LLM MusicPlan chord symbols, e.g. ["Dm","Bb","F","C"]. When set, HarmonicArchitect must use them. */
+  explicitProgression?: string[];
+  /** Set when explicitProgression was supplied but could not be parsed; genre templates are used instead. */
+  harmonyFallbackReason?: string;
   dna?: import('./songDNA').SongDNA | undefined;
   structurePlan?: import('./structurePlan').SongStructurePlan | undefined;
   hooks?: import('./hook').HookSet | undefined;
@@ -84,6 +88,12 @@ export interface SongIntent {
   productionPlan?: import('./production').ProductionPlan | undefined;
 }
 
+export interface PlanSectionSpec {
+  id: string;
+  type: SectionType;
+  bars: number;
+}
+
 export interface SongBrainInput {
   tempo: number;
   key: string;
@@ -92,4 +102,10 @@ export interface SongBrainInput {
   seed?: number | undefined;
   durationBars?: number | undefined;
   sectionOverrides?: Partial<SectionIntent>[] | undefined;
+  /** Exact MusicPlan structure — skips GENRE_STRUCTURES and bar rounding. */
+  planSections?: PlanSectionSpec[];
+  /** Existing DAW tracks mapped to generation roles — skips genre palettes. */
+  instrumentRoles?: InstrumentRole[];
+  explicitProgression?: string[];
+  harmonyFallbackReason?: string;
 }

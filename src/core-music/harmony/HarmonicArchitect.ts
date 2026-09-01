@@ -1,5 +1,6 @@
 import type { SongIntent, SectionHarmonyPlan, ChordStep, ChordQuality } from '../types';
 import { deterministicPick, deterministicUnit, deterministicInt, deterministicRange } from '../prng';
+import { parseChordProgression } from './chordSymbols';
 
 // ---------------------------------------------------------------------------
 // Chord qualities with rich extensions
@@ -394,15 +395,69 @@ export function buildProgressionForSection(
   return steps;
 }
 
+function buildProgressionFromSymbols(
+  symbols: string[],
+  sectionLen: number,
+  energy: number,
+  seed: string
+): ChordStep[] | null {
+  const parsed = parseChordProgression(symbols);
+  if (!parsed.ok) return null;
+
+  const steps: ChordStep[] = [];
+  let prevVoicing: number[] | null = null;
+  const density = energy > 0.7 ? 0.8 : energy > 0.4 ? 0.6 : 0.4;
+
+  for (let bar = 0; bar < sectionLen; bar++) {
+    const chord = parsed.parsed[bar % parsed.parsed.length];
+    if (!chord) return null;
+    const def = CHORD_QUALITIES[chord.quality];
+    const chordTension = def?.tension ?? 0.3;
+    const chordNotes = voiceChordWithLeading(chord.rootPc, chord.quality, 3, density, prevVoicing, `${seed}:voice-${bar}`);
+    prevVoicing = chordNotes;
+    steps.push({
+      bar,
+      chord: chord.symbol,
+      rootMidi: chord.rootPc + 48,
+      quality: chord.quality,
+      chordNotes,
+      tension: chordTension,
+    });
+  }
+
+  return steps;
+}
+
 // ---------------------------------------------------------------------------
 // Full song harmonic plan
 // ---------------------------------------------------------------------------
 
 export function buildFullSongHarmonicPlan(intent: SongIntent, seed: string): SectionHarmonyPlan[] {
   const plans: SectionHarmonyPlan[] = [];
+  const explicit = intent.explicitProgression;
+  let useExplicit = Boolean(explicit && explicit.length > 0);
+  if (useExplicit && explicit) {
+    const parsed = parseChordProgression(explicit);
+    if (!parsed.ok) {
+      useExplicit = false;
+      if (!intent.harmonyFallbackReason) {
+        intent.harmonyFallbackReason = parsed.reason;
+      }
+      console.warn('[MusicPlan]', intent.harmonyFallbackReason);
+    }
+  }
 
   for (const section of intent.sections) {
-    const progression = buildProgressionForSection(
+    const progression = useExplicit && explicit
+      ? buildProgressionFromSymbols(
+        explicit,
+        section.length,
+        section.energy,
+        `${seed}:harmony-${section.id}`
+      )
+      : null;
+
+    const steps = progression ?? buildProgressionForSection(
       section.type,
       section.length,
       intent.tonic,
@@ -412,7 +467,14 @@ export function buildFullSongHarmonicPlan(intent: SongIntent, seed: string): Sec
       `${seed}:harmony-${section.id}`
     );
 
-    const tensionArc = progression.map((step, i) => {
+    if (useExplicit && !progression) {
+      useExplicit = false;
+      const reason = 'INVALID_CHORD_PROGRESSION: failed to realize explicit symbols';
+      intent.harmonyFallbackReason = intent.harmonyFallbackReason ?? reason;
+      console.warn('[MusicPlan]', intent.harmonyFallbackReason);
+    }
+
+    const tensionArc = steps.map((step, i) => {
       const phase = section.length > 0 ? i / section.length : 0;
       let tension = step.tension;
 
@@ -443,8 +505,8 @@ export function buildFullSongHarmonicPlan(intent: SongIntent, seed: string): Sec
     plans.push({
       sectionId: section.id,
       progression: {
-        romanNumerals: progression.map(p => p.chord),
-        chords: progression,
+        romanNumerals: steps.map(p => p.chord),
+        chords: steps,
         key: intent.key,
         tonic: intent.tonic,
         isMinor: intent.isMinor,
