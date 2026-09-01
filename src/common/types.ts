@@ -55,6 +55,9 @@ export const IPC_CHANNELS = {
   authLogout: 'auth:logout',
   authGetSession: 'auth:get-session',
   authStateChanged: 'auth:state-changed',
+  entitlementsGet: 'entitlements:get',
+  entitlementsChanged: 'entitlements:changed',
+  billingManage: 'billing:manage',
   pluginScan: 'plugin:scan',
   pluginLoad: 'plugin:load',
   pluginUnload: 'plugin:unload',
@@ -76,6 +79,24 @@ export interface AuthPublicSession {
   isAuthenticated: boolean;
   user: AuthUser | null;
 }
+
+export type PlanId = 'free' | 'hobby' | 'creator' | 'label';
+
+export type BillingStatus =
+  | 'none'
+  | 'active'
+  | 'canceling'
+  | 'past_due'
+  | 'expired'
+  | 'cancelled';
+
+export type EntitlementSnapshot = {
+  planId: PlanId;
+  entitled: boolean;
+  status: BillingStatus;
+  currentPeriodEnd: string | null;
+  cancelAtPeriodEnd: boolean;
+};
 
 export type MenuAction =
   | 'project:new'
@@ -928,6 +949,11 @@ export interface DesktopBridge {
     logout: () => Promise<void>;
     getSession: () => Promise<AuthPublicSession>;
     onAuthState: (listener: (session: AuthPublicSession) => void) => () => void;
+  };
+  entitlements: {
+    get: () => Promise<EntitlementSnapshot>;
+    onChanged: (listener: (snapshot: EntitlementSnapshot) => void) => () => void;
+    manageBilling: () => Promise<void>;
   };
 };
 
