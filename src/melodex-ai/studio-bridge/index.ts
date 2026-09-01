@@ -8,5 +8,6 @@
 
 export {
   corpusDocumentToMusicProject,
+  trackNoteSourceForRole,
   type CorpusToMusicProjectOptions,
 } from './corpusDocumentToMusicProject';
