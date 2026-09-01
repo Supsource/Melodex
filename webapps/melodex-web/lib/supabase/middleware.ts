@@ -1,7 +1,32 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 
+import {
+  DESKTOP_PKCE_COOKIE,
+  desktopCompletePath,
+  isValidS256ChallengeParam,
+  readDesktopChallengeFromCookie,
+} from "@/lib/auth/desktop-cookie";
 import { getSupabaseEnv } from "./env";
+
+function applyDesktopPkceCookie(
+  response: NextResponse,
+  challenge: string | null,
+  requestUrl: string
+) {
+  if (!challenge) {
+    return response;
+  }
+  const secure = requestUrl.startsWith("https://");
+  response.cookies.set(DESKTOP_PKCE_COOKIE, challenge, {
+    httpOnly: true,
+    sameSite: "lax",
+    path: "/",
+    maxAge: 600,
+    secure,
+  });
+  return response;
+}
 
 /**
  * Refresh the Supabase session cookie and enforce auth for protected routes.
@@ -13,11 +38,28 @@ import { getSupabaseEnv } from "./env";
 export async function updateSession(request: NextRequest) {
   const { pathname, searchParams } = request.nextUrl;
 
+  const queryChallenge = searchParams.get("code_challenge")?.trim() ?? "";
+  const incomingDesktop =
+    searchParams.get("desktop") === "1" ||
+    searchParams.get("source") === "melodex-desktop";
+  const cookieChallenge = readDesktopChallengeFromCookie(
+    request.cookies.get(DESKTOP_PKCE_COOKIE)?.value
+  );
+  const challengeToStore = isValidS256ChallengeParam(queryChallenge)
+    ? queryChallenge
+    : null;
+  const activeChallenge = challengeToStore ?? cookieChallenge;
+
   // Supabase sometimes redirects OAuth to Site URL (/) instead of /auth/callback
-  if (searchParams.has("code") && pathname !== "/auth/callback") {
+  if (
+    searchParams.has("code") &&
+    pathname !== "/auth/callback" &&
+    !pathname.startsWith("/api/")
+  ) {
     const url = request.nextUrl.clone();
     url.pathname = "/auth/callback";
-    return NextResponse.redirect(url);
+    const redirectResponse = NextResponse.redirect(url);
+    return applyDesktopPkceCookie(redirectResponse, challengeToStore, request.url);
   }
 
   const config = getSupabaseEnv();
@@ -49,25 +91,42 @@ export async function updateSession(request: NextRequest) {
     const { data } = await supabase.auth.getUser();
     user = data.user;
   } catch {
-    return supabaseResponse;
+    return applyDesktopPkceCookie(supabaseResponse, challengeToStore, request.url);
   }
 
   const isAppRoute = pathname === "/app" || pathname.startsWith("/app/");
   const isAdminRoute = pathname === "/admin" || pathname.startsWith("/admin/");
   const isProtectedRoute = isAppRoute || isAdminRoute;
   const isLoginRoute = pathname === "/login";
+  const isDesktopComplete = pathname === "/auth/desktop/complete";
+  const isAuthCallback = pathname === "/auth/callback";
+
+  if (user && activeChallenge && !isDesktopComplete && !isAuthCallback && !pathname.startsWith("/api/")) {
+    if (incomingDesktop || cookieChallenge || isLoginRoute || isAppRoute) {
+      const dest = desktopCompletePath(activeChallenge);
+      const redirectResponse = NextResponse.redirect(new URL(dest, request.url));
+      return applyDesktopPkceCookie(redirectResponse, activeChallenge, request.url);
+    }
+  }
 
   if (isProtectedRoute && !user) {
     const url = request.nextUrl.clone();
     url.pathname = "/login";
     url.searchParams.set("next", pathname);
-    return NextResponse.redirect(url);
+    const redirectResponse = NextResponse.redirect(url);
+    return applyDesktopPkceCookie(redirectResponse, challengeToStore, request.url);
   }
 
   if (isLoginRoute && user) {
+    if (activeChallenge) {
+      const dest = desktopCompletePath(activeChallenge);
+      const redirectResponse = NextResponse.redirect(new URL(dest, request.url));
+      return applyDesktopPkceCookie(redirectResponse, activeChallenge, request.url);
+    }
     const next = searchParams.get("next") ?? "/app";
-    return NextResponse.redirect(new URL(next, request.url));
+    const safeNext = next.startsWith("/") && !next.startsWith("//") ? next : "/app";
+    return NextResponse.redirect(new URL(safeNext, request.url));
   }
 
-  return supabaseResponse;
+  return applyDesktopPkceCookie(supabaseResponse, challengeToStore, request.url);
 }
