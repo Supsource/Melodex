@@ -18,6 +18,35 @@ function asRecord(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
+function withoutSecret(text: string, apiKey: string): string {
+  if (!apiKey || !text.includes(apiKey)) {
+    return text;
+  }
+  return text.split(apiKey).join('[redacted]');
+}
+
+function fail(
+  error: string,
+  apiKey: string,
+  extra: Partial<ProjectFoundationGenerateResult['metrics']> = {},
+): ProjectFoundationGenerateResult {
+  return {
+    ok: false,
+    error: withoutSecret(error, apiKey),
+    metrics: emptyTansenMetrics(extra),
+  };
+}
+
+function isNetworkFailure(error: unknown): boolean {
+  if (error instanceof TypeError) {
+    return true;
+  }
+  const message = error instanceof Error ? error.message : String(error);
+  return /fetch failed|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|CERT_|UNABLE_TO_VERIFY|ERR_TLS|getaddrinfo|network/i.test(
+    message,
+  );
+}
+
 export class RemoteTansenProvider implements TansenProvider {
   readonly kind = 'remote' as const;
 
@@ -30,18 +59,10 @@ export class RemoteTansenProvider implements TansenProvider {
   async generate(request: ProjectFoundationGenerateRequest): Promise<ProjectFoundationGenerateResult> {
     console.log('[ProducerBrain] Tansen provider: remote');
     if (!this.apiUrl) {
-      return {
-        ok: false,
-        error: 'remote_misconfigured: set MELODEX_TANSEN_API_URL',
-        metrics: emptyTansenMetrics(),
-      };
+      return fail('remote_misconfigured: set MELODEX_TANSEN_API_URL', this.apiKey);
     }
     if (!this.apiKey) {
-      return {
-        ok: false,
-        error: 'remote_misconfigured: set MELODEX_TANSEN_API_KEY',
-        metrics: emptyTansenMetrics(),
-      };
+      return fail('remote_misconfigured: set MELODEX_TANSEN_API_KEY', this.apiKey);
     }
 
     const controller = new AbortController();
@@ -72,29 +93,21 @@ export class RemoteTansenProvider implements TansenProvider {
       const body = asRecord(parsed);
 
       if (res.status === 401) {
-        return {
-          ok: false,
-          error: 'auth_failed',
-          metrics: emptyTansenMetrics(),
-        };
+        return fail('auth_failed', this.apiKey);
+      }
+      if (res.status === 503) {
+        const code =
+          (typeof body?.error === 'string' && body.error) || 'overloaded';
+        return fail(code, this.apiKey);
       }
       if (res.status === 504 || (typeof body?.error === 'string' && body.error === 'timeout')) {
-        return {
-          ok: false,
-          error: 'timeout',
-          metrics: emptyTansenMetrics({ inferenceMs: REMOTE_TIMEOUT_MS }),
-        };
+        return fail('timeout', this.apiKey, { inferenceMs: REMOTE_TIMEOUT_MS });
       }
       if (!res.ok || !body) {
         const err =
           (typeof body?.error === 'string' && body.error) ||
-          (typeof body?.message === 'string' && body.message) ||
           `http_${res.status}`;
-        return {
-          ok: false,
-          error: String(err),
-          metrics: emptyTansenMetrics(),
-        };
+        return fail(String(err), this.apiKey);
       }
 
       const metricsIn = asRecord(body.metrics) ?? {};
@@ -132,11 +145,16 @@ export class RemoteTansenProvider implements TansenProvider {
       return result;
     } catch (error) {
       const aborted = error instanceof Error && error.name === 'AbortError';
-      return {
-        ok: false,
-        error: aborted ? 'timeout' : error instanceof Error ? error.message : 'remote_error',
-        metrics: emptyTansenMetrics({ inferenceMs: aborted ? REMOTE_TIMEOUT_MS : 0 }),
-      };
+      if (aborted) {
+        return fail('timeout', this.apiKey, { inferenceMs: REMOTE_TIMEOUT_MS });
+      }
+      if (isNetworkFailure(error)) {
+        return fail('remote_unreachable', this.apiKey);
+      }
+      return fail(
+        error instanceof Error ? error.message : 'remote_error',
+        this.apiKey,
+      );
     } finally {
       clearTimeout(timer);
     }
