@@ -133,15 +133,35 @@ describe('Producer Brain resolve', () => {
     ).toBe(false);
   });
 
-  it('resolves Tansen released pack when present', () => {
+  it('resolves frozen Tansen v2 pack when present', () => {
     const prevT = process.env.MELODEX_TANSEN_CHECKPOINT;
     const prevP = process.env.MELODEX_PFM_CHECKPOINT;
     delete process.env.MELODEX_TANSEN_CHECKPOINT;
     delete process.env.MELODEX_PFM_CHECKPOINT;
     try {
       const result = resolveTansenCheckpointPath(ROOT);
+      const v2Safe = join(
+        ROOT,
+        'training',
+        'outputs',
+        'tansen',
+        'exp_real_v2_local_pitch',
+        'tansen-1.0.0.safetensors',
+      );
+      const v2Pt = join(
+        ROOT,
+        'training',
+        'outputs',
+        'tansen',
+        'exp_real_v2_local_pitch',
+        'tansen-1.0.0.pt',
+      );
       const released = join(ROOT, 'training', 'outputs', 'tansen', 'released', 'tansen-1.0.0.pt');
-      if (existsSync(released)) {
+      if (existsSync(v2Safe)) {
+        expect(result.path).toBe(v2Safe);
+      } else if (existsSync(v2Pt)) {
+        expect(result.path).toBe(v2Pt);
+      } else if (existsSync(released)) {
         expect(result.path).toBe(released);
       } else if (result.path) {
         expect(looksLikeTansenCheckpointPath(result.path) || result.path.includes('tansen')).toBe(

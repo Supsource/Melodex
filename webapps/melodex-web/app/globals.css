@@ -113,6 +113,7 @@
 
 html {
   color-scheme: dark;
+  overflow-x: hidden;
 }
 
 body {
@@ -121,6 +122,7 @@ body {
   font-family: var(--font-inter), system-ui, sans-serif;
   font-size: var(--mdx-text-base);
   line-height: 1.6;
+  overflow-x: hidden;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }

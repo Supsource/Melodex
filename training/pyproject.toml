@@ -30,6 +30,14 @@ tokenizers = ["tokenizers>=0.19"]
 dev = [
   "pytest>=8.0",
   "ruff>=0.4",
+  "fastapi>=0.115",
+  "httpx>=0.27",
+  "uvicorn>=0.30",
+]
+serve = [
+  "fastapi>=0.115",
+  "uvicorn[standard]>=0.30",
+  "httpx>=0.27",
 ]
 
 [project.scripts]
@@ -39,7 +47,7 @@ melodex-export-onnx = "export_onnx:main"
 melodex-generate-project = "generate_project:main"
 
 [tool.hatch.build.targets.wheel]
-packages = ["models", "datasets", "training", "evaluation", "export", "generation"]
+packages = ["models", "datasets", "training", "evaluation", "export", "generation", "inference"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
