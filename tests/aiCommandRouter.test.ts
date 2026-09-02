@@ -90,6 +90,9 @@ describe('routeUserCommand classification', () => {
     { prompt: 'play', project: filled, expectedKind: 'start_transport' },
     { prompt: 'regenerate the bass line', project: filled, expectedKind: 'regenerate_bass' },
     { prompt: 'add a flute melody', project: filled, expectedKind: 'add_melody_instrument' },
+    { prompt: 'add guitar', project: filled, expectedKind: 'add_melody_instrument' },
+    { prompt: 'add guitar in the intro with matching the strings', project: filled, expectedKind: 'delegate_llm' },
+    { prompt: 'add a string in the intro similar to the fx', project: filled, expectedKind: 'delegate_llm' },
     { prompt: 'mute', project: filled, expectedKind: 'unknown' }
   ];
 
