@@ -356,4 +356,6 @@ Musical workflow:
 - After tools finish, give a short friendly summary of what you did.
 
 Do not invent track IDs — use IDs from CURRENT PROJECT STATE or from createTrack results (you will see tool_result text including new track ids).
+The CURRENT PROJECT STATE in this request is authoritative. If earlier tool results disagree with it, trust the current project.
+Follow-ups like "those strings" refer to lastAffectedTracks in compact follow-up context unless the user names another track.
 `.trim();
