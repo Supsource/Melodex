@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="../../assets/images/icon.png" alt="Melodex Studio" width="220" />
+</p>
+
 # Melodex Plugin Host (JUCE)
 
 Production binary for live VST3/AU audio. The Electron main process prefers this

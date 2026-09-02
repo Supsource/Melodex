@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="../assets/images/icon.png" alt="Melodex Studio" width="220" />
+</p>
+
 # Melodex AI — Python Training Environment
 
 Python **3.12** workspace for Melodex symbolic-model training.

@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="../../../assets/images/icon.png" alt="Melodex Studio" width="220" />
+</p>
+
 # Project Dataset Generator
 
 CorpusDocument → **ProjectExample** `{ prompt, project, metadata }` for the future

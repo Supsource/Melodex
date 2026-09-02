@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="../../assets/images/icon.png" alt="Melodex Studio" width="220" />
+</p>
+
 # MIDI Transcription Service
 
 Python microservice for converting audio stems to MIDI note sequences using Spotify Basic Pitch.

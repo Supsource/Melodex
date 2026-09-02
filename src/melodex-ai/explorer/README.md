@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="../../../assets/images/icon.png" alt="Melodex Studio" width="220" />
+</p>
+
 # Melodex AI Corpus Explorer
 
 Internal **developer tooling** for inspecting `CorpusDocument`s before tokenization

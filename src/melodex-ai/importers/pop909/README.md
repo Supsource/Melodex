@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="../../../../assets/images/icon.png" alt="Melodex Studio" width="220" />
+</p>
+
 # POP909 Importer
 
 Imports the [POP909](https://github.com/music-x-lab/POP909-Dataset) dataset into Melodex AI `CorpusDocument`s.

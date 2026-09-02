@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="../../../assets/images/icon.png" alt="Melodex Studio" width="220" />
+</p>
+
 # Unified Music Corpus Builder
 
 Merges **MAESTRO**, **POP909**, and **Slakh2100** into one canonical Melodex AI

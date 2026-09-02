@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="../../../../assets/images/icon.png" alt="Melodex Studio" width="220" />
+</p>
+
 # Slakh2100 Importer
 
 Imports [Slakh2100](http://www.slakh.com/) into Melodex AI `CorpusDocument`s as
