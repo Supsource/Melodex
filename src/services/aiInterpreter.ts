@@ -15,6 +15,15 @@ import type {
 import { isEditingPrompt, isExplicitNewSongPrompt } from '../musicEngine/actionValidator';
 import { validateAndExpandMusicPlansActions } from './musicPlan';
 import {
+  applyFollowUpIntent,
+  extractCurrentUserRequest,
+  type FollowUpContext,
+} from './chatSession';
+import {
+  contextualIntentToAction,
+  parseContextualEditIntent,
+} from './musicalEditContext';
+import {
   humanizeLabel,
   normalizeInstrumentActionParameters,
   resolveTrackReferenceFromParameters,
@@ -132,6 +141,11 @@ CORRECT sketch (energetic genre with lead — only when intent needs it):
 Same shape, but tracks may include { "type": "melody", "presence": "chorus hook", "target": "chord tones" }.
 
 Follow-up edits: use modify_section, adjust_track, add_instrument etc. Preserve musicPlan-derived harmony unless user asks for new chords.
+Contextual edits (do NOT invent MIDI notes or chord lists from the current project):
+- When the user asks to add an instrument that matches / follows / complements an existing part, use add_instrument with:
+  parameters.section (intro|verse|chorus|...), parameters.referenceTrack (e.g. "strings"), parameters.relationship ("match"|"follow"|"complement"), parameters.preserveUnrelated true.
+- Example: "add guitar in the intro with matching the strings" → add_instrument { trackType: "guitar", section: "intro", referenceTrack: "strings", relationship: "match", preserveUnrelated: true }.
+- Never output raw MIDI. The studio resolves current notes and generates the new part.
 
 Action rules:
 - Use add_instrument when the user explicitly requests a specific instrument.
@@ -164,6 +178,7 @@ Action rules:
   - velocityProfile: { drums: [0.88, 0.72, 0.58], chords: [0.62, 0.56, 0.5], bass: [0.74, 0.6] }
   - melodyIdea: "short descending motif with warm syncopation"
 - For follow-up edits, target existing sections and tracks with specific musical changes, not generic statements.
+- Compact FOLLOW_UP_CONTEXT (lastAffectedTracks + recentTurns) is structured, not a chat dump. Pronouns like "those strings" refer to lastAffectedTracks unless the user names another track. The current project JSON is authoritative over earlier chat.
 - For follow-up edits on an existing project, preserve the current BPM, key, chord progression, and arrangement unless the user explicitly asks to change them.
 - For prompts like "add more drums", increase drumComplexity, noteDensity, intensity, kick variation, hat subdivision, and ghost notes instead of returning a vague instruction.
 - For prompts like "add a beat drop in the chorus", prefer modify_section with section=chorus and drop=true.
@@ -1281,7 +1296,11 @@ const PROVIDERS: ProviderDefinition[] = [
   }
 ];
 
-export async function interpretPrompt(prompt: string, currentProject: MusicProject): Promise<AIResponse> {
+export async function interpretPrompt(
+  prompt: string,
+  currentProject: MusicProject,
+  followUp?: FollowUpContext
+): Promise<AIResponse> {
   const errors: string[] = [];
   let availableProviderCount = 0;
 
@@ -1294,7 +1313,7 @@ export async function interpretPrompt(prompt: string, currentProject: MusicProje
 
     try {
       const { response } = await provider.run(prompt, currentProject);
-      return enforceInstrumentIntent(prompt, currentProject, response);
+      return finalizeInterpreterIntent(prompt, currentProject, followUp, response);
     } catch (error) {
       errors.push(`${provider.name} failed: ${error instanceof Error ? error.message : 'Unknown error.'}`);
     }
@@ -1305,7 +1324,55 @@ export async function interpretPrompt(prompt: string, currentProject: MusicProje
   }
 
   console.warn('[AI Interpreter] All LLM providers failed or no keys — using deterministic fallback composition:', errors.join(' | '));
-  return buildDeterministicFallback(prompt, currentProject);
+  return finalizeInterpreterIntent(
+    prompt,
+    currentProject,
+    followUp,
+    buildDeterministicFallback(prompt, currentProject)
+  );
+}
+
+function finalizeInterpreterIntent(
+  prompt: string,
+  currentProject: MusicProject,
+  followUp: FollowUpContext | undefined,
+  response: AIResponse
+): AIResponse {
+  const currentRequest = extractCurrentUserRequest(prompt);
+  const contextual = applyContextualIntent(currentRequest, currentProject, response);
+  const withIntent = enforceInstrumentIntent(currentRequest, currentProject, contextual);
+  if (!followUp) {
+    return withIntent;
+  }
+  return applyFollowUpIntent(prompt, currentProject, followUp, withIntent);
+}
+
+export function applyContextualIntent(prompt: string, currentProject: MusicProject, response: AIResponse): AIResponse {
+  const currentRequest = extractCurrentUserRequest(prompt);
+  const intent = parseContextualEditIntent(currentRequest);
+  if (!intent || currentProject.tracks.length === 0) {
+    return response;
+  }
+  const contextualAction = contextualIntentToAction(intent);
+  const existing = response.actions.find((action) => action.type === 'add_instrument');
+  if (existing) {
+    existing.parameters = {
+      ...existing.parameters,
+      ...contextualAction.parameters,
+    };
+    return {
+      ...response,
+      actions: response.actions.filter((action) => action.type !== 'create_song'),
+      explanation: response.explanation || `Adding ${intent.instrument} in ${intent.section ?? 'the target section'} to ${intent.relationship} the ${intent.referenceTrack}.`,
+    };
+  }
+  return {
+    ...response,
+    actions: [contextualAction],
+    affectedTracks: [intent.instrument, intent.referenceTrack],
+    changes: [`Add ${intent.instrument} in ${intent.section ?? 'section'} matching ${intent.referenceTrack}`],
+    explanation: `Adding ${intent.instrument} in the ${intent.section ?? 'target section'} to ${intent.relationship} the ${intent.referenceTrack}.`,
+  };
 }
 
 interface MusicPlanStructure {
