@@ -15,6 +15,7 @@ import {
   generateClipsForProjectTrack,
 } from '../core-music/bridge/generationService';
 import type { MusicPlanCompileInput, ExistingTrackRef } from '../core-music/bridge/compileMusicPlan';
+import type { ContextualGenerationInput } from './musicalEditContext';
 import { buildSongIntent } from '../core-music/song-brain/SongBrain';
 import type { SongIntent, GenNote } from '../core-music/types';
 import { deterministicInt } from '../core-music/prng';
@@ -35,6 +36,7 @@ export interface GenerateMidiOptions {
   generationToken?: string;
   targetSections?: string[];
   musicPlan?: MusicPlanCompileInput;
+  contextualInput?: ContextualGenerationInput;
 }
 
 function resolveStyle(project: MusicProject): MusicStyle {
@@ -206,6 +208,16 @@ export function generateAddedInstrumentClips(
       },
       ...(densityMultiplier !== undefined ? { densityMultiplier } : {}),
       seed: options.generationToken ?? `${track.id}:${section.id}`,
+      ...(options.contextualInput && options.contextualInput.targetSection.id === section.id
+        ? { contextualInput: options.contextualInput }
+        : options.contextualInput
+          ? { contextualInput: { ...options.contextualInput, targetSection: {
+              id: section.id,
+              type: section.type,
+              startBar: section.startBar,
+              length: section.length,
+            } } }
+          : {}),
     });
 
     for (const genClip of generated) {
