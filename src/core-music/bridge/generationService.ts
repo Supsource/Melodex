@@ -9,12 +9,14 @@ import { createGenToken } from '../prng';
 import { applySectionHumanization } from '../humanization/Microtiming';
 import { generateDrumTrack } from '../rhythm/GrooveEngine';
 import { generateBassLine } from '../generator/BassLine';
-import { generateChordVoicing } from '../generator/ChordVoicer';
+import { generateChordVoicing, type ChordVoicingOptions, type ChordVoicingStyle } from '../generator/ChordVoicer';
+import type { ContextualGenerationInput } from '../../services/musicalEditContext';
+import { noteSignature } from '../../services/musicalEditContext';
 import { generateTexturePad } from '../generator/TexturePad';
 import { generateSectionPhrases, buildMotifSignature, phrasesToNotes } from '../melody/MelodyArchitect';
 import type { SongIntent, GenNote, GenClip, GenSong, SectionHarmonyPlan } from '../types';
 import type { SectionIntent, InstrumentRole } from '../types/song';
-import type { TrackType } from '../../common/types';
+import { PPQ, type TrackType } from '../../common/types';
 
 export type GenerationRole = InstrumentRole['role'];
 
@@ -59,6 +61,7 @@ export interface GenerateClipsForProjectTrackParams {
   section: { id: string; type: string; startBar: number; length: number };
   densityMultiplier?: number;
   seed?: string | number;
+  contextualInput?: ContextualGenerationInput;
 }
 
 function resolveIntentSection(
@@ -75,15 +78,20 @@ function resolveIntentSection(
 /** Generate MIDI clips for an existing project track/section using the core-music pipeline. */
 export function generateClipsForProjectTrack(params: GenerateClipsForProjectTrackParams): GenClip[] {
   const token = createGenToken(String(params.seed ?? `${params.track.id}:${params.section.id}`));
-  const intentSection = resolveIntentSection(params.intent, params.section);
+  const ctx = params.contextualInput;
+  const workingIntent = ctx ? cloneIntentForContext(params.intent, ctx) : params.intent;
+  const intentSection = resolveIntentSection(workingIntent, params.section);
   if (!intentSection) {
     return [];
   }
 
-  const harmonicPlans = buildFullSongHarmonicPlan(params.intent, token);
-  const harmonicPlan = harmonicPlans.find((plan) => plan.sectionId === intentSection.id) ?? harmonicPlans[0];
+  const harmonicPlans = buildFullSongHarmonicPlan(workingIntent, token);
+  let harmonicPlan = harmonicPlans.find((plan) => plan.sectionId === intentSection.id) ?? harmonicPlans[0];
   if (!harmonicPlan) {
     return [];
+  }
+  if (ctx) {
+    harmonicPlan = applyContextualHarmony(harmonicPlan, ctx, intentSection.length);
   }
 
   const role = trackTypeToGenerationRole(params.track.type);
@@ -93,16 +101,41 @@ export function generateClipsForProjectTrack(params: GenerateClipsForProjectTrac
     type: params.section.type as SectionIntent['type'],
     startBar: params.section.startBar,
     length: params.section.length,
+    energy: ctx ? contextualSectionEnergy(intentSection.energy, ctx) : intentSection.energy,
   };
 
   const generationTrack = {
     id: params.track.id,
     channel: 0,
-    octave: role === 'bass' ? 2 : role === 'melody' ? 4 : 3,
-    densityMultiplier: params.densityMultiplier ?? 1,
+    octave: ctx ? octaveFromRegister(ctx.register.median, role) : role === 'bass' ? 2 : role === 'melody' ? 4 : 3,
+    densityMultiplier: params.densityMultiplier ?? (ctx ? densityMultiplierFromContext(ctx) : 1),
   };
 
-  let notes = generateNotesForRole(role, generationSection, params.intent, harmonicPlan, generationTrack, token);
+  const voicingOptions = ctx ? voicingOptionsFromContext(ctx) : undefined;
+  let notes = generateNotesForRole(
+    role,
+    generationSection,
+    workingIntent,
+    harmonicPlan,
+    generationTrack,
+    token,
+    voicingOptions
+  );
+  if (ctx && notes.length > 0 && isCopyOfReference(notes, ctx)) {
+    const retryOptions: ChordVoicingOptions = {
+      ...voicingOptions,
+      voicingStyle: voicingOptions?.voicingStyle === 'broken' ? 'rhythmic' : 'broken',
+    };
+    notes = generateNotesForRole(
+      role,
+      generationSection,
+      workingIntent,
+      harmonicPlan,
+      generationTrack,
+      `${token}:vary`,
+      retryOptions
+    );
+  }
   if (notes.length === 0) {
     return [];
   }
@@ -271,7 +304,8 @@ function generateNotesForRole(
   intent: SongIntent,
   harmonicPlan: SectionHarmonyPlan,
   track: { id: string; channel: number; octave: number; densityMultiplier: number },
-  token: string
+  token: string,
+  voicingOptions?: ChordVoicingOptions
 ): GenNote[] {
   switch (role) {
     case 'rhythm':
@@ -286,7 +320,15 @@ function generateNotesForRole(
       );
     case 'harmony':
       return notesToGenNotes(
-        generateChordVoicing(section.length, section.energy, harmonicPlan, intent, track.octave, `${token}:chords-${section.id}`),
+        generateChordVoicing(
+          section.length,
+          section.energy,
+          harmonicPlan,
+          intent,
+          track.octave,
+          `${token}:chords-${section.id}`,
+          voicingOptions
+        ),
         track.channel, `${token}:chords-${section.id}`
       );
     case 'melody': {
@@ -325,6 +367,157 @@ function generateNotesForRole(
     default:
       return [];
   }
+}
+
+function cloneIntentForContext(intent: SongIntent, ctx: ContextualGenerationInput): SongIntent {
+  const clone: SongIntent = {
+    ...intent,
+    sections: intent.sections.map((section) => ({ ...section })),
+  };
+  if (ctx.harmony.kind === 'explicit' && ctx.harmony.symbols.length > 0) {
+    clone.explicitProgression = [...ctx.harmony.symbols];
+    delete clone.harmonyFallbackReason;
+  }
+  return clone;
+}
+
+function applyContextualHarmony(
+  plan: SectionHarmonyPlan,
+  ctx: ContextualGenerationInput,
+  bars: number
+): SectionHarmonyPlan {
+  if (ctx.harmony.kind !== 'constraint') {
+    return plan;
+  }
+  const chords = [...plan.progression.chords];
+  const gestureBars = new Set((ctx.gesture?.events ?? []).map((event) => event.barIndex));
+  for (let bar = 0; bar < bars; bar++) {
+    const pcs = ctx.harmony.pitchClassesByBar[bar];
+    if (!pcs || pcs.length === 0) {
+      continue;
+    }
+    if (ctx.relationship === 'match' && gestureBars.size > 0 && !gestureBars.has(bar)) {
+      continue;
+    }
+    const existing = chords[bar];
+    chords[bar] = {
+      bar,
+      chord: 'constraint',
+      rootMidi: existing?.rootMidi ?? (pcs[0]! + 48),
+      quality: existing?.quality ?? 'maj',
+      chordNotes: pitchClassesToChordNotes(pcs, ctx.register.median),
+      tension: existing?.tension ?? 0.3,
+    };
+  }
+  return {
+    ...plan,
+    progression: {
+      ...plan.progression,
+      chords,
+    },
+  };
+}
+
+function pitchClassesToChordNotes(pcs: number[], registerCenter: number): number[] {
+  return [...pcs]
+    .sort((a, b) => a - b)
+    .map((pc) => {
+      const baseOctave = Math.round((registerCenter - pc) / 12);
+      const candidate = pc + baseOctave * 12;
+      if (Math.abs(candidate - registerCenter) <= 6) {
+        return candidate;
+      }
+      const down = candidate - 12;
+      const up = candidate + 12;
+      return Math.abs(down - registerCenter) < Math.abs(up - registerCenter) ? down : up;
+    })
+    .filter((pitch) => pitch >= 36 && pitch <= 96);
+}
+
+function contextualSectionEnergy(base: number, ctx: ContextualGenerationInput): number {
+  const fromVelocity = Math.max(0.2, Math.min(0.9, ctx.velocity.mean / 127));
+  const fromDensity = Math.max(0.2, Math.min(0.9, ctx.density.notesPerBar / 6));
+  return Math.max(0.2, Math.min(0.92, (base + fromVelocity + fromDensity) / 3));
+}
+
+function octaveFromRegister(medianPitch: number, role: GenerationRole): number {
+  if (role === 'bass') return 2;
+  const octave = Math.round(medianPitch / 12) - 2;
+  return Math.max(2, Math.min(5, octave));
+}
+
+function densityMultiplierFromContext(ctx: ContextualGenerationInput): number {
+  return Math.max(0.45, Math.min(1.6, ctx.density.notesPerBar / 4));
+}
+
+function voicingOptionsFromContext(ctx: ContextualGenerationInput): ChordVoicingOptions {
+  const options: ChordVoicingOptions = {
+    voicingStyle: styleFromContext(ctx),
+    velocityScale: Math.max(0.55, Math.min(1.25, ctx.velocity.mean / 90)),
+    registerCenter: ctx.register.median,
+    toneCount: Math.max(2, Math.min(5, Math.round(ctx.density.notesPerBar / 1.4))),
+  };
+  if (ctx.relationship === 'match' && ctx.gesture && ctx.gesture.events.length > 0) {
+    options.matchGesture = { events: ctx.gesture.events };
+    const maxHint = Math.max(1, ...ctx.gesture.events.map((event) => event.toneHint));
+    options.toneCount = Math.max(2, Math.min(4, maxHint + 1));
+    return options;
+  }
+  const pattern = rhythmPatternFromOnsets(ctx);
+  if (pattern) {
+    options.rhythmPattern = pattern;
+  }
+  return options;
+}
+
+function styleFromContext(ctx: ContextualGenerationInput): ChordVoicingStyle {
+  if (ctx.phraseHints && ctx.phraseHints.intervals.some((interval) => Math.abs(interval) >= 3)) {
+    return ctx.density.notesPerBar > 4 ? 'arpeggio' : 'broken';
+  }
+  if (ctx.rhythmProfile.medianIOI >= 2 || ctx.density.notesPerBar < 2) {
+    return 'sustained';
+  }
+  if (ctx.rhythmProfile.medianIOI >= 1) {
+    return 'block';
+  }
+  if (ctx.density.notesPerBar >= 8) {
+    return 'rhythmic';
+  }
+  return 'broken';
+}
+
+function rhythmPatternFromOnsets(ctx: ContextualGenerationInput): ChordVoicingOptions['rhythmPattern'] {
+  const attacks = [...new Set(ctx.rhythmProfile.onsetBeats.map((beat) => {
+    const inBar = ((beat % 4) + 4) % 4;
+    return Math.round(inBar * 4) / 4;
+  }))].sort((a, b) => a - b);
+  if (attacks.length < 1) {
+    return undefined;
+  }
+  const durations = attacks.map((attack, index) => {
+    const next = attacks[index + 1] ?? attack + 1;
+    return Math.max(0.2, Math.min(2, next - attack));
+  });
+  const vel = Math.max(0.4, Math.min(0.85, ctx.velocity.mean / 127));
+  return {
+    attacks,
+    durations,
+    velocities: attacks.map(() => vel),
+  };
+}
+
+function isCopyOfReference(notes: GenNote[], ctx: ContextualGenerationInput): boolean {
+  if (ctx.reference.notes.length === 0) {
+    return false;
+  }
+  const generatedSig = noteSignature(notes.map((note) => ({ pitch: note.pitch, startBeat: note.startBeat })));
+  const referenceSig = noteSignature(
+    ctx.reference.notes.map((note) => ({
+      pitch: note.pitch,
+      startBeat: note.startTick / PPQ,
+    }))
+  );
+  return generatedSig === referenceSig && generatedSig.length > 0;
 }
 
 /**

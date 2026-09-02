@@ -7,6 +7,14 @@ import { cleanupProjectTracks, getTrackClips, setTrackClips, syncProjectTracks }
 import type { ArrangementSection, AudioInstrumentId, JsonValue, MusicAction, MusicProject, MusicStyle, Section, Track, TrackMidiData, TrackType } from '../common/types';
 import { applyMidiPatchWithStats, ensureArrangement, generateAddedInstrumentClips, generateMidiPatch, generateProjectMidi } from './midiGenerator';
 import {
+  contextualEditError,
+  isContextualAddAction,
+  resolveMusicalEditContext,
+  toContextualGenerationInput,
+  validateContextualEdit,
+  type ContextualGenerationInput,
+} from './musicalEditContext';
+import {
   humanizeLabel,
   inferTrackRole,
   normalizeTrackType,
@@ -841,6 +849,44 @@ function createDefaultTrack(type: TrackType = 'other', style: MusicStyle = 'lofi
   };
 }
 
+function nextUniqueTrackName(project: MusicProject, baseName: string): string {
+  const used = new Set(project.tracks.map((track) => track.name.toLowerCase()));
+  const trimmed = baseName.trim() || 'Track';
+  if (!used.has(trimmed.toLowerCase())) {
+    return trimmed;
+  }
+  let suffix = 2;
+  while (used.has(`${trimmed} ${suffix}`.toLowerCase())) {
+    suffix += 1;
+  }
+  return `${trimmed} ${suffix}`;
+}
+
+/** Contextual add only: always a new layer. Never call ensureTrack / createTrackWithName. */
+function allocateNewInstrumentTrack(
+  project: MusicProject,
+  type: TrackType,
+  name: string,
+  style: MusicStyle
+): Track {
+  const baseTrack = createDefaultTrack(type, style);
+  const newTrack: Track = {
+    ...baseTrack,
+    id: crypto.randomUUID(),
+    name: nextUniqueTrackName(project, name),
+    type,
+    clips: [],
+    userCreated: false,
+    midiData: {
+      ...baseTrack.midiData,
+      clips: [],
+    },
+  };
+
+  project.tracks = [...project.tracks, newTrack];
+  return newTrack;
+}
+
 function createTrackWithName(
   project: MusicProject,
   type: TrackType,
@@ -1614,7 +1660,10 @@ function resolveEditTracks(
 
   if (trackRef !== undefined) {
     if (edit.type === 'add_instrument' || edit.type === 'adjust_track') {
-      return [ensureTrack(project, trackRef, projectState.style)];
+      const namedTarget = edit.type === 'adjust_track'
+        ? (parameters.trackName ?? parameters.trackType ?? parameters.instrument)
+        : trackRef;
+      return [ensureTrack(project, namedTarget, projectState.style)];
     }
 
     const track = findTrack(project, trackRef);
@@ -1751,6 +1800,43 @@ function applyPendingEdits(
   return nextProject;
 }
 
+function applyAdjustTrackMixPatches(project: MusicProject, actions: MusicAction[]): MusicProject {
+  let nextProject = project;
+  for (const action of actions) {
+    if (action.type !== 'adjust_track') {
+      continue;
+    }
+    const parameters = action.parameters;
+    const trackName = typeof parameters.trackName === 'string' ? parameters.trackName : undefined;
+    if (!trackName) {
+      continue;
+    }
+    const index = nextProject.tracks.findIndex((track) => track.name === trackName);
+    if (index < 0) {
+      continue;
+    }
+    let track = nextProject.tracks[index]!;
+    if (typeof parameters.volume === 'number') {
+      track = { ...track, volume: parameters.volume };
+    }
+    if (typeof parameters.velocityScale === 'number') {
+      const scale = parameters.velocityScale;
+      const clips = getTrackClips(track).map((clip) => ({
+        ...clip,
+        notes: clip.notes.map((note) => ({
+          ...note,
+          velocity: Math.max(1, Math.min(127, Math.round(note.velocity * scale))),
+        })),
+      }));
+      track = setTrackClips(track, clips);
+    }
+    const tracks = [...nextProject.tracks];
+    tracks[index] = track;
+    nextProject = { ...nextProject, tracks };
+  }
+  return nextProject;
+}
+
 export function applyActionsToProject(
   project: MusicProject,
   actions: MusicAction[],
@@ -1768,7 +1854,11 @@ export function applyActionsToProject(
   const targetTrackIds = new Set<string>();
   const targetSections = new Set<ArrangementSection>();
   const pendingEdits: PendingEditAction[] = [];
-  const addInstrumentTargets: Array<{ trackId: string; sections: Section[] }> = [];
+  const addInstrumentTargets: Array<{
+    trackId: string;
+    sections: Section[];
+    contextualInput?: ContextualGenerationInput;
+  }> = [];
   let regenerateAll = false;
   let projectState = stateFromProject(nextProject);
   const beforeDrumTrack = findTrack(project, 'drums');
@@ -2000,26 +2090,53 @@ export function applyActionsToProject(
       }
       case 'add_instrument': {
         const resolved = resolveTrackReferenceFromParameters(parameters);
-        const track = ensureTrack(
-          nextProject,
-          parameters.trackType ?? parameters.instrument ?? parameters.trackName,
-          projectState.style,
-          resolved.displayName
-        );
-        if (typeof parameters.trackName === 'string' && parameters.trackName.trim().length > 0) {
-          track.name = parameters.trackName;
-        } else if (resolved.displayName) {
-          track.name = resolved.displayName;
+        const requestedName =
+          typeof parameters.trackName === 'string' && parameters.trackName.trim().length > 0
+            ? parameters.trackName.trim()
+            : resolved.displayName;
+        const track = isContextualAddAction(action)
+          ? allocateNewInstrumentTrack(
+              nextProject,
+              resolved.trackType,
+              requestedName ?? humanizeLabel(resolved.trackType),
+              projectState.style
+            )
+          : ensureTrack(
+              nextProject,
+              parameters.trackType ?? parameters.instrument ?? parameters.trackName,
+              projectState.style,
+              resolved.displayName
+            );
+        if (!isContextualAddAction(action)) {
+          if (typeof parameters.trackName === 'string' && parameters.trackName.trim().length > 0) {
+            track.name = parameters.trackName;
+          } else if (resolved.displayName) {
+            track.name = resolved.displayName;
+          }
         }
         if (resolved.instrumentHint && !track.instrumentId) {
           track.instrumentId = resolved.instrumentHint as AudioInstrumentId;
         }
         const trackState = applyActionToState(stateFromTrack(track, projectState), parameters, track.type);
         persistStateIntoTrack(track, trackState);
-        addInstrumentTargets.push({
-          trackId: track.id,
-          sections: resolveEditSections(nextProject, parameters),
-        });
+        const sections = resolveEditSections(nextProject, parameters);
+        const target: {
+          trackId: string;
+          sections: Section[];
+          contextualInput?: ContextualGenerationInput;
+        } = { trackId: track.id, sections };
+        if (isContextualAddAction(action)) {
+          const resolvedContext = resolveMusicalEditContext(project, parameters);
+          if (!resolvedContext.ok) {
+            throw new Error(resolvedContext.error);
+          }
+          const primarySection = resolvedContext.context.targetSections[0] ?? sections[0];
+          if (primarySection) {
+            target.sections = resolvedContext.context.targetSections;
+            target.contextualInput = toContextualGenerationInput(resolvedContext.context, primarySection);
+          }
+        }
+        addInstrumentTargets.push(target);
         break;
       }
       case 'modify_section': {
@@ -2035,7 +2152,7 @@ export function applyActionsToProject(
         break;
       }
       case 'adjust_track': {
-        const track = ensureTrack(nextProject, parameters.trackType ?? parameters.trackName, projectState.style);
+        const track = ensureTrack(nextProject, parameters.trackName ?? parameters.trackType, projectState.style);
         const trackState = applyActionToState(stateFromTrack(track, projectState), parameters, track.type);
         persistStateIntoTrack(track, trackState);
         pendingEdits.push({
@@ -2119,12 +2236,59 @@ export function applyActionsToProject(
       instrumentProject,
       track,
       target.sections,
-      generationOptions
+      {
+        ...generationOptions,
+        ...(target.contextualInput ? { contextualInput: target.contextualInput } : {}),
+      }
     );
+    if (target.contextualInput) {
+      const report = validateContextualEdit(
+        project,
+        instrumentProject,
+        {
+          relationship: target.contextualInput.relationship,
+          targetSections: target.sections,
+          reference: target.contextualInput.reference,
+          harmony: target.contextualInput.harmony,
+          rhythmProfile: target.contextualInput.rhythmProfile,
+          density: target.contextualInput.density,
+          register: target.contextualInput.register,
+          velocity: target.contextualInput.velocity,
+          ...(target.contextualInput.phraseHints
+            ? { phraseHints: target.contextualInput.phraseHints }
+            : {}),
+          constraints: target.contextualInput.constraints,
+        },
+        track.id
+      );
+      instrumentProject = {
+        ...instrumentProject,
+        metadata: {
+          ...instrumentProject.metadata,
+          contextualEditReport: {
+            section: report.section.status,
+            reference: report.reference.status,
+            harmony: report.harmony.status,
+            rhythm: report.rhythm.status,
+            density: report.density.status,
+            register: report.register.status,
+            dynamics: report.dynamics.status,
+            novelty: report.novelty.status,
+            preservation: report.preservation.status,
+          } as unknown as JsonValue,
+        },
+      };
+      if (report.hardFail) {
+        throw contextualEditError(report);
+      }
+    }
   }
 
   const editedProject = applyPendingEdits(instrumentProject, pendingEdits, projectState);
-  const generatedProject = cleanupProjectTracks(syncProjectTracks(editedProject));
+  const generatedProject = applyAdjustTrackMixPatches(
+    cleanupProjectTracks(syncProjectTracks(editedProject)),
+    actions
+  );
 
   for (const tr of generatedProject.tracks) {
     if (

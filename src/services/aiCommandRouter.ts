@@ -5,6 +5,7 @@
 
 import { GM_MELODIC_INSTRUMENTS } from '@common/instruments';
 import type { ArrangementSection, MusicProject, TrackType } from '@common/types';
+import { looksLikeContextualMusicalEdit } from './musicalEditContext';
 
 const BPM_REGEX = /\b(\d{2,3})\s*bpm\b/i;
 const BPM_SET_REGEX = /\b(?:bpm|tempo)\s*(?:to|=|:)?\s*(\d{2,3})\b/i;
@@ -234,6 +235,10 @@ export function routeUserCommand(text: string, project: MusicProject | null): Ro
   }
 
   if (/\badd\b/.test(t) && !project?.tracks.length) {
+    return { kind: 'delegate_llm' };
+  }
+
+  if (looksLikeContextualMusicalEdit(text)) {
     return { kind: 'delegate_llm' };
   }
 

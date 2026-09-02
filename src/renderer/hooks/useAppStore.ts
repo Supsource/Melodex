@@ -34,7 +34,19 @@ import type {
 import { buildPromptWithWebResults, parseAtWebDirective } from '@common/webSearchTrigger';
 import { getDesktopApi, hasElectronBridge } from '@/lib/ipc';
 import { audioEngine } from '@/services/audioEngine';
-import { copilotCapabilityHint, routeUserCommand } from '../../services/aiCommandRouter';
+import { routeUserCommand } from '../../services/aiCommandRouter';
+import { looksLikeContextualMusicalEdit } from '../../services/musicalEditContext';
+import {
+  applyFollowUpIntent,
+  assistantFailureContent,
+  buildFollowUpContext,
+  changedTrackNames,
+  cloneProjectSnapshot,
+  composeInterpreterUserPrompt,
+  looksLikeSofterFollowUp,
+  resolveFollowUpTrackName,
+  restoreProjectFromSnapshot,
+} from '../../services/chatSession';
 import { runLocalAiCommand } from '../../services/aiLocalCommandRunner';
 import { createProject, executeAIPlan } from '../../services/aiPlan';
 import { tryGenerateSongViaPfm } from '../../services/projectFoundationGeneration';
@@ -171,6 +183,10 @@ interface AppState {
 const DEFAULT_TRACK_COLORS = TRACK_COLORS;
 
 let copilotAnthropicMessages: CopilotApiMessage[] = [];
+
+function resetCopilotConversation(): void {
+  copilotAnthropicMessages = [];
+}
 
 const INITIAL_MESSAGES: ChatMessage[] = [
   {
@@ -860,6 +876,7 @@ async function tryAnthropicCopilotWithTools(
           role: 'assistant',
           content: fullExplanation || 'Done.',
           createdAt: new Date().toISOString(),
+          affectedTracks: changedTrackNames(snapshot, projectAfter),
           ...(allToolCards.length > 0 ? { copilotToolCards: [...allToolCards] } : {}),
           ...(diffLines.length > 0 ? { projectDiffSummary: diffLines } : {})
         }
@@ -870,7 +887,7 @@ async function tryAnthropicCopilotWithTools(
       lastAIResponse: {
         actions: [],
         affectedBars: [],
-        affectedTracks: [],
+        affectedTracks: changedTrackNames(snapshot, projectAfter),
         changes: [],
         explanation: fullExplanation || 'Done.',
         provider: 'anthropic',
@@ -949,14 +966,27 @@ async function executePrompt(prompt: string): Promise<void> {
     if (!snapshot) {
       throw new Error('No project state after ensureProject.');
     }
-    snapshotForUndo = snapshot;
+    snapshotForUndo = cloneProjectSnapshot(snapshot);
+
+    const followUp = buildFollowUpContext(nextMessages, prompt);
+    const resolvedFollowUpTrack = resolveFollowUpTrackName(
+      prompt,
+      snapshot,
+      followUp.lastAffectedTracks
+    );
+    const skipCopilotForResolvedFollowUp = Boolean(
+      resolvedFollowUpTrack && looksLikeSofterFollowUp(prompt)
+    );
 
     const route = routeUserCommand(prompt, snapshot);
 
     if (route.kind === 'unknown') {
       useTimelineStore.getState().clearAiHighlight();
       useAppStore.setState({
-        messages: [...nextMessages, createMessage('assistant', copilotCapabilityHint())],
+        messages: [...nextMessages, createMessage(
+          'assistant',
+          "I couldn't match that to a studio command. Try describing a song to create, or a specific edit such as adding an instrument."
+        )],
         generationStage: 'ready',
         statusLine: 'Try one of the suggested commands, or describe a full song to create.'
       });
@@ -1010,6 +1040,9 @@ async function executePrompt(prompt: string): Promise<void> {
         return;
       } catch (localErr) {
         useTimelineStore.getState().clearAiHighlight();
+        if (snapshotForUndo !== null) {
+          await useAppStore.getState().setCurrentProject(restoreProjectFromSnapshot(snapshotForUndo));
+        }
         const msg = localErr instanceof Error ? localErr.message : 'Command failed.';
         const retryable = route.kind === 'regenerate_bass' || route.kind === 'add_melody_instrument';
         let failedTrackName: string | undefined;
@@ -1039,7 +1072,7 @@ async function executePrompt(prompt: string): Promise<void> {
             {
               id: crypto.randomUUID(),
               role: 'assistant',
-              content: copilotCapabilityHint(),
+              content: assistantFailureContent(msg),
               createdAt: new Date().toISOString(),
               copilotError
             }
@@ -1050,9 +1083,18 @@ async function executePrompt(prompt: string): Promise<void> {
       }
     }
 
-    if (route.kind === 'delegate_llm') {
+    if (
+      route.kind === 'delegate_llm' &&
+      !looksLikeContextualMusicalEdit(prompt) &&
+      !skipCopilotForResolvedFollowUp
+    ) {
       useTimelineStore.getState().beginAiHighlight();
-      const copilotHandled = await tryAnthropicCopilotWithTools(prompt, snapshot, nextMessages, augmentedPromptForLlm);
+      const copilotHandled = await tryAnthropicCopilotWithTools(
+        prompt,
+        snapshot,
+        nextMessages,
+        composeInterpreterUserPrompt(augmentedPromptForLlm, followUp)
+      );
       if (copilotHandled) {
         useTimelineStore.getState().endAiHighlight();
         return;
@@ -1060,12 +1102,20 @@ async function executePrompt(prompt: string): Promise<void> {
       useTimelineStore.getState().clearAiHighlight();
     }
 
-    const interpretation = await api.ai.interpretPrompt(augmentedPromptForLlm, project);
+    const liveProject = useAppStore.getState().currentProject ?? snapshot;
+    project = liveProject;
+
+    const interpretation = await api.ai.interpretPrompt(
+      composeInterpreterUserPrompt(augmentedPromptForLlm, followUp),
+      liveProject
+    );
 
     if (!interpretation.success || interpretation.data === null) {
       projectHistory.discardLastUndoPointIfUnchanged();
       throw new Error(interpretation.error ?? interpretation.message);
     }
+
+    interpretation.data = applyFollowUpIntent(prompt, liveProject, followUp, interpretation.data);
 
     useAppStore.setState({
       generationStage: 'applying',
@@ -1151,7 +1201,13 @@ async function executePrompt(prompt: string): Promise<void> {
         );
         useTimelineStore.getState().endAiHighlight();
 
-        const finalizedResponse = finalizeAIResponse(interpretation.data, project, rejectionNote);
+        const finalizedResponse = finalizeAIResponse({
+          ...interpretation.data,
+          affectedTracks: uniqueStrings([
+            ...interpretation.data.affectedTracks,
+            ...changedTrackNames(snapshot, project)
+          ])
+        }, project, rejectionNote);
         const diffLines = summarizeProjectDelta(snapshot, project);
         pushAssistantMessage(finalizedResponse, diffLines);
 
@@ -1218,7 +1274,13 @@ async function executePrompt(prompt: string): Promise<void> {
     );
     useTimelineStore.getState().endAiHighlight();
 
-    const finalizedResponse = finalizeAIResponse(interpretation.data, project, rejectionNote);
+    const finalizedResponse = finalizeAIResponse({
+      ...interpretation.data,
+      affectedTracks: uniqueStrings([
+        ...interpretation.data.affectedTracks,
+        ...changedTrackNames(snapshot, project)
+      ])
+    }, project, rejectionNote);
     const diffLines = summarizeProjectDelta(snapshot, project);
     pushAssistantMessage(finalizedResponse, diffLines);
 
@@ -1230,21 +1292,16 @@ async function executePrompt(prompt: string): Promise<void> {
     });
   } catch (error) {
     useTimelineStore.getState().clearAiHighlight();
-    const cur = useAppStore.getState().currentProject;
-    if (
-      snapshotForUndo !== null &&
-      cur !== null &&
-      JSON.stringify(snapshotForUndo) === JSON.stringify(cur)
-    ) {
+    if (snapshotForUndo !== null) {
+      await useAppStore.getState().setCurrentProject(restoreProjectFromSnapshot(snapshotForUndo));
       projectHistory.discardLastUndoPointIfUnchanged();
     }
 
     const errMsg = error instanceof Error ? error.message : 'Unknown error.';
-    const friendly = `${errMsg}\n\n${copilotCapabilityHint()}`;
 
     useAppStore.setState({
       generationStage: 'error',
-      messages: [...nextMessages, createMessage('assistant', friendly)],
+      messages: [...nextMessages, createMessage('assistant', assistantFailureContent(errMsg))],
       statusLine: errMsg
     });
   } finally {
@@ -1332,6 +1389,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       return;
     }
     await getDesktopApi().auth.logout();
+    resetCopilotConversation();
     set({
       messages: [...INITIAL_MESSAGES],
       draft: '',
@@ -1607,6 +1665,9 @@ export const useAppStore = create<AppState>((set, get) => ({
           : await api.project.saveProject(currentProject as MusicProject);
 
       if (result.success && result.data !== null) {
+        if (action === 'project:new' || action === 'project:open') {
+          resetCopilotConversation();
+        }
         await get().setCurrentProject(result.data);
         set({
           isDirty: false,
@@ -1631,6 +1692,15 @@ export const useAppStore = create<AppState>((set, get) => ({
       } else {
         set({
           statusLine: result.message
+        });
+      }
+
+      if (action === 'project:open' && result.success && result.data !== null) {
+        set({
+          messages: [...INITIAL_MESSAGES],
+          draft: '',
+          lastPrompt: null,
+          lastAIResponse: null
         });
       }
 
@@ -1711,11 +1781,9 @@ export const useAppStore = create<AppState>((set, get) => ({
         }
       }
     }
-    copilotAnthropicMessages = [];
     set({
       currentProject: structuredClone(normalizedProject) as MusicProject,
       selectedClipIds: new Set(),
-      messages: [...INITIAL_MESSAGES],
     });
     
     console.log('[AppStore] Final state verification:');

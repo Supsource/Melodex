@@ -182,6 +182,190 @@ function generateArpeggio(
 // Main chord voicing generator
 // ---------------------------------------------------------------------------
 
+export type ChordVoicingStyle = VoicingStyle;
+
+export interface ChordRhythmHint {
+  attacks: number[];
+  durations: number[];
+  velocities: number[];
+}
+
+export interface ChordVoicingOptions {
+  voicingStyle?: ChordVoicingStyle;
+  rhythmPattern?: ChordRhythmHint;
+  velocityScale?: number;
+  registerCenter?: number;
+  toneCount?: number;
+  matchGesture?: {
+    events: Array<{
+      barIndex: number;
+      beatInBar: number;
+      durationClass: 'staccato' | 'short' | 'medium' | 'hold';
+      intervalFromPrev: number;
+      contourPitch: number;
+      velocityNorm: number;
+      pc: number;
+      toneHint: number;
+    }>;
+  };
+}
+
+const DURATION_BEATS: Record<'staccato' | 'short' | 'medium' | 'hold', number> = {
+  staccato: 0.25,
+  short: 0.5,
+  medium: 1,
+  hold: 2,
+};
+
+function expandChordTones(chordNotes: number[], lo: number, hi: number): number[] {
+  const pcs = [...new Set(chordNotes.map((note) => ((note % 12) + 12) % 12))];
+  const pitches: number[] = [];
+  for (let midi = lo; midi <= hi; midi++) {
+    if (pcs.includes(((midi % 12) + 12) % 12)) {
+      pitches.push(midi);
+    }
+  }
+  return pitches;
+}
+
+function pickContourAnchor(
+  candidates: number[],
+  prevAnchor: number | undefined,
+  intervalFromPrev: number,
+  contourPitch: number,
+  registerCenter: number
+): number {
+  if (candidates.length === 0) {
+    return Math.max(36, Math.min(96, Math.round(registerCenter)));
+  }
+  if (prevAnchor === undefined) {
+    return candidates.reduce((best, pitch) =>
+      Math.abs(pitch - contourPitch) < Math.abs(best - contourPitch) ? pitch : best
+    );
+  }
+
+  const direction = intervalFromPrev >= 5 ? 1 : intervalFromPrev <= -5 ? -1 : 0;
+  if (direction === 0) {
+    return candidates.reduce((best, pitch) =>
+      Math.abs(pitch - prevAnchor) < Math.abs(best - prevAnchor) ? pitch : best
+    );
+  }
+
+  const inDirection = candidates.filter((pitch) =>
+    direction > 0 ? pitch > prevAnchor + 1 : pitch < prevAnchor - 1
+  );
+  const pool = inDirection.length > 0 ? inDirection : candidates;
+  const wantLeap = Math.abs(intervalFromPrev) >= 10;
+  let best = pool[0]!;
+  let bestScore = Number.POSITIVE_INFINITY;
+  for (const pitch of pool) {
+    const delta = pitch - prevAnchor;
+    const wrongWay = Math.sign(delta) !== direction && delta !== 0 ? 80 : 0;
+    const sizeScore = wantLeap
+      ? Math.abs(Math.abs(delta) - 12)
+      : Math.abs(delta);
+    const registerScore = Math.abs(pitch - registerCenter) * 0.2;
+    const score = wrongWay + sizeScore + registerScore;
+    if (score < bestScore) {
+      bestScore = score;
+      best = pitch;
+    }
+  }
+  return best;
+}
+
+function voiceAroundAnchor(candidates: number[], anchor: number, toneCount: number): number[] {
+  const unique = [...new Set(candidates)].sort((left, right) => left - right);
+  if (unique.length === 0) {
+    return [anchor];
+  }
+  const belowOrEqual = unique.filter((pitch) => pitch <= anchor).sort((left, right) => right - left);
+  const above = unique.filter((pitch) => pitch > anchor);
+  const voiced = [anchor];
+  for (const pitch of belowOrEqual) {
+    if (voiced.length >= toneCount) {
+      break;
+    }
+    if (!voiced.includes(pitch)) {
+      voiced.push(pitch);
+    }
+  }
+  for (const pitch of above) {
+    if (voiced.length >= toneCount) {
+      break;
+    }
+    voiced.push(pitch);
+  }
+  return voiced.sort((left, right) => left - right);
+}
+
+function generateMatchGestureVoicing(
+  bars: number,
+  sectionEnergy: number,
+  harmonicPlan: SectionHarmonyPlan,
+  octave: number,
+  seed: string,
+  options: ChordVoicingOptions
+): PhraseNote[] {
+  const events = options.matchGesture?.events ?? [];
+  const notes: PhraseNote[] = [];
+  const velocityScale = options.velocityScale ?? 1;
+  const registerCenter = options.registerCenter ?? octave * 12;
+  let prevAnchor: number | undefined;
+
+  for (let index = 0; index < events.length; index++) {
+    const event = events[index]!;
+    if (event.barIndex < 0 || event.barIndex >= bars) {
+      continue;
+    }
+    const chord = harmonicPlan.progression.chords[event.barIndex];
+    if (!chord) {
+      continue;
+    }
+    const lo = Math.max(36, Math.min(registerCenter, event.contourPitch, prevAnchor ?? event.contourPitch) - 16);
+    const hi = Math.min(96, Math.max(registerCenter, event.contourPitch, prevAnchor ?? event.contourPitch) + 16);
+    const candidates = expandChordTones(chord.chordNotes, lo, hi);
+    const anchor = pickContourAnchor(
+      candidates,
+      prevAnchor,
+      event.intervalFromPrev,
+      event.contourPitch,
+      registerCenter
+    );
+    prevAnchor = anchor;
+    const toneCount = Math.max(
+      2,
+      Math.min(4, options.toneCount ?? Math.max(2, event.toneHint + 1))
+    );
+    const voiced = voiceAroundAnchor(candidates.length > 0 ? candidates : [anchor], anchor, toneCount);
+    const startBeat = event.barIndex * 4 + event.beatInBar;
+    const next = events[index + 1];
+    const nextBeat = next
+      ? next.barIndex * 4 + next.beatInBar
+      : bars * 4;
+    const classDur = DURATION_BEATS[event.durationClass];
+    const duration = event.durationClass === 'hold'
+      ? Math.max(0.5, Math.min(4, nextBeat - startBeat))
+      : Math.min(classDur, Math.max(0.2, nextBeat - startBeat));
+    const velocity = Math.min(1, Math.max(0.12,
+      (0.48 + sectionEnergy * 0.22) * event.velocityNorm * velocityScale
+      + deterministicRange(`${seed}:gvel-${index}`, -0.03, 0.03)
+    ));
+
+    for (let p = 0; p < voiced.length; p++) {
+      const pitch = voiced[p]!;
+      notes.push({
+        pitch,
+        startBeat: startBeat + p * 0.02,
+        duration,
+        velocity: Math.max(0.1, velocity - p * 0.04),
+      });
+    }
+  }
+
+  return notes.sort((left, right) => left.startBeat - right.startBeat);
+}
+
 export function generateChordVoicing(
   bars: number,
   sectionEnergy: number,
@@ -189,12 +373,18 @@ export function generateChordVoicing(
   intent: SongIntent,
   octave: number,
   seed: string,
+  options?: ChordVoicingOptions,
 ): PhraseNote[] {
   const notes: PhraseNote[] = [];
   if (sectionEnergy < 0.15) return notes;
 
+  if (options?.matchGesture && options.matchGesture.events.length > 0) {
+    return generateMatchGestureVoicing(bars, sectionEnergy, harmonicPlan, octave, seed, options);
+  }
+
   const sectionType = intent.sections.find(s => s.id === harmonicPlan.sectionId)?.type ?? 'verse';
-  const voicingStyle = selectVoicingStyle(intent.genre, sectionType, `${seed}:style`);
+  const voicingStyle = options?.voicingStyle ?? selectVoicingStyle(intent.genre, sectionType, `${seed}:style`);
+  const velocityScale = options?.velocityScale ?? 1;
 
   let prevPitches: number[] | null = null;
 
@@ -203,7 +393,10 @@ export function generateChordVoicing(
     if (!chord) continue;
 
     const beatOffset = bar * 4;
-    const basePitches = chord.chordNotes.map(n => n + 12 * (octave - 3));
+    const limitedTones = typeof options?.toneCount === 'number'
+      ? chord.chordNotes.slice(0, Math.max(2, Math.min(options.toneCount, chord.chordNotes.length)))
+      : chord.chordNotes;
+    const basePitches = limitedTones.map(n => n + 12 * (octave - 3));
 
     // Apply inversion for smooth voice leading
     const inversionType = prevPitches
@@ -233,6 +426,17 @@ export function generateChordVoicing(
     }
 
     prevPitches = voicedPitches;
+    if (typeof options?.registerCenter === 'number' && voicedPitches.length > 0) {
+      const currentCenter = voicedPitches.reduce((sum, pitch) => sum + pitch, 0) / voicedPitches.length;
+      const shiftOctaves = Math.round((options.registerCenter - currentCenter) / 12);
+      if (shiftOctaves !== 0) {
+        voicedPitches = voicedPitches.map((pitch) => {
+          const shifted = pitch + shiftOctaves * 12;
+          return Math.max(36, Math.min(96, shifted));
+        });
+        prevPitches = voicedPitches;
+      }
+    }
 
     // Generate notes based on voicing style
     switch (voicingStyle) {
@@ -248,7 +452,7 @@ export function generateChordVoicing(
             pitch,
             startBeat: beatOffset,
             duration: 3.5,
-            velocity: 0.5 + sectionEnergy * 0.2 + deterministicRange(`${seed}:sus-vel-${bar}-${pitch}`, -0.04, 0.04),
+            velocity: Math.min(1, (0.5 + sectionEnergy * 0.2 + deterministicRange(`${seed}:sus-vel-${bar}-${pitch}`, -0.04, 0.04)) * velocityScale),
           });
         }
         break;
@@ -260,7 +464,7 @@ export function generateChordVoicing(
       case 'broken': {
         const rhythmPatterns = CHORD_RHYTHM_PATTERNS[voicingStyle] ?? CHORD_RHYTHM_PATTERNS.block!;
         const rhythmIdx = deterministicInt(`${seed}:rhythm-${bar}`, 0, rhythmPatterns.length - 1);
-        const rhythm = rhythmPatterns[rhythmIdx]!;
+        const rhythm = options?.rhythmPattern ?? rhythmPatterns[rhythmIdx]!;
 
         for (let a = 0; a < rhythm.attacks.length; a++) {
           const attackBeat = rhythm.attacks[a]!;
@@ -277,7 +481,7 @@ export function generateChordVoicing(
                 pitch,
                 startBeat: beatOffset + attackBeat + stagger,
                 duration: dur,
-                velocity: Math.min(1, vel * (0.75 + sectionEnergy * 0.25) + deterministicRange(`${seed}:brk-${bar}-${a}-${p}`, -0.04, 0.04)),
+                velocity: Math.min(1, (vel * (0.75 + sectionEnergy * 0.25) + deterministicRange(`${seed}:brk-${bar}-${a}-${p}`, -0.04, 0.04)) * velocityScale),
               });
             }
           } else {
@@ -286,7 +490,7 @@ export function generateChordVoicing(
                 pitch,
                 startBeat: beatOffset + attackBeat,
                 duration: dur,
-                velocity: Math.min(1, vel * (0.75 + sectionEnergy * 0.25) + deterministicRange(`${seed}:ch-${bar}-${a}-${pitch}`, -0.04, 0.04)),
+                velocity: Math.min(1, (vel * (0.75 + sectionEnergy * 0.25) + deterministicRange(`${seed}:ch-${bar}-${a}-${pitch}`, -0.04, 0.04)) * velocityScale),
               });
             }
           }

@@ -450,15 +450,25 @@ function materializePlanProject(sourceProject: MusicProject, generatedProject: M
   console.log('[TrackSystem] sourceProject tracks:', sourceProject.tracks.length);
 
   const finalProject = applyAIPlan(sourceProject, plan);
+  const contextualEditReport = generatedProject.metadata?.contextualEditReport;
+  const projectWithReport = contextualEditReport
+    ? {
+        ...finalProject,
+        metadata: {
+          ...finalProject.metadata,
+          contextualEditReport,
+        },
+      }
+    : finalProject;
 
-  console.log('[TrackSystem] final project tracks:', finalProject.tracks.length);
-  for (const track of finalProject.tracks) {
+  console.log('[TrackSystem] final project tracks:', projectWithReport.tracks.length);
+  for (const track of projectWithReport.tracks) {
     console.log(`  - ${track.name} (${track.type}) clips=${track.midiData?.clips?.length ?? 0}`);
   }
 
   return {
     plan,
-    project: finalProject
+    project: projectWithReport
   };
 }
 
