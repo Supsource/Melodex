@@ -2,8 +2,6 @@
 
 <img src="assets/images/icon.png" alt="Melodex Studio" width="220" />
 
-# 🎹 Melodex Studio
-
 ### The AI-Native Music Operating System
 
 Transform ideas into full-scale musical compositions — powered by generative AI, wrapped in a professional DAW-grade interface.
