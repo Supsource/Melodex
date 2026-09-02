@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="../../../../assets/images/icon.png" alt="Melodex Studio" width="220" />
+</p>
+
 # MAESTRO Reference Importer
 
 Imports the [Google MAESTRO](https://magenta.withgoogle.com/datasets/maestro) dataset into Melodex AI `CorpusDocument`s.

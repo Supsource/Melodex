@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="../../assets/images/icon.png" alt="Melodex Studio" width="220" />
+</p>
+
 # Melodex Web
 
 Marketing site for **Melodex Studio** — an AI-native composition environment for music production. Built with Next.js, TypeScript, and Tailwind CSS.

@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="../../assets/images/icon.png" alt="Melodex Studio" width="220" />
+</p>
+
 # Audio Analysis Service
 
 Python microservice for analyzing audio files using librosa.

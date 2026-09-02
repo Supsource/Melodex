@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="assets/images/icon.png" alt="Melodex Studio" width="220" />
+
 # 🎹 Melodex Studio
 
 ### The AI-Native Music Operating System

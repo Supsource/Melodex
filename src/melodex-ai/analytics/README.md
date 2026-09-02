@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="../../../assets/images/icon.png" alt="Melodex Studio" width="220" />
+</p>
+
 # Melodex AI Analytics Layer
 
 Measures and reports on `CorpusDocument`s and datasets **before** tokenization or training.

@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="../../../assets/images/icon.png" alt="Melodex Studio" width="220" />
+</p>
+
 # Melodex AI Dataset Registry
 
 Declarative registry for **every dataset** Melodex AI supports—public or proprietary.

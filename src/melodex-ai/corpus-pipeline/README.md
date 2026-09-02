@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="../../../assets/images/icon.png" alt="Melodex Studio" width="220" />
+</p>
+
 # Real Music Corpus Pipeline
 
 Production path from **real MIDI datasets** → validated `CorpusDocument` trees

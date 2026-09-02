@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="../../../assets/images/icon.png" alt="Melodex Studio" width="220" />
+</p>
+
 # Melodex AI Training Dataset Builder
 
 Bridges the **tokenizer** and future model training.

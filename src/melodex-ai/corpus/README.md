@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="../../../assets/images/icon.png" alt="Melodex Studio" width="220" />
+</p>
+
 # Canonical Corpus Schema
 
 The **canonical internal language** spoken by every Melodex AI component: datasets, tokenizers, trainers, inference engines, and AI editors.

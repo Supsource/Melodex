@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="../../../assets/images/icon.png" alt="Melodex Studio" width="220" />
+</p>
+
 # Project Foundation Model smoke fixture
 
 Minimal trained-weight shape for Producer Brain integration tests.

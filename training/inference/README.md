@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="../../assets/images/icon.png" alt="Melodex Studio" width="220" />
+</p>
+
 # Tansen inference (CPU)
 
 Tansen v2 (`1.1.0-local-pitch`) HTTP serving. Local development default remains the Electron sidecar.
