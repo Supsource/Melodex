@@ -17,6 +17,7 @@ import {
   wireVoicesToDestination
 } from '@/services/audioGraph';
 import { supportsOfflineAudioWorklet } from '../audio/engine/audioContext';
+import { clamp, dbToGain } from '@common/audioRender';
 
 const SAMPLE_RATE = 44_100;
 const EXPORT_TAIL_SECONDS = 1.5;
@@ -154,80 +155,142 @@ async function renderOfflineBufferManualFallback(
   const offlineCtx = new OfflineAudioContext(2, frameCount, SAMPLE_RATE);
   console.info('[Export] OfflineAudioContext created', {
     sampleRate: offlineCtx.sampleRate,
-    length: offlineCtx.length,
-    state: (offlineCtx as unknown as { state: string }).state
+    length: offlineCtx.length
   });
 
-  const globalScope = window as unknown as { __MELODEX_USE_SOUNDFONT?: boolean };
-  const previousFlag = globalScope.__MELODEX_USE_SOUNDFONT;
-  globalScope.__MELODEX_USE_SOUNDFONT = false;
-
-  try {
-    const destination = offlineCtx.destination;
-    const voices = await buildVoiceMap(project, tracks, destination, true, offlineCtx as unknown as BaseAudioContext);
-    console.info('[Export] manual voices', { count: voices.size });
-
-    await Promise.all(
-      [...voices.values()].map((voice) => prepareVoiceInstrument(voice, offlineCtx as unknown as BaseAudioContext))
-    );
-    console.info('[Export] manual instruments prepared', {
-      kinds: [...voices.values()].map((v) => `${v.trackType}:${v.kind}:${v.instrumentId}`)
-    });
-
-    await wireVoicesToDestination(voices, destination, offlineCtx as unknown as BaseAudioContext);
-    console.info('[Export] manual wired');
-
-    // Schedule notes directly by time in seconds (no Tone.Transport)
-    let scheduledNotes = 0;
-    for (const track of tracks) {
-      const voice = voices.get(track.id);
-      if (!voice) continue;
-      for (const clip of track.midiData?.clips ?? []) {
-        const t0 = clipStart0(clip);
-        for (const noteEvent of resolveClipNotes(clip, project)) {
-          const attackBars = t0 + ticksToBars(noteEvent.startTick);
-          const releaseBars = attackBars + ticksToBars(noteEvent.durationTicks);
-          const attackSec = barsToSeconds(attackBars, project.bpm);
-          const releaseSec = barsToSeconds(releaseBars, project.bpm);
-          // Use raw time scheduling via triggerVoiceAttack/Release which will use offline context time
-          // We call them synchronously during setup; they will schedule oscillator start/stop at absolute times
-          triggerVoiceAttack(voice, noteEvent, project.bpm, attackSec);
-          triggerVoiceRelease(voice, noteEvent, releaseSec);
-          scheduledNotes += 1;
-        }
-      }
-    }
-    console.info('[Export] manual scheduled notes', { scheduledNotes });
-
-    // Small tail: already accounted in frameCount
-    console.info('[Export] starting OfflineAudioContext.startRendering');
-    const renderedBuffer = await new Promise<AudioBuffer>((resolve, reject) => {
-      const timeoutId = window.setTimeout(() => {
-        reject(new Error(`Manual OfflineAudioContext.startRendering timed out after 20000ms (frames=${frameCount})`));
-      }, 20_000);
-      offlineCtx
-        .startRendering()
-        .then((buffer) => {
-          window.clearTimeout(timeoutId);
-          resolve(buffer);
-        })
-        .catch((error) => {
-          window.clearTimeout(timeoutId);
-          reject(error);
-        });
-    });
-    console.info('[Export] startRendering done', {
-      length: renderedBuffer.length,
-      duration: renderedBuffer.duration
-    });
-    return renderedBuffer;
-  } finally {
-    if (previousFlag === undefined) {
-      delete globalScope.__MELODEX_USE_SOUNDFONT;
-    } else {
-      globalScope.__MELODEX_USE_SOUNDFONT = previousFlag;
+  // Use a minimal synth that guarantees same-context nodes: one gain per track
+  // directly connected to destination, plus simple oscillators per note.
+  // This bypasses buildVoiceMap / instrumentManager / Tone entirely.
+  const trackGains = new Map<string, GainNode>();
+  for (const track of tracks) {
+    const gain = offlineCtx.createGain();
+    const linear = clamp(dbToGain(track.volume), 0.05, 2.0);
+    gain.gain.value = linear;
+    // Simple pan via StereoPanner if available and offline supports it
+    let node: AudioNode = gain;
+    try {
+      const panner = offlineCtx.createStereoPanner();
+      panner.pan.value = clamp(track.pan, -1, 1);
+      gain.connect(panner);
+      panner.connect(offlineCtx.destination);
+      node = gain;
+      trackGains.set(track.id, gain);
+      // Keep panner reference for debugging
+      (gain as unknown as { __panner?: StereoPannerNode }).__panner = panner;
+    } catch {
+      gain.connect(offlineCtx.destination);
+      trackGains.set(track.id, gain);
     }
   }
+  console.info('[Export] manual track gains created', { count: trackGains.size });
+
+  let scheduledNotes = 0;
+  const isDrumTrack = (track: Track) =>
+    ['drums', 'kick', 'snare', 'hihat', 'clap', 'percussion', 'perc'].includes(track.type as string) ||
+    (track.instrumentId ?? '').toLowerCase().includes('drum');
+
+  for (const track of tracks) {
+    const trackGain = trackGains.get(track.id);
+    if (!trackGain) continue;
+    const panner = (trackGain as unknown as { __panner?: StereoPannerNode }).__panner;
+    const outNode: AudioNode = panner ?? trackGain;
+
+    for (const clip of track.midiData?.clips ?? []) {
+      const t0 = clipStart0(clip);
+      for (const note of resolveClipNotes(clip, project)) {
+        const attackBars = t0 + ticksToBars(note.startTick);
+        const releaseBars = attackBars + ticksToBars(note.durationTicks);
+        const attackSec = barsToSeconds(attackBars, project.bpm);
+        const releaseSec = barsToSeconds(releaseBars, project.bpm);
+        const durSec = Math.max(0.05, releaseSec - attackSec);
+        const freq = 440 * Math.pow(2, (note.pitch - 69) / 12);
+        const vel = Math.max(0.02, Math.min(1, note.velocity / 127));
+        const isDrum = isDrumTrack(track);
+        const midi = note.pitch;
+
+        // Create per-note nodes in offlineCtx – all same context
+        if (isDrum) {
+          const osc = offlineCtx.createOscillator();
+          const gain = offlineCtx.createGain();
+          const filter = offlineCtx.createBiquadFilter();
+          const isKick = midi <= 37;
+          const isSnare = midi === 38 || midi === 40;
+          const isHat = midi === 42 || midi === 44 || midi === 46;
+          osc.type = isHat ? 'square' : 'sine';
+          const startFreq = isKick ? 120 : isSnare ? 180 : Math.max(300, freq);
+          osc.frequency.setValueAtTime(startFreq, attackSec);
+          const endFreq = isKick ? 48 : isSnare ? 110 : Math.max(180, freq * 0.6);
+          osc.frequency.exponentialRampToValueAtTime(endFreq, attackSec + 0.12);
+          filter.type = isHat ? 'highpass' : 'lowpass';
+          filter.frequency.value = isHat ? 7000 : isSnare ? 1800 : 900;
+          gain.gain.setValueAtTime(0.0001, attackSec);
+          gain.gain.exponentialRampToValueAtTime(Math.max(0.02, vel), attackSec + 0.004);
+          gain.gain.exponentialRampToValueAtTime(0.0001, attackSec + (isHat ? 0.07 : isKick ? 0.28 : 0.16));
+          osc.connect(filter);
+          filter.connect(gain);
+          gain.connect(outNode);
+          osc.start(attackSec);
+          osc.stop(attackSec + 0.35);
+        } else {
+          const osc = offlineCtx.createOscillator();
+          const osc2 = offlineCtx.createOscillator();
+          const gain = offlineCtx.createGain();
+          const filter = offlineCtx.createBiquadFilter();
+          // Simple category-based timbre
+          const isBass = track.type === 'bass' || track.type === 'sub_bass';
+          const isPad = track.type === 'pads' || track.type === 'strings' || track.type === 'ambient_pad';
+          osc.type = isBass ? 'sawtooth' : isPad ? 'sine' : 'triangle';
+          osc2.type = isBass ? 'square' : isPad ? 'triangle' : 'sine';
+          osc.frequency.setValueAtTime(freq, attackSec);
+          osc2.frequency.setValueAtTime(freq * 1.002, attackSec);
+          filter.type = 'lowpass';
+          const filterFreq = isBass ? 1200 : isPad ? 2800 : 3600;
+          filter.frequency.setValueAtTime(filterFreq * (0.5 + vel * 0.5), attackSec);
+          filter.frequency.exponentialRampToValueAtTime(filterFreq * 0.4, attackSec + (isPad ? 2.0 : 0.5));
+          const attackTime = isPad ? 0.15 : isBass ? 0.01 : 0.02;
+          const decayTime = isPad ? 0.5 : 0.15;
+          const sustainLevel = isPad ? vel * 0.6 : vel * 0.45;
+          gain.gain.setValueAtTime(0.0001, attackSec);
+          gain.gain.linearRampToValueAtTime(Math.max(0.02, vel * 0.7), attackSec + attackTime);
+          gain.gain.exponentialRampToValueAtTime(Math.max(0.005, sustainLevel), attackSec + attackTime + decayTime);
+          gain.gain.exponentialRampToValueAtTime(0.0001, releaseSec + (isPad ? 0.8 : 0.15));
+          osc.connect(filter);
+          osc2.connect(filter);
+          filter.connect(gain);
+          gain.connect(outNode);
+          osc.start(attackSec);
+          osc2.start(attackSec);
+          const stopAt = releaseSec + (isPad ? 0.8 : 0.15) + 0.05;
+          osc.stop(stopAt);
+          osc2.stop(stopAt);
+        }
+        scheduledNotes += 1;
+      }
+    }
+  }
+  console.info('[Export] manual scheduled notes', { scheduledNotes });
+
+  console.info('[Export] starting manual OfflineAudioContext.startRendering');
+  const renderedBuffer = await new Promise<AudioBuffer>((resolve, reject) => {
+    const timeoutId = window.setTimeout(() => {
+      reject(new Error(`Manual OfflineAudioContext.startRendering timed out after 20000ms (frames=${frameCount})`));
+    }, 20_000);
+    offlineCtx
+      .startRendering()
+      .then((buffer) => {
+        window.clearTimeout(timeoutId);
+        resolve(buffer);
+      })
+      .catch((error) => {
+        window.clearTimeout(timeoutId);
+        reject(error);
+      });
+  });
+  console.info('[Export] manual startRendering done', {
+    length: renderedBuffer.length,
+    duration: renderedBuffer.duration
+  });
+  return renderedBuffer;
 }
 
 async function renderOfflineBuffer(project: MusicProject, tracks: Track[]): Promise<AudioBuffer> {
