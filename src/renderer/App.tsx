@@ -956,8 +956,8 @@ export default function App() {
           {isLibraryOpen && (
             <>
               <LibraryPanel
-                onAddTrack={(type) => {
-                  void addTrack(type);
+                onAddTrack={(request) => {
+                  void addTrack(request);
                 }}
               />
               <div className="h-full w-px bg-[var(--panel-divider)]" />
