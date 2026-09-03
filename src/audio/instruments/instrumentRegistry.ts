@@ -1,3 +1,8 @@
+import {
+  GM_LIBRARY_INSTRUMENTS,
+  type GmInstrumentFamily
+} from '../../common/instruments';
+
 export const INSTRUMENT_CATEGORIES = [
   'piano',
   'bass',
@@ -248,7 +253,8 @@ type InstrumentGroup = typeof INSTRUMENT_GROUPS[number];
 type GroupIds<Group extends InstrumentGroup> = `${Group['prefix']}_${Group['names'][number]}`;
 
 export type RegistryInstrumentId = GroupIds<InstrumentGroup>;
-export type InstrumentId = RegistryInstrumentId | LegacyInstrumentId;
+export type GmLibraryInstrumentId = `gm-${string}`;
+export type InstrumentId = RegistryInstrumentId | LegacyInstrumentId | GmLibraryInstrumentId;
 
 function titleCase(value: string): string {
   return value
@@ -282,6 +288,47 @@ const instrumentDefinitions = INSTRUMENT_GROUPS.flatMap((group) =>
 const generatedInstrumentRegistry: Record<string, InstrumentDefinition> = Object.fromEntries(
   instrumentDefinitions.map((definition) => [definition.id, definition])
 );
+
+function gmFamilyToPlaybackCategory(family: GmInstrumentFamily): InstrumentCategory {
+  switch (family) {
+    case 'Piano':
+    case 'Organ':
+      return 'piano';
+    case 'Chromatic Percussion':
+      return 'plucks';
+    case 'Guitar':
+      return 'guitar';
+    case 'Bass':
+      return 'bass';
+    case 'Strings':
+    case 'Ensemble':
+      return 'strings';
+    case 'Brass':
+      return 'brass';
+    case 'Reed':
+    case 'Pipe':
+    case 'Synth Lead':
+    case 'Ethnic':
+      return 'leads';
+    case 'Synth Pad':
+      return 'pads';
+    case 'Synth Effects':
+    case 'Sound Effects':
+      return 'fx';
+    case 'Percussive':
+      return 'percussion';
+    default:
+      return 'synth';
+  }
+}
+
+const gmLibraryDefinitions: InstrumentDefinition[] = GM_LIBRARY_INSTRUMENTS.map((entry) => ({
+  id: entry.id,
+  name: entry.name,
+  type: 'soundfont',
+  category: gmFamilyToPlaybackCategory(entry.family),
+  programNumber: entry.gmProgram
+}));
 
 const LEGACY_INSTRUMENT_DEFINITIONS: Partial<Record<LegacyInstrumentId, InstrumentDefinition>> = {
   rhodes: { id: 'rhodes', name: 'Rhodes', type: 'soundfont', category: 'piano', programNumber: 4 },
@@ -357,6 +404,7 @@ const LEGACY_INSTRUMENT_DEFINITIONS: Partial<Record<LegacyInstrumentId, Instrume
 
 export const instrumentRegistry: Record<string, InstrumentDefinition> = {
   ...generatedInstrumentRegistry,
+  ...Object.fromEntries(gmLibraryDefinitions.map((definition) => [definition.id, definition])),
   ...Object.fromEntries(
     Object.entries(LEGACY_INSTRUMENT_DEFINITIONS).filter((entry): entry is [string, InstrumentDefinition] => Boolean(entry[1]))
   )
@@ -364,6 +412,7 @@ export const instrumentRegistry: Record<string, InstrumentDefinition> = {
 
 const registryIds = new Set(Object.keys(generatedInstrumentRegistry));
 const legacyIds = new Set<string>(LEGACY_INSTRUMENT_IDS);
+const gmLibraryIds = new Set(gmLibraryDefinitions.map((definition) => definition.id));
 
 export function isInstrumentCategory(value: string): value is InstrumentCategory {
   return (INSTRUMENT_CATEGORIES as readonly string[]).includes(value);
@@ -374,7 +423,7 @@ export function isRegistryInstrumentId(value: string): value is RegistryInstrume
 }
 
 export function isInstrumentId(value: string): value is InstrumentId {
-  return registryIds.has(value) || legacyIds.has(value);
+  return registryIds.has(value) || legacyIds.has(value) || gmLibraryIds.has(value);
 }
 
 export function getInstrumentDefinition(instrumentId: string): InstrumentDefinition | undefined {

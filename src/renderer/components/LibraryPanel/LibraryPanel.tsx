@@ -8,7 +8,7 @@ import {
 } from 'lucide-react';
 
 import { useLibraryStore } from '@/hooks/useLibraryStore';
-import type { TrackType } from '@common/types';
+import type { AddTrackRequest, TrackType } from '@common/types';
 import { cn } from '@/lib/utils';
 import { InstrumentList } from './InstrumentList';
 import { SampleList } from './SampleList';
@@ -25,7 +25,7 @@ const TABS: Array<{ id: LibraryTab; label: string; icon: typeof Disc3 }> = [
 ];
 
 interface LibraryPanelProps {
-  onAddTrack: (type: TrackType) => void;
+  onAddTrack: (request: TrackType | AddTrackRequest) => void;
   onDropMidiClip?: (patternId: string, trackId: string, barStart: number) => void;
 }
 
@@ -121,8 +121,8 @@ export function LibraryPanel({ onAddTrack, onDropMidiClip }: LibraryPanelProps) 
         <div className="flex-1 overflow-y-auto p-2">
           {activeTab === 'instruments' && (
             <InstrumentList
-              onSelect={(instrument) => {
-                onAddTrack(instrument.type);
+              onSelect={(request) => {
+                onAddTrack(request);
               }}
             />
           )}

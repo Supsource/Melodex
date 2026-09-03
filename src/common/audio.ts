@@ -1,9 +1,11 @@
+import { INSTRUMENT_ID_ALIASES, normalizeInstrumentQuery } from '../audio/instruments/instrumentAliases';
 import {
   getInstrumentDefinition,
   isInstrumentId,
   type InstrumentId
 } from '../audio/instruments/instrumentRegistry';
-import type { TrackType } from './types';
+import { GM_LIBRARY_INSTRUMENTS } from './instruments';
+import type { Track, TrackType } from './types';
 
 const DEFAULT_TRACK_INSTRUMENTS: Partial<Record<TrackType, InstrumentId>> = {
   drums: 'drum_acoustic',
@@ -40,6 +42,10 @@ const DEFAULT_TRACK_INSTRUMENTS: Partial<Record<TrackType, InstrumentId>> = {
   other: 'synth_poly'
 };
 
+const GM_NAME_TO_ID = new Map<string, InstrumentId>(
+  GM_LIBRARY_INSTRUMENTS.map((entry) => [normalizeInstrumentQuery(entry.name), entry.id as InstrumentId])
+);
+
 export function defaultInstrumentForTrackType(type: TrackType): InstrumentId {
   return DEFAULT_TRACK_INSTRUMENTS[type] ?? 'synth_poly';
 }
@@ -56,15 +62,41 @@ export function getAudioInstrumentDefinition(instrumentId: string) {
   return getInstrumentDefinition(instrumentId);
 }
 
+export function applyTrackInstrumentSelection(track: Track, instrumentId: InstrumentId): Track {
+  const definition = getInstrumentDefinition(instrumentId);
+  const { gmProgram: _previousProgram, ...rest } = track;
+
+  return {
+    ...rest,
+    instrumentId,
+    ...(definition && !definition.isPercussion ? { gmProgram: definition.programNumber } : {})
+  };
+}
+
 /**
- * Resolve a user-provided instrument name (e.g. "rhodes", "808Bass") to an InstrumentId.
- * Falls back to the track type default if no match is found.
+ * Resolve a user-provided instrument name to one canonical InstrumentId.
+ * Search may return multiple matches; this function does not.
  */
-export function instrumentIdFromName(name: string, trackType: TrackType): InstrumentId | null {
-  if (isInstrumentId(name)) return name as InstrumentId;
-  const lower = name.toLowerCase().replace(/[\s_-]+/g, '');
-  for (const [type, id] of Object.entries(DEFAULT_TRACK_INSTRUMENTS)) {
-    if (id && id.toLowerCase().replace(/[\s_-]+/g, '') === lower) return id;
+export function instrumentIdFromName(name: string, _trackType?: TrackType): InstrumentId | null {
+  const trimmed = name.trim();
+  if (!trimmed) {
+    return null;
   }
+
+  if (isInstrumentId(trimmed)) {
+    return trimmed;
+  }
+
+  const normalized = normalizeInstrumentQuery(trimmed);
+  const aliased = INSTRUMENT_ID_ALIASES[normalized];
+  if (aliased) {
+    return aliased;
+  }
+
+  const fromGmName = GM_NAME_TO_ID.get(normalized);
+  if (fromGmName) {
+    return fromGmName;
+  }
+
   return null;
 }

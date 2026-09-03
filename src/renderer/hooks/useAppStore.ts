@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import { validateActions } from '../../musicEngine/actionValidator';
 import { resolveTrackReferenceFromParameters } from '../../musicEngine/trackReference';
 
-import { defaultInstrumentForTrackType } from '@common/audio';
+import { applyTrackInstrumentSelection, defaultInstrumentForTrackType } from '@common/audio';
 import { syncClipFields } from '@common/clips';
 import { hasPlayableContent } from '@common/playback';
 import { getPrimaryClipsUnmerged, getProjectLength, normalizeClip } from '@common/project';
@@ -143,6 +143,7 @@ interface AppState {
   removeTrack: (trackId: string) => Promise<void>;
   moveTrack: (trackId: string, direction: 'up' | 'down') => Promise<void>;
   updateTrack: (trackId: string, updater: (track: Track) => Track) => Promise<void>;
+  setTrackInstrument: (trackId: string, instrumentId: NonNullable<Track['instrumentId']>) => Promise<void>;
   toggleTrackMute: (trackId: string) => Promise<void>;
   toggleTrackSolo: (trackId: string) => Promise<void>;
   markProjectDirty: () => void;
@@ -503,27 +504,30 @@ function createTrack(request: TrackType | AddTrackRequest = 'other'): Track {
     sitar: 'Sitar'
   };
 
-  return {
-    id: crypto.randomUUID(),
-    name: config.name?.trim() || names[type],
-    type,
-    clips: [],
-    instrumentId: config.instrumentId ?? defaultInstrumentForTrackType(type),
-    color: DEFAULT_TRACK_COLORS[type],
-    volume: type === 'drums' ? -3 : type === 'bass' ? -4 : type === 'fx' || type === 'ambient' ? -10 : -6,
-    pan: 0,
-    muted: false,
-    solo: false,
-    userCreated: true,
-    midiData: {
+  return applyTrackInstrumentSelection(
+    {
+      id: crypto.randomUUID(),
+      name: config.name?.trim() || names[type],
+      type,
       clips: [],
-      template: type === 'drums' || type === 'percussion' || type === 'lead' ? 'hiphop' : type === 'strings' || type === 'ambient' ? 'cinematic' : 'lofi',
-      noteDensity: 0.58,
-      intensity: 0.72,
-      registerHint: 'mid',
-      mood: 'chill'
-    }
-  };
+      instrumentId: config.instrumentId ?? defaultInstrumentForTrackType(type),
+      color: DEFAULT_TRACK_COLORS[type],
+      volume: type === 'drums' ? -3 : type === 'bass' ? -4 : type === 'fx' || type === 'ambient' ? -10 : -6,
+      pan: 0,
+      muted: false,
+      solo: false,
+      userCreated: true,
+      midiData: {
+        clips: [],
+        template: type === 'drums' || type === 'percussion' || type === 'lead' ? 'hiphop' : type === 'strings' || type === 'ambient' ? 'cinematic' : 'lofi',
+        noteDensity: 0.58,
+        intensity: 0.72,
+        registerHint: 'mid',
+        mood: 'chill'
+      }
+    },
+    config.instrumentId ?? defaultInstrumentForTrackType(type)
+  );
 }
 
 function describeActions(response: AIResponse): string {
@@ -2011,6 +2015,20 @@ export const useAppStore = create<AppState>((set, get) => ({
     }), {
       historyLabel: `Updated ${trackName}`,
       statusLine: `Updated ${trackName}.`
+    });
+  },
+  async setTrackInstrument(trackId, instrumentId) {
+    const track = get().currentProject?.tracks.find((item) => item.id === trackId);
+    const trackName = track?.name ?? 'track';
+
+    await get().updateProject((project) => ({
+      ...project,
+      tracks: project.tracks.map((item) =>
+        item.id === trackId ? applyTrackInstrumentSelection(item, instrumentId) : item
+      )
+    }), {
+      historyLabel: `Changed ${trackName} instrument`,
+      statusLine: `Changed ${trackName} instrument.`
     });
   },
   async toggleTrackMute(trackId) {
