@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { app } from 'electron';
 import JSZip from 'jszip';
 
-import { defaultInstrumentForTrackType, isAudioInstrumentId } from '../common/audio';
+import { applyTrackInstrumentSelection, defaultInstrumentForTrackType, isAudioInstrumentId } from '../common/audio';
 import { defaultAuxBuses } from '../common/mixerSends';
 import { ensureProjectArrangement } from '../common/project';
 import { cleanupProjectTracks, getTrackClips, syncTrackClips } from '../common/tracks';
@@ -174,6 +174,10 @@ function validateTrack(value: unknown, index: number): Track {
       : undefined;
 
   const instrumentId = instrumentFromSerialized(value);
+  const gmProgram =
+    typeof value.gmProgram === 'number' && Number.isFinite(value.gmProgram)
+      ? Math.max(0, Math.min(127, Math.round(value.gmProgram)))
+      : undefined;
 
   return syncTrackClips({
     id: assertString(value.id, `tracks[${index}].id`),
@@ -181,6 +185,7 @@ function validateTrack(value: unknown, index: number): Track {
     type: assertString(value.type, `tracks[${index}].type`) as TrackType,
     clips,
     ...(instrumentId ? { instrumentId } : {}),
+    ...(gmProgram !== undefined ? { gmProgram } : {}),
     color: assertString(value.color, `tracks[${index}].color`),
     volume: clamp(assertNumber(value.volume, `tracks[${index}].volume`), -60, 12),
     pan: clamp(assertNumber(value.pan, `tracks[${index}].pan`), -1, 1),
@@ -1109,7 +1114,7 @@ export async function loadProject(filePath: string): Promise<MusicProject> {
 }
 
 function createTrack(template: TrackTemplate): Track {
-  return syncTrackClips({
+  const base = syncTrackClips({
     id: randomUUID(),
     name: template.name,
     type: template.type,
@@ -1123,6 +1128,8 @@ function createTrack(template: TrackTemplate): Track {
     userCreated: false,
     midiData: structuredClone(template.midiData)
   });
+
+  return applyTrackInstrumentSelection(base, defaultInstrumentForTrackType(template.type));
 }
 
 export function createDefaultTrack(type: TrackType = 'other'): Track {
