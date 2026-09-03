@@ -199,7 +199,8 @@ export function TimelinePanel({
   const [resizeState, setResizeState] = useState<ResizeState | null>(null);
   const [renderedBars, setRenderedBars] = useState(96);
   const [lastTrackCount, setLastTrackCount] = useState(0);
-  const [lastClipCount, setLastClipCount] = useState(0);
+  const knownClipIdsRef = useRef<Set<string>>(new Set());
+  const clipScrollProjectIdRef = useRef<string | null>(null);
   const [hintsOpen, setHintsOpen] = useState(false);
   const [marquee, setMarquee] = useState<{
     startX: number;
@@ -388,22 +389,56 @@ export function TimelinePanel({
   }, [tracks.length, lastTrackCount]);
 
   useEffect(() => {
-    if (totalClipCount > lastClipCount && lastClipCount > 0 && scrollRef.current) {
-      const scrollEl = scrollRef.current;
-      const projectDuration = currentProject?.durationBars ?? 0;
-      const targetX = barToX(projectDuration, zoomLevel, beatsPerBar);
-      const viewportWidth = scrollEl.clientWidth;
-      const currentScrollX = scrollEl.scrollLeft;
-      
-      if (targetX >= currentScrollX + viewportWidth || targetX < currentScrollX) {
-        scrollEl.scrollTo({
-          left: targetX,
-          behavior: 'smooth'
-        });
+    const ids = new Set<string>();
+    const byId = new Map<string, MidiClip>();
+    if (currentProject) {
+      for (const track of tracks) {
+        for (const clip of trackClips(currentProject, track)) {
+          ids.add(clip.id);
+          byId.set(clip.id, clip);
+        }
       }
     }
-    setLastClipCount(totalClipCount);
-  }, [beatsPerBar, totalClipCount, lastClipCount, currentProject?.durationBars, zoomLevel]);
+    const projectId = currentProject?.id ?? null;
+    if (projectId !== clipScrollProjectIdRef.current) {
+      clipScrollProjectIdRef.current = projectId;
+      knownClipIdsRef.current = ids;
+      return;
+    }
+    const prev = knownClipIdsRef.current;
+    const added: MidiClip[] = [];
+    for (const id of ids) {
+      if (!prev.has(id)) {
+        const clip = byId.get(id);
+        if (clip) {
+          added.push(clip);
+        }
+      }
+    }
+    knownClipIdsRef.current = ids;
+
+    if (added.length === 0 || prev.size === 0) {
+      return;
+    }
+
+    const scrollEl = scrollRef.current;
+    if (!scrollEl) {
+      return;
+    }
+
+    const clip = added[0]!;
+    const startBar = clip.startBar ?? clip.barStart ?? 1;
+    const length = clip.lengthBars ?? clip.length ?? clip.barLength ?? 1;
+    const clipX = barToX(startBar, zoomLevel, beatsPerBar);
+    const clipEndX = barToX(startBar + length, zoomLevel, beatsPerBar);
+    const viewStart = scrollEl.scrollLeft;
+    const viewEnd = viewStart + scrollEl.clientWidth;
+    const alreadyVisible = clipEndX > viewStart + 8 && clipX < viewEnd - 8;
+    if (alreadyVisible) {
+      return;
+    }
+    scrollEl.scrollLeft = Math.max(0, clipX - 48);
+  }, [beatsPerBar, currentProject, totalClipCount, tracks, zoomLevel]);
 
   const previewTracks = useMemo(() => {
     if (!hasTracks) {
