@@ -147,10 +147,14 @@ async function renderOfflineBufferManualFallback(
 ): Promise<AudioBuffer> {
   const renderDuration = barsToSeconds(getProjectLength(project), project.bpm) + EXPORT_TAIL_SECONDS;
   const frameCount = Math.ceil(renderDuration * SAMPLE_RATE);
+  // Timeout must scale with duration – 83s project with 3677162 frames needs ~30-60s to render offline on modest CPU.
+  // Previously fixed 20s was too short and caused "Manual OfflineAudioContext.startRendering timed out after 20000ms (frames=3677162)"
+  const manualTimeoutMs = Math.max(60_000, Math.ceil(renderDuration * 2000) + 20_000);
   console.info('[Export] manual fallback render start', {
     renderDuration,
     frameCount,
-    trackCount: tracks.length
+    trackCount: tracks.length,
+    manualTimeoutMs
   });
   const offlineCtx = new OfflineAudioContext(2, frameCount, SAMPLE_RATE);
   console.info('[Export] OfflineAudioContext created', {
@@ -270,11 +274,11 @@ async function renderOfflineBufferManualFallback(
   }
   console.info('[Export] manual scheduled notes', { scheduledNotes });
 
-  console.info('[Export] starting manual OfflineAudioContext.startRendering');
+  console.info('[Export] starting manual OfflineAudioContext.startRendering', { manualTimeoutMs });
   const renderedBuffer = await new Promise<AudioBuffer>((resolve, reject) => {
     const timeoutId = window.setTimeout(() => {
-      reject(new Error(`Manual OfflineAudioContext.startRendering timed out after 20000ms (frames=${frameCount})`));
-    }, 20_000);
+      reject(new Error(`Manual OfflineAudioContext.startRendering timed out after ${manualTimeoutMs}ms (frames=${frameCount})`));
+    }, manualTimeoutMs);
     offlineCtx
       .startRendering()
       .then((buffer) => {
@@ -310,7 +314,7 @@ async function renderOfflineBuffer(project: MusicProject, tracks: Track[]): Prom
     console.warn('[Export] OfflineAudioWorklet not supported in this environment — will use fallback synths');
   }
 
-  const OFFLINE_TIMEOUT_MS = 20_000;
+  const OFFLINE_TIMEOUT_MS = Math.max(45_000, Math.ceil(renderDuration * 1500) + 20_000);
 
   const tryRender = async (useSoundfont: boolean): Promise<AudioBuffer> => {
     console.info('[Export] tryRender start', { useSoundfont, renderDuration });

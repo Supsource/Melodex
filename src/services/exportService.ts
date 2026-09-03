@@ -218,6 +218,25 @@ export async function exportProject(
 
     return await new Promise<ExportProjectResult>((resolve, reject) => {
       let settled = false;
+      // Both mode with 6 stems × 83s (3677162 frames) needs >120s. Scale with project length.
+      // Estimate: stems * (renderDuration * 0.6) + master * renderDuration + overhead. Use 5min min.
+      const estimatedRenderSec = (() => {
+        try {
+          const bars = project.arrangement?.length
+            ? Math.max(...project.arrangement.map((s) => s.startBar + s.length))
+            : project.durationBars ?? 32;
+          const secPerBar = (60 / Math.max(60, project.bpm ?? 120)) * 4;
+          const dur = bars * secPerBar + 1.5;
+          const stemCount = options.stems ? (options.selectedTrackIds?.length ?? project.tracks?.length ?? 6) : 0;
+          const totalAudioSec = (stemCount + (options.master ? 1 : 0)) * dur;
+          // Assume offline renders at ~5× realtime (conservative) plus FFmpeg
+          return Math.ceil(totalAudioSec / 5) + 30;
+        } catch {
+          return 120;
+        }
+      })();
+      const overallTimeoutMs = Math.max(180_000, estimatedRenderSec * 1000);
+      console.info('[ExportService] Export overall timeout', { overallTimeoutMs, project: project.name });
       const overallTimeoutId = setTimeout(() => {
         if (settled) {
           return;
@@ -225,7 +244,7 @@ export async function exportProject(
         settled = true;
         cleanup();
         reject(new Error('Export timed out — the audio renderer did not complete in time.'));
-      }, 120_000);
+      }, overallTimeoutMs);
 
       const cleanup = () => {
         clearTimeout(overallTimeoutId);
