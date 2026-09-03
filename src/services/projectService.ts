@@ -1154,7 +1154,8 @@ export function createDefaultTrack(type: TrackType = 'other'): Track {
 export async function createNewProject(
   name: string,
   bpm = DEFAULT_BPM,
-  key = DEFAULT_KEY
+  key = DEFAULT_KEY,
+  timeSignature = DEFAULT_TIME_SIGNATURE
 ): Promise<MusicProject> {
   const now = new Date().toISOString();
 
@@ -1166,7 +1167,7 @@ export async function createNewProject(
     updatedAt: now,
     bpm,
     key,
-    timeSignature: DEFAULT_TIME_SIGNATURE,
+    timeSignature,
     arrangement: [
       { id: 'section-1-intro', type: 'intro', startBar: 1, length: 4 },
       { id: 'section-2-verse', type: 'verse', startBar: 5, length: 8 },
