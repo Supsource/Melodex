@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { MIDI_PPQ, midiToY, yToMidi } from '../src/common/midiViewLayout';
+import { MIDI_PPQ, midiToY, quantizeStartTickToGrid, yToMidi } from '../src/common/midiViewLayout';
 import type { MidiNoteEvent } from '../src/common/types';
 import { pointerDeltaToTicks, pointerToMidi } from '../src/renderer/components/timeline/pianoRoll/pianoRollCoords';
 import {
@@ -12,11 +12,13 @@ import {
   VISUAL_NOTE_MIN_PX,
   frameNotesScrollTop,
   noteHitGeometry,
+  notePlacementSnapBars,
   pitchesFromNotes,
   resizeNoteLeft,
   resizeNoteRight,
   rowHeightForZoomPct
 } from '../src/renderer/components/timeline/pianoRoll/pianoRollLayout';
+import { gridStepBars } from '../src/renderer/components/timeline/timelineMath';
 
 describe('piano roll UX helpers', () => {
   it('maps every vertical zoom stop to the locked row heights', () => {
@@ -156,5 +158,14 @@ describe('piano roll UX helpers', () => {
     }
     expect(notes).toEqual(snapshot);
     expect(pitchesFromNotes(notes)).toEqual([60]);
+  });
+
+  it('places a new note in the middle of a 1/2 cell instead of snapping to either edge', () => {
+    const moveBars = gridStepBars('1/2', 4, 4);
+    const sixteenthBars = gridStepBars('1/16', 4, 4);
+    const placeBars = notePlacementSnapBars(moveBars, sixteenthBars);
+    const midHalfNote = 480;
+    expect(quantizeStartTickToGrid(midHalfNote, moveBars, 4)).toBe(960);
+    expect(quantizeStartTickToGrid(midHalfNote, placeBars, 4)).toBe(480);
   });
 });
