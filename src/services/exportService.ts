@@ -185,6 +185,13 @@ export async function exportProject(
     progress: 0.02
   });
 
+  // Capture export window errors to console even before ready
+  exportWindow.webContents.on('console-message', (_event, level, message) => {
+    if (level >= 2) {
+      console.warn(`[ExportRenderer console] ${message}`);
+    }
+  });
+
   try {
     const ready = new Promise<void>((resolve, reject) => {
       const timeoutId = setTimeout(() => {
@@ -205,7 +212,18 @@ export async function exportProject(
     await ready;
 
     return await new Promise<ExportProjectResult>((resolve, reject) => {
+      let settled = false;
+      const overallTimeoutId = setTimeout(() => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        cleanup();
+        reject(new Error('Export timed out — the audio renderer did not complete in time.'));
+      }, 120_000);
+
       const cleanup = () => {
+        clearTimeout(overallTimeoutId);
         ipcMain.removeListener(IPC_CHANNELS.exportRendererProgress, progressListener);
         ipcMain.removeListener(IPC_CHANNELS.exportRendererComplete, completeListener);
         ipcMain.removeListener(IPC_CHANNELS.exportRendererError, errorListener);
@@ -223,7 +241,10 @@ export async function exportProject(
         if (payload.jobId !== jobId) {
           return;
         }
-
+        if (settled) {
+          return;
+        }
+        settled = true;
         cleanup();
         forwardProgress({
           phase: 'complete',
@@ -237,8 +258,12 @@ export async function exportProject(
         if (payload.jobId !== jobId) {
           return;
         }
-
+        if (settled) {
+          return;
+        }
+        settled = true;
         cleanup();
+        console.error('[ExportService] Export renderer error', payload);
         reject(new Error(payload.message));
       };
 

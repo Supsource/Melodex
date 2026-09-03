@@ -9,7 +9,14 @@ import { resolveClipNotes } from '@common/patterns';
 import { parseLoudnormInputIntegrated } from '@common/exportLufs';
 import type { ExportProjectResult, ExportRendererRequest, ExportRunFffmpegRequest, MusicProject, Track } from '@common/types';
 import { hasPlayableContent } from '@common/playback';
-import { buildVoiceMap, prepareVoiceInstrument, triggerVoiceAttack, triggerVoiceRelease, wireVoicesToDestination } from '@/services/audioGraph';
+import {
+  buildVoiceMap,
+  prepareVoiceInstrument,
+  triggerVoiceAttack,
+  triggerVoiceRelease,
+  wireVoicesToDestination
+} from '@/services/audioGraph';
+import { supportsOfflineAudioWorklet } from '../audio/engine/audioContext';
 
 const SAMPLE_RATE = 44_100;
 const EXPORT_TAIL_SECONDS = 1.5;
@@ -112,55 +119,98 @@ function siblingExportPath(absPath: string, fileName: string): string {
 async function renderOfflineBuffer(project: MusicProject, tracks: Track[]): Promise<AudioBuffer> {
   const renderDuration = barsToSeconds(getProjectLength(project), project.bpm) + EXPORT_TAIL_SECONDS;
 
-  const rendered = await Tone.Offline(async () => {
-    const transport = Tone.getTransport();
-    const voices = await buildVoiceMap(
-      project,
-      tracks,
-      (Tone.getContext().rawContext as AudioContext).destination,
-      true
-    );
-
-    await Promise.all([...voices.values()].map((voice) => prepareVoiceInstrument(voice)));
-    await wireVoicesToDestination(voices, (Tone.getContext().rawContext as AudioContext).destination);
-
-    transport.cancel();
-    transport.position = 0;
-    transport.bpm.value = project.bpm;
-
-    for (const track of tracks) {
-      const voice = voices.get(track.id);
-
-      if (!voice) {
-        continue;
-      }
-
-      for (const clip of track.midiData?.clips ?? []) {
-        const t0 = clipStart0(clip);
-        for (const noteEvent of resolveClipNotes(clip, project)) {
-          const attackBars = t0 + ticksToBars(noteEvent.startTick);
-          const releaseBars = attackBars + ticksToBars(noteEvent.durationTicks);
-          transport.schedule((time) => {
-            triggerVoiceAttack(voice, noteEvent, project.bpm, time);
-          }, barsToTransportTime(attackBars));
-
-          transport.schedule((time) => {
-            triggerVoiceRelease(voice, noteEvent, time);
-          }, barsToTransportTime(releaseBars));
-        }
-      }
-    }
-
-    transport.start(0);
-  }, renderDuration, 2, SAMPLE_RATE);
-
-  const audioBuffer = rendered.get();
-
-  if (!audioBuffer) {
-    throw new Error('Offline renderer returned an empty audio buffer.');
+  // Check offline worklet support once per render; if not supported, skip worklet entirely.
+  const offlineWorkletSupported = supportsOfflineAudioWorklet();
+  if (!offlineWorkletSupported) {
+    console.warn('[Export] OfflineAudioWorklet not supported in this environment — will use fallback synths');
   }
 
-  return audioBuffer;
+  const tryRender = async (useSoundfont: boolean): Promise<AudioBuffer> => {
+    const globalScope = window as unknown as { __MELODEX_USE_SOUNDFONT?: boolean };
+    const previousFlag = globalScope.__MELODEX_USE_SOUNDFONT;
+    if (useSoundfont) {
+      delete globalScope.__MELODEX_USE_SOUNDFONT;
+    } else {
+      globalScope.__MELODEX_USE_SOUNDFONT = false;
+    }
+
+    try {
+      const rendered = await Tone.Offline(async () => {
+        const rawContext = Tone.getContext().rawContext as unknown as BaseAudioContext;
+        const destination = (rawContext as unknown as { destination: AudioNode }).destination;
+        const transport = Tone.getTransport();
+
+        // Build voices in the offline context so all nodes share the same context.
+        const voices = await buildVoiceMap(project, tracks, destination, true, rawContext);
+
+        await Promise.all([...voices.values()].map((voice) => prepareVoiceInstrument(voice, rawContext)));
+        await wireVoicesToDestination(voices, destination, rawContext);
+
+        transport.cancel();
+        transport.position = 0;
+        transport.bpm.value = project.bpm;
+
+        for (const track of tracks) {
+          const voice = voices.get(track.id);
+
+          if (!voice) {
+            continue;
+          }
+
+          for (const clip of track.midiData?.clips ?? []) {
+            const t0 = clipStart0(clip);
+            for (const noteEvent of resolveClipNotes(clip, project)) {
+              const attackBars = t0 + ticksToBars(noteEvent.startTick);
+              const releaseBars = attackBars + ticksToBars(noteEvent.durationTicks);
+              transport.schedule((time) => {
+                triggerVoiceAttack(voice, noteEvent, project.bpm, time);
+              }, barsToTransportTime(attackBars));
+
+              transport.schedule((time) => {
+                triggerVoiceRelease(voice, noteEvent, time);
+              }, barsToTransportTime(releaseBars));
+            }
+          }
+        }
+
+        transport.start(0);
+      }, renderDuration, 2, SAMPLE_RATE);
+
+      const audioBuffer = rendered.get();
+      if (!audioBuffer) {
+        throw new Error('Offline renderer returned an empty audio buffer.');
+      }
+      return audioBuffer;
+    } finally {
+      if (previousFlag === undefined) {
+        delete globalScope.__MELODEX_USE_SOUNDFONT;
+      } else {
+        globalScope.__MELODEX_USE_SOUNDFONT = previousFlag;
+      }
+    }
+  };
+
+  // First attempt: soundfont if offline worklet is supported, otherwise skip directly to fallback.
+  const firstAttemptUseSoundfont = offlineWorkletSupported;
+  try {
+    return await tryRender(firstAttemptUseSoundfont);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    const isWorkletFailure =
+      /AudioWorklet|worklet|Initializing AudioWorklet|audio worklet|Could not create the audio worklet/i.test(
+        message
+      );
+
+    if (isWorkletFailure && firstAttemptUseSoundfont) {
+      console.warn('[Export] Worklet initialization failed, retrying export with fallback synths', {
+        error: message
+      });
+      // Retry with fallback synths which do not require AudioWorklet.
+      return await tryRender(false);
+    }
+
+    throw error;
+  }
 }
 
 async function writeBinary(jobId: string, suggestedName: string, data: Uint8Array): Promise<string> {
