@@ -1102,6 +1102,22 @@ class AudioEngine {
   }
 
   /**
+   * Rebuild Transport MIDI events from the live project without disposing track voices.
+   * Used after piano-roll note edits so pitch/velocity changes take effect without a new AudioContext.
+   */
+  async rescheduleNotesKeepVoices(): Promise<void> {
+    await this.rescheduleWithCurrentState();
+  }
+
+  /**
+   * Same-context track-instrument note-on (SpessaSynth / fallback on the shared native AudioContext).
+   * Does not allocate an AudioContext.
+   */
+  previewTrackNote(trackId: string, pitch: number, velocity: number): void {
+    this.liveNoteOn(trackId, pitch, velocity);
+  }
+
+  /**
    * Update per-track gain/pan on live voices (no reschedule). Use when only mixer fields change.
    */
   syncTrackMixerFromProject(project: MusicProject): void {
