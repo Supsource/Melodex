@@ -10,6 +10,15 @@ export const MIN_NOTE_BODY_HIT_PX = 12;
 export const VISUAL_NOTE_MIN_PX = 4;
 export const FRAME_PAD_SEMITONES = 8;
 
+/** New-note placement uses 16ths (or finer) so a coarse 1/2 snap does not pin clicks to cell edges. */
+export function notePlacementSnapBars(moveSnapBars: number, sixteenthBars: number): number {
+  if (!(moveSnapBars > 0)) {
+    return 0;
+  }
+  const fine = sixteenthBars > 0 ? sixteenthBars : moveSnapBars;
+  return Math.min(moveSnapBars, fine);
+}
+
 export type VerticalZoomPct = (typeof VERTICAL_ZOOM_PCTS)[number];
 
 export function rowHeightForZoomPct(pct: number): number {
