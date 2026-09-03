@@ -39,7 +39,12 @@ import {
   type PluginSlot,
   type PluginLoadResult,
   type PluginHostStatus,
-  type UserPreferences
+  type UserPreferences,
+  type MidiContentDownloadProgress,
+  type MidiContentInstallStatus,
+  type MidiContentPackLatest,
+  type MidiContentClipMeta,
+  type MidiLibraryClipDetail
 } from '../src/common/types';
 
 const PRELOAD_DIR = dirname(fileURLToPath(import.meta.url));
@@ -247,6 +252,30 @@ const bridge: ElectronBridge = {
       ipcRenderer.invoke(IPC_CHANNELS.libraryAddSampleFolder) as Promise<
         IpcResult<{ folderPath: string | null; samples: LibrarySample[] }>
       >
+  },
+  content: {
+    midi: {
+      status: () =>
+        ipcRenderer.invoke(IPC_CHANNELS.contentMidiStatus) as Promise<MidiContentInstallStatus>,
+      latest: () =>
+        ipcRenderer.invoke(IPC_CHANNELS.contentMidiLatest) as Promise<IpcResult<MidiContentPackLatest | null>>,
+      download: () =>
+        ipcRenderer.invoke(IPC_CHANNELS.contentMidiDownload) as Promise<IpcResult<MidiContentInstallStatus | null>>,
+      cancel: () => ipcRenderer.invoke(IPC_CHANNELS.contentMidiCancel) as Promise<void>,
+      onProgress: (listener: (progress: MidiContentDownloadProgress) => void) => {
+        const handler = (_event: Electron.IpcRendererEvent, progress: MidiContentDownloadProgress) => {
+          listener(progress);
+        };
+        ipcRenderer.on(IPC_CHANNELS.contentMidiProgress, handler);
+        return () => {
+          ipcRenderer.removeListener(IPC_CHANNELS.contentMidiProgress, handler);
+        };
+      },
+      search: (query: string, category?: string | null) =>
+        ipcRenderer.invoke(IPC_CHANNELS.contentMidiSearch, query, category ?? null) as Promise<MidiContentClipMeta[]>,
+      getClip: (id: string) =>
+        ipcRenderer.invoke(IPC_CHANNELS.contentMidiGetClip, id) as Promise<MidiLibraryClipDetail | null>
+    }
   },
   midiCopilot: {
     predict: (payload: MidiCopilotPredictPayload) =>
