@@ -749,7 +749,12 @@ function adaptElectronBridge(bridge: ElectronBridge): DesktopBridge {
     },
     audio: bridge.audio,
     library: bridge.library ?? fallbackBridge.library,
-    content: bridge.content ?? fallbackBridge.content,
+    content: {
+      midi: {
+        ...fallbackBridge.content.midi,
+        ...(bridge.content?.midi ?? {})
+      }
+    },
     midiCopilot: bridge.midiCopilot ?? fallbackBridge.midiCopilot,
     features: bridge.features,
     preferences: bridge.preferences ?? fallbackBridge.preferences,
