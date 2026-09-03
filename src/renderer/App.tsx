@@ -5,7 +5,7 @@ import {
   Library,
   MessageSquarePlus
 } from 'lucide-react';
-import { Group, Panel, Separator } from 'react-resizable-panels';
+import { Group, Panel, Separator, useGroupRef } from 'react-resizable-panels';
 
 import { filterValidNotes } from '@common/midiViewLayout';
 import { hasPlayableContent } from '@common/playback';
@@ -158,6 +158,9 @@ export default function App() {
   const [isCountInOn, setIsCountInOn] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [toolsMode, setToolsMode] = useState<'chord' | 'drum' | null>(null);
+  const studioSplitRef = useGroupRef();
+  const [editorFocused, setEditorFocused] = useState(false);
+  const layoutBeforeEditorFocusRef = useRef<{ arrangement: number; editor: number } | null>(null);
   const isLibraryOpen = useLibraryStore((s) => s.isLibraryOpen);
   const setProjectBrowserOpen = useLibraryStore((s) => s.setProjectBrowserOpen);
   const isProjectBrowserOpen = useLibraryStore((s) => s.isProjectBrowserOpen);
@@ -556,7 +559,11 @@ export default function App() {
   ) => {
     const changed = await updateProject(
       (project) => updateClipNotesInProject(project, trackId, clipId, notes),
-      { historyLabel: options?.historyLabel ?? 'Updated clip notes', preserveStatusLine: true }
+      {
+        historyLabel: options?.historyLabel ?? 'Updated clip notes',
+        preserveStatusLine: true,
+        keepVoicesReschedule: true
+      }
     );
     if (changed) {
       useToastStore.getState().pushToast('Notes updated');
@@ -898,8 +905,13 @@ export default function App() {
           <TrackSidebar project={currentProject} onAddTrack={(request) => void addTrack(request)} />
 
           <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-            <Group orientation="vertical" className="h-full w-full" id="studio-split">
-              <Panel id="arrangement" defaultSize={58} minSize={28} className="min-h-0">
+            <Group
+              orientation="vertical"
+              className="h-full w-full"
+              id="studio-split"
+              groupRef={studioSplitRef}
+            >
+              <Panel id="arrangement" defaultSize={58} minSize={12} className="min-h-0">
                 <TimelinePanel
                   hideTrackHeaders
                   compactChrome
@@ -990,10 +1002,10 @@ export default function App() {
                   }}
                 />
               </Panel>
-              <Separator className="group flex h-1.5 items-center justify-center bg-[#101012] data-[resize-handle-active]:bg-emerald-500/30">
-                <div className="resize-handle-vertical opacity-70" />
+              <Separator className="group flex h-2.5 items-center justify-center bg-[#0c0c0e] hover:bg-emerald-500/20 data-[resize-handle-active]:bg-emerald-500/35">
+                <div className="h-1 w-10 rounded-full bg-white/25 group-hover:bg-white/45 group-data-[resize-handle-active]:bg-emerald-300/80" />
               </Separator>
-              <Panel id="editor" defaultSize={42} minSize={22} className="min-h-0">
+              <Panel id="editor" defaultSize={42} minSize={18} className="min-h-0">
                 <EditorDock
                   project={currentProject}
                   audioState={audioState}
@@ -1023,6 +1035,26 @@ export default function App() {
                       activeClip.id === audioState.clipPreviewClipId &&
                       audioState.isPlaying
                   )}
+                  editorFocused={editorFocused}
+                  onToggleEditorFocus={() => {
+                    const handle = studioSplitRef.current;
+                    if (!handle) {
+                      return;
+                    }
+                    if (!editorFocused) {
+                      const layout = handle.getLayout();
+                      layoutBeforeEditorFocusRef.current = {
+                        arrangement: layout.arrangement ?? 58,
+                        editor: layout.editor ?? 42
+                      };
+                      handle.setLayout({ arrangement: 18, editor: 82 });
+                      setEditorFocused(true);
+                      return;
+                    }
+                    const prev = layoutBeforeEditorFocusRef.current ?? { arrangement: 58, editor: 42 };
+                    handle.setLayout(prev);
+                    setEditorFocused(false);
+                  }}
                   updateProject={updateProject}
                 />
               </Panel>

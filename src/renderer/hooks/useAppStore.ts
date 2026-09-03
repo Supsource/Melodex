@@ -94,6 +94,8 @@ interface UpdateProjectOptions {
   statusLine?: string;
   /** When true, do not overwrite the header status line (use toast for user feedback). */
   preserveStatusLine?: boolean;
+  /** Rebuild MIDI schedule, keep SoundFont voices (piano-roll note edits). */
+  keepVoicesReschedule?: boolean;
 }
 
 interface AppState {
@@ -1857,6 +1859,8 @@ export const useAppStore = create<AppState>((set, get) => ({
 
     if (mixerOnly) {
       audioEngine.syncTrackMixerFromProject(nextProject);
+    } else if (options?.keepVoicesReschedule && audioReady) {
+      await audioEngine.rescheduleNotesKeepVoices();
     } else {
       await reloadAudio(nextProject);
     }
