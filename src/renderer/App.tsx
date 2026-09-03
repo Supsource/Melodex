@@ -69,6 +69,10 @@ const COPILOT_WIDTH_STORAGE_KEY = 'melodex-studio.copilot.width.v1';
 const COPILOT_WIDTH_MIN = 280;
 const COPILOT_WIDTH_MAX = 900;
 const COPILOT_WIDTH_DEFAULT = 380;
+const TRACK_SIDEBAR_WIDTH_STORAGE_KEY = 'melodex-studio.tracks.width.v1';
+const TRACK_SIDEBAR_WIDTH_MIN = 180;
+const TRACK_SIDEBAR_WIDTH_MAX = 520;
+const TRACK_SIDEBAR_WIDTH_DEFAULT = 248;
 
 function readCopilotVisibility(): boolean {
   if (typeof window === 'undefined') {
@@ -85,6 +89,25 @@ function readCopilotVisibility(): boolean {
 
 function clampCopilotWidth(value: number): number {
   return Math.max(COPILOT_WIDTH_MIN, Math.min(COPILOT_WIDTH_MAX, Math.round(value)));
+}
+
+function clampTrackSidebarWidth(value: number): number {
+  return Math.max(
+    TRACK_SIDEBAR_WIDTH_MIN,
+    Math.min(TRACK_SIDEBAR_WIDTH_MAX, Math.round(value))
+  );
+}
+
+function readTrackSidebarWidth(): number {
+  if (typeof window === 'undefined') {
+    return TRACK_SIDEBAR_WIDTH_DEFAULT;
+  }
+  try {
+    const value = Number(window.localStorage.getItem(TRACK_SIDEBAR_WIDTH_STORAGE_KEY));
+    return Number.isFinite(value) ? clampTrackSidebarWidth(value) : TRACK_SIDEBAR_WIDTH_DEFAULT;
+  } catch {
+    return TRACK_SIDEBAR_WIDTH_DEFAULT;
+  }
 }
 
 function readCopilotWidth(): number {
@@ -154,6 +177,8 @@ export default function App() {
   const [isCopilotOpen, setIsCopilotOpen] = useState(readCopilotVisibility);
   const [copilotWidth, setCopilotWidth] = useState(readCopilotWidth);
   const copilotDragRef = useRef<{ startX: number; startWidth: number } | null>(null);
+  const [trackSidebarWidth, setTrackSidebarWidth] = useState(readTrackSidebarWidth);
+  const trackSidebarDragRef = useRef<{ startX: number; startWidth: number } | null>(null);
   const [isMetronomeOn, setIsMetronomeOn] = useState(false);
   const [isCountInOn, setIsCountInOn] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -902,7 +927,49 @@ export default function App() {
             </>
           )}
 
-          <TrackSidebar project={currentProject} onAddTrack={(request) => void addTrack(request)} />
+          <div
+            className="flex h-full min-h-0 shrink-0 flex-col overflow-hidden"
+            style={{ width: trackSidebarWidth }}
+          >
+            <TrackSidebar project={currentProject} onAddTrack={(request) => void addTrack(request)} />
+          </div>
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize tracks panel"
+            title="Drag to resize"
+            className="group relative z-20 h-full w-2.5 shrink-0 cursor-col-resize touch-none bg-transparent hover:bg-sky-400/25 active:bg-sky-400/40"
+            onPointerDown={(event) => {
+              event.preventDefault();
+              trackSidebarDragRef.current = { startX: event.clientX, startWidth: trackSidebarWidth };
+              const target = event.currentTarget;
+              target.setPointerCapture(event.pointerId);
+              let latest = trackSidebarWidth;
+              const onMove = (moveEvent: PointerEvent) => {
+                const drag = trackSidebarDragRef.current;
+                if (!drag) {
+                  return;
+                }
+                latest = clampTrackSidebarWidth(drag.startWidth + (moveEvent.clientX - drag.startX));
+                setTrackSidebarWidth(latest);
+              };
+              const onUp = (upEvent: PointerEvent) => {
+                target.releasePointerCapture(upEvent.pointerId);
+                target.removeEventListener('pointermove', onMove);
+                target.removeEventListener('pointerup', onUp);
+                trackSidebarDragRef.current = null;
+                try {
+                  window.localStorage.setItem(TRACK_SIDEBAR_WIDTH_STORAGE_KEY, String(latest));
+                } catch {
+                  /* ignore */
+                }
+              };
+              target.addEventListener('pointermove', onMove);
+              target.addEventListener('pointerup', onUp);
+            }}
+          >
+            <div className="absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-white/10 group-hover:bg-sky-400 group-active:bg-sky-400" />
+          </div>
 
           <div className="flex min-h-0 min-w-0 flex-1 flex-col">
             <Group
