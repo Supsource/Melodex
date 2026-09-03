@@ -15,7 +15,11 @@ import {
   isElectronicInstrument,
   type SynthesizedInstrument as ElectronicSynth
 } from '../instruments/electronicInstruments';
-import { getNativeAudioContext } from './audioContext';
+import {
+  getNativeAudioContext,
+  isOfflineAudioContext,
+  type AnyWorkletCapableContext
+} from './audioContext';
 import { soundfontEngine, type SoundfontEngineInstrument } from './soundfontEngine';
 
 const CATEGORY_PROGRAMS: Record<
@@ -244,7 +248,7 @@ class FallbackSynthWrapper implements SynthesizedInstrument {
   private active = new Map<number, Array<{ oscillator: OscillatorNode; oscillator2?: OscillatorNode; gain: GainNode; filter?: BiquadFilterNode }>>();
 
   constructor(
-    private readonly context: AudioContext,
+    private readonly context: BaseAudioContext,
     private readonly category: InstrumentCategory,
     private readonly isPercussion: boolean
   ) {
@@ -373,11 +377,13 @@ function createFallbackSynth(
   category: InstrumentCategory,
   channel: number,
   isPercussion: boolean,
-  instrumentId: string
+  instrumentId: string,
+  context?: BaseAudioContext
 ): SynthesizedVoice {
   console.info(`[InstrumentManager] Creating fallback synth for category: ${category}, isPercussion: ${isPercussion}`);
 
-  const synth = new FallbackSynthWrapper(getNativeAudioContext(), category, isPercussion);
+  const synthContext = context ?? getNativeAudioContext();
+  const synth = new FallbackSynthWrapper(synthContext, category, isPercussion);
 
   const resolved = resolveInstrumentCategory(instrumentId);
   const voice: SynthesizedVoice = {
@@ -399,9 +405,11 @@ class InstrumentManager {
 
   async getInstrument(
     instrumentId: InstrumentId,
-    request?: InstrumentRequest
+    request?: InstrumentRequest,
+    contextOverride?: BaseAudioContext
   ): Promise<ManagedInstrument | SynthesizedVoice> {
-    const context = getNativeAudioContext();
+    const context = contextOverride ?? getNativeAudioContext();
+    const isOffline = isOfflineAudioContext(context);
     const cache = instrumentCacheForContext(context);
     const channel = request?.channel ?? 0;
     const cacheKey = `${channel}:${instrumentId}:${request?.trackType ?? 'track'}:${request?.gmProgram ?? 'x'}`;
@@ -415,7 +423,19 @@ class InstrumentManager {
     const useSoundfont = (window as { __MELODEX_USE_SOUNDFONT?: boolean }).__MELODEX_USE_SOUNDFONT !== false;
 
     if (!useSoundfont) {
-      const synthVoice = createFallbackSynth(resolved.category, channel, resolved.isPercussion, instrumentId);
+      const synthVoice = createFallbackSynth(resolved.category, channel, resolved.isPercussion, instrumentId, context);
+      this.synthesizedVoices.set(cacheKey, synthVoice);
+      cache.set(cacheKey, Promise.resolve(synthVoice));
+      return synthVoice;
+    }
+
+    // In offline export, if the offline context does not support AudioWorklet, fall back immediately.
+    if (isOffline && !('audioWorklet' in context)) {
+      console.warn('[InstrumentManager] Offline context without AudioWorklet — using fallback synth', {
+        instrumentId,
+        channel
+      });
+      const synthVoice = createFallbackSynth(resolved.category, channel, resolved.isPercussion, instrumentId, context);
       this.synthesizedVoices.set(cacheKey, synthVoice);
       cache.set(cacheKey, Promise.resolve(synthVoice));
       return synthVoice;
@@ -497,11 +517,16 @@ class InstrumentManager {
       isPercussion: resolved.isPercussion
     });
 
-    const nextInstrument = soundfontEngine
-      .getInstrument(soundfontProgramNumber, {
-        channel,
-        isPercussion: resolved.isPercussion
-      })
+    const nextInstrument = (isOffline && 'audioWorklet' in context
+      ? soundfontEngine.getInstrumentForContext(soundfontProgramNumber, context as AnyWorkletCapableContext, {
+          channel,
+          isPercussion: resolved.isPercussion
+        })
+      : soundfontEngine.getInstrument(soundfontProgramNumber, {
+          channel,
+          isPercussion: resolved.isPercussion
+        })
+    )
       .then((instrument) => ({
         ...instrument,
         instrumentId,
@@ -514,7 +539,7 @@ class InstrumentManager {
           isPercussion: resolved.isPercussion,
           error: error?.message
         });
-        return createFallbackSynth(resolved.category, channel, resolved.isPercussion, instrumentId);
+        return createFallbackSynth(resolved.category, channel, resolved.isPercussion, instrumentId, context);
       });
 
     cache.set(cacheKey, nextInstrument);

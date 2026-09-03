@@ -8,7 +8,7 @@ export type WorkletCapableContext = AudioContext & {
 
 let sharedAudioContext: AudioContext | null = null;
 
-function isOfflineAudioContext(value: unknown): value is OfflineAudioContext {
+export function isOfflineAudioContext(value: unknown): value is OfflineAudioContext {
   return typeof OfflineAudioContext !== 'undefined' && value instanceof OfflineAudioContext;
 }
 
@@ -49,11 +49,35 @@ export function getNativeAudioContext(): AudioContext {
   }
 
   const toneContext = unwrapNativeAudioContext(Tone.getContext());
+  // When Tone.Offline is active, toneContext is an OfflineAudioContext.
+  // We keep sharedAudioContext as a live AudioContext, so we only reuse
+  // toneContext if it is a real AudioContext; otherwise create a new one.
   const nextContext = toneContext instanceof AudioContext ? toneContext : createAudioContext();
 
   sharedAudioContext = nextContext;
   syncToneContext(nextContext);
   return nextContext;
+}
+
+export function getToneRawAudioContext(): NativeAudioContext | null {
+  return unwrapNativeAudioContext(Tone.getContext());
+}
+
+export function getOfflineAudioContextIfActive(): OfflineAudioContext | null {
+  const raw = getToneRawAudioContext();
+  return raw && isOfflineAudioContext(raw) ? raw : null;
+}
+
+export function isOfflineRenderingActive(): boolean {
+  return getOfflineAudioContextIfActive() !== null;
+}
+
+export function getActiveAudioContextForCurrentTone(): NativeAudioContext {
+  const offline = getOfflineAudioContextIfActive();
+  if (offline) {
+    return offline;
+  }
+  return getNativeAudioContext();
 }
 
 export function peekNativeAudioContext(): AudioContext | null {
@@ -73,6 +97,23 @@ export function getWorkletAudioContext(): WorkletCapableContext {
   }
 
   return context as WorkletCapableContext;
+}
+
+export type AnyWorkletCapableContext = NativeAudioContext & {
+  audioWorklet: AudioWorklet;
+};
+
+export function isWorkletCapableNativeContext(
+  context: BaseAudioContext
+): context is AnyWorkletCapableContext {
+  return 'audioWorklet' in context;
+}
+
+export function supportsOfflineAudioWorklet(): boolean {
+  if (typeof OfflineAudioContext === 'undefined') {
+    return false;
+  }
+  return 'audioWorklet' in OfflineAudioContext.prototype;
 }
 
 export async function resumeNativeAudioContext(): Promise<AudioContext> {

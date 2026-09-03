@@ -1,7 +1,11 @@
 import { instrumentManager } from '../../audio/engine/instrumentManager';
 import { clamp, dbToGain } from '@common/audioRender';
 import { createDynamicTrackFxChain, type DynamicTrackFxChain } from '../audio/effectsChain';
-import { getNativeAudioContext } from '../../audio/engine/audioContext';
+import {
+  getNativeAudioContext,
+  isOfflineAudioContext,
+  type AnyWorkletCapableContext
+} from '../../audio/engine/audioContext';
 import { getMasterBus } from '../audio/masterBus';
 import { soundfontEngine } from '../../audio/engine/soundfontEngine';
 import type {
@@ -148,19 +152,23 @@ export function getVoiceOutput(voice: TrackVoice): AudioNode {
   return voice.voiceGain;
 }
 
-function ensureVoiceInstrument(voice: TrackVoice) {
+function ensureVoiceInstrument(voice: TrackVoice, context?: BaseAudioContext) {
   if (!voice.instrumentPromise) {
-    voice.instrumentPromise = instrumentManager.getInstrument(voice.instrumentId, {
-      channel: voice.channel,
-      trackType: voice.trackType,
-      ...(typeof voice.gmProgram === 'number' ? { gmProgram: voice.gmProgram } : {})
-    });
+    voice.instrumentPromise = instrumentManager.getInstrument(
+      voice.instrumentId,
+      {
+        channel: voice.channel,
+        trackType: voice.trackType,
+        ...(typeof voice.gmProgram === 'number' ? { gmProgram: voice.gmProgram } : {})
+      },
+      context
+    );
   }
 
   return voice.instrumentPromise;
 }
 
-export async function prepareVoiceInstrument(voice: TrackVoice): Promise<void> {
+export async function prepareVoiceInstrument(voice: TrackVoice, context?: BaseAudioContext): Promise<void> {
   console.log('[AudioGraph] prepareVoiceInstrument:', {
     instrumentId: voice.instrumentId,
     trackType: voice.trackType,
@@ -169,11 +177,15 @@ export async function prepareVoiceInstrument(voice: TrackVoice): Promise<void> {
   });
 
   if (!voice.instrumentPromise) {
-    voice.instrumentPromise = instrumentManager.getInstrument(voice.instrumentId, {
-      channel: voice.channel,
-      trackType: voice.trackType,
-      ...(typeof voice.gmProgram === 'number' ? { gmProgram: voice.gmProgram } : {})
-    });
+    voice.instrumentPromise = instrumentManager.getInstrument(
+      voice.instrumentId,
+      {
+        channel: voice.channel,
+        trackType: voice.trackType,
+        ...(typeof voice.gmProgram === 'number' ? { gmProgram: voice.gmProgram } : {})
+      },
+      context
+    );
   }
 
   const inst = await voice.instrumentPromise;
@@ -218,16 +230,20 @@ export function disposeVoice(voice: TrackVoice): void {
     hasFxChain: Boolean(voice.fxChain),
     hasVoiceGain: Boolean(voice.voiceGain)
   });
-  void soundfontEngine
-    .getWorkletNode()
-    .then((node) => {
-      try {
-        node.disconnect(voice.panNode!);
-      } catch {
-        /* noop */
-      }
-    })
-    .catch(() => {});
+  // Only try to disconnect from worklet if voice was soundfont-based; synthesized voices never wired to worklet.
+  if (voice.kind === 'soundfont' && voice.panNode) {
+    const pNode = voice.panNode;
+    void soundfontEngine
+      .getWorkletNode()
+      .then((node) => {
+        try {
+          node.disconnect(pNode);
+        } catch {
+          /* noop */
+        }
+      })
+      .catch(() => {});
+  }
 
   if (voice.panNode) {
     voice.panNode.disconnect();
@@ -323,9 +339,10 @@ export async function buildVoiceMap(
   project: MusicProject,
   tracks: Track[],
   _destination?: AudioNode,
-  _preferSoundfonts?: boolean
+  _preferSoundfonts?: boolean,
+  contextOverride?: BaseAudioContext
 ): Promise<Map<string, TrackVoice>> {
-  const audioContext = getNativeAudioContext();
+  const audioContext = (contextOverride as AudioContext | null) ?? getNativeAudioContext();
   const voices = new Map<string, TrackVoice>();
   let melodicChannelIndex = 0;
 
@@ -361,10 +378,50 @@ export async function buildVoiceMap(
   return voices;
 }
 
-export async function wireVoicesToDestination(voices: Map<string, TrackVoice>, dest: AudioNode): Promise<void> {
-  const worklet = await soundfontEngine.getWorkletNode();
+export async function wireVoicesToDestination(
+  voices: Map<string, TrackVoice>,
+  dest: AudioNode,
+  contextOverride?: BaseAudioContext
+): Promise<void> {
+  // For synthesized fallback voices we don't need a worklet. If all voices are synthesized, skip worklet.
+  const needsWorklet = [...voices.values()].some((voice) => voice.kind !== 'synthesized');
+  // If contextOverride is OfflineAudioContext without worklet support, skip worklet wiring.
+  const offlineWithoutWorklet =
+    contextOverride != null &&
+    isOfflineAudioContext(contextOverride) &&
+    !('audioWorklet' in contextOverride);
+
+  if (offlineWithoutWorklet) {
+    console.info('[AudioGraph] Offline context without AudioWorklet — skipping worklet wiring, using fallback synths');
+    for (const voice of voices.values()) {
+      voice.voiceGain.disconnect();
+      voice.voiceGain.connect(dest);
+    }
+    return;
+  }
+
+  if (!needsWorklet) {
+    for (const voice of voices.values()) {
+      voice.voiceGain.disconnect();
+      voice.voiceGain.connect(dest);
+    }
+    return;
+  }
+
+  // Wire through soundfont worklet when needed, using the same context as voices.
+  const worklet =
+    contextOverride != null && 'audioWorklet' in contextOverride
+      ? await soundfontEngine.getWorkletNodeForContext(contextOverride as AnyWorkletCapableContext)
+      : await soundfontEngine.getWorkletNode();
+
   for (const voice of voices.values()) {
-    await connectVoiceFromWorklet(worklet, voice);
+    if (voice.kind === 'soundfont') {
+      await connectVoiceFromWorklet(worklet, voice);
+    } else {
+      // Synthesized voices already connected via prepareVoiceInstrument → panNode
+      // Still need to ensure internals are wired.
+      connectVoiceInternals(voice);
+    }
     voice.voiceGain.disconnect();
     voice.voiceGain.connect(dest);
   }

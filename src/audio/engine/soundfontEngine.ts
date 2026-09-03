@@ -3,9 +3,12 @@ import {
   peekNativeAudioContext,
   getWorkletAudioContext,
   isNativeAudioContext,
-  type WorkletCapableContext
+  isOfflineAudioContext,
+  isWorkletCapableNativeContext,
+  type WorkletCapableContext,
+  type AnyWorkletCapableContext
 } from './audioContext';
-import { getMasterBus } from '../../renderer/audio/masterBus';
+import { getMasterBus, createMasterBus } from '../../renderer/audio/masterBus';
 
 // @ts-ignore - Virtual module provided by plugin
 import bundledWorkletCode from 'bundled-worklet.js';
@@ -25,6 +28,9 @@ function getWorkletBlobUrl(): string {
   // bundledWorkletCode is the bundled string of the worklet
   // @ts-ignore - Virtual module returns string
   const code: string = bundledWorkletCode;
+  if (typeof code !== 'string' || code.length === 0) {
+    throw new Error('Worklet bundle is empty — bundled-worklet.js failed to load. Check vite audioWorkletPlugin.');
+  }
   const blob = new Blob([code], { type: 'text/javascript' });
   workletBlobUrl = URL.createObjectURL(blob);
   return workletBlobUrl;
@@ -51,7 +57,7 @@ interface WorkletResponse {
 }
 
 interface SoundfontRuntime {
-  context: WorkletCapableContext;
+  context: AnyWorkletCapableContext;
   node: AudioWorkletNode;
   configuredChannels: Map<number, SoundfontEngineInstrument>;
   pendingRequests: Map<string, PendingRequest>;
@@ -61,7 +67,7 @@ interface SoundfontRuntime {
 }
 
 const runtimeCache = new WeakMap<BaseAudioContext, Promise<SoundfontRuntime>>();
-const loadedWorkletModules = new WeakSet<WorkletCapableContext>();
+const loadedWorkletModules = new WeakSet<AnyWorkletCapableContext>();
 
 function timeoutMessage(operation: string, timeoutMs: number): Error {
   return new Error(`${operation} timed out after ${timeoutMs}ms.`);
@@ -101,7 +107,7 @@ async function withTimeout<T>(
   });
 }
 
-function isWorkletCapableContext(context: BaseAudioContext): context is WorkletCapableContext {
+function isWorkletCapableContext(context: BaseAudioContext): context is AnyWorkletCapableContext {
   return 'audioWorklet' in context;
 }
 
@@ -121,7 +127,7 @@ function getAudioContext(): WorkletCapableContext {
   return context;
 }
 
-function assertValidAudioWorkletContext(context: BaseAudioContext): asserts context is WorkletCapableContext {
+function assertValidAudioWorkletContext(context: BaseAudioContext): asserts context is AnyWorkletCapableContext {
   if (!isNativeAudioContext(context)) {
     throw new Error('Invalid audio context passed to AudioWorkletNode');
   }
@@ -131,17 +137,30 @@ function assertValidAudioWorkletContext(context: BaseAudioContext): asserts cont
   }
 }
 
-async function ensureWorkletModule(context: WorkletCapableContext): Promise<void> {
+async function ensureWorkletModule(context: AnyWorkletCapableContext): Promise<void> {
   if (loadedWorkletModules.has(context)) {
     return;
   }
 
   const blobUrl = getWorkletBlobUrl();
-  await context.audioWorklet.addModule(blobUrl);
+  const addModulePromise = context.audioWorklet.addModule(blobUrl);
+  const timeoutMs = 8_000;
+  try {
+    await withTimeout(addModulePromise, `Loading AudioWorklet module (${isOfflineAudioContext(context) ? 'Offline' : 'Live'})`, timeoutMs);
+  } catch (error) {
+    console.error('[SoundfontEngine] audioWorklet.addModule failed/timed out', {
+      processorUrl: blobUrl,
+      contextState: (context as unknown as { state?: string }).state,
+      contextType: isOfflineAudioContext(context) ? 'OfflineAudioContext' : 'AudioContext',
+      error
+    });
+    throw error;
+  }
   loadedWorkletModules.add(context);
   console.info('[SoundfontEngine] Audio worklet module loaded', {
     processorUrl: blobUrl,
-    contextState: context.state
+    contextState: (context as unknown as { state?: string }).state,
+    contextType: isOfflineAudioContext(context) ? 'OfflineAudioContext' : 'AudioContext'
   });
 }
 
@@ -300,7 +319,12 @@ function midiVelocity(value: number): number {
   return Math.max(1, Math.min(127, Math.round(value * 127)));
 }
 
-function runtimeForContext(context: WorkletCapableContext): Promise<SoundfontRuntime> {
+export function disposeRuntimeForContext(context: BaseAudioContext): void {
+  runtimeCache.delete(context);
+  // WeakSet entry remains until GC; WeakSet has no delete for offline path reuse safety
+}
+
+function runtimeForContext(context: AnyWorkletCapableContext): Promise<SoundfontRuntime> {
   const cached = runtimeCache.get(context);
 
   if (cached) {
@@ -308,20 +332,43 @@ function runtimeForContext(context: WorkletCapableContext): Promise<SoundfontRun
   }
 
   const nextRuntime = (async () => {
+    const isOffline = isOfflineAudioContext(context);
     console.info('[SoundfontEngine] Initializing runtime', {
-      contextState: context.state
+      contextState: (context as unknown as { state?: string }).state,
+      contextType: isOffline ? 'OfflineAudioContext' : 'AudioContext',
+      sampleRate: (context as unknown as { sampleRate?: number }).sampleRate
     });
 
-    if ('resume' in context && typeof context.resume === 'function' && context.state !== 'running') {
-      await context.resume();
+    // OfflineAudioContext does not need resume() — it starts via startRendering().
+    // For live AudioContext, attempt resume if suspended, but don't block offline.
+    if (!isOffline && 'resume' in context && typeof context.resume === 'function' && context.state !== 'running') {
+      try {
+        await context.resume();
+        console.info('[SoundfontEngine] AudioContext resumed', {
+          contextState: context.state
+        });
+      } catch (error) {
+        console.warn('[SoundfontEngine] AudioContext resume failed (may require user gesture)', {
+          contextState: context.state,
+          error
+        });
+      }
     }
     await ensureWorkletModule(context);
 
     const node = createWorkletNode(context);
 
-    const masterBus = getMasterBus(context);
-    void masterBus;
-    console.info('[SoundfontEngine] Worklet 16-out; track strips sum into master bus.');
+    // For offline contexts, use an ephemeral master bus that does not pollute
+    // the live singleton. For live contexts keep the shared bus.
+    if (isOffline) {
+      const offlineBus = createMasterBus(context as unknown as AudioContext);
+      void offlineBus;
+      console.info('[SoundfontEngine] Offline worklet 16-out; ephemeral master bus created.');
+    } else {
+      const masterBus = getMasterBus(context as unknown as AudioContext);
+      void masterBus;
+      console.info('[SoundfontEngine] Worklet 16-out; track strips sum into master bus.');
+    }
 
     let resolveReady = () => {};
     let rejectReady = (_reason?: unknown) => {};
@@ -383,6 +430,84 @@ class SoundfontEngine {
 
   private async getRuntime(): Promise<SoundfontRuntime> {
     return runtimeForContext(getAudioContext());
+  }
+
+  async getRuntimeForContext(context: AnyWorkletCapableContext): Promise<SoundfontRuntime> {
+    return runtimeForContext(context);
+  }
+
+  async getWorkletNodeForContext(context: AnyWorkletCapableContext): Promise<AudioWorkletNode> {
+    const rt = await this.getRuntimeForContext(context);
+    return rt.node;
+  }
+
+  async getInstrumentForContext(
+    programNumber: number,
+    context: AnyWorkletCapableContext,
+    options?: {
+      channel?: number;
+      isPercussion?: boolean;
+    }
+  ): Promise<SoundfontEngineInstrument> {
+    const channel = options?.channel ?? 0;
+    const isPercussion = options?.isPercussion ?? false;
+
+    try {
+      const runtime = await this.getRuntimeForContext(context);
+      const configured = runtime.configuredChannels.get(channel);
+
+      if (
+        !configured ||
+        configured.programNumber !== programNumber ||
+        configured.isPercussion !== isPercussion
+      ) {
+        postEvent(runtime, 'setDrums', {
+          channel,
+          isPercussion,
+          time: runtime.context.currentTime
+        });
+
+        if (!isPercussion) {
+          postEvent(runtime, 'programChange', {
+            channel,
+            programNumber,
+            time: runtime.context.currentTime
+          });
+        }
+
+        const instrument = {
+          channel,
+          programNumber,
+          isPercussion
+        };
+
+        runtime.configuredChannels.set(channel, instrument);
+        console.info('[SoundfontEngine] Instrument configured (offline context)', {
+          instrumentId: `${programNumber}`,
+          channel,
+          programNumber,
+          isPercussion
+        });
+        return instrument;
+      }
+
+      console.info('[SoundfontEngine] Instrument cache hit (offline context)', {
+        channel,
+        programNumber,
+        isPercussion
+      });
+      return configured;
+    } catch (error) {
+      this.loadFailed = true;
+      this.loadError = error instanceof Error ? error.message : String(error);
+      console.error('[SoundfontEngine] Failed to get instrument (offline context)', {
+        channel,
+        programNumber,
+        isPercussion,
+        error: this.loadError
+      });
+      throw error;
+    }
   }
 
   async isLoaded(): Promise<boolean> {

@@ -185,6 +185,18 @@ export async function exportProject(
     progress: 0.02
   });
 
+  // Capture export window console messages for debugging
+  exportWindow.webContents.on('console-message', (_event, level, message, line, sourceId) => {
+    const prefix = level === 0 ? '[ExportRenderer]' : level === 1 ? '[ExportRenderer warn]' : '[ExportRenderer error]';
+    if (level === 2) {
+      console.error(`${prefix} ${message} (${sourceId}:${line})`);
+    } else if (level === 1) {
+      console.warn(`${prefix} ${message}`);
+    } else {
+      console.log(`${prefix} ${message}`);
+    }
+  });
+
   try {
     const ready = new Promise<void>((resolve, reject) => {
       const timeoutId = setTimeout(() => {
@@ -205,7 +217,37 @@ export async function exportProject(
     await ready;
 
     return await new Promise<ExportProjectResult>((resolve, reject) => {
+      let settled = false;
+      // Both mode with 6 stems × 83s (3677162 frames) needs >120s. Scale with project length.
+      // Estimate: stems * (renderDuration * 0.6) + master * renderDuration + overhead. Use 5min min.
+      const estimatedRenderSec = (() => {
+        try {
+          const bars = project.arrangement?.length
+            ? Math.max(...project.arrangement.map((s) => s.startBar + s.length))
+            : project.durationBars ?? 32;
+          const secPerBar = (60 / Math.max(60, project.bpm ?? 120)) * 4;
+          const dur = bars * secPerBar + 1.5;
+          const stemCount = options.stems ? (options.selectedTrackIds?.length ?? project.tracks?.length ?? 6) : 0;
+          const totalAudioSec = (stemCount + (options.master ? 1 : 0)) * dur;
+          // Assume offline renders at ~5× realtime (conservative) plus FFmpeg
+          return Math.ceil(totalAudioSec / 5) + 30;
+        } catch {
+          return 120;
+        }
+      })();
+      const overallTimeoutMs = Math.max(180_000, estimatedRenderSec * 1000);
+      console.info('[ExportService] Export overall timeout', { overallTimeoutMs, project: project.name });
+      const overallTimeoutId = setTimeout(() => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        cleanup();
+        reject(new Error('Export timed out — the audio renderer did not complete in time.'));
+      }, overallTimeoutMs);
+
       const cleanup = () => {
+        clearTimeout(overallTimeoutId);
         ipcMain.removeListener(IPC_CHANNELS.exportRendererProgress, progressListener);
         ipcMain.removeListener(IPC_CHANNELS.exportRendererComplete, completeListener);
         ipcMain.removeListener(IPC_CHANNELS.exportRendererError, errorListener);
@@ -223,7 +265,10 @@ export async function exportProject(
         if (payload.jobId !== jobId) {
           return;
         }
-
+        if (settled) {
+          return;
+        }
+        settled = true;
         cleanup();
         forwardProgress({
           phase: 'complete',
@@ -237,8 +282,12 @@ export async function exportProject(
         if (payload.jobId !== jobId) {
           return;
         }
-
+        if (settled) {
+          return;
+        }
+        settled = true;
         cleanup();
+        console.error('[ExportService] Export renderer error', payload);
         reject(new Error(payload.message));
       };
 
