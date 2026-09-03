@@ -3,6 +3,20 @@ import type { Mood } from '../music/moodEngine';
 
 import { APP_VERSION } from '../lib/version';
 import type { UserPreferences } from './userPreferences';
+import type {
+  MidiContentDownloadProgress,
+  MidiContentInstallStatus,
+  MidiContentPackLatest,
+  MidiContentClipMeta,
+  MidiLibraryClipDetail
+} from './midiContentPack';
+export type {
+  MidiContentDownloadProgress,
+  MidiContentInstallStatus,
+  MidiContentPackLatest,
+  MidiContentClipMeta,
+  MidiLibraryClipDetail
+};
 export type { UserPreferences };
 
 export { APP_VERSION };
@@ -74,6 +88,13 @@ export const IPC_CHANNELS = {
   libraryScanSamples: 'library:scan-samples',
   libraryAddSampleFolder: 'library:add-sample-folder',
   projectExportMidi: 'project:export-midi',
+  contentMidiStatus: 'content:midi:status',
+  contentMidiLatest: 'content:midi:latest',
+  contentMidiDownload: 'content:midi:download',
+  contentMidiCancel: 'content:midi:cancel',
+  contentMidiProgress: 'content:midi:progress',
+  contentMidiSearch: 'content:midi:search',
+  contentMidiGetClip: 'content:midi:get-clip'
 } as const;
 
 export interface AuthUser {
@@ -942,6 +963,17 @@ export interface DesktopBridge {
   library: {
     scanSamples: () => Promise<IpcResult<LibrarySample[]>>;
     addSampleFolder: () => Promise<IpcResult<{ folderPath: string | null; samples: LibrarySample[] }>>;
+  };
+  content: {
+    midi: {
+      status: () => Promise<MidiContentInstallStatus>;
+      latest: () => Promise<IpcResult<MidiContentPackLatest | null>>;
+      download: () => Promise<IpcResult<MidiContentInstallStatus | null>>;
+      cancel: () => Promise<void>;
+      onProgress: (listener: (progress: MidiContentDownloadProgress) => void) => () => void;
+      search: (query: string, category?: string | null) => Promise<MidiContentClipMeta[]>;
+      getClip: (id: string) => Promise<MidiLibraryClipDetail | null>;
+    };
   };
   midiCopilot: {
     predict: (payload: MidiCopilotPredictPayload) => Promise<MidiCopilotPredictResult>;
