@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 
 import { Footer } from "@/components/landing";
+import { FAQ } from "@/components/ui/faq-section";
 import { PricingSection } from "@/components/ui/pricing-section";
 
 export const metadata: Metadata = {
@@ -14,6 +15,7 @@ export default function PricingPage() {
     <>
       <main className="flex-1">
         <PricingSection />
+        <FAQ />
       </main>
       <Footer />
     </>
