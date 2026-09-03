@@ -46,8 +46,9 @@ describe('MidiClipList', () => {
 
   it('shows a download CTA and built-in clips when the pack is not installed', async () => {
     render(<MidiClipList />);
+    expect(await screen.findByRole('heading', { name: 'MIDI Clip Library' })).toBeTruthy();
     expect(await screen.findByText(/Download the MIDI clip library/i)).toBeTruthy();
-    expect(screen.getByText(/Built-in/i)).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Built-in' })).toBeTruthy();
     expect(screen.getByPlaceholderText(/Search MIDI clips/i)).toBeTruthy();
     fireEvent.change(screen.getByPlaceholderText(/Search MIDI clips/i), { target: { value: 'Basic Beat' } });
     expect(await screen.findByText('Basic Beat')).toBeTruthy();
@@ -83,6 +84,6 @@ describe('MidiClipList', () => {
     expect(await screen.findByText(/MIDI Core v2 · 520 clips/i)).toBeTruthy();
     expect(await screen.findByText('Ambient Acoustic Gallop')).toBeTruthy();
     expect(screen.getByText(/Guitar · strum · guitar-figure · 4 bars · 86 BPM · A minor/i)).toBeTruthy();
-    expect(screen.queryByText(/Built-in/i)).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Built-in' })).toBeNull();
   });
 });
