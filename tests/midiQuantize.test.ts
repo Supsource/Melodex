@@ -4,6 +4,7 @@ import {
   applyAiQuantizeStrength,
   blendQuantizeTime,
   parseBeatsPerBar,
+  quantizeMidiNotesWithStrength,
   sixteenthStepInBars
 } from '../src/common/midiQuantize';
 import type { MidiNoteEvent } from '../src/common/types';
@@ -51,5 +52,22 @@ describe('midiQuantize', () => {
     expect(out[0].time).not.toBe(raw);
     expect(out[0].time).toBeLessThan(raw);
     expect(out[0].time).toBeGreaterThanOrEqual(1);
+  });
+
+  it('quantizeMidiNotesWithStrength 0 leaves ticks, 1 snaps', () => {
+    const notes: MidiNoteEvent[] = [
+      {
+        id: 'a',
+        pitch: 60,
+        startTick: 100,
+        durationTicks: 200,
+        velocity: 90,
+        channel: 0
+      }
+    ];
+    const none = quantizeMidiNotesWithStrength(notes, null, 480, 0);
+    expect(none[0]?.startTick).toBe(100);
+    const full = quantizeMidiNotesWithStrength(notes, null, 480, 1);
+    expect(full[0]?.startTick).toBe(0);
   });
 });
