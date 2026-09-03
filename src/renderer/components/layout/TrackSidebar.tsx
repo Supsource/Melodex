@@ -428,7 +428,7 @@ export function TrackSidebar({
   }, [scrollY]);
 
   return (
-    <aside className="flex h-full w-[248px] shrink-0 flex-col border-r border-white/[0.07] bg-[var(--studio-rail,#1a1a1e)]">
+    <aside className="flex h-full w-full min-w-0 flex-col bg-[var(--studio-rail,#1a1a1e)]">
       <div className="flex shrink-0 border-b border-white/[0.07]">
         {(['tracks', 'groups'] as const).map((tab) => (
           <button
@@ -459,7 +459,15 @@ export function TrackSidebar({
         <>
           <div
             ref={scrollRef}
-            className="min-h-0 flex-1 overflow-y-auto scrollbar-none"
+            className="min-h-0 flex-1 overflow-auto"
+            onWheel={(event) => {
+              const el = event.currentTarget;
+              if (!event.shiftKey || el.scrollWidth <= el.clientWidth + 1) {
+                return;
+              }
+              event.preventDefault();
+              el.scrollLeft += event.deltaY || event.deltaX;
+            }}
             onScroll={(e) => {
               const next = e.currentTarget.scrollTop;
               if (Math.abs(next - scrollY) > 1) {
@@ -467,24 +475,26 @@ export function TrackSidebar({
               }
             }}
           >
-            {tracks.map((track) => (
-              <TrackRow
-                key={track.id}
-                track={track}
-                selected={selectedTrack?.id === track.id}
-                onSelect={() => {
-                  clearClipSelection();
-                  setSelectedTrack(track.id);
-                  const clips = getTrackClips(track);
-                  if (clips[0]) {
-                    openClipEditor(clips[0].id, track.id);
-                    setInspectorTab('clip');
-                  } else {
-                    setInspectorTab('track');
-                  }
-                }}
-              />
-            ))}
+            <div className="min-w-[320px]">
+              {tracks.map((track) => (
+                <TrackRow
+                  key={track.id}
+                  track={track}
+                  selected={selectedTrack?.id === track.id}
+                  onSelect={() => {
+                    clearClipSelection();
+                    setSelectedTrack(track.id);
+                    const clips = getTrackClips(track);
+                    if (clips[0]) {
+                      openClipEditor(clips[0].id, track.id);
+                      setInspectorTab('clip');
+                    } else {
+                      setInspectorTab('track');
+                    }
+                  }}
+                />
+              ))}
+            </div>
           </div>
           <div className="shrink-0 border-t border-white/[0.07] p-2">
             <InstrumentPicker onSelect={(request) => onAddTrack(request)} />
