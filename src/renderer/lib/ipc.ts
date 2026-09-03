@@ -695,7 +695,7 @@ function adaptElectronBridge(bridge: ElectronBridge): DesktopBridge {
     },
     audio: bridge.audio,
     library: bridge.library ?? fallbackBridge.library,
-    midiCopilot: bridge.midiCopilot,
+    midiCopilot: bridge.midiCopilot ?? fallbackBridge.midiCopilot,
     features: bridge.features,
     plugins: bridge.plugins ?? fallbackBridge.plugins,
     webSearch: bridge.webSearch,
