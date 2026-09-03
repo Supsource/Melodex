@@ -73,13 +73,14 @@ export function ExportDialog({ project, onClose }: ExportDialogProps) {
   const audioTracks = useMemo(() => exportableTracks(project), [project]);
   const midiTracks = useMemo(() => midiExportableTracks(project), [project]);
   const setStatusLineGlobal = useAppStore((s) => s.setStatusLine);
+  const exportDefaults = useAppStore((s) => s.userPreferences.exportDefaults);
+  const rememberLastExportLocation = useAppStore((s) => s.userPreferences.rememberLastExportLocation);
 
-  const [outputDir, setOutputDir] = useState<string>(() =>
-    project.filePath ? parentFolder(project.filePath) : ''
-  );
-  const [codec, setCodec] = useState<AudioCodecUi>('wav24');
-  const [exportMode, setExportMode] = useState<ExportModeUi>('both');
-  const [loudnessTarget, setLoudnessTarget] = useState<LoudnessTargetUi>('streaming');
+  const projectParent = project.filePath ? parentFolder(project.filePath) : '';
+  const [outputDir, setOutputDir] = useState<string>(projectParent);
+  const [codec, setCodec] = useState<AudioCodecUi>(exportDefaults.codec);
+  const [exportMode, setExportMode] = useState<ExportModeUi>(exportDefaults.mode);
+  const [loudnessTarget, setLoudnessTarget] = useState<LoudnessTargetUi>(exportDefaults.loudnessTarget);
   const [selected, setSelected] = useState<Record<string, boolean>>({});
   const [phase, setPhase] = useState<'idle' | 'running' | 'done' | 'error'>('idle');
   const [errorHint, setErrorHint] = useState<string | null>(null);
@@ -103,6 +104,23 @@ export function ExportDialog({ project, onClose }: ExportDialogProps) {
   useEffect(() => {
     setSelected(Object.fromEntries(visibleTracks.map((t) => [t.id, true])));
   }, [visibleTracks]);
+
+  useEffect(() => {
+    if (!rememberLastExportLocation || !hasElectronBridge()) {
+      return;
+    }
+    let cancelled = false;
+    void getDesktopApi()
+      .exportLocation.getRememberedDirectory()
+      .then((dir) => {
+        if (!cancelled && dir) {
+          setOutputDir(dir);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [rememberLastExportLocation]);
 
   const selectedTrackIds = useMemo(
     () => visibleTracks.filter((t) => selected[t.id]).map((t) => t.id),
