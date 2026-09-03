@@ -25,6 +25,8 @@
     "test:ui": "vitest --ui",
     "corpus:build": "vite-node scripts/build-real-corpus.ts",
     "corpus:validate": "vite-node scripts/validate-corpus.ts",
+    "content:build-midi-core": "vite-node scripts/build-midi-core-pack.ts --out content/midi-core/v1",
+    "content:build-midi-core:fixture": "vite-node scripts/build-midi-core-pack.ts --fixture --out tests/fixtures/midi-core",
     "package": "npm run build && electron-builder",
     "package:mac": "npm run build && electron-builder --mac",
     "package:win": "npm run build && electron-builder --win",
