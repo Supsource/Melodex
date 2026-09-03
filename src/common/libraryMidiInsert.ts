@@ -1,7 +1,7 @@
 import { NOTE_TO_SEMITONE, parseProjectKey } from '../music/harmonicContext';
 import type { MidiContentClipMeta } from './midiContentPack';
 import { getProjectLength } from './project';
-import type { ArrangementSection, MidiClip, MidiNoteEvent, MusicProject } from './types';
+import type { ArrangementSection, MidiClip, MidiNoteEvent, MusicProject, TrackType } from './types';
 
 export function copyLibraryNotes(notes: MidiNoteEvent[]): MidiNoteEvent[] {
   return notes.map((note, index) => ({
@@ -51,6 +51,33 @@ export function transposeNotesForProject(
 
 export function isDrumLibraryCategory(category: string): boolean {
   return category === 'Drums' || category === 'Percussion';
+}
+
+export function trackTypeForMidiLibraryCategory(category: string): TrackType {
+  switch (category) {
+    case 'Drums':
+      return 'drums';
+    case 'Bass':
+      return 'bass';
+    case 'Chords':
+    case 'Piano':
+      return 'piano';
+    case 'Melodies':
+    case 'Arpeggios':
+    case 'Brass':
+    case 'Woodwinds':
+      return 'lead';
+    case 'Guitar':
+      return 'guitar';
+    case 'Synth':
+      return 'synth';
+    case 'Strings':
+      return 'strings';
+    case 'World':
+      return 'other';
+    default:
+      return 'other';
+  }
 }
 
 export interface InsertLibraryMidiClipInput {
