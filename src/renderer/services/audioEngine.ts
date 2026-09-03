@@ -108,8 +108,8 @@ class AudioEngine {
 
   private resolveTrackInstrument(track: Track): AudioInstrumentId {
     return (
-      this.trackInstrumentOverrides.get(track.id) ??
       track.instrumentId ??
+      this.trackInstrumentOverrides.get(track.id) ??
       defaultInstrumentForTrackType(track.type)
     );
   }
@@ -732,6 +732,7 @@ class AudioEngine {
 
   async loadProject(project: MusicProject): Promise<void> {
     this.currentProject = project;
+    this.trackInstrumentOverrides.clear();
     this.clipPreview = null;
     this.clipPreviewEndBars = null;
     this.loadToken += 1;
