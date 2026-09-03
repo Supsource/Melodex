@@ -1,0 +1,28 @@
+import type { InstrumentId } from './instrumentRegistry';
+
+export function normalizeInstrumentQuery(value: string): string {
+  return value.toLowerCase().replace(/[\s_\-()]+/g, '');
+}
+
+/**
+ * Exact alias keys (after normalizeInstrumentQuery) → one canonical instrument id.
+ * Search may still return multiple hits; instrumentIdFromName uses this table only.
+ */
+export const INSTRUMENT_ID_ALIASES: Readonly<Record<string, InstrumentId>> = {
+  rhodes: 'rhodes',
+  rhodespiano: 'rhodes',
+  wurlitzer: 'rhodes',
+  electricpiano: 'gm-004',
+  ep: 'gm-004',
+  epiano: 'gm-004',
+  electricpiano1: 'gm-004',
+  grandpiano: 'gm-000',
+  acousticgrandpiano: 'gm-000',
+  grand: 'gm-000',
+  uprightbass: 'gm-032',
+  doublebass: 'gm-032',
+  acousticbass: 'gm-032',
+  mutedtrumpet: 'gm-059',
+  '808': '808Bass',
+  '808bass': '808Bass'
+};
