@@ -17,6 +17,16 @@ import {
 type SidebarTab = 'tracks' | 'groups';
 type InspectorTab = 'clip' | 'track' | 'brain';
 
+const INSPECTOR_OPEN_STORAGE_KEY = 'melodex-studio.sidebar.inspector-open.v1';
+
+function readInspectorOpen(): boolean {
+  try {
+    return window.localStorage.getItem(INSPECTOR_OPEN_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
 interface TrackSidebarProps {
   project: MusicProject | null;
   onAddTrack: (request?: TrackType | AddTrackRequest) => void;
@@ -377,6 +387,7 @@ export function TrackSidebar({
 }: TrackSidebarProps) {
   const [listTab, setListTab] = useState<SidebarTab>('tracks');
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>('clip');
+  const [inspectorOpen, setInspectorOpen] = useState(readInspectorOpen);
   const scrollRef = useRef<HTMLDivElement>(null);
   const selectedTrackId = useTimelineStore((s) => s.selectedTrackId);
   const setSelectedTrack = useTimelineStore((s) => s.setSelectedTrack);
@@ -417,7 +428,7 @@ export function TrackSidebar({
   }, [scrollY]);
 
   return (
-    <aside className="flex h-full w-[248px] shrink-0 flex-col border-r border-white/[0.07] bg-[var(--studio-rail,#1a1a1e)]">
+    <aside className="flex h-full w-full min-w-0 flex-col bg-[var(--studio-rail,#1a1a1e)]">
       <div className="flex shrink-0 border-b border-white/[0.07]">
         {(['tracks', 'groups'] as const).map((tab) => (
           <button
@@ -448,7 +459,15 @@ export function TrackSidebar({
         <>
           <div
             ref={scrollRef}
-            className="min-h-0 flex-1 overflow-y-auto scrollbar-none"
+            className="min-h-0 flex-1 overflow-auto"
+            onWheel={(event) => {
+              const el = event.currentTarget;
+              if (!event.shiftKey || el.scrollWidth <= el.clientWidth + 1) {
+                return;
+              }
+              event.preventDefault();
+              el.scrollLeft += event.deltaY || event.deltaX;
+            }}
             onScroll={(e) => {
               const next = e.currentTarget.scrollTop;
               if (Math.abs(next - scrollY) > 1) {
@@ -456,24 +475,26 @@ export function TrackSidebar({
               }
             }}
           >
-            {tracks.map((track) => (
-              <TrackRow
-                key={track.id}
-                track={track}
-                selected={selectedTrack?.id === track.id}
-                onSelect={() => {
-                  clearClipSelection();
-                  setSelectedTrack(track.id);
-                  const clips = getTrackClips(track);
-                  if (clips[0]) {
-                    openClipEditor(clips[0].id, track.id);
-                    setInspectorTab('clip');
-                  } else {
-                    setInspectorTab('track');
-                  }
-                }}
-              />
-            ))}
+            <div className="min-w-[320px]">
+              {tracks.map((track) => (
+                <TrackRow
+                  key={track.id}
+                  track={track}
+                  selected={selectedTrack?.id === track.id}
+                  onSelect={() => {
+                    clearClipSelection();
+                    setSelectedTrack(track.id);
+                    const clips = getTrackClips(track);
+                    if (clips[0]) {
+                      openClipEditor(clips[0].id, track.id);
+                      setInspectorTab('clip');
+                    } else {
+                      setInspectorTab('track');
+                    }
+                  }}
+                />
+              ))}
+            </div>
           </div>
           <div className="shrink-0 border-t border-white/[0.07] p-2">
             <InstrumentPicker onSelect={(request) => onAddTrack(request)} />
@@ -481,19 +502,34 @@ export function TrackSidebar({
         </>
       )}
 
-      <div className="shrink-0 border-t border-white/[0.08] bg-black/20 px-3 py-2.5">
-        <div className="mb-1.5 flex items-center justify-between">
-          <span className="text-[10px] font-semibold uppercase tracking-[0.16em] text-white/70">Master</span>
-          <span className="font-mono text-[9px] text-white/40">0.0 dB</span>
-        </div>
-        <div className="flex items-center gap-2">
-          <div className="h-2 flex-1 overflow-hidden rounded-full bg-white/10">
-            <div className="h-full w-[42%] rounded-full bg-gradient-to-r from-emerald-500/80 to-lime-400/70" />
-          </div>
-          <ChevronDown className="size-3 text-white/35" />
-        </div>
-      </div>
+      <button
+        type="button"
+        className="flex shrink-0 items-center justify-between border-t border-white/[0.08] bg-black/20 px-3 py-2.5 text-left"
+        onClick={() => {
+          setInspectorOpen((open) => {
+            const next = !open;
+            try {
+              window.localStorage.setItem(INSPECTOR_OPEN_STORAGE_KEY, next ? '1' : '0');
+            } catch {
+              /* ignore */
+            }
+            return next;
+          });
+        }}
+        title={inspectorOpen ? 'Minimize inspector' : 'Expand inspector'}
+      >
+        <span className="text-[10px] font-semibold uppercase tracking-[0.16em] text-white/70">Master</span>
+        <span className="flex items-center gap-2">
+          <span className="h-2 w-16 overflow-hidden rounded-full bg-white/10">
+            <span className="block h-full w-[42%] rounded-full bg-gradient-to-r from-emerald-500/80 to-lime-400/70" />
+          </span>
+          <ChevronDown
+            className={`size-3 text-white/45 transition-transform ${inspectorOpen ? 'rotate-180' : ''}`}
+          />
+        </span>
+      </button>
 
+      {inspectorOpen ? (
       <div className="flex h-[260px] shrink-0 flex-col border-t border-white/[0.08]">
         <div className="flex shrink-0 border-b border-white/[0.07]">
           {(['clip', 'track', 'brain'] as const).map((tab) => (
@@ -521,6 +557,7 @@ export function TrackSidebar({
           )}
         </div>
       </div>
+      ) : null}
     </aside>
   );
 }

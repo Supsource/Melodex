@@ -55,6 +55,7 @@ class AudioEngine {
   private playheadInterval: number | null = null;
 
   private playheadRafId: number | null = null;
+  private playheadPublishAt = 0;
 
   private state: AudioPlaybackState = {
     isReady: false,
@@ -155,7 +156,6 @@ class AudioEngine {
   private syncPlayhead(project: MusicProject): void {
     this.clearPlayheadInterval();
     const endBar = this.clipPreviewEndBars ?? getProjectLength(project);
-    let clipPreviewPublishStride = 0;
 
     const tick = () => {
       if (this.transport.state !== 'started') {
@@ -169,7 +169,7 @@ class AudioEngine {
       }
 
       const currentTimeSeconds = this.transport.seconds;
-      const currentPlayhead = currentTimeSeconds / barsToSeconds(1, project.bpm);
+      const currentPlayhead = this.readPlayheadBars();
 
       if (currentPlayhead >= endBar) {
         if (this.clipPreview) {
@@ -180,8 +180,9 @@ class AudioEngine {
         return;
       }
 
-      const isClipPreview = Boolean(this.clipPreview);
-      if (!isClipPreview || ++clipPreviewPublishStride % 2 === 0) {
+      const now = performance.now();
+      if (!this.playheadPublishAt || now - this.playheadPublishAt >= 32) {
+        this.playheadPublishAt = now;
         this.publish({
           ...this.state,
           currentPlayhead,
@@ -476,6 +477,7 @@ class AudioEngine {
     }
 
     this.transport.bpm.value = project.bpm;
+    this.transport.timeSignature = beatsPerBarFromProject(project);
     this.transport.position = 0;
     this.applyTransportLoopInternal(project);
 
@@ -1217,9 +1219,23 @@ class AudioEngine {
     }
   }
 
+  private readPlayheadBars(): number {
+    const project = this.currentProject;
+    const bpb = project ? beatsPerBarFromProject(project) : 4;
+    const ppq = this.transport.PPQ;
+    const ticks = this.transport.ticks;
+    if (Number.isFinite(ppq) && ppq > 0 && Number.isFinite(ticks)) {
+      return Math.max(0, ticks / (ppq * bpb));
+    }
+    const bpm = project?.bpm ?? this.transport.bpm.value;
+    return Math.max(0, this.transport.seconds * Math.max(bpm, 1) / (bpb * 60));
+  }
+
   getPlayheadBars(): number {
-    const bpm = this.currentProject?.bpm ?? 120;
-    return this.transport.seconds / barsToSeconds(1, bpm);
+    if (this.transport.state === 'started') {
+      return this.readPlayheadBars();
+    }
+    return this.state.currentPlayhead;
   }
 
   dispose(): void {
@@ -1286,6 +1302,7 @@ class AudioEngine {
 
     this.currentProject = project;
     this.transport.bpm.value = project.bpm;
+    this.transport.timeSignature = beatsPerBarFromProject(project);
     this.transport.position = 0;
     this.applyTransportLoopInternal(project);
     this.transport.loop = false;
