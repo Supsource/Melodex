@@ -155,36 +155,54 @@ export async function getMidiContentStatus(userDataPath: string): Promise<MidiCo
     cachedPackVersion = null;
     return emptyStatus();
   }
-  const manifest = await loadInstalledManifest(userDataPath);
-  return {
-    installed: Boolean(manifest),
-    packId: MIDI_CORE_PACK_ID,
-    packVersion: current.packVersion,
-    clipCount: manifest?.clipCount ?? 0,
-    sha256: current.sha256,
-    installedAt: current.installedAt
-  };
+  try {
+    const manifest = await loadInstalledManifest(userDataPath, { bypassCache: true });
+    const clipCount = manifest?.clipCount ?? 0;
+    return {
+      installed: Boolean(manifest) && clipCount > 0,
+      packId: MIDI_CORE_PACK_ID,
+      packVersion: current.packVersion,
+      clipCount,
+      sha256: current.sha256,
+      installedAt: current.installedAt
+    };
+  } catch {
+    cachedManifest = null;
+    cachedPackVersion = null;
+    return emptyStatus();
+  }
 }
 
-export async function loadInstalledManifest(userDataPath: string): Promise<MidiContentManifest | null> {
+export async function loadInstalledManifest(
+  userDataPath: string,
+  options?: { bypassCache?: boolean }
+): Promise<MidiContentManifest | null> {
   const current = await readCurrentRecord(userDataPath);
   if (!current) {
     cachedManifest = null;
     cachedPackVersion = null;
     return null;
   }
-  if (cachedManifest && cachedPackVersion === current.packVersion) {
+  if (!options?.bypassCache && cachedManifest && cachedPackVersion === current.packVersion) {
     return cachedManifest;
   }
   const manifestPath = join(midiCoreVersionDir(userDataPath, current.packVersion), 'manifest.json');
   const raw = await readJsonFile(manifestPath);
   if (!raw) {
+    cachedManifest = null;
+    cachedPackVersion = null;
     return null;
   }
-  const manifest = parseMidiContentManifest(raw);
-  cachedManifest = manifest;
-  cachedPackVersion = current.packVersion;
-  return manifest;
+  try {
+    const manifest = parseMidiContentManifest(raw);
+    cachedManifest = manifest;
+    cachedPackVersion = current.packVersion;
+    return manifest;
+  } catch {
+    cachedManifest = null;
+    cachedPackVersion = null;
+    return null;
+  }
 }
 
 export async function searchInstalledMidiClips(
@@ -238,6 +256,34 @@ export async function fetchMidiCoreLatest(runtime: MidiContentRuntime): Promise<
     assertAllowedPackUrl(json.manifestUrl);
   }
   return json;
+}
+
+/** CDN manifest sha256 is authoritative; API env metadata can lag behind redeployed packs. */
+export async function resolveExpectedPackSha256(
+  runtime: MidiContentRuntime,
+  latest: MidiContentPackLatest
+): Promise<string> {
+  const apiDigest = latest.sha256.toLowerCase();
+  if (!latest.manifestUrl) {
+    return apiDigest;
+  }
+  try {
+    assertAllowedPackUrl(latest.manifestUrl);
+    const response = await fetchImpl(runtime)(latest.manifestUrl);
+    if (!response.ok) {
+      return apiDigest;
+    }
+    const raw = (await response.json()) as unknown;
+    if (typeof raw === 'object' && raw !== null) {
+      const digest = (raw as Record<string, unknown>).sha256;
+      if (typeof digest === 'string' && digest.trim().length > 0) {
+        return digest.toLowerCase();
+      }
+    }
+  } catch {
+    return apiDigest;
+  }
+  return apiDigest;
 }
 
 export async function extractZipBuffer(zipBytes: Uint8Array, destDir: string): Promise<void> {
@@ -403,12 +449,13 @@ export async function downloadAndInstallMidiCore(
     activeAbort = new AbortController();
     try {
       const latest = await fetchMidiCoreLatest(runtime);
+      const expectedSha256 = await resolveExpectedPackSha256(runtime, latest);
       const tmpFile = join(midiCoreTmpDir(runtime.userDataPath), 'pack.zip.partial');
       const zipBytes = await downloadZip(runtime, latest.packUrl, tmpFile, onProgress, activeAbort.signal);
       return await installMidiCoreFromZip(
         runtime,
         zipBytes,
-        { sha256: latest.sha256, packVersion: latest.packVersion },
+        { sha256: expectedSha256, packVersion: latest.packVersion },
         onProgress
       );
     } catch (error) {

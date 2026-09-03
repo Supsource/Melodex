@@ -64,7 +64,7 @@ import {
   pasteClipInProject,
   pasteClipsBundleInProject,
 } from '../services/projectMutation';
-import { insertLibraryMidiClip } from '@common/libraryMidiInsert';
+import { insertLibraryMidiClip, trackTypeForMidiLibraryCategory } from '@common/libraryMidiInsert';
 import { isInstrumentId } from '../audio/instruments/instrumentRegistry';
 import { getPatternById, createMidiNotesFromPattern } from '../music/midiPatterns';
 const COPILOT_VISIBILITY_STORAGE_KEY = 'melodex-studio.copilot.open.v1';
@@ -312,7 +312,53 @@ export default function App() {
     }
   };
 
-  const handleDropMidiClip = async (patternId: string, trackId: string, barStart: number) => {
+  const ensureTrackForMidiClip = async (
+    patternId: string,
+    options: { droppedTrackId?: string | null; useSelectionFallback?: boolean } = {}
+  ): Promise<string | null> => {
+    const project = useAppStore.getState().currentProject;
+    if (!project) {
+      useToastStore.getState().pushToast('Open a project first');
+      return null;
+    }
+
+    const { droppedTrackId, useSelectionFallback } = options;
+
+    if (droppedTrackId && project.tracks.some((track) => track.id === droppedTrackId)) {
+      return droppedTrackId;
+    }
+
+    if (useSelectionFallback) {
+      const selectedTrackId = useTimelineStore.getState().selectedTrackId;
+      if (selectedTrackId && project.tracks.some((track) => track.id === selectedTrackId)) {
+        return selectedTrackId;
+      }
+      if (project.tracks[0]?.id) {
+        return project.tracks[0].id;
+      }
+    }
+
+    const packClip = hasElectronBridge() ? await getDesktopApi().content.midi.getClip(patternId) : null;
+    const pattern = packClip ? null : getPatternById(patternId);
+    const category = packClip?.clip.category ?? pattern?.category ?? 'Other';
+    const name = packClip?.clip.name ?? pattern?.name ?? 'MIDI';
+    const instrumentId = packClip?.clip.instrumentId;
+
+    await addTrack({
+      type: trackTypeForMidiLibraryCategory(category),
+      name,
+      ...(instrumentId && isInstrumentId(instrumentId) ? { instrumentId } : {})
+    });
+
+    return useAppStore.getState().currentProject?.tracks.at(-1)?.id ?? null;
+  };
+
+  const handleDropMidiClip = async (patternId: string, trackId: string | null, barStart: number) => {
+    const resolvedTrackId = await ensureTrackForMidiClip(patternId, { droppedTrackId: trackId });
+    if (!resolvedTrackId) {
+      return;
+    }
+
     const packClip = hasElectronBridge() ? await getDesktopApi().content.midi.getClip(patternId) : null;
     if (packClip) {
       const changed = await updateProject(
@@ -320,7 +366,7 @@ export default function App() {
           insertLibraryMidiClip(project, {
             clip: packClip.clip,
             notes: packClip.notes,
-            trackId,
+            trackId: resolvedTrackId,
             barStart
           }),
         {
@@ -330,6 +376,8 @@ export default function App() {
       );
       if (changed) {
         useToastStore.getState().pushToast(`Added ${packClip.clip.name}`);
+      } else {
+        useToastStore.getState().pushToast('Could not place clip there (overlap or invalid bar)');
       }
       return;
     }
@@ -338,7 +386,7 @@ export default function App() {
     if (!pattern) return;
 
     const changed = await updateProject((project) => {
-      const targetTrack = project.tracks.find((track) => track.id === trackId);
+      const targetTrack = project.tracks.find((track) => track.id === resolvedTrackId);
 
       if (!targetTrack) {
         return project;
@@ -361,7 +409,7 @@ export default function App() {
 
       const newClip: MidiClip = {
         id: crypto.randomUUID(),
-        trackId,
+        trackId: resolvedTrackId,
         startBar: barStart,
         section: 'verse' as ArrangementSection,
         lengthBars: clipLength,
@@ -375,7 +423,7 @@ export default function App() {
       return {
         ...project,
         tracks: project.tracks.map((track) =>
-          track.id !== trackId
+          track.id !== resolvedTrackId
             ? track
             : {
                 ...track,
@@ -392,28 +440,13 @@ export default function App() {
     });
     if (changed) {
       useToastStore.getState().pushToast(`Added ${pattern.name}`);
+    } else {
+      useToastStore.getState().pushToast('Could not place clip there (overlap or invalid bar)');
     }
   };
 
   const handleAddMidiClip = async (clipId: string) => {
-    const project = useAppStore.getState().currentProject;
-    if (!project) {
-      useToastStore.getState().pushToast('Open a project first');
-      return;
-    }
-    const selectedTrackId = useTimelineStore.getState().selectedTrackId;
-    let trackId = selectedTrackId && project.tracks.some((track) => track.id === selectedTrackId)
-      ? selectedTrackId
-      : project.tracks[0]?.id;
-    const packClip = hasElectronBridge() ? await getDesktopApi().content.midi.getClip(clipId) : null;
-    if (!trackId) {
-      const instrumentId = packClip?.clip.instrumentId;
-      await addTrack({
-        name: packClip?.clip.name ?? 'MIDI',
-        ...(instrumentId && isInstrumentId(instrumentId) ? { instrumentId } : {})
-      });
-      trackId = useAppStore.getState().currentProject?.tracks.at(-1)?.id;
-    }
+    const trackId = await ensureTrackForMidiClip(clipId, { useSelectionFallback: true });
     if (!trackId) {
       return;
     }

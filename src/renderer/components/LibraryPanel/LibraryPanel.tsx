@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Disc3,
   FileMusic,
@@ -24,6 +24,23 @@ const TABS: Array<{ id: LibraryTab; label: string; icon: typeof Disc3 }> = [
   { id: 'templates', label: 'Templates', icon: Music }
 ];
 
+const LIBRARY_TAB_STORAGE_KEY = 'melodex-studio.library.tab.v1';
+
+function readStoredLibraryTab(): LibraryTab {
+  if (typeof window === 'undefined') {
+    return 'instruments';
+  }
+  try {
+    const stored = window.localStorage.getItem(LIBRARY_TAB_STORAGE_KEY);
+    if (stored === 'instruments' || stored === 'samples' || stored === 'midiclips' || stored === 'templates') {
+      return stored;
+    }
+  } catch {
+    // ignore
+  }
+  return 'instruments';
+}
+
 interface LibraryPanelProps {
   onAddTrack: (request: TrackType | AddTrackRequest) => void;
   onDropMidiClip?: (patternId: string, trackId: string, barStart: number) => void;
@@ -32,11 +49,26 @@ interface LibraryPanelProps {
 
 export function LibraryPanel({ onAddTrack, onDropMidiClip, onAddMidiClip }: LibraryPanelProps) {
   const toggleLibrary = useLibraryStore((s) => s.toggleLibrary);
-  const [activeTab, setActiveTab] = useState<LibraryTab>('instruments');
+  const [activeTab, setActiveTab] = useState<LibraryTab>(readStoredLibraryTab);
   const tabContainerRef = useRef<HTMLDivElement>(null);
+  const tabButtonRefs = useRef<Partial<Record<LibraryTab, HTMLButtonElement | null>>>({});
   const isDragging = useRef(false);
+  const dragMoved = useRef(false);
   const startX = useRef(0);
   const scrollLeft = useRef(0);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(LIBRARY_TAB_STORAGE_KEY, activeTab);
+    } catch {
+      // ignore
+    }
+    tabButtonRefs.current[activeTab]?.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
+  }, [activeTab]);
+
+  const selectTab = (id: LibraryTab) => {
+    setActiveTab(id);
+  };
 
   const handleWheel = (e: React.WheelEvent) => {
     const container = tabContainerRef.current;
@@ -46,9 +78,16 @@ export function LibraryPanel({ onAddTrack, onDropMidiClip, onAddMidiClip }: Libr
   };
 
   const handlePointerDown = (e: React.PointerEvent) => {
+    if (e.button !== 0) {
+      return;
+    }
+    if ((e.target as HTMLElement).closest('button')) {
+      return;
+    }
     const container = tabContainerRef.current;
     if (!container) return;
     isDragging.current = true;
+    dragMoved.current = false;
     startX.current = e.pageX - container.offsetLeft;
     scrollLeft.current = container.scrollLeft;
     container.style.cursor = 'grabbing';
@@ -59,9 +98,12 @@ export function LibraryPanel({ onAddTrack, onDropMidiClip, onAddMidiClip }: Libr
     if (!isDragging.current) return;
     const container = tabContainerRef.current;
     if (!container) return;
-    e.preventDefault();
     const x = e.pageX - container.offsetLeft;
     const walk = (x - startX.current) * 1.5;
+    if (Math.abs(walk) > 2) {
+      dragMoved.current = true;
+    }
+    e.preventDefault();
     container.scrollLeft = scrollLeft.current - walk;
   };
 
@@ -101,7 +143,18 @@ export function LibraryPanel({ onAddTrack, onDropMidiClip, onAddMidiClip }: Libr
           {TABS.map(({ id, label }) => (
             <button
               key={id}
-              onClick={() => setActiveTab(id)}
+              ref={(node) => {
+                tabButtonRefs.current[id] = node;
+              }}
+              type="button"
+              onClick={() => {
+                if (dragMoved.current) {
+                  dragMoved.current = false;
+                  return;
+                }
+                selectTab(id);
+              }}
+              onPointerDown={(event) => event.stopPropagation()}
               className={cn(
                 'shrink-0 text-[11px] font-medium uppercase tracking-[0.1em] transition-colors duration-150',
                 activeTab === id
