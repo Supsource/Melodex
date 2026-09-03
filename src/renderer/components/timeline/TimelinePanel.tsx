@@ -11,6 +11,7 @@ import type { AddTrackRequest, MidiClip, MusicProject, Track, TrackType } from '
 import { Button } from '@/components/ui/button';
 import { useAppStore } from '@/hooks/useAppStore';
 import { useTimelineStore } from '@/hooks/useTimelineStore';
+import { readDragPayload } from '@/lib/dragPayload';
 import { InstrumentPicker } from '../tracks/InstrumentPicker';
 import { SnapGuides } from './SnapGuides';
 import { TimeRuler } from './TimeRuler';
@@ -85,7 +86,7 @@ interface TimelinePanelProps {
   onSeek: (bar: number) => void;
   onSplitClip: (trackId: string, clipId: string, splitBar?: number) => Promise<void>;
   onStartFromPrompt: () => void;
-  onDropMidiClip?: (patternId: string, trackId: string, barStart: number) => Promise<void>;
+  onDropMidiClip?: (patternId: string, trackId: string | null, barStart: number) => Promise<void>;
   onDropSample?: (
     sample: { id: string; filePath: string; name: string; duration: number },
     trackId: string,
@@ -283,6 +284,7 @@ export function TimelinePanel({
     () => sortTracksForTimeline(currentProject?.tracks.filter(shouldDisplayTrack) ?? []),
     [currentProject]
   );
+  const hasTracks = tracks.length > 0;
 
   const handleRubberBand = useCallback(
     (payload: { startX: number; startY: number; endX: number; endY: number; shiftKey: boolean }) => {
@@ -325,6 +327,99 @@ export function TimelinePanel({
     [tracks, currentProject, zoomLevel, beatsPerBar, applyMarqueeClipSelection]
   );
 
+  const handleLibraryDragOver = useCallback(
+    (event: React.DragEvent<HTMLDivElement>) => {
+      if (!onDropMidiClip && !onDropSample && !onDropPattern) {
+        return;
+      }
+      event.preventDefault();
+      event.dataTransfer.dropEffect = 'copy';
+    },
+    [onDropMidiClip, onDropSample, onDropPattern]
+  );
+
+  const handleLibraryDrop = useCallback(
+    (event: React.DragEvent<HTMLDivElement>) => {
+      if (!onDropMidiClip && !onDropSample && !onDropPattern) {
+        return;
+      }
+      event.preventDefault();
+
+      const data = readDragPayload(event.dataTransfer);
+      if (!data) {
+        return;
+      }
+
+      try {
+        const scrollEl = scrollRef.current;
+        const boundsEl = scrollEl ?? event.currentTarget;
+        const bounds = boundsEl.getBoundingClientRect();
+        const scrollLeft = scrollEl?.scrollLeft ?? 0;
+        const scrollTop = scrollEl?.scrollTop ?? 0;
+
+        const rawBar = xToBarPosition(
+          event.clientX - bounds.left + scrollLeft,
+          zoomLevel,
+          beatsPerBar
+        );
+        const barStart =
+          currentProject && hasTracks
+            ? Math.max(1, snapPointerBar(rawBar, event.altKey))
+            : 1;
+
+        let targetTrackId: string | null = null;
+        if (hasTracks && tracks.length > 0) {
+          const trackIndex = Math.max(
+            0,
+            Math.min(
+              tracks.length - 1,
+              Math.floor(
+                (event.clientY - bounds.top + scrollTop - RULER_HEIGHT_PX) / TRACK_ROW_HEIGHT_PX
+              )
+            )
+          );
+          targetTrackId = tracks[trackIndex]?.id ?? null;
+        }
+
+        if (data.type === 'sample' && data.filePath && onDropSample && targetTrackId) {
+          void onDropSample(
+            {
+              id: data.id ?? data.filePath,
+              filePath: data.filePath,
+              name: data.name ?? 'Sample',
+              duration: typeof data.duration === 'number' ? data.duration : 1
+            },
+            targetTrackId,
+            barStart
+          );
+          return;
+        }
+
+        if (data.type === 'pattern' && data.id && onDropPattern && targetTrackId) {
+          void onDropPattern(data.id, targetTrackId, barStart);
+          return;
+        }
+
+        if (data.type === 'midiclip' && data.id && onDropMidiClip) {
+          void onDropMidiClip(data.id, targetTrackId, barStart);
+        }
+      } catch {
+        // Invalid drop data
+      }
+    },
+    [
+      beatsPerBar,
+      currentProject,
+      hasTracks,
+      onDropMidiClip,
+      onDropPattern,
+      onDropSample,
+      snapPointerBar,
+      tracks,
+      zoomLevel
+    ]
+  );
+
   const timelineIssues = useMemo(
     () => (currentProject ? validateArrangementClips(currentProject) : []),
     [currentProject]
@@ -333,7 +428,6 @@ export function TimelinePanel({
     () => (currentProject ? buildTimelineSuggestions(currentProject, timelineIssues) : []),
     [currentProject, timelineIssues]
   );
-  const hasTracks = tracks.length > 0;
   const totalClipCount = useMemo(
     () => tracks.reduce((count, track) => count + trackClips(currentProject, track).length, 0),
     [tracks, currentProject]
@@ -931,9 +1025,13 @@ export function TimelinePanel({
             </div>
           ) : null}
 
-          <div className="relative min-w-0 flex-1 bg-[var(--timeline-track-well,#0e1115)]">
+          <div
+            className="relative min-w-0 flex-1 bg-[var(--timeline-track-well,#0e1115)]"
+            onDragOver={handleLibraryDragOver}
+            onDrop={handleLibraryDrop}
+          >
             {currentProject && !hasTracks ? (
-              <div className="absolute inset-0 flex items-center justify-center">
+              <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
                 <div className="w-full max-w-md rounded-2xl border border-white/8 bg-white/[0.03] p-8 text-center shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]">
                   <div className="flex justify-center">
                     <MelodexLogo size={56} className="text-white/80" />
@@ -947,7 +1045,7 @@ export function TimelinePanel({
                   <p className="mt-3 text-sm leading-6 text-muted-foreground">
                     Generate a first arrangement with AI or add a track manually to start placing clips.
                   </p>
-                  <div className="mt-6 flex items-center justify-center gap-3">
+                  <div className="pointer-events-auto mt-6 flex items-center justify-center gap-3">
                     <Button
                       variant="default"
                       size="sm"
@@ -976,78 +1074,6 @@ export function TimelinePanel({
 
                   event.preventDefault();
                   applyZoom(zoomLevel + (event.deltaY < 0 ? 0.25 : -0.25));
-                }}
-                onDragOver={(event) => {
-                  if (!onDropMidiClip && !onDropSample && !onDropPattern) return;
-                  event.preventDefault();
-                  event.dataTransfer.dropEffect = 'copy';
-                }}
-                onDrop={(event) => {
-                  if (!onDropMidiClip && !onDropSample && !onDropPattern) return;
-                  event.preventDefault();
-                  
-                  try {
-                    const raw =
-                      event.dataTransfer.getData('application/json') ||
-                      event.dataTransfer.getData('application/json');
-                    if (!raw) return;
-                    
-                    const data = JSON.parse(raw) as {
-                      type?: string;
-                      id?: string;
-                      filePath?: string;
-                      name?: string;
-                      duration?: number;
-                    };
-
-                    const bounds = event.currentTarget.getBoundingClientRect();
-                    const rawBar = xToBarPosition(
-                      event.clientX - bounds.left + event.currentTarget.scrollLeft,
-                      zoomLevel,
-                      beatsPerBar
-                    );
-                    const barStart = currentProject
-                      ? Math.max(1, snapPointerBar(rawBar, event.altKey))
-                      : Math.max(1, Math.round(rawBar));
-                    
-                    const viewportTop = event.currentTarget.getBoundingClientRect().top;
-                    const trackIndex = Math.max(
-                      0,
-                      Math.min(
-                        tracks.length - 1,
-                        Math.floor((event.clientY - viewportTop + scrollY - RULER_HEIGHT_PX) / TRACK_ROW_HEIGHT_PX)
-                      )
-                    );
-                    
-                    const targetTrack = tracks[trackIndex];
-                    if (!targetTrack) return;
-
-                    if (data.type === 'sample' && data.filePath && onDropSample) {
-                      void onDropSample(
-                        {
-                          id: data.id ?? data.filePath,
-                          filePath: data.filePath,
-                          name: data.name ?? 'Sample',
-                          duration: typeof data.duration === 'number' ? data.duration : 1
-                        },
-                        targetTrack.id,
-                        barStart
-                      );
-                      return;
-                    }
-
-                    
-                    if (data.type === 'pattern' && data.id && onDropPattern) {
-                      void onDropPattern(data.id, targetTrack.id, barStart);
-                      return;
-                    }
-
-                    if ((data.type === 'midiclip' || data.type === 'midiclip') && data.id && onDropMidiClip) {
-                      void onDropMidiClip(data.id, targetTrack.id, barStart);
-                    }
-                  } catch {
-                    // Invalid drop data
-                  }
                 }}
               >
                   <div
