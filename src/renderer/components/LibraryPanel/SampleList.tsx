@@ -5,6 +5,7 @@ import * as Tone from 'tone';
 import { useLibraryStore } from '@/hooks/useLibraryStore';
 import type { LibrarySample } from '@common/types';
 import { getDesktopApi, hasElectronBridge } from '@/lib/ipc';
+import { setDragPayload } from '@/lib/dragPayload';
 
 function formatDuration(seconds: number): string {
   if (seconds < 1) {
@@ -21,17 +22,13 @@ interface SampleItemProps {
 
 function SampleItem({ sample, onDragStart, onAudition }: SampleItemProps) {
   const handleDragStart = (e: React.DragEvent) => {
-    e.dataTransfer.setData(
-      'application/json',
-      JSON.stringify({
-        type: 'sample',
-        id: sample.id,
-        filePath: sample.filePath,
-        name: sample.name,
-        duration: sample.duration
-      })
-    );
-    e.dataTransfer.effectAllowed = 'copy';
+    setDragPayload(e.dataTransfer, {
+      type: 'sample',
+      id: sample.id,
+      ...(sample.filePath ? { filePath: sample.filePath } : {}),
+      name: sample.name,
+      duration: sample.duration
+    });
     onDragStart?.({
       type: 'sample',
       id: sample.id,
