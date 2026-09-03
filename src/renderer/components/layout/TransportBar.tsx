@@ -11,7 +11,8 @@ import {
   Timer
 } from 'lucide-react';
 
-import { formatBbt } from '@common/timeCoordinates';
+import { formatBbt, formatClockSeconds, musicalBarsToSeconds } from '@common/timeCoordinates';
+import { getProjectLength } from '@common/project';
 import type { MusicProject } from '@common/types';
 import { projectBeatsPerBar } from '@/components/timeline/timelineMath';
 import { GridSizeSelector } from '@/components/timeline/GridSizeSelector';
@@ -136,7 +137,32 @@ export function TransportBar({
   }, [project?.id, project?.bpm]);
 
   const beatsPerBar = useMemo(() => projectBeatsPerBar(project), [project]);
-  const bbt = formatBbt(currentPlayhead, beatsPerBar);
+  const [livePlayhead, setLivePlayhead] = useState(currentPlayhead);
+
+  useEffect(() => {
+    setLivePlayhead(currentPlayhead);
+  }, [currentPlayhead]);
+
+  useEffect(() => {
+    if (!isPlaying) {
+      return;
+    }
+    let frame = 0;
+    const tick = () => {
+      setLivePlayhead(audioEngine.getPlayheadBars());
+      frame = window.requestAnimationFrame(tick);
+    };
+    frame = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(frame);
+  }, [isPlaying]);
+
+  const playheadBars = isPlaying ? livePlayhead : currentPlayhead;
+  const bbt = formatBbt(playheadBars, beatsPerBar);
+  const bpm = project?.bpm ?? 120;
+  const elapsedClock = formatClockSeconds(musicalBarsToSeconds(playheadBars, bpm, beatsPerBar));
+  const lengthClock = formatClockSeconds(
+    musicalBarsToSeconds(project ? getProjectLength(project) : 0, bpm, beatsPerBar)
+  );
   const keyLabel = (project?.key ?? 'C Major').replace(/\s+/g, '').replace(/Major/i, 'maj').replace(/Minor/i, 'min');
 
   const commitBpm = () => {
@@ -209,8 +235,27 @@ export function TransportBar({
           </Button>
         </div>
 
-        <div className="bbt-display min-w-[7.5rem] rounded-md border border-white/[0.08] bg-black/35 px-3 py-1.5 text-center font-mono text-[22px] font-light leading-none tracking-wider text-white/92">
-          {bbt}
+        <div className="flex items-stretch gap-1.5">
+          <div
+            className="bbt-display min-w-[8.75rem] rounded-md border border-white/[0.08] bg-black/35 px-3 py-1 text-center"
+            title="Bar.beat.tick (musical position)"
+          >
+            <div className="text-[7px] font-medium uppercase tracking-[0.16em] text-white/35">Bars</div>
+            <div className="font-mono text-[20px] font-light leading-none tracking-wider text-white/92 tabular-nums">
+              {bbt}
+            </div>
+          </div>
+          <div
+            className="min-w-[7.25rem] rounded-md border border-white/[0.08] bg-black/35 px-2.5 py-1 text-center"
+            title="Elapsed time at the playhead / total song length"
+          >
+            <div className="text-[7px] font-medium uppercase tracking-[0.16em] text-white/35">Time</div>
+            <div className="font-mono text-[13px] font-light leading-none tabular-nums text-white/88">
+              {elapsedClock}
+              <span className="text-white/30"> / </span>
+              <span className="text-white/55">{lengthClock}</span>
+            </div>
+          </div>
         </div>
 
         <div className="flex items-end gap-2.5 rounded-md border border-white/[0.07] bg-black/20 px-2.5 py-1.5">
