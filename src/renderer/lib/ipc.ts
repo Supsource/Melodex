@@ -29,6 +29,7 @@ import type {
   ZipHistoryEntry
 } from '@common/types';
 import { PROJECT_VERSION as PROJECT_VERSION_VALUE } from '@common/types';
+import { DEFAULT_USER_PREFERENCES } from '@common/userPreferences';
 import { normalizeProjectVersion, isLegacyProject } from '@lib/normalizeProjectVersion';
 
 function createFallbackResult<T>(message: string, data: T): IpcResult<T> {
@@ -520,6 +521,22 @@ const fallbackBridge: DesktopBridge = {
         'Project Foundation Model requires the Electron shell.',
         null
       );
+    },
+    async getProviderStatus() {
+      return { gemini: false, anthropic: false };
+    }
+  },
+  preferences: {
+    async get() {
+      return { ...DEFAULT_USER_PREFERENCES };
+    },
+    async patch(partial) {
+      return { ...DEFAULT_USER_PREFERENCES, ...partial };
+    }
+  },
+  exportLocation: {
+    async getRememberedDirectory() {
+      return null;
     }
   },
   menu: {
@@ -697,6 +714,8 @@ function adaptElectronBridge(bridge: ElectronBridge): DesktopBridge {
     library: bridge.library ?? fallbackBridge.library,
     midiCopilot: bridge.midiCopilot ?? fallbackBridge.midiCopilot,
     features: bridge.features,
+    preferences: bridge.preferences ?? fallbackBridge.preferences,
+    exportLocation: bridge.exportLocation ?? fallbackBridge.exportLocation,
     plugins: bridge.plugins ?? fallbackBridge.plugins,
     webSearch: bridge.webSearch,
     auth: bridge.auth ?? fallbackBridge.auth,

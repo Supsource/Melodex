@@ -32,7 +32,8 @@ import { VersionHistoryModal } from '@/components/project/VersionHistoryModal';
 import { ExportDialog } from '@/components/ExportDialog';
 import { ChordAssistantPanel } from '@/components/ChordAssistantPanel';
 import { DrumMachinePanel } from '@/components/DrumMachinePanel';
-import { SettingsPanel } from '@/components/SettingsPanel';
+import { SettingsScreen } from '@/components/settings/SettingsScreen';
+import { STUDIO_LAYOUT_RESET_EVENT } from '@/components/settings/pages/AppearanceSettingsPage';
 import { ToastHost } from '@/components/ToastHost';
 import { useAppStore } from '@/hooks/useAppStore';
 import { useTimelineStore } from '@/hooks/useTimelineStore';
@@ -155,7 +156,6 @@ export default function App() {
   const sendMutationPrompt = useAppStore((state) => state.sendMutationPrompt);
   const setDraft = useAppStore((state) => state.setDraft);
   const setStatusLine = useAppStore((state) => state.setStatusLine);
-  const statusLine = useAppStore((state) => state.statusLine);
   const stopPlayback = useAppStore((state) => state.stopPlayback);
   const subscribeToMenu = useAppStore((state) => state.subscribeToMenu);
   const togglePlayback = useAppStore((state) => state.togglePlayback);
@@ -742,7 +742,25 @@ export default function App() {
     }
   }, [isInitializing, currentProject, setProjectBrowserOpen, isAuthenticated]);
 
+  useEffect(() => {
+    const onReset = () => {
+      setIsCopilotOpen(true);
+      setCopilotWidth(COPILOT_WIDTH_DEFAULT);
+      setTrackSidebarWidth(TRACK_SIDEBAR_WIDTH_DEFAULT);
+    };
+    window.addEventListener(STUDIO_LAYOUT_RESET_EVENT, onReset);
+    return () => window.removeEventListener(STUDIO_LAYOUT_RESET_EVENT, onReset);
+  }, []);
+
   useEffect(() => subscribeToMenu(), [subscribeToMenu]);
+
+  useEffect(() => {
+    return getDesktopApi().menu.onAction((action) => {
+      if (action === 'app:settings') {
+        setSettingsOpen(true);
+      }
+    });
+  }, []);
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -911,10 +929,29 @@ export default function App() {
         onRecord={() => void handleRecord()}
         isRecording={isRecording}
         onExport={() => void runProjectAction('project:export')}
-        onOpenSettings={() => setSettingsOpen(true)}
+        onOpenSettings={() => setSettingsOpen((open) => !open)}
+        settingsOpen={settingsOpen}
       />
 
       <div className="relative flex min-h-0 flex-1">
+        {settingsOpen ? (
+          <SettingsScreen
+            onClose={() => setSettingsOpen(false)}
+            userEmail={user?.email ?? null}
+            isAuthenticated={isAuthenticated}
+            entitlement={entitlement}
+            {...(hasElectronBridge() && isAuthenticated
+              ? {
+                  onSignOut: () => {
+                    void logout();
+                  },
+                  onManageBilling: () => {
+                    void getDesktopApi().entitlements.manageBilling();
+                  }
+                }
+              : {})}
+          />
+        ) : (
         <div className="flex h-full w-full min-w-0">
           {isLibraryOpen && (
             <>
@@ -1208,9 +1245,10 @@ export default function App() {
             </>
           )}
         </div>
+        )}
       </div>
 
-      <StatusBar statusLine={statusLine} />
+      <StatusBar />
 
       {isProjectBrowserOpen && (
         <ProjectBrowserModal
@@ -1234,26 +1272,8 @@ export default function App() {
         <ExportDialog project={currentProject} onClose={() => setExportDialogOpen(false)} />
       ) : null}
 
-      <SettingsPanel
-        open={settingsOpen}
-        onClose={() => setSettingsOpen(false)}
-        userEmail={user?.email ?? null}
-        isAuthenticated={isAuthenticated}
-        entitlement={entitlement}
-        {...(hasElectronBridge() && isAuthenticated
-          ? {
-              onSignOut: () => {
-                void logout();
-              },
-              onManageBilling: () => {
-                void getDesktopApi().entitlements.manageBilling();
-              }
-            }
-          : {})}
-      />
-
-      {isMixerOpen ? <MixerPanel /> : null}
-      {pluginPanelTrackId ? (
+      {isMixerOpen && !settingsOpen ? <MixerPanel /> : null}
+      {pluginPanelTrackId && !settingsOpen ? (
         <PluginBrowserPanel
           targetTrackId={pluginPanelTrackId}
           onClose={() => setPluginPanelTrackId(null)}

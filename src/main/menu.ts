@@ -15,7 +15,17 @@ export function createAppMenu(getWindow: () => BrowserWindow | null): void {
       ? [
           {
             label: 'Melodex Studio',
-            submenu: [aboutItem, { type: 'separator' }, { role: 'quit' }]
+            submenu: [
+              aboutItem,
+              { type: 'separator' },
+              {
+                label: 'Settings…',
+                accelerator: 'CmdOrCtrl+,',
+                click: () => dispatchMenuAction('app:settings', getWindow())
+              },
+              { type: 'separator' },
+              { role: 'quit' }
+            ]
           } satisfies MenuItemConstructorOptions
         ]
       : []),
@@ -46,7 +56,17 @@ export function createAppMenu(getWindow: () => BrowserWindow | null): void {
           label: 'Export Stems & Master…',
           accelerator: 'CmdOrCtrl+Shift+E',
           click: () => dispatchMenuAction('project:export', getWindow())
-        }
+        },
+        ...(!isMac
+          ? ([
+              { type: 'separator' },
+              {
+                label: 'Settings…',
+                accelerator: 'CmdOrCtrl+,',
+                click: () => dispatchMenuAction('app:settings', getWindow())
+              }
+            ] satisfies MenuItemConstructorOptions[])
+          : [])
       ]
     },
     {

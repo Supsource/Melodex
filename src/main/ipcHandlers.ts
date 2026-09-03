@@ -76,6 +76,12 @@ import {
   writeAutosaveCopy
 } from '../services/projectService';
 import { runRemixPipeline } from './remixPipeline';
+import {
+  applyPreferencesPatch,
+  mergeUserPreferences,
+  sanitizePreferencesPatch,
+  type UserPreferences
+} from '../common/userPreferences';
 
 const DEFAULT_MIDI_COPILOT: MidiCopilotSettings = {
   enabled: true,
@@ -101,6 +107,10 @@ type MelodexSettingsSchema = {
     braveSearch?: string;
   };
   webSearchQueryCache?: Record<string, WebSearchDiskCacheEntry>;
+  preferences?: UserPreferences;
+  export?: {
+    lastExportDirectory: string | null;
+  };
 };
 
 let melodexSettingsStore: Store<MelodexSettingsSchema> | null = null;
@@ -112,7 +122,9 @@ function getMelodexSettingsStore(): Store<MelodexSettingsSchema> {
       defaults: {
         features: {
           midiCopilot: { ...DEFAULT_MIDI_COPILOT }
-        }
+        },
+        preferences: mergeUserPreferences(undefined),
+        export: { lastExportDirectory: null }
       }
     });
   }
@@ -272,7 +284,13 @@ function failure<T>(data: T, error: unknown, message: string): IpcResult<T> {
 async function handleNewProject(): Promise<IpcResult<MusicProject | null>> {
   console.log('[IPC] handleNewProject called');
   try {
-    currentProject = await createNewProject('Untitled Project');
+    const prefs = mergeUserPreferences(getMelodexSettingsStore().get('preferences'));
+    currentProject = await createNewProject(
+      'Untitled Project',
+      prefs.newProject.bpm,
+      prefs.newProject.key,
+      prefs.newProject.timeSignature
+    );
     console.log('[IPC] handleNewProject created project:', { id: currentProject?.id, name: currentProject?.name, tracks: currentProject?.tracks?.length ?? 0 });
     if (currentProject) {
       const projectMeta: ProjectMeta = {
@@ -287,7 +305,7 @@ async function handleNewProject(): Promise<IpcResult<MusicProject | null>> {
       };
       await addRecentProject(projectMeta);
     }
-    return ok(currentProject, 'Started a new project with the default writing template.');
+    return ok(currentProject, 'Ready.');
   } catch (error) {
     return failure(null, error, 'Unable to create a new project.');
   }
@@ -444,6 +462,19 @@ async function handleSaveProject(
   }
 }
 
+function rememberExportDirectoryIfEnabled(directory: string): void {
+  const store = getMelodexSettingsStore();
+  const prefs = mergeUserPreferences(store.get('preferences'));
+  if (!prefs.rememberLastExportLocation) {
+    return;
+  }
+  const trimmed = directory.trim();
+  if (!trimmed) {
+    return;
+  }
+  store.set('export', { lastExportDirectory: trimmed });
+}
+
 async function handleExportStems(
   browserWindow: BrowserWindow,
   project: MusicProject | null,
@@ -492,6 +523,7 @@ async function handleExportStems(
     };
 
     const exportResult = await runExportProject(projectToExport, exportOptions, browserWindow);
+    rememberExportDirectoryIfEnabled(directory);
 
     return ok(exportResult, `Exported ${exportResult.files.length} audio files to ${directory}.`);
   } catch (error) {
@@ -885,6 +917,10 @@ export function registerIpcHandlers(browserWindow: BrowserWindow): void {
   ipcMain.removeHandler(IPC_CHANNELS.projectFoundationGenerate);
   ipcMain.removeHandler(IPC_CHANNELS.featuresGetMidiCopilot);
   ipcMain.removeHandler(IPC_CHANNELS.featuresSetMidiCopilot);
+  ipcMain.removeHandler(IPC_CHANNELS.preferencesGet);
+  ipcMain.removeHandler(IPC_CHANNELS.preferencesPatch);
+  ipcMain.removeHandler(IPC_CHANNELS.aiProviderStatus);
+  ipcMain.removeHandler(IPC_CHANNELS.exportGetRememberedDirectory);
   ipcMain.removeHandler(IPC_CHANNELS.webSearch);
   ipcMain.removeHandler(IPC_CHANNELS.authLogin);
   ipcMain.removeHandler(IPC_CHANNELS.authLogout);
@@ -964,6 +1000,7 @@ export function registerIpcHandlers(browserWindow: BrowserWindow): void {
         if (result.files.length === 0) {
           return failure(null, new Error('No MIDI notes'), 'No MIDI notes found to export.');
         }
+        rememberExportDirectoryIfEnabled(directory);
         return ok({ files: result.files }, `Exported ${result.files.length} MIDI file(s).`);
       } catch (error) {
         return failure(null, error, 'Unable to export MIDI.');
@@ -1098,6 +1135,34 @@ export function registerIpcHandlers(browserWindow: BrowserWindow): void {
       ...partial
     };
     storeRef.set('features', { ...prev, midiCopilot: nextMidi });
+  });
+
+  ipcMain.handle(IPC_CHANNELS.preferencesGet, async () => {
+    return mergeUserPreferences(getMelodexSettingsStore().get('preferences'));
+  });
+
+  ipcMain.handle(IPC_CHANNELS.preferencesPatch, async (_event, raw: unknown) => {
+    const storeRef = getMelodexSettingsStore();
+    const current = mergeUserPreferences(storeRef.get('preferences'));
+    const patch = sanitizePreferencesPatch(raw);
+    const next = applyPreferencesPatch(current, patch);
+    storeRef.set('preferences', next);
+    return next;
+  });
+
+  ipcMain.handle(IPC_CHANNELS.aiProviderStatus, async () => ({
+    gemini: Boolean(process.env.GEMINI_API_KEY?.trim()),
+    anthropic: Boolean(process.env.ANTHROPIC_API_KEY?.trim())
+  }));
+
+  ipcMain.handle(IPC_CHANNELS.exportGetRememberedDirectory, async () => {
+    const storeRef = getMelodexSettingsStore();
+    const prefs = mergeUserPreferences(storeRef.get('preferences'));
+    if (!prefs.rememberLastExportLocation) {
+      return null;
+    }
+    const stored = storeRef.get('export')?.lastExportDirectory;
+    return typeof stored === 'string' && stored.trim().length > 0 ? stored : null;
   });
 
   ipcMain.handle(IPC_CHANNELS.webSearch, async (_event, query: string) => handleWebSearch(query));

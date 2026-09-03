@@ -38,7 +38,8 @@ import {
   type ScannedPlugin,
   type PluginSlot,
   type PluginLoadResult,
-  type PluginHostStatus
+  type PluginHostStatus,
+  type UserPreferences
 } from '../src/common/types';
 
 const PRELOAD_DIR = dirname(fileURLToPath(import.meta.url));
@@ -99,7 +100,9 @@ const bridge: ElectronBridge = {
     generateProjectFoundation: (request: ProjectFoundationGenerateRequest) =>
       ipcRenderer.invoke(IPC_CHANNELS.projectFoundationGenerate, request) as Promise<
         import('../src/common/types').IpcResult<ProjectFoundationGenerateResult | null>
-      >
+      >,
+    getProviderStatus: () =>
+      ipcRenderer.invoke(IPC_CHANNELS.aiProviderStatus) as Promise<{ gemini: boolean; anthropic: boolean }>
   },
   project: {
     newProject: () => ipcRenderer.invoke(IPC_CHANNELS.projectNew),
@@ -254,6 +257,15 @@ const bridge: ElectronBridge = {
       ipcRenderer.invoke(IPC_CHANNELS.featuresGetMidiCopilot) as Promise<MidiCopilotSettings>,
     setMidiCopilot: (partial: Partial<MidiCopilotSettings>) =>
       ipcRenderer.invoke(IPC_CHANNELS.featuresSetMidiCopilot, partial) as Promise<void>
+  },
+  preferences: {
+    get: () => ipcRenderer.invoke(IPC_CHANNELS.preferencesGet) as Promise<UserPreferences>,
+    patch: (partial: Partial<UserPreferences>) =>
+      ipcRenderer.invoke(IPC_CHANNELS.preferencesPatch, partial) as Promise<UserPreferences>
+  },
+  exportLocation: {
+    getRememberedDirectory: () =>
+      ipcRenderer.invoke(IPC_CHANNELS.exportGetRememberedDirectory) as Promise<string | null>
   },
   plugins: {
     scan: () => ipcRenderer.invoke(IPC_CHANNELS.pluginScan) as Promise<IpcResult<ScannedPlugin[]>>,
