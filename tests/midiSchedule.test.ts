@@ -127,6 +127,37 @@ describe('midiSchedule clip window', () => {
     expect(ticksToBars(normalized.notes[0]!.durationTicks)).toBe(0.5);
   });
 
+  it('keeps edited durationTicks when a stale bar duration is still on the note', () => {
+    const startBar = 2;
+    const normalized = normalizeClip(
+      {
+        id: 'clip_stale_dur',
+        trackId: 'track',
+        startBar,
+        lengthBars: 4,
+        length: 4,
+        section: 'verse',
+        pattern: 'test',
+        notes: [
+          {
+            id: 'n_edit',
+            pitch: 76,
+            startTick: 0,
+            durationTicks: barsToTicks(0.25),
+            time: 1,
+            duration: 2,
+            velocity: 96,
+            channel: 0
+          }
+        ],
+        updatedAt: ''
+      },
+      { id: 'track', type: 'piano' }
+    );
+    expect(ticksToBars(normalized.notes[0]!.durationTicks)).toBe(0.25);
+    expect(normalized.notes[0]!.duration).toBe(0.25);
+  });
+
   it('shouldScheduleClip skips muted clips', () => {
     expect(shouldScheduleClip({ muted: true })).toBe(false);
     expect(shouldScheduleClip({ muted: false })).toBe(true);
