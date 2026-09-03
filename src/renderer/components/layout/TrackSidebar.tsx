@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 
-import { getTrackClips, shouldDisplayTrack } from '@common/tracks';
+import { getInstrumentDefinition } from '../../../audio/instruments/instrumentRegistry';
 import { sortTracksForTimeline } from '@common/timelineRoles';
+import { getTrackClips, shouldDisplayTrack } from '@common/tracks';
 import type { AddTrackRequest, MusicProject, Track, TrackType } from '@common/types';
 import { InstrumentPicker } from '@/components/tracks/InstrumentPicker';
 import { useAppStore } from '@/hooks/useAppStore';
@@ -67,8 +68,12 @@ function TrackRow({
   const toggleTrackMute = useAppStore((s) => s.toggleTrackMute);
   const toggleTrackSolo = useAppStore((s) => s.toggleTrackSolo);
   const updateTrack = useAppStore((s) => s.updateTrack);
+  const setTrackInstrument = useAppStore((s) => s.setTrackInstrument);
   const armedTrackId = useAppStore((s) => s.armedTrackId);
   const setArmedTrackId = useAppStore((s) => s.setArmedTrackId);
+  const instrumentLabel =
+    getInstrumentDefinition(String(track.instrumentId ?? ''))?.name ??
+    String(track.instrumentId ?? track.type).replace(/_/g, ' ');
 
   return (
     <div
@@ -82,9 +87,17 @@ function TrackRow({
       <div className="flex min-w-0 flex-1 flex-col justify-center gap-1 px-2 py-1.5">
         <div className="flex items-center gap-1.5">
           <span className="min-w-0 flex-1 truncate text-[12px] font-medium text-white/90">{track.name}</span>
-          <span className="shrink-0 text-[9px] uppercase tracking-wide text-white/35">
-            {String(track.instrumentId ?? track.type).replace(/_/g, ' ').slice(0, 10)}
-          </span>
+          <div className="shrink-0" onClick={(event) => event.stopPropagation()}>
+            <InstrumentPicker
+              mode="replace"
+              triggerLabel={instrumentLabel}
+              onSelect={(request) => {
+                if (request.instrumentId) {
+                  void setTrackInstrument(track.id, request.instrumentId);
+                }
+              }}
+            />
+          </div>
         </div>
         <div className="flex items-center gap-1">
           <button
