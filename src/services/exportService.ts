@@ -185,10 +185,15 @@ export async function exportProject(
     progress: 0.02
   });
 
-  // Capture export window errors to console even before ready
-  exportWindow.webContents.on('console-message', (_event, level, message) => {
-    if (level >= 2) {
-      console.warn(`[ExportRenderer console] ${message}`);
+  // Capture export window console messages for debugging
+  exportWindow.webContents.on('console-message', (_event, level, message, line, sourceId) => {
+    const prefix = level === 0 ? '[ExportRenderer]' : level === 1 ? '[ExportRenderer warn]' : '[ExportRenderer error]';
+    if (level === 2) {
+      console.error(`${prefix} ${message} (${sourceId}:${line})`);
+    } else if (level === 1) {
+      console.warn(`${prefix} ${message}`);
+    } else {
+      console.log(`${prefix} ${message}`);
     }
   });
 

@@ -143,10 +143,12 @@ async function ensureWorkletModule(context: AnyWorkletCapableContext): Promise<v
   }
 
   const blobUrl = getWorkletBlobUrl();
+  const addModulePromise = context.audioWorklet.addModule(blobUrl);
+  const timeoutMs = 8_000;
   try {
-    await context.audioWorklet.addModule(blobUrl);
+    await withTimeout(addModulePromise, `Loading AudioWorklet module (${isOfflineAudioContext(context) ? 'Offline' : 'Live'})`, timeoutMs);
   } catch (error) {
-    console.error('[SoundfontEngine] audioWorklet.addModule failed', {
+    console.error('[SoundfontEngine] audioWorklet.addModule failed/timed out', {
       processorUrl: blobUrl,
       contextState: (context as unknown as { state?: string }).state,
       contextType: isOfflineAudioContext(context) ? 'OfflineAudioContext' : 'AudioContext',

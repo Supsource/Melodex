@@ -116,16 +116,141 @@ function siblingExportPath(absPath: string, fileName: string): string {
   return `${dir}${sep}${fileName}`;
 }
 
+function renderOfflineWithTimeout(
+  callback: () => Promise<void> | void,
+  duration: number,
+  channels: number,
+  sampleRate: number,
+  timeoutMs: number
+): Promise<InstanceType<typeof Tone.Buffer>> {
+  return new Promise((resolve, reject) => {
+    const timeoutId = window.setTimeout(() => {
+      reject(new Error(`Offline render timed out after ${timeoutMs}ms (duration=${duration.toFixed(2)}s)`));
+    }, timeoutMs);
+
+    Tone.Offline(callback as never, duration, channels, sampleRate)
+      .then((result) => {
+        window.clearTimeout(timeoutId);
+        resolve(result as InstanceType<typeof Tone.Buffer>);
+      })
+      .catch((error) => {
+        window.clearTimeout(timeoutId);
+        reject(error);
+      });
+  });
+}
+
+async function renderOfflineBufferManualFallback(
+  project: MusicProject,
+  tracks: Track[]
+): Promise<AudioBuffer> {
+  const renderDuration = barsToSeconds(getProjectLength(project), project.bpm) + EXPORT_TAIL_SECONDS;
+  const frameCount = Math.ceil(renderDuration * SAMPLE_RATE);
+  console.info('[Export] manual fallback render start', {
+    renderDuration,
+    frameCount,
+    trackCount: tracks.length
+  });
+  const offlineCtx = new OfflineAudioContext(2, frameCount, SAMPLE_RATE);
+  console.info('[Export] OfflineAudioContext created', {
+    sampleRate: offlineCtx.sampleRate,
+    length: offlineCtx.length,
+    state: (offlineCtx as unknown as { state: string }).state
+  });
+
+  const globalScope = window as unknown as { __MELODEX_USE_SOUNDFONT?: boolean };
+  const previousFlag = globalScope.__MELODEX_USE_SOUNDFONT;
+  globalScope.__MELODEX_USE_SOUNDFONT = false;
+
+  try {
+    const destination = offlineCtx.destination;
+    const voices = await buildVoiceMap(project, tracks, destination, true, offlineCtx as unknown as BaseAudioContext);
+    console.info('[Export] manual voices', { count: voices.size });
+
+    await Promise.all(
+      [...voices.values()].map((voice) => prepareVoiceInstrument(voice, offlineCtx as unknown as BaseAudioContext))
+    );
+    console.info('[Export] manual instruments prepared', {
+      kinds: [...voices.values()].map((v) => `${v.trackType}:${v.kind}:${v.instrumentId}`)
+    });
+
+    await wireVoicesToDestination(voices, destination, offlineCtx as unknown as BaseAudioContext);
+    console.info('[Export] manual wired');
+
+    // Schedule notes directly by time in seconds (no Tone.Transport)
+    let scheduledNotes = 0;
+    for (const track of tracks) {
+      const voice = voices.get(track.id);
+      if (!voice) continue;
+      for (const clip of track.midiData?.clips ?? []) {
+        const t0 = clipStart0(clip);
+        for (const noteEvent of resolveClipNotes(clip, project)) {
+          const attackBars = t0 + ticksToBars(noteEvent.startTick);
+          const releaseBars = attackBars + ticksToBars(noteEvent.durationTicks);
+          const attackSec = barsToSeconds(attackBars, project.bpm);
+          const releaseSec = barsToSeconds(releaseBars, project.bpm);
+          // Use raw time scheduling via triggerVoiceAttack/Release which will use offline context time
+          // We call them synchronously during setup; they will schedule oscillator start/stop at absolute times
+          triggerVoiceAttack(voice, noteEvent, project.bpm, attackSec);
+          triggerVoiceRelease(voice, noteEvent, releaseSec);
+          scheduledNotes += 1;
+        }
+      }
+    }
+    console.info('[Export] manual scheduled notes', { scheduledNotes });
+
+    // Small tail: already accounted in frameCount
+    console.info('[Export] starting OfflineAudioContext.startRendering');
+    const renderedBuffer = await new Promise<AudioBuffer>((resolve, reject) => {
+      const timeoutId = window.setTimeout(() => {
+        reject(new Error(`Manual OfflineAudioContext.startRendering timed out after 20000ms (frames=${frameCount})`));
+      }, 20_000);
+      offlineCtx
+        .startRendering()
+        .then((buffer) => {
+          window.clearTimeout(timeoutId);
+          resolve(buffer);
+        })
+        .catch((error) => {
+          window.clearTimeout(timeoutId);
+          reject(error);
+        });
+    });
+    console.info('[Export] startRendering done', {
+      length: renderedBuffer.length,
+      duration: renderedBuffer.duration
+    });
+    return renderedBuffer;
+  } finally {
+    if (previousFlag === undefined) {
+      delete globalScope.__MELODEX_USE_SOUNDFONT;
+    } else {
+      globalScope.__MELODEX_USE_SOUNDFONT = previousFlag;
+    }
+  }
+}
+
 async function renderOfflineBuffer(project: MusicProject, tracks: Track[]): Promise<AudioBuffer> {
   const renderDuration = barsToSeconds(getProjectLength(project), project.bpm) + EXPORT_TAIL_SECONDS;
+  console.info('[Export] renderOfflineBuffer start', {
+    trackCount: tracks.length,
+    trackNames: tracks.map((t) => t.name),
+    bpm: project.bpm,
+    renderDuration,
+    projectLengthBars: getProjectLength(project)
+  });
 
   // Check offline worklet support once per render; if not supported, skip worklet entirely.
   const offlineWorkletSupported = supportsOfflineAudioWorklet();
+  console.info('[Export] offline worklet support', { offlineWorkletSupported });
   if (!offlineWorkletSupported) {
     console.warn('[Export] OfflineAudioWorklet not supported in this environment — will use fallback synths');
   }
 
+  const OFFLINE_TIMEOUT_MS = 20_000;
+
   const tryRender = async (useSoundfont: boolean): Promise<AudioBuffer> => {
+    console.info('[Export] tryRender start', { useSoundfont, renderDuration });
     const globalScope = window as unknown as { __MELODEX_USE_SOUNDFONT?: boolean };
     const previousFlag = globalScope.__MELODEX_USE_SOUNDFONT;
     if (useSoundfont) {
@@ -135,52 +260,91 @@ async function renderOfflineBuffer(project: MusicProject, tracks: Track[]): Prom
     }
 
     try {
-      const rendered = await Tone.Offline(async () => {
-        const rawContext = Tone.getContext().rawContext as unknown as BaseAudioContext;
-        const destination = (rawContext as unknown as { destination: AudioNode }).destination;
-        const transport = Tone.getTransport();
+      const rendered = await renderOfflineWithTimeout(
+        async () => {
+          console.info('[Export] Tone.Offline callback start', { useSoundfont });
+          const rawContext = Tone.getContext().rawContext as unknown as BaseAudioContext;
+          const destination = (rawContext as unknown as { destination: AudioNode }).destination;
+          const transport = Tone.getTransport();
+          console.info('[Export] rawContext', {
+            type: rawContext.constructor.name,
+            sampleRate: (rawContext as unknown as { sampleRate: number }).sampleRate,
+            // @ts-ignore
+            state: (rawContext as unknown as { state: string }).state,
+            currentTime: rawContext.currentTime
+          });
 
-        // Build voices in the offline context so all nodes share the same context.
-        const voices = await buildVoiceMap(project, tracks, destination, true, rawContext);
+          // Build voices in the offline context so all nodes share the same context.
+          console.info('[Export] building voice map');
+          const voices = await buildVoiceMap(project, tracks, destination, true, rawContext);
+          console.info('[Export] voice map built', { voiceCount: voices.size });
 
-        await Promise.all([...voices.values()].map((voice) => prepareVoiceInstrument(voice, rawContext)));
-        await wireVoicesToDestination(voices, destination, rawContext);
+          console.info('[Export] preparing instruments');
+          await Promise.all([...voices.values()].map((voice) => prepareVoiceInstrument(voice, rawContext)));
+          console.info('[Export] instruments prepared', {
+            kinds: [...voices.values()].map((v) => `${v.trackType}:${v.kind}`)
+          });
 
-        transport.cancel();
-        transport.position = 0;
-        transport.bpm.value = project.bpm;
+          console.info('[Export] wiring voices');
+          await wireVoicesToDestination(voices, destination, rawContext);
+          console.info('[Export] voices wired');
 
-        for (const track of tracks) {
-          const voice = voices.get(track.id);
+          transport.cancel();
+          transport.position = 0;
+          transport.bpm.value = project.bpm;
+          console.info('[Export] transport reset', { bpm: project.bpm });
 
-          if (!voice) {
-            continue;
-          }
+          let scheduledNotes = 0;
+          for (const track of tracks) {
+            const voice = voices.get(track.id);
 
-          for (const clip of track.midiData?.clips ?? []) {
-            const t0 = clipStart0(clip);
-            for (const noteEvent of resolveClipNotes(clip, project)) {
-              const attackBars = t0 + ticksToBars(noteEvent.startTick);
-              const releaseBars = attackBars + ticksToBars(noteEvent.durationTicks);
-              transport.schedule((time) => {
-                triggerVoiceAttack(voice, noteEvent, project.bpm, time);
-              }, barsToTransportTime(attackBars));
+            if (!voice) {
+              continue;
+            }
 
-              transport.schedule((time) => {
-                triggerVoiceRelease(voice, noteEvent, time);
-              }, barsToTransportTime(releaseBars));
+            for (const clip of track.midiData?.clips ?? []) {
+              const t0 = clipStart0(clip);
+              for (const noteEvent of resolveClipNotes(clip, project)) {
+                const attackBars = t0 + ticksToBars(noteEvent.startTick);
+                const releaseBars = attackBars + ticksToBars(noteEvent.durationTicks);
+                transport.schedule((time) => {
+                  triggerVoiceAttack(voice, noteEvent, project.bpm, time);
+                }, barsToTransportTime(attackBars));
+
+                transport.schedule((time) => {
+                  triggerVoiceRelease(voice, noteEvent, time);
+                }, barsToTransportTime(releaseBars));
+                scheduledNotes += 1;
+              }
             }
           }
-        }
+          console.info('[Export] scheduled notes', { scheduledNotes });
 
-        transport.start(0);
-      }, renderDuration, 2, SAMPLE_RATE);
+          transport.start(0);
+          console.info('[Export] transport started');
+        },
+        renderDuration,
+        2,
+        SAMPLE_RATE,
+        OFFLINE_TIMEOUT_MS
+      );
 
+      console.info('[Export] Tone.Offline completed', { useSoundfont });
       const audioBuffer = rendered.get();
+      console.info('[Export] audioBuffer', {
+        hasBuffer: !!audioBuffer,
+        length: audioBuffer?.length,
+        duration: audioBuffer?.duration,
+        numberOfChannels: audioBuffer?.numberOfChannels
+      });
       if (!audioBuffer) {
         throw new Error('Offline renderer returned an empty audio buffer.');
       }
+      console.info('[Export] tryRender success', { useSoundfont });
       return audioBuffer;
+    } catch (error) {
+      console.error('[Export] tryRender failed', { useSoundfont, error });
+      throw error;
     } finally {
       if (previousFlag === undefined) {
         delete globalScope.__MELODEX_USE_SOUNDFONT;
@@ -190,23 +354,29 @@ async function renderOfflineBuffer(project: MusicProject, tracks: Track[]): Prom
     }
   };
 
-  // First attempt: soundfont if offline worklet is supported, otherwise skip directly to fallback.
-  const firstAttemptUseSoundfont = offlineWorkletSupported;
+  // If offline worklet is not supported, go straight to manual fallback (no Tone.Offline)
+  if (!offlineWorkletSupported) {
+    console.warn('[Export] Skipping soundfont attempt (unsupported), using manual fallback');
+    return await renderOfflineBufferManualFallback(project, tracks);
+  }
+
+  const firstAttemptUseSoundfont = true;
   try {
     return await tryRender(firstAttemptUseSoundfont);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
+    console.error('[Export] first attempt (soundfont/Tone) failed', { message });
     const isWorkletFailure =
-      /AudioWorklet|worklet|Initializing AudioWorklet|audio worklet|Could not create the audio worklet/i.test(
+      /AudioWorklet|worklet|Initializing AudioWorklet|audio worklet|Could not create the audio worklet|Offline render timed out/i.test(
         message
       );
 
-    if (isWorkletFailure && firstAttemptUseSoundfont) {
-      console.warn('[Export] Worklet initialization failed, retrying export with fallback synths', {
+    if (isWorkletFailure) {
+      console.warn('[Export] Soundfont path failed, retrying with manual fallback synths (direct OfflineAudioContext)', {
         error: message
       });
-      // Retry with fallback synths which do not require AudioWorklet.
-      return await tryRender(false);
+      // Retry with manual fallback which bypasses Tone entirely and uses pure WebAudio
+      return await renderOfflineBufferManualFallback(project, tracks);
     }
 
     throw error;
