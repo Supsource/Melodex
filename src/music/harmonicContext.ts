@@ -304,3 +304,58 @@ export function resolvePitchToChordRole(
   const resolutionPitchClasses = getResolutionPitchClasses(activeChord, tonic, isMinor);
   return choosePitchNearReference(resolutionPitchClasses, pitch, `${seed}:resolve`, minMidi, maxMidi);
 }
+
+/**
+ * Snap a MIDI pitch to the nearest pitch in `tonic`/`scaleType`.
+ * Already in-scale pitches are unchanged. Ties: prefer tonic pitch-class, then lower MIDI.
+ */
+export function fitPitchToScale(midi: number, tonic: string, scaleType: ScaleType): number {
+  const pcs = getScalePitchClasses(tonic, scaleType);
+  const tonicPc = NOTE_TO_SEMITONE[tonic] ?? 0;
+  const clamped = Math.max(0, Math.min(127, Math.round(midi)));
+  const currentPc = pitchClass(clamped);
+  if (pcs.includes(currentPc)) {
+    return clamped;
+  }
+
+  let best = clamped;
+  let bestDist = Number.POSITIVE_INFINITY;
+  for (let candidate = 0; candidate <= 127; candidate += 1) {
+    if (!pcs.includes(pitchClass(candidate))) {
+      continue;
+    }
+    const dist = Math.abs(candidate - clamped);
+    if (dist < bestDist) {
+      bestDist = dist;
+      best = candidate;
+      continue;
+    }
+    if (dist !== bestDist) {
+      continue;
+    }
+    const bestIsTonic = pitchClass(best) === tonicPc;
+    const candIsTonic = pitchClass(candidate) === tonicPc;
+    if (candIsTonic && !bestIsTonic) {
+      best = candidate;
+    } else if (candIsTonic === bestIsTonic && candidate < best) {
+      best = candidate;
+    }
+  }
+  return best;
+}
+
+export function fitNotesToScale(
+  notes: Array<{ id: string; pitch: number }>,
+  selectedIds: ReadonlySet<string>,
+  tonic: string,
+  scaleType: ScaleType
+): Map<string, number> {
+  const next = new Map<string, number>();
+  for (const note of notes) {
+    if (!selectedIds.has(note.id)) {
+      continue;
+    }
+    next.set(note.id, fitPitchToScale(note.pitch, tonic, scaleType));
+  }
+  return next;
+}
