@@ -242,7 +242,7 @@ export interface MidiCopilotPredictPayload {
   bpm: number;
   ppq: number;
   /** How many ghost notes to suggest (maps from aggressiveness in the renderer). */
-  noteCount?: number;
+  clipLengthTicks?: number;
 }
 
 export interface MidiCopilotPredictResult {

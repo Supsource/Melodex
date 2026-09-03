@@ -85,6 +85,7 @@ export interface PianoRollProps {
   pixelsPerBar: number;
   beatsPerBar: number;
   snapBars: number;
+  placeSnapBars: number;
   quantizeStrength: number;
   /** Editing-context key label (does not write project.key). */
   currentKey?: string | undefined;
@@ -105,6 +106,7 @@ export const PianoRoll = memo(function PianoRoll({
   pixelsPerBar,
   beatsPerBar,
   snapBars,
+  placeSnapBars: placeSnapBarsProp,
   quantizeStrength,
   currentKey,
   currentScale,
@@ -136,7 +138,9 @@ export const PianoRoll = memo(function PianoRoll({
   );
   const maxStartTick = Math.max(0, barsToTick(clipLen, beatsPerBar) - 1);
   const clipLengthTicks = Math.max(1, barsToTick(clipLen, beatsPerBar));
-  const gridTicks = Math.max(1, barsToTick(snapBars, beatsPerBar));
+  const gridTicks = Math.max(1, barsToTick(Math.max(snapBars, 0), beatsPerBar) || 1);
+  const placeSnapBars = placeSnapBarsProp > 0 ? placeSnapBarsProp : snapBars;
+  const placeGridTicks = placeSnapBars > 0 ? Math.max(1, barsToTick(placeSnapBars, beatsPerBar)) : 1;
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const gridRef = useRef<HTMLDivElement | null>(null);
 
@@ -208,13 +212,41 @@ export const PianoRoll = memo(function PianoRoll({
     return filterValidNotes(resolveClipNotes(clip, project)).map((n) => healMidiNoteTimingForClip(n, clip));
   }, [clip, project]);
 
-  useEffect(() => {
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (!isInsideEditorDock(event.target)) {
+  const acceptGhostNotes = useCallback(
+    (notes: MidiNoteEvent[]) => {
+      if (notes.length === 0) {
         return;
       }
+      const additions = notes.map((n) => ({
+        ...n,
+        id: crypto.randomUUID().slice(0, 16),
+        channel: midiChannel
+      }));
+      commitNotes([...sourceNotes(), ...additions], 'Accept MIDI Copilot');
+    },
+    [commitNotes, midiChannel, sourceNotes]
+  );
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
-      if (target && (target.tagName === 'INPUT' || target.tagName === 'SELECT' || target.tagName === 'TEXTAREA')) {
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'SELECT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
+        return;
+      }
+
+      if (
+        event.key === 'Tab' &&
+        copilotEnabled &&
+        ghostNotes.length > 0 &&
+        !event.shiftKey &&
+        !(event.ctrlKey || event.metaKey || event.altKey)
+      ) {
+        event.preventDefault();
+        acceptGhostNotes(ghostNotes);
+        return;
+      }
+
+      if (!isInsideEditorDock(event.target)) {
         return;
       }
 
@@ -228,23 +260,6 @@ export const PianoRoll = memo(function PianoRoll({
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'a') {
         event.preventDefault();
         setSelectedNoteIds(visibleNotes.map((n) => n.id));
-        return;
-      }
-
-      if (
-        event.key === 'Tab' &&
-        copilotEnabled &&
-        ghostNotes.length > 0 &&
-        !event.shiftKey &&
-        !(event.ctrlKey || event.metaKey || event.altKey)
-      ) {
-        event.preventDefault();
-        const additions = ghostNotes.map((n) => ({
-          ...n,
-          id: crypto.randomUUID().slice(0, 16),
-          channel: midiChannel
-        }));
-        commitNotes([...sourceNotes(), ...additions], 'Accept MIDI Copilot');
         return;
       }
 
@@ -356,9 +371,10 @@ export const PianoRoll = memo(function PianoRoll({
         commitNotes(next, 'Transpose notes');
       }
     };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+    window.addEventListener('keydown', handleKeyDown, true);
+    return () => window.removeEventListener('keydown', handleKeyDown, true);
   }, [
+    acceptGhostNotes,
     beatsPerBar,
     clip.id,
     clipLen,
@@ -381,7 +397,6 @@ export const PianoRoll = memo(function PianoRoll({
     }
     event.preventDefault();
     event.stopPropagation();
-    clearGhostNotes();
     const selectedIds = selectedNoteIds.includes(note.id) ? selectedNoteIds : [note.id];
     setSelectedNoteIds(selectedIds);
     const startX = event.clientX;
@@ -445,7 +460,6 @@ export const PianoRoll = memo(function PianoRoll({
   ) => {
     event.preventDefault();
     event.stopPropagation();
-    clearGhostNotes();
     setSelectedNoteIds([note.id]);
     const startX = event.clientX;
     const base = sourceNotes();
@@ -543,7 +557,7 @@ export const PianoRoll = memo(function PianoRoll({
 
   const gridW = Math.max(2400, widthPx);
   const beatPx = pixelsPerBar / Math.max(1, beatsPerBar);
-  const subPx = Math.max(1, snapBars * pixelsPerBar);
+  const subPx = Math.max(1, (placeSnapBars > 0 ? placeSnapBars : 1 / (beatsPerBar * 4)) * pixelsPerBar);
 
   const audioState = useAppStore((s) => s.audioState);
   const clipPlayheadLocalBar = clipLocalPlayheadBar(
@@ -599,22 +613,48 @@ export const PianoRoll = memo(function PianoRoll({
     }
     const b = gridEl.getBoundingClientRect();
     const origin = { x: event.clientX - b.left, y: event.clientY - b.top };
+    const rawTick = pointerToStartTick(origin.x, pixelsPerBar, beatsPerBar);
     const startTick0 = Math.min(
       maxStartTick,
-      event.altKey
-        ? pointerToStartTick(origin.x, pixelsPerBar, beatsPerBar)
-        : quantizeStartTickToGrid(pointerToStartTick(origin.x, pixelsPerBar, beatsPerBar), snapBars, beatsPerBar)
+      event.altKey || placeSnapBars <= 0
+        ? rawTick
+        : quantizeStartTickToGrid(rawTick, placeSnapBars, beatsPerBar)
     );
     const midi0 = pointerToMidi(origin.y, rowHeight);
-    const minDur = Math.max(1, barsToTick(snapBars, beatsPerBar));
+    const clickDur = placeGridTicks;
+
+    const commitCreated = (durationTicks: number) => {
+      const created: MidiNoteEvent = {
+        id: crypto.randomUUID().slice(0, 16),
+        pitch: midi0,
+        startTick: startTick0,
+        durationTicks: Math.min(Math.max(1, durationTicks), Math.max(1, clipLengthTicks - startTick0)),
+        velocity: DEFAULT_VELOCITY,
+        channel: midiChannel
+      };
+      setDraftNotes(null);
+      setSelectedNoteIds([created.id]);
+      previewTrackPitch(trackId, midi0, DEFAULT_VELOCITY, 0.2);
+      commitNotes([...sourceNotes(), created], 'Create note');
+    };
+
+    if (event.detail === 2 && (editorTool === 'select' || editorTool === 'draw')) {
+      event.preventDefault();
+      commitCreated(clickDur);
+      return;
+    }
 
     if (editorTool === 'draw') {
       event.preventDefault();
-      let duration = minDur;
+      let duration = clickDur;
       const handleMove = (moveEvent: PointerEvent) => {
         const x = moveEvent.clientX - b.left;
         const tick = pointerToStartTick(x, pixelsPerBar, beatsPerBar);
-        duration = Math.max(minDur, event.altKey ? tick - startTick0 : quantizeDurationTicksToGrid(tick - startTick0, snapBars, beatsPerBar));
+        const rawDur = tick - startTick0;
+        duration =
+          moveEvent.altKey || placeSnapBars <= 0
+            ? Math.max(1, rawDur)
+            : Math.max(clickDur, quantizeDurationTicksToGrid(rawDur, placeSnapBars, beatsPerBar));
         const ghost: MidiNoteEvent = {
           id: '_draw',
           pitch: midi0,
@@ -630,27 +670,14 @@ export const PianoRoll = memo(function PianoRoll({
         window.removeEventListener('pointerup', handleUp);
         const x = upEvent.clientX - b.left;
         const tick = pointerToStartTick(Math.max(origin.x, x), pixelsPerBar, beatsPerBar);
+        const rawDur = tick - startTick0;
         const dur =
           Math.abs(x - origin.x) < 4
-            ? minDur
-            : Math.max(
-                minDur,
-                upEvent.altKey
-                  ? tick - startTick0
-                  : quantizeDurationTicksToGrid(tick - startTick0, snapBars, beatsPerBar)
-              );
-        const created: MidiNoteEvent = {
-          id: crypto.randomUUID().slice(0, 16),
-          pitch: midi0,
-          startTick: startTick0,
-          durationTicks: Math.min(dur, Math.max(1, maxStartTick - startTick0)),
-          velocity: DEFAULT_VELOCITY,
-          channel: midiChannel
-        };
-        setDraftNotes(null);
-        setSelectedNoteIds([created.id]);
-        previewTrackPitch(trackId, midi0, DEFAULT_VELOCITY, 0.2);
-        commitNotes([...sourceNotes(), created], 'Create note');
+            ? clickDur
+            : upEvent.altKey || placeSnapBars <= 0
+              ? Math.max(1, rawDur)
+              : Math.max(clickDur, quantizeDurationTicksToGrid(rawDur, placeSnapBars, beatsPerBar));
+        commitCreated(dur);
       };
       window.addEventListener('pointermove', handleMove);
       window.addEventListener('pointerup', handleUp);
@@ -817,16 +844,25 @@ export const PianoRoll = memo(function PianoRoll({
                 const pc = ((pitch % 12) + 12) % 12;
                 const inScale = scalePitchClasses ? scalePitchClasses.pcs.has(pc) : true;
                 return (
-                  <div
+                  <button
                     key={note.id + String(gi)}
-                    className="pointer-events-none absolute z-[1] rounded-[2px] border border-dashed border-white/35"
+                    type="button"
+                    title="Click to add this suggestion · Tab adds all"
+                    className={`absolute z-[4] rounded-[2px] border border-dashed border-sky-200/80 ${
+                      editorTool === 'draw' ? 'pointer-events-none' : 'cursor-pointer'
+                    }`}
                     style={{
                       left: gl,
                       top: midiRowTop(pitch, rowHeight) + 1,
-                      width: gw - 1,
+                      width: Math.max(8, gw - 1),
                       height: rowHeight - 2,
-                      opacity: 0.35,
-                      backgroundColor: inScale ? 'rgba(99, 179, 237, 0.45)' : 'rgba(252, 129, 74, 0.45)'
+                      opacity: 0.72,
+                      backgroundColor: inScale ? 'rgba(99, 179, 237, 0.4)' : 'rgba(252, 129, 74, 0.4)'
+                    }}
+                    onPointerDown={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      acceptGhostNotes([note]);
                     }}
                   />
                 );
@@ -949,6 +985,16 @@ export const PianoRoll = memo(function PianoRoll({
                   </div>
                 );
               })}
+              {copilotEnabled && ghostNotes.length > 0 ? (
+                <button
+                  type="button"
+                  className="absolute left-2 top-2 z-20 rounded border border-sky-400/35 bg-[#10151f]/90 px-1.5 py-1 text-[10px] text-sky-100 hover:bg-sky-500/20"
+                  title="Add all dashed suggestions"
+                  onClick={() => acceptGhostNotes(ghostNotes)}
+                >
+                  Tab · add {ghostNotes.length} {ghostNotes.length === 1 ? 'note' : 'notes'}
+                </button>
+              ) : null}
               {selectedNotes.length > 1 ? (
                 <div className="pointer-events-none absolute right-2 top-2 z-20 rounded border border-white/12 bg-[#10151f]/85 px-1.5 py-1 font-mono text-[10px] text-white/80">
                   {selectedNotes.length} notes · {pitchToNoteName(Math.min(...selectedNotes.map((n) => n.pitch)))}

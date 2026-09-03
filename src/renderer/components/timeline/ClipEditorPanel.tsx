@@ -9,12 +9,13 @@ import {
 import { Pause, Play } from 'lucide-react';
 import * as Tone from 'tone';
 import type { MidiClip, MidiNoteEvent, Track } from '@common/types';
-import type { VerticalZoomPct } from '@/components/timeline/pianoRoll/pianoRollLayout';
+import { notePlacementSnapBars, type VerticalZoomPct } from '@/components/timeline/pianoRoll/pianoRollLayout';
 
 import {
   DRUM_ROW_HEIGHT,
   MIDI_PPQ,
   barToX,
+  barsToTick,
   DRUM_LANE_NAMES,
   DEFAULT_DRUM_LANE_MIDIS,
   displayMidiVelocity,
@@ -25,9 +26,10 @@ import {
 import { getClipLength } from '@common/project';
 import { isMidiNoteAudibleInClip, clipLocalPlayheadBar } from '@common/midiSchedule';
 import { healMidiNoteTimingForClip, midiChannelForTrackType } from '@common/clips';
+import { resolveClipNotes } from '@common/patterns';
 import { parseTimeSignature, PX_PER_BEAT, gridStepBars, minClipLengthBars } from '@/components/timeline/timelineMath';
 import { resumeNativeAudioContext } from '../../../audio/engine/audioContext';
-import { hasElectronBridge } from '@/lib/ipc';
+import { getDesktopApi, hasElectronBridge } from '@/lib/ipc';
 import { useAppStore } from '@/hooks/useAppStore';
 import { useTimelineStore } from '@/hooks/useTimelineStore';
 import { parseProjectKey, type ScaleType } from '../../../music/harmonicContext';
@@ -344,15 +346,20 @@ export const ClipEditorPanel = memo(function ClipEditorPanel({
   const hasMidi = Boolean(clip) || Boolean(track.midiData?.clips?.length);
   const pickable = useMemo(() => trackPickerList(track, tracksForPicker), [track, tracksForPicker]);
   const instrumentLabel = String(track.instrumentId ?? track.type).replace(/_/g, ' ');
-  const snapBars = Math.max(
-    minClipLengthBars(beatsPerBar, beatUnit),
-    gridStepBars(gridSize, beatsPerBar, beatUnit) || minClipLengthBars(beatsPerBar, beatUnit)
+  const userSnapBars =
+    gridSize === 'off' ? 0 : gridStepBars(gridSize, beatsPerBar, beatUnit);
+  const snapBars =
+    userSnapBars > 0 ? Math.max(minClipLengthBars(beatsPerBar, beatUnit), userSnapBars) : 0;
+  const placeSnapBars = notePlacementSnapBars(
+    snapBars,
+    gridStepBars('1/16', beatsPerBar, beatUnit)
   );
   const highlightScale =
     currentKey?.trim().length ? currentScale ?? inferScaleTypeFromKey(currentKey) : undefined;
 
   const midiCopilotSettings = useAppStore((s) => s.midiCopilotSettings);
   const projectBpm = useAppStore((s) => s.currentProject?.bpm ?? 85);
+  const currentProject = useAppStore((s) => s.currentProject);
   const [ghostNotes, setGhostNotes] = useState<MidiNoteEvent[]>([]);
   const copilotRequestId = useRef(0);
 
@@ -386,14 +393,11 @@ export const ClipEditorPanel = memo(function ClipEditorPanel({
       return () => undefined;
     }
 
-    const valid = filterValidNotes(clip.notes);
+    const valid = filterValidNotes(resolveClipNotes(clip, currentProject)).map((n) =>
+      healMidiNoteTimingForClip(n, clip)
+    );
     if (valid.length < 4 || !hasElectronBridge()) {
       setGhostNotes([]);
-      return () => undefined;
-    }
-
-    const el = typeof window !== 'undefined' ? window.electron?.midiCopilot : undefined;
-    if (!el?.predict) {
       return () => undefined;
     }
 
@@ -407,6 +411,7 @@ export const ClipEditorPanel = memo(function ClipEditorPanel({
           ? 16
           : 8;
     const ch = midiChannelForTrackType(track.type);
+    const clipLengthTicks = Math.max(1, barsToTick(getClipLength(clip), beatsPerBar));
 
     timerId = setTimeout(() => {
       const requestId = ++copilotRequestId.current;
@@ -423,20 +428,23 @@ export const ClipEditorPanel = memo(function ClipEditorPanel({
             scale: scaleTok,
             bpm: projectBpm,
             ppq: MIDI_PPQ,
-            noteCount: suggestionCount
+            noteCount: suggestionCount,
+            clipLengthTicks
           };
-          const res = await window.electron!.midiCopilot.predict(payload);
+          const res = await getDesktopApi().midiCopilot.predict(payload);
           if (cancelled || requestId !== copilotRequestId.current) {
             return;
           }
-          const nextGhost: MidiNoteEvent[] = (res.suggestions ?? []).map((s, i) => ({
-            id: `_ghost_${s.startTick}_${s.pitch}_${i}`,
-            pitch: s.pitch,
-            startTick: s.startTick,
-            durationTicks: Math.max(1, s.durationTicks),
-            velocity: Math.max(1, Math.min(127, Math.round(s.velocity))),
-            channel: ch
-          }));
+          const nextGhost: MidiNoteEvent[] = (res.suggestions ?? [])
+            .filter((s) => s.startTick >= 0 && s.startTick < clipLengthTicks)
+            .map((s, i) => ({
+              id: `_ghost_${s.startTick}_${s.pitch}_${i}`,
+              pitch: s.pitch,
+              startTick: s.startTick,
+              durationTicks: Math.max(1, Math.min(s.durationTicks, clipLengthTicks - s.startTick)),
+              velocity: Math.max(1, Math.min(127, Math.round(s.velocity))),
+              channel: ch
+            }));
           setGhostNotes(nextGhost);
         } catch {
           if (!cancelled) {
@@ -453,9 +461,10 @@ export const ClipEditorPanel = memo(function ClipEditorPanel({
       }
     };
   }, [
-    clip.id,
-    clip.notes,
+    beatsPerBar,
+    clip,
     currentKey,
+    currentProject,
     highlightScale,
     midiCopilotSettings.aggressiveness,
     midiCopilotSettings.enabled,
@@ -590,6 +599,7 @@ export const ClipEditorPanel = memo(function ClipEditorPanel({
             pixelsPerBar={pixelsPerBar}
             beatsPerBar={beatsPerBar}
             snapBars={snapBars}
+            placeSnapBars={placeSnapBars}
             quantizeStrength={quantizeStrength}
             currentKey={currentKey}
             currentScale={highlightScale}
