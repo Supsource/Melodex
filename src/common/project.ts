@@ -51,9 +51,6 @@ function migrateRawNote(raw: unknown, clipStartBar: number, defaultChannel: numb
         startTick = Math.max(0, barsToTicks(raw.time - t0));
       }
     }
-    if (typeof raw.duration === 'number' && Number.isFinite(raw.duration)) {
-      durationTicks = Math.max(1, barsToTicks(raw.duration));
-    }
   } else if (typeof raw.time === 'number' && typeof raw.duration === 'number') {
     startTick = Math.max(0, barsToTicks(raw.time - t0));
     durationTicks = Math.max(1, barsToTicks(raw.duration));
@@ -80,15 +77,8 @@ function migrateRawNote(raw: unknown, clipStartBar: number, defaultChannel: numb
       ? Math.round(raw.midi)
       : pitch;
 
-  const time =
-    typeof raw.time === 'number' && Number.isFinite(raw.time)
-      ? raw.time
-      : undefined;
-
-  const duration =
-    typeof raw.duration === 'number' && Number.isFinite(raw.duration)
-      ? raw.duration
-      : undefined;
+  const time = t0 + ticksToBars(startTick);
+  const duration = ticksToBars(durationTicks);
 
   return {
     id,
@@ -97,9 +87,9 @@ function migrateRawNote(raw: unknown, clipStartBar: number, defaultChannel: numb
     durationTicks,
     velocity,
     channel,
-    ...(midi !== undefined ? { midi } : {}),
-    ...(time !== undefined ? { time } : {}),
-    ...(duration !== undefined ? { duration } : {})
+    time,
+    duration,
+    ...(midi !== undefined ? { midi } : {})
   };
 }
 
