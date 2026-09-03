@@ -28,6 +28,13 @@ import type {
   WebSearchResponse,
   ZipHistoryEntry
 } from '@common/types';
+import type {
+  MidiContentClipMeta,
+  MidiContentDownloadProgress,
+  MidiContentInstallStatus,
+  MidiContentPackLatest,
+  MidiLibraryClipDetail
+} from '@common/midiContentPack';
 import { PROJECT_VERSION as PROJECT_VERSION_VALUE } from '@common/types';
 import { DEFAULT_USER_PREFERENCES } from '@common/userPreferences';
 import { normalizeProjectVersion, isLegacyProject } from '@lib/normalizeProjectVersion';
@@ -598,6 +605,36 @@ const fallbackBridge: DesktopBridge = {
       });
     }
   },
+  content: {
+    midi: {
+      async status(): Promise<MidiContentInstallStatus> {
+        return {
+          installed: false,
+          packId: 'midi-core',
+          packVersion: null,
+          clipCount: 0,
+          sha256: null,
+          installedAt: null
+        };
+      },
+      async latest() {
+        return createFallbackResult('MIDI library requires the Electron shell.', null as MidiContentPackLatest | null);
+      },
+      async download() {
+        return createFallbackResult('MIDI library requires the Electron shell.', null as MidiContentInstallStatus | null);
+      },
+      async cancel() {},
+      onProgress(_listener: (progress: MidiContentDownloadProgress) => void) {
+        return () => undefined;
+      },
+      async search(_query: string, _category?: string | null): Promise<MidiContentClipMeta[]> {
+        return [];
+      },
+      async getClip(_id: string): Promise<MidiLibraryClipDetail | null> {
+        return null;
+      }
+    }
+  },
   midiCopilot: {
     async predict() {
       return { suggestions: [] };
@@ -712,6 +749,7 @@ function adaptElectronBridge(bridge: ElectronBridge): DesktopBridge {
     },
     audio: bridge.audio,
     library: bridge.library ?? fallbackBridge.library,
+    content: bridge.content ?? fallbackBridge.content,
     midiCopilot: bridge.midiCopilot ?? fallbackBridge.midiCopilot,
     features: bridge.features,
     preferences: bridge.preferences ?? fallbackBridge.preferences,

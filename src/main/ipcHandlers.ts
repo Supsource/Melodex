@@ -41,6 +41,14 @@ import {
 } from './services/entitlementsManager';
 import { pickAndRegisterSampleFolder, scanLibrarySamples } from './services/libraryService';
 import {
+  cancelMidiContentDownload,
+  downloadAndInstallMidiCore,
+  fetchMidiCoreLatest,
+  getInstalledMidiClip,
+  getMidiContentStatus,
+  searchInstalledMidiClips
+} from './services/midiContentService';
+import {
   getPluginState,
   loadPlugin,
   openPluginEditor,
@@ -931,6 +939,12 @@ export function registerIpcHandlers(browserWindow: BrowserWindow): void {
   ipcMain.removeHandler(IPC_CHANNELS.pluginSetParam);
   ipcMain.removeHandler(IPC_CHANNELS.pluginGetState);
   ipcMain.removeHandler(IPC_CHANNELS.pluginOpenEditor);
+  ipcMain.removeHandler(IPC_CHANNELS.contentMidiStatus);
+  ipcMain.removeHandler(IPC_CHANNELS.contentMidiLatest);
+  ipcMain.removeHandler(IPC_CHANNELS.contentMidiDownload);
+  ipcMain.removeHandler(IPC_CHANNELS.contentMidiCancel);
+  ipcMain.removeHandler(IPC_CHANNELS.contentMidiSearch);
+  ipcMain.removeHandler(IPC_CHANNELS.contentMidiGetClip);
 
   ipcMain.handle(IPC_CHANNELS.appGetInfo, async () => ({
     name: app.getName(),
@@ -1215,6 +1229,53 @@ export function registerIpcHandlers(browserWindow: BrowserWindow): void {
     } catch (error) {
       return failure({ folderPath: null, samples: [] as LibrarySample[] }, error, 'Failed to add sample folder');
     }
+  });
+
+  const midiContentRuntime = () => ({
+    userDataPath: app.getPath('userData'),
+    apiBaseUrl: melodexApiBaseUrl()
+  });
+
+  ipcMain.handle(IPC_CHANNELS.contentMidiStatus, async () => getMidiContentStatus(app.getPath('userData')));
+
+  ipcMain.handle(IPC_CHANNELS.contentMidiLatest, async () => {
+    try {
+      const latest = await fetchMidiCoreLatest(midiContentRuntime());
+      return ok(latest, 'MIDI pack metadata');
+    } catch (error) {
+      return failure(null, error, 'Unable to check MIDI library updates');
+    }
+  });
+
+  ipcMain.handle(IPC_CHANNELS.contentMidiDownload, async (event) => {
+    try {
+      const sender = event.sender;
+      const status = await downloadAndInstallMidiCore(midiContentRuntime(), (progress) => {
+        if (!sender.isDestroyed()) {
+          sender.send(IPC_CHANNELS.contentMidiProgress, progress);
+        }
+      });
+      return ok(status, 'MIDI library installed');
+    } catch (error) {
+      return failure(null, error, 'MIDI library download failed');
+    }
+  });
+
+  ipcMain.handle(IPC_CHANNELS.contentMidiCancel, async () => {
+    cancelMidiContentDownload();
+  });
+
+  ipcMain.handle(IPC_CHANNELS.contentMidiSearch, async (_event, query: unknown, category: unknown) => {
+    const q = typeof query === 'string' ? query : '';
+    const cat = typeof category === 'string' ? category : null;
+    return searchInstalledMidiClips(app.getPath('userData'), q, cat);
+  });
+
+  ipcMain.handle(IPC_CHANNELS.contentMidiGetClip, async (_event, clipId: unknown) => {
+    if (typeof clipId !== 'string' || clipId.length === 0) {
+      return null;
+    }
+    return getInstalledMidiClip(app.getPath('userData'), clipId);
   });
 
   ipcMain.handle(IPC_CHANNELS.pluginScan, async () => {

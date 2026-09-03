@@ -56,3 +56,8 @@ pnpm-debug.log*
 
 # git
 .git/
+
+# bulky generated MIDI pack (keep README)
+/content/midi-core/v1/
+/content/midi-core/v2/
+/tests/fixtures/midi-core/

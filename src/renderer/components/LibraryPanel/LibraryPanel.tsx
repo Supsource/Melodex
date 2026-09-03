@@ -27,9 +27,10 @@ const TABS: Array<{ id: LibraryTab; label: string; icon: typeof Disc3 }> = [
 interface LibraryPanelProps {
   onAddTrack: (request: TrackType | AddTrackRequest) => void;
   onDropMidiClip?: (patternId: string, trackId: string, barStart: number) => void;
+  onAddMidiClip?: (clipId: string) => void;
 }
 
-export function LibraryPanel({ onAddTrack, onDropMidiClip }: LibraryPanelProps) {
+export function LibraryPanel({ onAddTrack, onDropMidiClip, onAddMidiClip }: LibraryPanelProps) {
   const toggleLibrary = useLibraryStore((s) => s.toggleLibrary);
   const [activeTab, setActiveTab] = useState<LibraryTab>('instruments');
   const tabContainerRef = useRef<HTMLDivElement>(null);
@@ -130,7 +131,7 @@ export function LibraryPanel({ onAddTrack, onDropMidiClip }: LibraryPanelProps) 
             <SampleList />
           )}
           {activeTab === 'midiclips' && (
-            <MidiClipList />
+            onAddMidiClip ? <MidiClipList onAddClip={onAddMidiClip} /> : <MidiClipList />
           )}
           {activeTab === 'templates' && (
             <TemplateList onSelect={(template) => {

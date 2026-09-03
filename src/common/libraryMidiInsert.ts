@@ -1,0 +1,115 @@
+import { NOTE_TO_SEMITONE, parseProjectKey } from '../music/harmonicContext';
+import type { MidiContentClipMeta } from './midiContentPack';
+import { getProjectLength } from './project';
+import type { ArrangementSection, MidiClip, MidiNoteEvent, MusicProject } from './types';
+
+export function copyLibraryNotes(notes: MidiNoteEvent[]): MidiNoteEvent[] {
+  return notes.map((note, index) => ({
+    ...note,
+    id: `lib${index.toString(36)}${Math.abs((note.startTick + 1) * (note.pitch + 3)).toString(36)}`.slice(0, 12),
+    pitch: note.pitch,
+    startTick: note.startTick,
+    durationTicks: note.durationTicks,
+    velocity: note.velocity,
+    channel: note.channel
+  }));
+}
+
+export function keyTonicSemitone(key: string): number {
+  const parsed = parseProjectKey(key);
+  return NOTE_TO_SEMITONE[parsed.tonic] ?? 9;
+}
+
+export function transposeNotesForProject(
+  notes: MidiNoteEvent[],
+  clipKey: string | undefined,
+  projectKey: string,
+  isDrums: boolean
+): MidiNoteEvent[] {
+  if (isDrums || !clipKey) {
+    return copyLibraryNotes(notes);
+  }
+  const dest = keyTonicSemitone(projectKey);
+  const src = keyTonicSemitone(clipKey);
+  let delta = ((dest - src) % 12 + 12) % 12;
+  if (delta > 6) {
+    delta -= 12;
+  }
+  if (delta === 0) {
+    return copyLibraryNotes(notes);
+  }
+  return copyLibraryNotes(notes).map((note) => {
+    if (note.channel === 9) {
+      return note;
+    }
+    return {
+      ...note,
+      pitch: Math.max(0, Math.min(127, note.pitch + delta))
+    };
+  });
+}
+
+export function isDrumLibraryCategory(category: string): boolean {
+  return category === 'Drums' || category === 'Percussion';
+}
+
+export interface InsertLibraryMidiClipInput {
+  clip: Pick<MidiContentClipMeta, 'id' | 'name' | 'bars' | 'category' | 'key'>;
+  notes: MidiNoteEvent[];
+  trackId: string;
+  barStart: number;
+}
+
+export function insertLibraryMidiClip(project: MusicProject, input: InsertLibraryMidiClipInput): MusicProject {
+  const targetTrack = project.tracks.find((track) => track.id === input.trackId);
+  if (!targetTrack) {
+    return project;
+  }
+
+  const clips = [...(targetTrack.midiData?.clips ?? [])].sort((left, right) => left.startBar - right.startBar);
+  const overlaps = clips.some(
+    (clip) => input.barStart >= clip.startBar && input.barStart < clip.startBar + clip.lengthBars
+  );
+  if (overlaps) {
+    return project;
+  }
+
+  const nextClip = clips.find((clip) => clip.startBar > input.barStart);
+  const maxBarLength = nextClip
+    ? Math.max(1, nextClip.startBar - input.barStart)
+    : Math.max(1, getProjectLength(project) - input.barStart + 1);
+  const clipLength = Math.min(Math.max(1, input.clip.bars), maxBarLength);
+  const isDrums =
+    isDrumLibraryCategory(input.clip.category) ||
+    targetTrack.type === 'drums' ||
+    targetTrack.type === 'percussion';
+
+  const newClip: MidiClip = {
+    id: crypto.randomUUID(),
+    trackId: input.trackId,
+    startBar: input.barStart,
+    section: 'verse' as ArrangementSection,
+    lengthBars: clipLength,
+    barStart: input.barStart,
+    barLength: clipLength,
+    pattern: input.clip.id,
+    name: input.clip.name,
+    notes: transposeNotesForProject(input.notes, input.clip.key, project.key, isDrums),
+    updatedAt: new Date().toISOString()
+  };
+
+  return {
+    ...project,
+    tracks: project.tracks.map((track) =>
+      track.id !== input.trackId
+        ? track
+        : {
+            ...track,
+            midiData: {
+              ...(track.midiData ?? { clips: [], template: 'lofi' }),
+              clips: [...clips, newClip].sort((left, right) => left.startBar - right.startBar)
+            }
+          }
+    )
+  };
+}
