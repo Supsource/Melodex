@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { insertLibraryMidiClip, transposeNotesForProject } from '../src/common/libraryMidiInsert';
+import { insertLibraryMidiClip, trackTypeForMidiLibraryCategory, transposeNotesForProject } from '../src/common/libraryMidiInsert';
 import type { MidiNoteEvent, MusicProject, Track } from '../src/common/types';
 import { PROJECT_VERSION } from '../src/common/types';
 
@@ -48,6 +48,13 @@ describe('libraryMidiInsert', () => {
       true
     );
     expect(drums[0]?.pitch).toBe(36);
+  });
+
+  it('maps library categories to track types', () => {
+    expect(trackTypeForMidiLibraryCategory('Drums')).toBe('drums');
+    expect(trackTypeForMidiLibraryCategory('Strings')).toBe('strings');
+    expect(trackTypeForMidiLibraryCategory('Chords')).toBe('piano');
+    expect(trackTypeForMidiLibraryCategory('Melodies')).toBe('lead');
   });
 
   it('copies notes into a new clip without mutating the library source', () => {
