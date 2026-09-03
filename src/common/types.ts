@@ -2,6 +2,8 @@ import type { InstrumentId as RegistryInstrumentId } from '../audio/instruments/
 import type { Mood } from '../music/moodEngine';
 
 import { APP_VERSION } from '../lib/version';
+import type { UserPreferences } from './userPreferences';
+export type { UserPreferences };
 
 export { APP_VERSION };
 export const PROJECT_VERSION = APP_VERSION;
@@ -50,6 +52,10 @@ export const IPC_CHANNELS = {
   projectFoundationGenerate: 'ai:project-foundation-generate',
   featuresGetMidiCopilot: 'features:get-midi-copilot',
   featuresSetMidiCopilot: 'features:set-midi-copilot',
+  preferencesGet: 'preferences:get',
+  preferencesPatch: 'preferences:patch',
+  aiProviderStatus: 'ai:provider-status',
+  exportGetRememberedDirectory: 'export:get-remembered-directory',
   webSearch: 'search:web',
   authLogin: 'auth:login',
   authLogout: 'auth:logout',
@@ -106,7 +112,8 @@ export type MenuAction =
   | 'project:version-history'
   | 'audio:import'
   | 'edit:undo'
-  | 'edit:redo';
+  | 'edit:redo'
+  | 'app:settings';
 
 export interface MissingAssetRef {
   clipId: string;
@@ -903,6 +910,14 @@ export interface DesktopBridge {
     generateProjectFoundation: (
       request: ProjectFoundationGenerateRequest
     ) => Promise<IpcResult<ProjectFoundationGenerateResult | null>>;
+    getProviderStatus: () => Promise<{ gemini: boolean; anthropic: boolean }>;
+  };
+  preferences: {
+    get: () => Promise<UserPreferences>;
+    patch: (partial: Partial<UserPreferences>) => Promise<UserPreferences>;
+  };
+  exportLocation: {
+    getRememberedDirectory: () => Promise<string | null>;
   };
   menu: {
     onAction: (listener: (action: MenuAction) => void) => () => void;
