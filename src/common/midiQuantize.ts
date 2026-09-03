@@ -103,3 +103,28 @@ export function applyAiQuantizeGenNotes(
     };
   });
 }
+
+/** Partial-onset quantize for piano-roll / editor (0 = unchanged, 1 = snap to `gridTicks`). */
+export function quantizeMidiNotesWithStrength(
+  notes: MidiNoteEvent[],
+  targetIds: ReadonlySet<string> | null,
+  gridTicks: number,
+  strength: number
+): MidiNoteEvent[] {
+  const step = Math.max(1, Math.round(gridTicks));
+  const s = Math.min(1, Math.max(0, strength));
+  if (notes.length === 0 || s <= 0 || step <= 0) {
+    return notes;
+  }
+  return notes.map((n) => {
+    if (targetIds && !targetIds.has(n.id)) {
+      return n;
+    }
+    const startTick = blendQuantizeTimeTicks(n.startTick, step, s);
+    const durationTicks =
+      s >= 0.999
+        ? Math.max(step, Math.round(n.durationTicks / step) * step)
+        : Math.max(1, n.durationTicks);
+    return { ...n, startTick, durationTicks };
+  });
+}
