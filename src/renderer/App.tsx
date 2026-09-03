@@ -64,6 +64,8 @@ import {
   pasteClipInProject,
   pasteClipsBundleInProject,
 } from '../services/projectMutation';
+import { insertLibraryMidiClip } from '@common/libraryMidiInsert';
+import { isInstrumentId } from '../audio/instruments/instrumentRegistry';
 import { getPatternById, createMidiNotesFromPattern } from '../music/midiPatterns';
 const COPILOT_VISIBILITY_STORAGE_KEY = 'melodex-studio.copilot.open.v1';
 const COPILOT_WIDTH_STORAGE_KEY = 'melodex-studio.copilot.width.v1';
@@ -311,6 +313,27 @@ export default function App() {
   };
 
   const handleDropMidiClip = async (patternId: string, trackId: string, barStart: number) => {
+    const packClip = hasElectronBridge() ? await getDesktopApi().content.midi.getClip(patternId) : null;
+    if (packClip) {
+      const changed = await updateProject(
+        (project) =>
+          insertLibraryMidiClip(project, {
+            clip: packClip.clip,
+            notes: packClip.notes,
+            trackId,
+            barStart
+          }),
+        {
+          historyLabel: `Added ${packClip.clip.name}`,
+          preserveStatusLine: true
+        }
+      );
+      if (changed) {
+        useToastStore.getState().pushToast(`Added ${packClip.clip.name}`);
+      }
+      return;
+    }
+
     const pattern = getPatternById(patternId);
     if (!pattern) return;
 
@@ -370,6 +393,33 @@ export default function App() {
     if (changed) {
       useToastStore.getState().pushToast(`Added ${pattern.name}`);
     }
+  };
+
+  const handleAddMidiClip = async (clipId: string) => {
+    const project = useAppStore.getState().currentProject;
+    if (!project) {
+      useToastStore.getState().pushToast('Open a project first');
+      return;
+    }
+    const selectedTrackId = useTimelineStore.getState().selectedTrackId;
+    let trackId = selectedTrackId && project.tracks.some((track) => track.id === selectedTrackId)
+      ? selectedTrackId
+      : project.tracks[0]?.id;
+    const packClip = hasElectronBridge() ? await getDesktopApi().content.midi.getClip(clipId) : null;
+    if (!trackId) {
+      const instrumentId = packClip?.clip.instrumentId;
+      await addTrack({
+        name: packClip?.clip.name ?? 'MIDI',
+        ...(instrumentId && isInstrumentId(instrumentId) ? { instrumentId } : {})
+      });
+      trackId = useAppStore.getState().currentProject?.tracks.at(-1)?.id;
+    }
+    if (!trackId) {
+      return;
+    }
+    const playhead = useAppStore.getState().audioState?.currentPlayhead ?? 0;
+    const barStart = Math.max(1, Math.floor(playhead) + 1);
+    await handleDropMidiClip(clipId, trackId, barStart);
   };
 
   const handleDropSample = async (
@@ -958,6 +1008,9 @@ export default function App() {
               <LibraryPanel
                 onAddTrack={(request) => {
                   void addTrack(request);
+                }}
+                onAddMidiClip={(clipId) => {
+                  void handleAddMidiClip(clipId);
                 }}
               />
               <div className="h-full w-px bg-[var(--panel-divider)]" />
