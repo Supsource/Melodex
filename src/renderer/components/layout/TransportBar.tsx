@@ -11,7 +11,7 @@ import {
   Timer
 } from 'lucide-react';
 
-import { formatBbt, formatClockSeconds, musicalBarsToSeconds } from '@common/timeCoordinates';
+import { formatClockSeconds, musicalBarsToSeconds } from '@common/timeCoordinates';
 import { getProjectLength } from '@common/project';
 import type { MusicProject } from '@common/types';
 import { projectBeatsPerBar } from '@/components/timeline/timelineMath';
@@ -55,6 +55,7 @@ interface TransportBarProps {
   isRecording?: boolean;
   onExport: () => void;
   onOpenSettings: () => void;
+  settingsOpen?: boolean;
 }
 
 function CompactMeter() {
@@ -127,7 +128,8 @@ export function TransportBar({
   onRecord,
   isRecording = false,
   onExport,
-  onOpenSettings
+  onOpenSettings,
+  settingsOpen = false
 }: TransportBarProps) {
   const updateProject = useAppStore((s) => s.updateProject);
   const [bpmDraft, setBpmDraft] = useState(String(project?.bpm ?? 120));
@@ -157,7 +159,6 @@ export function TransportBar({
   }, [isPlaying]);
 
   const playheadBars = isPlaying ? livePlayhead : currentPlayhead;
-  const bbt = formatBbt(playheadBars, beatsPerBar);
   const bpm = project?.bpm ?? 120;
   const elapsedClock = formatClockSeconds(musicalBarsToSeconds(playheadBars, bpm, beatsPerBar));
   const lengthClock = formatClockSeconds(
@@ -235,26 +236,15 @@ export function TransportBar({
           </Button>
         </div>
 
-        <div className="flex items-stretch gap-1.5">
-          <div
-            className="bbt-display min-w-[8.75rem] rounded-md border border-white/[0.08] bg-black/35 px-3 py-1 text-center"
-            title="Bar.beat.tick (musical position)"
-          >
-            <div className="text-[7px] font-medium uppercase tracking-[0.16em] text-white/35">Bars</div>
-            <div className="font-mono text-[20px] font-light leading-none tracking-wider text-white/92 tabular-nums">
-              {bbt}
-            </div>
-          </div>
-          <div
-            className="min-w-[7.25rem] rounded-md border border-white/[0.08] bg-black/35 px-2.5 py-1 text-center"
-            title="Elapsed time at the playhead / total song length"
-          >
-            <div className="text-[7px] font-medium uppercase tracking-[0.16em] text-white/35">Time</div>
-            <div className="font-mono text-[13px] font-light leading-none tabular-nums text-white/88">
-              {elapsedClock}
-              <span className="text-white/30"> / </span>
-              <span className="text-white/55">{lengthClock}</span>
-            </div>
+        <div
+          className="min-w-[7.25rem] rounded-md border border-white/[0.08] bg-black/35 px-2.5 py-1 text-center"
+          title="Elapsed time at the playhead / total song length"
+        >
+          <div className="text-[7px] font-medium uppercase tracking-[0.16em] text-white/35">Time</div>
+          <div className="font-mono text-[13px] font-light leading-none tabular-nums text-white/88">
+            {elapsedClock}
+            <span className="text-white/30"> / </span>
+            <span className="text-white/55">{lengthClock}</span>
           </div>
         </div>
 
@@ -378,7 +368,9 @@ export function TransportBar({
           onClick={onOpenSettings}
           title="Settings"
           aria-label="Settings"
-          className="size-8 rounded-md border-white/8 bg-black/20 px-0"
+          className={`size-8 rounded-md border-white/8 px-0 ${
+            settingsOpen ? 'bg-white/[0.1]' : 'bg-black/20'
+          }`}
         >
           <Settings className="size-3.5" />
         </Button>
