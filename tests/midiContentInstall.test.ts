@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { existsSync } from 'node:fs';
@@ -12,9 +12,11 @@ import type { MidiNoteEvent } from '../src/common/types';
 import {
   assertSafeArchivePath,
   downloadAndInstallMidiCore,
+  fetchMidiCoreLatest,
   getInstalledMidiClip,
   getMidiContentStatus,
   installMidiCoreFromZip,
+  resolveExpectedPackSha256,
   midiCoreCurrentPath,
   searchInstalledMidiClips,
   sha256Hex
@@ -112,6 +114,69 @@ describe('midi content install', () => {
       expect(existsSync(midiCoreCurrentPath(dir))).toBe(false);
       const status = await getMidiContentStatus(dir);
       expect(status.installed).toBe(false);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('treats corrupt installed manifest as not installed', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'melodex-midi-corrupt-'));
+    try {
+      const pack = await makePackZip(1);
+      await installMidiCoreFromZip({ userDataPath: dir }, pack.zip, { sha256: pack.sha256 });
+      const versionDir = join(dir, 'midi-library', 'midi-core', 'v2');
+      await writeFile(join(versionDir, 'manifest.json'), '{"packVersion":2,"clips":[]}', 'utf8');
+      const status = await getMidiContentStatus(dir);
+      expect(status.installed).toBe(false);
+      expect(status.clipCount).toBe(0);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('prefers manifest sha256 when API metadata is stale', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'melodex-midi-stale-api-'));
+    try {
+      const pack = await makePackZip(2);
+      const staleSha = '0'.repeat(64);
+      const fetchImpl: typeof fetch = async (input) => {
+        const url = String(input);
+        if (url.includes('/api/content/v1/packs/midi-core')) {
+          return new Response(
+            JSON.stringify({
+              packId: 'midi-core',
+              packVersion: 2,
+              clipCount: 2,
+              changelog: 'Fixture',
+              manifestUrl: 'http://127.0.0.1/manifest.json',
+              packUrl: 'http://127.0.0.1/pack.zip',
+              sha256: staleSha,
+              byteSize: pack.zip.byteLength,
+              title: 'MIDI Core'
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } }
+          );
+        }
+        if (url.endsWith('/manifest.json')) {
+          return new Response(JSON.stringify({ sha256: pack.sha256 }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' }
+          });
+        }
+        if (url.endsWith('/pack.zip')) {
+          return new Response(pack.zip, {
+            status: 200,
+            headers: { 'content-length': String(pack.zip.byteLength) }
+          });
+        }
+        return new Response('missing', { status: 404 });
+      };
+      const runtime = { userDataPath: dir, fetchImpl, apiBaseUrl: 'http://127.0.0.1' };
+      const latest = await fetchMidiCoreLatest(runtime);
+      await expect(resolveExpectedPackSha256(runtime, latest)).resolves.toBe(pack.sha256);
+      const status = await downloadAndInstallMidiCore(runtime);
+      expect(status.installed).toBe(true);
+      expect(status.clipCount).toBe(2);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
