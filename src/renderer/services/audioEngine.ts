@@ -19,9 +19,12 @@ import type {
   AudioInstrumentId,
   AudioPlaybackState,
   MidiClip,
+  MidiNoteEvent,
   MusicProject,
   Track
 } from '@common/types';
+import { PROJECT_VERSION } from '@common/types';
+import { isInstrumentId } from '../../audio/instruments/instrumentRegistry';
 import { getMasterBus } from '../audio/masterBus';
 import type { DynamicTrackFxChain } from '../audio/effectsChain';
 import { getNativeAudioContext, getToneTransport, resumeNativeAudioContext } from '../../audio/engine/audioContext';
@@ -1402,6 +1405,159 @@ class AudioEngine {
       isPlaying: true,
       isLoadingVoices: false,
       lastLoadedProjectId: project.id,
+      engineMode: voiceMode(this.voices.values())
+    });
+  }
+
+  /**
+   * Audition a library MIDI clip without mutating the loaded project.
+   */
+  async previewLibraryClip(input: {
+    notes: MidiNoteEvent[];
+    instrumentId?: string;
+    lengthBars: number;
+    bpm?: number;
+  }): Promise<void> {
+    if (!this.initialized) {
+      await this.init();
+    }
+    const bpm = Math.max(1, input.bpm ?? this.currentProject?.bpm ?? 90);
+    const lengthBars = Math.max(0.25, input.lengthBars);
+    const instrumentId =
+      input.instrumentId && isInstrumentId(input.instrumentId) ? input.instrumentId : 'rhodes';
+    const now = new Date().toISOString();
+    const track: Track = {
+      id: '__library_preview__',
+      name: 'Library Preview',
+      type: 'other',
+      clips: [],
+      instrumentId,
+      color: '#888888',
+      volume: -6,
+      pan: 0,
+      muted: false,
+      solo: false,
+      midiData: { clips: [], template: 'lofi' }
+    };
+    const clip: MidiClip = {
+      id: 'library-preview',
+      trackId: track.id,
+      startBar: 1,
+      lengthBars,
+      section: 'verse',
+      pattern: 'library-preview',
+      notes: input.notes,
+      updatedAt: now
+    };
+    track.midiData = { clips: [clip], template: 'lofi' };
+    const previewProject: MusicProject = {
+      version: PROJECT_VERSION,
+      id: 'library-preview-project',
+      name: 'Library Preview',
+      createdAt: now,
+      updatedAt: now,
+      bpm,
+      key: this.currentProject?.key ?? 'C Minor',
+      timeSignature: this.currentProject?.timeSignature ?? '4/4',
+      durationBars: lengthBars,
+      arrangement: [],
+      tracks: [track],
+      metadata: { template: 'default', style: 'lofi' }
+    };
+
+    this.clearPlayheadInterval();
+    this.clipPreview = { trackId: track.id, clipId: clip.id };
+    this.clipPreviewEndBars = lengthBars;
+    this.logTransportStop('previewLibraryClip');
+    this.transport.stop();
+    this.cancelScheduledEvents();
+    this.disposeAudioPlayers();
+    this.disposeVoices();
+    await instrumentManager.stopAll(true);
+
+    this.transport.bpm.value = bpm;
+    this.transport.timeSignature = 4;
+    this.transport.position = 0;
+    this.transport.loop = false;
+
+    const voice = await this.buildSingleTrackVoice(previewProject, track);
+    if (!voice) {
+      this.clipPreview = null;
+      this.clipPreviewEndBars = null;
+      this.publish({
+        ...this.state,
+        error: 'Unable to preview this clip.',
+        isPlaying: false
+      });
+      return;
+    }
+    this.voices.set(track.id, voice);
+    await prepareVoiceInstrument(voice);
+    await wireVoicesToMasterBus(new Map([[track.id, voice]]));
+
+    const t0 = clipStart0(clip);
+    let scheduledAny = false;
+    for (const note of filterValidNotes(clip.notes)) {
+      const windowed = attackReleaseBarsInClipWindow(clip, note);
+      if (!windowed) {
+        continue;
+      }
+      const attackLocal = windowed.attackBars - t0;
+      const releaseLocal = Math.min(windowed.releaseBars - t0, lengthBars);
+      if (releaseLocal <= attackLocal + 1e-6) {
+        continue;
+      }
+      const attackEventId = this.transport.schedule(
+        (time) => {
+          try {
+            triggerVoiceAttack(voice, note, bpm, time, 1);
+          } catch (err) {
+            console.error('SCHEDULE CALLBACK FAILED (library-preview-attack)', err);
+          }
+        },
+        barsToTransportTime(attackLocal)
+      );
+      const releaseEventId = this.transport.schedule(
+        (time) => {
+          try {
+            triggerVoiceRelease(voice, note, time);
+          } catch (err) {
+            console.error('SCHEDULE CALLBACK FAILED (library-preview-release)', err);
+          }
+        },
+        barsToTransportTime(releaseLocal)
+      );
+      this.scheduledEventIds.push(attackEventId, releaseEventId);
+      scheduledAny = true;
+    }
+    if (!scheduledAny) {
+      this.clipPreview = null;
+      this.clipPreviewEndBars = null;
+      this.disposeVoices();
+      void instrumentManager.stopAll(true);
+      this.publish({
+        ...this.state,
+        error: 'No playable notes in this clip for preview.',
+        isPlaying: false
+      });
+      return;
+    }
+    const endEventId = this.transport.schedule(
+      () => {
+        void this.finishClipPreviewNaturalEnd();
+      },
+      barsToTransportTime(lengthBars)
+    );
+    this.scheduledEventIds.push(endEventId);
+    await resumeNativeAudioContext();
+    this.syncPlayhead(previewProject);
+    this.transport.start();
+    this.startTransportWatchdog('library-preview');
+    this.publish({
+      ...this.clearErrorState(),
+      isReady: true,
+      isPlaying: true,
+      isLoadingVoices: false,
       engineMode: voiceMode(this.voices.values())
     });
   }
