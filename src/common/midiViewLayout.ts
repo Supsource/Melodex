@@ -1,4 +1,3 @@
-import { ticksToBars } from './clips';
 import { getClipStartBar } from './project';
 import type { Clip, MidiNoteEvent } from './types';
 
@@ -83,6 +82,23 @@ export function durationToWidth(duration: number, pixelsPerBar: number): number 
   return duration * pixelsPerBar;
 }
 
+/** Clip-relative tick → pixel X using the clip editor's meter (not `clips.ticksToBars`). */
+export function tickToX(startTick: number, pixelsPerBar: number, beatsPerBar: number): number {
+  return barToX(tickToBars(startTick, beatsPerBar), pixelsPerBar);
+}
+
+/** Pixel X → clip-relative tick. */
+export function xToTick(x: number, pixelsPerBar: number, beatsPerBar: number): number {
+  const px = pixelsPerBar > 0 ? pixelsPerBar : 1;
+  return barsToTick(x / px, beatsPerBar);
+}
+
+/** Pixel Y → MIDI pitch (row centers map to integer pitches). */
+export function yToMidi(y: number, rowHeight = PIANO_ROW_HEIGHT, midiMax = PIANO_MIDI_MAX): number {
+  const rh = rowHeight > 0 ? rowHeight : PIANO_ROW_HEIGHT;
+  return Math.round(midiMax - y / rh);
+}
+
 export function clipStart0(clip: Pick<Clip, 'startBar' | 'barStart'>): number {
   return getClipStartBar(clip) - 1;
 }
@@ -105,21 +121,49 @@ export function filterValidNotes(notes: (MidiNoteEvent | null | undefined)[]): M
   });
 }
 
-export function noteXInClip(note: MidiNoteEvent, clip: Clip, pixelsPerBar: number): number {
-  return barToX(ticksToBars(note.startTick), pixelsPerBar);
+export function noteXInClip(
+  note: MidiNoteEvent,
+  _clip: Clip,
+  pixelsPerBar: number,
+  beatsPerBar = 4
+): number {
+  return tickToX(note.startTick, pixelsPerBar, beatsPerBar);
 }
 
-export type GridLine = { x: number; type: 'bar' | 'beat' };
+export type GridLine = { x: number; type: 'bar' | 'beat' | 'sub' };
 
-export function getGridLines(totalBars: number, pixelsPerBar: number, beatsPerBar = 4): GridLine[] {
+export function getGridLines(
+  totalBars: number,
+  pixelsPerBar: number,
+  beatsPerBar = 4,
+  subStepBars = 0
+): GridLine[] {
   const lines: GridLine[] = [];
+  const bpb = Number.isFinite(beatsPerBar) && beatsPerBar > 0 ? beatsPerBar : 4;
+  const beatBars = 1 / bpb;
+  const seen = new Set<string>();
+  const add = (x: number, type: GridLine['type']) => {
+    const key = `${type}:${x.toFixed(3)}`;
+    if (seen.has(key)) {
+      return;
+    }
+    seen.add(key);
+    lines.push({ x, type });
+  };
+
   for (let bar = 0; bar < totalBars; bar++) {
-    lines.push({ x: bar * pixelsPerBar, type: 'bar' });
-    for (let beat = 1; beat < beatsPerBar; beat++) {
-      lines.push({
-        x: bar * pixelsPerBar + (beat / beatsPerBar) * pixelsPerBar,
-        type: 'beat'
-      });
+    add(bar * pixelsPerBar, 'bar');
+    for (let beat = 1; beat < bpb; beat++) {
+      add(bar * pixelsPerBar + (beat / bpb) * pixelsPerBar, 'beat');
+    }
+    if (subStepBars > 0 && subStepBars < beatBars - 1e-9) {
+      for (let t = subStepBars; t < 1 - 1e-9; t += subStepBars) {
+        const nearBeat = Math.abs(t / beatBars - Math.round(t / beatBars)) < 1e-6;
+        if (nearBeat) {
+          continue;
+        }
+        add(bar * pixelsPerBar + t * pixelsPerBar, 'sub');
+      }
     }
   }
   return lines;
