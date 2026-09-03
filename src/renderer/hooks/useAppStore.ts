@@ -34,6 +34,13 @@ import type {
 import { buildPromptWithWebResults, parseAtWebDirective } from '@common/webSearchTrigger';
 import { getDesktopApi, hasElectronBridge } from '@/lib/ipc';
 import { audioEngine } from '@/services/audioEngine';
+import { requestMidiAccess, setMidiInputDevice } from '@/services/midiInput';
+import {
+  applyPreferencesPatch,
+  decideAutosaveRestore,
+  mergeUserPreferences,
+  type UserPreferences
+} from '@common/userPreferences';
 import { routeUserCommand } from '../../services/aiCommandRouter';
 import { looksLikeContextualMusicalEdit } from '../../services/musicalEditContext';
 import {
@@ -164,6 +171,8 @@ interface AppState {
   copilotActiveToolCards: CopilotToolCard[];
   midiCopilotSettings: MidiCopilotSettings;
   setMidiCopilotSettings: (partial: Partial<MidiCopilotSettings>) => Promise<void>;
+  userPreferences: UserPreferences;
+  patchUserPreferences: (partial: Partial<UserPreferences>) => Promise<void>;
   isMixerOpen: boolean;
   toggleMixer: () => void;
   armedTrackId: string | null;
@@ -213,6 +222,11 @@ function scheduleDebouncedAutosave(project: MusicProject): void {
     return;
   }
 
+  const delay = useAppStore.getState().userPreferences.autosaveDelayMs;
+  if (delay === null) {
+    return;
+  }
+
   if (autoSaveTimer !== null) {
     window.clearTimeout(autoSaveTimer);
   }
@@ -226,7 +240,7 @@ function scheduleDebouncedAutosave(project: MusicProject): void {
     }
 
     void getDesktopApi().project.autoSave(latest);
-  }, 60_000);
+  }, delay);
 }
 
 async function pushProjectThumbnail(project: MusicProject): Promise<void> {
@@ -1359,6 +1373,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     enabled: true,
     aggressiveness: 'balanced'
   },
+  userPreferences: mergeUserPreferences(undefined),
   isMixerOpen: false,
   toggleMixer: () => {
     set((s) => ({ isMixerOpen: !s.isMixerOpen }));
@@ -1420,6 +1435,30 @@ export const useAppStore = create<AppState>((set, get) => ({
         ...partial
       }
     }));
+  },
+  async patchUserPreferences(partial) {
+    const next = applyPreferencesPatch(get().userPreferences, partial);
+    set({ userPreferences: next });
+    if (Object.prototype.hasOwnProperty.call(partial, 'midiInputDeviceId')) {
+      setMidiInputDevice(next.midiInputDeviceId);
+    }
+    if (!hasElectronBridge()) {
+      return;
+    }
+    try {
+      const persisted = await getDesktopApi().preferences.patch(partial);
+      set({ userPreferences: persisted });
+      if (Object.prototype.hasOwnProperty.call(partial, 'midiInputDeviceId')) {
+        setMidiInputDevice(persisted.midiInputDeviceId);
+      }
+    } catch {
+      try {
+        const fresh = mergeUserPreferences(await getDesktopApi().preferences.get());
+        set({ userPreferences: fresh });
+      } catch {
+        /* keep optimistic cache */
+      }
+    }
   },
   async initializeApp() {
     set({ isInitializing: true });
@@ -1534,6 +1573,18 @@ export const useAppStore = create<AppState>((set, get) => ({
         } catch {
           /* keep defaults */
         }
+        try {
+          const prefs = mergeUserPreferences(await getDesktopApi().preferences.get());
+          set({ userPreferences: prefs });
+          try {
+            await requestMidiAccess();
+            setMidiInputDevice(prefs.midiInputDeviceId);
+          } catch {
+            /* MIDI optional */
+          }
+        } catch {
+          /* keep defaults */
+        }
       }
 
       if (hasElectronBridge()) {
@@ -1541,11 +1592,15 @@ export const useAppStore = create<AppState>((set, get) => ({
 
         if (recovery.success && recovery.data) {
           const candidate = recovery.data;
-          const yes = window.confirm(
-            `Restore from auto-save for "${candidate.projectName}"?\n\nA newer autosave recovery file was found next to your saved project.`
+          const shouldRestore = decideAutosaveRestore(
+            get().userPreferences.confirmAutosaveRestore,
+            () =>
+              window.confirm(
+                `Restore from auto-save for "${candidate.projectName}"?\n\nA newer autosave recovery file was found next to your saved project.`
+              )
           );
 
-          if (yes) {
+          if (shouldRestore) {
             const restored = await getDesktopApi().project.restoreAutosave(candidate.projectPath);
 
             if (restored.success && restored.data) {
@@ -1673,7 +1728,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         await get().setCurrentProject(result.data);
         set({
           isDirty: false,
-          statusLine: result.message
+          statusLine: action === 'project:new' ? 'Ready.' : result.message
         });
 
         if (action === 'project:new') {
@@ -2172,6 +2227,10 @@ export const useAppStore = create<AppState>((set, get) => ({
 
       if (action === 'project:version-history') {
         set({ versionHistoryOpen: true });
+        return;
+      }
+
+      if (action === 'app:settings') {
         return;
       }
 
