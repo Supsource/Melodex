@@ -3,11 +3,15 @@ import { describe, expect, it } from 'vitest';
 import {
   MIDI_PPQ,
   barsToTick,
+  midiToY,
   pitchToNoteName,
   quantizeDurationTicksToGrid,
   quantizeStartTickToGrid,
   quantizeStartTimeToGridTicks,
-  tickToBars
+  tickToBars,
+  tickToX,
+  xToTick,
+  yToMidi
 } from '../src/common/midiViewLayout';
 
 describe('midiViewLayout', () => {
@@ -44,5 +48,14 @@ describe('midiViewLayout', () => {
     expect(quantizeDurationTicksToGrid(10, snapBars, beatsPerBar)).toBeGreaterThanOrEqual(
       snapBars * beatsPerBar * MIDI_PPQ
     );
+  });
+
+  it('midiToY / yToMidi and tickToX / xToTick round-trip', () => {
+    expect(yToMidi(midiToY(60))).toBe(60);
+    expect(yToMidi(midiToY(0))).toBe(0);
+    expect(yToMidi(midiToY(127))).toBe(127);
+    const px = 200;
+    expect(xToTick(tickToX(1920, px, 4), px, 4)).toBeCloseTo(1920, 5);
+    expect(xToTick(tickToX(1440, px, 3), px, 3)).toBeCloseTo(1440, 5);
   });
 });
