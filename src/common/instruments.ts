@@ -339,3 +339,31 @@ export function getInstrumentsByFamily(family: string): GmInstrumentEntry[] {
   }
   return GM_MELODIC_INSTRUMENTS.filter((entry) => entry.family === family);
 }
+
+/**
+ * MuseScore_General.sf3 bank 0 contains programs 0–127.
+ * Sound Effects (120–127) are omitted from the instrument browser.
+ */
+export const GM_LIBRARY_PROGRAM_MAX = 119;
+
+export function isGmLibraryProgram(program: number): boolean {
+  return Number.isInteger(program) && program >= 0 && program <= GM_LIBRARY_PROGRAM_MAX;
+}
+
+export function gmInstrumentIdForProgram(program: number): string {
+  return `gm-${program.toString().padStart(3, '0')}`;
+}
+
+export function parseGmInstrumentId(id: string): number | undefined {
+  const match = /^gm-(\d{3})$/.exec(id);
+  if (!match) {
+    return undefined;
+  }
+  const program = Number(match[1]);
+  return Number.isInteger(program) ? program : undefined;
+}
+
+/** GM programs listed in the Library (verified present in MuseScore_General.sf3, excluding SFX). */
+export const GM_LIBRARY_INSTRUMENTS: readonly GmInstrumentEntry[] = GM_MELODIC_INSTRUMENTS.filter((entry) =>
+  isGmLibraryProgram(entry.gmProgram)
+);
