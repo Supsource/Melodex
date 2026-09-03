@@ -1,3 +1,4 @@
+import { PPQ } from './types';
 import { BEATS_PER_BAR } from '../renderer/components/timeline/timelineMath';
 
 export interface TimeCoord {
@@ -33,15 +34,18 @@ export function barsToTransportPosition(bars: number, beatsPerBar = BEATS_PER_BA
   return `${wholeBars}:${beats}:${sixteenth}`;
 }
 
-/** Classic DAW bar.beat.tick readout (1-based). `bars` is 0-based continuous bar offset. */
-export function formatBbt(bars: number, beatsPerBar = BEATS_PER_BAR): string {
+/** Classic DAW bar.beat.tick readout (1-based). `bars` is 0-based continuous bar offset. Tick is MIDI PPQ per beat. */
+export function formatBbt(bars: number, beatsPerBar = BEATS_PER_BAR, ppq = PPQ): string {
+  const bpb = Math.max(1, beatsPerBar);
+  const pulse = Math.max(1, Math.round(ppq));
   const safeBars = Math.max(0, bars);
   const wholeBars = Math.floor(safeBars);
-  const beatsFloat = (safeBars - wholeBars) * Math.max(1, beatsPerBar);
-  const beatIndex = Math.floor(beatsFloat);
-  const tick = Math.min(4, Math.floor((beatsFloat - beatIndex) * 4) + 1);
+  const beatsFloat = (safeBars - wholeBars) * bpb;
+  const beatIndex = Math.min(bpb - 1, Math.floor(beatsFloat));
+  const fracBeat = Math.max(0, beatsFloat - beatIndex);
+  const tick = Math.min(pulse, Math.floor(fracBeat * pulse) + 1);
   const bar = String(wholeBars + 1).padStart(3, '0');
-  return `${bar}.${beatIndex + 1}.${tick}`;
+  return `${bar}.${beatIndex + 1}.${String(tick).padStart(3, '0')}`;
 }
 
 export function transportPositionToBars(pos: string | null | undefined): number {
@@ -71,4 +75,26 @@ export function transportSecondsToBars(seconds: number, bpm: number): number {
 
 export function barsToTransportSeconds(bars: number, bpm: number): number {
   return barsToSeconds(bars, bpm);
+}
+
+/** Wall-clock seconds for a 0-based bar offset at the given meter. */
+export function musicalBarsToSeconds(bars: number, bpm: number, beatsPerBar = BEATS_PER_BAR): number {
+  const bpb = Math.max(1, beatsPerBar);
+  return Math.max(0, bars) * ((bpb * 60) / Math.max(bpm, 1));
+}
+
+/** Elapsed / length clock: `m:ss.t` or `h:mm:ss.t`. */
+export function formatClockSeconds(totalSeconds: number): string {
+  const s = Math.max(0, totalSeconds);
+  const hours = Math.floor(s / 3600);
+  const minutes = Math.floor((s % 3600) / 60);
+  const secs = s % 60;
+  const whole = Math.floor(secs);
+  const tenths = Math.min(9, Math.floor((secs - whole) * 10));
+  const mm = hours > 0 ? String(minutes).padStart(2, '0') : String(minutes);
+  const ss = `${String(whole).padStart(2, '0')}.${tenths}`;
+  if (hours > 0) {
+    return `${hours}:${mm}:${ss}`;
+  }
+  return `${mm}:${ss}`;
 }
