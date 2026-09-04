@@ -1,7 +1,6 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 
-import { isAdminHostname, getRequestHostname } from "@/lib/admin/domain";
 import {
   DESKTOP_PKCE_COOKIE,
   desktopCompletePath,
@@ -34,7 +33,6 @@ function applyDesktopPkceCookie(
  *
  * Protected route groups:
  *   - `/app/*`  — user workspace
- *   - `/admin/*` — admin panel (internal; served via subdomain rewrite)
  */
 export async function updateSession(request: NextRequest) {
   const { pathname, searchParams } = request.nextUrl;
@@ -102,8 +100,7 @@ export async function updateSession(request: NextRequest) {
   }
 
   const isAppRoute = path === "/app" || path.startsWith("/app/");
-  const isAdminRoute = path === "/admin" || path.startsWith("/admin/");
-  const isProtectedRoute = isAppRoute || isAdminRoute;
+  const isProtectedRoute = isAppRoute;
   const isLoginRoute = path === "/login";
   const isDesktopComplete = path === "/auth/desktop/complete";
   const isAuthCallback = path === "/auth/callback";
@@ -138,12 +135,8 @@ export async function updateSession(request: NextRequest) {
       const redirectResponse = NextResponse.redirect(new URL(dest, request.url));
       return applyDesktopPkceCookie(redirectResponse, activeChallenge, request.url);
     }
-    const defaultNext = isAdminHostname(getRequestHostname(request))
-      ? "/admin"
-      : "/app";
-    const next = searchParams.get("next") ?? defaultNext;
-    const safeNext =
-      next.startsWith("/") && !next.startsWith("//") ? next : defaultNext;
+    const next = searchParams.get("next") ?? "/app";
+    const safeNext = next.startsWith("/") && !next.startsWith("//") ? next : "/app";
     return NextResponse.redirect(new URL(safeNext, request.url));
   }
 
