@@ -141,7 +141,7 @@ describe('ProductionPlan', () => {
     const plan = buildProductionPlanFromCreateSong(
       createSongAction(),
       'Generate a melodic house groove.',
-      { id: 'gemini', model: 'gemini-2.5-flash' },
+      { id: 'gemini', model: 'gemini-3.6-flash' },
     );
     expect(plan.schemaVersion).toBe('1.0.0');
     expect(plan.genre).toBe('house');
