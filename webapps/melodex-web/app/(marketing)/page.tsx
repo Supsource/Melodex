@@ -20,9 +20,9 @@ export default function Home() {
         <Compare />
         <Integrations />
         <FAQ
-          heading="Got some"
-          highlight="questions?"
-          description="Answers to the most common questions about Melodex Studio — from generations and edits to exports and collaboration."
+          heading="Questions about"
+          highlight="Melodex?"
+          description="Generations, edits, exports, and how this sits next to the DAW you already use."
           items={homeFaqItems}
         />
       </main>

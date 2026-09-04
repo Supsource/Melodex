@@ -1,16 +1,12 @@
 "use client";
 
-import { PhoneCall } from "lucide-react";
-import Link from "next/link";
-
-import { Badge } from "@/components/ui/badge";
 import {
   Accordion,
   AccordionContent,
   AccordionItem,
   AccordionTrigger,
 } from "@/components/ui/accordion";
-import { Button } from "@/components/ui/button";
+import { StorePill } from "@/components/landing/store";
 
 export const pricingFaqItems = [
   {
@@ -112,54 +108,40 @@ export function FAQ({
   items = pricingFaqItems,
 }: FAQProps) {
   return (
-    <div className="w-full border-t border-mdx-border bg-mdx-bg py-20 lg:py-32">
-      <div className="mx-auto max-w-6xl px-6 md:px-8">
+    <div className="w-full bg-[#f2f0e6] py-20 lg:py-28">
+      <div className="mx-auto max-w-[1440px] px-6 md:px-8">
         <div className="grid gap-10 lg:grid-cols-2 lg:gap-16">
-          {/* Left — intro */}
           <div className="flex flex-col gap-8">
             <div className="flex flex-col gap-4">
-              <div>
-                <Badge
-                  variant="outline"
-                  className="border-mdx-accent/20 bg-mdx-accent/10 px-3 py-1 text-[11px] font-medium uppercase tracking-widest text-mdx-accent"
-                >
-                  FAQ
-                </Badge>
-              </div>
-              <div className="flex flex-col gap-3">
-                <h3 className="max-w-xl text-left text-3xl font-medium tracking-tighter text-mdx-fg md:text-5xl">
-                  {heading}{" "}
-                  <span className="font-serif italic font-normal text-mdx-accent">
-                    {highlight}
-                  </span>
-                </h3>
-                <p className="max-w-xl text-left text-[15px] leading-relaxed text-mdx-fg-muted lg:max-w-lg">
-                  {description}
-                </p>
-              </div>
-            </div>
-
-            <div>
-              <Button
-                variant="outline"
-                className="gap-2 rounded-full border-mdx-border-strong bg-transparent text-mdx-fg hover:border-mdx-accent hover:bg-mdx-accent/10 hover:text-mdx-accent"
-                asChild
+              <p className="text-[14px] font-medium text-[#5d6c7b]">FAQ</p>
+              <h3
+                className="max-w-xl text-left font-medium tracking-tight text-[#1c2b33]"
+                style={{ fontSize: "clamp(2rem, 4vw, 3rem)", lineHeight: 1.2 }}
               >
-                <Link href="mailto:support@melodex.studio">
-                  Any questions? Reach out <PhoneCall className="h-4 w-4" />
-                </Link>
-              </Button>
+                {heading} {highlight}
+              </h3>
+              <p className="max-w-xl text-left text-[18px] leading-[1.44] text-[#5d6c7b]">
+                {description}
+              </p>
             </div>
+            <StorePill href="mailto:support@melodex.studio">
+              Any questions? Reach out
+            </StorePill>
           </div>
 
-          {/* Right — accordion */}
           <Accordion type="single" collapsible className="w-full">
             {items.map((item, index) => (
-              <AccordionItem key={index} value={`item-${index}`}>
-                <AccordionTrigger className="text-left">
+              <AccordionItem
+                key={index}
+                value={`item-${index}`}
+                className="border-[#dee3e9]"
+              >
+                <AccordionTrigger className="text-[#1c2b33] hover:text-[#b28735]">
                   {item.question}
                 </AccordionTrigger>
-                <AccordionContent>{item.answer}</AccordionContent>
+                <AccordionContent className="text-[#5d6c7b]">
+                  {item.answer}
+                </AccordionContent>
               </AccordionItem>
             ))}
           </Accordion>

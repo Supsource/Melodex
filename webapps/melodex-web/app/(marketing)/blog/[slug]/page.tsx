@@ -42,27 +42,26 @@ export default async function BlogPostPage({ params }: BlogPostPageProps) {
 
   return (
     <>
-      <main className="flex-1 pt-16">
+      <main className="flex-1">
         <BlogBackButton />
-
-        <section className="px-[var(--mdx-content-padding)] py-12 md:py-16">
-          <div className="mx-auto max-w-3xl">
-            <BlogArticle post={post} />
-          </div>
-        </section>
+        <BlogArticle post={post} />
 
         {relatedPosts.length > 0 ? (
-          <section className="border-t border-mdx-border px-[var(--mdx-content-padding)] py-16">
-            <div className="mx-auto max-w-3xl">
-              <h2 className="text-center font-serif text-2xl font-normal text-mdx-fg">
-                More from the blog
-              </h2>
-              <ul className="mt-6 space-y-3 text-center">
+          <section className="bg-[#f1f4f7] px-6 py-16 md:px-10 md:py-24">
+            <div className="mx-auto max-w-[1440px]">
+              <p className="text-[14px] font-medium tracking-[-0.14px] text-[#5d6c7b]">
+                More stories
+              </p>
+              <ul className="mt-8 grid gap-6 md:grid-cols-2">
                 {relatedPosts.map((item) => (
-                  <li key={item.slug}>
+                  <li
+                    key={item.slug}
+                    className="rounded-[24px] bg-white p-8"
+                  >
+                    <p className="text-[14px] text-[#5d6c7b]">{item.category}</p>
                     <Link
                       href={`/blog/${item.slug}`}
-                      className="text-mdx-fg-muted transition-colors hover:text-mdx-accent"
+                      className="mt-3 block text-[22px] font-medium tracking-tight text-[#1c2b33] hover:underline"
                     >
                       {item.title}
                     </Link>

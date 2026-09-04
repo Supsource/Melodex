@@ -14,26 +14,24 @@ export function ContentPage({
 }) {
   return (
     <>
-      <main className="flex-1 pt-16">
-        <article className="px-[var(--mdx-content-padding)] py-16 md:py-24">
-          <header className="mx-auto max-w-3xl border-b border-mdx-border pb-10">
+      <main className="flex-1 bg-white pt-16">
+        <article className="px-6 py-16 md:px-10 md:py-24">
+          <header className="mx-auto max-w-3xl border-b border-[#dee3e9] pb-10">
             {kicker ? (
-              <p className="text-xs uppercase tracking-[0.18em] text-mdx-accent">
-                {kicker}
-              </p>
+              <p className="text-[14px] font-medium text-[#5d6c7b]">{kicker}</p>
             ) : null}
             <h1
-              className="font-serif font-normal tracking-tight text-mdx-fg"
+              className="font-medium tracking-tight text-[#1c2b33]"
               style={{
-                fontSize: "clamp(2.25rem, 5vw, 3.75rem)",
-                lineHeight: 1.1,
+                fontSize: "clamp(2.25rem, 5vw, 3.5rem)",
+                lineHeight: 1.16,
                 marginTop: kicker ? "1rem" : 0,
               }}
             >
               {title}
             </h1>
             {subtitle ? (
-              <p className="mt-5 max-w-2xl text-lg leading-relaxed text-mdx-fg-muted">
+              <p className="mt-5 max-w-2xl text-[18px] leading-[1.44] text-[#5d6c7b]">
                 {subtitle}
               </p>
             ) : null}

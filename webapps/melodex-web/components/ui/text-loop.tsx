@@ -46,7 +46,7 @@ export default function TextLoop({
     <LazyMotion features={domAnimation}>
       <div
         className={cn(
-          "flex flex-row items-center justify-start w-fit text-4xl md:text-7xl font-medium tracking-tight",
+          "flex w-full max-w-full flex-row flex-wrap items-center justify-center text-[clamp(1.5rem,6vw,4.5rem)] font-medium tracking-tight",
           className,
         )}
       >
@@ -66,18 +66,14 @@ export default function TextLoop({
               {/* Background gradient box */}
               <div
                 className={cn(
-                  "absolute inset-0",
-                  "bg-gradient-to-r from-transparent via-purple-200/30 to-purple-200",
-                  "dark:from-transparent dark:via-violet-950/30 dark:to-violet-950/60",
+                  "absolute inset-0 bg-gradient-to-r from-transparent",
                   backgroundClassName,
                 )}
               />
 
               <span
                 className={cn(
-                  "relative bg-clip-text text-transparent",
-                  "bg-gradient-to-r from-violet-400 to-violet-800",
-                  "dark:bg-gradient-to-r from-violet-400 to-violet-600 pr-1",
+                  "relative pr-1",
                   rotatingTextClassName,
                 )}
               >
@@ -89,7 +85,7 @@ export default function TextLoop({
           {/* Cursor Line */}
           <m.div
             className={cn(
-              "w-[3px] md:w-[4px] bg-violet-500 h-[1.10em] sm:h-[1em]",
+              "h-[1.10em] w-[3px] sm:h-[1em] md:w-[4px]",
               cursorClassName,
             )}
             animate={{ opacity: [1, 0.5] }}

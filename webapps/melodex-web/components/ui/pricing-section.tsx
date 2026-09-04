@@ -1,8 +1,7 @@
-"use client";
-
 import Link from "next/link";
-import { ArrowRight, Check } from "lucide-react";
+import { Check } from "lucide-react";
 
+import { StoreGhost, StorePill } from "@/components/landing/store";
 import { cn } from "@/lib/utils";
 
 const tiers = [
@@ -69,98 +68,138 @@ const tiers = [
 
 export function PricingSection() {
   return (
-    <section className="relative w-full overflow-hidden bg-mdx-bg py-24 font-sans text-mdx-fg sm:py-32">
-      {/* Brand accent wash — same language as Hero */}
-      <div
-        aria-hidden
-        className="pointer-events-none absolute inset-0"
-        style={{
-          background:
-            "radial-gradient(ellipse 70% 50% at 50% 0%, color-mix(in srgb, var(--mdx-accent) 8%, transparent), transparent 65%)",
-        }}
-      />
-
-      <div className="relative mx-auto max-w-6xl px-6 md:px-8">
-        <div className="mb-16 flex flex-col items-center text-center">
-          <h2 className="mb-4 max-w-2xl text-balance text-4xl font-medium tracking-tighter text-mdx-fg sm:text-5xl md:text-6xl">
-            Everything you need to{" "}
-            <span className="font-serif italic font-normal tracking-tight text-mdx-accent">
-              make music.
-            </span>
-          </h2>
-          <p className="max-w-xl text-balance text-base text-mdx-fg-muted sm:text-lg">
-            Every plan includes the full Melodex Studio experience. The
-            difference is how much you can create.
+    <>
+      <section className="bg-black px-6 pb-10 pt-32 text-center md:px-10 md:pb-12 md:pt-40">
+        <div className="mx-auto max-w-[720px]">
+          <p className="text-[14px] font-medium tracking-[-0.14px] text-white/55">
+            Pricing
           </p>
+          <h1
+            className="mt-3 font-medium tracking-tight text-white"
+            style={{
+              fontSize: "clamp(2.5rem, 7vw, 4rem)",
+              lineHeight: 1.16,
+            }}
+          >
+            The full studio. Three ways to create.
+          </h1>
+          <p className="mx-auto mt-5 max-w-lg text-[18px] leading-[1.44] text-white/70">
+            Every plan includes Melodex Studio. The difference is how much you
+            can generate, edit, and ship.
+          </p>
+          <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
+            <StorePill href="/login?next=/app/pricing" onDark>
+              Get started
+            </StorePill>
+            <StoreGhost href="/product" onDark>
+              See the studio
+            </StoreGhost>
+          </div>
         </div>
+      </section>
 
-        <div className="grid w-full grid-cols-1 gap-4 lg:grid-cols-3">
+      <section className="bg-[#f1f4f7] px-6 py-16 md:px-10 md:py-24">
+        <div className="mx-auto grid w-full max-w-[1440px] grid-cols-1 items-stretch gap-6 lg:grid-cols-3">
           {tiers.map((tier) => (
             <div
               key={tier.name}
               id={tier.name.toLowerCase()}
               className={cn(
-                "relative flex scroll-mt-24 flex-col rounded-xl border p-8 transition-colors duration-[var(--mdx-duration-base)]",
+                "relative flex scroll-mt-28 flex-col rounded-[24px] p-8 md:p-10",
                 tier.featured
-                  ? "border-mdx-accent/30 bg-mdx-bg-subtle shadow-[0_8px_40px_color-mix(in_srgb,var(--mdx-accent)_10%,transparent),0_1px_0_color-mix(in_srgb,var(--mdx-accent)_14%,transparent)_inset]"
-                  : "border-mdx-border bg-mdx-bg-elevated hover:border-mdx-border-strong"
+                  ? "bg-black text-white shadow-[0_24px_60px_rgba(0,0,0,0.28)]"
+                  : "bg-white text-[#1c2b33]"
               )}
             >
-              {tier.featured && (
-                <>
-                  <div className="absolute inset-x-0 top-0 h-px w-full bg-mdx-accent" />
-                  <span className="absolute -top-3 left-1/2 -translate-x-1/2 rounded-full bg-mdx-accent px-3 py-1 text-[10px] font-bold uppercase tracking-widest text-mdx-bg">
-                    Most Popular
-                  </span>
-                </>
+              {tier.featured ? (
+                <p className="text-[14px] font-medium tracking-[-0.14px] text-[#b28735]">
+                  Most popular
+                </p>
+              ) : (
+                <p className="text-[14px] font-medium tracking-[-0.14px] text-[#5d6c7b]">
+                  Plan
+                </p>
               )}
 
-              <div className="mb-6">
-                <h3 className="text-lg font-medium text-mdx-fg">{tier.name}</h3>
-                <p className="mt-2 text-sm leading-relaxed text-mdx-fg-muted">
-                  {tier.blurb}
-                </p>
-              </div>
+              <h2
+                className={cn(
+                  "mt-3 font-medium tracking-tight",
+                  tier.featured ? "text-white" : "text-[#1c2b33]"
+                )}
+                style={{ fontSize: "clamp(1.75rem, 2.2vw, 2.25rem)", lineHeight: 1.2 }}
+              >
+                {tier.name}
+              </h2>
 
-              <div className="mb-8 flex items-baseline gap-1.5">
-                <span className="text-4xl font-medium tracking-tighter text-mdx-fg">
+              <p
+                className={cn(
+                  "mt-3 text-[14px] leading-relaxed",
+                  tier.featured ? "text-white/65" : "text-[#5d6c7b]"
+                )}
+              >
+                {tier.blurb}
+              </p>
+
+              <div className="mt-8 flex items-baseline gap-1.5">
+                <span
+                  className={cn(
+                    "text-4xl font-medium tracking-tight",
+                    tier.featured ? "text-white" : "text-[#1c2b33]"
+                  )}
+                >
                   ${tier.price}
                 </span>
-                <span className="text-sm font-medium text-mdx-fg-muted">/ mo</span>
+                <span
+                  className={cn(
+                    "text-sm font-medium",
+                    tier.featured ? "text-white/55" : "text-[#5d6c7b]"
+                  )}
+                >
+                  / mo
+                </span>
               </div>
 
               <Link
                 href="/login?next=/app/pricing"
                 className={cn(
-                  "mb-8 inline-flex h-10 w-full items-center justify-center gap-2 rounded-full text-sm font-medium tracking-wide transition-colors duration-[var(--mdx-duration-base)] active:scale-[0.98]",
+                  "mt-8 inline-flex h-11 w-full items-center justify-center rounded-full text-[14px] tracking-[-0.14px]",
                   tier.featured
-                    ? "bg-mdx-accent text-mdx-bg hover:bg-mdx-fg"
-                    : "border border-mdx-border-strong bg-transparent text-mdx-fg hover:border-mdx-accent hover:text-mdx-accent"
+                    ? "bg-[#b28735] text-white hover:bg-[#946b24]"
+                    : "border-2 border-[rgba(10,19,23,0.12)] text-[#1c2b33] hover:bg-[#1c2b33] hover:text-white"
                 )}
               >
                 {tier.cta}
-                {tier.featured && <ArrowRight className="h-4 w-4" />}
               </Link>
 
-              <div className="mb-6 h-px w-full bg-mdx-border" />
+              <div
+                className={cn(
+                  "my-8 h-px w-full",
+                  tier.featured ? "bg-white/15" : "bg-[#dee3e9]"
+                )}
+              />
 
-              <ul className="flex flex-col gap-4 text-sm text-mdx-fg-muted">
+              <ul
+                className={cn(
+                  "flex flex-col gap-3 text-[14px]",
+                  tier.featured ? "text-white/70" : "text-[#5d6c7b]"
+                )}
+              >
                 {tier.features.map((feature) => (
                   <li key={feature} className="flex items-start gap-3">
                     <Check
                       className={cn(
                         "mt-0.5 h-4 w-4 shrink-0",
-                        tier.featured ? "text-mdx-accent" : "text-mdx-fg-subtle"
+                        tier.featured ? "text-[#b28735]" : "text-[#b28735]"
                       )}
                     />
-                    <span className="leading-snug text-mdx-fg-muted">{feature}</span>
+                    <span className="leading-snug">{feature}</span>
                   </li>
                 ))}
               </ul>
             </div>
           ))}
         </div>
-      </div>
-    </section>
+      </section>
+    </>
   );
 }

@@ -17,8 +17,8 @@ export default function ChangelogsPage() {
     <>
       <main className="flex-1">
         <Changelog1
-          title="Changelog"
-          description="Get the latest updates and improvements to Melodex Studio."
+          title="What's new"
+          description="What shipped in Melodex Studio — models, studio, and the file you take with you."
           entries={entries}
         />
       </main>

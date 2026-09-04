@@ -28,7 +28,7 @@ export default async function ProductLayout({
     "Producer";
 
   return (
-    <div className="relative min-h-svh bg-mdx-bg">
+    <div className="relative min-h-svh bg-mdx-bg text-mdx-fg [color-scheme:dark]">
       <div
         aria-hidden
         className="pointer-events-none fixed inset-0 opacity-40"

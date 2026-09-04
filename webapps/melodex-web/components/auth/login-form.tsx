@@ -121,27 +121,27 @@ export function LoginForm({ showLocalDevHint = false }: { showLocalDevHint?: boo
       <div className="mb-8 text-center">
         <Link
           href="/"
-          className="font-serif text-2xl tracking-tight text-mdx-fg transition-opacity hover:opacity-80"
+          className="text-2xl font-medium tracking-tight text-[#1c2b33]"
         >
-          Melodex Studio
+          Melodex
         </Link>
-        <p className="mt-3 text-sm text-mdx-fg-muted">
+        <p className="mt-3 text-sm text-[#5d6c7b]">
           {mode === "signin"
             ? "Sign in to continue composing."
             : "Create your account and start composing."}
         </p>
       </div>
 
-      <div className="rounded-2xl border border-mdx-border bg-mdx-bg-elevated/80 p-8 shadow-2xl backdrop-blur-sm">
+      <div className="rounded-[24px] bg-[#f1f4f7] p-8">
         {showLocalDevHint ? (
-          <p className="mb-5 rounded-lg border border-mdx-accent/25 bg-mdx-accent/10 px-3 py-2.5 text-xs leading-relaxed text-mdx-fg-muted">
-            <span className="font-medium text-mdx-accent">Local dev:</span> add{" "}
-            <code className="text-mdx-fg">http://localhost:3000/auth/callback</code>{" "}
+          <p className="mb-5 rounded-[12px] bg-white px-3 py-2.5 text-xs leading-relaxed text-[#5d6c7b]">
+            <span className="font-medium text-[#b28735]">Local dev:</span> add{" "}
+            <code className="text-[#1c2b33]">http://localhost:3000/auth/callback</code>{" "}
             to Supabase → Authentication → URL Configuration → Redirect URLs.
             Without it, login redirects to production.
           </p>
         ) : null}
-        <div className="mb-6 grid grid-cols-2 rounded-lg border border-mdx-border bg-mdx-bg-subtle p-1">
+        <div className="mb-6 grid grid-cols-2 rounded-full bg-white p-1">
           {(["signin", "signup"] as const).map((tab) => (
             <button
               key={tab}
@@ -152,10 +152,10 @@ export function LoginForm({ showLocalDevHint = false }: { showLocalDevHint?: boo
                 setMessage(null);
               }}
               className={cn(
-                "rounded-md px-3 py-2 text-sm font-medium transition-colors duration-[var(--mdx-duration-fast)]",
+                "rounded-full px-3 py-2 text-sm font-medium transition-colors",
                 mode === tab
-                  ? "bg-mdx-bg text-mdx-fg shadow-sm"
-                  : "text-mdx-fg-muted hover:text-mdx-fg"
+                  ? "bg-[#b28735] text-white"
+                  : "text-[#5d6c7b] hover:text-[#1c2b33]"
               )}
             >
               {tab === "signin" ? "Sign in" : "Sign up"}
@@ -166,7 +166,7 @@ export function LoginForm({ showLocalDevHint = false }: { showLocalDevHint?: boo
         <Button
           type="button"
           variant="outline"
-          className="h-11 w-full border-mdx-border-strong bg-mdx-bg text-mdx-fg hover:bg-mdx-bg-subtle"
+          className="h-11 w-full rounded-full border-[rgba(10,19,23,0.12)] bg-white text-[#1c2b33] hover:bg-[#f7f8fa]"
           onClick={handleGoogleAuth}
           disabled={loading}
         >
@@ -179,16 +179,16 @@ export function LoginForm({ showLocalDevHint = false }: { showLocalDevHint?: boo
         </Button>
 
         <div className="my-6 flex items-center gap-3">
-          <div className="h-px flex-1 bg-mdx-border" />
-          <span className="text-xs uppercase tracking-widest text-mdx-fg-subtle">
+          <div className="h-px flex-1 bg-[#dee3e9]" />
+          <span className="text-xs uppercase tracking-widest text-[#5d6c7b]">
             or
           </span>
-          <div className="h-px flex-1 bg-mdx-border" />
+          <div className="h-px flex-1 bg-[#dee3e9]" />
         </div>
 
         <form onSubmit={handleEmailAuth} className="space-y-4">
           <div className="space-y-2">
-            <label htmlFor="email" className="text-sm font-medium text-mdx-fg">
+            <label htmlFor="email" className="text-sm font-medium text-[#1c2b33]">
               Email
             </label>
             <input
@@ -198,7 +198,7 @@ export function LoginForm({ showLocalDevHint = false }: { showLocalDevHint?: boo
               required
               value={email}
               onChange={(event) => setEmail(event.target.value)}
-              className="h-11 w-full rounded-md border border-mdx-border-strong bg-mdx-bg px-3 text-sm text-mdx-fg outline-none transition-colors placeholder:text-mdx-fg-subtle focus:border-mdx-accent focus:ring-1 focus:ring-mdx-accent"
+              className="h-11 w-full rounded-[8px] border border-[#ced0d4] bg-white px-3 text-sm text-[#1c2b33] outline-none placeholder:text-[#5d6c7b] focus:border-[#b28735] focus:ring-1 focus:ring-[#b28735]"
               placeholder="you@example.com"
             />
           </div>
@@ -206,7 +206,7 @@ export function LoginForm({ showLocalDevHint = false }: { showLocalDevHint?: boo
           <div className="space-y-2">
             <label
               htmlFor="password"
-              className="text-sm font-medium text-mdx-fg"
+              className="text-sm font-medium text-[#1c2b33]"
             >
               Password
             </label>
@@ -220,26 +220,26 @@ export function LoginForm({ showLocalDevHint = false }: { showLocalDevHint?: boo
               minLength={6}
               value={password}
               onChange={(event) => setPassword(event.target.value)}
-              className="h-11 w-full rounded-md border border-mdx-border-strong bg-mdx-bg px-3 text-sm text-mdx-fg outline-none transition-colors placeholder:text-mdx-fg-subtle focus:border-mdx-accent focus:ring-1 focus:ring-mdx-accent"
+              className="h-11 w-full rounded-[8px] border border-[#ced0d4] bg-white px-3 text-sm text-[#1c2b33] outline-none placeholder:text-[#5d6c7b] focus:border-[#b28735] focus:ring-1 focus:ring-[#b28735]"
               placeholder="••••••••"
             />
           </div>
 
           {error ? (
-            <p className="rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-300">
+            <p className="rounded-[8px] border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
               {error}
             </p>
           ) : null}
 
           {message ? (
-            <p className="rounded-md border border-mdx-accent/30 bg-mdx-accent/10 px-3 py-2 text-sm text-mdx-accent">
+            <p className="rounded-[8px] bg-white px-3 py-2 text-sm text-[#1c2b33]">
               {message}
             </p>
           ) : null}
 
           <Button
             type="submit"
-            className="h-11 w-full bg-mdx-accent text-mdx-bg hover:bg-mdx-fg"
+            className="h-11 w-full rounded-full bg-[#b28735] text-white hover:bg-[#946b24]"
             disabled={loading}
           >
             {loading ? (
@@ -253,13 +253,13 @@ export function LoginForm({ showLocalDevHint = false }: { showLocalDevHint?: boo
         </form>
       </div>
 
-      <p className="mt-6 text-center text-xs text-mdx-fg-subtle">
+      <p className="mt-6 text-center text-xs text-[#5d6c7b]">
         By continuing, you agree to our{" "}
-        <Link href="/terms" className="text-mdx-fg-muted hover:text-mdx-fg">
+        <Link href="/terms" className="text-[#b28735] hover:underline">
           Terms of Service
         </Link>{" "}
         and{" "}
-        <Link href="/privacy" className="text-mdx-fg-muted hover:text-mdx-fg">
+        <Link href="/privacy" className="text-[#b28735] hover:underline">
           Privacy Policy
         </Link>
         .

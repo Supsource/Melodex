@@ -1,9 +1,9 @@
 "use client";
 
+import Link from "next/link";
 import { Apple } from "@aliimam/logos";
 
 import { Button } from "@/components/ui/button";
-import { Separator } from "@/components/ui/separator";
 
 function WindowsIcon({ size = 50 }: { size?: number }) {
   return (
@@ -39,103 +39,121 @@ function LinuxIcon({ size = 50 }: { size?: number }) {
 
 const Download2 = () => {
   return (
-    <section className="py-24 sm:py-32">
-      <div className="mx-auto w-full max-w-6xl px-6 md:px-8">
-        <h2 className="mb-10 w-full text-center font-serif text-5xl font-normal tracking-tight">
-          Compose Anywhere, Anytime
+    <section className="bg-white pt-28 pb-24 sm:pt-32 sm:pb-32">
+      <div className="mx-auto w-full max-w-[1440px] px-6 md:px-8">
+        <h2
+          className="mb-10 w-full text-center font-medium tracking-tight text-[#1c2b33]"
+          style={{ fontSize: "clamp(2rem, 4.5vw, 3rem)", lineHeight: 1.16 }}
+        >
+          Compose anywhere
         </h2>
-        <div className="grid h-full w-full gap-6 rounded-xl border border-mdx-border bg-mdx-bg-subtle p-10 md:grid-cols-3">
-          <div className="">
-            <div className="space-y-10">
-              <Apple size={50} />
-              <h2 className="w-full text-5xl tracking-tighter">macOS</h2>
-              <div className="space-y-2">
-                <Button className="mx-auto h-12 w-full max-w-sm">
-                  Download for Apple Silicon
-                </Button>
-                <Button variant="outline" className="mx-auto h-12 w-full max-w-sm">
-                  Download for Intel
-                </Button>
-              </div>
-
-              <div className="">
-                <p className="text-sm font-medium">Minimum requirements:</p>
-                <p className="text-sm text-muted-foreground">
-                  macOS versions with Apple security update support. Typically
-                  the latest release and the two previous versions. macOS 10.15
-                  is not supported.
-                </p>
-              </div>
+        <div className="grid w-full items-stretch gap-6 md:grid-cols-3">
+          <div className="flex flex-col rounded-[24px] bg-[#f1f4f7] p-10">
+            <Apple size={50} />
+            <h2 className="mt-10 w-full text-4xl font-medium tracking-tight text-[#1c2b33]">
+              macOS
+            </h2>
+            <div className="mt-10 space-y-2">
+              <Button
+                disabled
+                className="mx-auto h-12 w-full max-w-sm rounded-full bg-[#b28735] text-white disabled:opacity-50"
+              >
+                Apple Silicon — coming soon
+              </Button>
+              <Button
+                disabled
+                variant="outline"
+                className="mx-auto h-12 w-full max-w-sm rounded-full border-[rgba(10,19,23,0.12)] text-[#1c2b33] disabled:opacity-50"
+              >
+                Intel — coming soon
+              </Button>
+            </div>
+            <div className="mt-auto pt-10">
+              <p className="text-sm font-medium text-[#1c2b33]">
+                Minimum requirements:
+              </p>
+              <p className="mt-1 text-sm text-[#5d6c7b]">
+                macOS versions with Apple security update support. Typically
+                the latest release and the two previous versions. macOS 10.15
+                is not supported.
+              </p>
             </div>
           </div>
 
-          <div className="items-start md:flex">
-            <Separator
-              className="mr-6 hidden md:block"
-              orientation="vertical"
-            />
-            <Separator className="mb-6 block md:hidden" />
-            <div className="space-y-10">
-              <WindowsIcon size={50} />
-              <h2 className="w-full text-5xl tracking-tighter">Windows</h2>
-              <div className="space-y-2">
-                <Button className="mx-auto h-12 w-full max-w-sm">
-                  Download for x64
-                </Button>
-                <Button variant="outline" className="mx-auto h-12 w-full max-w-sm">
-                  Download for arm64
-                </Button>
-              </div>
-
-              <div className="">
-                <p className="text-sm font-medium">Minimum requirements:</p>
-                <p className="text-sm text-muted-foreground">
-                  Windows 10 (64-bit)
-                </p>
-              </div>
+          <div className="flex flex-col rounded-[24px] bg-[#f1f4f7] p-10">
+            <WindowsIcon size={50} />
+            <h2 className="mt-10 w-full text-4xl font-medium tracking-tight text-[#1c2b33]">
+              Windows
+            </h2>
+            <div className="mt-10 space-y-2">
+              <Button
+                disabled
+                className="mx-auto h-12 w-full max-w-sm rounded-full bg-[#b28735] text-white disabled:opacity-50"
+              >
+                x64 — coming soon
+              </Button>
+              <Button
+                disabled
+                variant="outline"
+                className="mx-auto h-12 w-full max-w-sm rounded-full border-[rgba(10,19,23,0.12)] text-[#1c2b33] disabled:opacity-50"
+              >
+                arm64 — coming soon
+              </Button>
+            </div>
+            <div className="mt-auto pt-10">
+              <p className="text-sm font-medium text-[#1c2b33]">
+                Minimum requirements:
+              </p>
+              <p className="mt-1 text-sm text-[#5d6c7b]">Windows 10 (64-bit)</p>
             </div>
           </div>
 
-          <div className="items-start md:flex">
-            <Separator
-              className="mr-6 hidden md:block"
-              orientation="vertical"
-            />
-            <Separator className="mb-6 block md:hidden" />
-            <div className="space-y-10">
-              <LinuxIcon size={50} />
-              <h2 className="w-full text-5xl tracking-tighter">Linux</h2>
-              <div className="space-y-2">
-                <Button className="mx-auto h-12 w-full max-w-sm">
-                  Download
-                </Button>
-              </div>
-
-              <div className="mt-20">
-                <p className="text-sm font-medium">Minimum requirements:</p>
-                <p className="text-sm text-muted-foreground">
-                  {
-                    "glibc >= 2.28, glibcxx >= 3.4.25 (e.g., Ubuntu 20, Debian 10, Fedora 36, RHEL 8)"
-                  }
-                </p>
-              </div>
+          <div className="flex flex-col rounded-[24px] bg-[#f1f4f7] p-10">
+            <LinuxIcon size={50} />
+            <h2 className="mt-10 w-full text-4xl font-medium tracking-tight text-[#1c2b33]">
+              Linux
+            </h2>
+            <div className="mt-10 space-y-2">
+              <Button
+                disabled
+                className="mx-auto h-12 w-full max-w-sm rounded-full bg-[#b28735] text-white disabled:opacity-50"
+              >
+                Coming soon
+              </Button>
+            </div>
+            <div className="mt-auto pt-10">
+              <p className="text-sm font-medium text-[#1c2b33]">
+                Minimum requirements:
+              </p>
+              <p className="mt-1 text-sm text-[#5d6c7b]">
+                glibc &gt;= 2.28, glibcxx &gt;= 3.4.25 (e.g., Ubuntu 20, Debian
+                10, Fedora 36, RHEL 8)
+              </p>
             </div>
           </div>
         </div>
-        <p className="text-md my-6 w-full text-center text-muted-foreground">
-          Need a previous version of Melodex Studio?
-          <span className="cursor-pointer font-semibold text-mdx-fg hover:underline">
-            {" "}
+        <p className="my-6 w-full text-center text-[14px] text-[#5d6c7b]">
+          Need a previous version of Melodex Studio?{" "}
+          <Link
+            href="/changelogs"
+            className="font-medium text-[#1c2b33] hover:underline"
+          >
             View all releases
-          </span>
+          </Link>
         </p>
-        <h2 className="mt-10 w-full text-3xl tracking-tight">
+        <h2 className="mt-10 w-full text-[28px] font-medium tracking-tight text-[#1c2b33]">
           Want to explore cutting-edge composition features?
         </h2>
-        <p className="text-md mt-3 w-full text-muted-foreground">
-          Download Melodex Next for early access to experimental AI composition
-          tools.
+        <p className="mt-3 w-full text-[18px] text-[#5d6c7b]">
+          Melodex Next is early access to experimental composition tools. Watch
+          the changelog for builds as they ship.
         </p>
+        <Link
+          href="/changelogs"
+          className="mt-6 inline-flex h-11 items-center rounded-full bg-[#b28735] px-[22px] text-[14px] text-white hover:bg-[#946b24]"
+        >
+          See changelog
+        </Link>
       </div>
     </section>
   );

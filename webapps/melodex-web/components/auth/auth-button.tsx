@@ -8,7 +8,7 @@ import { LogOut } from "lucide-react";
 
 import { createClient } from "@/lib/supabase/client";
 
-export function AuthButton() {
+export function AuthButton({ onDark = false }: { onDark?: boolean }) {
   const router = useRouter();
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
@@ -53,7 +53,11 @@ export function AuthButton() {
   if (loading) {
     return (
       <div
-        className="h-9 w-9 rounded-full border border-transparent sm:w-[7.25rem]"
+        className={
+          onDark
+            ? "h-9 w-[4.5rem] animate-pulse rounded-full bg-white/20 sm:h-10 sm:w-[5.25rem]"
+            : "h-9 w-[4.5rem] animate-pulse rounded-full bg-[#dee3e9] sm:h-10 sm:w-[5.25rem]"
+        }
         aria-hidden
       />
     );
@@ -64,14 +68,22 @@ export function AuthButton() {
       <div className="flex items-center justify-end gap-3">
         <Link
           href="/app"
-          className="hidden max-w-[10rem] truncate text-sm text-mdx-fg-muted transition-colors hover:text-mdx-fg sm:block"
+          className={
+            onDark
+              ? "hidden max-w-[10rem] truncate text-[14px] font-medium text-white transition-opacity hover:opacity-70 sm:block"
+              : "hidden max-w-[10rem] truncate text-[14px] font-medium text-[#1c2b33] transition-opacity hover:opacity-70 sm:block"
+          }
         >
           Workspace
         </Link>
         <button
           type="button"
           onClick={handleSignOut}
-          className="inline-flex size-9 shrink-0 items-center justify-center rounded-full border border-mdx-border-strong text-mdx-fg transition-colors duration-[var(--mdx-duration-base)] hover:border-mdx-accent hover:text-mdx-accent sm:h-9 sm:w-auto sm:gap-2 sm:px-4"
+          className={
+            onDark
+              ? "inline-flex size-9 shrink-0 items-center justify-center rounded-full border-2 border-white/30 text-white hover:bg-white hover:text-[#1c2b33] sm:h-10 sm:w-auto sm:gap-2 sm:px-4 sm:text-[14px]"
+              : "inline-flex size-9 shrink-0 items-center justify-center rounded-full border-2 border-[rgba(10,19,23,0.12)] text-[#1c2b33] hover:bg-[#1c2b33] hover:text-white sm:h-10 sm:w-auto sm:gap-2 sm:px-4 sm:text-[14px]"
+          }
         >
           <LogOut className="size-3.5" />
           <span className="sr-only sm:not-sr-only sm:inline">Sign out</span>
@@ -83,7 +95,7 @@ export function AuthButton() {
   return (
     <Link
       href="/login"
-      className="rounded-full border border-mdx-border-strong px-5 py-2 text-sm font-medium text-mdx-fg transition-colors duration-[var(--mdx-duration-base)] hover:border-mdx-accent hover:text-mdx-accent"
+      className="inline-flex h-9 items-center rounded-full bg-[#b28735] px-4 text-[13px] tracking-[-0.14px] text-white hover:bg-[#946b24] sm:h-10 sm:px-5 sm:text-[14px]"
     >
       Login
     </Link>

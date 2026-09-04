@@ -2,6 +2,8 @@ export { Hero } from "./hero";
 export { Footer } from "./footer";
 export { Navbar } from "./navbar";
 export { HomeIntro } from "./home-intro";
+export { ProductTour } from "./product-tour";
+export { StorePill, StoreGhost } from "./store";
 export { Features } from "@/components/ui/features-9";
 export { TextLoopSection } from "./text-loop-section";
 export { Compare } from "@/components/ui/compare-1";

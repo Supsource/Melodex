@@ -3,7 +3,6 @@
 import { Building, DollarSign, Headphones, List, Zap } from "lucide-react";
 import { useState, type ComponentType } from "react";
 
-import { ScrollArea, ScrollBar } from "@/components/ui/scroll-area";
 import { Separator } from "@/components/ui/separator";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
@@ -23,7 +22,7 @@ type Solution = {
   melodex: CopyBlock;
 };
 
-const MELODEX_LOGO = "/favicon.ico";
+const MELODEX_LOGO = "/brand/icon.png";
 
 const solutions: Record<string, Solution> = {
   flStudio: {
@@ -210,25 +209,41 @@ function BrandMark({
   label,
   size = "sm",
   onLight = false,
+  lockup = false,
 }: {
   src: string;
   label: string;
   size?: "sm" | "md";
   onLight?: boolean;
+  lockup?: boolean;
 }) {
+  if (lockup) {
+    return (
+      // eslint-disable-next-line @next/next/no-img-element
+      <img
+        src={src}
+        alt={label}
+        className={cn(
+          "pointer-events-none h-auto shrink-0 object-contain object-left",
+          size === "sm" ? "h-6 w-auto" : "h-9 w-auto"
+        )}
+      />
+    );
+  }
+
   return (
     <span
       className={cn(
         "relative inline-flex shrink-0 items-center justify-center overflow-hidden rounded-md",
         size === "sm" ? "size-6" : "size-9",
-        onLight ? "bg-white p-0.5" : "bg-mdx-bg-elevated"
+        onLight ? "bg-white p-0.5" : "bg-[#1c2b33]"
       )}
     >
       {/* eslint-disable-next-line @next/next/no-img-element -- mixed png/svg/ico from /public */}
       <img
         src={src}
         alt={label}
-        className="size-full object-contain"
+        className="pointer-events-none size-full object-contain"
       />
     </span>
   );
@@ -238,65 +253,74 @@ export function Compare1() {
   const [activeTab, setActiveTab] = useState("flStudio");
 
   return (
-    <section className="bg-mdx-bg px-[var(--mdx-content-padding)] py-16 md:py-24">
-      <div className="mx-auto w-full max-w-6xl">
-        <div className="mb-12">
-          <p className="text-sm font-medium uppercase tracking-[0.2em] text-mdx-accent">
-            Compare
-          </p>
-          <h2 className="mt-4 font-serif text-4xl font-normal tracking-tight text-mdx-fg sm:text-5xl">
+    <section className="bg-white px-4 py-16 md:px-8 md:py-24">
+      <div className="mx-auto w-full max-w-[1440px]">
+        <div className="mb-12 max-w-2xl">
+          <p className="text-[14px] font-medium text-[#5d6c7b]">Compare</p>
+          <h2
+            className="mt-3 font-medium tracking-tight text-[#1c2b33]"
+            style={{ fontSize: "clamp(2rem, 4vw, 3rem)", lineHeight: 1.2 }}
+          >
             Built to replace the blank session
           </h2>
-          <p className="mt-4 max-w-2xl text-mdx-fg-muted">
-            Traditional DAWs wait for you to click. Melodex writes, arranges,
-            and mixes from language — then lets you finish like a pro.
+          <p className="mt-4 text-[18px] leading-[1.44] text-[#5d6c7b]">
+            Traditional DAWs wait for you to click. Melodex writes from
+            language — then lets you finish like a pro.
           </p>
         </div>
 
-        <Tabs value={activeTab} onValueChange={setActiveTab}>
-          <ScrollArea className="w-full whitespace-nowrap">
-            <TabsList className="flex h-auto w-max space-x-2 bg-transparent p-0">
-              {Object.entries(solutions).map(([key, solution]) => (
-                <TabsTrigger
-                  key={key}
-                  value={key}
-                  className="data-[state=active]:bg-secondary flex items-center gap-2 rounded-md border border-transparent px-3 py-2 data-[state=active]:border-mdx-border"
-                >
-                  <BrandMark
-                    src={solution.logoSrc}
-                    label={solution.name}
-                    onLight={solution.onLight}
-                  />
-                  <span className="text-sm font-medium">{solution.name}</span>
-                </TabsTrigger>
-              ))}
-            </TabsList>
-            <ScrollBar className="hidden" orientation="horizontal" />
-          </ScrollArea>
+        <Tabs
+          value={activeTab}
+          onValueChange={(value) => {
+            const y = window.scrollY;
+            setActiveTab(value);
+            requestAnimationFrame(() => {
+              window.scrollTo({ top: y, left: 0 });
+            });
+          }}
+        >
+          <TabsList className="flex h-auto w-full flex-wrap justify-start gap-2 bg-transparent p-0">
+            {Object.entries(solutions).map(([key, solution]) => (
+              <TabsTrigger
+                key={key}
+                value={key}
+                className="flex shrink-0 items-center gap-2 rounded-full border-2 border-transparent px-3 py-2 text-[#1c2b33] shadow-none data-[state=active]:border-[rgba(10,19,23,0.12)] data-[state=active]:bg-[#f1f4f7] data-[state=active]:text-[#1c2b33] data-[state=active]:shadow-none"
+              >
+                <BrandMark
+                  src={solution.logoSrc}
+                  label={solution.name}
+                  onLight={solution.onLight}
+                />
+                <span className="text-sm font-medium text-inherit">
+                  {solution.name}
+                </span>
+              </TabsTrigger>
+            ))}
+          </TabsList>
 
-          <Separator className="my-6" />
+          <Separator className="my-6 bg-[#dee3e9]" />
 
           {Object.entries(solutions).map(([key, solution]) => (
-            <TabsContent key={key} value={key} className="mt-0">
-              <div className="overflow-hidden rounded-lg border border-mdx-border">
+            <TabsContent key={key} value={key} className="mt-0 outline-none">
+              <div className="overflow-hidden rounded-[24px] border border-[#dee3e9] bg-white">
                 <div className="overflow-x-auto">
-                  <table className="w-full">
+                  <table className="w-full min-w-[720px]">
                     <thead>
-                      <tr className="bg-secondary border-b border-mdx-border">
-                        <th className="border-r border-mdx-border p-6 text-left font-medium">
+                      <tr className="border-b border-[#dee3e9] bg-[#f7f8fa]">
+                        <th className="border-r border-[#dee3e9] p-6 text-left font-medium text-[#1c2b33]">
                           Compare
                         </th>
-                        <th className="min-w-[280px] border-r border-mdx-border p-6 text-center">
+                        <th className="min-w-[280px] border-r border-[#dee3e9] p-6 text-center">
                           <div className="flex items-center justify-center gap-3">
                             <BrandMark
                               src={MELODEX_LOGO}
                               label="Melodex"
                               size="md"
-                              onLight
+                              lockup
                             />
                             <div className="text-left">
                               <div className="text-lg font-bold">Melodex</div>
-                              <div className="text-xs font-normal text-mdx-fg-muted">
+                              <div className="text-xs font-normal text-[#5d6c7b]">
                                 AI DAW
                               </div>
                             </div>
@@ -314,7 +338,7 @@ export function Compare1() {
                               <div className="text-lg font-bold">
                                 {solution.name}
                               </div>
-                              <div className="text-xs font-normal text-mdx-fg-muted">
+                              <div className="text-xs font-normal text-[#5d6c7b]">
                                 Traditional DAW
                               </div>
                             </div>
@@ -330,9 +354,9 @@ export function Compare1() {
                         return (
                           <tr
                             key={category.key}
-                            className={!isLast ? "border-b border-mdx-border" : ""}
+                            className={!isLast ? "border-b border-[#dee3e9]" : ""}
                           >
-                            <td className="bg-secondary min-w-60 border-r border-mdx-border p-6">
+                            <td className="min-w-60 border-r border-[#dee3e9] bg-[#f7f8fa] p-6">
                               <div className="flex items-center gap-2">
                                 <Icon className="h-4 w-4" />
                                 <span className="font-medium">
@@ -340,13 +364,13 @@ export function Compare1() {
                                 </span>
                               </div>
                             </td>
-                            <td className="border-r border-mdx-border p-6 text-left align-top">
-                              <div className="text-muted-foreground text-sm leading-relaxed">
+                            <td className="border-r border-[#dee3e9] p-6 text-left align-top">
+                              <div className="text-sm leading-relaxed text-[#5d6c7b]">
                                 {cellCopy(solution.melodex, category.key)}
                               </div>
                             </td>
                             <td className="p-6 text-left align-top">
-                              <div className="text-muted-foreground text-sm leading-relaxed">
+                              <div className="text-sm leading-relaxed text-[#5d6c7b]">
                                 {cellCopy(solution.copy, category.key)}
                               </div>
                             </td>

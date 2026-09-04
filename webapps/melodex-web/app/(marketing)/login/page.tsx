@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { Suspense } from "react";
 
 import { LoginForm } from "@/components/auth/login-form";
+import { Footer } from "@/components/landing";
 import { postLoginPath } from "@/lib/auth/paths";
 import { createClient } from "@/lib/supabase/server";
 
@@ -46,10 +47,13 @@ export default async function LoginPage({
     host === "127.0.0.1";
 
   return (
-    <main className="flex min-h-svh flex-1 items-center justify-center px-4 py-24 sm:px-6">
-      <Suspense>
-        <LoginForm showLocalDevHint={showLocalDevHint} />
-      </Suspense>
-    </main>
+    <>
+      <main className="flex min-h-svh flex-1 items-center justify-center px-4 py-24 sm:px-6">
+        <Suspense>
+          <LoginForm showLocalDevHint={showLocalDevHint} />
+        </Suspense>
+      </main>
+      <Footer />
+    </>
   );
 }
