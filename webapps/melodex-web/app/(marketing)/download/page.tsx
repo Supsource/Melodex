@@ -5,7 +5,7 @@ import { Download2 } from "@/components/ui/download-02";
 
 export const metadata: Metadata = {
   title: "Download — Melodex Studio",
-  description: "Download Melodex Studio for macOS, Windows, and Linux.",
+  description: "Download Melodex Studio for macOS and Windows.",
 };
 
 export default function DownloadPage() {
