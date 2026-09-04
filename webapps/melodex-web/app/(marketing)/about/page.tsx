@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 
-import { ContentPage } from "@/components/content/content-page";
+import { AboutStory } from "@/components/content/about-story";
+import { Footer } from "@/components/landing";
 import { getAboutPage } from "@/lib/content/about";
 
 const about = getAboutPage();
@@ -12,8 +13,13 @@ export const metadata: Metadata = {
 
 export default function AboutRoute() {
   return (
-    <ContentPage title={about.title} subtitle={about.subtitle}>
-      {about.body}
-    </ContentPage>
+    <>
+      <AboutStory
+        title={about.title}
+        subtitle={about.subtitle}
+        body={about.body}
+      />
+      <Footer />
+    </>
   );
 }

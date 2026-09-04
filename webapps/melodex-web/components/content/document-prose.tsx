@@ -23,7 +23,7 @@ export function DocumentProse({
           h2: ({ children }) => (
             <h2
               className={cn(
-                "mb-6 mt-16 font-serif font-normal tracking-tight text-mdx-fg",
+                "mb-6 mt-16 font-medium tracking-tight text-[#1c2b33]",
                 legal ? "text-2xl md:text-3xl" : "text-3xl md:text-4xl"
               )}
             >
@@ -31,19 +31,19 @@ export function DocumentProse({
             </h2>
           ),
           h3: ({ children }) => (
-            <h3 className="mb-3 mt-10 text-lg font-medium text-mdx-fg md:text-xl">
+            <h3 className="mb-3 mt-10 text-lg font-medium text-[#1c2b33] md:text-xl">
               {children}
             </h3>
           ),
           h4: ({ children }) => (
-            <h4 className="mb-2 mt-8 text-sm font-medium uppercase tracking-[0.12em] text-mdx-accent">
+            <h4 className="mb-2 mt-8 text-sm font-medium uppercase tracking-[0.12em] text-[#b28735]">
               {children}
             </h4>
           ),
           p: ({ children }) => (
             <p
               className={cn(
-                "mb-5 leading-8 text-mdx-fg-muted",
+                "mb-5 leading-8 text-[#5d6c7b]",
                 legal ? "text-[0.95rem] md:text-base" : "text-base"
               )}
             >
@@ -51,29 +51,29 @@ export function DocumentProse({
             </p>
           ),
           strong: ({ children }) => (
-            <strong className="font-medium text-mdx-fg">{children}</strong>
+            <strong className="font-medium text-[#1c2b33]">{children}</strong>
           ),
           em: ({ children }) => (
-            <em className="italic text-mdx-fg-muted">{children}</em>
+            <em className="italic text-[#5d6c7b]">{children}</em>
           ),
-          hr: () => <hr className="my-12 border-mdx-border" />,
+          hr: () => <hr className="my-12 border-[#dee3e9]" />,
           ul: ({ children }) => (
-            <ul className="mb-6 list-disc space-y-2 pl-6 text-mdx-fg-muted">
+            <ul className="mb-6 list-disc space-y-2 pl-6 text-[#5d6c7b]">
               {children}
             </ul>
           ),
           ol: ({ children }) => (
-            <ol className="mb-6 list-decimal space-y-2 pl-6 text-mdx-fg-muted">
+            <ol className="mb-6 list-decimal space-y-2 pl-6 text-[#5d6c7b]">
               {children}
             </ol>
           ),
           li: ({ children }) => (
-            <li className="leading-7 text-mdx-fg-muted">{children}</li>
+            <li className="leading-7 text-[#5d6c7b]">{children}</li>
           ),
           a: ({ href, children }) => (
             <Link
               href={href ?? "#"}
-              className="text-mdx-accent underline-offset-4 hover:underline"
+              className="text-[#b28735] underline-offset-4 hover:underline"
             >
               {children}
             </Link>

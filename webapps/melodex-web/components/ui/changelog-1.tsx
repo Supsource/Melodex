@@ -1,31 +1,7 @@
-"use client";
-
-import {
-  ArrowUpRight,
-  AudioLines,
-  BrainCircuit,
-  ChevronDown,
-  Download,
-  FastForward,
-  FolderOpen,
-  Gauge,
-  Layers,
-  Monitor,
-  Music,
-  PenLine,
-  ShieldCheck,
-  SlidersHorizontal,
-  Sparkles,
-  Upload,
-  Volume2,
-  WandSparkles,
-  type LucideIcon,
-} from "lucide-react";
+import Image from "next/image";
 import Link from "next/link";
-import { useState } from "react";
 
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { StoreGhost, StorePill } from "@/components/landing/store";
 import { cn } from "@/lib/utils";
 
 export type ChangelogListItem = {
@@ -37,25 +13,6 @@ export type ChangelogSection = {
   title: string;
   icon?: string;
   items: ChangelogListItem[];
-};
-
-const sectionIcons: Record<string, LucideIcon> = {
-  sparkles: Sparkles,
-  "brain-circuit": BrainCircuit,
-  "wand-sparkles": WandSparkles,
-  music: Music,
-  "fast-forward": FastForward,
-  "pen-line": PenLine,
-  "audio-lines": AudioLines,
-  layers: Layers,
-  "volume-2": Volume2,
-  "sliders-horizontal": SlidersHorizontal,
-  upload: Upload,
-  download: Download,
-  "folder-open": FolderOpen,
-  "shield-check": ShieldCheck,
-  monitor: Monitor,
-  gauge: Gauge,
 };
 
 export type ChangelogClosing = {
@@ -86,241 +43,318 @@ export interface Changelog1Props {
   className?: string;
 }
 
-export const defaultEntries: ChangelogEntry[] = [
-  {
-    version: "Version 1.3.0",
-    date: "15 November 2024",
-    title: "Enhanced Analytics Dashboard",
-    description:
-      "We've completely redesigned our analytics dashboard to provide deeper insights and improved visualizations of your data.",
-    items: [
-      "Interactive data visualizations with real-time updates",
-      "Customizable dashboard widgets",
-      "Export analytics in multiple formats (CSV, PDF, Excel)",
-      "New reporting templates for common use cases",
-      "Improved data filtering and segmentation options",
-    ],
-    image:
-      "https://images.unsplash.com/photo-1551288049-bebda4e38f71?auto=format&fit=crop&w=1600&q=80",
-    button: {
-      url: "https://shadcnblocks.com",
-      text: "Learn more",
-    },
-  },
-];
+export const defaultEntries: ChangelogEntry[] = [];
 
-function EntryButton({
-  button,
+const BANDS = ["dark", "linen", "grey"] as const;
+type Band = (typeof BANDS)[number];
+
+function kicker(entry: ChangelogEntry) {
+  return [entry.version, entry.date].filter(Boolean).join("  ·  ");
+}
+
+function lead(entry: ChangelogEntry) {
+  if (entry.paragraphs && entry.paragraphs.length > 0) {
+    return entry.paragraphs;
+  }
+  return entry.description ? [entry.description] : [];
+}
+
+function ReleaseImage({
+  src,
+  alt,
+  priority,
+  onDark,
 }: {
-  button: NonNullable<ChangelogEntry["button"]>;
+  src: string;
+  alt: string;
+  priority?: boolean;
+  onDark?: boolean;
 }) {
-  const isExternal = /^https?:\/\//i.test(button.url);
-  const content = (
-    <>
-      {button.text} <ArrowUpRight className="h-4 w-4" />
-    </>
-  );
-
   return (
-    <Button variant="link" className="mt-4 self-end" asChild>
-      {isExternal ? (
-        <a href={button.url} target="_blank" rel="noreferrer">
-          {content}
-        </a>
-      ) : (
-        <Link href={button.url}>{content}</Link>
+    <div
+      className={cn(
+        "relative mt-10 overflow-hidden rounded-[24px] bg-black",
+        onDark && "ring-1 ring-white/12"
       )}
-    </Button>
+    >
+      <Image
+        src={src}
+        alt={alt}
+        width={2940}
+        height={1912}
+        className="h-auto w-full object-contain"
+        sizes="(min-width: 1440px) 1440px, 100vw"
+        priority={priority}
+      />
+    </div>
   );
 }
 
-function EntryImage({ src, alt }: { src: string; alt: string }) {
-  return (
-    // eslint-disable-next-line @next/next/no-img-element
-    <img
-      src={src}
-      alt={alt}
-      className="mt-8 w-full rounded-lg border border-mdx-border object-cover"
-    />
-  );
-}
-
-function SectionHeading({
-  title,
-  icon,
+function FeatureGrid({
+  sections,
+  onDark,
 }: {
-  title: string;
-  icon?: string;
+  sections: ChangelogSection[];
+  onDark: boolean;
 }) {
-  const Icon = icon ? sectionIcons[icon] : undefined;
-
   return (
-    <h3 className="flex items-center gap-2.5 text-base font-semibold text-foreground md:text-lg">
-      {Icon ? (
-        <span className="flex size-8 shrink-0 items-center justify-center rounded-md border border-mdx-border bg-mdx-bg-subtle text-mdx-accent">
-          <Icon className="size-4" aria-hidden />
-        </span>
-      ) : null}
-      {title}
-    </h3>
-  );
-}
-
-function FeatureList({ items }: { items: ChangelogListItem[] }) {
-  return (
-    <ul className="mt-3 space-y-1.5 text-sm text-muted-foreground md:text-base">
-      {items.map((item) => (
-        <li key={item.text} className="ml-4 list-disc">
-          {item.text}
-          {item.children && item.children.length > 0 ? (
-            <ul className="mt-1.5 space-y-1">
-              {item.children.map((child) => (
-                <li key={child} className="ml-4 list-disc text-mdx-fg-subtle">
-                  {child}
+    <div className="mt-14 grid gap-x-10 gap-y-12 sm:grid-cols-2 lg:grid-cols-3">
+      {sections.map((section) => (
+        <div key={section.title}>
+          <h3
+            className={cn(
+              "text-[18px] font-medium tracking-tight",
+              onDark ? "text-white" : "text-[#1c2b33]"
+            )}
+          >
+            {section.title}
+          </h3>
+          {section.items.length > 0 ? (
+            <ul className="mt-3 space-y-2">
+              {section.items.map((item) => (
+                <li key={item.text}>
+                  <p
+                    className={cn(
+                      "text-[14px] leading-[1.5]",
+                      onDark ? "text-white/65" : "text-[#5d6c7b]"
+                    )}
+                  >
+                    {item.text}
+                  </p>
+                  {item.children && item.children.length > 0 ? (
+                    <ul className="mt-2 space-y-1.5 pl-3">
+                      {item.children.map((child) => (
+                        <li
+                          key={child}
+                          className={cn(
+                            "text-[13px] leading-[1.45]",
+                            onDark ? "text-white/50" : "text-[#5d6c7b]"
+                          )}
+                        >
+                          {child}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
                 </li>
               ))}
             </ul>
           ) : null}
-        </li>
+        </div>
       ))}
-    </ul>
+    </div>
   );
 }
 
-function EntryDetails({ entry }: { entry: ChangelogEntry }) {
-  const [open, setOpen] = useState(false);
-  const hasSections = Boolean(entry.sections && entry.sections.length > 0);
-  const hasItems = Boolean(!hasSections && entry.items && entry.items.length > 0);
-  const hasDetails = hasSections || hasItems || Boolean(entry.closing);
+function ReleaseButton({
+  button,
+  onDark,
+}: {
+  button: NonNullable<ChangelogEntry["button"]>;
+  onDark: boolean;
+}) {
+  const isExternal = /^https?:\/\//i.test(button.url);
+  const className = cn(
+    "mt-10 inline-flex h-11 items-center rounded-full border-2 px-[22px] text-[14px] tracking-[-0.14px]",
+    onDark
+      ? "border-white/20 text-white hover:bg-white/10"
+      : "border-[rgba(10,19,23,0.12)] text-[#1c2b33] hover:bg-[#1c2b33] hover:text-white"
+  );
 
-  if (!hasDetails) {
-    return entry.button ? <EntryButton button={entry.button} /> : null;
+  if (isExternal) {
+    return (
+      <a
+        href={button.url}
+        target="_blank"
+        rel="noreferrer"
+        className={className}
+      >
+        {button.text}
+      </a>
+    );
   }
 
   return (
-    <>
-      <button
-        type="button"
-        onClick={() => setOpen((prev) => !prev)}
-        aria-expanded={open}
-        className="mt-6 inline-flex items-center gap-2 self-start text-sm font-medium text-mdx-fg-muted transition-colors duration-[var(--mdx-duration-fast)] hover:text-mdx-fg"
-      >
-        {open ? "Read less" : "Read more"}
-        <ChevronDown
+    <Link href={button.url} className={className}>
+      {button.text}
+    </Link>
+  );
+}
+
+function ReleaseBand({
+  entry,
+  band,
+  priority,
+}: {
+  entry: ChangelogEntry;
+  band: Band;
+  priority?: boolean;
+}) {
+  const onDark = band === "dark";
+  const paragraphs = lead(entry);
+  const sections = entry.sections?.filter((section) => section.items.length > 0);
+  const fallbackItems =
+    !sections?.length && entry.items && entry.items.length > 0
+      ? entry.items
+      : null;
+
+  return (
+    <section
+      id={entry.version.toLowerCase().replace(/\s+/g, "-")}
+      className={cn(
+        "px-6 py-16 md:px-10 md:py-24",
+        band === "dark" && "bg-black",
+        band === "linen" && "bg-[#f2f0e6]",
+        band === "grey" && "bg-[#f1f4f7]"
+      )}
+    >
+      <div className="mx-auto w-full max-w-[1440px]">
+        <p
           className={cn(
-            "size-4 transition-transform duration-[var(--mdx-duration-base)]",
-            open && "rotate-180"
+            "text-[14px] font-medium tracking-[-0.14px]",
+            onDark ? "text-[#b28735]" : "text-[#5d6c7b]"
           )}
-          aria-hidden
-        />
-      </button>
+        >
+          {kicker(entry)}
+        </p>
+        <h2
+          className={cn(
+            "mt-3 max-w-3xl font-medium tracking-tight",
+            onDark ? "text-white" : "text-[#1c2b33]"
+          )}
+          style={{ fontSize: "clamp(1.75rem, 3.4vw, 3rem)", lineHeight: 1.2 }}
+        >
+          {entry.title}
+        </h2>
+        {paragraphs.length > 0 ? (
+          <div className="mt-5 max-w-[40rem] space-y-4">
+            {paragraphs.map((paragraph) => (
+              <p
+                key={paragraph}
+                className={cn(
+                  "text-[18px] leading-[1.44]",
+                  onDark ? "text-white/70" : "text-[#5d6c7b]"
+                )}
+              >
+                {paragraph}
+              </p>
+            ))}
+          </div>
+        ) : null}
 
-      {open ? (
-        <>
-          {hasSections ? (
-            <div className="mt-10 space-y-8">
-              {entry.sections?.map((section) => (
-                <section key={section.title}>
-                  <SectionHeading title={section.title} icon={section.icon} />
-                  {section.items.length > 0 ? (
-                    <FeatureList items={section.items} />
-                  ) : null}
-                </section>
+        {entry.image ? (
+          <ReleaseImage
+            src={entry.image}
+            alt={`${entry.title} in Melodex Studio`}
+            priority={priority}
+            onDark={onDark}
+          />
+        ) : null}
+
+        {sections && sections.length > 0 ? (
+          <FeatureGrid sections={sections} onDark={onDark} />
+        ) : fallbackItems ? (
+          <ul className="mt-10 grid gap-3 sm:grid-cols-2">
+            {fallbackItems.map((item) => (
+              <li
+                key={item}
+                className={cn(
+                  "text-[14px] leading-[1.5]",
+                  onDark ? "text-white/65" : "text-[#5d6c7b]"
+                )}
+              >
+                {item}
+              </li>
+            ))}
+          </ul>
+        ) : null}
+
+        {entry.closing ? (
+          <div className="mt-16 max-w-[40rem]">
+            <h3
+              className={cn(
+                "text-[18px] font-medium",
+                onDark ? "text-white" : "text-[#1c2b33]"
+              )}
+            >
+              {entry.closing.title}
+            </h3>
+            <div className="mt-4 space-y-4">
+              {entry.closing.paragraphs.map((paragraph) => (
+                <p
+                  key={paragraph}
+                  className={cn(
+                    "text-[18px] leading-[1.44]",
+                    onDark ? "text-white/70" : "text-[#5d6c7b]"
+                  )}
+                >
+                  {paragraph}
+                </p>
               ))}
             </div>
-          ) : hasItems ? (
-            <ul className="ml-4 mt-4 space-y-1.5 text-sm text-muted-foreground md:text-base">
-              {entry.items?.map((item) => (
-                <li key={item} className="list-disc">
-                  {item}
-                </li>
-              ))}
-            </ul>
-          ) : null}
+          </div>
+        ) : null}
 
-          {entry.closing ? (
-            <div className="mt-10 border-t border-mdx-border pt-8">
-              <h3 className="mb-3 text-base font-semibold text-foreground md:text-lg">
-                {entry.closing.title}
-              </h3>
-              <div className="space-y-4 text-sm text-muted-foreground md:text-base">
-                {entry.closing.paragraphs.map((paragraph) => (
-                  <p key={paragraph}>{paragraph}</p>
-                ))}
-              </div>
-            </div>
-          ) : null}
-
-          {entry.button ? <EntryButton button={entry.button} /> : null}
-        </>
-      ) : null}
-    </>
+        {entry.button ? (
+          <ReleaseButton button={entry.button} onDark={onDark} />
+        ) : null}
+      </div>
+    </section>
   );
 }
 
 export const Changelog1 = ({
-  title = "Changelog",
-  description = "Get the latest updates and improvements to our platform.",
+  title = "What's new",
+  description = "Release notes for Melodex Studio.",
   entries = defaultEntries,
   className,
 }: Changelog1Props) => {
   return (
-    <section
-      className={cn("px-[var(--mdx-content-padding)] py-32", className)}
-    >
-      <div className="mx-auto w-full max-w-[var(--mdx-max-width)]">
-        <div className="mx-auto max-w-3xl">
-          <h1 className="mb-4 font-serif text-3xl font-normal tracking-tight md:text-5xl">
+    <div className={className}>
+      <section className="bg-black px-6 pb-8 pt-32 text-center md:px-10 md:pb-10 md:pt-40">
+        <div className="mx-auto max-w-[720px]">
+          <p className="text-[14px] font-medium tracking-[-0.14px] text-white/55">
+            Updates
+          </p>
+          <h1
+            className="mt-3 font-medium tracking-tight text-white"
+            style={{
+              fontSize: "clamp(2.5rem, 7vw, 4rem)",
+              lineHeight: 1.16,
+            }}
+          >
             {title}
           </h1>
-          <p className="mb-6 text-base text-muted-foreground md:text-lg">
+          <p className="mx-auto mt-5 max-w-lg text-[18px] leading-[1.44] text-white/70">
             {description}
           </p>
+          <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
+            <StorePill href="/download" onDark>
+              Download
+            </StorePill>
+            <StoreGhost href="/product" onDark>
+              See the studio
+            </StoreGhost>
+          </div>
         </div>
-        <div className="mx-auto mt-16 max-w-3xl space-y-16 md:mt-24 md:space-y-24">
-          {entries.map((entry) => {
-            const paragraphs =
-              entry.paragraphs && entry.paragraphs.length > 0
-                ? entry.paragraphs
-                : entry.description
-                  ? [entry.description]
-                  : [];
+      </section>
 
-            return (
-              <article
-                key={`${entry.version}-${entry.date}`}
-                id={entry.version.toLowerCase().replace(/\s+/g, "-")}
-                className="relative flex flex-col gap-4 md:flex-row md:gap-16"
-              >
-                <div className="top-24 flex h-min w-64 shrink-0 items-center gap-4 md:sticky">
-                  <Badge variant="secondary" className="text-xs">
-                    {entry.version}
-                  </Badge>
-                  <span className="text-xs font-medium text-muted-foreground">
-                    {entry.date}
-                  </span>
-                </div>
-                <div className="flex min-w-0 flex-col">
-                  <h2 className="mb-3 text-lg font-bold leading-tight text-foreground/90 md:text-2xl">
-                    {entry.title}
-                  </h2>
-                  <div className="space-y-4 text-sm text-muted-foreground md:text-base">
-                    {paragraphs.map((paragraph) => (
-                      <p key={paragraph}>{paragraph}</p>
-                    ))}
-                  </div>
-
-                  {entry.image ? (
-                    <EntryImage src={entry.image} alt={`${entry.version} visual`} />
-                  ) : null}
-
-                  <EntryDetails entry={entry} />
-                </div>
-              </article>
-            );
-          })}
-        </div>
-      </div>
-    </section>
+      {entries.length > 0 ? (
+        entries.map((entry, index) => (
+          <ReleaseBand
+            key={`${entry.version}-${entry.date}-${index}`}
+            entry={entry}
+            band={BANDS[index % BANDS.length]}
+            priority={index === 0}
+          />
+        ))
+      ) : (
+        <section className="bg-[#f1f4f7] px-6 py-24 md:px-10">
+          <p className="mx-auto max-w-[1440px] text-[18px] text-[#5d6c7b]">
+            No releases yet.
+          </p>
+        </section>
+      )}
+    </div>
   );
 };

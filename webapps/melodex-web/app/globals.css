@@ -114,13 +114,13 @@
 }
 
 html {
-  color-scheme: dark;
+  color-scheme: light;
   overflow-x: hidden;
 }
 
 body {
-  background-color: var(--mdx-bg);
-  color: var(--mdx-fg);
+  background-color: #ffffff;
+  color: #1c2b33;
   font-family: var(--font-inter), system-ui, sans-serif;
   font-size: var(--mdx-text-base);
   line-height: 1.6;
