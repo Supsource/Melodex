@@ -2,6 +2,7 @@
 
 import Image from "next/image";
 import { useEffect, useRef, useState } from "react";
+import { ArrowDown } from "lucide-react";
 
 import { StoreGhost, StorePill } from "@/components/landing/store";
 
@@ -74,8 +75,9 @@ export function Hero() {
             every note.
           </p>
           <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
-            <StorePill href="/download" onDark>
+            <StorePill href="/download" onDark className="gap-1.5">
               Download
+              <ArrowDown className="size-3.5" aria-hidden />
             </StorePill>
             <StoreGhost href="/product" onDark>
               See how it works
