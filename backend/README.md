@@ -1,0 +1,120 @@
+# Melodex Go API
+
+Control-plane API for identity, Dodo subscriptions, entitlements, credits, generation jobs, and project metadata.
+
+Local ports in this repo:
+
+- **Adminer** = `:8080`
+- **Go API** = `:18080`
+
+Electron and melodex-web keep their existing Supabase auth flows. They send `Authorization: Bearer <access_token>` to this API for entitlements, credits, generations, and project metadata. PKCE exchange/refresh and Dodo checkout stay on melodex-web. Production Dodo webhooks stay on Next.js until an explicit dashboard cutover.
+
+## Local setup
+
+```bash
+cd backend
+cp .env.example .env
+# Set SUPABASE_URL and DATABASE_URL
+go run ./cmd/migrate
+PORT=18080 go run ./cmd/api
+```
+
+Optional: `MELODEX_AUTO_MIGRATE=1` applies SQL on API boot.
+
+```bash
+curl -sS http://127.0.0.1:18080/health
+curl -sS http://127.0.0.1:18080/ready
+curl -sS -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" http://127.0.0.1:18080/v1/me
+```
+
+Do not commit `.env`, tokens, or secrets.
+
+## Environment
+
+| Variable | Required | Notes |
+|---|---|---|
+| `PORT` | no | Local default in `.env.example` is `18080` |
+| `HTTP_ADDR` | no | Overrides bind address |
+| `SUPABASE_URL` | yes | JWT issuer + JWKS |
+| `SUPABASE_JWT_SECRET` | no | HS256 fallback only |
+| `DATABASE_URL` | yes | Postgres (session pooler or direct, `sslmode=require` on Supabase) |
+| `CORS_ORIGINS` | no | Default `http://localhost:3000` |
+| `DODO_PAYMENTS_API_KEY` | checkout/portal | Server only |
+| `DODO_PAYMENTS_WEBHOOK_KEY` | webhooks | Server only |
+| `DODO_PAYMENTS_ENVIRONMENT` | no | `test_mode` or `live_mode` |
+| `DODO_PRODUCT_HOBBY_MONTHLY` | checkout | Same as melodex-web |
+| `DODO_PRODUCT_CREATOR_MONTHLY` | checkout | Same as melodex-web |
+| `DODO_PRODUCT_LABEL_MONTHLY` | checkout | Same as melodex-web |
+| `DODO_RETURN_BASE_URL` | no | Default `http://localhost:3000` |
+| `MELODEX_TANSEN_API_URL` | remote gen | Server only |
+| `MELODEX_TANSEN_API_KEY` | remote gen | Server only; never ship to Electron |
+| `MELODEX_AUTO_MIGRATE` | no | `1` to apply SQL on boot |
+
+Never set `SUPABASE_SERVICE_ROLE_KEY` on this service.
+
+## Database migrations
+
+SQL lives in `backend/migrations/` (local) and is mirrored for Supabase at `webapps/melodex-web/supabase/migrations/20260904_control_plane.sql`.
+
+Existing Dodo tables (`billing_customers`, `subscriptions`, `user_entitlements`, `billing_events`) are reused. New tables: `plans`, `credit_accounts`, `credit_transactions`, `usage_events`, `generation_jobs`, `projects`. `subscriptions.current_period_start` is additive.
+
+```bash
+go run ./cmd/migrate
+```
+
+Monthly credit allowances on `plans` (hobby 50 / creator 250 / label 1000) come from current marketing copy; Dodo product IDs stay in env, matching melodex-web.
+
+## API overview
+
+Unauthenticated: `GET /health`, `GET /ready`  
+Webhook (Dodo signature): `POST /v1/webhooks/dodo`  
+JWT: `GET /v1/me`, `/v1/me/entitlements`, `/v1/me/credits`, `/v1/me/usage`  
+Billing: `POST /v1/billing/checkout`, `POST /v1/billing/portal`  
+Jobs: `POST /v1/generations`, `GET /v1/generations/{id}`, `POST .../complete`, `POST .../fail`  
+Projects (metadata only): `/v1/projects`
+
+Identity is JWT `sub`. Clients cannot set plan, credits, or subscription status.
+
+## Credits and generations
+
+1 credit = 1 billable AI generation. Ledger is append-only.
+
+`POST /v1/generations` (provider `local`): check entitlement → reserve 1 credit → job `reserved`. Desktop still runs local Tansen/sidecar, then `complete` (commit + usage) or `fail` (release).
+
+`provider=remote`: Go calls Tansen with the **server** API key if configured.
+
+## Dodo webhook cutover (production)
+
+Today melodex-web `POST /api/webhooks/dodo` is the live writer. This Go endpoint is implemented for testing.
+
+**Do not point Dodo at both URLs.** Dual writers will race on `subscriptions` / `user_entitlements`.
+
+Cutover:
+
+1. Run Go API with the same `DATABASE_URL` and Dodo env as melodex-web.
+2. In Dodo dashboard, add the Go URL on staging and replay events.
+3. Switch the production webhook URL to `https://<go-host>/v1/webhooks/dodo`.
+4. Leave Next.js route in place as a 410/proxy or unused fallback; do not delete until Go is confirmed.
+5. Rollback: switch the Dodo URL back to melodex-web.
+
+## Tests
+
+```bash
+cd backend
+go test ./...
+go vet ./...
+```
+
+Set `TEST_DATABASE_URL` (or `DATABASE_URL`) to run Postgres integration tests. Tests do not call production Dodo, Tansen, or Supabase Auth.
+
+## Docker
+
+```bash
+docker build -t melodex-api ./backend
+docker run --rm -p 18080:8080 \
+  -e PORT=8080 \
+  -e SUPABASE_URL -e DATABASE_URL \
+  melodex-api
+```
+
+Do not copy `.env` into the image. Do not change `render.yaml` (Tansen). Deploy Go as a separate service when ready.
