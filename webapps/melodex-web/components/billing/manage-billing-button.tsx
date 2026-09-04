@@ -23,7 +23,13 @@ export function ManageBillingButton() {
 
   return (
     <div className="space-y-2">
-      <Button type="button" variant="outline" disabled={loading} onClick={() => void openPortal()}>
+      <Button
+        type="button"
+        variant="outline"
+        disabled={loading}
+        onClick={() => void openPortal()}
+        className="h-8 rounded-md border-white/[0.1] bg-transparent px-3 text-[13px] text-[#ededed] hover:bg-white/[0.06]"
+      >
         {loading ? "Opening…" : "Manage billing"}
       </Button>
       {error ? <p className="text-xs text-red-400">{error}</p> : null}
