@@ -1,6 +1,11 @@
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { ArrowUp, ChevronDown, Infinity as InfinityIcon, Mic, Smile } from 'lucide-react';
 
+import { parseMusicalDragPayload, promptAttachmentFromDrag } from '@common/musicalContext';
+import { MusicalAttachmentChip } from '@/components/copilot/MusicalAttachmentChip';
+import { useAppStore } from '@/hooks/useAppStore';
+import { useMusicalDragStore } from '@/hooks/useMusicalDragStore';
+
 type ComposerMode = 'agent' | 'ask';
 type ComposerSpeed = 'auto' | 'fast' | 'medium';
 
@@ -82,8 +87,14 @@ export function CopilotComposer({
   const [speed, setSpeed] = useState<ComposerSpeed>(() =>
     readStored(SPEED_STORAGE_KEY, 'medium', ['auto', 'fast', 'medium'] as const)
   );
+  const [dropActive, setDropActive] = useState(false);
+  const musicalAttachments = useAppStore((s) => s.musicalAttachments);
+  const addMusicalAttachment = useAppStore((s) => s.addMusicalAttachment);
+  const removeMusicalAttachment = useAppStore((s) => s.removeMusicalAttachment);
+  const dragPayload = useMusicalDragStore((s) => s.payload);
 
   const canSend = draft.trim().length > 0 && !isBusy;
+  const acceptMusicalDrop = dragPayload?.kind === 'midi_clip';
 
   useEffect(() => {
     const el = textareaRef.current;
@@ -117,9 +128,60 @@ export function CopilotComposer({
       <div className="sr-only">{statusText}</div>
       <div
         className={`relative rounded-2xl border bg-[#1c1c1f] px-3 pb-2 pt-3 shadow-[0_8px_28px_rgba(0,0,0,0.35)] transition-[border-color,box-shadow] ${
-          focused ? 'border-white/20 shadow-[0_0_0_1px_rgba(255,255,255,0.06)]' : 'border-white/10'
+          dropActive
+            ? 'border-white/35 shadow-[0_0_0_1px_rgba(255,255,255,0.12)]'
+            : focused
+              ? 'border-white/20 shadow-[0_0_0_1px_rgba(255,255,255,0.06)]'
+              : 'border-white/10'
         }`}
+        onDragOver={(event) => {
+          if (!acceptMusicalDrop) {
+            return;
+          }
+          event.preventDefault();
+          event.dataTransfer.dropEffect = 'copy';
+          setDropActive(true);
+        }}
+        onDragLeave={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget as Node)) {
+            setDropActive(false);
+          }
+        }}
+        onDrop={(event) => {
+          event.preventDefault();
+          setDropActive(false);
+          const payload =
+            parseMusicalDragPayload(
+              (() => {
+                try {
+                  const raw =
+                    event.dataTransfer.getData('application/json') || event.dataTransfer.getData('text/plain');
+                  return raw ? (JSON.parse(raw) as unknown) : null;
+                } catch {
+                  return null;
+                }
+              })()
+            ) ?? useMusicalDragStore.getState().payload;
+          if (!payload || payload.kind !== 'midi_clip') {
+            return;
+          }
+          addMusicalAttachment(promptAttachmentFromDrag(payload));
+        }}
       >
+        {dropActive ? (
+          <p className="mb-2 text-[11px] text-white/40">Drop to use as musical context</p>
+        ) : null}
+        {musicalAttachments.length > 0 ? (
+          <div className="mb-2 flex flex-wrap gap-1">
+            {musicalAttachments.map((attachment, index) => (
+              <MusicalAttachmentChip
+                key={`${attachment.source}:${attachment.id}:${index}`}
+                attachment={attachment}
+                onRemove={() => removeMusicalAttachment(index)}
+              />
+            ))}
+          </div>
+        ) : null}
         <div
           role="separator"
           aria-orientation="horizontal"
