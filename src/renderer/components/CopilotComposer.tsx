@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
-import { ArrowUp, ChevronDown, Infinity as InfinityIcon, Mic, Smile } from 'lucide-react';
+import { ArrowUp, ChevronDown } from 'lucide-react';
 
 import { parseMusicalDragPayload, promptAttachmentFromDrag } from '@common/musicalContext';
 import { MusicalAttachmentChip } from '@/components/copilot/MusicalAttachmentChip';
@@ -12,11 +12,10 @@ type ComposerSpeed = 'auto' | 'fast' | 'medium';
 const MODE_STORAGE_KEY = 'melodex-studio.copilot.composer-mode.v1';
 const SPEED_STORAGE_KEY = 'melodex-studio.copilot.composer-speed.v1';
 const HEIGHT_STORAGE_KEY = 'melodex-studio.copilot.composer-height.v1';
-const HEIGHT_MIN = 92;
+const HEIGHT_MIN = 72;
 const HEIGHT_MAX = 320;
-const HEIGHT_DEFAULT = 128;
-
-const EMOJIS = ['😀', '🔥', '✨', '🎵', '🎹', '🥁', '💡', '✅'];
+const HEIGHT_DEFAULT = 96;
+const PLACEHOLDER = 'Plan, produce @ for context';
 
 function readStored<T extends string>(key: string, fallback: T, allowed: readonly T[]): T {
   if (typeof window === 'undefined') {
@@ -71,8 +70,7 @@ export function CopilotComposer({
   isBusy,
   statusText,
   onDraftChange,
-  onSend,
-  onRegenerate
+  onSend
 }: CopilotComposerProps) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const heightDragRef = useRef<{ startY: number; startHeight: number } | null>(null);
@@ -80,7 +78,6 @@ export function CopilotComposer({
   const [composerHeight, setComposerHeight] = useState(readComposerHeight);
   const [modeOpen, setModeOpen] = useState(false);
   const [speedOpen, setSpeedOpen] = useState(false);
-  const [emojiOpen, setEmojiOpen] = useState(false);
   const [mode, setMode] = useState<ComposerMode>(() =>
     readStored(MODE_STORAGE_KEY, 'agent', ['agent', 'ask'] as const)
   );
@@ -111,28 +108,17 @@ export function CopilotComposer({
     const close = () => {
       setModeOpen(false);
       setSpeedOpen(false);
-      setEmojiOpen(false);
     };
     window.addEventListener('click', close);
     return () => window.removeEventListener('click', close);
   }, []);
 
-  const insertEmoji = (emoji: string) => {
-    onDraftChange(`${draft}${emoji}`);
-    setEmojiOpen(false);
-    textareaRef.current?.focus();
-  };
-
   return (
     <div className="px-3 pb-3 pt-0">
       <div className="sr-only">{statusText}</div>
       <div
-        className={`relative rounded-2xl border bg-[#1c1c1f] px-3 pb-2 pt-3 shadow-[0_8px_28px_rgba(0,0,0,0.35)] transition-[border-color,box-shadow] ${
-          dropActive
-            ? 'border-white/35 shadow-[0_0_0_1px_rgba(255,255,255,0.12)]'
-            : focused
-              ? 'border-white/20 shadow-[0_0_0_1px_rgba(255,255,255,0.06)]'
-              : 'border-white/10'
+        className={`relative rounded-none border bg-[#1c1c1f] px-3 pb-2 pt-2.5 ${
+          dropActive ? 'border-white/35' : focused ? 'border-white/22' : 'border-white/12'
         }`}
         onDragOver={(event) => {
           if (!acceptMusicalDrop) {
@@ -212,9 +198,7 @@ export function CopilotComposer({
             target.addEventListener('pointermove', onMove);
             target.addEventListener('pointerup', onUp);
           }}
-        >
-          <div className="mx-auto mt-1 h-1 w-10 rounded-full bg-white/15" />
-        </div>
+        />
         <textarea
           ref={textareaRef}
           value={draft}
@@ -228,18 +212,18 @@ export function CopilotComposer({
               void onSend();
             }
           }}
-          placeholder="Plan, build, / for skills, @ for context"
-          className="w-full resize-none bg-transparent px-0.5 text-[13px] leading-relaxed text-white/88 placeholder:text-white/32 focus:outline-none"
-          style={{ minHeight: Math.max(44, composerHeight - 52) }}
+          placeholder={PLACEHOLDER}
+          className="w-full resize-none bg-transparent px-0.5 text-[13px] font-normal leading-[1.45] tracking-[0.01em] text-white/90 placeholder:text-white/38 placeholder:italic focus:outline-none"
+          style={{ minHeight: Math.max(32, composerHeight - 52) }}
         />
 
-        <div className="mt-1 flex items-center justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-1">
+        <div className="mt-1.5 flex h-7 items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-0.5">
             <ComposerMenu
               open={modeOpen}
               leading={
                 mode === 'agent' ? (
-                  <span className="mr-0.5 size-3.5 rounded-full bg-gradient-to-br from-sky-300 to-violet-400" />
+                  <span className="mr-0.5 size-2 rounded-none bg-white/70" />
                 ) : null
               }
               label={mode === 'agent' ? 'Agent' : 'Ask'}
@@ -247,7 +231,6 @@ export function CopilotComposer({
                 e.stopPropagation();
                 setModeOpen((v) => !v);
                 setSpeedOpen(false);
-                setEmojiOpen(false);
               }}
               items={[
                 { id: 'agent', label: 'Agent' },
@@ -268,7 +251,6 @@ export function CopilotComposer({
                 e.stopPropagation();
                 setSpeedOpen((v) => !v);
                 setModeOpen(false);
-                setEmojiOpen(false);
               }}
               items={[
                 { id: 'auto', label: 'Auto' },
@@ -285,62 +267,17 @@ export function CopilotComposer({
             />
           </div>
 
-          <div className="flex shrink-0 items-center gap-0.5">
-            <IconButton
-              title="Again"
-              disabled={isBusy}
-              onClick={() => void onRegenerate()}
-            >
-              <InfinityIcon className="size-3.5" />
-            </IconButton>
-            <IconButton title="Voice coming soon" disabled>
-              <Mic className="size-3.5" />
-            </IconButton>
-            <div className="relative">
-              <IconButton
-                title="Emoji"
-                disabled={isBusy}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setEmojiOpen((v) => !v);
-                  setModeOpen(false);
-                  setSpeedOpen(false);
-                }}
-              >
-                <Smile className="size-3.5" />
-              </IconButton>
-              {emojiOpen ? (
-                <div
-                  className="absolute bottom-8 right-0 z-20 grid grid-cols-4 gap-0.5 rounded-xl border border-white/10 bg-[#161618] p-1.5 shadow-xl"
-                  onClick={(e) => e.stopPropagation()}
-                >
-                  {EMOJIS.map((emoji) => (
-                    <button
-                      key={emoji}
-                      type="button"
-                      className="flex size-7 items-center justify-center rounded-md text-[15px] hover:bg-white/[0.08]"
-                      onClick={() => insertEmoji(emoji)}
-                    >
-                      {emoji}
-                    </button>
-                  ))}
-                </div>
-              ) : null}
-            </div>
-            <button
-              type="button"
-              disabled={!canSend}
-              title="Send"
-              onClick={() => void onSend()}
-              className={`ml-0.5 flex size-7 items-center justify-center rounded-full transition ${
-                canSend
-                  ? 'bg-white text-black hover:bg-white/90'
-                  : 'bg-white/10 text-white/35'
-              }`}
-            >
-              <ArrowUp className="size-3.5" strokeWidth={2.4} />
-            </button>
-          </div>
+          <button
+            type="button"
+            disabled={!canSend}
+            title="Send"
+            onClick={() => void onSend()}
+            className={`flex size-7 shrink-0 items-center justify-center rounded-none transition ${
+              canSend ? 'bg-white text-black hover:bg-white/90' : 'bg-white/10 text-white/35'
+            }`}
+          >
+            <ArrowUp className="size-3.5" strokeWidth={2.4} />
+          </button>
         </div>
       </div>
     </div>
@@ -369,7 +306,7 @@ function ComposerMenu({
       <button
         type="button"
         onClick={onToggle}
-        className="flex h-6 items-center gap-0.5 rounded-full px-2 text-[12px] text-white/70 hover:bg-white/[0.06]"
+        className="flex h-7 items-center gap-0.5 rounded-none px-2 text-[12px] text-white/70 hover:bg-white/[0.06]"
       >
         {leading}
         {label}
@@ -377,7 +314,7 @@ function ComposerMenu({
       </button>
       {open ? (
         <div
-          className="absolute bottom-8 left-0 z-20 min-w-[108px] rounded-xl border border-white/10 bg-[#161618] py-1 shadow-xl"
+          className="absolute bottom-8 left-0 z-20 min-w-[108px] rounded-none border border-white/10 bg-[#161618] py-1"
           onClick={(e) => e.stopPropagation()}
         >
           {items.map((item) => (
@@ -395,29 +332,5 @@ function ComposerMenu({
         </div>
       ) : null}
     </div>
-  );
-}
-
-function IconButton({
-  title,
-  disabled,
-  onClick,
-  children
-}: {
-  title: string;
-  disabled?: boolean;
-  onClick?: (e: MouseEvent<HTMLButtonElement>) => void;
-  children: ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      title={title}
-      disabled={disabled}
-      onClick={onClick}
-      className="flex size-7 items-center justify-center rounded-md text-white/45 hover:bg-white/[0.06] hover:text-white/80 disabled:cursor-not-allowed disabled:opacity-35"
-    >
-      {children}
-    </button>
   );
 }

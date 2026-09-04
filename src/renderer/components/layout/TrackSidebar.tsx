@@ -60,7 +60,7 @@ function VolumeKnob({
       onClick={(e) => e.stopPropagation()}
       onChange={(e) => onChange(percentToTrackDb(Number(e.target.value)))}
       title={dbLabel(valueDb)}
-      className="h-1.5 w-10 cursor-pointer appearance-none rounded-full bg-white/10 accent-[var(--knob)]"
+      className="h-1.5 w-10 cursor-pointer appearance-none rounded-none bg-white/10 accent-white/50"
       style={{ ['--knob' as string]: color }}
     />
   );
@@ -183,7 +183,7 @@ function SidebarIconButton({
       aria-label={label}
       aria-pressed={active}
       onClick={onClick}
-      className={`flex size-7 items-center justify-center rounded-md ${
+      className={`flex size-7 items-center justify-center rounded-none ${
         active
           ? 'bg-white/[0.1] text-white'
           : 'text-white/40 hover:bg-white/[0.05] hover:text-white/70'
@@ -230,7 +230,7 @@ export function TrackSidebar({
 
   return (
     <aside className="flex h-full w-full min-w-0 flex-col bg-[var(--studio-rail,#1a1a1e)]">
-      <div className="flex h-9 shrink-0 items-center gap-0.5 border-b border-white/[0.07] px-1.5">
+      <div className="studio-panel-header gap-0.5 px-1.5">
         {SIDEBAR_TABS.map(({ id, label, icon: Icon }) => (
           <SidebarIconButton
             key={id}
@@ -247,21 +247,21 @@ export function TrackSidebar({
           active={isLibraryOpen}
           onClick={() => toggleLibrary()}
         >
-          <Library className={`size-3.5 ${isLibraryOpen ? 'text-accent' : ''}`} strokeWidth={1.75} />
+          <Library className="size-3.5" strokeWidth={1.75} />
         </SidebarIconButton>
         <SidebarIconButton
           label="Chord assistant"
           active={toolsMode === 'chord'}
           onClick={onToggleChord}
         >
-          <Guitar className={`size-3.5 ${toolsMode === 'chord' ? 'text-accent' : ''}`} strokeWidth={1.75} />
+          <Guitar className="size-3.5" strokeWidth={1.75} />
         </SidebarIconButton>
         <SidebarIconButton
           label="Drum machine"
           active={toolsMode === 'drum'}
           onClick={onToggleDrum}
         >
-          <Drum className={`size-3.5 ${toolsMode === 'drum' ? 'text-accent' : ''}`} strokeWidth={1.75} />
+          <Drum className="size-3.5" strokeWidth={1.75} />
         </SidebarIconButton>
       </div>
 

@@ -40,7 +40,7 @@ export function InstrumentBrowserList({ onSelect, collapseWhenIdle = true }: Ins
           value={query}
           onChange={(event) => setQuery(event.target.value)}
           placeholder="Search instruments"
-          className="w-full rounded-[6px] border border-white/[0.08] bg-white/[0.03] py-1.5 pl-7 pr-2 text-xs text-foreground outline-none placeholder:text-white/30 focus:border-white/[0.16]"
+          className="w-full rounded-sm border border-white/[0.08] bg-white/[0.03] py-1 pl-7 pr-2 text-[11px] text-foreground outline-none placeholder:text-white/30 focus:border-white/[0.16]"
         />
       </div>
 
@@ -76,10 +76,10 @@ export function InstrumentBrowserList({ onSelect, collapseWhenIdle = true }: Ins
                   <button
                     key={entry.definition.id}
                     type="button"
-                    className="flex w-full items-center rounded-[6px] px-2 py-1.5 text-left transition-colors hover:bg-white/[0.04]"
+                    className="flex w-full items-center rounded-sm px-2 py-0.5 text-left transition-colors hover:bg-white/[0.04]"
                     onClick={() => onSelect(entry)}
                   >
-                    <span className="truncate text-xs text-foreground/90">{catalogEntryLabel(entry)}</span>
+                    <span className="truncate text-[11px] text-foreground/90">{catalogEntryLabel(entry)}</span>
                   </button>
                 ))
               : null}

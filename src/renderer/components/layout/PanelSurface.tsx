@@ -15,7 +15,7 @@ export function PanelSurface({
     <div
       className={cn(
         'panel-surface flex h-full min-h-0 flex-col',
-        tone === 'default' ? 'panel-glow rounded-[28px]' : 'panel-surface--dock rounded-[18px]',
+        tone === 'default' ? 'panel-glow rounded-none' : 'panel-surface--dock rounded-none',
         className
       )}
       {...props}

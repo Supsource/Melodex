@@ -40,6 +40,12 @@ const ICON_PATH = app.isPackaged
 let mainWindow: BrowserWindow | null = null;
 const pendingMelodexUrls: string[] = [];
 
+// Unpackaged `electron .` / `npm run dev` must not share the packaged app's
+// userData lock — otherwise a build in release/ silently exits the dev process.
+if (!app.isPackaged) {
+  app.setPath('userData', path.join(app.getPath('appData'), 'Melodex Studio Dev'));
+}
+
 const gotTheLock = app.requestSingleInstanceLock();
 
 function sendAuthState(win: BrowserWindow | null): void {
@@ -84,8 +90,9 @@ function createMainWindow(): BrowserWindow {
     minWidth: 1100,
     minHeight: 720,
     show: false,
-    backgroundColor: '#0a0a0a',
+    backgroundColor: '#161618',
     titleBarStyle: process.platform === 'darwin' ? 'hidden' : 'default',
+    ...(process.platform === 'darwin' ? { trafficLightPosition: { x: 14, y: 12 } } : {}),
     icon: iconImage,
     webPreferences: {
       preload: PRELOAD_PATH,
@@ -174,6 +181,9 @@ async function bootstrap(): Promise<void> {
 }
 
 if (!gotTheLock) {
+  console.error(
+    'Another Melodex Studio instance is already running. Quit it and start again.'
+  );
   app.quit();
 } else {
   app.on('second-instance', (_event, argv) => {

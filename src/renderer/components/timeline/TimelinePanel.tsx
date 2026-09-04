@@ -949,13 +949,9 @@ export function TimelinePanel({
 
   return (
     <div data-timeline-panel="true" className="flex h-full min-h-0 flex-col bg-[var(--timeline-arrangement-bg,#121418)]">
-      <div
-        className={`flex items-center justify-between border-b border-white/6 ${
-          compactChrome ? 'px-3 py-1.5' : 'px-4 py-3'
-        }`}
-      >
+      <div className="studio-panel-header justify-between px-3">
         <div className="min-w-0">
-          <div className="flex items-center gap-2 text-[10px] uppercase tracking-[0.28em] text-muted-foreground">
+          <div className="flex min-w-0 flex-nowrap items-center gap-2 text-[10px] uppercase tracking-[0.28em] text-muted-foreground">
             <Grid2X2 className="size-3 text-foreground/45" />
             Arrangement
             <div className="mx-1 h-3 w-px bg-white/8" />
@@ -980,7 +976,7 @@ export function TimelinePanel({
               type="button"
               variant="ghost"
               size="sm"
-              className={`h-8 w-8 rounded-[6px] p-0 ${arrangementSuggestions.length > 0 ? 'text-amber-200/90 hover:text-amber-100' : 'text-muted-foreground'}`}
+              className={`size-7 rounded-none p-0 ${arrangementSuggestions.length > 0 ? 'text-amber-200/90 hover:text-amber-100' : 'text-muted-foreground'}`}
               title="Arrangement ideas"
               aria-expanded={hintsOpen}
               onClick={(e) => {
@@ -1103,24 +1099,24 @@ export function TimelinePanel({
           >
             {currentProject && !hasTracks ? (
               <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-                <div className="w-full max-w-md rounded-2xl border border-white/8 bg-white/[0.03] p-8 text-center shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]">
+                <div className="w-full max-w-sm rounded-none border border-white/8 bg-white/[0.03] p-4 text-center">
                   <div className="flex justify-center">
-                    <MelodexLogo size={64} />
+                    <MelodexLogo size={32} />
                   </div>
-                  <div className="mt-5 text-[10px] uppercase tracking-[0.28em] text-muted-foreground">
+                  <div className="mt-3 text-[10px] uppercase tracking-[0.28em] text-muted-foreground">
                     Empty Arrangement
                   </div>
-                  <h3 className="mt-3 font-display text-2xl font-medium text-foreground">
+                  <h3 className="mt-2 font-display text-[13px] font-medium text-foreground">
                     Start building your project
                   </h3>
-                  <p className="mt-3 text-sm leading-6 text-muted-foreground">
+                  <p className="mt-2 text-[11px] leading-5 text-muted-foreground">
                     Generate a first arrangement with AI or add a track manually to start placing clips.
                   </p>
-                  <div className="pointer-events-auto mt-6 flex items-center justify-center gap-3">
+                  <div className="pointer-events-auto mt-4 flex items-center justify-center gap-2">
                     <Button
                       variant="default"
                       size="sm"
-                      className="rounded-md px-4"
+                      className="rounded-none px-3 shadow-none"
                       onClick={onStartFromPrompt}
                     >
                       Generate Music

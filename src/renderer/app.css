@@ -14,6 +14,9 @@
   --danger: #e25555;
   --studio-rail: #1a1a1e;
   --studio-chrome: #161618;
+  --studio-chrome-h: 40px;
+  --studio-panel-header-h: 36px;
+  --panel-divider: rgba(255, 255, 255, 0.07);
   /* Arrangement timeline (flat, neutral) */
   --timeline-arrangement-bg: #101114;
   --timeline-track-well: #0b0c0e;
@@ -53,6 +56,10 @@
   box-sizing: border-box;
 }
 
+html {
+  font-size: 13px;
+}
+
 html,
 body,
 #root {
@@ -81,67 +88,41 @@ textarea {
 }
 
 .panel-surface {
-  background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.03), rgba(255, 255, 255, 0.01)),
-    linear-gradient(180deg, rgba(35, 37, 41, 0.99), rgba(20, 21, 24, 0.99));
+  background: var(--surface);
   border: 1px solid var(--border);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.035),
-    inset 0 -1px 0 rgba(0, 0, 0, 0.55),
-    0 8px 18px rgba(0, 0, 0, 0.22);
-  backdrop-filter: blur(16px);
 }
 
 .panel-glow {
   position: relative;
 }
 
-.panel-glow::before {
-  content: "";
-  position: absolute;
-  inset: -1px;
-  z-index: -1;
-  border-radius: inherit;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0.01));
-  opacity: 0.5;
-}
-
 .panel-surface--dock {
-  background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.02), rgba(255, 255, 255, 0)),
-    linear-gradient(180deg, rgba(33, 35, 39, 0.99), rgba(18, 19, 22, 0.995));
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.02),
-    inset 0 -1px 0 rgba(0, 0, 0, 0.55),
-    0 4px 10px rgba(0, 0, 0, 0.16);
-  backdrop-filter: blur(10px);
+  background: var(--surface);
+  border: 1px solid var(--border);
 }
 
 .resize-handle {
   position: relative;
-  height: 120px;
-  width: 3px;
-  border-radius: 9999px;
-  background: linear-gradient(180deg, transparent, rgba(255, 255, 255, 0.24), transparent);
-  transition: transform 140ms ease, background 140ms ease;
+  height: 100%;
+  width: 1px;
+  border-radius: 0;
+  background: rgba(255, 255, 255, 0.12);
 }
 
 .resize-handle-vertical {
-  height: 3px;
-  width: 120px;
-  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.24), transparent);
+  height: 1px;
+  width: 100%;
+  background: rgba(255, 255, 255, 0.12);
 }
 
 .group[data-resize-handle-active] .resize-handle,
 .group:hover .resize-handle {
-  transform: scaleY(1.04);
-  background: linear-gradient(180deg, transparent, rgba(136, 210, 106, 0.62), transparent);
+  background: rgba(255, 255, 255, 0.28);
 }
 
 .group[data-resize-handle-active] .resize-handle-vertical,
 .group:hover .resize-handle-vertical {
-  transform: scaleX(1.04);
-  background: linear-gradient(90deg, transparent, rgba(136, 210, 106, 0.62), transparent);
+  background: rgba(255, 255, 255, 0.28);
 }
 
 .timeline-grid {
@@ -153,48 +134,20 @@ textarea {
 }
 
 .noise-overlay::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  opacity: 0.045;
-  mix-blend-mode: soft-light;
-  background-image:
-    radial-gradient(circle at 20% 20%, rgba(255, 255, 255, 0.08) 0, transparent 32%),
-    radial-gradient(circle at 80% 70%, rgba(255, 255, 255, 0.06) 0, transparent 28%);
+  display: none;
 }
 
 .glass-chip {
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0.03));
+  background: rgba(255, 255, 255, 0.04);
   border: 1px solid rgba(255, 255, 255, 0.08);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.03),
-    inset 0 -1px 0 rgba(0, 0, 0, 0.45);
 }
 
 .status-dot {
-  box-shadow:
-    0 0 0 4px rgba(103, 210, 118, 0.08),
-    0 0 10px rgba(103, 210, 118, 0.28);
-}
-
-@keyframes ai-progress-pulse {
-  0% {
-    filter: saturate(1);
-    box-shadow: 0 0 0 rgba(126, 189, 85, 0);
-  }
-  50% {
-    filter: saturate(1.08);
-    box-shadow: 0 0 18px rgba(126, 189, 85, 0.22);
-  }
-  100% {
-    filter: saturate(1);
-    box-shadow: 0 0 0 rgba(126, 189, 85, 0);
-  }
+  box-shadow: none;
 }
 
 .ai-progress-bar {
-  animation: ai-progress-pulse 1.6s ease-in-out infinite;
+  animation: none;
 }
 
 :root {
@@ -207,9 +160,13 @@ textarea {
   border: 1px solid var(--border);
 }
 
-.bbt-display {
-  font-variant-numeric: tabular-nums;
-  letter-spacing: 0.04em;
+.studio-panel-header {
+  box-sizing: border-box;
+  display: flex;
+  height: var(--studio-panel-header-h);
+  flex-shrink: 0;
+  align-items: center;
+  border-bottom: 1px solid var(--panel-divider);
 }
 
 html,
@@ -228,7 +185,7 @@ body {
 
 ::-webkit-scrollbar-thumb {
   background: rgba(255, 255, 255, 0.18);
-  border-radius: 6px;
+  border-radius: 0;
 }
 
 ::-webkit-scrollbar-thumb:hover {

@@ -214,15 +214,7 @@ function resetCopilotConversation(): void {
   copilotAnthropicMessages = [];
 }
 
-const INITIAL_MESSAGES: ChatMessage[] = [
-  {
-    id: 'assistant-welcome',
-    role: 'assistant',
-    content:
-      'Welcome to Melodex Studio\nDescribe the music you want to create...\n\nThe prompt loop can now turn ideas into structured actions, generated clips, and playable audio.',
-    createdAt: new Date().toISOString()
-  }
-];
+const INITIAL_MESSAGES: ChatMessage[] = [];
 
 let hasAudioSubscription = false;
 let hasAuthStateSubscription = false;
@@ -1821,13 +1813,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
       if (action === 'project:new' && result.success && result.data !== null) {
         set({
-          messages: [
-            ...INITIAL_MESSAGES,
-            createMessage(
-              'assistant',
-              `Fresh canvas ready. ${result.data.tracks.length} tracks are loaded at ${result.data.bpm} BPM in ${result.data.key}. Prompt the copilot to generate the first arrangement or add a track manually.`
-            )
-          ],
+          messages: [],
           draft: ''
         });
       }
