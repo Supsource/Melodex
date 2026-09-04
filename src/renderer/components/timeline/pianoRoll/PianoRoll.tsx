@@ -826,7 +826,7 @@ export const PianoRoll = memo(function PianoRoll({
               })}
               {playheadLeftPx !== null ? (
                 <div
-                  className="pointer-events-none absolute top-0 bottom-0 z-[6] w-px bg-white/90 shadow-[0_0_6px_rgba(255,255,255,0.45)]"
+                  className="pointer-events-none absolute top-0 bottom-0 z-[6] w-px bg-white/90"
                   style={{ left: playheadLeftPx }}
                   aria-hidden
                 />
