@@ -1,0 +1,502 @@
+package httpapi
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+
+	"github.com/Supsource/Melodex/backend/internal/billing"
+	"github.com/Supsource/Melodex/backend/internal/credits"
+	"github.com/Supsource/Melodex/backend/internal/dodo"
+	"github.com/Supsource/Melodex/backend/internal/domain"
+	"github.com/Supsource/Melodex/backend/internal/generations"
+	"github.com/Supsource/Melodex/backend/internal/projects"
+	"github.com/Supsource/Melodex/backend/internal/store"
+)
+
+func (s *Server) userUUID(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {
+	user, ok := UserFromContext(r.Context())
+	if !ok {
+		writeError(w, r, http.StatusUnauthorized, "Unauthorized")
+		return uuid.Nil, false
+	}
+	id, err := uuid.Parse(user.ID)
+	if err != nil {
+		writeError(w, r, http.StatusUnauthorized, "Unauthorized")
+		return uuid.Nil, false
+	}
+	return id, true
+}
+
+func rfc3339(t *time.Time) *string {
+	if t == nil {
+		return nil
+	}
+	s := t.UTC().Format(time.RFC3339)
+	return &s
+}
+
+type entitlementJSON struct {
+	PlanID            domain.PlanID        `json:"planId"`
+	Entitled          bool                 `json:"entitled"`
+	Status            domain.BillingStatus `json:"status"`
+	CurrentPeriodEnd  *string              `json:"currentPeriodEnd"`
+	CancelAtPeriodEnd bool                 `json:"cancelAtPeriodEnd"`
+	MonthlyCredits    int                  `json:"monthlyCredits"`
+	CreditsAvailable  int64                `json:"creditsAvailable"`
+	CreditsReserved   int64                `json:"creditsReserved"`
+}
+
+func (s *Server) handleEntitlements(w http.ResponseWriter, r *http.Request) {
+	id, ok := s.userUUID(w, r)
+	if !ok {
+		return
+	}
+	if s.svc.Billing == nil {
+		writeError(w, r, http.StatusServiceUnavailable, "not ready")
+		return
+	}
+	ent, err := s.svc.Billing.EffectiveEntitlement(r.Context(), id)
+	if err != nil {
+		writeError(w, r, http.StatusInternalServerError, "internal server error")
+		return
+	}
+	writeJSON(w, r, http.StatusOK, entitlementJSON{
+		PlanID:            ent.PlanID,
+		Entitled:          ent.Entitled,
+		Status:            ent.Status,
+		CurrentPeriodEnd:  rfc3339(ent.CurrentPeriodEnd),
+		CancelAtPeriodEnd: ent.CancelAtPeriodEnd,
+		MonthlyCredits:    ent.MonthlyCredits,
+		CreditsAvailable:  ent.CreditsAvailable,
+		CreditsReserved:   ent.CreditsReserved,
+	})
+}
+
+func (s *Server) handleCredits(w http.ResponseWriter, r *http.Request) {
+	id, ok := s.userUUID(w, r)
+	if !ok {
+		return
+	}
+	if s.svc.Credits == nil {
+		writeError(w, r, http.StatusServiceUnavailable, "not ready")
+		return
+	}
+	bal, err := s.svc.Credits.Balance(r.Context(), id)
+	if err != nil {
+		writeError(w, r, http.StatusInternalServerError, "internal server error")
+		return
+	}
+	writeJSON(w, r, http.StatusOK, bal)
+}
+
+func (s *Server) handleUsage(w http.ResponseWriter, r *http.Request) {
+	id, ok := s.userUUID(w, r)
+	if !ok {
+		return
+	}
+	if s.svc.Billing == nil {
+		writeError(w, r, http.StatusServiceUnavailable, "not ready")
+		return
+	}
+	events, err := s.svc.Billing.ListUsage(r.Context(), id)
+	if err != nil {
+		writeError(w, r, http.StatusInternalServerError, "internal server error")
+		return
+	}
+	writeJSON(w, r, http.StatusOK, map[string]any{"events": events})
+}
+
+func (s *Server) handleCheckout(w http.ResponseWriter, r *http.Request) {
+	user, ok := UserFromContext(r.Context())
+	if !ok {
+		writeError(w, r, http.StatusUnauthorized, "Unauthorized")
+		return
+	}
+	userID, err := uuid.Parse(user.ID)
+	if err != nil {
+		writeError(w, r, http.StatusUnauthorized, "Unauthorized")
+		return
+	}
+	if s.svc.Dodo == nil || s.svc.Billing == nil {
+		writeError(w, r, http.StatusServiceUnavailable, "billing unavailable")
+		return
+	}
+	var body struct {
+		PlanID string `json:"planId"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&body); err != nil {
+		writeError(w, r, http.StatusBadRequest, "Invalid JSON")
+		return
+	}
+	plan := domain.PlanID(body.PlanID)
+	if !plan.Paid() {
+		writeError(w, r, http.StatusBadRequest, "Invalid plan")
+		return
+	}
+	productID, ok := s.cfg.ProductID(plan)
+	if !ok {
+		writeError(w, r, http.StatusBadRequest, "Invalid plan")
+		return
+	}
+	if user.Email == "" {
+		writeError(w, r, http.StatusBadRequest, "Authenticated user is missing an email")
+		return
+	}
+	customerID, found, err := s.svc.Billing.Customer(r.Context(), userID)
+	if err != nil {
+		writeError(w, r, http.StatusInternalServerError, "internal server error")
+		return
+	}
+	if !found {
+		id, err := s.svc.Dodo.CreateCustomer(r.Context(), user.Email, user.Email, userID.String())
+		if err != nil {
+			writeError(w, r, http.StatusBadGateway, "Checkout unavailable")
+			return
+		}
+		if err := s.svc.Billing.SaveCustomer(r.Context(), userID, id); err != nil {
+			writeError(w, r, http.StatusInternalServerError, "internal server error")
+			return
+		}
+		customerID = id
+	}
+	url, err := s.svc.Dodo.CreateCheckout(r.Context(), productID, customerID, userID.String(), string(plan))
+	if err != nil {
+		writeError(w, r, http.StatusBadGateway, "Checkout unavailable")
+		return
+	}
+	writeJSON(w, r, http.StatusOK, map[string]string{"checkoutUrl": url})
+}
+
+func (s *Server) handlePortal(w http.ResponseWriter, r *http.Request) {
+	id, ok := s.userUUID(w, r)
+	if !ok {
+		return
+	}
+	if s.svc.Dodo == nil || s.svc.Billing == nil {
+		writeError(w, r, http.StatusServiceUnavailable, "billing unavailable")
+		return
+	}
+	customerID, found, err := s.svc.Billing.Customer(r.Context(), id)
+	if err != nil || !found {
+		writeError(w, r, http.StatusNotFound, "No billing customer")
+		return
+	}
+	url, err := s.svc.Dodo.CreatePortal(r.Context(), customerID)
+	if err != nil {
+		writeError(w, r, http.StatusBadGateway, "Portal unavailable")
+		return
+	}
+	writeJSON(w, r, http.StatusOK, map[string]string{"portalUrl": url})
+}
+
+func (s *Server) handleDodoWebhook(w http.ResponseWriter, r *http.Request) {
+	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+	if err != nil {
+		writeError(w, r, http.StatusBadRequest, "Invalid body")
+		return
+	}
+	if s.svc.WebhookKey == "" || s.svc.Billing == nil {
+		writeError(w, r, http.StatusServiceUnavailable, "webhooks unavailable")
+		return
+	}
+	wid := r.Header.Get("webhook-id")
+	if err := dodo.VerifySignature(s.svc.WebhookKey, wid, r.Header.Get("webhook-timestamp"), r.Header.Get("webhook-signature"), body); err != nil {
+		writeError(w, r, http.StatusUnauthorized, "Invalid signature")
+		return
+	}
+	if wid == "" {
+		writeError(w, r, http.StatusBadRequest, "Missing webhook-id")
+		return
+	}
+	var env dodo.Envelope
+	if err := json.Unmarshal(body, &env); err != nil {
+		writeError(w, r, http.StatusBadRequest, "Invalid body")
+		return
+	}
+	inserted, err := s.svc.Billing.RecordWebhook(r.Context(), wid, env.Type, body)
+	if err != nil {
+		writeError(w, r, http.StatusInternalServerError, "Failed to persist event")
+		return
+	}
+	if !inserted {
+		writeJSON(w, r, http.StatusOK, map[string]any{"received": true, "duplicate": true})
+		return
+	}
+	if !dodo.IsSubscriptionEvent(env.Type) {
+		writeJSON(w, r, http.StatusOK, map[string]any{"received": true, "applied": false})
+		return
+	}
+	var data dodo.SubscriptionData
+	if err := json.Unmarshal(env.Data, &data); err != nil {
+		writeError(w, r, http.StatusBadRequest, "Invalid body")
+		return
+	}
+	userID, err := s.svc.Billing.ResolveUserID(r.Context(), data.Metadata, data.Customer.CustomerID)
+	if err != nil {
+		writeError(w, r, http.StatusInternalServerError, "Unmapped subscription")
+		return
+	}
+	sub := billing.DodoSubscription{
+		SubscriptionID:          data.SubscriptionID,
+		ProductID:               data.ProductID,
+		Status:                  data.Status,
+		CancelAtNextBillingDate: data.CancelAtNextBillingDate,
+		NextBillingDate:         dodo.ParseTime(data.NextBillingDate),
+		PreviousBillingDate:     dodo.ParseTime(data.PreviousBillingDate),
+		CustomerID:              data.Customer.CustomerID,
+		Metadata:                data.Metadata,
+	}
+	if err := s.svc.Billing.PersistSubscription(r.Context(), userID, sub); err != nil {
+		writeError(w, r, http.StatusInternalServerError, "Failed to persist subscription")
+		return
+	}
+	writeJSON(w, r, http.StatusOK, map[string]any{"received": true, "applied": true})
+}
+
+func (s *Server) handleCreateGeneration(w http.ResponseWriter, r *http.Request) {
+	id, ok := s.userUUID(w, r)
+	if !ok {
+		return
+	}
+	if s.svc.Generations == nil {
+		writeError(w, r, http.StatusServiceUnavailable, "not ready")
+		return
+	}
+	var body struct {
+		Kind        string `json:"kind"`
+		Provider    string `json:"provider"`
+		RequestHash string `json:"requestHash"`
+		ProjectID   string `json:"projectId"`
+	}
+	_ = json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&body)
+	var projectID *uuid.UUID
+	if body.ProjectID != "" {
+		p, err := uuid.Parse(body.ProjectID)
+		if err != nil {
+			writeError(w, r, http.StatusBadRequest, "Invalid JSON")
+			return
+		}
+		projectID = &p
+	}
+	res, err := s.svc.Generations.Create(r.Context(), generations.CreateInput{
+		UserID:         id,
+		Kind:           body.Kind,
+		Provider:       body.Provider,
+		RequestHash:    body.RequestHash,
+		ProjectID:      projectID,
+		IdempotencyKey: r.Header.Get("Idempotency-Key"),
+	})
+	if err != nil {
+		s.writeDomainError(w, r, err)
+		return
+	}
+	writeJSON(w, r, http.StatusOK, jobJSON(res.Job))
+}
+
+func (s *Server) handleGetGeneration(w http.ResponseWriter, r *http.Request) {
+	userID, ok := s.userUUID(w, r)
+	if !ok {
+		return
+	}
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		writeError(w, r, http.StatusBadRequest, "Invalid JSON")
+		return
+	}
+	job, err := s.svc.Generations.Get(r.Context(), userID, id)
+	if err != nil {
+		s.writeDomainError(w, r, err)
+		return
+	}
+	writeJSON(w, r, http.StatusOK, jobJSON(job))
+}
+
+func (s *Server) handleCompleteGeneration(w http.ResponseWriter, r *http.Request) {
+	s.finishGeneration(w, r, true)
+}
+
+func (s *Server) handleFailGeneration(w http.ResponseWriter, r *http.Request) {
+	s.finishGeneration(w, r, false)
+}
+
+func (s *Server) finishGeneration(w http.ResponseWriter, r *http.Request, okComplete bool) {
+	userID, ok := s.userUUID(w, r)
+	if !ok {
+		return
+	}
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		writeError(w, r, http.StatusBadRequest, "Invalid JSON")
+		return
+	}
+	if okComplete {
+		err = s.svc.Generations.Complete(r.Context(), userID, id)
+	} else {
+		var body struct {
+			Error string `json:"error"`
+		}
+		_ = json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&body)
+		if body.Error == "" {
+			body.Error = "failed"
+		}
+		err = s.svc.Generations.Fail(r.Context(), userID, id, body.Error)
+	}
+	if err != nil {
+		s.writeDomainError(w, r, err)
+		return
+	}
+	job, err := s.svc.Generations.Get(r.Context(), userID, id)
+	if err != nil {
+		s.writeDomainError(w, r, err)
+		return
+	}
+	writeJSON(w, r, http.StatusOK, jobJSON(job))
+}
+
+func (s *Server) handleListProjects(w http.ResponseWriter, r *http.Request) {
+	id, ok := s.userUUID(w, r)
+	if !ok {
+		return
+	}
+	list, err := s.svc.Projects.List(r.Context(), id)
+	if err != nil {
+		s.writeDomainError(w, r, err)
+		return
+	}
+	writeJSON(w, r, http.StatusOK, map[string]any{"projects": list})
+}
+
+func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
+	s.upsertProject(w, r, false)
+}
+
+func (s *Server) handleUpsertLocalProject(w http.ResponseWriter, r *http.Request) {
+	s.upsertProject(w, r, true)
+}
+
+func (s *Server) upsertProject(w http.ResponseWriter, r *http.Request, local bool) {
+	id, ok := s.userUUID(w, r)
+	if !ok {
+		return
+	}
+	var body struct {
+		LocalProjectID string `json:"localProjectId"`
+		Name           string `json:"name"`
+		BPM            *int   `json:"bpm"`
+		Key            string `json:"key"`
+	}
+	_ = json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&body)
+	if local {
+		body.LocalProjectID = chi.URLParam(r, "localId")
+	}
+	in := projects.UpsertInput{OwnerID: id, LocalProjectID: body.LocalProjectID, Name: body.Name, BPM: body.BPM, Key: body.Key}
+	var p store.Project
+	var err error
+	if local {
+		p, err = s.svc.Projects.UpsertLocal(r.Context(), in)
+	} else {
+		p, err = s.svc.Projects.Create(r.Context(), in)
+	}
+	if err != nil {
+		s.writeDomainError(w, r, err)
+		return
+	}
+	writeJSON(w, r, http.StatusOK, p)
+}
+
+func (s *Server) handleGetProject(w http.ResponseWriter, r *http.Request) {
+	userID, ok := s.userUUID(w, r)
+	if !ok {
+		return
+	}
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		writeError(w, r, http.StatusBadRequest, "Invalid JSON")
+		return
+	}
+	p, err := s.svc.Projects.Get(r.Context(), userID, id)
+	if err != nil {
+		s.writeDomainError(w, r, err)
+		return
+	}
+	writeJSON(w, r, http.StatusOK, p)
+}
+
+func (s *Server) handleUpdateProject(w http.ResponseWriter, r *http.Request) {
+	userID, ok := s.userUUID(w, r)
+	if !ok {
+		return
+	}
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		writeError(w, r, http.StatusBadRequest, "Invalid JSON")
+		return
+	}
+	var body struct {
+		Name string `json:"name"`
+		BPM  *int   `json:"bpm"`
+		Key  string `json:"key"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&body); err != nil {
+		writeError(w, r, http.StatusBadRequest, "Invalid JSON")
+		return
+	}
+	p, err := s.svc.Projects.Update(r.Context(), userID, id, projects.UpsertInput{Name: body.Name, BPM: body.BPM, Key: body.Key})
+	if err != nil {
+		s.writeDomainError(w, r, err)
+		return
+	}
+	writeJSON(w, r, http.StatusOK, p)
+}
+
+func (s *Server) handleDeleteProject(w http.ResponseWriter, r *http.Request) {
+	userID, ok := s.userUUID(w, r)
+	if !ok {
+		return
+	}
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		writeError(w, r, http.StatusBadRequest, "Invalid JSON")
+		return
+	}
+	if err := s.svc.Projects.Delete(r.Context(), userID, id); err != nil {
+		s.writeDomainError(w, r, err)
+		return
+	}
+	writeJSON(w, r, http.StatusOK, map[string]bool{"deleted": true})
+}
+
+func (s *Server) writeDomainError(w http.ResponseWriter, r *http.Request, err error) {
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		writeError(w, r, http.StatusNotFound, "Not found")
+	case errors.Is(err, store.ErrForbidden):
+		writeError(w, r, http.StatusForbidden, "Forbidden")
+	case errors.Is(err, store.ErrInsufficient), credits.IsInsufficient(err):
+		writeError(w, r, http.StatusPaymentRequired, "Insufficient credits")
+	case generations.NotEntitled(err):
+		writeError(w, r, http.StatusForbidden, "Not entitled")
+	case errors.Is(err, store.ErrInvalidTransition):
+		writeError(w, r, http.StatusConflict, "Invalid state")
+	default:
+		writeError(w, r, http.StatusInternalServerError, "internal server error")
+	}
+}
+
+func jobJSON(job store.GenerationJob) map[string]any {
+	return map[string]any{
+		"id":         job.ID,
+		"status":     job.Status,
+		"kind":       job.Kind,
+		"provider":   job.Provider,
+		"error":      job.ErrorCode,
+		"createdAt":  job.CreatedAt,
+		"finishedAt": job.FinishedAt,
+	}
+}
