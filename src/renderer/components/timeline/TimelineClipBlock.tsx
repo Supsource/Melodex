@@ -1,9 +1,12 @@
 import { memo, type MouseEvent, type PointerEvent } from 'react';
+import { Music } from 'lucide-react';
 
 import { ticksToBars } from '@common/clips';
 import { defaultClipEnergyFromSection } from '@common/timelineRoles';
 import type { MidiClip } from '@common/types';
 
+import { setDragPayload } from '@/lib/dragPayload';
+import { useMusicalDragStore } from '@/hooks/useMusicalDragStore';
 import { useAppStore } from '@/hooks/useAppStore';
 import { useTimelineStore } from '@/hooks/useTimelineStore';
 import { BEATS_PER_BAR, barToX, clipWidthPx } from './timelineMath';
@@ -353,6 +356,43 @@ export const TimelineClipBlock = memo(function TimelineClipBlock({
             {title}
           </span>
         </div>
+      ) : null}
+      {!isGhost && !isAudio ? (
+        <button
+          type="button"
+          draggable
+          aria-label={`Use ${title} in Copilot`}
+          title="Drag to Copilot"
+          className="absolute left-1.5 top-0 z-[3] flex h-[15px] w-3.5 items-center justify-center text-black/50 hover:text-black/80"
+          onPointerDown={(event) => {
+            event.stopPropagation();
+          }}
+          onClick={(event) => {
+            event.stopPropagation();
+          }}
+          onDragStart={(event) => {
+            event.stopPropagation();
+            const payload = {
+              version: 1 as const,
+              kind: 'midi_clip' as const,
+              source: 'timeline' as const,
+              id: clip.id,
+              trackId: clip.trackId,
+              name: title,
+              metadata: {
+                bars: clip.lengthBars,
+                noteCount: clip.notes?.length ?? 0
+              }
+            };
+            setDragPayload(event.dataTransfer, payload);
+            useMusicalDragStore.getState().setPayload(payload);
+          }}
+          onDragEnd={() => {
+            useMusicalDragStore.getState().setPayload(null);
+          }}
+        >
+          <Music className="size-2.5" />
+        </button>
       ) : null}
       {!isGhost ? (
         <>
