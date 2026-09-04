@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
 
+import { existsSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { postLoginPath } from "@/lib/auth/paths";
 import {
   codeChallengeS256,
@@ -12,6 +15,7 @@ import { nextEntitlingSubscriptionId } from "@/lib/billing/entitling";
 import { metadataUserId } from "@/lib/billing/persist";
 import { isPaidPlanId } from "@/lib/billing/plans";
 import { decryptUtf8, encryptUtf8 } from "@/lib/crypto/aes-gcm";
+import { bearerFromRequest, controlApiBaseUrl } from "@/lib/control-plane/url";
 
 describe("plan ids", () => {
   it("accepts only internal paid plan ids", () => {
@@ -158,5 +162,33 @@ describe("desktop login paths", () => {
       code_challenge: "abcdefghijklmnopqrstuvwxyz0123456789ABCD",
     });
     expect(postLoginPath(params).startsWith("/auth/desktop/complete")).toBe(true);
+  });
+});
+
+describe("control-plane URL", () => {
+  it("defaults to local Go API", () => {
+    expect(controlApiBaseUrl({})).toBe("http://127.0.0.1:18080");
+  });
+
+  it("reads MELODEX_API_URL", () => {
+    expect(controlApiBaseUrl({ MELODEX_API_URL: "https://api.example.test/" })).toBe(
+      "https://api.example.test"
+    );
+  });
+
+  it("extracts bearer tokens without logging", () => {
+    const request = new Request("http://localhost/api/me/entitlements", {
+      headers: { authorization: "Bearer abc.def.ghi" },
+    });
+    expect(bearerFromRequest(request)).toBe("abc.def.ghi");
+    expect(bearerFromRequest(new Request("http://localhost"))).toBeNull();
+  });
+});
+
+describe("Dodo webhook", () => {
+  it("keeps the Next.js webhook writer in the repo", () => {
+    const here = dirname(fileURLToPath(import.meta.url));
+    const webhook = join(here, "../app/api/webhooks/dodo/route.ts");
+    expect(existsSync(webhook)).toBe(true);
   });
 });
