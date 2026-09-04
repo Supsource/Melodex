@@ -66,11 +66,11 @@ const COPILOT_VISIBILITY_STORAGE_KEY = 'melodex-studio.copilot.open.v1';
 const COPILOT_WIDTH_STORAGE_KEY = 'melodex-studio.copilot.width.v1';
 const COPILOT_WIDTH_MIN = 280;
 const COPILOT_WIDTH_MAX = 900;
-const COPILOT_WIDTH_DEFAULT = 380;
+const COPILOT_WIDTH_DEFAULT = 320;
 const TRACK_SIDEBAR_WIDTH_STORAGE_KEY = 'melodex-studio.tracks.width.v1';
 const TRACK_SIDEBAR_WIDTH_MIN = 180;
 const TRACK_SIDEBAR_WIDTH_MAX = 520;
-const TRACK_SIDEBAR_WIDTH_DEFAULT = 248;
+const TRACK_SIDEBAR_WIDTH_DEFAULT = 220;
 
 function readCopilotVisibility(): boolean {
   if (typeof window === 'undefined') {
@@ -953,9 +953,6 @@ export default function App() {
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-background text-foreground">
       <ToastHost />
-      {typeof navigator !== 'undefined' && /Mac/.test(navigator.platform) && (
-        <div className="h-8 shrink-0 bg-[var(--studio-chrome,#161618)]" style={{ WebkitAppRegion: 'drag' } as React.CSSProperties} />
-      )}
       <TransportBar
         project={currentProject}
         currentPlayhead={audioState.currentPlayhead}
@@ -1041,7 +1038,7 @@ export default function App() {
             aria-orientation="vertical"
             aria-label="Resize tracks panel"
             title="Drag to resize"
-            className="group relative z-20 h-full w-2.5 shrink-0 cursor-col-resize touch-none bg-transparent hover:bg-sky-400/25 active:bg-sky-400/40"
+            className="relative z-20 w-px shrink-0 cursor-col-resize self-stretch bg-[var(--panel-divider)]"
             onPointerDown={(event) => {
               event.preventDefault();
               trackSidebarDragRef.current = { startX: event.clientX, startWidth: trackSidebarWidth };
@@ -1071,7 +1068,7 @@ export default function App() {
               target.addEventListener('pointerup', onUp);
             }}
           >
-            <div className="absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-white/10 group-hover:bg-sky-400 group-active:bg-sky-400" />
+            <div className="absolute inset-y-0 -left-1.5 -right-1.5 cursor-col-resize touch-none" />
           </div>
 
           <div className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -1096,9 +1093,9 @@ export default function App() {
                         onClick={() => setCopilotOpen(true)}
                         title="Open Copilot"
                         aria-label="Open Copilot"
-                        className="size-7 rounded-md px-0"
+                        className="size-7 rounded-none px-0"
                       >
-                        <MessageSquarePlus className="size-3.5 text-emerald-400" />
+                        <MessageSquarePlus className="size-3.5 text-white/55" />
                       </Button>
                     ) : null
                   }
@@ -1137,8 +1134,8 @@ export default function App() {
                   }}
                 />
               </Panel>
-              <Separator className="group flex h-2.5 items-center justify-center bg-[#0c0c0e] hover:bg-emerald-500/20 data-[resize-handle-active]:bg-emerald-500/35">
-                <div className="h-1 w-10 rounded-full bg-white/25 group-hover:bg-white/45 group-data-[resize-handle-active]:bg-emerald-300/80" />
+              <Separator className="group flex h-px items-center justify-center bg-white/10 hover:bg-white/25 data-[resize-handle-active]:bg-white/35">
+                <div className="h-px w-full bg-inherit" />
               </Separator>
               <Panel id="editor" defaultSize={42} minSize={18} className="min-h-0">
                 <EditorDock
@@ -1224,7 +1221,7 @@ export default function App() {
                 aria-orientation="vertical"
                 aria-label="Resize Copilot panel"
                 title="Drag to resize"
-                className="group relative z-20 h-full w-2.5 shrink-0 cursor-col-resize touch-none bg-transparent hover:bg-sky-400/25 active:bg-sky-400/40"
+                className="relative z-20 w-px shrink-0 self-stretch cursor-col-resize bg-[var(--panel-divider)]"
                 onPointerDown={(event) => {
                   event.preventDefault();
                   copilotDragRef.current = { startX: event.clientX, startWidth: copilotWidth };
@@ -1254,9 +1251,9 @@ export default function App() {
                   target.addEventListener('pointerup', onUp);
                 }}
               >
-                <div className="absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-white/10 group-hover:bg-sky-400 group-active:bg-sky-400" />
+                <div className="absolute inset-y-0 -left-1.5 -right-1.5 cursor-col-resize touch-none" />
               </div>
-              <div className="flex h-full min-h-0 shrink-0 flex-col overflow-hidden border-l border-white/[0.04]" style={{ width: copilotWidth }}>
+              <div className="flex h-full min-h-0 shrink-0 flex-col overflow-hidden" style={{ width: copilotWidth }}>
                 <AiChatPanel
                   draft={draft}
                   generationStage={generationStage}
