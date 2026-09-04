@@ -1,6 +1,7 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 
+import { isAdminHostname, getRequestHostname } from "@/lib/admin/domain";
 import {
   DESKTOP_PKCE_COOKIE,
   desktopCompletePath,
@@ -137,8 +138,12 @@ export async function updateSession(request: NextRequest) {
       const redirectResponse = NextResponse.redirect(new URL(dest, request.url));
       return applyDesktopPkceCookie(redirectResponse, activeChallenge, request.url);
     }
-    const next = searchParams.get("next") ?? "/app";
-    const safeNext = next.startsWith("/") && !next.startsWith("//") ? next : "/app";
+    const defaultNext = isAdminHostname(getRequestHostname(request))
+      ? "/admin"
+      : "/app";
+    const next = searchParams.get("next") ?? defaultNext;
+    const safeNext =
+      next.startsWith("/") && !next.startsWith("//") ? next : defaultNext;
     return NextResponse.redirect(new URL(safeNext, request.url));
   }
 

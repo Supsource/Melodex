@@ -2,15 +2,19 @@
  * Next.js 16 Proxy — replaces the deprecated middleware.ts.
  *
  * Handles:
- * 1. Session refresh for all routes
- * 2. Auth protection for /app/* and /admin/* routes
- * 3. OAuth code redirect catch
+ * 1. Admin subdomain routing (ADMIN_DOMAIN)
+ * 2. Session refresh for all routes
+ * 3. Auth protection for /app/* and /admin/* routes
+ * 4. OAuth code redirect catch
  */
 import { type NextRequest } from "next/server";
 
+import { applyAdminHostRouting } from "@/lib/admin/domain";
 import { updateSession } from "@/lib/supabase/middleware";
 
 export async function proxy(request: NextRequest) {
+  const adminHostResponse = applyAdminHostRouting(request);
+  if (adminHostResponse) return adminHostResponse;
   return updateSession(request);
 }
 
