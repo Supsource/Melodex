@@ -66,8 +66,19 @@ describe('libraryMidiInsert', () => {
     });
     const inserted = next.tracks[0]?.midiData?.clips[0];
     expect(inserted?.pattern).toBe('clip-1');
+    expect(inserted?.startBar).toBe(1);
     expect(inserted?.notes[0]?.id).not.toBe(sampleNotes[0]?.id);
     inserted!.notes[0]!.pitch = 1;
     expect(sampleNotes[0]?.pitch).toBe(60);
+  });
+
+  it('still inserts when drum MIDI lands on a piano track (compatibility is toast-only)', () => {
+    const next = insertLibraryMidiClip(project(), {
+      clip: { id: 'drum-1', name: 'Kick Pattern', bars: 2, category: 'Drums', key: 'C Major' },
+      notes: sampleNotes,
+      trackId: 't1',
+      barStart: 9
+    });
+    expect(next.tracks[0]?.midiData?.clips.some((c) => c.pattern === 'drum-1')).toBe(true);
   });
 });

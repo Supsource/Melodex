@@ -8,8 +8,11 @@ import {
   type MidiContentInstallStatus
 } from '@common/midiContentPack';
 import { midiPatterns } from '../../../music/midiPatterns';
+import { trackTypeForMidiLibraryCategory } from '@common/libraryMidiInsert';
+import type { MusicalDragPayload } from '@common/musicalContext';
 import { getDesktopApi, hasElectronBridge } from '@/lib/ipc';
 import { setDragPayload } from '@/lib/dragPayload';
+import { useMusicalDragStore } from '@/hooks/useMusicalDragStore';
 import { audioEngine } from '@/services/audioEngine';
 import { createMidiNotesFromPattern } from '../../../music/midiPatterns';
 
@@ -49,9 +52,21 @@ function groupClipsByCategory<T extends { category: string }>(
     .filter((group) => group.items.length > 0);
 }
 
+function beginLibraryMidiDrag(
+  event: React.DragEvent,
+  payload: MusicalDragPayload,
+  onDragStart?: (data: { type: string; id: string }) => void
+): void {
+  setDragPayload(event.dataTransfer, payload);
+  useMusicalDragStore.getState().setPayload(payload);
+  onDragStart?.({ type: 'midiclip', id: payload.id });
+}
+
 export function MidiClipList({ onDragStart, onAddClip }: MidiClipListProps) {
   const [query, setQuery] = useState('');
-  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
+  const [expanded, setExpanded] = useState<Set<string>>(
+    () => new Set([...MIDI_LIBRARY_CATEGORIES, ...midiPatterns.map((pattern) => pattern.category)])
+  );
   const [status, setStatus] = useState<MidiContentInstallStatus | null>(null);
   const [clips, setClips] = useState<MidiContentClipMeta[]>([]);
   const [progress, setProgress] = useState<MidiContentDownloadProgress | null>(null);
@@ -309,9 +324,24 @@ export function MidiClipList({ onDragStart, onAddClip }: MidiClipListProps) {
                       key={clip.id}
                       draggable
                       onDragStart={(event) => {
-                        setDragPayload(event.dataTransfer, { type: 'midiclip', id: clip.id });
-                        onDragStart?.({ type: 'midiclip', id: clip.id });
+                        beginLibraryMidiDrag(
+                          event,
+                          {
+                            version: 1,
+                            kind: 'midi_clip',
+                            source: 'library',
+                            id: clip.id,
+                            name: clip.name,
+                            metadata: {
+                              bars: clip.bars,
+                              libraryCategory: clip.category,
+                              trackType: trackTypeForMidiLibraryCategory(clip.category)
+                            }
+                          },
+                          onDragStart
+                        );
                       }}
+                      onDragEnd={() => useMusicalDragStore.getState().setPayload(null)}
                       className="group flex w-full cursor-grab items-center gap-2 rounded-[6px] px-2 py-1.5 text-left transition-colors hover:bg-white/[0.04] active:cursor-grabbing"
                     >
                       <button
@@ -357,6 +387,12 @@ export function MidiClipList({ onDragStart, onAddClip }: MidiClipListProps) {
         <p className="px-2 py-3 text-[11px] text-white/40">No clips match that search.</p>
       )}
 
+      {!installed && builtinGroups.length > 0 ? (
+        <h3 className="mb-1 mt-2 px-2 text-[10px] font-medium uppercase tracking-wider text-muted-foreground/70">
+          Built-in
+        </h3>
+      ) : null}
+
       {!installed &&
         builtinGroups.map((group) => {
           const open = isExpanded(group.category);
@@ -383,9 +419,24 @@ export function MidiClipList({ onDragStart, onAddClip }: MidiClipListProps) {
                       key={pattern.id}
                       draggable
                       onDragStart={(event) => {
-                        setDragPayload(event.dataTransfer, { type: 'midiclip', id: pattern.id });
-                        onDragStart?.({ type: 'midiclip', id: pattern.id });
+                        beginLibraryMidiDrag(
+                          event,
+                          {
+                            version: 1,
+                            kind: 'midi_clip',
+                            source: 'library',
+                            id: pattern.id,
+                            name: pattern.name,
+                            metadata: {
+                              bars: pattern.durationBars,
+                              libraryCategory: pattern.category,
+                              trackType: trackTypeForMidiLibraryCategory(pattern.category)
+                            }
+                          },
+                          onDragStart
+                        );
                       }}
+                      onDragEnd={() => useMusicalDragStore.getState().setPayload(null)}
                       className="group flex w-full cursor-grab items-center gap-2 rounded-[6px] px-2 py-1.5 hover:bg-white/[0.04] active:cursor-grabbing"
                     >
                       <button

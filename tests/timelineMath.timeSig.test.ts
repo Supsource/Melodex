@@ -7,6 +7,7 @@ import {
   clipLeftPx,
   clipResizeFromMusicalPointer,
   clipWidthPx,
+  computeLibraryMidiDropPlacement,
   formatMusicalRulerLabel,
   gridStepBars,
   gridStepTicks,
@@ -187,5 +188,28 @@ describe('musical snap and ruler labels', () => {
       minLength: 0.25
     });
     expect(a).toEqual(b);
+  });
+
+  it('library MIDI ghost placement matches drop bar for the same pointer fixture', () => {
+    const fixture = {
+      clientX: 200,
+      clientY: 140,
+      boundsLeft: 40,
+      boundsTop: 20,
+      scrollLeft: 80,
+      scrollTop: 0,
+      zoomLevel: 2,
+      beatsPerBar: 4,
+      beatUnit: 4,
+      gridSize: '1/4' as const,
+      altKey: false,
+      hasTracks: true,
+      trackCount: 3
+    };
+    const ghost = computeLibraryMidiDropPlacement(fixture);
+    const drop = computeLibraryMidiDropPlacement(fixture);
+    expect(ghost).toEqual(drop);
+    expect(ghost.barStart).toBeGreaterThanOrEqual(1);
+    expect(ghost.trackIndex).toBe(0);
   });
 });

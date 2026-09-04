@@ -3,6 +3,7 @@ import { Check, ExternalLink, Loader2, Sparkles, X } from 'lucide-react';
 
 import type { AIResponse, ChatMessage, GenerationStage, MusicProject } from '@common/types';
 import { Button } from '@/components/ui/button';
+import { MusicalAttachmentChip } from '@/components/copilot/MusicalAttachmentChip';
 import { CopilotComposer } from '@/components/CopilotComposer';
 import { useAppStore } from '@/hooks/useAppStore';
 
@@ -139,6 +140,16 @@ export function AiChatPanel({
           <div key={message.id} className="w-full">
             {message.role === 'user' ? (
               <div className="ml-6 rounded-2xl bg-white/[0.06] px-3.5 py-2.5 text-[13px] leading-relaxed text-white/90">
+                {message.musicalAttachments && message.musicalAttachments.length > 0 ? (
+                  <div className="mb-2 flex flex-wrap gap-1">
+                    {message.musicalAttachments.map((attachment, index) => (
+                      <MusicalAttachmentChip
+                        key={`${attachment.source}:${attachment.id}:${index}`}
+                        attachment={attachment}
+                      />
+                    ))}
+                  </div>
+                ) : null}
                 <div className="whitespace-pre-wrap">{renderInlineBold(message.content)}</div>
               </div>
             ) : (

@@ -113,7 +113,13 @@ export async function runAnthropicCopilotRound(options: {
     ...(Object.keys(authHeaders).length > 0 ? { defaultHeaders: authHeaders } : {})
   });
   const tools = toAnthropicTools();
-  const snapshot = buildProjectSnapshot(options.project);
+  const selectedRaw = options.project.metadata?.copilotSelectedClipIds;
+  const selectedClipIds = Array.isArray(selectedRaw)
+    ? new Set(selectedRaw.filter((id): id is string => typeof id === 'string'))
+    : null;
+  const snapshot = selectedClipIds
+    ? buildProjectSnapshot(options.project, { selectedClipIds })
+    : buildProjectSnapshot(options.project);
   const system = `${COPILOT_TOOL_SYSTEM_PROMPT}\n\n${snapshot}`;
   const model = options.model ?? COPILOT_ANTHROPIC_MODEL;
 

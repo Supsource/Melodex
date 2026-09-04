@@ -260,6 +260,34 @@ export const DAW_TOOLS: DawToolDefinition[] = [
     }
   },
   {
+    name: 'replaceClipNotes',
+    description:
+      'Replace the notes of one MIDI clip. Mutates only trackId+clipId. Does not move or resize the clip. Never select a clip by name.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        trackId: { type: 'string' },
+        clipId: { type: 'string' },
+        notes: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              id: { type: 'string' },
+              pitch: { type: 'number' },
+              startTick: { type: 'number' },
+              durationTicks: { type: 'number' },
+              velocity: { type: 'number' },
+              channel: { type: 'number' }
+            },
+            required: ['pitch', 'startTick', 'durationTicks', 'velocity']
+          }
+        }
+      },
+      required: ['trackId', 'clipId', 'notes']
+    }
+  },
+  {
     name: 'addSection',
     description: 'Add a new arrangement section (intro, verse, chorus, bridge, outro)',
     input_schema: {
@@ -352,6 +380,8 @@ Musical workflow:
 - regenerateTrackLayer is best when the user says "redo the bass" / "new drums" / "different lead".
 - Use setTrackMix for volume/pan/mute/solo adjustments.
 - Use editClipNotes for transpose, quantize, or removing notes in a range.
+- Use replaceClipNotes to rewrite notes on ONE clip. You MUST pass that clip's clipId and trackId. Never pick a clip by display name.
+- If ATTACHED MUSICAL OBJECTS lists a timeline clip, all clip edits MUST use that clipId and trackId. Never resolve attached project clips by display name or fuzzy matching. lastAffectedTracks names do not override attached ids.
 - Keep tool inputs concrete (exact BPM, track names, bar ranges).
 - After tools finish, give a short friendly summary of what you did.
 

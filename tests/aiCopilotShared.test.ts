@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { buildProjectSnapshot, inferScaleFromKey } from '@common/aiCopilotShared';
+import { buildProjectSnapshot, COPILOT_TOOL_SYSTEM_PROMPT, DAW_TOOLS, inferScaleFromKey } from '@common/aiCopilotShared';
 import type { Clip, MusicProject, Section, Track } from '@common/types';
 import { PROJECT_VERSION } from '@common/types';
 
@@ -76,5 +76,18 @@ describe('buildProjectSnapshot', () => {
     expect(snap).toContain('Drums');
     expect(snap).toContain('1 clips');
     expect(snap).toContain('instrument: default');
+  });
+
+  it('marks selected clip ids from extra.selectedClipIds', () => {
+    const snap = buildProjectSnapshot(minimalProject(), { selectedClipIds: new Set(['clip-a']) });
+    expect(snap).toContain('Selected clips: clip-a');
+  });
+});
+
+describe('DAW_TOOLS', () => {
+  it('includes replaceClipNotes with clipId and trackId', () => {
+    expect(DAW_TOOLS.some((tool) => tool.name === 'replaceClipNotes')).toBe(true);
+    expect(COPILOT_TOOL_SYSTEM_PROMPT).toContain('clipId and trackId');
+    expect(COPILOT_TOOL_SYSTEM_PROMPT).toContain('Never resolve attached project clips by display name');
   });
 });

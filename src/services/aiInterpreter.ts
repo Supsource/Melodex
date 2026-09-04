@@ -29,7 +29,7 @@ import {
   resolveTrackReferenceFromParameters,
 } from '../musicEngine/trackReference';
 
-const GEMINI_MODELS = ['gemini-2.5-flash', 'gemini-2.5-flash-lite'] as const;
+const GEMINI_MODELS = ['gemini-3.6-flash', 'gemini-3.5-flash-lite'] as const;
 const ANTHROPIC_MODEL = 'claude-3-5-haiku-latest';
 
 const ACTION_SCHEMA = z.object({
@@ -1154,14 +1154,12 @@ async function tryGemini(prompt: string, currentProject: MusicProject): Promise<
             parts: [{ text: SYSTEM_PROMPT }]
           },
           generationConfig: {
-            temperature: 0.78,
-            topP: 0.9,
             maxOutputTokens: 2048,
             responseMimeType: 'application/json',
-            // Thinking mode must be explicitly disabled when using JSON response
-            // mode on gemini-2.5-flash; leaving it on causes a 400 INVALID_ARGUMENT.
+            // Gemini 3.x rejects thinkingBudget (400 INVALID_ARGUMENT). Use
+            // thinkingLevel instead; minimal keeps JSON mode cheap and stable.
             thinkingConfig: {
-              thinkingBudget: 0
+              thinkingLevel: 'minimal'
             }
           },
           contents: [

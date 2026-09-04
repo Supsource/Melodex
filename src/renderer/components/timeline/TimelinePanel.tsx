@@ -8,10 +8,14 @@ import { getTimelineRoleBucket, sortTracksForTimeline } from '@common/timelineRo
 import { validateArrangementClips } from '@common/timelineValidation';
 import { shouldDisplayTrack } from '@common/tracks';
 import type { AddTrackRequest, MidiClip, MusicProject, Track, TrackType } from '@common/types';
+import { evaluateTrackCompatibility, parseMusicalDragPayload } from '@common/musicalContext';
+import { libraryClipLengthAtBar } from '@common/libraryMidiInsert';
 import { Button } from '@/components/ui/button';
 import { useAppStore } from '@/hooks/useAppStore';
+import { useMusicalDragStore } from '@/hooks/useMusicalDragStore';
 import { useTimelineStore } from '@/hooks/useTimelineStore';
 import { readDragPayload } from '@/lib/dragPayload';
+import { useToastStore } from '@/hooks/useToastStore';
 import { InstrumentPicker } from '../tracks/InstrumentPicker';
 import { SnapGuides } from './SnapGuides';
 import { TimeRuler } from './TimeRuler';
@@ -27,6 +31,8 @@ import {
   BEATS_PER_BAR,
   barToX,
   clipResizeFromMusicalPointer,
+  clipWidthPx,
+  computeLibraryMidiDropPlacement,
   gridStepBars,
   minClipLengthBars,
   nearestZoomPreset,
@@ -209,6 +215,11 @@ export function TimelinePanel({
     endX: number;
     endY: number;
   } | null>(null);
+  const [libraryDropGhost, setLibraryDropGhost] = useState<{
+    barStart: number;
+    trackIndex: number | null;
+    lengthBars: number;
+  } | null>(null);
 
   const clearClipSelection = useAppStore((s) => s.clearClipSelection);
   const applyMarqueeClipSelection = useAppStore((s) => s.applyMarqueeClipSelection);
@@ -329,17 +340,59 @@ export function TimelinePanel({
 
   const handleLibraryDragOver = useCallback(
     (event: React.DragEvent<HTMLDivElement>) => {
+      const musical = useMusicalDragStore.getState().payload;
+      if (musical?.kind === 'midi_clip' && musical.source === 'timeline') {
+        return;
+      }
       if (!onDropMidiClip && !onDropSample && !onDropPattern) {
         return;
       }
       event.preventDefault();
       event.dataTransfer.dropEffect = 'copy';
+
+      if (musical?.kind === 'midi_clip' && musical.source === 'library') {
+        const scrollEl = scrollRef.current;
+        const boundsEl = scrollEl ?? event.currentTarget;
+        const bounds = boundsEl.getBoundingClientRect();
+        const placement = computeLibraryMidiDropPlacement({
+          clientX: event.clientX,
+          clientY: event.clientY,
+          boundsLeft: bounds.left,
+          boundsTop: bounds.top,
+          scrollLeft: scrollEl?.scrollLeft ?? 0,
+          scrollTop: scrollEl?.scrollTop ?? 0,
+          zoomLevel,
+          beatsPerBar,
+          beatUnit,
+          gridSize,
+          altKey: event.altKey,
+          hasTracks,
+          trackCount: tracks.length
+        });
+        const requested = Math.max(1, musical.metadata?.bars ?? 4);
+        const targetTrackId =
+          placement.trackIndex !== null ? tracks[placement.trackIndex]?.id ?? null : null;
+        const lengthBars =
+          currentProject && targetTrackId
+            ? libraryClipLengthAtBar(currentProject, targetTrackId, placement.barStart, requested)
+            : requested;
+        setLibraryDropGhost({
+          barStart: placement.barStart,
+          trackIndex: placement.trackIndex,
+          lengthBars
+        });
+      }
     },
-    [onDropMidiClip, onDropSample, onDropPattern]
+    [beatUnit, beatsPerBar, currentProject, gridSize, hasTracks, onDropMidiClip, onDropPattern, onDropSample, tracks, zoomLevel]
   );
 
   const handleLibraryDrop = useCallback(
     (event: React.DragEvent<HTMLDivElement>) => {
+      setLibraryDropGhost(null);
+      const musicalLive = useMusicalDragStore.getState().payload;
+      if (musicalLive?.kind === 'midi_clip' && musicalLive.source === 'timeline') {
+        return;
+      }
       if (!onDropMidiClip && !onDropSample && !onDropPattern) {
         return;
       }
@@ -349,39 +402,32 @@ export function TimelinePanel({
       if (!data) {
         return;
       }
+      const musical = parseMusicalDragPayload(data) ?? musicalLive;
 
       try {
         const scrollEl = scrollRef.current;
         const boundsEl = scrollEl ?? event.currentTarget;
         const bounds = boundsEl.getBoundingClientRect();
-        const scrollLeft = scrollEl?.scrollLeft ?? 0;
-        const scrollTop = scrollEl?.scrollTop ?? 0;
-
-        const rawBar = xToBarPosition(
-          event.clientX - bounds.left + scrollLeft,
+        const placement = computeLibraryMidiDropPlacement({
+          clientX: event.clientX,
+          clientY: event.clientY,
+          boundsLeft: bounds.left,
+          boundsTop: bounds.top,
+          scrollLeft: scrollEl?.scrollLeft ?? 0,
+          scrollTop: scrollEl?.scrollTop ?? 0,
           zoomLevel,
-          beatsPerBar
-        );
-        const barStart =
-          currentProject && hasTracks
-            ? Math.max(1, snapPointerBar(rawBar, event.altKey))
-            : 1;
+          beatsPerBar,
+          beatUnit,
+          gridSize,
+          altKey: event.altKey,
+          hasTracks,
+          trackCount: tracks.length
+        });
+        const barStart = placement.barStart;
+        const targetTrackId =
+          placement.trackIndex !== null ? tracks[placement.trackIndex]?.id ?? null : null;
 
-        let targetTrackId: string | null = null;
-        if (hasTracks && tracks.length > 0) {
-          const trackIndex = Math.max(
-            0,
-            Math.min(
-              tracks.length - 1,
-              Math.floor(
-                (event.clientY - bounds.top + scrollTop - RULER_HEIGHT_PX) / TRACK_ROW_HEIGHT_PX
-              )
-            )
-          );
-          targetTrackId = tracks[trackIndex]?.id ?? null;
-        }
-
-        if (data.type === 'sample' && data.filePath && onDropSample && targetTrackId) {
+        if ('type' in data && data.type === 'sample' && data.filePath && onDropSample && targetTrackId) {
           void onDropSample(
             {
               id: data.id ?? data.filePath,
@@ -395,26 +441,46 @@ export function TimelinePanel({
           return;
         }
 
-        if (data.type === 'pattern' && data.id && onDropPattern && targetTrackId) {
+        if ('type' in data && data.type === 'pattern' && data.id && onDropPattern && targetTrackId) {
           void onDropPattern(data.id, targetTrackId, barStart);
           return;
         }
 
-        if (data.type === 'midiclip' && data.id && onDropMidiClip) {
-          void onDropMidiClip(data.id, targetTrackId, barStart);
+        const midiId =
+          musical?.kind === 'midi_clip' && musical.source === 'library'
+            ? musical.id
+            : 'type' in data && data.type === 'midiclip'
+              ? data.id
+              : null;
+        if (midiId && onDropMidiClip) {
+          const targetTrack = targetTrackId
+            ? tracks.find((track) => track.id === targetTrackId)
+            : undefined;
+          const category =
+            musical?.kind === 'midi_clip' && musical.source === 'library'
+              ? musical.metadata?.libraryCategory
+              : undefined;
+          const compatibility = evaluateTrackCompatibility({
+            ...(category ? { libraryCategory: category } : {}),
+            ...(targetTrack ? { targetTrackType: targetTrack.type } : {})
+          });
+          if (!compatibility.compatible && compatibility.reason) {
+            useToastStore.getState().pushToast(compatibility.reason);
+          }
+          void onDropMidiClip(midiId, targetTrackId, barStart);
         }
       } catch {
         // Invalid drop data
       }
     },
     [
+      beatUnit,
       beatsPerBar,
-      currentProject,
+      gridSize,
       hasTracks,
       onDropMidiClip,
       onDropPattern,
       onDropSample,
-      snapPointerBar,
       tracks,
       zoomLevel
     ]
@@ -1029,6 +1095,11 @@ export function TimelinePanel({
             className="relative min-w-0 flex-1 bg-[var(--timeline-track-well,#0e1115)]"
             onDragOver={handleLibraryDragOver}
             onDrop={handleLibraryDrop}
+            onDragLeave={(event) => {
+              if (!event.currentTarget.contains(event.relatedTarget as Node)) {
+                setLibraryDropGhost(null);
+              }
+            }}
           >
             {currentProject && !hasTracks ? (
               <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
@@ -1145,6 +1216,23 @@ export function TimelinePanel({
                             beatsPerBar={beatsPerBar}
                           />
                         )}
+                        {libraryDropGhost ? (
+                          <div
+                            className="pointer-events-none absolute rounded-[3px] border border-dashed border-white/45 bg-white/[0.08]"
+                            style={{
+                              top:
+                                libraryDropGhost.trackIndex === null
+                                  ? 4
+                                  : libraryDropGhost.trackIndex * TRACK_ROW_HEIGHT_PX + 4,
+                              height: TRACK_ROW_HEIGHT_PX - 8,
+                              left: barToX(libraryDropGhost.barStart, zoomLevel, beatsPerBar),
+                              width: Math.max(
+                                8,
+                                clipWidthPx(libraryDropGhost.lengthBars, zoomLevel, beatsPerBar)
+                              )
+                            }}
+                          />
+                        ) : null}
                         <TimelineClipsLayer
                         activeClipId={draggedClipId}
                         ghostClip={ghostClip}
