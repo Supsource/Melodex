@@ -7,7 +7,7 @@ import { PLAN_LABELS } from "@/lib/billing/plans";
 import { createClient } from "@/lib/supabase/server";
 
 export const metadata: Metadata = {
-  title: "Account — Melodex Studio",
+  title: "Settings — Melodex Studio",
 };
 
 export default async function AccountPage() {
@@ -22,6 +22,7 @@ export default async function AccountPage() {
   const avatar = user?.user_metadata?.avatar_url ?? user?.user_metadata?.picture;
 
   const fields = [
+    { label: "Name", value: fullName },
     { label: "Email", value: user?.email ?? "—" },
     { label: "User ID", value: user?.id ?? "—", mono: true },
     {
@@ -44,65 +45,56 @@ export default async function AccountPage() {
   return (
     <>
       <ProductPageHeader
-        eyebrow="Settings"
-        title="Account"
-        description="Your profile, sign-in method, and membership details."
+        title="Settings"
+        description="Profile, sign-in, and membership details."
       />
 
-      <div className="grid gap-6 lg:grid-cols-3">
-        <ProductPanel className="lg:col-span-1">
-          <div className="flex flex-col items-center text-center">
-            {avatar ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img
-                src={avatar}
-                alt=""
-                className="size-20 rounded-2xl border border-mdx-border object-cover"
-              />
-            ) : (
-              <div className="flex size-20 items-center justify-center rounded-2xl border border-mdx-border bg-mdx-bg-subtle text-2xl font-medium text-mdx-fg">
-                {(user?.email?.[0] ?? "U").toUpperCase()}
-              </div>
-            )}
-            <h2 className="mt-4 text-xl font-medium text-mdx-fg">{fullName}</h2>
-            <p className="mt-1 text-sm text-mdx-fg-muted">{user?.email}</p>
-            <span className="mt-4 inline-flex rounded-full border border-mdx-accent/30 bg-mdx-accent/10 px-3 py-1 text-xs font-medium text-mdx-accent">
-              {PLAN_LABELS[entitlement.planId]} plan
-            </span>
-            <p className="mt-2 text-xs text-mdx-fg-muted">
-              {entitlement.status}
+      <ProductPanel className="mb-4">
+        <div className="mb-4 flex items-center gap-3">
+          {avatar ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={avatar} alt="" className="size-9 rounded-full object-cover" />
+          ) : (
+            <div className="flex size-9 items-center justify-center rounded-full bg-white/10 text-sm font-medium">
+              {(user?.email?.[0] ?? "U").toUpperCase()}
+            </div>
+          )}
+          <div>
+            <p className="text-[13px] font-medium text-[#ededed]">{fullName}</p>
+            <p className="text-[12px] text-[#8a8a8a]">{user?.email}</p>
+          </div>
+        </div>
+        <dl className="divide-y divide-white/[0.06]">
+          {fields.map((field) => (
+            <div
+              key={field.label}
+              className="flex flex-col gap-1 py-3 sm:flex-row sm:items-center sm:justify-between"
+            >
+              <dt className="text-[13px] text-[#8a8a8a]">{field.label}</dt>
+              <dd
+                className={`text-[13px] text-[#ededed] ${
+                  field.mono ? "font-mono text-[12px] text-[#8a8a8a]" : ""
+                } ${field.capitalize ? "capitalize" : ""}`}
+              >
+                {field.value}
+              </dd>
+            </div>
+          ))}
+        </dl>
+      </ProductPanel>
+
+      <ProductPanel>
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <p className="text-[13px] font-medium text-[#ededed]">Plan</p>
+            <p className="mt-1 text-[12px] text-[#8a8a8a]">
+              {PLAN_LABELS[entitlement.planId]} · {entitlement.status}
               {entitlement.entitled ? " · entitled" : " · not entitled"}
             </p>
-            <div className="mt-4">
-              <ManageBillingButton />
-            </div>
           </div>
-        </ProductPanel>
-
-        <ProductPanel className="lg:col-span-2">
-          <h2 className="text-lg font-medium text-mdx-fg">Profile details</h2>
-          <p className="mt-1 text-sm text-mdx-fg-muted">
-            Information linked to your Melodex Studio account.
-          </p>
-          <dl className="mt-6 divide-y divide-mdx-border">
-            {fields.map((field) => (
-              <div
-                key={field.label}
-                className="flex flex-col gap-1 py-4 sm:flex-row sm:items-center sm:justify-between"
-              >
-                <dt className="text-sm text-mdx-fg-muted">{field.label}</dt>
-                <dd
-                  className={`text-sm text-mdx-fg ${
-                    field.mono ? "font-mono text-xs text-mdx-fg-subtle" : ""
-                  } ${field.capitalize ? "capitalize" : ""}`}
-                >
-                  {field.value}
-                </dd>
-              </div>
-            ))}
-          </dl>
-        </ProductPanel>
-      </div>
+          <ManageBillingButton />
+        </div>
+      </ProductPanel>
     </>
   );
 }

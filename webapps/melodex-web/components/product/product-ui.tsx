@@ -1,7 +1,12 @@
 import { cn } from "@/lib/utils";
 
+export const productPrimaryButtonClass =
+  "inline-flex h-8 items-center justify-center gap-1.5 rounded-md bg-[#b28735] px-3 text-[13px] font-medium text-white hover:bg-[#946b24]";
+
+export const productGhostButtonClass =
+  "inline-flex h-8 items-center justify-center gap-1.5 rounded-md border border-white/[0.1] bg-transparent px-3 text-[13px] font-medium text-[#ededed] hover:bg-white/[0.06]";
+
 export function ProductPageHeader({
-  eyebrow,
   title,
   description,
   action,
@@ -16,21 +21,14 @@ export function ProductPageHeader({
   return (
     <header
       className={cn(
-        "mb-8 flex flex-col gap-4 sm:mb-10 sm:flex-row sm:items-end sm:justify-between",
+        "mb-6 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between",
         className
       )}
     >
       <div>
-        {eyebrow ? (
-          <p className="text-xs font-medium uppercase tracking-widest text-mdx-accent">
-            {eyebrow}
-          </p>
-        ) : null}
-        <h1 className="mt-1 font-serif text-3xl tracking-tight text-mdx-fg sm:text-4xl">
-          {title}
-        </h1>
+        <h1 className="text-lg font-medium tracking-tight text-[#ededed]">{title}</h1>
         {description ? (
-          <p className="mt-2 max-w-2xl text-sm leading-relaxed text-mdx-fg-muted">
+          <p className="mt-1 max-w-xl text-[13px] leading-5 text-[#8a8a8a]">
             {description}
           </p>
         ) : null}
@@ -50,16 +48,10 @@ export function ProductStatCard({
   hint?: string;
 }) {
   return (
-    <div className="rounded-xl border border-mdx-border/80 bg-mdx-bg-elevated/50 px-4 py-3.5 backdrop-blur-sm">
-      <p className="text-xs font-medium uppercase tracking-wide text-mdx-fg-subtle">
-        {label}
-      </p>
-      <p className="mt-1 text-2xl font-medium tracking-tight text-mdx-fg">
-        {value}
-      </p>
-      {hint ? (
-        <p className="mt-0.5 text-xs text-mdx-fg-muted">{hint}</p>
-      ) : null}
+    <div className="rounded-xl border border-white/[0.08] bg-white/[0.02] px-4 py-3">
+      <p className="text-[12px] text-[#8a8a8a]">{label}</p>
+      <p className="mt-1 text-xl font-medium tracking-tight text-[#ededed]">{value}</p>
+      {hint ? <p className="mt-0.5 text-[11px] text-[#6f6f6f]">{hint}</p> : null}
     </div>
   );
 }
@@ -74,7 +66,7 @@ export function ProductPanel({
   return (
     <div
       className={cn(
-        "rounded-2xl border border-mdx-border/80 bg-mdx-bg-elevated/40 p-6 backdrop-blur-sm sm:p-8",
+        "rounded-xl border border-white/[0.08] bg-white/[0.02] p-4 sm:p-5",
         className
       )}
     >

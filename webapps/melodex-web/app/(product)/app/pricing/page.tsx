@@ -4,12 +4,17 @@ import { Check } from "lucide-react";
 
 import { CheckoutButton } from "@/components/billing/checkout-button";
 import { ManageBillingButton } from "@/components/billing/manage-billing-button";
-import { ProductPageHeader, ProductPanel } from "@/components/product";
+import {
+  ProductPageHeader,
+  ProductPanel,
+  productPrimaryButtonClass,
+} from "@/components/product";
 import { loadCurrentEntitlement } from "@/lib/billing/load-current";
 import { PLAN_LABELS, PLAN_PRICES_USD, type PaidPlanId } from "@/lib/billing/plans";
+import { cn } from "@/lib/utils";
 
 export const metadata: Metadata = {
-  title: "Pricing — Melodex Studio",
+  title: "Billing — Melodex Studio",
 };
 
 const plans: Array<{
@@ -46,69 +51,71 @@ export default async function ProductPricingPage({
   return (
     <>
       <ProductPageHeader
-        eyebrow="Billing"
-        title="Your plan"
-        description="Manage your subscription and compare upgrade options."
+        title="Billing"
+        description="Manage your subscription and compare plans."
+        action={<ManageBillingButton />}
       />
 
       {checkoutReturn ? (
-        <ProductPanel className="mb-6">
-          <p className="text-sm text-mdx-fg-muted">
+        <ProductPanel className="mb-4">
+          <p className="text-[13px] text-[#8a8a8a]">
             Checkout finished. Subscription access updates after Dodo confirms the
             payment by webhook — this page does not grant access on return.
           </p>
         </ProductPanel>
       ) : null}
 
-      <p className="mb-6 text-sm text-mdx-fg-muted">
-        Current plan: <span className="text-mdx-fg">{PLAN_LABELS[entitlement.planId]}</span>
-        {" · "}
-        Status: {entitlement.status}
-        {entitlement.entitled ? " · Entitled" : " · Not entitled"}
-      </p>
+      <ProductPanel className="mb-4">
+        <p className="text-[12px] text-[#8a8a8a]">Current plan</p>
+        <p className="mt-1 text-[15px] font-medium text-[#ededed]">
+          {PLAN_LABELS[entitlement.planId]}
+        </p>
+        <p className="mt-1 text-[12px] text-[#8a8a8a]">
+          Status: {entitlement.status}
+          {entitlement.entitled ? " · Entitled" : " · Not entitled"}
+        </p>
+      </ProductPanel>
 
-      <div className="grid gap-4 lg:grid-cols-3">
+      <div className="grid gap-3 lg:grid-cols-3">
         {plans.map((plan) => {
           const isCurrent = entitlement.planId === plan.id && entitlement.entitled;
           return (
             <ProductPanel
               key={plan.id}
-              className={
-                isCurrent ? "border-mdx-accent/40 bg-mdx-bg-elevated/70" : undefined
-              }
+              className={isCurrent ? "border-[#b28735]/40" : undefined}
             >
-              {isCurrent ? (
-                <span className="mb-4 inline-flex rounded-full bg-mdx-accent/15 px-2.5 py-0.5 text-xs font-medium text-mdx-accent">
-                  Current plan
-                </span>
-              ) : (
-                <span className="mb-4 inline-flex h-5" />
-              )}
-              <h2 className="text-xl font-medium text-mdx-fg">{PLAN_LABELS[plan.id]}</h2>
-              <p className="mt-1 text-sm text-mdx-fg-muted">{plan.description}</p>
-              <p className="mt-5 text-4xl font-medium tracking-tight text-mdx-fg">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-[14px] font-medium text-[#ededed]">
+                  {PLAN_LABELS[plan.id]}
+                </h2>
+                {isCurrent ? (
+                  <span className="text-[11px] text-[#b28735]">Current</span>
+                ) : null}
+              </div>
+              <p className="mt-1 text-[12px] text-[#8a8a8a]">{plan.description}</p>
+              <p className="mt-4 text-2xl font-medium tracking-tight text-[#ededed]">
                 ${PLAN_PRICES_USD[plan.id]}
-                <span className="text-sm font-normal text-mdx-fg-muted"> /mo</span>
+                <span className="text-[13px] font-normal text-[#8a8a8a]"> /mo</span>
               </p>
-              <ul className="mt-6 space-y-2.5">
+              <ul className="mt-4 space-y-1.5">
                 {plan.features.map((feature) => (
                   <li
                     key={feature}
-                    className="flex items-center gap-2 text-sm text-mdx-fg-muted"
+                    className="flex items-center gap-2 text-[12px] text-[#8a8a8a]"
                   >
-                    <Check className="size-3.5 shrink-0 text-mdx-accent" />
+                    <Check className="size-3 shrink-0 text-[#b28735]" />
                     {feature}
                   </li>
                 ))}
               </ul>
               {isCurrent ? (
-                <p className="mt-8 text-sm text-mdx-fg-subtle">You&apos;re on this plan.</p>
+                <p className="mt-5 text-[12px] text-[#6f6f6f]">You&apos;re on this plan.</p>
               ) : (
-                <div className="mt-8">
+                <div className="mt-5">
                   <CheckoutButton
                     planId={plan.id}
                     label={`Upgrade to ${PLAN_LABELS[plan.id]}`}
-                    className="w-full bg-mdx-accent text-mdx-bg hover:bg-mdx-fg"
+                    className={cn("w-full", productPrimaryButtonClass)}
                   />
                 </div>
               )}
@@ -117,13 +124,9 @@ export default async function ProductPricingPage({
         })}
       </div>
 
-      <div className="mt-8 flex justify-center">
-        <ManageBillingButton />
-      </div>
-
-      <p className="mt-8 text-center text-sm text-mdx-fg-muted">
+      <p className="mt-6 text-[12px] text-[#8a8a8a]">
         Full feature comparison on the{" "}
-        <Link href="/pricing" className="text-mdx-accent hover:text-mdx-fg">
+        <Link href="/pricing" className="text-[#b28735] hover:text-[#d4a84a]">
           public pricing page
         </Link>
         .
