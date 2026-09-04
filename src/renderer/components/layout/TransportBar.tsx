@@ -17,7 +17,6 @@ import type { MusicProject } from '@common/types';
 import { projectBeatsPerBar } from '@/components/timeline/timelineMath';
 import { GridSizeSelector } from '@/components/timeline/GridSizeSelector';
 import { Button } from '@/components/ui/button';
-import { MelodexLogo } from '@/components/ui/MelodexLogo';
 import { audioEngine } from '@/services/audioEngine';
 import { useAppStore } from '@/hooks/useAppStore';
 
@@ -188,20 +187,18 @@ export function TransportBar({
 
   return (
     <header
-      className={`relative z-20 flex h-[var(--studio-chrome-h)] shrink-0 items-center gap-2 overflow-hidden border-b border-[var(--panel-divider)] bg-[var(--studio-chrome,#161618)] pr-2 ${
+      className={`relative z-20 flex h-[var(--studio-chrome-h)] shrink-0 items-center overflow-hidden border-b border-[var(--panel-divider)] bg-[var(--studio-chrome,#161618)] pr-2 ${
         isMac ? 'pl-[72px]' : 'pl-2'
       }`}
       style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
     >
-      <div className="flex min-w-[180px] shrink-0 items-center gap-2" style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
-        <MelodexLogo size={20} className="shrink-0" />
-        <div className="min-w-0 truncate text-[12px] font-medium text-white/90">{project?.name ?? 'Untitled Project'}</div>
-      </div>
-
       <div
-        className="flex min-w-0 flex-1 items-center justify-center gap-2"
-        style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+        className="pointer-events-none absolute inset-0 flex items-center justify-center"
       >
+        <div
+          className="pointer-events-auto flex items-center gap-2"
+          style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+        >
         <div className="flex h-7 items-center gap-px border border-white/[0.07] bg-black/25">
           <Button
             variant="secondary"
@@ -354,10 +351,11 @@ export function TransportBar({
           </Button>
           <GridSizeSelector className="h-7 rounded-none" />
         </div>
+        </div>
       </div>
 
       <div
-        className="flex shrink-0 items-center gap-1.5"
+        className="ml-auto flex min-w-0 items-center justify-end gap-1.5"
         style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
       >
         <div className="flex h-7 items-center">
