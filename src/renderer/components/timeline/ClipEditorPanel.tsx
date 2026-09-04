@@ -227,7 +227,7 @@ const DrumRoll = memo(function DrumRoll({
         <div className="relative shrink-0 bg-[#1e2838]" style={{ width: gridWDrum, height: totalH }}>
           {playheadLeftPxDrum !== null ? (
             <div
-              className="pointer-events-none absolute bottom-0 top-0 z-[6] w-px bg-white/90 shadow-[0_0_6px_rgba(255,255,255,0.45)]"
+              className="pointer-events-none absolute bottom-0 top-0 z-[6] w-px bg-white/90"
               style={{ left: playheadLeftPxDrum }}
               aria-hidden
             />
@@ -278,7 +278,7 @@ const DrumRoll = memo(function DrumRoll({
                           >
                             {isOn ? (
                               <div
-                                className="rounded-full shadow-[0_0_6px_rgba(99,179,237,0.4)]"
+                                className="rounded-none"
                                 style={{
                                   width: 24,
                                   height: 24,
