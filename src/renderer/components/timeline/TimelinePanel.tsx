@@ -1034,7 +1034,7 @@ export function TimelinePanel({
               <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
                 <div className="w-full max-w-md rounded-2xl border border-white/8 bg-white/[0.03] p-8 text-center shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]">
                   <div className="flex justify-center">
-                    <MelodexLogo size={56} className="text-white/80" />
+                    <MelodexLogo size={64} />
                   </div>
                   <div className="mt-5 text-[10px] uppercase tracking-[0.28em] text-muted-foreground">
                     Empty Arrangement
