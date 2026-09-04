@@ -1,10 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import {
-  Drum,
-  Guitar,
-  Library,
-  MessageSquarePlus
-} from 'lucide-react';
+import { MessageSquarePlus } from 'lucide-react';
 import { Group, Panel, Separator, useGroupRef } from 'react-resizable-panels';
 
 import { filterValidNotes } from '@common/midiViewLayout';
@@ -24,7 +19,7 @@ import { PluginBrowserPanel } from '@/components/PluginBrowserPanel';
 import { TimelinePanel } from '@/components/timeline/TimelinePanel';
 import { gridStepBars, parseTimeSignature } from '@/components/timeline/timelineMath';
 import { Button } from '@/components/ui/button';
-import { MelodexLogo } from '@/components/ui/MelodexLogo';
+import { SignInScreen } from '@/components/auth/SignInScreen';
 import { LibraryPanel } from '@/components/LibraryPanel';
 import { MissingAssetsModal } from '@/components/project/MissingAssetsModal';
 import { ProjectBrowserModal } from '@/components/ProjectBrowser';
@@ -952,28 +947,7 @@ export default function App() {
   ]);
 
   if (hasElectronBridge() && !isInitializing && !isAuthenticated) {
-    return (
-      <div className="flex min-h-screen flex-col items-center justify-center bg-[#0a0a0a] text-foreground">
-        <ToastHost />
-        <div className="max-w-md rounded-xl border border-white/10 bg-black/35 px-10 py-12 text-center shadow-2xl backdrop-blur-md">
-          <div className="flex justify-center">
-            <MelodexLogo size={48} className="text-white" />
-          </div>
-          <h1 className="mt-5 font-display text-xl font-semibold tracking-tight text-white">Melodex Studio</h1>
-          <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
-            Sign in with your Melodex account in your browser. After sign-in the site opens this app with a one-time
-            authorization code — never a session token in the URL.
-          </p>
-          <p className="mt-3 text-xs leading-relaxed text-muted-foreground/85">
-            Expected callback:{' '}
-            <code className="rounded bg-white/10 px-1 py-0.5 font-mono text-[10px]">melodex://auth?code=…</code>
-          </p>
-          <Button className="mt-8 h-11 w-full text-[13px] font-medium" type="button" onClick={() => void login()}>
-            Sign in
-          </Button>
-        </div>
-      </div>
-    );
+    return <SignInScreen onSignIn={() => void login()} />;
   }
 
   return (
@@ -1054,7 +1028,13 @@ export default function App() {
             className="flex h-full min-h-0 shrink-0 flex-col overflow-hidden"
             style={{ width: trackSidebarWidth }}
           >
-            <TrackSidebar project={currentProject} onAddTrack={(request) => void addTrack(request)} />
+            <TrackSidebar
+              project={currentProject}
+              onAddTrack={(request) => void addTrack(request)}
+              toolsMode={toolsMode}
+              onToggleChord={() => setToolsMode((prev) => (prev === 'chord' ? null : 'chord'))}
+              onToggleDrum={() => setToolsMode((prev) => (prev === 'drum' ? null : 'drum'))}
+            />
           </div>
           <div
             role="separator"
@@ -1108,54 +1088,19 @@ export default function App() {
                   selectedClipIds={selectedClipIds}
                   currentPlayhead={audioState.currentPlayhead}
                   headerAction={
-                    <div className="flex items-center gap-1.5">
+                    !isCopilotOpen ? (
                       <Button
                         type="button"
                         variant="secondary"
                         size="sm"
-                        onClick={() => useLibraryStore.getState().toggleLibrary()}
-                        title={isLibraryOpen ? 'Close Library' : 'Open Library'}
-                        className={`size-7 rounded-md px-0 ${isLibraryOpen ? 'bg-white/[0.1]' : 'bg-black/20'}`}
+                        onClick={() => setCopilotOpen(true)}
+                        title="Open Copilot"
+                        aria-label="Open Copilot"
+                        className="size-7 rounded-md px-0"
                       >
-                        <Library className={`size-3.5 ${isLibraryOpen ? 'text-accent' : ''}`} />
+                        <MessageSquarePlus className="size-3.5 text-emerald-400" />
                       </Button>
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        size="sm"
-                        onClick={() =>
-                          setToolsMode((prev) => (prev === 'chord' ? null : 'chord'))
-                        }
-                        title="Chord assistant"
-                        className={`size-7 rounded-md px-0 ${toolsMode === 'chord' ? 'bg-white/[0.1]' : 'bg-black/20'}`}
-                      >
-                        <Guitar className={`size-3.5 ${toolsMode === 'chord' ? 'text-accent' : ''}`} />
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        size="sm"
-                        onClick={() =>
-                          setToolsMode((prev) => (prev === 'drum' ? null : 'drum'))
-                        }
-                        title="Drum machine"
-                        className={`size-7 rounded-md px-0 ${toolsMode === 'drum' ? 'bg-white/[0.1]' : 'bg-black/20'}`}
-                      >
-                        <Drum className={`size-3.5 ${toolsMode === 'drum' ? 'text-accent' : ''}`} />
-                      </Button>
-                      {!isCopilotOpen && (
-                        <Button
-                          type="button"
-                          variant="secondary"
-                          size="sm"
-                          onClick={() => setCopilotOpen(true)}
-                          className="h-7 rounded-md border-white/8 bg-black/12 px-2.5 text-[10px] uppercase tracking-[0.14em] text-foreground/88"
-                        >
-                          <MessageSquarePlus className="mr-1 size-3.5 text-emerald-400" />
-                          Copilot
-                        </Button>
-                      )}
-                    </div>
+                    ) : null
                   }
                   isPlaying={audioState.isPlaying}
                   onAddTrack={(request) => void addTrack(request)}

@@ -17,6 +17,7 @@ import type { MusicProject } from '@common/types';
 import { projectBeatsPerBar } from '@/components/timeline/timelineMath';
 import { GridSizeSelector } from '@/components/timeline/GridSizeSelector';
 import { Button } from '@/components/ui/button';
+import { MelodexLogo } from '@/components/ui/MelodexLogo';
 import { audioEngine } from '@/services/audioEngine';
 import { useAppStore } from '@/hooks/useAppStore';
 
@@ -185,8 +186,9 @@ export function TransportBar({
       className="relative z-20 flex h-[52px] shrink-0 items-center gap-3 border-b border-white/[0.07] bg-[var(--studio-chrome,#161618)] px-3"
       style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
     >
-      <div className="min-w-[140px] shrink-0" style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
-        <div className="truncate text-[13px] font-medium text-white/90">{project?.name ?? 'Untitled Project'}</div>
+      <div className="flex min-w-[180px] shrink-0 items-center gap-2.5" style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
+        <MelodexLogo size={28} className="shrink-0" />
+        <div className="min-w-0 truncate text-[13px] font-medium text-white/90">{project?.name ?? 'Untitled Project'}</div>
       </div>
 
       <div

@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { Drum, Folder, Guitar, Library, ListMusic } from 'lucide-react';
 
 import { getInstrumentDefinition } from '../../../audio/instruments/instrumentRegistry';
 import { sortTracksForTimeline } from '@common/timelineRoles';
@@ -6,14 +7,23 @@ import { getTrackClips, shouldDisplayTrack } from '@common/tracks';
 import type { AddTrackRequest, MusicProject, Track, TrackType } from '@common/types';
 import { InstrumentPicker } from '@/components/tracks/InstrumentPicker';
 import { useAppStore } from '@/hooks/useAppStore';
+import { useLibraryStore } from '@/hooks/useLibraryStore';
 import { useTimelineStore } from '@/hooks/useTimelineStore';
 import { RULER_HEIGHT_PX, TRACK_ROW_HEIGHT_PX } from '@/components/timeline/timelineMath';
 
 type SidebarTab = 'tracks' | 'groups';
 
+const SIDEBAR_TABS: { id: SidebarTab; label: string; icon: typeof ListMusic }[] = [
+  { id: 'tracks', label: 'Tracks', icon: ListMusic },
+  { id: 'groups', label: 'Groups', icon: Folder }
+];
+
 interface TrackSidebarProps {
   project: MusicProject | null;
   onAddTrack: (request?: TrackType | AddTrackRequest) => void;
+  toolsMode: 'chord' | 'drum' | null;
+  onToggleChord: () => void;
+  onToggleDrum: () => void;
 }
 
 function dbLabel(db: number | undefined): string {
@@ -155,12 +165,46 @@ function TrackRow({
   );
 }
 
+function SidebarIconButton({
+  label,
+  active,
+  onClick,
+  children
+}: {
+  label: string;
+  active: boolean;
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      title={label}
+      aria-label={label}
+      aria-pressed={active}
+      onClick={onClick}
+      className={`flex size-7 items-center justify-center rounded-md ${
+        active
+          ? 'bg-white/[0.1] text-white'
+          : 'text-white/40 hover:bg-white/[0.05] hover:text-white/70'
+      }`}
+    >
+      {children}
+    </button>
+  );
+}
+
 export function TrackSidebar({
   project,
-  onAddTrack
+  onAddTrack,
+  toolsMode,
+  onToggleChord,
+  onToggleDrum
 }: TrackSidebarProps) {
   const [listTab, setListTab] = useState<SidebarTab>('tracks');
   const scrollRef = useRef<HTMLDivElement>(null);
+  const isLibraryOpen = useLibraryStore((s) => s.isLibraryOpen);
+  const toggleLibrary = useLibraryStore((s) => s.toggleLibrary);
   const selectedTrackId = useTimelineStore((s) => s.selectedTrackId);
   const setSelectedTrack = useTimelineStore((s) => s.setSelectedTrack);
   const scrollY = useTimelineStore((s) => s.scrollY);
@@ -186,19 +230,39 @@ export function TrackSidebar({
 
   return (
     <aside className="flex h-full w-full min-w-0 flex-col bg-[var(--studio-rail,#1a1a1e)]">
-      <div className="flex shrink-0 border-b border-white/[0.07]">
-        {(['tracks', 'groups'] as const).map((tab) => (
-          <button
-            key={tab}
-            type="button"
-            onClick={() => setListTab(tab)}
-            className={`flex-1 px-3 py-2 text-[10px] font-semibold uppercase tracking-[0.16em] ${
-              listTab === tab ? 'border-b-2 border-white/70 text-white' : 'text-white/40'
-            }`}
+      <div className="flex h-9 shrink-0 items-center gap-0.5 border-b border-white/[0.07] px-1.5">
+        {SIDEBAR_TABS.map(({ id, label, icon: Icon }) => (
+          <SidebarIconButton
+            key={id}
+            label={label}
+            active={listTab === id}
+            onClick={() => setListTab(id)}
           >
-            {tab}
-          </button>
+            <Icon className="size-3.5" strokeWidth={1.75} />
+          </SidebarIconButton>
         ))}
+        <div className="mx-0.5 h-4 w-px shrink-0 bg-white/10" />
+        <SidebarIconButton
+          label={isLibraryOpen ? 'Close Library' : 'Open Library'}
+          active={isLibraryOpen}
+          onClick={() => toggleLibrary()}
+        >
+          <Library className={`size-3.5 ${isLibraryOpen ? 'text-accent' : ''}`} strokeWidth={1.75} />
+        </SidebarIconButton>
+        <SidebarIconButton
+          label="Chord assistant"
+          active={toolsMode === 'chord'}
+          onClick={onToggleChord}
+        >
+          <Guitar className={`size-3.5 ${toolsMode === 'chord' ? 'text-accent' : ''}`} strokeWidth={1.75} />
+        </SidebarIconButton>
+        <SidebarIconButton
+          label="Drum machine"
+          active={toolsMode === 'drum'}
+          onClick={onToggleDrum}
+        >
+          <Drum className={`size-3.5 ${toolsMode === 'drum' ? 'text-accent' : ''}`} strokeWidth={1.75} />
+        </SidebarIconButton>
       </div>
 
       <div
