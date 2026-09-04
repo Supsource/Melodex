@@ -24,4 +24,10 @@ describe('ipc surface', () => {
     expect('entitlementsSet' in IPC_CHANNELS).toBe(false);
     expect(Object.values(IPC_CHANNELS).includes('entitlements:set')).toBe(false);
   });
+
+  it('exposes generation control-plane channels', () => {
+    expect(IPC_CHANNELS.generationBegin).toBe('generation:begin');
+    expect(IPC_CHANNELS.generationComplete).toBe('generation:complete');
+    expect(IPC_CHANNELS.generationFail).toBe('generation:fail');
+  });
 });

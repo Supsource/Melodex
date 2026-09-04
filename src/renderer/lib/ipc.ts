@@ -7,6 +7,9 @@ import type {
   AppInfo,
   AuthPublicSession,
   EntitlementSnapshot,
+  CreditBalance,
+  ControlPlaneResult,
+  GenerationJobStart,
   AutosaveRecoveryCandidate,
   CopilotStreamEvent,
   DesktopBridge,
@@ -715,6 +718,20 @@ const fallbackBridge: DesktopBridge = {
     },
     async manageBilling(): Promise<void> {
       return undefined;
+    },
+    async getCredits(): Promise<CreditBalance> {
+      return { available: 0, reserved: 0 };
+    }
+  },
+  controlPlane: {
+    async beginGeneration(): Promise<ControlPlaneResult<GenerationJobStart>> {
+      return { ok: false, status: 503, message: 'Melodex is temporarily unavailable. Try again in a moment.' };
+    },
+    async completeGeneration(): Promise<ControlPlaneResult<GenerationJobStart>> {
+      return { ok: false, status: 503, message: 'Melodex is temporarily unavailable. Try again in a moment.' };
+    },
+    async failGeneration(): Promise<ControlPlaneResult<GenerationJobStart>> {
+      return { ok: false, status: 503, message: 'Melodex is temporarily unavailable. Try again in a moment.' };
     }
   }
 };
@@ -762,7 +779,13 @@ function adaptElectronBridge(bridge: ElectronBridge): DesktopBridge {
     plugins: bridge.plugins ?? fallbackBridge.plugins,
     webSearch: bridge.webSearch,
     auth: bridge.auth ?? fallbackBridge.auth,
-    entitlements: bridge.entitlements ?? fallbackBridge.entitlements
+    entitlements: {
+      get: bridge.entitlements?.get ?? fallbackBridge.entitlements.get,
+      onChanged: bridge.entitlements?.onChanged ?? fallbackBridge.entitlements.onChanged,
+      manageBilling: bridge.entitlements?.manageBilling ?? fallbackBridge.entitlements.manageBilling,
+      getCredits: bridge.entitlements?.getCredits ?? fallbackBridge.entitlements.getCredits
+    },
+    controlPlane: bridge.controlPlane ?? fallbackBridge.controlPlane
   };
 }
 

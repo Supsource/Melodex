@@ -78,6 +78,10 @@ export const IPC_CHANNELS = {
   entitlementsGet: 'entitlements:get',
   entitlementsChanged: 'entitlements:changed',
   billingManage: 'billing:manage',
+  creditsGet: 'credits:get',
+  generationBegin: 'generation:begin',
+  generationComplete: 'generation:complete',
+  generationFail: 'generation:fail',
   pluginScan: 'plugin:scan',
   pluginLoad: 'plugin:load',
   pluginUnload: 'plugin:unload',
@@ -123,6 +127,23 @@ export type EntitlementSnapshot = {
   status: BillingStatus;
   currentPeriodEnd: string | null;
   cancelAtPeriodEnd: boolean;
+  monthlyCredits?: number;
+  creditsAvailable?: number;
+  creditsReserved?: number;
+};
+
+export type CreditBalance = {
+  available: number;
+  reserved: number;
+};
+
+export type ControlPlaneResult<T> =
+  | { ok: true; data: T }
+  | { ok: false; status: number; message: string };
+
+export type GenerationJobStart = {
+  id: string;
+  status: string;
 };
 
 export type MenuAction =
@@ -1003,6 +1024,16 @@ export interface DesktopBridge {
     get: () => Promise<EntitlementSnapshot>;
     onChanged: (listener: (snapshot: EntitlementSnapshot) => void) => () => void;
     manageBilling: () => Promise<void>;
+    getCredits: () => Promise<CreditBalance>;
+  };
+  controlPlane: {
+    beginGeneration: (input: {
+      kind: string;
+      provider?: string;
+      idempotencyKey: string;
+    }) => Promise<ControlPlaneResult<GenerationJobStart>>;
+    completeGeneration: (id: string) => Promise<ControlPlaneResult<GenerationJobStart>>;
+    failGeneration: (id: string, error?: string) => Promise<ControlPlaneResult<GenerationJobStart>>;
   };
 };
 

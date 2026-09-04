@@ -50,6 +50,11 @@ export function AccountSettingsPage({
           <SettingsRow label="Entitled">
             <span className="text-[12px] text-white/70">{entitlement?.entitled ? 'yes' : 'no'}</span>
           </SettingsRow>
+          <SettingsRow label="Credits">
+            <span className="text-[12px] text-white/70">
+              {typeof entitlement?.creditsAvailable === 'number' ? entitlement.creditsAvailable : '—'}
+            </span>
+          </SettingsRow>
           <SettingsRow label="Period ends">
             <span className="text-[12px] text-white/70">
               {entitlement?.currentPeriodEnd

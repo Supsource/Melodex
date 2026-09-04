@@ -29,6 +29,7 @@ CREATE TABLE IF NOT EXISTS public.billing_customers (
 
 ALTER TABLE public.billing_customers ENABLE ROW LEVEL SECURITY;
 
+DROP POLICY IF EXISTS "Users can read own billing customer" ON public.billing_customers;
 CREATE POLICY "Users can read own billing customer"
   ON public.billing_customers FOR SELECT
   TO authenticated
@@ -58,6 +59,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_subscriptions_one_entitling_per_user
 
 ALTER TABLE public.subscriptions ENABLE ROW LEVEL SECURITY;
 
+DROP POLICY IF EXISTS "Users can read own subscriptions" ON public.subscriptions;
 CREATE POLICY "Users can read own subscriptions"
   ON public.subscriptions FOR SELECT
   TO authenticated
@@ -77,6 +79,7 @@ CREATE TABLE IF NOT EXISTS public.user_entitlements (
 
 ALTER TABLE public.user_entitlements ENABLE ROW LEVEL SECURITY;
 
+DROP POLICY IF EXISTS "Users can read own entitlement" ON public.user_entitlements;
 CREATE POLICY "Users can read own entitlement"
   ON public.user_entitlements FOR SELECT
   TO authenticated

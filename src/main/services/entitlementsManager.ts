@@ -1,10 +1,7 @@
 import type { EntitlementSnapshot } from '../../common/types';
-import {
-  authorizationHeaderRecord,
-  clearToken,
-  melodexApiBaseUrl,
-  refreshDesktopSession
-} from './authManager';
+import { authorizationHeaderRecord } from './authManager';
+import { controlGet } from './controlPlaneClient';
+import { parseEntitlementSnapshot } from './controlPlaneMessages';
 
 const FREE_ENTITLEMENT: EntitlementSnapshot = {
   planId: 'free',
@@ -26,34 +23,24 @@ export function clearEntitlementCache(): void {
 }
 
 export async function fetchEntitlements(): Promise<EntitlementSnapshot> {
-  const headers = authorizationHeaderRecord();
-  if (!headers.Authorization) {
+  if (!authorizationHeaderRecord().Authorization) {
     cache = { snapshot: FREE_ENTITLEMENT, fetchedAt: Date.now() };
     return FREE_ENTITLEMENT;
   }
 
-  const request = async (): Promise<Response> =>
-    fetch(`${melodexApiBaseUrl()}/api/me/entitlements`, { headers });
-
-  let response = await request();
-  if (response.status === 401) {
-    const refreshed = await refreshDesktopSession();
-    if (refreshed) {
-      response = await fetch(`${melodexApiBaseUrl()}/api/me/entitlements`, {
-        headers: authorizationHeaderRecord()
-      });
-    } else {
-      await clearToken();
+  const result = await controlGet<unknown>('/v1/me/entitlements');
+  if (!result.ok) {
+    if (result.status === 401) {
       clearEntitlementCache();
       return FREE_ENTITLEMENT;
     }
-  }
-
-  if (!response.ok) {
     return cache?.snapshot ?? FREE_ENTITLEMENT;
   }
 
-  const snapshot = (await response.json()) as EntitlementSnapshot;
+  const snapshot = parseEntitlementSnapshot(result.data);
+  if (!snapshot) {
+    return cache?.snapshot ?? FREE_ENTITLEMENT;
+  }
   cache = { snapshot, fetchedAt: Date.now() };
   return snapshot;
 }

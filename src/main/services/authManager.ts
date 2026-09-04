@@ -1,12 +1,15 @@
 import keytar from 'keytar';
 
 import type { AuthPublicSession, AuthUser } from '../../common/types';
+import { melodexWebBaseUrl } from './melodexUrls';
 
 export {
   deepLinkContainsJwtParam,
   parseMelodexAuthCode,
   parseMelodexAuthCode as parseMelodexAuthUrl
 } from './authDeepLink';
+
+export { melodexControlApiUrl, melodexWebBaseUrl } from './melodexUrls';
 
 export const SERVICE = 'melodex';
 export const ACCOUNT = 'auth_session';
@@ -20,10 +23,6 @@ type StoredSession = {
 
 let memorySession: StoredSession | null = null;
 let pkceVerifier: string | null = null;
-
-function melodexApiUrl(): string {
-  return (process.env.MELODEX_API_URL?.trim() || 'https://melodexstudio.com').replace(/\/+$/, '');
-}
 
 function base64Url(bytes: Uint8Array): string {
   return Buffer.from(bytes).toString('base64url');
@@ -170,7 +169,7 @@ export async function exchangeDesktopCode(code: string): Promise<void> {
   if (!verifier) {
     throw new Error('Missing PKCE verifier');
   }
-  const response = await fetch(`${melodexApiUrl()}/api/auth/desktop/exchange`, {
+  const response = await fetch(`${melodexWebBaseUrl()}/api/auth/desktop/exchange`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ code, code_verifier: verifier })
@@ -188,7 +187,7 @@ export async function refreshDesktopSession(): Promise<boolean> {
   if (!refresh) {
     return false;
   }
-  const response = await fetch(`${melodexApiUrl()}/api/auth/desktop/refresh`, {
+  const response = await fetch(`${melodexWebBaseUrl()}/api/auth/desktop/refresh`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ refresh_token: refresh })
@@ -202,5 +201,5 @@ export async function refreshDesktopSession(): Promise<boolean> {
 }
 
 export function melodexApiBaseUrl(): string {
-  return melodexApiUrl();
+  return melodexWebBaseUrl();
 }

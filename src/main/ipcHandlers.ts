@@ -28,6 +28,9 @@ import {
   type ZipHistoryEntry,
   type AuthPublicSession,
   type EntitlementSnapshot,
+  type CreditBalance,
+  type ControlPlaneResult,
+  type GenerationJobStart,
   type LibrarySample,
   type PluginLoadResult,
   type PluginSlot
@@ -36,7 +39,15 @@ import { createTansenProvider } from '../services/tansen/createTansenProvider';
 import type { TansenProvider } from '../services/tansen/TansenProvider';
 import { beginDesktopLogin, clearToken, getPublicSession, melodexApiBaseUrl } from './services/authManager';
 import {
+  beginGenerationJob,
+  completeGenerationJob,
+  failGenerationJob,
+  fetchCreditBalance,
+  upsertLocalProjectMetadata
+} from './services/controlPlaneClient';
+import {
   clearEntitlementCache,
+  fetchEntitlements,
   getEntitlements
 } from './services/entitlementsManager';
 import { pickAndRegisterSampleFolder, scanLibrarySamples } from './services/libraryService';
@@ -452,6 +463,13 @@ async function handleSaveProject(
     currentProject = await loadProject(targetPath);
 
     emitMissingAssetsIfAny(browserWindow, currentProject);
+
+    void upsertLocalProjectMetadata({
+      localProjectId: currentProject.id,
+      name: currentProject.name,
+      bpm: currentProject.bpm,
+      key: currentProject.key
+    });
 
     const projectMeta: ProjectMeta = {
       id: currentProject.id,
@@ -933,6 +951,12 @@ export function registerIpcHandlers(browserWindow: BrowserWindow): void {
   ipcMain.removeHandler(IPC_CHANNELS.authLogin);
   ipcMain.removeHandler(IPC_CHANNELS.authLogout);
   ipcMain.removeHandler(IPC_CHANNELS.authGetSession);
+  ipcMain.removeHandler(IPC_CHANNELS.entitlementsGet);
+  ipcMain.removeHandler(IPC_CHANNELS.billingManage);
+  ipcMain.removeHandler(IPC_CHANNELS.creditsGet);
+  ipcMain.removeHandler(IPC_CHANNELS.generationBegin);
+  ipcMain.removeHandler(IPC_CHANNELS.generationComplete);
+  ipcMain.removeHandler(IPC_CHANNELS.generationFail);
   ipcMain.removeHandler(IPC_CHANNELS.pluginScan);
   ipcMain.removeHandler(IPC_CHANNELS.pluginLoad);
   ipcMain.removeHandler(IPC_CHANNELS.pluginUnload);
@@ -1207,6 +1231,93 @@ export function registerIpcHandlers(browserWindow: BrowserWindow): void {
   ipcMain.handle(IPC_CHANNELS.authGetSession, async () => getPublicSession());
 
   ipcMain.handle(IPC_CHANNELS.entitlementsGet, async () => getEntitlements(true));
+
+  ipcMain.handle(IPC_CHANNELS.creditsGet, async (): Promise<CreditBalance> => {
+    const balance = await fetchCreditBalance();
+    return balance ?? { available: 0, reserved: 0 };
+  });
+
+  ipcMain.handle(
+    IPC_CHANNELS.generationBegin,
+    async (
+      _event,
+      input: { kind?: string; provider?: string; idempotencyKey?: string }
+    ): Promise<ControlPlaneResult<GenerationJobStart>> => {
+      const kind = typeof input?.kind === 'string' && input.kind.trim().length > 0 ? input.kind.trim() : 'create_song';
+      const idempotencyKey =
+        typeof input?.idempotencyKey === 'string' && input.idempotencyKey.trim().length > 0
+          ? input.idempotencyKey.trim()
+          : crypto.randomUUID();
+      const result = await beginGenerationJob({
+        kind,
+        provider: typeof input?.provider === 'string' ? input.provider : 'local',
+        idempotencyKey
+      });
+      if (!result.ok) {
+        return { ok: false, status: result.status, message: result.message };
+      }
+      const id = typeof result.data?.id === 'string' ? result.data.id : '';
+      if (!id) {
+        return { ok: false, status: 502, message: 'Unable to complete that request.' };
+      }
+      return { ok: true, data: { id, status: typeof result.data.status === 'string' ? result.data.status : 'reserved' } };
+    }
+  );
+
+  ipcMain.handle(
+    IPC_CHANNELS.generationComplete,
+    async (_event, id: string): Promise<ControlPlaneResult<GenerationJobStart>> => {
+      if (typeof id !== 'string' || id.length === 0) {
+        return { ok: false, status: 400, message: 'Unable to complete that request.' };
+      }
+      const result = await completeGenerationJob(id);
+      if (result.ok || result.status === 409) {
+        void fetchEntitlements().then((snapshot) => {
+          for (const win of BrowserWindow.getAllWindows()) {
+            if (!win.isDestroyed()) {
+              win.webContents.send(IPC_CHANNELS.entitlementsChanged, snapshot);
+            }
+          }
+        });
+      }
+      if (!result.ok) {
+        if (result.status === 409) {
+          return { ok: true, data: { id, status: 'completed' } };
+        }
+        return { ok: false, status: result.status, message: result.message };
+      }
+      return {
+        ok: true,
+        data: { id, status: typeof result.data?.status === 'string' ? result.data.status : 'completed' }
+      };
+    }
+  );
+
+  ipcMain.handle(
+    IPC_CHANNELS.generationFail,
+    async (_event, id: string, error?: string): Promise<ControlPlaneResult<GenerationJobStart>> => {
+      if (typeof id !== 'string' || id.length === 0) {
+        return { ok: false, status: 400, message: 'Unable to complete that request.' };
+      }
+      const result = await failGenerationJob(id, typeof error === 'string' && error.length > 0 ? error : 'failed');
+      if (result.ok || result.status === 409) {
+        void fetchEntitlements().then((snapshot) => {
+          for (const win of BrowserWindow.getAllWindows()) {
+            if (!win.isDestroyed()) {
+              win.webContents.send(IPC_CHANNELS.entitlementsChanged, snapshot);
+            }
+          }
+        });
+      }
+      if (!result.ok) {
+        if (result.status === 409) {
+          return { ok: true, data: { id, status: 'failed' } };
+        }
+        return { ok: false, status: result.status, message: result.message };
+      }
+      return { ok: true, data: { id, status: typeof result.data?.status === 'string' ? result.data.status : 'failed' } };
+    }
+  );
 
   ipcMain.handle(IPC_CHANNELS.billingManage, async () => {
     await shell.openExternal(`${melodexApiBaseUrl()}/app/account`);

@@ -63,10 +63,12 @@ $$ LANGUAGE sql SECURITY DEFINER STABLE;
 -- activity_log — admins can read all, anyone can insert (for logging)
 ALTER TABLE activity_log ENABLE ROW LEVEL SECURITY;
 
+DROP POLICY IF EXISTS "Admins can read all activity" ON activity_log;
 CREATE POLICY "Admins can read all activity"
   ON activity_log FOR SELECT
   USING (public.is_admin());
 
+DROP POLICY IF EXISTS "Authenticated users can insert activity" ON activity_log;
 CREATE POLICY "Authenticated users can insert activity"
   ON activity_log FOR INSERT
   TO authenticated
@@ -75,15 +77,18 @@ CREATE POLICY "Authenticated users can insert activity"
 -- service_health — admins can read and update
 ALTER TABLE service_health ENABLE ROW LEVEL SECURITY;
 
+DROP POLICY IF EXISTS "Admins can read service health" ON service_health;
 CREATE POLICY "Admins can read service health"
   ON service_health FOR SELECT
   USING (public.is_admin());
 
+DROP POLICY IF EXISTS "Admins can update service health" ON service_health;
 CREATE POLICY "Admins can update service health"
   ON service_health FOR UPDATE
   USING (public.is_admin())
   WITH CHECK (public.is_admin());
 
+DROP POLICY IF EXISTS "Admins can insert service health" ON service_health;
 CREATE POLICY "Admins can insert service health"
   ON service_health FOR INSERT
   TO authenticated
@@ -114,10 +119,7 @@ RETURNS JSONB AS $$
     ),
     'plan_distribution', (
       SELECT coalesce(
-        jsonb_object_agg(
-          coalesce(raw_user_meta_data->>'plan', 'free'),
-          cnt
-        ),
+        jsonb_object_agg(sub.plan, sub.cnt),
         '{}'::jsonb
       )
       FROM (
@@ -125,7 +127,7 @@ RETURNS JSONB AS $$
           coalesce(raw_user_meta_data->>'plan', 'free') AS plan,
           count(*) AS cnt
         FROM auth.users
-        GROUP BY plan
+        GROUP BY 1
       ) sub
     ),
     'signups_by_day', (

@@ -17,6 +17,9 @@ export type EntitlementSnapshot = {
   status: BillingStatus;
   currentPeriodEnd: string | null;
   cancelAtPeriodEnd: boolean;
+  monthlyCredits?: number;
+  creditsAvailable?: number;
+  creditsReserved?: number;
 };
 
 export const FREE_ENTITLEMENT: EntitlementSnapshot = {
