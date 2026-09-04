@@ -26,3 +26,14 @@ export { Compare1, Compare } from "./compare-1";
 export { Integrations } from "./integrations-5";
 export { Tabs, TabsList, TabsTrigger, TabsContent } from "./tabs";
 export { ScrollArea, ScrollBar } from "./scroll-area";
+export {
+  Navbar as ResizableNavbar,
+  NavBody,
+  NavItems,
+  MobileNav,
+  NavbarLogo,
+  NavbarButton,
+  MobileNavHeader,
+  MobileNavToggle,
+  MobileNavMenu,
+} from "./resizable-navbar";
