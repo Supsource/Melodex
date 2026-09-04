@@ -19,6 +19,7 @@ import {
 
 const navItems = [
   { name: "Product", link: "/product" },
+  { name: "Download", link: "/download" },
   { name: "Changelogs", link: "/changelogs" },
   { name: "Pricing", link: "/pricing" },
   { name: "Blog", link: "/blog" },

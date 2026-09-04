@@ -262,7 +262,7 @@ export function ProductTour() {
           Download Melodex Studio
         </h2>
         <p className="mx-auto mt-4 max-w-md text-[18px] leading-[1.44] text-[#5d6c7b]">
-          macOS, Windows, and Linux. Finish here, or take the stems into
+          macOS and Windows. Finish here, or take the stems into
           whatever you already use.
         </p>
         <div className="mt-8 flex flex-wrap items-center justify-center gap-3">

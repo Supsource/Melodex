@@ -20,7 +20,7 @@ const shortcuts = [
   {
     href: "/download",
     label: "Download Studio",
-    description: "Install Melodex on macOS, Windows, or Linux.",
+    description: "Install Melodex on macOS or Windows.",
     icon: Download,
   },
   {

@@ -12,7 +12,7 @@ Marketing site for **Melodex Studio** — an AI-native composition environment f
 |-------|-------------|
 | `/` | Landing page with animated hero and site footer |
 | `/pricing` | Hobby, Creator, and Label plans with monthly/annual billing toggle |
-| `/download` | Platform downloads for macOS, Windows, and Linux |
+| `/download` | Platform downloads for macOS and Windows |
 | `/login` | Sign in / sign up with Google OAuth or email |
 | `/app` | Authenticated dashboard (requires login) |
 | `/app/account` | Profile and account details |
@@ -26,7 +26,7 @@ Marketing site for **Melodex Studio** — an AI-native composition environment f
 - **Styling:** Tailwind CSS v4 with custom Melodex design tokens
 - **UI:** shadcn-style primitives (`Button`, `Separator`) on Radix UI
 - **Animation:** Framer Motion
-- **Icons:** Lucide React, `@aliimam/logos`, inline SVGs (Windows, Linux)
+- **Icons:** Lucide React, `@aliimam/logos`, inline SVGs (Windows)
 
 ## Getting Started
 

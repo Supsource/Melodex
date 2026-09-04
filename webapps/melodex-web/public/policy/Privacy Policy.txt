@@ -37,7 +37,7 @@ Communications
 
 Device & Technical Information
 
-- Operating system (e.g., Windows, macOS, Linux).
+- Operating system (e.g., Windows, macOS).
 - Application version.
 - Device type and hardware configuration relevant to audio performance.
 
