@@ -11,6 +11,7 @@ import {
   loadStoredToken,
   parseMelodexAuthCode
 } from '../src/main/services/authManager';
+import { runtimeControlApiUrl } from '../src/main/services/controlPlaneClient';
 import { fetchEntitlements } from '../src/main/services/entitlementsManager';
 import { createAppMenu } from '../src/main/menu';
 import { registerExportFileHandler, registerExportFfmpegJobHandler, configureExportService } from '../src/services/exportService';
@@ -21,6 +22,7 @@ const envPath = app.isPackaged
 
 dotenv.config({ path: envPath });
 
+console.log('Control API:', runtimeControlApiUrl());
 console.log('Gemini key loaded:', !!process.env.GEMINI_API_KEY);
 
 if (!process.env.GEMINI_API_KEY) {
