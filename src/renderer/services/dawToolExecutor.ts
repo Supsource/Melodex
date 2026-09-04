@@ -16,8 +16,9 @@ import {
   deleteSectionFromProject,
   setTrackMixerInProject,
   removeTrackFromProject,
-  setTrackEffectsInProject,
+  setTrackEffectsInProject
 } from '../../services/projectMutation';
+import { replaceClipNotesInProject } from '../../common/replaceClipNotes';
 
 export interface DawToolContext {
   getProject: () => MusicProject | null;
@@ -397,6 +398,21 @@ export async function executeDawTool(
         { historyLabel: `Delete ${clipIds.length} clips`, statusLine: 'Clips deleted.' }
       );
       return `Deleted ${clipIds.length} clip(s).`;
+    }
+    case 'replaceClipNotes': {
+      const project = ctx.getProject();
+      if (!project) return 'No project loaded.';
+      const trackId = String(input.trackId ?? '');
+      const clipId = String(input.clipId ?? '');
+      const applied = replaceClipNotesInProject(project, trackId, clipId, input.notes);
+      if (!applied.ok) {
+        return applied.error;
+      }
+      await ctx.updateProject(() => applied.project, {
+        historyLabel: 'Replace clip notes',
+        statusLine: 'Clip notes updated.'
+      });
+      return `Replaced notes on clip ${clipId}.`;
     }
     case 'addSection': {
       const sectionType = String(input.type ?? 'verse') as ArrangementSection;
