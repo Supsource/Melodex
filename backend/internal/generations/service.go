@@ -1,0 +1,245 @@
+package generations
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/Supsource/Melodex/backend/internal/billing"
+	"github.com/Supsource/Melodex/backend/internal/credits"
+	"github.com/Supsource/Melodex/backend/internal/store"
+)
+
+const (
+	StatusPending   = "pending"
+	StatusReserved  = "reserved"
+	StatusRunning   = "running"
+	StatusCompleted = "completed"
+	StatusFailed    = "failed"
+)
+
+type Provider interface {
+	Generate(ctx context.Context, job store.GenerationJob) error
+}
+
+type RemoteResult struct {
+	Document json.RawMessage `json:"document,omitempty"`
+}
+
+type Service struct {
+	db      store.Store
+	credits *credits.Service
+	billing *billing.Service
+	remote  Provider
+	now     func() time.Time
+}
+
+func New(db store.Store, creditsSvc *credits.Service, billingSvc *billing.Service, remote Provider) *Service {
+	return &Service{db: db, credits: creditsSvc, billing: billingSvc, remote: remote, now: time.Now}
+}
+
+type CreateInput struct {
+	UserID         uuid.UUID
+	Kind           string
+	Provider       string
+	RequestHash    string
+	ProjectID      *uuid.UUID
+	IdempotencyKey string
+}
+
+type CreateResult struct {
+	Job      store.GenerationJob
+	Document json.RawMessage `json:"document,omitempty"`
+}
+
+func (s *Service) Create(ctx context.Context, in CreateInput) (CreateResult, error) {
+	if in.Kind == "" {
+		in.Kind = "create_song"
+	}
+	if in.Provider == "" {
+		in.Provider = "local"
+	}
+	if in.Provider != "local" && in.Provider != "remote" {
+		return CreateResult{}, fmt.Errorf("invalid provider")
+	}
+
+	if in.IdempotencyKey != "" {
+		existing, err := s.db.GenerationByIdempotency(ctx, in.UserID, in.IdempotencyKey)
+		if err != nil {
+			return CreateResult{}, err
+		}
+		if existing != nil {
+			return CreateResult{Job: *existing}, nil
+		}
+	}
+
+	ent, err := s.billing.EffectiveEntitlement(ctx, in.UserID)
+	if err != nil {
+		return CreateResult{}, err
+	}
+	if !ent.Entitled {
+		return CreateResult{}, errNotEntitled
+	}
+
+	job := store.GenerationJob{
+		ID:             uuid.New(),
+		UserID:         in.UserID,
+		ProjectID:      in.ProjectID,
+		Kind:           in.Kind,
+		Status:         StatusReserved,
+		Provider:       in.Provider,
+		CreditCost:     1,
+		IdempotencyKey: in.IdempotencyKey,
+		RequestHash:    in.RequestHash,
+	}
+
+	err = s.db.WithTx(ctx, func(ctx context.Context) error {
+		if err := s.db.EnsureUser(ctx, in.UserID); err != nil {
+			return err
+		}
+		if err := s.db.EnsureCreditAccount(ctx, in.UserID); err != nil {
+			return err
+		}
+		if err := s.db.InsertGeneration(ctx, job); err != nil {
+			if errors.Is(err, store.ErrConflict) && in.IdempotencyKey != "" {
+				return err
+			}
+			return err
+		}
+		return s.credits.Reserve(ctx, in.UserID, job.ID, "reserve:"+job.ID.String())
+	})
+	if err != nil {
+		if in.IdempotencyKey != "" {
+			if existing, e2 := s.db.GenerationByIdempotency(ctx, in.UserID, in.IdempotencyKey); e2 == nil && existing != nil {
+				return CreateResult{Job: *existing}, nil
+			}
+		}
+		return CreateResult{}, err
+	}
+
+	if in.Provider == "remote" {
+		return s.runRemote(ctx, job)
+	}
+	created, err := s.db.GetGeneration(ctx, job.ID)
+	if err != nil {
+		return CreateResult{Job: job}, nil
+	}
+	return CreateResult{Job: created}, nil
+}
+
+func (s *Service) runRemote(ctx context.Context, job store.GenerationJob) (CreateResult, error) {
+	now := s.now().UTC()
+	job.Status = StatusRunning
+	job.StartedAt = &now
+	if err := s.db.UpdateGeneration(ctx, job); err != nil {
+		return CreateResult{}, err
+	}
+	if s.remote == nil {
+		_ = s.Fail(ctx, job.UserID, job.ID, "provider_unconfigured")
+		failed, _ := s.db.GetGeneration(ctx, job.ID)
+		return CreateResult{Job: failed}, fmt.Errorf("remote generation is not configured")
+	}
+	if err := s.remote.Generate(ctx, job); err != nil {
+		_ = s.Fail(ctx, job.UserID, job.ID, "provider_failed")
+		failed, _ := s.db.GetGeneration(ctx, job.ID)
+		return CreateResult{Job: failed}, err
+	}
+	if err := s.Complete(ctx, job.UserID, job.ID); err != nil {
+		return CreateResult{}, err
+	}
+	done, err := s.db.GetGeneration(ctx, job.ID)
+	return CreateResult{Job: done}, err
+}
+
+func (s *Service) Get(ctx context.Context, userID, id uuid.UUID) (store.GenerationJob, error) {
+	job, err := s.db.GetGeneration(ctx, id)
+	if err != nil {
+		return store.GenerationJob{}, err
+	}
+	if job.UserID != userID {
+		return store.GenerationJob{}, store.ErrForbidden
+	}
+	return job, nil
+}
+
+func (s *Service) Complete(ctx context.Context, userID, id uuid.UUID) error {
+	return s.db.WithTx(ctx, func(ctx context.Context) error {
+		job, err := s.db.GetGeneration(ctx, id)
+		if err != nil {
+			return err
+		}
+		if job.UserID != userID {
+			return store.ErrForbidden
+		}
+		if job.Status == StatusCompleted {
+			return nil
+		}
+		if job.Status != StatusReserved && job.Status != StatusRunning {
+			return store.ErrInvalidTransition
+		}
+		now := s.now().UTC()
+		job.Status = StatusCompleted
+		job.FinishedAt = &now
+		if err := s.db.UpdateGeneration(ctx, job); err != nil {
+			return err
+		}
+		if err := s.credits.Commit(ctx, userID, job.ID, "commit:"+job.ID.String()); err != nil {
+			return err
+		}
+		return s.db.InsertUsage(ctx, store.UsageEvent{
+			UserID:          userID,
+			Kind:            "ai_generate",
+			Units:           1,
+			GenerationJobID: &job.ID,
+			Metadata:        json.RawMessage(`{"status":"completed"}`),
+		})
+	})
+}
+
+func (s *Service) Fail(ctx context.Context, userID, id uuid.UUID, errorCode string) error {
+	return s.db.WithTx(ctx, func(ctx context.Context) error {
+		job, err := s.db.GetGeneration(ctx, id)
+		if err != nil {
+			return err
+		}
+		if job.UserID != userID {
+			return store.ErrForbidden
+		}
+		if job.Status == StatusFailed {
+			return nil
+		}
+		if job.Status == StatusCompleted {
+			return store.ErrInvalidTransition
+		}
+		if job.Status != StatusReserved && job.Status != StatusRunning && job.Status != StatusPending {
+			return store.ErrInvalidTransition
+		}
+		now := s.now().UTC()
+		job.Status = StatusFailed
+		job.ErrorCode = errorCode
+		job.FinishedAt = &now
+		if err := s.db.UpdateGeneration(ctx, job); err != nil {
+			return err
+		}
+		if err := s.credits.Release(ctx, userID, job.ID, "release:"+job.ID.String()); err != nil {
+			return err
+		}
+		return s.db.InsertUsage(ctx, store.UsageEvent{
+			UserID:          userID,
+			Kind:            "ai_generate",
+			Units:           1,
+			GenerationJobID: &job.ID,
+			Metadata:        json.RawMessage(`{"status":"failed"}`),
+		})
+	})
+}
+
+var errNotEntitled = errors.New("not entitled")
+
+func NotEntitled(err error) bool {
+	return errors.Is(err, errNotEntitled)
+}
