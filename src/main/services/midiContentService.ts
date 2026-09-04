@@ -118,7 +118,7 @@ function fetchImpl(runtime: MidiContentRuntime): typeof fetch {
 }
 
 function apiBase(runtime: MidiContentRuntime): string {
-  return (runtime.apiBaseUrl ?? process.env.MELODEX_API_URL?.trim() ?? 'https://melodexstudio.com').replace(
+  return (runtime.apiBaseUrl ?? process.env.MELODEX_WEB_URL?.trim() ?? 'https://melodexstudio.com').replace(
     /\/+$/,
     ''
   );
