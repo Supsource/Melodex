@@ -7,14 +7,6 @@ import { MusicalAttachmentChip } from '@/components/copilot/MusicalAttachmentChi
 import { CopilotComposer } from '@/components/CopilotComposer';
 import { useAppStore } from '@/hooks/useAppStore';
 
-const SUGGESTED_PROMPTS = [
-  'Add bass to the verse',
-  'Make the chorus more energetic',
-  'Generate chord progression in C major',
-  'Create a chill lo-fi beat',
-  'Make the chorus more intense'
-];
-
 interface AiChatPanelProps {
   draft: string;
   generationStage: GenerationStage;
@@ -69,11 +61,14 @@ function renderInlineBold(text: string): ReactNode {
   });
 }
 
-function projectIsEffectivelyEmpty(project: MusicProject | null): boolean {
-  if (!project) {
-    return true;
+function isLegacyCopilotWelcome(message: ChatMessage): boolean {
+  if (message.role !== 'assistant') {
+    return false;
   }
-  return project.tracks.length === 0;
+  return (
+    message.content.startsWith('Welcome to Melodex Studio') ||
+    message.content.startsWith('Fresh canvas ready.')
+  );
 }
 
 export function AiChatPanel({
@@ -83,7 +78,7 @@ export function AiChatPanel({
   isGenerating,
   lastAIResponse,
   messages,
-  currentProject,
+  currentProject: _currentProject,
   onDraftChange,
   onClose,
   onRegenerate,
@@ -93,8 +88,8 @@ export function AiChatPanel({
 }: AiChatPanelProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
+  const visibleMessages = messages.filter((message) => !isLegacyCopilotWelcome(message));
   const providerLabel = lastAIResponse?.provider?.toUpperCase() ?? 'AUTO';
-  const showChips = projectIsEffectivelyEmpty(currentProject) && !isGenerating;
 
   const copilotStreamText = useAppStore((s) => s.copilotStreamText);
   const copilotAwaitingFirstToken = useAppStore((s) => s.copilotAwaitingFirstToken);
@@ -107,16 +102,16 @@ export function AiChatPanel({
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-[#141414]">
-      <div className="flex h-10 shrink-0 items-center justify-between border-b border-white/[0.06] px-3">
+      <div className="studio-panel-header justify-between px-3">
         <div className="flex min-w-0 items-center gap-2">
           <Sparkles className="size-3.5 shrink-0 text-white/40" aria-hidden />
-          <div className="min-w-0 truncate text-[13px] font-medium text-white/85">
+          <div className="min-w-0 truncate text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
             {_projectName?.trim() || 'Copilot'}
           </div>
         </div>
         <button
           type="button"
-          className="flex size-7 items-center justify-center rounded-md text-white/45 hover:bg-white/[0.06] hover:text-white/80"
+          className="flex size-7 items-center justify-center rounded-none text-white/45 hover:bg-white/[0.06] hover:text-white/80"
           onClick={onClose}
           aria-label="Close Copilot panel"
         >
@@ -126,20 +121,15 @@ export function AiChatPanel({
 
       {(copilotToolsWorking || copilotAwaitingFirstToken) && isGenerating ? (
         <div className="h-0.5 w-full overflow-hidden bg-white/[0.06]">
-          <div className="h-full w-full animate-pulse bg-sky-400/70" />
+          <div className="h-full w-full animate-pulse bg-white/35" />
         </div>
       ) : null}
 
       <div ref={scrollRef} className="min-h-0 flex-1 space-y-6 overflow-y-auto px-4 py-5">
-        {messages.length === 0 && !isGenerating ? (
-          <div className="px-1 text-[13px] leading-relaxed text-white/45">
-            Ask for arrangement changes, new parts, or mix tweaks. Melodex can edit the project for you.
-          </div>
-        ) : null}
-        {messages.map((message) => (
+        {visibleMessages.map((message) => (
           <div key={message.id} className="w-full">
             {message.role === 'user' ? (
-              <div className="ml-6 rounded-2xl bg-white/[0.06] px-3.5 py-2.5 text-[13px] leading-relaxed text-white/90">
+              <div className="ml-6 rounded-none bg-white/[0.06] px-3.5 py-2.5 text-[13px] leading-relaxed text-white/90">
                 {message.musicalAttachments && message.musicalAttachments.length > 0 ? (
                   <div className="mb-2 flex flex-wrap gap-1">
                     {message.musicalAttachments.map((attachment, index) => (
@@ -325,21 +315,6 @@ export function AiChatPanel({
       </div>
 
       <div className="shrink-0 pt-1">
-        {showChips ? (
-          <div className="mb-2 flex flex-wrap gap-1.5 px-4">
-            {SUGGESTED_PROMPTS.map((label) => (
-              <button
-                key={label}
-                type="button"
-                disabled={isBusy}
-                onClick={() => void onRetryPrompt(label)}
-                className="rounded-full border border-white/[0.08] bg-white/[0.04] px-2.5 py-1 text-left text-[12px] text-white/60 transition-colors hover:border-white/16 hover:bg-white/[0.07] hover:text-white/85 disabled:opacity-40"
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-        ) : null}
         <CopilotComposer
           draft={draft}
           isBusy={isBusy}
