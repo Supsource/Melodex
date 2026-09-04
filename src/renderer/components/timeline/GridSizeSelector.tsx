@@ -2,8 +2,9 @@ import { ChevronDown, Grid3X3 } from 'lucide-react';
 
 import { useTimelineStore, GRID_SIZE_OPTIONS } from '@/hooks/useTimelineStore';
 import { Button } from '@/components/ui/button';
+import { cn } from '@/lib/utils';
 
-export function GridSizeSelector() {
+export function GridSizeSelector({ className }: { className?: string }) {
   const gridSize = useTimelineStore((s) => s.gridSize);
   const setGridSize = useTimelineStore((s) => s.setGridSize);
 
@@ -24,7 +25,10 @@ export function GridSizeSelector() {
       variant="secondary"
       size="sm"
       onClick={handleCycle}
-      className="h-5 gap-1 rounded-[4px] border border-white/6 bg-black/12 px-2 text-[9px] uppercase tracking-[0.12em] text-foreground/70 hover:bg-white/[0.06]"
+      className={cn(
+        'h-5 gap-1 rounded-none border border-white/6 bg-black/12 px-2 text-[9px] uppercase tracking-[0.12em] text-foreground/70 hover:bg-white/[0.06]',
+        className
+      )}
       title="Click to cycle grid snap size"
     >
       <Grid3X3 className="size-2.5" />
