@@ -95,7 +95,7 @@ function CompactMeter() {
     return () => cancelAnimationFrame(id);
   }, []);
 
-  return <canvas ref={canvasRef} width={72} height={14} className="rounded-sm border border-white/10 bg-black/40" />;
+  return <canvas ref={canvasRef} width={72} height={14} className="rounded-none border border-white/10 bg-black/40" />;
 }
 
 function TransportField({
@@ -106,8 +106,10 @@ function TransportField({
   children: React.ReactNode;
 }) {
   return (
-    <label className="flex min-w-0 flex-col gap-0.5">
-      <span className="text-[8px] font-medium uppercase tracking-[0.16em] text-muted-foreground/80">{label}</span>
+    <label className="flex h-7 min-w-0 items-center gap-1.5">
+      <span className="shrink-0 text-[8px] font-medium uppercase leading-none tracking-[0.16em] text-white/40">
+        {label}
+      </span>
       {children}
     </label>
   );
@@ -181,21 +183,26 @@ export function TransportBar({
     });
   };
 
+  const isMac =
+    typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
+
   return (
     <header
-      className="relative z-20 flex h-[52px] shrink-0 items-center gap-3 border-b border-white/[0.07] bg-[var(--studio-chrome,#161618)] px-3"
+      className={`relative z-20 flex h-[var(--studio-chrome-h)] shrink-0 items-center gap-2 overflow-hidden border-b border-[var(--panel-divider)] bg-[var(--studio-chrome,#161618)] pr-2 ${
+        isMac ? 'pl-[72px]' : 'pl-2'
+      }`}
       style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
     >
-      <div className="flex min-w-[180px] shrink-0 items-center gap-2.5" style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
-        <MelodexLogo size={28} className="shrink-0" />
-        <div className="min-w-0 truncate text-[13px] font-medium text-white/90">{project?.name ?? 'Untitled Project'}</div>
+      <div className="flex min-w-[180px] shrink-0 items-center gap-2" style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}>
+        <MelodexLogo size={20} className="shrink-0" />
+        <div className="min-w-0 truncate text-[12px] font-medium text-white/90">{project?.name ?? 'Untitled Project'}</div>
       </div>
 
       <div
-        className="flex min-w-0 flex-1 items-center justify-center gap-3"
+        className="flex min-w-0 flex-1 items-center justify-center gap-2"
         style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
       >
-        <div className="flex items-center gap-1 rounded-md border border-white/[0.07] bg-black/25 p-1">
+        <div className="flex h-7 items-center gap-px border border-white/[0.07] bg-black/25">
           <Button
             variant="secondary"
             size="sm"
@@ -203,9 +210,9 @@ export function TransportBar({
             disabled={!project || isBusy || (!isPlaying && !canPlay)}
             aria-label={isPlaying ? 'Pause' : 'Play'}
             title={playbackHint ?? (isPlaying ? 'Pause' : 'Play')}
-            className={`size-8 rounded-md px-0 ${
+            className={`size-7 rounded-none px-0 ${
               isPlaying
-                ? 'border-emerald-500/30 bg-emerald-500/15 text-emerald-300'
+                ? 'border-white/20 bg-white/[0.08] text-white'
                 : 'border-white/8 bg-black/20 text-foreground/90'
             }`}
           >
@@ -218,7 +225,7 @@ export function TransportBar({
             disabled={!project}
             title="Stop"
             aria-label="Stop"
-            className="size-8 rounded-md border-white/8 bg-black/20 px-0 text-red-300/90"
+            className="size-7 rounded-none border-white/8 bg-black/20 px-0 text-red-300/90"
           >
             <Square className="size-3 fill-current" />
           </Button>
@@ -228,7 +235,7 @@ export function TransportBar({
             onClick={onRecord}
             title={isRecording ? 'Stop recording' : 'Record MIDI'}
             aria-label="Record"
-            className={`size-8 rounded-md px-0 ${
+            className={`size-7 rounded-none px-0 ${
               isRecording
                 ? 'border-red-400/60 bg-red-500/40 text-white'
                 : 'border-[#d46d6d]/25 bg-[#d46d6d]/10 text-[#f0b0b0]'
@@ -239,18 +246,18 @@ export function TransportBar({
         </div>
 
         <div
-          className="min-w-[7.25rem] rounded-md border border-white/[0.08] bg-black/35 px-2.5 py-1 text-center"
+          className="flex h-7 min-w-[7.25rem] items-center gap-1.5 border border-white/[0.08] bg-black/35 px-2"
           title="Elapsed time at the playhead / total song length"
         >
-          <div className="text-[7px] font-medium uppercase tracking-[0.16em] text-white/35">Time</div>
-          <div className="font-mono text-[13px] font-light leading-none tabular-nums text-white/88">
+          <span className="text-[8px] font-medium uppercase leading-none tracking-[0.16em] text-white/40">Time</span>
+          <div className="font-mono text-[12px] font-light leading-none tabular-nums text-white/88">
             {elapsedClock}
             <span className="text-white/30"> / </span>
             <span className="text-white/55">{lengthClock}</span>
           </div>
         </div>
 
-        <div className="flex items-end gap-2.5 rounded-md border border-white/[0.07] bg-black/20 px-2.5 py-1.5">
+        <div className="flex h-7 items-center gap-2 border border-white/[0.07] bg-black/20 px-2">
           <TransportField label="Tempo">
             <input
               value={bpmDraft}
@@ -262,7 +269,7 @@ export function TransportBar({
                 }
               }}
               disabled={!project}
-              className="w-[58px] rounded border border-white/10 bg-black/30 px-1.5 py-0.5 font-mono text-[12px] tabular-nums text-white/90 outline-none focus:border-white/25"
+              className="w-[58px] rounded-none border border-white/10 bg-black/30 px-1.5 py-0 font-mono text-[12px] leading-7 tabular-nums text-white/90 outline-none focus:border-white/25"
             />
           </TransportField>
           <TransportField label="Time">
@@ -276,7 +283,7 @@ export function TransportBar({
                   statusLine: `Time signature: ${timeSignature}`
                 });
               }}
-              className="rounded border border-white/10 bg-black/30 px-1.5 py-0.5 font-mono text-[12px] text-white/90 outline-none focus:border-white/25"
+              className="h-7 rounded-none border border-white/10 bg-black/30 px-1.5 font-mono text-[12px] text-white/90 outline-none focus:border-white/25"
             >
               {TIME_SIGNATURE_OPTIONS.map((sig) => (
                 <option key={sig} value={sig}>
@@ -296,7 +303,7 @@ export function TransportBar({
                   statusLine: `Key: ${key}`
                 });
               }}
-              className="max-w-[88px] rounded border border-white/10 bg-black/30 px-1.5 py-0.5 text-[12px] text-white/90 outline-none focus:border-white/25"
+              className="h-7 max-w-[88px] rounded-none border border-white/10 bg-black/30 px-1.5 text-[12px] text-white/90 outline-none focus:border-white/25"
               title={project?.key ?? 'C Major'}
             >
               {!KEY_OPTIONS.includes(project?.key ?? '') && project?.key ? (
@@ -311,12 +318,12 @@ export function TransportBar({
           </TransportField>
         </div>
 
-        <div className="hidden items-center gap-1.5 lg:flex">
+        <div className="hidden h-7 items-center gap-1.5 lg:flex">
           <Button
             variant="secondary"
             size="sm"
             title="Link (coming soon)"
-            className="h-7 rounded-md border-white/8 bg-black/20 px-2 text-[10px] uppercase tracking-[0.12em] text-foreground/70"
+            className="h-7 rounded-none border-white/8 bg-black/20 px-2 text-[10px] uppercase tracking-[0.12em] text-foreground/70"
           >
             <Link2 className="mr-1 size-3" />
             Link
@@ -326,7 +333,7 @@ export function TransportBar({
             size="sm"
             onClick={onToggleMetronome}
             title={isMetronomeOn ? 'Metronome On' : 'Metronome Off'}
-            className={`h-7 rounded-md border-white/8 px-2 text-[10px] uppercase tracking-[0.12em] ${
+            className={`h-7 rounded-none border-white/8 px-2 text-[10px] uppercase tracking-[0.12em] ${
               isMetronomeOn ? 'bg-white/[0.12] text-white' : 'bg-black/20 text-foreground/70'
             }`}
           >
@@ -338,28 +345,30 @@ export function TransportBar({
             size="sm"
             onClick={onToggleCountIn}
             title={isCountInOn ? 'Count-in On' : 'Count-in Off'}
-            className={`h-7 rounded-md border-white/8 px-2 text-[10px] uppercase tracking-[0.12em] ${
+            className={`h-7 rounded-none border-white/8 px-2 text-[10px] uppercase tracking-[0.12em] ${
               isCountInOn ? 'bg-white/[0.12] text-white' : 'bg-black/20 text-foreground/70'
             }`}
           >
             <Timer className="mr-1 size-3" />
             Count
           </Button>
-          <GridSizeSelector />
+          <GridSizeSelector className="h-7 rounded-none" />
         </div>
       </div>
 
       <div
-        className="flex shrink-0 items-center gap-2"
+        className="flex shrink-0 items-center gap-1.5"
         style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
       >
-        <CompactMeter />
+        <div className="flex h-7 items-center">
+          <CompactMeter />
+        </div>
         <Button
           variant="secondary"
           size="sm"
           onClick={onExport}
           disabled={!project || isBusy}
-          className="h-8 rounded-md border-white/8 bg-black/20 px-3 text-[11px] text-foreground/90"
+          className="h-7 rounded-none border-white/8 bg-black/20 px-2.5 text-[11px] text-foreground/90"
         >
           <Download className="mr-1.5 size-3.5" />
           Export
@@ -370,7 +379,7 @@ export function TransportBar({
           onClick={onOpenSettings}
           title="Settings"
           aria-label="Settings"
-          className={`size-8 rounded-md border-white/8 px-0 ${
+          className={`size-7 rounded-none border-white/8 px-0 ${
             settingsOpen ? 'bg-white/[0.1]' : 'bg-black/20'
           }`}
         >
