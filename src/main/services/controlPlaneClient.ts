@@ -1,3 +1,5 @@
+import { app } from 'electron';
+
 import type { CreditBalance } from '../../common/types';
 import {
   authorizationHeaderRecord,
@@ -6,6 +8,11 @@ import {
 } from './authManager';
 import { userFacingControlMessage } from './controlPlaneMessages';
 import { melodexControlApiUrl } from './melodexUrls';
+
+/** Single runtime URL used by fetches and the main-process diagnostic. */
+export function runtimeControlApiUrl(): string {
+  return melodexControlApiUrl(process.env, { packaged: app.isPackaged });
+}
 
 export type ControlRequestResult<T> =
   | { ok: true; status: number; data: T }
@@ -20,7 +27,7 @@ async function authorizedFetch(path: string, init: RequestInit = {}): Promise<Re
     ...(init.headers as Record<string, string> | undefined)
   };
   const request = () =>
-    fetch(`${melodexControlApiUrl()}${path}`, {
+    fetch(`${runtimeControlApiUrl()}${path}`, {
       ...init,
       headers
     });
@@ -34,7 +41,7 @@ async function authorizedFetch(path: string, init: RequestInit = {}): Promise<Re
         ...authorizationHeaderRecord(),
         ...(init.headers as Record<string, string> | undefined)
       };
-      response = await fetch(`${melodexControlApiUrl()}${path}`, {
+      response = await fetch(`${runtimeControlApiUrl()}${path}`, {
         ...init,
         headers: retryHeaders
       });

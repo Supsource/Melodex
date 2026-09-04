@@ -8,9 +8,43 @@ import { melodexControlApiUrl, melodexWebBaseUrl } from '../src/main/services/me
 import { isBillableAiRoute } from '../src/common/billableRoutes';
 
 describe('control-plane URLs', () => {
-  it('defaults Go API to local :18080 and website to melodexstudio.com', () => {
-    expect(melodexControlApiUrl({})).toBe('http://127.0.0.1:18080');
+  it('unpackaged + no env → local :18080; website defaults to melodexstudio.com', () => {
+    expect(melodexControlApiUrl({}, { packaged: false })).toBe('http://127.0.0.1:18080');
     expect(melodexWebBaseUrl({})).toBe('https://melodexstudio.com');
+  });
+
+  it('unpackaged + non-loopback env → supplied URL', () => {
+    expect(
+      melodexControlApiUrl(
+        { MELODEX_API_URL: 'https://api.example.test/' },
+        { packaged: false }
+      )
+    ).toBe('https://api.example.test');
+  });
+
+  it('packaged + no env → production API', () => {
+    expect(melodexControlApiUrl({}, { packaged: true })).toBe('https://api.melodexstudio.com');
+  });
+
+  it('packaged + localhost → production API', () => {
+    expect(
+      melodexControlApiUrl({ MELODEX_API_URL: 'http://localhost:18080' }, { packaged: true })
+    ).toBe('https://api.melodexstudio.com');
+  });
+
+  it('packaged + 127.0.0.1 → production API', () => {
+    expect(
+      melodexControlApiUrl({ MELODEX_API_URL: 'http://127.0.0.1:18080/' }, { packaged: true })
+    ).toBe('https://api.melodexstudio.com');
+  });
+
+  it('packaged + non-loopback env → supplied URL', () => {
+    expect(
+      melodexControlApiUrl(
+        { MELODEX_API_URL: 'https://staging-api.example.test' },
+        { packaged: true }
+      )
+    ).toBe('https://staging-api.example.test');
   });
 
   it('splits website and control API', () => {
@@ -21,10 +55,13 @@ describe('control-plane URLs', () => {
       })
     ).toBe('http://localhost:3000');
     expect(
-      melodexControlApiUrl({
-        MELODEX_WEB_URL: 'http://localhost:3000',
-        MELODEX_API_URL: 'http://127.0.0.1:18080/'
-      })
+      melodexControlApiUrl(
+        {
+          MELODEX_WEB_URL: 'http://localhost:3000',
+          MELODEX_API_URL: 'http://127.0.0.1:18080/'
+        },
+        { packaged: false }
+      )
     ).toBe('http://127.0.0.1:18080');
   });
 

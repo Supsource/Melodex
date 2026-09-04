@@ -1,6 +1,6 @@
 import dotenv from 'dotenv';
 import path from 'node:path';
-import { app, BrowserWindow, shell, nativeImage } from 'electron';
+import { app, BrowserWindow, screen, shell, nativeImage } from 'electron';
 import { fileURLToPath } from 'node:url';
 
 import { IPC_CHANNELS } from '../src/common/types';
@@ -11,6 +11,7 @@ import {
   loadStoredToken,
   parseMelodexAuthCode
 } from '../src/main/services/authManager';
+import { runtimeControlApiUrl } from '../src/main/services/controlPlaneClient';
 import { fetchEntitlements } from '../src/main/services/entitlementsManager';
 import { createAppMenu } from '../src/main/menu';
 import { registerExportFileHandler, registerExportFfmpegJobHandler, configureExportService } from '../src/services/exportService';
@@ -21,6 +22,7 @@ const envPath = app.isPackaged
 
 dotenv.config({ path: envPath });
 
+console.log('Control API:', runtimeControlApiUrl());
 console.log('Gemini key loaded:', !!process.env.GEMINI_API_KEY);
 
 if (!process.env.GEMINI_API_KEY) {
@@ -71,13 +73,16 @@ async function ingestMelodexDeepLink(rawUrl: string): Promise<void> {
 
 function createMainWindow(): BrowserWindow {
   const iconImage = nativeImage.createFromPath(ICON_PATH);
-  
+  const { width: workAreaWidth, height: workAreaHeight } = screen.getPrimaryDisplay().workAreaSize;
+  const width = Math.min(1400, workAreaWidth - 48);
+  const height = Math.min(900, workAreaHeight - 48);
+
   const window = new BrowserWindow({
     title: 'Melodex Studio',
-    width: 1400,
-    height: 900,
-    minWidth: 1280,
-    minHeight: 860,
+    width,
+    height,
+    minWidth: 1100,
+    minHeight: 720,
     show: false,
     backgroundColor: '#0a0a0a',
     titleBarStyle: process.platform === 'darwin' ? 'hidden' : 'default',
