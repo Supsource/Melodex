@@ -5,7 +5,6 @@ import { getDesktopApi, hasElectronBridge } from '@/lib/ipc';
 import { useAppStore } from '@/hooks/useAppStore';
 import { useLibraryStore } from '@/hooks/useLibraryStore';
 import { Button } from '@/components/ui/button';
-import { ScrollArea } from '@/components/ui/scroll-area';
 
 function getDisplayName(name: string, filePath?: string): string {
   if (name && name !== 'Untitled Project') {
@@ -32,17 +31,16 @@ function formatDate(isoString: string): string {
     return 'Yesterday';
   }
   if (diffDays < 7) {
-    return `${diffDays} days ago`;
+    return `${diffDays}d`;
   }
 
   return date.toLocaleDateString(undefined, {
     month: 'short',
-    day: 'numeric',
-    year: date.getFullYear() !== now.getFullYear() ? 'numeric' : undefined
+    day: 'numeric'
   });
 }
 
-interface ProjectCardProps {
+interface ProjectRowProps {
   id: string;
   name: string;
   filePath?: string;
@@ -51,11 +49,12 @@ interface ProjectCardProps {
   musicalKey: string;
   durationBars: number;
   lastOpenedAt: string;
+  isCurrent: boolean;
   onSelect: (id: string, filePath: string | undefined) => void;
   onRemoveFromRecent: (id: string) => void;
 }
 
-function ProjectCard({
+function ProjectRow({
   id,
   name,
   filePath,
@@ -64,9 +63,10 @@ function ProjectCard({
   musicalKey,
   durationBars,
   lastOpenedAt,
+  isCurrent,
   onSelect,
   onRemoveFromRecent
-}: ProjectCardProps) {
+}: ProjectRowProps) {
   const displayName = getDisplayName(name, filePath);
   const [thumbSrc, setThumbSrc] = useState<string | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -116,49 +116,32 @@ function ProjectCard({
 
   return (
     <div
-      className="group/card relative overflow-hidden rounded-[14px] border border-white/[0.1] bg-gradient-to-b from-white/[0.055] to-white/[0.02] shadow-black/20 transition-all duration-200 hover:border-white/20 hover:shadow-lg hover:shadow-black/40 hover:-translate-y-0.5 focus-within:border-white/20 focus-within:shadow-lg focus-within:shadow-black/30"
+      className={`group/row relative flex items-center gap-3 rounded-md px-2 py-1.5 ${
+        isCurrent ? 'bg-white/[0.07]' : 'hover:bg-white/[0.05]'
+      }`}
     >
       <button
         type="button"
         onClick={() => onSelect(id, filePath)}
-        className="relative block w-full text-left outline-none ring-accent/40 focus-visible:ring-2"
+        className="flex min-w-0 flex-1 items-center gap-3 text-left outline-none focus-visible:ring-1 focus-visible:ring-white/30"
       >
-        <div className="relative aspect-[7/4] w-full overflow-hidden bg-[linear-gradient(145deg,#2a2d38_0%,#171923_45%,#12141a_100%)]">
+        <div className="flex h-10 w-[72px] shrink-0 items-center justify-center overflow-hidden rounded bg-black/40">
           {thumbSrc ? (
-            <img
-              src={thumbSrc}
-              alt=""
-              className="size-full object-cover opacity-95 transition-opacity duration-200 group-hover/card:opacity-100"
-            />
+            <img src={thumbSrc} alt="" className="size-full object-cover" />
           ) : (
-            <div className="flex size-full flex-col items-center justify-center gap-2 bg-[radial-gradient(ellipse_80%_70%_at_50%_40%,rgba(120,140,200,0.12),transparent_65%)]">
-              <Music className="size-10 text-sky-300/55 transition-colors group-hover/card:text-sky-200/75" aria-hidden />
-              <span className="text-[11px] font-medium uppercase tracking-[0.14em] text-zinc-400/90">
-                No preview
-              </span>
-            </div>
+            <Music className="size-4 text-white/30" aria-hidden />
           )}
         </div>
-        <div className="flex flex-col gap-2.5 px-4 pb-4 pt-3.5">
-          <div className="flex items-start justify-between gap-3 pr-1">
-            <span className="line-clamp-2 min-w-0 flex-1 text-sm font-semibold leading-snug text-foreground">
-              {displayName}
-            </span>
-            <span className="shrink-0 pt-0.5 text-[11px] font-medium uppercase tracking-wider text-muted-foreground/85">
-              {formatDate(lastOpenedAt)}
-            </span>
-          </div>
-          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs font-medium leading-normal text-muted-foreground/90 tabular-nums">
-            <span>{bpm} BPM</span>
-            <span className="text-white/25">·</span>
-            <span>{musicalKey}</span>
-            <span className="text-white/25">·</span>
-            <span>{durationBars} bars</span>
+        <div className="min-w-0 flex-1">
+          <div className="truncate text-[13px] text-white/90">{displayName}</div>
+          <div className="mt-0.5 truncate font-mono text-[11px] tabular-nums text-white/35">
+            {bpm} BPM · {musicalKey} · {durationBars} bars
           </div>
         </div>
+        <span className="hidden shrink-0 text-[11px] text-white/35 sm:block">{formatDate(lastOpenedAt)}</span>
       </button>
 
-      <div ref={menuRef} className="absolute right-2 top-2 z-10">
+      <div ref={menuRef} className="relative shrink-0">
         <button
           type="button"
           aria-expanded={menuOpen}
@@ -169,7 +152,7 @@ function ProjectCard({
             e.stopPropagation();
             setMenuOpen((o) => !o);
           }}
-          className="flex size-8 items-center justify-center rounded-[9px] border border-white/10 bg-black/55 text-muted-foreground opacity-90 shadow-sm backdrop-blur-sm transition-all hover:border-white/18 hover:bg-black/70 hover:text-foreground hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 supports-[backdrop-filter]:bg-black/40"
+          className="flex size-7 items-center justify-center rounded text-white/35 hover:bg-white/[0.08] hover:text-white/80"
         >
           <MoreHorizontal className="size-4" />
         </button>
@@ -177,31 +160,31 @@ function ProjectCard({
         {menuOpen ? (
           <div
             role="menu"
-            className="absolute right-0 mt-1 min-w-[11rem] rounded-[10px] border border-white/12 bg-[#1e2129]/98 py-1 shadow-xl shadow-black/50 backdrop-blur-md"
+            className="absolute right-0 z-20 mt-1 min-w-[10rem] rounded-md border border-white/10 bg-[#1a1a1e] py-1 shadow-lg"
           >
             <button
               type="button"
               role="menuitem"
-              className="w-full px-3 py-2 text-left text-sm text-foreground transition-colors hover:bg-white/[0.07]"
+              className="w-full px-3 py-1.5 text-left text-[13px] text-white/85 hover:bg-white/[0.06]"
               onClick={(e) => {
                 e.stopPropagation();
                 setMenuOpen(false);
                 onSelect(id, filePath);
               }}
             >
-              Open project
+              Open
             </button>
             <button
               type="button"
               role="menuitem"
-              className="w-full px-3 py-2 text-left text-sm text-red-300/95 transition-colors hover:bg-red-500/15"
+              className="w-full px-3 py-1.5 text-left text-[13px] text-red-300/90 hover:bg-white/[0.06]"
               onClick={(e) => {
                 e.stopPropagation();
                 setMenuOpen(false);
                 void onRemoveFromRecent(id);
               }}
             >
-              Remove from recent
+              Remove
             </button>
           </div>
         ) : null}
@@ -233,14 +216,11 @@ export function ProjectBrowserModal({ onClose, onNewProject, onOpenProject }: Pr
     let result;
 
     if (filePath) {
-      console.log('[ProjectBrowser] Opening project at:', filePath);
       result = await api.project.openProjectPath(filePath);
     } else {
-      console.log('[ProjectBrowser] Restoring project by ID:', id);
       result = await api.project.openProjectById(id);
     }
 
-    console.log('[ProjectBrowser] openProject result:', result);
     if (result.success && result.data) {
       await setCurrentProject(result.data);
     }
@@ -248,101 +228,65 @@ export function ProjectBrowserModal({ onClose, onNewProject, onOpenProject }: Pr
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">
-      <div className="panel-glow flex max-h-[min(720px,85vh)] w-full max-w-5xl flex-col overflow-hidden rounded-[28px] border border-white/12 bg-[linear-gradient(180deg,#252830,#16181d)] shadow-2xl shadow-black/60">
-        <div className="flex shrink-0 items-center justify-between border-b border-white/8 px-6 py-4">
-          <h2 className="text-base font-semibold text-foreground">Projects</h2>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black p-4">
+      <div className="flex h-[min(560px,80vh)] w-full max-w-xl flex-col overflow-hidden rounded-lg border border-white/[0.08] bg-[#161618]">
+        <div className="flex h-11 shrink-0 items-center gap-2 border-b border-white/[0.07] px-3">
+          <h2 className="mr-auto text-[13px] font-medium text-white/85">Projects</h2>
+          <Button
+            variant="default"
+            size="sm"
+            onClick={() => {
+              onNewProject();
+              onClose();
+            }}
+            className="h-7 gap-1.5 px-2.5 text-[12px]"
+          >
+            <Plus className="size-3.5" />
+            New
+          </Button>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => {
+              onOpenProject();
+              onClose();
+            }}
+            className="h-7 gap-1.5 px-2.5 text-[12px]"
+          >
+            <FolderOpen className="size-3.5" />
+            Open
+          </Button>
           <button
+            type="button"
             onClick={onClose}
-            className="flex size-8 items-center justify-center rounded-[8px] text-muted-foreground transition-colors hover:bg-white/[0.06] hover:text-foreground"
+            aria-label="Close"
+            className="flex size-7 items-center justify-center rounded text-white/40 hover:bg-white/[0.06] hover:text-white/80"
           >
             <X className="size-4" />
           </button>
         </div>
 
-        <div className="flex min-h-0 flex-1 flex-col gap-6 px-6 py-6">
-          <div className="flex shrink-0 flex-col gap-4 sm:flex-row">
-            <Button
-              variant="default"
-              size="lg"
-              onClick={() => {
-                onNewProject();
-                onClose();
-              }}
-              className="min-h-11 min-w-0 flex-1 gap-2 sm:basis-0"
-            >
-              <Plus className="size-4 shrink-0" />
-              New Project
-            </Button>
-            <Button
-              variant="secondary"
-              size="lg"
-              onClick={() => {
-                onOpenProject();
-                onClose();
-              }}
-              className="min-h-11 min-w-0 flex-1 gap-2 sm:basis-0"
-            >
-              <FolderOpen className="size-4 shrink-0" />
-              Open Project
-            </Button>
-          </div>
-
-          <div className="flex min-h-0 flex-1 flex-col gap-3">
-            <div className="flex shrink-0 items-center justify-between gap-2">
-              <h3 className="text-xs font-semibold uppercase tracking-[0.16em] text-muted-foreground">
-                Recent Projects
-              </h3>
-              {isLoadingRecent ? (
-                <span className="text-[11px] font-medium text-muted-foreground/65">Loading...</span>
-              ) : null}
-            </div>
-
-            <ScrollArea className="min-h-[200px] flex-1 pr-2 [&>[data-radix-scroll-area-viewport]]:pb-1">
-              <div className="grid grid-cols-1 gap-4 pb-2 sm:grid-cols-2 xl:grid-cols-3">
-                {recentProjects.length === 0 && !isLoadingRecent ? (
-                  <div className="col-span-full rounded-[12px] border border-dashed border-white/10 bg-white/[0.025] px-5 py-10 text-center">
-                    <p className="text-sm font-medium text-muted-foreground">No recent projects</p>
-                    <p className="mt-1.5 text-xs text-muted-foreground/65">
-                      Create a new project to get started
-                    </p>
-                  </div>
-                ) : null}
-
-                {recentProjects.slice(0, 12).map((project) => (
-                  <ProjectCard
-                    key={project.id}
-                    id={project.id}
-                    name={project.name}
-                    bpm={project.bpm}
-                    musicalKey={project.key}
-                    durationBars={project.durationBars}
-                    lastOpenedAt={project.lastOpenedAt}
-                    onSelect={handleSelectRecent}
-                    onRemoveFromRecent={(pid) => removeRecentProjectEntry(pid)}
-                    {...(project.filePath ? { filePath: project.filePath } : {})}
-                    {...(project.thumbnailPath ? { thumbnailPath: project.thumbnailPath } : {})}
-                  />
-                ))}
-              </div>
-            </ScrollArea>
-          </div>
-
-          {currentProject ? (
-            <div className="shrink-0 rounded-[12px] border border-white/10 bg-white/[0.03] px-4 py-3.5">
-              <div className="flex items-center justify-between gap-3">
-                <div className="flex min-w-0 flex-col gap-0.5">
-                  <span className="truncate text-sm font-semibold text-foreground">{currentProject.name}</span>
-                  <span className="text-xs font-medium text-muted-foreground/90">
-                    {currentProject.bpm} BPM · {currentProject.key}
-                  </span>
-                </div>
-                <span className="shrink-0 text-[10px] font-semibold uppercase tracking-wider text-accent">
-                  Current
-                </span>
-              </div>
-            </div>
-          ) : null}
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-2">
+          {recentProjects.length === 0 && !isLoadingRecent ? (
+            <p className="px-2 py-10 text-center text-[13px] text-white/35">No recent projects</p>
+          ) : (
+            recentProjects.map((project) => (
+              <ProjectRow
+                key={project.id}
+                id={project.id}
+                name={project.name}
+                bpm={project.bpm}
+                musicalKey={project.key}
+                durationBars={project.durationBars}
+                lastOpenedAt={project.lastOpenedAt}
+                isCurrent={currentProject?.id === project.id}
+                onSelect={handleSelectRecent}
+                onRemoveFromRecent={(pid) => removeRecentProjectEntry(pid)}
+                {...(project.filePath ? { filePath: project.filePath } : {})}
+                {...(project.thumbnailPath ? { thumbnailPath: project.thumbnailPath } : {})}
+              />
+            ))
+          )}
         </div>
       </div>
     </div>
