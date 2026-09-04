@@ -1,3 +1,9 @@
+/**
+ * Desktop Tansen provider factory.
+ * Remote credentials stay in the Electron main process only — never renderer.
+ * Server-side Tansen (Go → Tansen) is the long-term path; this local/remote
+ * desktop provider is preserved so existing generation keeps working.
+ */
 import { LocalTansenProvider } from './LocalTansenProvider';
 import { RemoteTansenProvider } from './RemoteTansenProvider';
 import type { TansenProvider } from './TansenProvider';
