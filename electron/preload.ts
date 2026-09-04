@@ -33,6 +33,9 @@ import {
   type ExportStemTrackProgress,
   type AuthPublicSession,
   type EntitlementSnapshot,
+  type CreditBalance,
+  type ControlPlaneResult,
+  type GenerationJobStart,
   type IpcResult,
   type LibrarySample,
   type ScannedPlugin,
@@ -335,7 +338,16 @@ const bridge: ElectronBridge = {
         ipcRenderer.removeListener(IPC_CHANNELS.entitlementsChanged, handler);
       };
     },
-    manageBilling: () => ipcRenderer.invoke(IPC_CHANNELS.billingManage) as Promise<void>
+    manageBilling: () => ipcRenderer.invoke(IPC_CHANNELS.billingManage) as Promise<void>,
+    getCredits: () => ipcRenderer.invoke(IPC_CHANNELS.creditsGet) as Promise<CreditBalance>
+  },
+  controlPlane: {
+    beginGeneration: (input: { kind: string; provider?: string; idempotencyKey: string }) =>
+      ipcRenderer.invoke(IPC_CHANNELS.generationBegin, input) as Promise<ControlPlaneResult<GenerationJobStart>>,
+    completeGeneration: (id: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.generationComplete, id) as Promise<ControlPlaneResult<GenerationJobStart>>,
+    failGeneration: (id: string, error?: string) =>
+      ipcRenderer.invoke(IPC_CHANNELS.generationFail, id, error) as Promise<ControlPlaneResult<GenerationJobStart>>
   }
 };
 
