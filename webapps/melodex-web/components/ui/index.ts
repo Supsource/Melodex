@@ -23,6 +23,14 @@ export {
 export { Features } from "./features-9";
 export { default as TextLoop } from "./text-loop";
 export { Compare1, Compare } from "./compare-1";
+export {
+  Footer7,
+  type Footer7Props,
+  type FooterLink,
+  type FooterLogo,
+  type FooterSection,
+  type FooterSocialLink,
+} from "./footer-7";
 export { Integrations } from "./integrations-5";
 export { Tabs, TabsList, TabsTrigger, TabsContent } from "./tabs";
 export { ScrollArea, ScrollBar } from "./scroll-area";
