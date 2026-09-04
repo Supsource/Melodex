@@ -6,7 +6,7 @@ import type { AudioPlaybackState, MidiClip, MusicProject, Track } from '@common/
 import { ClipEditorPanel } from '@/components/timeline/ClipEditorPanel';
 import { DrumMachinePanel } from '@/components/DrumMachinePanel';
 import { GridSizeSelector } from '@/components/timeline/GridSizeSelector';
-import { useTimelineStore, GRID_SIZE_OPTIONS, type EditorTool } from '@/hooks/useTimelineStore';
+import { useTimelineStore, type EditorTool } from '@/hooks/useTimelineStore';
 import { parseProjectKey, type ScaleType } from '../../../music/harmonicContext';
 import {
   DEFAULT_VERTICAL_ZOOM_PCT,
@@ -60,7 +60,6 @@ export function EditorDock({
   const [tab, setTab] = useState<EditorTab>('piano');
   const [verticalZoomPct, setVerticalZoomPct] = useState<VerticalZoomPct>(DEFAULT_VERTICAL_ZOOM_PCT);
   const [frameToken, setFrameToken] = useState(0);
-  const gridSize = useTimelineStore((s) => s.gridSize);
   const editorTool = useTimelineStore((s) => s.editorTool);
   const setEditorTool = useTimelineStore((s) => s.setEditorTool);
   const tracksForPicker = useMemo(
@@ -71,7 +70,6 @@ export function EditorDock({
     [project]
   );
 
-  const snapLabel = GRID_SIZE_OPTIONS.find((opt) => opt.value === gridSize)?.label ?? '1/4';
   const projectKey = project?.key ?? 'C Major';
   const parsedProjectKey = parseProjectKey(projectKey);
   const [rollTonic, setRollTonic] = useState(parsedProjectKey.tonic);
@@ -92,8 +90,8 @@ export function EditorDock({
       data-editor-dock="true"
       tabIndex={-1}
     >
-      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-white/[0.07] bg-[#161618] px-2">
-        <div className="flex items-center">
+      <div className="shrink-0 border-b border-[var(--panel-divider)] bg-[#161618]">
+        <div className="flex h-8 items-center gap-0 px-2">
           {(
             [
               ['piano', 'Piano Roll'],
@@ -105,17 +103,17 @@ export function EditorDock({
               key={id}
               type="button"
               onClick={() => setTab(id)}
-              className={`px-3 py-2 text-[10px] font-semibold uppercase tracking-[0.14em] ${
+              className={`h-8 shrink-0 whitespace-nowrap px-3 text-[10px] font-medium uppercase tracking-[0.12em] ${
                 tab === id
-                  ? 'border-b-2 border-white/80 text-white'
-                  : 'text-white/40 hover:text-white/70'
+                  ? 'border-b border-white/80 text-white'
+                  : 'border-b border-transparent text-white/40 hover:text-white/70'
               }`}
             >
               {label}
             </button>
           ))}
         </div>
-        <div className="flex min-w-0 flex-wrap items-center justify-end gap-1.5 py-1">
+        <div className="flex h-8 items-center gap-1.5 overflow-x-auto border-t border-[var(--panel-divider)] px-2 scrollbar-none">
           {(
             [
               ['select', MousePointer2, 'Select'],
@@ -132,14 +130,14 @@ export function EditorDock({
               onClick={() => setEditorTool(id as EditorTool)}
             />
           ))}
-          <div className="mx-1 h-4 w-px bg-white/10" />
-          <span className="mr-1 text-[9px] uppercase tracking-[0.12em] text-white/40">Snap {snapLabel}</span>
-          <GridSizeSelector />
-          <div className="mx-1 h-4 w-px bg-white/10" />
-          <label className="flex items-center gap-1 text-[9px] uppercase tracking-[0.12em] text-white/40" title="Editing context only — does not change project key">
+          <div className="mx-1 h-4 w-px shrink-0 bg-white/10" />
+          <span className="shrink-0 text-[9px] uppercase tracking-[0.12em] text-white/40">Snap</span>
+          <GridSizeSelector className="h-6 shrink-0 rounded-none" />
+          <div className="mx-1 h-4 w-px shrink-0 bg-white/10" />
+          <label className="flex h-6 shrink-0 items-center gap-1 text-[9px] uppercase tracking-[0.12em] text-white/40" title="Editing context only — does not change project key">
             Scale
             <select
-              className="max-w-[52px] rounded border border-white/10 bg-black/40 py-0.5 text-[10px] text-white/80"
+              className="h-6 max-w-[52px] rounded-none border border-white/10 bg-black/40 px-1 text-[10px] text-white/80"
               value={rollTonic}
               onChange={(e) => setRollTonic(e.target.value)}
             >
@@ -150,7 +148,7 @@ export function EditorDock({
               ))}
             </select>
             <select
-              className="max-w-[72px] rounded border border-white/10 bg-black/40 py-0.5 text-[10px] text-white/80"
+              className="h-6 max-w-[72px] rounded-none border border-white/10 bg-black/40 px-1 text-[10px] text-white/80"
               value={rollScale === 'minor' ? 'minor' : 'major'}
               onChange={(e) => setRollScale(e.target.value === 'minor' ? 'minor' : 'major')}
             >
@@ -158,31 +156,31 @@ export function EditorDock({
               <option value="minor">Minor</option>
             </select>
           </label>
-          <label className="flex items-center gap-1 text-[9px] uppercase tracking-[0.12em] text-white/40" title="0% leaves timing; 100% snaps to grid">
+          <label className="flex h-6 shrink-0 items-center gap-1 text-[9px] uppercase tracking-[0.12em] text-white/40" title="0% leaves timing; 100% snaps to grid">
             Q
             <input
               type="range"
               min={0}
               max={100}
               value={quantizePct}
-              className="w-16 accent-sky-400"
+              className="h-6 w-16 accent-white/40"
               onChange={(e) => setQuantizePct(Number(e.target.value))}
             />
             <span className="w-8 font-mono text-[10px] text-white/55">{quantizePct}%</span>
           </label>
-          <div className="mx-1 h-4 w-px bg-white/10" />
+          <div className="mx-1 h-4 w-px shrink-0 bg-white/10" />
           <button
             type="button"
-            className="flex size-7 items-center justify-center rounded border border-white/10 text-white/70 hover:bg-white/[0.06]"
+            className="flex size-6 shrink-0 items-center justify-center rounded-none border border-white/10 text-white/70 hover:bg-white/[0.06]"
             title="Zoom out (row height)"
             onClick={() => setVerticalZoomPct((z) => nextVerticalZoomPct(z, -1))}
           >
             −
           </button>
-          <span className="w-10 text-center font-mono text-[10px] tabular-nums text-white/70">{verticalZoomPct}%</span>
+          <span className="w-10 shrink-0 text-center font-mono text-[10px] tabular-nums text-white/70">{verticalZoomPct}%</span>
           <button
             type="button"
-            className="flex size-7 items-center justify-center rounded border border-white/10 text-white/70 hover:bg-white/[0.06]"
+            className="flex size-6 shrink-0 items-center justify-center rounded-none border border-white/10 text-white/70 hover:bg-white/[0.06]"
             title="Zoom in (row height)"
             onClick={() => setVerticalZoomPct((z) => nextVerticalZoomPct(z, 1))}
           >
@@ -190,7 +188,7 @@ export function EditorDock({
           </button>
           <button
             type="button"
-            className="rounded border border-white/10 px-1.5 py-1 text-[9px] uppercase tracking-[0.1em] text-white/65 hover:bg-white/[0.06]"
+            className="h-6 shrink-0 whitespace-nowrap rounded-none border border-white/10 px-2 text-[9px] uppercase tracking-[0.1em] text-white/65 hover:bg-white/[0.06]"
             title="Scroll so audible clip notes are in view"
             onClick={() => setFrameToken((n) => n + 1)}
           >
@@ -198,9 +196,9 @@ export function EditorDock({
           </button>
           <button
             type="button"
-            className={`flex items-center gap-1 rounded border px-1.5 py-1 text-[9px] uppercase tracking-[0.1em] ${
+            className={`flex h-6 shrink-0 items-center gap-1 whitespace-nowrap rounded-none border px-2 text-[9px] uppercase tracking-[0.1em] ${
               editorFocused
-                ? 'border-emerald-400/30 bg-emerald-500/10 text-emerald-100'
+                ? 'border-white/20 bg-white/[0.08] text-white'
                 : 'border-white/10 text-white/65 hover:bg-white/[0.06]'
             }`}
             title={editorFocused ? 'Restore arrangement / editor split' : 'Give the editor most of the window'}
@@ -281,7 +279,7 @@ function ToolIcon({
       type="button"
       title={title}
       onClick={onClick}
-      className={`flex size-7 items-center justify-center rounded border ${
+      className={`flex size-6 items-center justify-center rounded-none border ${
         active
           ? 'border-white/20 bg-white/[0.1] text-white'
           : 'border-transparent text-white/45 hover:bg-white/[0.06]'
