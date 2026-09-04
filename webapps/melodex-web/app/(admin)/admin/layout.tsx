@@ -1,7 +1,6 @@
 import { redirect } from "next/navigation";
 
 import { AdminNavbar } from "@/components/admin";
-import { AdminRedirect } from "@/components/admin/admin-redirect";
 import { createClient } from "@/lib/supabase/server";
 
 export default async function AdminLayout({
@@ -47,7 +46,6 @@ export default async function AdminLayout({
       />
 
       <div className="relative flex min-h-svh flex-col">
-        <AdminRedirect />
         <AdminNavbar
           user={{
             name: displayName,
