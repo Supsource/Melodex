@@ -39,6 +39,7 @@ import {
   type MusicalPromptAttachment
 } from '@common/musicalContext';
 import { getDesktopApi, hasElectronBridge } from '@/lib/ipc';
+import { isBillableAiRoute, ReportedGenerationError, withServerGenerationJob } from '@/lib/billableGeneration';
 import { resolveMusicalAttachments } from '@/lib/resolveMusicalAttachments';
 import { useToastStore } from '@/hooks/useToastStore';
 import { audioEngine } from '@/services/audioEngine';
@@ -1051,6 +1052,7 @@ async function executePrompt(
       return;
     }
 
+    const runStudioWork = async () => {
     if (route.kind !== 'delegate_llm') {
       useTimelineStore.getState().beginAiHighlight();
       useAppStore.setState({
@@ -1137,7 +1139,7 @@ async function executePrompt(
           ],
           statusLine: msg
         });
-        return;
+        throw new ReportedGenerationError();
       }
     }
 
@@ -1348,11 +1350,23 @@ async function executePrompt(
       lastAIResponse: finalizedResponse,
       statusLine: 'Playback ready. AI arrangement committed.'
     });
+    };
+
+    if (isBillableAiRoute(route.kind)) {
+      const kind = route.kind === 'delegate_llm' ? 'create_song' : route.kind;
+      await withServerGenerationJob(kind, runStudioWork);
+    } else {
+      await runStudioWork();
+    }
   } catch (error) {
     useTimelineStore.getState().clearAiHighlight();
-    if (snapshotForUndo !== null) {
+    if (snapshotForUndo !== null && !(error instanceof ReportedGenerationError)) {
       await useAppStore.getState().setCurrentProject(restoreProjectFromSnapshot(snapshotForUndo));
       projectHistory.discardLastUndoPointIfUnchanged();
+    }
+
+    if (error instanceof ReportedGenerationError) {
+      return;
     }
 
     const errMsg = error instanceof Error ? error.message : 'Unknown error.';
