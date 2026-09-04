@@ -32,7 +32,15 @@ import type {
   TrackType
 } from '@common/types';
 import { buildPromptWithWebResults, parseAtWebDirective } from '@common/webSearchTrigger';
+import {
+  addMusicalAttachment as mergeMusicalAttachment,
+  formatAttachedObjectsBlock,
+  promptAttachmentIdentity,
+  type MusicalPromptAttachment
+} from '@common/musicalContext';
 import { getDesktopApi, hasElectronBridge } from '@/lib/ipc';
+import { resolveMusicalAttachments } from '@/lib/resolveMusicalAttachments';
+import { useToastStore } from '@/hooks/useToastStore';
 import { audioEngine } from '@/services/audioEngine';
 import { requestMidiAccess, setMidiInputDevice } from '@/services/midiInput';
 import {
@@ -112,6 +120,8 @@ interface AppState {
   canUndo: boolean;
   currentProject: MusicProject | null;
   draft: string;
+  musicalAttachments: MusicalPromptAttachment[];
+  lastMusicalAttachments: MusicalPromptAttachment[];
   generationStage: GenerationStage;
   historyEntries: ProjectHistoryEntry[];
   historyLabel: string;
@@ -136,6 +146,9 @@ interface AppState {
   sendMutationPrompt: (prompt: string) => Promise<void>;
   regenerateLastPrompt: () => Promise<void>;
   setDraft: (value: string) => void;
+  addMusicalAttachment: (attachment: MusicalPromptAttachment) => void;
+  removeMusicalAttachment: (index: number) => void;
+  clearMusicalAttachments: () => void;
   setStatusLine: (value: string) => void;
   setCurrentProject: (project: MusicProject | null) => Promise<void>;
   updateProject: (updater: (project: MusicProject) => MusicProject, options?: UpdateProjectOptions) => Promise<boolean>;
@@ -262,7 +275,9 @@ let lastAudioNotice: string | null = null;
 function createMessage(
   role: ChatMessage['role'],
   content: string,
-  extras?: Partial<Pick<ChatMessage, 'webSearchResults' | 'webSearchQuery' | 'webSearchError'>>
+  extras?: Partial<
+    Pick<ChatMessage, 'webSearchResults' | 'webSearchQuery' | 'webSearchError' | 'musicalAttachments'>
+  >
 ): ChatMessage {
   return {
     id: crypto.randomUUID(),
@@ -931,8 +946,12 @@ async function tryAnthropicCopilotWithTools(
   }
 }
 
-async function executePrompt(prompt: string): Promise<void> {
+async function executePrompt(
+  prompt: string,
+  attachmentOverride?: MusicalPromptAttachment[]
+): Promise<void> {
   const api = getDesktopApi();
+  const identities = attachmentOverride ?? useAppStore.getState().musicalAttachments;
 
   const webDirectiveQuery = parseAtWebDirective(prompt);
   let augmentedPromptForLlm = prompt;
@@ -960,33 +979,52 @@ async function executePrompt(prompt: string): Promise<void> {
     );
   }
 
+  let project = await ensureProject();
+  if (!useAppStore.getState().currentProject) {
+    await useAppStore.getState().setCurrentProject(project);
+    projectHistory.reset();
+  }
+  const snapshotEarly = useAppStore.getState().currentProject;
+  const { resolved, failed } = await resolveMusicalAttachments(identities, snapshotEarly);
+  if (failed.length > 0) {
+    useToastStore.getState().pushToast('Could not resolve a musical attachment.');
+  }
+  const attachedBlock = formatAttachedObjectsBlock(resolved);
+  if (attachedBlock) {
+    augmentedPromptForLlm = `${augmentedPromptForLlm}\n\n${attachedBlock}`;
+  }
+  const storedIdentities = resolved.map((item) => promptAttachmentIdentity(item));
+  const timelineClipIds = resolved
+    .filter((item): item is Extract<typeof item, { source: 'timeline' }> => item.source === 'timeline')
+    .map((item) => item.id);
+
   const nextMessages = [
     ...useAppStore.getState().messages,
-    createMessage('user', prompt, webDirectiveQuery ? webExtras : undefined)
+    createMessage('user', prompt, {
+      ...(webDirectiveQuery ? webExtras : {}),
+      ...(storedIdentities.length > 0 ? { musicalAttachments: storedIdentities } : {})
+    })
   ];
   let snapshotForUndo: MusicProject | null = null;
 
   useAppStore.setState({
     draft: '',
+    musicalAttachments: [],
+    lastMusicalAttachments: storedIdentities,
     messages: nextMessages,
     isGenerating: true,
     generationStage: 'interpreting',
-    statusLine: 'Interpreting prompt...'
+    statusLine: 'Interpreting prompt...',
+    ...(timelineClipIds.length > 0 ? { selectedClipIds: new Set(timelineClipIds) } : {})
   });
 
   try {
-    let project = await ensureProject();
-
-    if (!useAppStore.getState().currentProject) {
-      await useAppStore.getState().setCurrentProject(project);
-      projectHistory.reset();
-    }
-
     const snapshot = useAppStore.getState().currentProject;
     if (!snapshot) {
       throw new Error('No project state after ensureProject.');
     }
     snapshotForUndo = cloneProjectSnapshot(snapshot);
+    let project = snapshot;
 
     const followUp = buildFollowUpContext(nextMessages, prompt);
     const resolvedFollowUpTrack = resolveFollowUpTrackName(
@@ -1350,6 +1388,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   canUndo: false,
   currentProject: null,
   draft: '',
+  musicalAttachments: [],
+  lastMusicalAttachments: [],
   generationStage: 'idle',
   historyEntries: [],
   historyLabel: 'No history yet.',
@@ -1812,10 +1852,23 @@ export const useAppStore = create<AppState>((set, get) => ({
       return;
     }
 
-    await executePrompt(lastPrompt);
+    await executePrompt(lastPrompt, get().lastMusicalAttachments);
   },
   setDraft(value) {
     set({ draft: value });
+  },
+  addMusicalAttachment(attachment) {
+    set((s) => ({
+      musicalAttachments: mergeMusicalAttachment(s.musicalAttachments, attachment)
+    }));
+  },
+  removeMusicalAttachment(index) {
+    set((s) => ({
+      musicalAttachments: s.musicalAttachments.filter((_, i) => i !== index)
+    }));
+  },
+  clearMusicalAttachments() {
+    set({ musicalAttachments: [] });
   },
   setStatusLine(value) {
     set({ statusLine: value });
