@@ -1,0 +1,153 @@
+@import "tailwindcss";
+
+/* ── Melodex Studio design tokens ── */
+
+:root {
+  /* Surfaces */
+  --mdx-bg: #080808;
+  --mdx-bg-elevated: #0f0f0f;
+  --mdx-bg-subtle: #141414;
+
+  /* Text */
+  --mdx-fg: #eceae6;
+  --mdx-fg-muted: #8a8780;
+  --mdx-fg-subtle: #5c5954;
+
+  /* Accent — restrained warm tone, not generic AI purple */
+  --mdx-accent: #c4a574;
+  --mdx-accent-muted: #8a7355;
+
+  /* Borders & dividers */
+  --mdx-border: #1c1c1c;
+  --mdx-border-strong: #2a2a2a;
+
+  /* Typography scale */
+  --mdx-text-xs: 0.75rem;
+  --mdx-text-sm: 0.875rem;
+  --mdx-text-base: 1rem;
+  --mdx-text-lg: 1.125rem;
+  --mdx-text-xl: 1.25rem;
+  --mdx-text-2xl: 1.5rem;
+  --mdx-text-3xl: 2rem;
+  --mdx-text-4xl: 2.75rem;
+  --mdx-text-display: clamp(2.5rem, 5vw, 4.5rem);
+
+  /* Spacing rhythm */
+  --mdx-space-xs: 0.25rem;
+  --mdx-space-sm: 0.5rem;
+  --mdx-space-md: 1rem;
+  --mdx-space-lg: 1.5rem;
+  --mdx-space-xl: 2.5rem;
+  --mdx-space-2xl: 4rem;
+  --mdx-space-3xl: 6rem;
+
+  /* Motion */
+  --mdx-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --mdx-ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --mdx-duration-fast: 150ms;
+  --mdx-duration-base: 300ms;
+  --mdx-duration-slow: 600ms;
+
+  /* Layout */
+  --mdx-max-width: 72rem;
+  --mdx-content-padding: clamp(1.25rem, 4vw, 2.5rem);
+
+  /* shadcn/ui theme bridge (dark) */
+  --primary: #f5f2ea;
+  --primary-foreground: #080808;
+  --secondary: #141414;
+  --secondary-foreground: #f5f2ea;
+  --destructive: #b3402e;
+  --destructive-foreground: #f5f2ea;
+  --muted: #141414;
+  --muted-foreground: #8a8780;
+  --radius: 0.5rem;
+  --input: #2a2a2a;
+  --ring: #c4a574;
+  --accent: #1c1c1c;
+  --accent-foreground: #f5f2ea;
+  --border: #1c1c1c;
+
+  /* Legacy aliases for Tailwind theme bridge */
+  --background: var(--mdx-bg);
+  --foreground: var(--mdx-fg);
+}
+
+@theme inline {
+  --color-background: var(--mdx-bg);
+  --color-foreground: var(--mdx-fg);
+  --color-mdx-bg: var(--mdx-bg);
+  --color-mdx-bg-elevated: var(--mdx-bg-elevated);
+  --color-mdx-bg-subtle: var(--mdx-bg-subtle);
+  --color-mdx-fg: var(--mdx-fg);
+  --color-mdx-fg-muted: var(--mdx-fg-muted);
+  --color-mdx-fg-subtle: var(--mdx-fg-subtle);
+  --color-mdx-accent: var(--mdx-accent);
+  --color-mdx-accent-muted: var(--mdx-accent-muted);
+  --color-mdx-border: var(--mdx-border);
+  --color-mdx-border-strong: var(--mdx-border-strong);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --radius-lg: var(--radius);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-border: var(--border);
+  --font-sans: var(--font-inter);
+  --font-serif: var(--font-instrument-serif);
+  --font-mono: var(--font-geist-mono);
+  --animate-accordion-down: accordion-down 0.2s ease-out;
+  --animate-accordion-up: accordion-up 0.2s ease-out;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  color-scheme: dark;
+  overflow-x: hidden;
+}
+
+body {
+  background-color: var(--mdx-bg);
+  color: var(--mdx-fg);
+  font-family: var(--font-inter), system-ui, sans-serif;
+  font-size: var(--mdx-text-base);
+  line-height: 1.6;
+  overflow-x: hidden;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+::selection {
+  background-color: color-mix(in srgb, var(--mdx-accent) 30%, transparent);
+  color: var(--mdx-fg);
+}
+
+@keyframes accordion-down {
+  from {
+    height: 0;
+  }
+  to {
+    height: var(--radix-accordion-content-height);
+  }
+}
+
+@keyframes accordion-up {
+  from {
+    height: var(--radix-accordion-content-height);
+  }
+  to {
+    height: 0;
+  }
+}
