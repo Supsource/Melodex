@@ -87,6 +87,24 @@ export interface InsertLibraryMidiClipInput {
   barStart: number;
 }
 
+export function libraryClipLengthAtBar(
+  project: MusicProject,
+  trackId: string,
+  barStart: number,
+  requestedBars: number
+): number {
+  const targetTrack = project.tracks.find((track) => track.id === trackId);
+  if (!targetTrack) {
+    return Math.max(1, requestedBars);
+  }
+  const clips = [...(targetTrack.midiData?.clips ?? [])].sort((left, right) => left.startBar - right.startBar);
+  const nextClip = clips.find((clip) => clip.startBar > barStart);
+  const maxBarLength = nextClip
+    ? Math.max(1, nextClip.startBar - barStart)
+    : Math.max(1, getProjectLength(project) - barStart + 1);
+  return Math.min(Math.max(1, requestedBars), maxBarLength);
+}
+
 export function insertLibraryMidiClip(project: MusicProject, input: InsertLibraryMidiClipInput): MusicProject {
   const targetTrack = project.tracks.find((track) => track.id === input.trackId);
   if (!targetTrack) {
@@ -101,11 +119,7 @@ export function insertLibraryMidiClip(project: MusicProject, input: InsertLibrar
     return project;
   }
 
-  const nextClip = clips.find((clip) => clip.startBar > input.barStart);
-  const maxBarLength = nextClip
-    ? Math.max(1, nextClip.startBar - input.barStart)
-    : Math.max(1, getProjectLength(project) - input.barStart + 1);
-  const clipLength = Math.min(Math.max(1, input.clip.bars), maxBarLength);
+  const clipLength = libraryClipLengthAtBar(project, input.trackId, input.barStart, input.clip.bars);
   const isDrums =
     isDrumLibraryCategory(input.clip.category) ||
     targetTrack.type === 'drums' ||
