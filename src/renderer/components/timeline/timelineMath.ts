@@ -476,6 +476,53 @@ export function clampPlaybackLoopRegion(
   return { startBar: lo, endBar: hi };
 }
 
+export function computeLibraryMidiDropPlacement(input: {
+  clientX: number;
+  clientY: number;
+  boundsLeft: number;
+  boundsTop: number;
+  scrollLeft: number;
+  scrollTop: number;
+  zoomLevel: number;
+  beatsPerBar: number;
+  beatUnit: number;
+  gridSize: GridSize;
+  altKey: boolean;
+  hasTracks: boolean;
+  trackCount: number;
+}): { barStart: number; trackIndex: number | null } {
+  const rawBar = xToBarPosition(
+    input.clientX - input.boundsLeft + input.scrollLeft,
+    input.zoomLevel,
+    input.beatsPerBar
+  );
+  const barStart =
+    input.hasTracks && input.trackCount > 0
+      ? Math.max(
+          1,
+          input.altKey || input.gridSize === 'off'
+            ? rawBar
+            : snapMusicalBar(rawBar, input.gridSize, input.beatsPerBar, input.beatUnit)
+        )
+      : 1;
+
+  if (!input.hasTracks || input.trackCount <= 0) {
+    return { barStart, trackIndex: null };
+  }
+
+  const trackIndex = Math.max(
+    0,
+    Math.min(
+      input.trackCount - 1,
+      Math.floor(
+        (input.clientY - input.boundsTop + input.scrollTop - RULER_HEIGHT_PX) / TRACK_ROW_HEIGHT_PX
+      )
+    )
+  );
+
+  return { barStart, trackIndex };
+}
+
 export function nearestZoomPreset(currentZoom: number, direction: 1 | -1): number {
   const levels = [...TIMELINE_ZOOM_LEVELS];
   if (direction > 0) {
