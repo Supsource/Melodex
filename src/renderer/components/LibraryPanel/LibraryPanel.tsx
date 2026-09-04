@@ -116,15 +116,15 @@ export function LibraryPanel({ onAddTrack, onDropMidiClip, onAddMidiClip }: Libr
   };
 
   return (
-    <div className="flex h-full w-[280px] shrink-0 flex-col bg-[#111317]">
+    <div className="flex h-full w-[240px] shrink-0 flex-col bg-[#111317]">
       <div className="flex flex-1 flex-col overflow-hidden">
-        <div className="flex items-center justify-between border-b border-white/[0.06] px-3 py-2.5">
+        <div className="studio-panel-header justify-between px-2">
           <h2 className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
             Library
           </h2>
           <button
             onClick={toggleLibrary}
-            className="flex size-7 items-center justify-center rounded-md border border-white/[0.08] bg-black/20 text-muted-foreground/70 transition-colors hover:bg-white/[0.06] hover:text-foreground"
+            className="flex size-7 items-center justify-center rounded-none border border-white/[0.08] bg-black/20 text-muted-foreground/70 transition-colors hover:bg-white/[0.06] hover:text-foreground"
             title="Close Library"
           >
             <X className="size-3.5" />
@@ -138,7 +138,7 @@ export function LibraryPanel({ onAddTrack, onDropMidiClip, onAddMidiClip }: Libr
           onPointerMove={handlePointerMove}
           onPointerUp={handlePointerUp}
           onPointerLeave={handlePointerUp}
-          className="flex cursor-grab items-center gap-5 overflow-x-auto border-b border-white/[0.05] px-3.5 py-2.5 scrollbar-none select-none"
+          className="flex h-8 cursor-grab items-center gap-3 overflow-x-auto border-b border-[var(--panel-divider)] px-2 scrollbar-none select-none"
         >
           {TABS.map(({ id, label }) => (
             <button
@@ -156,23 +156,23 @@ export function LibraryPanel({ onAddTrack, onDropMidiClip, onAddMidiClip }: Libr
               }}
               onPointerDown={(event) => event.stopPropagation()}
               className={cn(
-                'shrink-0 text-[11px] font-medium uppercase tracking-[0.1em] transition-colors duration-150',
+                'shrink-0 text-[10px] font-medium uppercase tracking-[0.1em] transition-colors duration-150',
                 activeTab === id
                   ? 'text-white/90'
                   : 'text-white/40 hover:text-white/90'
               )}
             >
-              <span className="relative inline-block pb-1.5">
+              <span className="relative inline-block">
                 {label}
                 {activeTab === id && (
-                  <span className="absolute bottom-0 left-0 right-0 h-0.5 rounded-full bg-[#22c55e]" />
+                  <span className="absolute bottom-0 left-0 right-0 h-px bg-white/70" />
                 )}
               </span>
             </button>
           ))}
         </div>
 
-        <div className="flex-1 overflow-y-auto p-2">
+        <div className="flex-1 overflow-y-auto p-1">
           {activeTab === 'instruments' && (
             <InstrumentList
               onSelect={(request) => {
