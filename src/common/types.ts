@@ -767,6 +767,8 @@ export interface ChatMessage {
   webSearchQuery?: string;
   /** When search failed (missing key or network), shown next to cards. */
   webSearchError?: string;
+  /** Identity-only Copilot attachments. Notes are resolved at send time. */
+  musicalAttachments?: import('./musicalContext').MusicalPromptAttachment[];
 }
 
 export interface AppInfo {
