@@ -1212,11 +1212,11 @@ async function executePrompt(
       });
 
       const plannerId =
-        interpretation.data.provider === 'gemini'
-          ? 'gemini'
-          : interpretation.data.provider === 'anthropic'
-            ? 'anthropic'
-            : 'deterministic';
+        interpretation.data.provider === 'gemini' ||
+        interpretation.data.provider === 'openai' ||
+        interpretation.data.provider === 'anthropic'
+          ? interpretation.data.provider
+          : 'deterministic';
 
       const pfmResult = await tryGenerateSongViaPfm(validatedCreateSongAction, prompt, {
         planner: {
