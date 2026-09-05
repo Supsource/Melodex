@@ -368,11 +368,17 @@ export function visibleBarRange(
   zoomLevel: number,
   beatsPerBar: number = BEATS_PER_BAR
 ): VisibleBarRange {
-  const barWidth = pixelsPerBar(zoomLevel, beatsPerBar);
-  const overscanBars = 2;
+  const bars = Math.max(1, totalBars);
+  // Before the scroller is measured, viewportWidth is 0. Culling to ~2 bars
+  // would unmount the rest of the arrangement while playback still runs.
+  if (!Number.isFinite(viewportWidth) || viewportWidth <= 0) {
+    return { startBar: 1, endBar: bars };
+  }
+  const barWidth = Math.max(1e-9, pixelsPerBar(zoomLevel, beatsPerBar));
+  const overscanBars = 8;
   const startBar = Math.max(1, Math.floor(scrollLeft / barWidth) + 1 - overscanBars);
   const endBar = Math.min(
-    totalBars,
+    bars,
     Math.ceil((scrollLeft + viewportWidth) / barWidth) + overscanBars
   );
 
