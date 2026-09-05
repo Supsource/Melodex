@@ -14,12 +14,14 @@ function namedTrack(
     startBar: number;
     length: number;
     notes: MidiNoteEvent[];
-  }>
+  }>,
+  extra?: { role?: Track['role'] }
 ): Track {
   return {
     id,
     name,
     type,
+    ...(extra?.role ? { role: extra.role } : {}),
     color: '#888',
     volume: -6,
     pan: 0,
@@ -104,12 +106,47 @@ function baseProject(id: string, name: string, tracks: Track[]): MusicProject {
 
 export const COPILOT_EVAL_CORE_TRACK_IDS = ['tr-melody', 'tr-piano', 'tr-bass', 'tr-drums'] as const;
 
+export const COPILOT_EVAL_REALISTIC_TRACK_IDS = [
+  'tr-drums',
+  'tr-bass-sub',
+  'tr-bass-warm',
+  'tr-pads',
+  'tr-piano',
+  'tr-strings',
+  'tr-fx',
+] as const;
+
 export function copilotEvalProjectA(): MusicProject {
   return baseProject('proj-eval-a', 'Eval Project A', [
     namedTrack('tr-melody', 'Melody', 'lead', CORE_CLIPS.melody),
     namedTrack('tr-piano', 'Piano', 'piano', CORE_CLIPS.piano),
     namedTrack('tr-bass', 'Bass', 'bass', CORE_CLIPS.bass),
     namedTrack('tr-drums', 'Drums', 'drums', CORE_CLIPS.drums),
+  ]);
+}
+
+/** Production-like names: semantic labels must not equal visible names. */
+export function copilotEvalRealisticProject(): MusicProject {
+  return baseProject('proj-eval-realistic', 'Eval Realistic Project', [
+    namedTrack('tr-drums', 'Drum Lofi', 'drums', CORE_CLIPS.drums, { role: 'drums' }),
+    namedTrack('tr-bass-sub', 'Sub bass', 'bass', CORE_CLIPS.bass, { role: 'bass' }),
+    namedTrack('tr-bass-warm', 'WarmTapeBass', 'bass', [
+      { sectionId: 'sec-intro', section: 'intro', startBar: 1, length: 8, notes: [note('bw-intro', 38, 0, 1920)] },
+      { sectionId: 'sec-chorus', section: 'chorus', startBar: 9, length: 8, notes: [note('bw-ch1', 38, 0, 1920)] },
+    ], { role: 'bass' }),
+    namedTrack('tr-pads', 'Pads', 'pads', [
+      { sectionId: 'sec-intro', section: 'intro', startBar: 1, length: 8, notes: [note('pad-in', 52, 0, 3840, 50)] },
+      { sectionId: 'sec-chorus', section: 'chorus', startBar: 9, length: 8, notes: [note('pad-ch', 52, 0, 3840, 50)] },
+    ]),
+    namedTrack('tr-piano', 'Rhodes', 'piano', CORE_CLIPS.piano, { role: 'harmony' }),
+    namedTrack('tr-strings', 'Strings', 'strings', [
+      { sectionId: 'sec-intro', section: 'intro', startBar: 1, length: 8, notes: [note('str-in', 57, 0, 3840, 55)] },
+      { sectionId: 'sec-chorus', section: 'chorus', startBar: 9, length: 8, notes: [note('str-ch', 57, 0, 3840, 60)] },
+    ]),
+    namedTrack('tr-fx', 'Fx', 'fx', [
+      { sectionId: 'sec-intro', section: 'intro', startBar: 1, length: 8, notes: [note('fx-in', 80, 0, 480, 40)] },
+      { sectionId: 'sec-chorus', section: 'chorus', startBar: 9, length: 8, notes: [note('fx-ch', 80, 0, 480, 45)] },
+    ], { role: 'fx' }),
   ]);
 }
 
