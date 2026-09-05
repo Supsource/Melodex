@@ -12,6 +12,7 @@ import type {
 } from '../common/types';
 import { PPQ } from '../common/types';
 import { inferTrackRole, normalizeTrackType } from '../musicEngine/trackReference';
+import { noteInBarRange, type BarRange } from './editPlan';
 
 export type MusicalRelationship = 'match' | 'complement' | 'follow' | 'counter';
 
@@ -114,6 +115,10 @@ export interface ResolvedMusicalEditContext {
   constraints: {
     untouchedTrackIds: string[];
     untouchedSectionIds: string[];
+    allowedTrackIds?: string[];
+    allowedSectionIds?: string[];
+    protectTrackIds?: string[];
+    protectRoles?: string[];
   };
 }
 
@@ -128,11 +133,15 @@ export interface ContextualGenerationInput {
   velocity: VelocityProfile;
   phraseHints?: PhraseHints;
   gesture?: ReferenceGesture;
-  constraints: {
-    untouchedTrackIds: string[];
-    untouchedSectionIds: string[];
-  };
-}
+    constraints: {
+      untouchedTrackIds: string[];
+      untouchedSectionIds: string[];
+      allowedTrackIds?: string[];
+      allowedSectionIds?: string[];
+      protectTrackIds?: string[];
+      protectRoles?: string[];
+    };
+  }
 
 export interface ContextCheck {
   status: CheckStatus;
@@ -266,6 +275,7 @@ function extractAddedInstrumentPhrase(prompt: string, relationToken: string): st
 
 export function contextualIntentToAction(intent: MusicalEditIntent): MusicAction {
   const parameters: Record<string, JsonValue> = {
+    allocation: 'create',
     trackType: intent.trackType,
     trackName: intent.instrument,
     referenceTrack: intent.referenceTrack,
@@ -851,7 +861,8 @@ export function validateContextualEdit(
   before: MusicProject,
   after: MusicProject,
   context: ResolvedMusicalEditContext,
-  newTrackId: string
+  newTrackId: string,
+  allocation: 'create' | 'modify' = 'create'
 ): ContextualEditReport {
   const targetIds = new Set(context.targetSections.map((section) => section.id));
   const targetRanges = context.targetSections.map((section) => ({
@@ -859,11 +870,12 @@ export function validateContextualEdit(
     end: section.startBar + section.length,
   }));
 
-  const thisEditClips = clipsIntroducedByEdit(before, after, newTrackId);
-  const thisEditNotes = thisEditClips.flatMap((clip) => clip.notes);
-  const targetNotes = thisEditNotes.filter((note) => noteInRanges(note, targetRanges));
+  const thisEditClips = clipsIntroducedByEdit(before, after, newTrackId, targetIds, allocation);
+  const targetNotes = thisEditClips.flatMap((clip) =>
+    clip.notes.filter((note) => noteInClipRange(note, clip.startBar, targetRanges))
+  );
 
-  const sectionCheck = checkSection(thisEditClips, thisEditNotes, targetIds, targetRanges);
+  const sectionCheck = checkSection(thisEditClips, targetIds, targetRanges);
   const referenceCheck: ContextCheck =
     context.reference.trackId && after.tracks.some((track) => track.id === context.reference.trackId)
       ? { status: 'PASS', reason: `Resolved ${context.reference.trackName}` }
@@ -874,7 +886,7 @@ export function validateContextualEdit(
       ? { status: 'PASS', reason: `${targetNotes.length} notes generated` }
       : { status: 'FAIL', reason: 'New instrument has no notes in the target section' };
 
-  const preservation = checkPreservation(before, after, context, newTrackId);
+      const preservation = checkPreservation(before, after, context, newTrackId, allocation);
   const novelty = checkNovelty(targetNotes, context.reference.notes);
   const harmony = checkHarmony(targetNotes, context, targetRanges);
   const density = checkDensity(targetNotes, context);
@@ -914,36 +926,56 @@ export function validateContextualEdit(
 function clipsIntroducedByEdit(
   before: MusicProject,
   after: MusicProject,
-  newTrackId: string
+  trackId: string,
+  targetIds: Set<string>,
+  allocation: 'create' | 'modify'
 ): ReturnType<typeof getTrackClips> {
-  const afterTrack = after.tracks.find((track) => track.id === newTrackId);
+  const afterTrack = after.tracks.find((track) => track.id === trackId);
   const afterClips = afterTrack ? getTrackClips(afterTrack) : [];
-  const beforeTrack = before.tracks.find((track) => track.id === newTrackId);
+  const beforeTrack = before.tracks.find((track) => track.id === trackId);
   if (!beforeTrack) {
     return afterClips;
+  }
+  if (allocation === 'modify') {
+    return afterClips.filter((clip) => {
+      if (clip.sectionId && !targetIds.has(clip.sectionId)) {
+        return false;
+      }
+      const prev = getTrackClips(beforeTrack).find((candidate) => candidate.id === clip.id);
+      if (!prev) {
+        return true;
+      }
+      return noteSignature(prev.notes) !== noteSignature(clip.notes);
+    });
   }
   const preexistingIds = new Set(getTrackClips(beforeTrack).map((clip) => clip.id));
   return afterClips.filter((clip) => !preexistingIds.has(clip.id));
 }
 
-function noteInRanges(note: MidiNoteEvent, targetRanges: Array<{ start: number; end: number }>): boolean {
-  const start = 1 + ticksToBars(note.startTick);
+function noteAbsStartBar(note: MidiNoteEvent, clipStartBar: number): number {
+  return clipStartBar + ticksToBars(note.startTick);
+}
+
+function noteInClipRange(
+  note: MidiNoteEvent,
+  clipStartBar: number,
+  targetRanges: Array<{ start: number; end: number }>
+): boolean {
+  const start = noteAbsStartBar(note, clipStartBar);
   return targetRanges.some((range) => start >= range.start && start < range.end);
 }
 
 function checkSection(
   clips: { sectionId?: string; startBar: number; notes: MidiNoteEvent[] }[],
-  notes: MidiNoteEvent[],
   targetIds: Set<string>,
   targetRanges: Array<{ start: number; end: number }>
 ): ContextCheck {
   if (clips.some((clip) => clip.sectionId && !targetIds.has(clip.sectionId))) {
     return { status: 'FAIL', reason: 'New clips exist outside the target section' };
   }
-  const outside = notes.some((note) => {
-    const start = 1 + ticksToBars(note.startTick);
-    return !targetRanges.some((range) => start >= range.start && start < range.end);
-  });
+  const outside = clips.some((clip) =>
+    clip.notes.some((note) => !noteInClipRange(note, clip.startBar, targetRanges))
+  );
   if (outside) {
     return { status: 'FAIL', reason: 'New notes fall outside the target section bar range' };
   }
@@ -954,11 +986,18 @@ function checkPreservation(
   before: MusicProject,
   after: MusicProject,
   context: ResolvedMusicalEditContext,
-  newTrackId: string
+  editedTrackId: string,
+  allocation: 'create' | 'modify'
 ): ContextCheck {
   const beforeIds = new Set(before.tracks.map((track) => track.id));
+  const allowed = new Set(context.constraints.allowedTrackIds ?? []);
+  if (allocation === 'modify' || !beforeIds.has(editedTrackId)) {
+    allowed.add(editedTrackId);
+  }
+  const protectedIds = new Set(context.constraints.protectTrackIds ?? []);
+
   for (const track of after.tracks) {
-    if (track.id === newTrackId) {
+    if (allowed.has(track.id)) {
       continue;
     }
     if (!beforeIds.has(track.id)) {
@@ -967,6 +1006,9 @@ function checkPreservation(
   }
 
   for (const trackId of context.constraints.untouchedTrackIds) {
+    if (allowed.has(trackId)) {
+      continue;
+    }
     const prev = before.tracks.find((track) => track.id === trackId);
     const next = after.tracks.find((track) => track.id === trackId);
     if (!prev || !next) {
@@ -977,7 +1019,116 @@ function checkPreservation(
     }
   }
 
+  for (const trackId of protectedIds) {
+    const prev = before.tracks.find((track) => track.id === trackId);
+    const next = after.tracks.find((track) => track.id === trackId);
+    if (!prev || !next) {
+      return { status: 'FAIL', reason: `Missing protected track ${trackId}` };
+    }
+    if (!tracksMusicallyEqual(prev, next)) {
+      return { status: 'FAIL', reason: `Protected track “${prev.name}” was modified` };
+    }
+  }
+
   return { status: 'PASS', reason: 'Unrelated tracks and sections preserved' };
+}
+
+export function validateEditScope(
+  before: MusicProject,
+  after: MusicProject,
+  scope: {
+    allowedTrackIds: string[];
+    allowedSectionIds: string[];
+    protectTrackIds: string[];
+    protectRoles: string[];
+    createdTrackIds: string[];
+    editedTrackIds: string[];
+    allowedBarRange?: BarRange;
+  }
+): { ok: true } | { ok: false; reason: string } {
+  const allowed = new Set([...scope.allowedTrackIds, ...scope.createdTrackIds, ...scope.editedTrackIds]);
+  const beforeIds = new Set(before.tracks.map((track) => track.id));
+  const allowedSections = new Set(scope.allowedSectionIds);
+  const barRange = scope.allowedBarRange;
+
+  for (const track of after.tracks) {
+    if (!beforeIds.has(track.id) && !scope.createdTrackIds.includes(track.id)) {
+      return { ok: false, reason: `Unexpected extra track ${track.name}` };
+    }
+  }
+
+  for (const prev of before.tracks) {
+    const next = after.tracks.find((track) => track.id === prev.id);
+    if (!next) {
+      if (allowed.has(prev.id)) {
+        continue;
+      }
+      return { ok: false, reason: `Missing preserved track ${prev.name}` };
+    }
+    const protectedByRole = scope.protectRoles.some((role) => trackMatchesProtectRoleLocal(prev, role));
+    if (scope.protectTrackIds.includes(prev.id) || protectedByRole) {
+      if (!tracksNotesEqual(prev, next)) {
+        return { ok: false, reason: `Protected track “${prev.name}” was modified` };
+      }
+      continue;
+    }
+    if (!allowed.has(prev.id) && !tracksNotesEqual(prev, next)) {
+      return { ok: false, reason: `Track “${prev.name}” was not in the allowed mutation scope` };
+    }
+    if (allowed.has(prev.id) && allowedSections.size > 0) {
+      const prevOutside = getTrackClips(prev).filter((clip) => clip.sectionId && !allowedSections.has(clip.sectionId));
+      const nextOutside = getTrackClips(next).filter((clip) => clip.sectionId && !allowedSections.has(clip.sectionId));
+      if (noteSignature(prevOutside.flatMap((clip) => clip.notes)) !== noteSignature(nextOutside.flatMap((clip) => clip.notes))) {
+        return { ok: false, reason: `Track “${prev.name}” changed outside the allowed sections` };
+      }
+    }
+    if (allowed.has(prev.id) && barRange) {
+      if (noteSignature(notesOutsideBarRange(prev, barRange)) !== noteSignature(notesOutsideBarRange(next, barRange))) {
+        return { ok: false, reason: `Track “${prev.name}” changed outside the planned bar range` };
+      }
+    }
+  }
+
+  for (const createdId of scope.createdTrackIds) {
+    const created = after.tracks.find((track) => track.id === createdId);
+    if (!created) {
+      return { ok: false, reason: 'Planned new track is missing after apply' };
+    }
+    if (allowedSections.size > 0) {
+      const leaked = getTrackClips(created).some((clip) => clip.sectionId && !allowedSections.has(clip.sectionId) && clip.notes.length > 0);
+      if (leaked) {
+        return { ok: false, reason: `New track “${created.name}” has material outside the allowed sections` };
+      }
+    }
+    if (barRange && notesOutsideBarRange(created, barRange).length > 0) {
+      return { ok: false, reason: `New track “${created.name}” has material outside the planned bar range` };
+    }
+  }
+
+  return { ok: true };
+}
+
+function notesOutsideBarRange(track: Track, range: BarRange) {
+  return getTrackClips(track).flatMap((clip) => (
+    clip.notes.filter((entry) => !noteInBarRange(entry.startTick, clip.startBar, range))
+  ));
+}
+
+function trackMatchesProtectRoleLocal(track: Track, role: string): boolean {
+  const lowered = role.toLowerCase().trim();
+  if (lowered === 'melody' || lowered === 'lead') {
+    return track.type === 'lead' || track.type === 'synth_lead' || /\b(melody|lead)\b/i.test(track.name);
+  }
+  return track.type === lowered || track.name.toLowerCase().includes(lowered);
+}
+
+function tracksNotesEqual(a: Track, b: Track): boolean {
+  const aClips = getTrackClips(a);
+  const bClips = getTrackClips(b);
+  if (aClips.length !== bClips.length) {
+    return false;
+  }
+  return noteSignature(aClips.flatMap((clip) => clip.notes)) === noteSignature(bClips.flatMap((clip) => clip.notes));
 }
 
 function tracksMusicallyEqual(a: Track, b: Track): boolean {
