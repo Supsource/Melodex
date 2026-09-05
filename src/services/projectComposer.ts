@@ -8,12 +8,31 @@ import type { ArrangementSection, AudioInstrumentId, JsonValue, MusicAction, Mus
 import { applyMidiPatchWithStats, ensureArrangement, generateAddedInstrumentClips, generateMidiPatch, generateProjectMidi } from './midiGenerator';
 import {
   contextualEditError,
-  isContextualAddAction,
+  resolveEditSectionsFromParameters,
   resolveMusicalEditContext,
   toContextualGenerationInput,
   validateContextualEdit,
+  validateEditScope,
   type ContextualGenerationInput,
 } from './musicalEditContext';
+import {
+  constrainTrackNotesToBarRange,
+  hasRelationalReference,
+  noteInBarRange,
+  partitionNotesByBarRange,
+  readAllowedBarRange,
+  readStringList,
+  resolveCurrentProjectTrack,
+  resolveTrackAllocation,
+  trackMatchesProtectRole,
+  type BarRange,
+} from './editPlan';
+import { copilotTrace } from './copilotTrace';
+import {
+  applyMusicalTransforms,
+  hasMusicalTransforms,
+  parseMusicalTransformSpec,
+} from './musicalTransforms';
 import {
   humanizeLabel,
   inferTrackRole,
@@ -849,6 +868,91 @@ function createDefaultTrack(type: TrackType = 'other', style: MusicStyle = 'lofi
   };
 }
 
+function defaultCreateSections(project: MusicProject): Section[] {
+  const verse = project.arrangement.find((section) => section.type === 'verse');
+  const first = verse ?? project.arrangement[0];
+  return first ? [first] : [];
+}
+
+function parametersWithDefaultSections(
+  parameters: Record<string, unknown>,
+  track: Track,
+  project: MusicProject
+): Record<string, unknown> {
+  if (parameters.section || parameters.sections || parameters.sectionId) {
+    return parameters;
+  }
+  const types = [...new Set(
+    getTrackClips(track)
+      .map((clip) => clip.section)
+      .filter((section): section is ArrangementSection => Boolean(section))
+  )];
+  if (types.length === 1) {
+    return { ...parameters, section: types[0] };
+  }
+  if (types.length > 1) {
+    return { ...parameters, sections: types };
+  }
+  const fallback = project.arrangement[0]?.type;
+  return fallback ? { ...parameters, section: fallback } : parameters;
+}
+
+function recordMutationScope(
+  scope: {
+    allowedTrackIds: string[];
+    allowedSectionIds: string[];
+    protectTrackIds: string[];
+    protectRoles: string[];
+    createdTrackIds: string[];
+    editedTrackIds: string[];
+    allowedBarRange?: BarRange;
+  },
+  parameters: Record<string, unknown>,
+  trackId: string,
+  sections: Section[],
+  allocation: 'create' | 'modify'
+): void {
+  const extraAllowed = readStringList(parameters, 'allowedTrackIds');
+  for (const id of extraAllowed) {
+    if (!scope.allowedTrackIds.includes(id)) {
+      scope.allowedTrackIds.push(id);
+    }
+  }
+  if (!scope.allowedTrackIds.includes(trackId)) {
+    scope.allowedTrackIds.push(trackId);
+  }
+  if (allocation === 'create' && !scope.createdTrackIds.includes(trackId)) {
+    scope.createdTrackIds.push(trackId);
+  }
+  if (allocation === 'modify' && !scope.editedTrackIds.includes(trackId)) {
+    scope.editedTrackIds.push(trackId);
+  }
+  for (const section of sections) {
+    if (!scope.allowedSectionIds.includes(section.id)) {
+      scope.allowedSectionIds.push(section.id);
+    }
+  }
+  for (const id of readStringList(parameters, 'allowedSectionIds')) {
+    if (!scope.allowedSectionIds.includes(id)) {
+      scope.allowedSectionIds.push(id);
+    }
+  }
+  for (const id of readStringList(parameters, 'protectTrackIds')) {
+    if (!scope.protectTrackIds.includes(id)) {
+      scope.protectTrackIds.push(id);
+    }
+  }
+  for (const role of readStringList(parameters, 'protectRoles')) {
+    if (!scope.protectRoles.includes(role)) {
+      scope.protectRoles.push(role);
+    }
+  }
+  const range = readAllowedBarRange(parameters);
+  if (range && !scope.allowedBarRange) {
+    scope.allowedBarRange = range;
+  }
+}
+
 function nextUniqueTrackName(project: MusicProject, baseName: string): string {
   const used = new Set(project.tracks.map((track) => track.name.toLowerCase()));
   const trimmed = baseName.trim() || 'Track';
@@ -1351,27 +1455,48 @@ function extractStringTracks(value: unknown): string[] {
 }
 
 function findTrack(project: MusicProject, target: unknown): Track | undefined {
-  if (typeof target === 'string') {
-    const targetName = target.toLowerCase();
-    const exactNameMatch = project.tracks.find((track) => track.name.toLowerCase() === targetName);
-    if (exactNameMatch) {
-      return exactNameMatch;
-    }
+  if (target == null || target === '') {
+    return undefined;
+  }
 
-    if (['flute', 'brass', 'sax', 'saxophone'].includes(targetName)) {
+  if (typeof target === 'string') {
+    const raw = target.trim();
+    const byId = project.tracks.find((track) => track.id === raw);
+    if (byId) {
+      copilotTrace('findTrack', { target: raw, status: 'resolved', id: byId.id, via: 'id' });
+      return byId;
+    }
+    const byName = project.tracks.filter((track) => track.name.toLowerCase() === raw.toLowerCase());
+    if (byName.length === 1) {
+      copilotTrace('findTrack', { target: raw, status: 'resolved', id: byName[0]!.id, via: 'name' });
+      return byName[0];
+    }
+    if (byName.length > 1) {
       return undefined;
     }
+    if (['flute', 'brass', 'sax', 'saxophone'].includes(raw.toLowerCase())) {
+      return undefined;
+    }
+    const resolved = resolveCurrentProjectTrack(project, raw);
+    copilotTrace('findTrack', {
+      target: raw,
+      status: resolved.status,
+      id: resolved.status === 'resolved' ? resolved.track.id : undefined,
+      via: 'semantic',
+    });
+    return resolved.status === 'resolved' ? resolved.track : undefined;
   }
 
   const { trackType, displayName } = resolveTrackTarget(target);
   if (displayName) {
-    const byName = project.tracks.find((track) => track.name.toLowerCase() === displayName.toLowerCase());
-    if (byName) {
-      return byName;
+    const byName = resolveCurrentProjectTrack(project, displayName);
+    if (byName.status === 'resolved') {
+      return byName.track;
     }
   }
 
-  return project.tracks.find((track) => trackMatchesType(track.type, trackType));
+  const byType = resolveCurrentProjectTrack(project, trackType);
+  return byType.status === 'resolved' ? byType.track : undefined;
 }
 
 function ensureTrack(
@@ -1645,39 +1770,52 @@ function resolveEditTracks(
   edit: PendingEditAction,
   projectState: GenerationState
 ): Track[] {
+  void projectState;
   const parameters = edit.parameters;
   const trackRef = parameters.trackType ?? parameters.trackName ?? parameters.instrument;
 
+  let tracks: Track[] = [];
   if (resolveDropAction(parameters)) {
-    return project.tracks.filter((track) => (
+    tracks = project.tracks.filter((track) => (
       track.type === 'drums' ||
       track.type === 'percussion' ||
       track.type === 'bass' ||
       track.type === 'sub_bass' ||
       track.type === 'synth_bass'
     ));
-  }
-
-  if (trackRef !== undefined) {
+  } else if (trackRef !== undefined) {
     if (edit.type === 'add_instrument' || edit.type === 'adjust_track') {
       const namedTarget = edit.type === 'adjust_track'
         ? (parameters.trackName ?? parameters.trackType ?? parameters.instrument)
         : trackRef;
-      return [ensureTrack(project, namedTarget, projectState.style)];
+      const existing = findTrack(project, namedTarget);
+      tracks = existing ? [existing] : [];
+    } else {
+      const track = findTrack(project, trackRef);
+      tracks = track ? [track] : [];
     }
-
-    const track = findTrack(project, trackRef);
-    return track ? [track] : [];
+  } else {
+    const targetSections = resolveEditSections(project, parameters);
+    if (targetSections.length === 0) {
+      return [];
+    }
+    const targetSectionIds = new Set(targetSections.map((section) => section.id));
+    tracks = project.tracks.filter((track) =>
+      getTrackClips(track).some((clip) => !clip.sectionId || targetSectionIds.has(clip.sectionId))
+    );
   }
 
-  const targetSections = resolveEditSections(project, parameters);
-  if (targetSections.length === 0) {
-    return [];
+  const allowedIds = readStringList(parameters, 'allowedTrackIds');
+  if (allowedIds.length > 0) {
+    const allowed = new Set(allowedIds);
+    tracks = tracks.filter((track) => allowed.has(track.id));
   }
 
-  const targetSectionIds = new Set(targetSections.map((section) => section.id));
-  return project.tracks.filter((track) =>
-    getTrackClips(track).some((clip) => !clip.sectionId || targetSectionIds.has(clip.sectionId))
+  const protectIds = new Set(readStringList(parameters, 'protectTrackIds'));
+  const protectRoles = readStringList(parameters, 'protectRoles');
+  return tracks.filter((track) =>
+    !protectIds.has(track.id)
+    && !protectRoles.some((role) => trackMatchesProtectRole(track, role))
   );
 }
 
@@ -1688,20 +1826,32 @@ function findClipForSection(track: Track, section: Section) {
   ));
 }
 
+function clipOverlapsBarRange(
+  clip: { startBar: number; length?: number; lengthBars?: number },
+  range: BarRange
+): boolean {
+  const length = Math.max(1, clip.length ?? clip.lengthBars ?? 1);
+  const clipEnd = clip.startBar + length;
+  return clip.startBar < range.endBar && clipEnd > range.startBar;
+}
+
 function applyPendingEdits(
   project: MusicProject,
   pendingEdits: PendingEditAction[],
-  projectState: GenerationState
+  projectState: GenerationState,
+  patchBaselines: Map<string, { intensity?: number; noteDensity?: number }>
 ): MusicProject {
   if (pendingEdits.length === 0) {
     return project;
   }
 
   const nextProject = cloneProject(project);
+  const originalTracks = new Map(project.tracks.map((track) => [track.id, track]));
 
   pendingEdits.forEach((edit) => {
     const targetSections = resolveEditSections(nextProject, edit.parameters);
     const targetTracks = resolveEditTracks(nextProject, edit, projectState);
+    const range = readAllowedBarRange(edit.parameters);
 
     targetTracks.forEach((track) => {
       let nextClips = [...getTrackClips(track)];
@@ -1716,6 +1866,20 @@ function applyPendingEdits(
           return;
         }
 
+        const clipStartBar = existingClip?.startBar ?? section.startBar;
+        if (range && existingClip && !clipOverlapsBarRange(existingClip, range)) {
+          return;
+        }
+
+        const existingNotes = existingClip?.notes ?? [];
+        const notesForPatch = range
+          ? partitionNotesByBarRange(existingNotes, clipStartBar, range).inside
+          : existingNotes;
+        const notesOutside = range
+          ? partitionNotesByBarRange(existingNotes, clipStartBar, range).outside
+          : [];
+
+        const baseline = patchBaselines.get(track.id);
         const patchInput = {
           ...edit.parameters,
           addInstrument: edit.type === 'add_instrument',
@@ -1724,7 +1888,9 @@ function applyPendingEdits(
           style: projectState.style,
           mood: projectState.mood,
           progression: resolveTrackProgression(track, nextProject, projectState),
-          timeSignature: nextProject.timeSignature
+          timeSignature: nextProject.timeSignature,
+          ...(typeof baseline?.intensity === 'number' ? { patchBaselineIntensity: baseline.intensity } : {}),
+          ...(typeof baseline?.noteDensity === 'number' ? { patchBaselineNoteDensity: baseline.noteDensity } : {}),
         };
 
         const patch = generateMidiPatch({
@@ -1735,21 +1901,49 @@ function applyPendingEdits(
             barStart: section.startBar,
             barLength: section.length
           },
-          existingNotes: existingClip?.notes ?? [],
+          existingNotes: notesForPatch,
           changes: patchInput
         });
 
         const patchOp = patch as { operations?: unknown[] };
-        if (!patchOp.operations || patchOp.operations.length === 0) {
+        const hasPatchOps = Boolean(patchOp.operations && patchOp.operations.length > 0);
+        const wantsTransforms = hasMusicalTransforms(edit.parameters);
+        if (!hasPatchOps && !wantsTransforms) {
           return;
         }
 
-        const patchResult = applyMidiPatchWithStats(existingClip?.notes ?? [], patchOp.operations, {
-          startBar: section.startBar,
-          lengthBars: section.length
-        });
-        const notes = patchResult.notes as import('../common/types').MidiNoteEvent[];
-        const stats = patchResult.stats;
+        let patchedInside = notesForPatch;
+        let stats = { notesAdded: 0, notesRemoved: 0, velocityChanges: 0 };
+        if (hasPatchOps) {
+          const patchResult = applyMidiPatchWithStats(notesForPatch, patchOp.operations, {
+            startBar: clipStartBar,
+            lengthBars: existingClip?.length ?? existingClip?.lengthBars ?? section.length
+          });
+          patchedInside = (patchResult.notes as import('../common/types').MidiNoteEvent[])
+            .filter((entry) => !range || noteInBarRange(entry.startTick, clipStartBar, range));
+          stats = patchResult.stats;
+        }
+
+        if (wantsTransforms) {
+          const transformRange = range ?? {
+            startBar: clipStartBar,
+            endBar: clipStartBar + (existingClip?.length ?? existingClip?.lengthBars ?? section.length),
+          };
+          patchedInside = applyMusicalTransforms(
+            patchedInside,
+            {
+              notes: patchedInside,
+              clipStartBar,
+              range: transformRange,
+              timeSignature: nextProject.timeSignature ?? '4/4',
+              trackType: track.type,
+              seed: `${track.id}:${section.id}`,
+            },
+            parseMusicalTransformSpec(edit.parameters)
+          ).filter((entry) => !range || noteInBarRange(entry.startTick, clipStartBar, range));
+        }
+
+        const notes = [...notesOutside, ...patchedInside];
 
         if (!existingClip && notes.length === 0) {
           return;
@@ -1766,10 +1960,10 @@ function applyPendingEdits(
         const patchedClip = syncClipFields({
           ...(existingClip ?? clipFallback),
           trackId: track.id,
-          sectionId: section.id,
-          startBar: section.startBar,
-          section: section.type,
-          length: section.length,
+          sectionId: existingClip?.sectionId ?? section.id,
+          startBar: clipStartBar,
+          section: existingClip?.section ?? section.type,
+          length: existingClip?.length ?? existingClip?.lengthBars ?? section.length,
           pattern: existingClip?.pattern ?? clipFallback.pattern,
           notes,
           updatedAt: new Date().toISOString()
@@ -1796,6 +1990,15 @@ function applyPendingEdits(
       nextProject.tracks = nextProject.tracks.map((candidate) => candidate.id === updatedTrack.id ? updatedTrack : candidate);
     });
   });
+
+  const sharedRange = pendingEdits
+    .map((edit) => readAllowedBarRange(edit.parameters))
+    .find((entry): entry is BarRange => Boolean(entry));
+  if (sharedRange) {
+    nextProject.tracks = nextProject.tracks.map((track) => (
+      constrainTrackNotesToBarRange(originalTracks.get(track.id), track, sharedRange)
+    ));
+  }
 
   return nextProject;
 }
@@ -1847,6 +2050,15 @@ export function applyActionsToProject(
 
   const nextProject = cloneProject(project);
   ensureArrangement(nextProject);
+  const patchBaselines = new Map(
+    project.tracks.map((track) => [
+      track.id,
+      {
+        ...(typeof track.midiData?.intensity === 'number' ? { intensity: track.midiData.intensity } : {}),
+        ...(typeof track.midiData?.noteDensity === 'number' ? { noteDensity: track.midiData.noteDensity } : {}),
+      },
+    ])
+  );
 
   // Create deterministic token from prompt (same prompt = same song)
   // If no prompt (regenerate), use random token for variety
@@ -1858,7 +2070,26 @@ export function applyActionsToProject(
     trackId: string;
     sections: Section[];
     contextualInput?: ContextualGenerationInput;
+    allocation: 'create' | 'modify';
+    allowedBarRange?: BarRange;
   }> = [];
+  const mutationScope: {
+    allowedTrackIds: string[];
+    allowedSectionIds: string[];
+    protectTrackIds: string[];
+    protectRoles: string[];
+    createdTrackIds: string[];
+    editedTrackIds: string[];
+    allowedBarRange?: BarRange;
+  } = {
+    allowedTrackIds: [],
+    allowedSectionIds: [],
+    protectTrackIds: [],
+    protectRoles: [],
+    createdTrackIds: [],
+    editedTrackIds: [],
+  };
+  let scopeActive = false;
   let regenerateAll = false;
   let projectState = stateFromProject(nextProject);
   const beforeDrumTrack = findTrack(project, 'drums');
@@ -2094,39 +2325,61 @@ export function applyActionsToProject(
           typeof parameters.trackName === 'string' && parameters.trackName.trim().length > 0
             ? parameters.trackName.trim()
             : resolved.displayName;
-        const track = isContextualAddAction(action)
-          ? allocateNewInstrumentTrack(
-              nextProject,
-              resolved.trackType,
-              requestedName ?? humanizeLabel(resolved.trackType),
-              projectState.style
-            )
-          : ensureTrack(
-              nextProject,
-              parameters.trackType ?? parameters.instrument ?? parameters.trackName,
-              projectState.style,
-              resolved.displayName
+        const allocation = resolveTrackAllocation(action, options.userPrompt);
+        const relational = hasRelationalReference(parameters);
+        let track: Track;
+        if (allocation === 'create') {
+          track = allocateNewInstrumentTrack(
+            nextProject,
+            resolved.trackType,
+            requestedName ?? humanizeLabel(resolved.trackType),
+            projectState.style
+          );
+        } else {
+          const existing = findTrack(
+            nextProject,
+            parameters.trackId ?? parameters.trackType ?? parameters.instrument ?? parameters.trackName
+          );
+          if (!existing) {
+            throw new Error(
+              `Could not find track “${String(parameters.trackName ?? parameters.trackType ?? 'target')}” to modify.`
             );
-        if (!isContextualAddAction(action)) {
-          if (typeof parameters.trackName === 'string' && parameters.trackName.trim().length > 0) {
-            track.name = parameters.trackName;
-          } else if (resolved.displayName) {
-            track.name = resolved.displayName;
           }
+          track = existing;
         }
         if (resolved.instrumentHint && !track.instrumentId) {
           track.instrumentId = resolved.instrumentHint as AudioInstrumentId;
         }
         const trackState = applyActionToState(stateFromTrack(track, projectState), parameters, track.type);
         persistStateIntoTrack(track, trackState);
-        const sections = resolveEditSections(nextProject, parameters);
+        const explicitSections = resolveEditSectionsFromParameters(nextProject, parameters);
+        const sections =
+          explicitSections.length > 0
+            ? explicitSections
+            : allocation === 'create'
+              ? defaultCreateSections(nextProject)
+              : resolveEditSections(nextProject, parameters);
+        const allowedBarRange = readAllowedBarRange(parameters);
         const target: {
           trackId: string;
           sections: Section[];
           contextualInput?: ContextualGenerationInput;
-        } = { trackId: track.id, sections };
-        if (isContextualAddAction(action)) {
-          const resolvedContext = resolveMusicalEditContext(project, parameters);
+          allocation: 'create' | 'modify';
+          allowedBarRange?: BarRange;
+        } = {
+          trackId: track.id,
+          sections,
+          allocation,
+          ...(allowedBarRange ? { allowedBarRange } : {}),
+        };
+        if (relational) {
+          const contextParameters =
+            parameters.section || parameters.sections || parameters.sectionId
+              ? parameters
+              : sections[0]
+                ? { ...parameters, section: sections[0].type }
+                : parameters;
+          const resolvedContext = resolveMusicalEditContext(project, contextParameters);
           if (!resolvedContext.ok) {
             throw new Error(resolvedContext.error);
           }
@@ -2137,6 +2390,8 @@ export function applyActionsToProject(
           }
         }
         addInstrumentTargets.push(target);
+        recordMutationScope(mutationScope, parameters, track.id, target.sections, allocation);
+        scopeActive = true;
         break;
       }
       case 'modify_section': {
@@ -2149,16 +2404,73 @@ export function applyActionsToProject(
           type: 'modify_section',
           parameters
         });
+        const sectionTargets = resolveEditSections(nextProject, parameters);
+        const scopedTracks = track
+          ? [track]
+          : nextProject.tracks.filter((candidate) =>
+              !readStringList(parameters, 'protectTrackIds').includes(candidate.id)
+              && !readStringList(parameters, 'protectRoles').some((role) => trackMatchesProtectRole(candidate, role))
+            );
+        for (const scoped of scopedTracks) {
+          recordMutationScope(mutationScope, parameters, scoped.id, sectionTargets, 'modify');
+        }
+        scopeActive = true;
         break;
       }
       case 'adjust_track': {
-        const track = ensureTrack(nextProject, parameters.trackName ?? parameters.trackType, projectState.style);
+        const allocation = resolveTrackAllocation(action, options.userPrompt);
+        if (allocation === 'create') {
+          throw new Error('adjust_track cannot create a new layer; use add_instrument with allocation “create”.');
+        }
+        const track = findTrack(nextProject, parameters.trackId ?? parameters.trackName ?? parameters.trackType);
+        if (!track) {
+          throw new Error(
+            `Could not find track “${String(parameters.trackName ?? parameters.trackType ?? 'target')}” to modify.`
+          );
+        }
         const trackState = applyActionToState(stateFromTrack(track, projectState), parameters, track.type);
         persistStateIntoTrack(track, trackState);
-        pendingEdits.push({
-          type: 'adjust_track',
-          parameters
-        });
+        const relational = hasRelationalReference(parameters);
+        if (relational) {
+          const contextParameters = parametersWithDefaultSections(parameters, track, nextProject);
+          const resolvedContext = resolveMusicalEditContext(project, contextParameters);
+          if (!resolvedContext.ok) {
+            throw new Error(resolvedContext.error);
+          }
+          const sections = resolvedContext.context.targetSections;
+          const primarySection = sections[0];
+          const allowedBarRange = readAllowedBarRange(parameters);
+          const target: {
+            trackId: string;
+            sections: Section[];
+            contextualInput?: ContextualGenerationInput;
+            allocation: 'create' | 'modify';
+            allowedBarRange?: BarRange;
+          } = {
+            trackId: track.id,
+            sections,
+            allocation: 'modify',
+            ...(allowedBarRange ? { allowedBarRange } : {}),
+          };
+          if (primarySection) {
+            target.contextualInput = toContextualGenerationInput(resolvedContext.context, primarySection);
+          }
+          addInstrumentTargets.push(target);
+          recordMutationScope(mutationScope, parameters, track.id, sections, 'modify');
+        } else {
+          pendingEdits.push({
+            type: 'adjust_track',
+            parameters
+          });
+          recordMutationScope(
+            mutationScope,
+            parameters,
+            track.id,
+            resolveEditSections(nextProject, parameters),
+            'modify'
+          );
+        }
+        scopeActive = true;
         break;
       }
       case 'change_tempo': {
@@ -2232,6 +2544,7 @@ export function applyActionsToProject(
     if (!track || target.sections.length === 0) {
       continue;
     }
+    const previousTrack = instrumentProject.tracks.find((entry) => entry.id === target.trackId);
     instrumentProject = generateAddedInstrumentClips(
       instrumentProject,
       track,
@@ -2241,6 +2554,18 @@ export function applyActionsToProject(
         ...(target.contextualInput ? { contextualInput: target.contextualInput } : {}),
       }
     );
+    if (target.allowedBarRange) {
+      const generatedTrack = instrumentProject.tracks.find((entry) => entry.id === target.trackId);
+      if (generatedTrack) {
+        const constrained = constrainTrackNotesToBarRange(previousTrack, generatedTrack, target.allowedBarRange);
+        instrumentProject = {
+          ...instrumentProject,
+          tracks: instrumentProject.tracks.map((candidate) => (
+            candidate.id === constrained.id ? constrained : candidate
+          )),
+        };
+      }
+    }
     if (target.contextualInput) {
       const report = validateContextualEdit(
         project,
@@ -2257,9 +2582,14 @@ export function applyActionsToProject(
           ...(target.contextualInput.phraseHints
             ? { phraseHints: target.contextualInput.phraseHints }
             : {}),
-          constraints: target.contextualInput.constraints,
+          constraints: {
+            ...target.contextualInput.constraints,
+            allowedTrackIds: [track.id],
+            allowedSectionIds: target.sections.map((section) => section.id),
+          },
         },
-        track.id
+        track.id,
+        target.allocation
       );
       instrumentProject = {
         ...instrumentProject,
@@ -2284,11 +2614,32 @@ export function applyActionsToProject(
     }
   }
 
-  const editedProject = applyPendingEdits(instrumentProject, pendingEdits, projectState);
-  const generatedProject = applyAdjustTrackMixPatches(
+  const editedProject = applyPendingEdits(instrumentProject, pendingEdits, projectState, patchBaselines);
+  let generatedProject = applyAdjustTrackMixPatches(
     cleanupProjectTracks(syncProjectTracks(editedProject)),
     actions
   );
+
+  if (scopeActive && !regenerateAll && mutationScope.allowedBarRange) {
+    const range = mutationScope.allowedBarRange;
+    generatedProject = {
+      ...generatedProject,
+      tracks: generatedProject.tracks.map((track) => (
+        constrainTrackNotesToBarRange(
+          project.tracks.find((entry) => entry.id === track.id),
+          track,
+          range
+        )
+      )),
+    };
+  }
+
+  if (scopeActive && !regenerateAll) {
+    const scopeResult = validateEditScope(project, generatedProject, mutationScope);
+    if (!scopeResult.ok) {
+      throw new Error(`Edit scope validation failed: ${scopeResult.reason}`);
+    }
+  }
 
   for (const tr of generatedProject.tracks) {
     if (

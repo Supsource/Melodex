@@ -210,6 +210,49 @@ describe('MIDI patch system', () => {
     expect(patch.operations.some(op => op.type === 'change_density')).toBe(true);
   });
 
+  it('uses patchBaselineIntensity so persist cannot zero an intensity delta', () => {
+    const notes = [makeNote('k1', 36, 0, 0.2, 80)];
+    const track: Track = {
+      id: 't1',
+      name: 'Drums',
+      type: 'drums',
+      clips: [],
+      color: '#fff',
+      volume: 0,
+      pan: 0,
+      muted: false,
+      solo: false,
+      midiData: { clips: [], intensity: 0.9, noteDensity: 0.58 },
+    };
+    const withoutBaseline = generateMidiPatch({
+      track,
+      section: { id: 's1', section: 'chorus', barStart: 9, barLength: 8 },
+      existingNotes: notes,
+      changes: { intensity: 0.9 },
+    });
+    expect(withoutBaseline.operations.some((op) => op.type === 'change_velocity')).toBe(false);
+
+    const withBaseline = generateMidiPatch({
+      track,
+      section: { id: 's1', section: 'chorus', barStart: 9, barLength: 8 },
+      existingNotes: notes,
+      changes: { intensity: 0.9, patchBaselineIntensity: 0.4 },
+    });
+    expect(withBaseline.operations.some((op) => op.type === 'change_velocity')).toBe(true);
+  });
+
+  it('does not invent notes from an unused drumPattern object', () => {
+    const notes = [makeNote('k1', 36, 0, 0.2, 80)];
+    const track: Track = { id: 't1', name: 'Drums', type: 'drums', clips: [], color: '#fff', volume: 0, pan: 0, muted: false, solo: false };
+    const patch = generateMidiPatch({
+      track,
+      section: { id: 's1', section: 'chorus', barStart: 9, barLength: 8 },
+      existingNotes: notes,
+      changes: { drumPattern: { kick: [0, 1.5, 2.75], snare: [1, 3] } },
+    });
+    expect(patch.operations.some((op) => op.type === 'change_density' || op.type === 'add_notes')).toBe(false);
+  });
+
   it('generateClipsForProjectTrack creates bass notes for a verse section', () => {
     const intent = buildSongIntent({ tempo: 85, key: 'A Minor', genre: 'lofi', mood: 'chill', seed: 42 });
     const track: Track = {

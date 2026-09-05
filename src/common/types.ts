@@ -784,6 +784,16 @@ export interface ChatMessage {
   thinkingSummary?: string;
   /** One-line bullets: what changed in the project (Copilot diff). */
   projectDiffSummary?: string[];
+  /** Staged MusicAction plan waiting for Apply (existing-project edits). */
+  pendingApply?: boolean;
+  /** Compact last-edit scope for follow-up context (names, not internal ids). */
+  editScope?: {
+    trackNames: string[];
+    startBar?: number;
+    endBar?: number;
+    protectTrackNames: string[];
+    protectRoles: string[];
+  };
   /** Recoverable generation failure with optional retry. */
   copilotError?: {
     message: string;

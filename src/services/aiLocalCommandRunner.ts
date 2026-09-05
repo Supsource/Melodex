@@ -106,6 +106,8 @@ export async function runLocalAiCommand(
   switch (cmd.kind) {
     case 'delegate_llm':
     case 'unknown':
+    case 'undo_last':
+    case 'redo_last':
       throw new Error('Not a local command');
 
     case 'set_bpm': {
@@ -278,6 +280,7 @@ export async function runLocalAiCommand(
           {
             type: 'add_instrument',
             parameters: {
+              allocation: 'create',
               trackType: cmd.trackType,
               trackName: cmd.instrumentName,
               section

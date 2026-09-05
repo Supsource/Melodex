@@ -11,6 +11,9 @@ export interface FollowUpTurn {
 export interface FollowUpContext {
   recentTurns: FollowUpTurn[];
   lastAffectedTracks: string[];
+  lastAssistantProposal?: string;
+  lastAppliedDelta?: string[];
+  lastScopeLabel?: string;
 }
 
 const CONTENT_TRUNCATE = 220;
@@ -114,20 +117,32 @@ export function appendChatTurn(
 
 export function buildFollowUpContext(messages: ChatMessage[], currentPrompt: string): FollowUpContext {
   const prior = dropCurrentUserTurn(messages, currentPrompt);
-  const lastAssistant = [...prior].reverse().find((message) => (
-    message.role === 'assistant' && message.id !== WELCOME_CHAT_MESSAGE_ID
-  ));
   const lastUser = [...prior].reverse().find((message) => message.role === 'user');
+  const lastApplied = [...prior].reverse().find((message) => (
+    message.role === 'assistant'
+    && message.id !== WELCOME_CHAT_MESSAGE_ID
+    && message.pendingApply !== true
+  ));
+  const lastAssistantProposalSource = lastApplied ?? [...prior].reverse().find((message) => (
+    message.role === 'assistant'
+    && message.id !== WELCOME_CHAT_MESSAGE_ID
+    && message.pendingApply !== true
+  ));
   const recentTurns: FollowUpTurn[] = [];
   if (lastUser) {
     recentTurns.push({ role: 'user', content: truncateContent(lastUser.content) });
   }
-  if (lastAssistant) {
-    recentTurns.push({ role: 'assistant', content: truncateContent(lastAssistant.content) });
+  if (lastAssistantProposalSource) {
+    recentTurns.push({ role: 'assistant', content: truncateContent(lastAssistantProposalSource.content) });
   }
   return {
     recentTurns,
-    lastAffectedTracks: uniqueNames(lastAssistant?.affectedTracks ?? []),
+    lastAffectedTracks: uniqueNames(lastApplied?.affectedTracks ?? []),
+    lastAssistantProposal: lastAssistantProposalSource
+      ? truncateContent(lastAssistantProposalSource.explanation ?? lastAssistantProposalSource.content)
+      : '',
+    lastAppliedDelta: (lastApplied?.projectDiffSummary ?? []).slice(0, 6),
+    lastScopeLabel: formatFollowUpScope(lastApplied?.editScope),
   };
 }
 
@@ -138,7 +153,14 @@ export function extractCurrentUserRequest(prompt: string): string {
 }
 
 export function composeInterpreterUserPrompt(userPrompt: string, followUp: FollowUpContext): string {
-  if (followUp.lastAffectedTracks.length === 0 && followUp.recentTurns.length === 0) {
+  const lastAppliedDelta = followUp.lastAppliedDelta ?? [];
+  const lastAssistantProposal = followUp.lastAssistantProposal ?? '';
+  if (
+    followUp.lastAffectedTracks.length === 0
+    && followUp.recentTurns.length === 0
+    && lastAppliedDelta.length === 0
+    && !lastAssistantProposal
+  ) {
     return userPrompt;
   }
   const tracks = followUp.lastAffectedTracks.length > 0
@@ -147,12 +169,19 @@ export function composeInterpreterUserPrompt(userPrompt: string, followUp: Follo
   const turns = followUp.recentTurns
     .map((turn) => `- ${turn.role}: ${turn.content}`)
     .join('\n');
+  const delta = lastAppliedDelta.length > 0
+    ? lastAppliedDelta.map((line) => `- ${line}`).join('\n')
+    : '- (none)';
   return [
     'FOLLOW_UP_CONTEXT (structured; compact):',
     `lastAffectedTracks: ${tracks}`,
+    `lastAssistantProposal: ${lastAssistantProposal || '(none)'}`,
+    'lastAppliedDelta:',
+    delta,
+    `lastScope: ${followUp.lastScopeLabel || '(none)'}`,
     'recentTurns:',
     turns.length > 0 ? turns : '- (none)',
-    'Rules: Follow-ups like "those strings" refer to lastAffectedTracks unless the user names another track. The current project in this request is authoritative over earlier chat or tool state.',
+    'Rules: Follow-ups like "those strings" refer to lastAffectedTracks unless the user names another track. Continuation words such as "more", "too much", or "keep that" refer to lastAppliedDelta and the CURRENT project occupancy. The current project in this request is authoritative over earlier chat or tool state.',
     '',
     'Current user request:',
     userPrompt,
@@ -273,6 +302,18 @@ function truncateContent(content: string): string {
 
 function uniqueNames(names: string[]): string[] {
   return [...new Set(names.map((name) => name.trim()).filter((name) => name.length > 0))];
+}
+
+function formatFollowUpScope(scope: ChatMessage['editScope']): string {
+  if (!scope) {
+    return '(none)';
+  }
+  const tracks = scope.trackNames.length > 0 ? scope.trackNames.join(', ') : '(unspecified)';
+  const bars = typeof scope.startBar === 'number' && typeof scope.endBar === 'number'
+    ? `${scope.startBar}–${scope.endBar - 1}`
+    : '(unspecified)';
+  const protect = [...scope.protectTrackNames, ...scope.protectRoles].join(', ') || '(none)';
+  return `tracks: ${tracks}; bars: ${bars}; keep unchanged: ${protect}`;
 }
 
 function matchProjectTrack(project: MusicProject, name: string): Track | undefined {

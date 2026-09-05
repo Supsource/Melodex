@@ -1,21 +1,50 @@
 import { getTrackClips } from '@common/tracks';
-import type { MusicProject, Track } from '@common/types';
-
-function clipCount(project: MusicProject): number {
-  return project.tracks.reduce((n, t) => n + getTrackClips(t).length, 0);
-}
-
-function noteCount(project: MusicProject): number {
-  return project.tracks.reduce(
-    (n, t) => n + getTrackClips(t).reduce((m, c) => m + c.notes.length, 0),
-    0
-  );
-}
+import type { MidiClip, MusicProject, Track } from '@common/types';
 
 function trackSignature(t: Track): string {
   const gm = t.gmProgram ?? t.midiData?.gmProgram;
   const gmStr = typeof gm === 'number' ? ` (GM ${gm})` : '';
   return `${t.name}${gmStr}`;
+}
+
+function noteMusicalKey(note: { pitch: number; startTick: number; velocity: number }): string {
+  return `${note.pitch}:${note.startTick}:${note.velocity}`;
+}
+
+function clipNoteSignature(clip: MidiClip): string {
+  return [...clip.notes]
+    .map((note) => noteMusicalKey(note))
+    .sort()
+    .join('|');
+}
+
+function clipStructureSignature(clip: MidiClip): string {
+  return [...clip.notes]
+    .map((note) => `${note.pitch}:${note.startTick}`)
+    .sort()
+    .join('|');
+}
+
+function describeClipSpan(clip: MidiClip): string {
+  const length = clip.length ?? clip.lengthBars ?? 1;
+  const lastInclusive = clip.startBar + Math.max(1, length) - 1;
+  if (clip.section) {
+    return `the ${clip.section}`;
+  }
+  return `bars ${clip.startBar}–${lastInclusive}`;
+}
+
+function describeClipMutation(name: string, before: MidiClip, after: MidiClip): string | undefined {
+  if (clipNoteSignature(before) === clipNoteSignature(after)) {
+    return undefined;
+  }
+  const structureChanged = clipStructureSignature(before) !== clipStructureSignature(after);
+  const countChanged = before.notes.length !== after.notes.length;
+  const place = describeClipSpan(after);
+  if (countChanged || structureChanged) {
+    return `${name} rhythm changed in ${place}.`;
+  }
+  return `${name} changed in ${place}.`;
 }
 
 /**
@@ -80,18 +109,21 @@ export function summarizeProjectDelta(before: MusicProject | null, after: MusicP
     if (!tBefore) continue;
     const clipsB = getTrackClips(tBefore);
     const clipsA = getTrackClips(tAfter);
-    if (clipsB.length === clipsA.length) {
-      const modified = clipsA.filter((ca) => {
-        const cb = clipsB.find((c) => c.id === ca.id);
-        if (!cb) return true;
-        return cb.notes.length !== ca.notes.length || cb.startBar !== ca.startBar || cb.lengthBars !== ca.lengthBars;
-      });
-      if (modified.length > 0) {
-        lines.push(`${tAfter.name}: ${modified.length} clip(s) modified.`);
-      }
-    } else {
+    if (clipsB.length !== clipsA.length) {
       const diff = clipsA.length - clipsB.length;
       lines.push(`${tAfter.name}: ${diff > 0 ? `+${diff}` : diff} clip(s) (${clipsB.length} → ${clipsA.length}).`);
+      continue;
+    }
+    for (const ca of clipsA) {
+      const cb = clipsB.find((c) => c.id === ca.id) ?? clipsB.find((c) => c.sectionId === ca.sectionId && c.startBar === ca.startBar);
+      if (!cb) {
+        lines.push(`${tAfter.name} changed in ${describeClipSpan(ca)}.`);
+        continue;
+      }
+      const described = describeClipMutation(tAfter.name, cb, ca);
+      if (described) {
+        lines.push(described);
+      }
     }
   }
 

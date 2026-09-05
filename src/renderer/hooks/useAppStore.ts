@@ -65,6 +65,14 @@ import {
 } from '../../services/chatSession';
 import { runLocalAiCommand } from '../../services/aiLocalCommandRunner';
 import { createProject, executeAIPlan } from '../../services/aiPlan';
+import { applyClarificationResponse, clarificationExplanation, isAmbiguousEditPrompt, planAffectedBars, readStringList } from '../../services/editPlan';
+import { copilotTrace } from '../../services/copilotTrace';
+import {
+  compactEditScopeFromActions,
+  finalizeAppliedMessage,
+  shouldPreviewBeforeCommit,
+  userFacingProposalText,
+} from '../../services/conversationalEdit';
 import { tryGenerateSongViaPfm } from '../../services/projectFoundationGeneration';
 import { summarizeProjectDelta } from '../../services/projectDiffSummary';
 import { projectHistory, snapshotCommand, type ProjectHistoryEntry } from '../../services/projectHistory';
@@ -135,6 +143,13 @@ interface AppState {
   lastAction: MenuAction | null;
   lastAIResponse: AIResponse | null;
   lastPrompt: string | null;
+  pendingAIPlan: {
+    messageId: string;
+    actions: import('../../common/types').MusicAction[];
+    prompt: string;
+    explanation: string;
+    affectedTracks: string[];
+  } | null;
   messages: ChatMessage[];
   statusLine: string;
   waveformCache: Record<string, number[]>;
@@ -144,6 +159,8 @@ interface AppState {
   initializeApp: () => Promise<void>;
   runProjectAction: (action: MenuAction) => Promise<void>;
   sendChatMessage: () => Promise<void>;
+  applyPendingAIPlan: () => Promise<void>;
+  dismissPendingAIPlan: () => void;
   sendMutationPrompt: (prompt: string) => Promise<void>;
   regenerateLastPrompt: () => Promise<void>;
   setDraft: (value: string) => void;
@@ -368,7 +385,7 @@ function buildFallbackExplanation(actions: MusicAction[]): string {
   const lead = actions[0];
 
   if (!lead) {
-    return 'I updated the arrangement to match your prompt.';
+    return clarificationExplanation();
   }
 
   const summary = describeActionChange(lead).replace(/\.$/, '');
@@ -992,7 +1009,11 @@ async function executePrompt(
     .map((item) => item.id);
 
   const nextMessages = [
-    ...useAppStore.getState().messages,
+    ...useAppStore.getState().messages.map((message) => (
+      message.pendingApply
+        ? { ...message, pendingApply: false, content: `${message.content}\n\n(Not applied.)` }
+        : message
+    )),
     createMessage('user', prompt, {
       ...(webDirectiveQuery ? webExtras : {}),
       ...(storedIdentities.length > 0 ? { musicalAttachments: storedIdentities } : {})
@@ -1008,6 +1029,7 @@ async function executePrompt(
     isGenerating: true,
     generationStage: 'interpreting',
     statusLine: 'Interpreting prompt...',
+    pendingAIPlan: null,
     ...(timelineClipIds.length > 0 ? { selectedClipIds: new Set(timelineClipIds) } : {})
   });
 
@@ -1030,6 +1052,10 @@ async function executePrompt(
     );
 
     const route = routeUserCommand(prompt, snapshot);
+    copilotTrace('routeUserCommand', {
+      routeKind: route.kind,
+      tracks: snapshot.tracks.map((track) => ({ id: track.id, name: track.name, type: track.type })),
+    });
 
     if (route.kind === 'unknown') {
       useTimelineStore.getState().clearAiHighlight();
@@ -1040,6 +1066,23 @@ async function executePrompt(
         )],
         generationStage: 'ready',
         statusLine: 'Try one of the suggested commands, or describe a full song to create.'
+      });
+      return;
+    }
+
+    if (route.kind === 'undo_last' || route.kind === 'redo_last') {
+      if (route.kind === 'undo_last') {
+        await useAppStore.getState().undo();
+      } else {
+        await useAppStore.getState().redo();
+      }
+      const summary = route.kind === 'undo_last'
+        ? 'Undid the last committed edit.'
+        : 'Redid the last edit.';
+      useAppStore.setState({
+        messages: [...nextMessages, createMessage('assistant', summary)],
+        generationStage: 'ready',
+        lastPrompt: prompt,
       });
       return;
     }
@@ -1137,9 +1180,11 @@ async function executePrompt(
 
     if (
       route.kind === 'delegate_llm' &&
+      snapshot.tracks.length === 0 &&
       !looksLikeContextualMusicalEdit(prompt) &&
       !skipCopilotForResolvedFollowUp
     ) {
+      copilotTrace('interpreter path', { path: 'anthropic_tools_empty_project' });
       useTimelineStore.getState().beginAiHighlight();
       const copilotHandled = await tryAnthropicCopilotWithTools(
         prompt,
@@ -1156,6 +1201,10 @@ async function executePrompt(
 
     const liveProject = useAppStore.getState().currentProject ?? snapshot;
     project = liveProject;
+    copilotTrace('interpreter path', {
+      path: 'interpretPrompt',
+      tracks: liveProject.tracks.map((track) => ({ id: track.id, name: track.name, type: track.type })),
+    });
 
     const interpretation = await api.ai.interpretPrompt(
       composeInterpreterUserPrompt(augmentedPromptForLlm, followUp),
@@ -1167,7 +1216,20 @@ async function executePrompt(
       throw new Error(interpretation.error ?? interpretation.message);
     }
 
-    interpretation.data = applyFollowUpIntent(prompt, liveProject, followUp, interpretation.data);
+    const planData = interpretation.data;
+    copilotTrace('raw interpreter actions', planData.actions.map((action) => ({
+      type: action.type,
+      trackId: action.parameters.trackId,
+      trackName: action.parameters.trackName,
+      trackType: action.parameters.trackType,
+      allowedTrackIds: action.parameters.allowedTrackIds,
+      protectTrackIds: action.parameters.protectTrackIds,
+    })));
+    interpretation.data = applyFollowUpIntent(prompt, liveProject, followUp, planData);
+    if (isAmbiguousEditPrompt(prompt) || interpretation.data.actions.length === 0) {
+      interpretation.data = applyClarificationResponse(interpretation.data);
+    }
+    const aiResponse = interpretation.data;
 
     useAppStore.setState({
       generationStage: 'applying',
@@ -1178,6 +1240,15 @@ async function executePrompt(
 
     const isEmptyProject = !project.tracks || project.tracks.length === 0;
     const validated = validateActions(interpretation.data.actions, project, prompt);
+    copilotTrace('finalized actions', validated.actions.map((action) => ({
+      type: action.type,
+      trackId: action.parameters.trackId,
+      trackName: action.parameters.trackName,
+      trackType: action.parameters.trackType,
+      allowedTrackIds: readStringList(action.parameters as Record<string, unknown>, 'allowedTrackIds'),
+      protectTrackIds: readStringList(action.parameters as Record<string, unknown>, 'protectTrackIds'),
+      allowedBarRange: action.parameters.allowedBarRange,
+    })));
     const createSongAction = interpretation.data.actions.find((action) => action.type === 'create_song');
 
     console.log('[TRACE:useAppStore] interpretation.data.actions:');
@@ -1201,6 +1272,58 @@ async function executePrompt(
     const rejectionNote = validated.rejectedTypes.length > 0
       ? `\n\n(Blocked ${validated.rejectedTypes.join(', ')} to preserve existing project structure)`
       : '';
+
+    if (validated.actions.length === 0) {
+      const clarified = applyClarificationResponse({
+        ...interpretation.data,
+        actions: [],
+      });
+      useTimelineStore.getState().clearAiHighlight();
+      pushAssistantMessage(clarified);
+      useAppStore.setState({
+        generationStage: 'ready',
+        lastAIResponse: clarified,
+        statusLine: 'Need a more specific edit.',
+      });
+      return;
+    }
+
+    if (shouldPreviewBeforeCommit(project, validated.actions)) {
+      const proposal = userFacingProposalText({
+        ...aiResponse,
+        actions: validated.actions,
+        explanation: aiResponse.explanation,
+      }, project);
+      const messageId = crypto.randomUUID();
+      const pendingMessage: ChatMessage = {
+        ...createAssistantMessage({
+          ...aiResponse,
+          actions: validated.actions,
+          explanation: proposal,
+        }),
+        id: messageId,
+        content: proposal,
+        pendingApply: true,
+        editScope: compactEditScopeFromActions(validated.actions, project),
+      };
+      useTimelineStore.getState().clearAiHighlight();
+      useAppStore.setState((state) => ({
+        messages: [...state.messages, pendingMessage],
+        pendingAIPlan: {
+          messageId,
+          actions: validated.actions,
+          prompt,
+          explanation: proposal,
+          affectedTracks: aiResponse.affectedTracks,
+        },
+        lastAIResponse: aiResponse,
+        lastPrompt: prompt,
+        generationStage: 'ready',
+        statusLine: 'Review the proposed edit, then Apply.',
+      }));
+      return;
+    }
+
     const validatedCreateSongAction = validated.actions.find((action) => action.type === 'create_song');
 
     if (validatedCreateSongAction) {
@@ -1326,14 +1449,20 @@ async function executePrompt(
     );
     useTimelineStore.getState().endAiHighlight();
 
+    const diffLines = summarizeProjectDelta(snapshot, project);
+    const plannedBars = planAffectedBars(validated.actions);
     const finalizedResponse = finalizeAIResponse({
       ...interpretation.data,
+      actions: validated.actions,
+      explanation: diffLines.length > 0
+        ? diffLines.join(' ')
+        : interpretation.data.explanation,
       affectedTracks: uniqueStrings([
         ...interpretation.data.affectedTracks,
         ...changedTrackNames(snapshot, project)
-      ])
+      ]),
+      ...(plannedBars && plannedBars.length > 0 ? { affectedBars: plannedBars } : {}),
     }, project, rejectionNote);
-    const diffLines = summarizeProjectDelta(snapshot, project);
     pushAssistantMessage(finalizedResponse, diffLines);
 
     useAppStore.setState({
@@ -1408,6 +1537,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   lastAction: null,
   lastAIResponse: null,
   lastPrompt: null,
+  pendingAIPlan: null,
   messages: INITIAL_MESSAGES,
   selectedClipIds: new Set<string>(),
   statusLine: 'Ready for the first prompt.',
@@ -1837,6 +1967,82 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
 
     await executePrompt(draft);
+  },
+  async applyPendingAIPlan() {
+    const pending = get().pendingAIPlan;
+    const snapshot = get().currentProject;
+    if (!pending || !snapshot) {
+      set({ statusLine: 'Nothing to apply.' });
+      return;
+    }
+    set({ isGenerating: true, generationStage: 'applying', statusLine: 'Applying proposed edit...' });
+    const snapshotForUndo = cloneProjectSnapshot(snapshot);
+    try {
+      const execution = executeAIPlan(snapshot, pending.actions, {
+        historyLabel: createHistoryLabelFromPrompt(pending.prompt),
+        userPrompt: pending.prompt,
+        recordHistory: false,
+      });
+      const nextProject = execution.project;
+      await get().setCurrentProject(nextProject);
+      projectHistory.execute(
+        snapshotCommand(createHistoryLabelFromPrompt(pending.prompt), snapshot, nextProject),
+        snapshot
+      );
+      const applied = finalizeAppliedMessage({
+        llmExplanation: pending.explanation,
+        claimedTracks: pending.affectedTracks,
+        before: snapshot,
+        after: nextProject,
+      });
+      set((state) => ({
+        messages: state.messages.map((message) => (
+          message.id === pending.messageId
+            ? {
+                ...message,
+                pendingApply: false,
+                content: applied.content,
+                projectDiffSummary: applied.projectDiffSummary,
+                affectedTracks: uniqueStrings([
+                  ...pending.affectedTracks,
+                  ...changedTrackNames(snapshot, nextProject),
+                ]),
+              }
+            : message
+        )),
+        pendingAIPlan: null,
+        isDirty: true,
+        generationStage: 'ready',
+        statusLine: applied.projectDiffSummary.length > 0
+          ? 'Playback ready. AI edit committed.'
+          : 'Applied, but nothing musical changed.',
+      }));
+    } catch (error) {
+      await get().setCurrentProject(restoreProjectFromSnapshot(snapshotForUndo));
+      const msg = error instanceof Error ? error.message : 'Apply failed.';
+      set((state) => ({
+        generationStage: 'error',
+        messages: [
+          ...state.messages,
+          createMessage('assistant', assistantFailureContent(msg)),
+        ],
+        statusLine: msg,
+      }));
+    } finally {
+      set({ isGenerating: false });
+    }
+  },
+  dismissPendingAIPlan() {
+    const pending = get().pendingAIPlan;
+    set((state) => ({
+      pendingAIPlan: null,
+      messages: state.messages.map((message) => (
+        pending && message.id === pending.messageId
+          ? { ...message, pendingApply: false, content: `${message.content}\n\n(Not applied.)` }
+          : message
+      )),
+      statusLine: 'Proposed edit dismissed.',
+    }));
   },
   async sendMutationPrompt(prompt) {
     if (get().isGenerating || !prompt.trim()) {

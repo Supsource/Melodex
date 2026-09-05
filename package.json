@@ -21,6 +21,7 @@
     "electron:dev": "npm run dev",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "test:copilot-live": "cross-env MELODEX_LIVE_LLM=1 vitest run tests/copilotLiveBehavioral.eval.test.ts",
     "test:watch": "vitest",
     "test:ui": "vitest --ui",
     "corpus:build": "vite-node scripts/build-real-corpus.ts",

@@ -8,6 +8,7 @@ import { applyContextualIntent } from '../src/services/aiInterpreter';
 import { composeInterpreterUserPrompt } from '../src/services/chatSession';
 import { routeUserCommand } from '../src/services/aiCommandRouter';
 import { applyActionsToProject } from '../src/services/projectComposer';
+import { executeAIPlan } from '../src/services/aiPlan';
 import { generateAddedInstrumentClips } from '../src/services/midiGenerator';
 import { generateChordVoicing } from '../src/core-music/generator/ChordVoicer';
 import { buildFullSongHarmonicPlan } from '../src/core-music/harmony/HarmonicArchitect';
@@ -1043,5 +1044,258 @@ describe('match gesture generation', () => {
     expect(stock.length).toBeGreaterThan(8);
     const beats = [...new Set(stock.map((entry) => Math.floor(entry.startBeat / 4)))];
     expect(beats.length).toBeGreaterThan(2);
+  });
+});
+
+describe('allocation create vs modify', () => {
+  it('creates Strings 2 for a non-relational add when Strings already exists', () => {
+    const project = collisionFixture();
+    const stringsBefore = clipNoteSignature(project.tracks.find((track) => track.id === 'tr-strings'));
+    const result = applyActionsToProject(
+      project,
+      [{
+        type: 'add_instrument',
+        parameters: {
+          allocation: 'create',
+          trackType: 'strings',
+          trackName: 'Strings',
+          section: 'intro',
+        },
+        reasoning: 'Add another strings layer',
+      }],
+      { userPrompt: 'add another layer of strings in the intro', recordHistory: false }
+    );
+    const added = result.tracks.filter((track) => !project.tracks.some((existing) => existing.id === track.id));
+    expect(added).toHaveLength(1);
+    expect(added[0]?.name).toBe('Strings 2');
+    expect(clipNoteSignature(result.tracks.find((track) => track.id === 'tr-strings'))).toEqual(stringsBefore);
+    expect(getTrackClips(added[0]!).every((clip) => clip.sectionId === 'sec-intro')).toBe(true);
+  });
+
+  it('does not create a track when making existing strings warmer', () => {
+    const project = collisionFixture();
+    const beforeCount = project.tracks.length;
+    const result = applyActionsToProject(
+      project,
+      [{
+        type: 'adjust_track',
+        parameters: {
+          allocation: 'modify',
+          trackType: 'strings',
+          trackName: 'Strings',
+          intensity: 0.4,
+        },
+        reasoning: 'Warm the strings',
+      }],
+      { userPrompt: 'make the strings warmer', recordHistory: false }
+    );
+    expect(result.tracks).toHaveLength(beforeCount);
+    expect(result.tracks.some((track) => track.name === 'Strings 2')).toBe(false);
+  });
+});
+
+describe('reference follow create vs modify', () => {
+  function pianoBassProject(): MusicProject {
+    return fixtureProject({
+      tracks: [
+        namedClipTrack('tr-piano', 'Piano', 'piano', 'intro', 1, [
+          note('p1', 60, 0, 480),
+          note('p2', 64, 480, 480),
+          note('p3', 67, 960, 480),
+        ]),
+        namedClipTrack('tr-bass', 'Bass', 'bass', 'intro', 1, [
+          note('b1', 36, 0, 1920),
+        ]),
+        drumsTrack(),
+      ],
+    });
+  }
+
+  it('adds a new bass layer following the piano', () => {
+    const project = pianoBassProject();
+    const bassBefore = clipNoteSignature(project.tracks.find((track) => track.id === 'tr-bass'));
+    const pianoBefore = clipNoteSignature(project.tracks.find((track) => track.id === 'tr-piano'));
+    const result = applyActionsToProject(
+      project,
+      [{
+        type: 'add_instrument',
+        parameters: {
+          allocation: 'create',
+          trackType: 'bass',
+          trackName: 'Bass',
+          section: 'intro',
+          referenceTrack: 'piano',
+          relationship: 'follow',
+        },
+        reasoning: 'Add a bass line following the piano',
+      }],
+      { userPrompt: 'add a bass line following the piano', recordHistory: false }
+    );
+    const added = result.tracks.filter((track) => !project.tracks.some((existing) => existing.id === track.id));
+    expect(added).toHaveLength(1);
+    expect(added[0]?.type).toBe('bass');
+    expect(clipNoteSignature(result.tracks.find((track) => track.id === 'tr-bass'))).toEqual(bassBefore);
+    expect(clipNoteSignature(result.tracks.find((track) => track.id === 'tr-piano'))).toEqual(pianoBefore);
+  });
+
+  it('modifies existing bass to follow the piano without adding a track', () => {
+    const project = pianoBassProject();
+    const pianoBefore = clipNoteSignature(project.tracks.find((track) => track.id === 'tr-piano'));
+    const bassBefore = clipNoteSignature(project.tracks.find((track) => track.id === 'tr-bass'));
+    const result = applyActionsToProject(
+      project,
+      [{
+        type: 'adjust_track',
+        parameters: {
+          allocation: 'modify',
+          trackType: 'bass',
+          trackName: 'Bass',
+          section: 'intro',
+          referenceTrack: 'piano',
+          relationship: 'follow',
+        },
+        reasoning: 'Make the bass follow the piano',
+      }],
+      { userPrompt: 'make the bass follow the piano', recordHistory: false }
+    );
+    expect(result.tracks).toHaveLength(project.tracks.length);
+    expect(clipNoteSignature(result.tracks.find((track) => track.id === 'tr-piano'))).toEqual(pianoBefore);
+    expect(clipNoteSignature(result.tracks.find((track) => track.id === 'tr-bass'))).not.toEqual(bassBefore);
+  });
+});
+
+describe('target isolation and melody protection', () => {
+  it('leaves intro and verse unchanged when modifying the chorus', () => {
+    const project = collisionFixture();
+    const introBefore = getTrackClips(project.tracks.find((track) => track.id === 'tr-strings')!)
+      .filter((clip) => clip.sectionId === 'sec-intro')
+      .flatMap((clip) => clip.notes.map((entry) => `${entry.pitch}:${entry.startTick}`));
+    const verseBefore = getTrackClips(project.tracks.find((track) => track.id === 'tr-strings')!)
+      .filter((clip) => clip.sectionId === 'sec-verse')
+      .flatMap((clip) => clip.notes.map((entry) => `${entry.pitch}:${entry.startTick}`));
+    const result = applyActionsToProject(
+      project,
+      [{
+        type: 'modify_section',
+        parameters: {
+          section: 'chorus',
+          intensity: 0.95,
+          protectRoles: ['melody'],
+        },
+        reasoning: 'Make the chorus punchier',
+      }],
+      { userPrompt: 'make the chorus punchier', recordHistory: false }
+    );
+    const strings = result.tracks.find((track) => track.id === 'tr-strings')!;
+    const introAfter = getTrackClips(strings)
+      .filter((clip) => clip.sectionId === 'sec-intro')
+      .flatMap((clip) => clip.notes.map((entry) => `${entry.pitch}:${entry.startTick}`));
+    const verseAfter = getTrackClips(strings)
+      .filter((clip) => clip.sectionId === 'sec-verse')
+      .flatMap((clip) => clip.notes.map((entry) => `${entry.pitch}:${entry.startTick}`));
+    expect(introAfter).toEqual(introBefore);
+    expect(verseAfter).toEqual(verseBefore);
+  });
+
+  it('keeps a melody track unchanged while modifying the chorus', () => {
+    const melody = namedClipTrack('tr-melody', 'Melody', 'lead', 'intro', 1, [note('m1', 72, 0, 960)]);
+    melody.midiData = {
+      ...melody.midiData,
+      clips: [
+        ...getTrackClips(melody),
+        {
+          id: 'clip-melody-chorus',
+          trackId: 'tr-melody',
+          sectionId: 'sec-chorus',
+          section: 'chorus',
+          startBar: 13,
+          lengthBars: 4,
+          length: 4,
+          pattern: 'melody-chorus',
+          notes: [note('m2', 76, 0, 960)],
+          updatedAt: '2020-01-01T00:00:00.000Z',
+        },
+      ],
+    };
+    const project = collisionFixture();
+    project.tracks = [...project.tracks, melody];
+    const melodyBefore = clipNoteSignature(melody);
+    const after = applyActionsToProject(
+      project,
+      [{
+        type: 'modify_section',
+        parameters: {
+          section: 'chorus',
+          intensity: 0.9,
+          protectRoles: ['melody'],
+        },
+        reasoning: 'Bigger chorus without touching melody',
+      }],
+      { userPrompt: "make the chorus bigger but don't change the melody", recordHistory: false }
+    );
+    expect(clipNoteSignature(after.tracks.find((track) => track.id === 'tr-melody'))).toEqual(melodyBefore);
+  });
+});
+
+describe('failed edit rollback and commit candidate', () => {
+  it('leaves the original project unchanged when reference resolution fails', () => {
+    const project = fixtureProject();
+    const snapshot = JSON.stringify(project);
+    expect(() =>
+      applyActionsToProject(
+        project,
+        [{
+          type: 'add_instrument',
+          parameters: {
+            allocation: 'create',
+            trackType: 'guitar',
+            section: 'intro',
+            referenceTrack: 'does-not-exist',
+            relationship: 'match',
+          },
+        }],
+        { userPrompt: 'add guitar matching the missing track', recordHistory: false }
+      )
+    ).toThrow(/Could not resolve reference track/);
+    expect(JSON.stringify(project)).toBe(snapshot);
+  });
+
+  it('commits executeAIPlan output without rematerializing onto the source', () => {
+    const project = collisionFixture();
+    const composed = applyActionsToProject(
+      project,
+      [{
+        type: 'add_instrument',
+        parameters: {
+          allocation: 'create',
+          trackType: 'guitar',
+          trackName: 'Guitar',
+          section: 'intro',
+          referenceTrack: 'strings',
+          relationship: 'match',
+        },
+      }],
+      { userPrompt: 'add guitar in the intro with matching the strings', recordHistory: false }
+    );
+    const executed = executeAIPlan(
+      project,
+      [{
+        type: 'add_instrument',
+        parameters: {
+          allocation: 'create',
+          trackType: 'guitar',
+          trackName: 'Guitar',
+          section: 'intro',
+          referenceTrack: 'strings',
+          relationship: 'match',
+        },
+      }],
+      { userPrompt: 'add guitar in the intro with matching the strings', recordHistory: false }
+    );
+    expect(executed.project.tracks.map((track) => track.name).sort()).toEqual(
+      composed.tracks.map((track) => track.name).sort()
+    );
+    const added = executed.project.tracks.filter((track) => !project.tracks.some((existing) => existing.id === track.id));
+    expect(added).toHaveLength(1);
   });
 });

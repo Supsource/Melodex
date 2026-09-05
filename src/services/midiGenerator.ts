@@ -464,6 +464,11 @@ function normalizePatchRange(range: unknown): MidiPatchRange | undefined {
   };
 }
 
+function patchBaselineNumber(changes: Record<string, unknown>, key: 'patchBaselineIntensity' | 'patchBaselineNoteDensity', fallback: number): number {
+  const raw = changes[key];
+  return typeof raw === 'number' && Number.isFinite(raw) ? raw : fallback;
+}
+
 function normalizePatchVelocityDelta(changes: Record<string, unknown>, track: Track): number {
   if (typeof changes.velocityDelta === 'number' && Number.isFinite(changes.velocityDelta)) {
     // Accept 0–1 deltas from NL patches and scale to MIDI 1–127
@@ -473,7 +478,7 @@ function normalizePatchVelocityDelta(changes: Record<string, unknown>, track: Tr
   if (track.type === 'drums' || track.type === 'percussion') {
     if (changes.punchier === true || changes.operation === 'punchier') return Math.round(0.14 * 127);
     if (typeof changes.intensity === 'number' && Number.isFinite(changes.intensity)) {
-      const current = typeof track.midiData?.intensity === 'number' ? track.midiData.intensity : 0.72;
+      const current = patchBaselineNumber(changes, 'patchBaselineIntensity', typeof track.midiData?.intensity === 'number' ? track.midiData.intensity : 0.72);
       return Math.round((changes.intensity - current) * 0.24 * 127);
     }
   }
@@ -485,7 +490,7 @@ function normalizePatchDensityDelta(changes: Record<string, unknown>, track: Tra
     return normalizePatchPercent(changes.densityDelta);
   }
   if (typeof changes.noteDensity === 'number' && Number.isFinite(changes.noteDensity)) {
-    const current = typeof track.midiData?.noteDensity === 'number' ? track.midiData.noteDensity : 0.58;
+    const current = patchBaselineNumber(changes, 'patchBaselineNoteDensity', typeof track.midiData?.noteDensity === 'number' ? track.midiData.noteDensity : 0.58);
     return changes.noteDensity - current;
   }
   if ((track.type === 'drums' || track.type === 'percussion') && (changes.punchier === true || changes.operation === 'punchier')) {

@@ -6,6 +6,7 @@
 import { GM_MELODIC_INSTRUMENTS } from '@common/instruments';
 import type { ArrangementSection, MusicProject, TrackType } from '@common/types';
 import { looksLikeContextualMusicalEdit } from './musicalEditContext';
+import { looksLikeModifyExistingAdd } from './editPlan';
 
 const BPM_REGEX = /\b(\d{2,3})\s*bpm\b/i;
 const BPM_SET_REGEX = /\b(?:bpm|tempo)\s*(?:to|=|:)?\s*(\d{2,3})\b/i;
@@ -30,6 +31,8 @@ export type RoutedAiCommand =
       gmProgram?: number;
     }
   | { kind: 'regenerate_bass' }
+  | { kind: 'undo_last' }
+  | { kind: 'redo_last' }
   | { kind: 'unknown'; hint: string };
 
 const SECTION_NAMES: ArrangementSection[] = ['intro', 'verse', 'chorus', 'bridge', 'outro'];
@@ -161,6 +164,13 @@ export function routeUserCommand(text: string, project: MusicProject | null): Ro
     return { kind: 'unknown', hint: 'empty' };
   }
 
+  if (/^(undo(?:\s+that)?|undo\s+the\s+last\s+(?:edit|change)|go\s+back)\.?$/.test(t)) {
+    return { kind: 'undo_last' };
+  }
+  if (/^(redo(?:\s+that)?|redo\s+the\s+last\s+(?:edit|change))\.?$/.test(t)) {
+    return { kind: 'redo_last' };
+  }
+
   if (wantsCreateSong(t) && (!project || project.tracks.length === 0)) {
     return { kind: 'delegate_llm' };
   }
@@ -239,6 +249,10 @@ export function routeUserCommand(text: string, project: MusicProject | null): Ro
   }
 
   if (looksLikeContextualMusicalEdit(text)) {
+    return { kind: 'delegate_llm' };
+  }
+
+  if (looksLikeModifyExistingAdd(text)) {
     return { kind: 'delegate_llm' };
   }
 

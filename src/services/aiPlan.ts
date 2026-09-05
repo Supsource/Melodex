@@ -433,42 +433,18 @@ export function applyAIPlan(project: MusicProject, plan: AIProjectPlan): MusicPr
   });
 }
 
-function materializePlanProject(sourceProject: MusicProject, generatedProject: MusicProject): AIPlanExecutionResult {
+function materializePlanProject(generatedProject: MusicProject): AIPlanExecutionResult {
   console.log('[TrackSystem] materializePlanProject START');
-  console.log('  generatedProject tracks BEFORE buildAIPlan:', generatedProject.tracks.length);
+  console.log('  generatedProject tracks:', generatedProject.tracks.length);
   for (const track of generatedProject.tracks) {
     console.log(`    - ${track.name} (${track.type}) clips=${track.midiData?.clips?.length ?? 0}`);
   }
-  
+
   const plan = buildAIPlan(generatedProject);
-  
-  console.log('[TrackSystem] plan.tracks after buildAIPlan:', plan.tracks.length);
-  for (const track of plan.tracks) {
-    console.log(`    - ${track.name} (${track.trackType})`);
-  }
-  
-  console.log('[TrackSystem] sourceProject tracks:', sourceProject.tracks.length);
-
-  const finalProject = applyAIPlan(sourceProject, plan);
-  const contextualEditReport = generatedProject.metadata?.contextualEditReport;
-  const projectWithReport = contextualEditReport
-    ? {
-        ...finalProject,
-        metadata: {
-          ...finalProject.metadata,
-          contextualEditReport,
-        },
-      }
-    : finalProject;
-
-  console.log('[TrackSystem] final project tracks:', projectWithReport.tracks.length);
-  for (const track of projectWithReport.tracks) {
-    console.log(`  - ${track.name} (${track.type}) clips=${track.midiData?.clips?.length ?? 0}`);
-  }
 
   return {
     plan,
-    project: projectWithReport
+    project: generatedProject
   };
 }
 
@@ -506,7 +482,7 @@ export function createSong(
     console.log(`  - "${track.name}" (type=${track.type}) clips=${clipCount} notes=${noteCount}`);
   }
 
-  const result = materializePlanProject(baseProject, generatedProject);
+  const result = materializePlanProject(generatedProject);
   
   console.log('[TRACE:aiPlan.createSong] final result project tracks:', result.project.tracks.length);
   for (const track of result.project.tracks) {
@@ -548,5 +524,5 @@ export function executeAIPlan(
   }
 
   const generatedProject = applyActionsToProject(project, actions, options);
-  return materializePlanProject(project, generatedProject);
+  return materializePlanProject(generatedProject);
 }
