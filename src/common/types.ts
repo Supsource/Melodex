@@ -686,13 +686,21 @@ export interface MusicAction {
   instrumentMode?: InstrumentMode;
 }
 
+export type AiPlannerProvider = 'anthropic' | 'gemini' | 'openai';
+
+export interface AiProviderStatus {
+  gemini: boolean;
+  openai: boolean;
+  anthropic: boolean;
+}
+
 export interface AIResponse {
   actions: MusicAction[];
   affectedBars: number[];
   affectedTracks: string[];
   changes: string[];
   explanation: string;
-  provider: 'anthropic' | 'gemini';
+  provider: AiPlannerProvider;
   model?: string;
   warnings?: string[];
   /** Human-readable recap of the validated musicPlan (shown in chat). */
@@ -954,7 +962,7 @@ export interface DesktopBridge {
     generateProjectFoundation: (
       request: ProjectFoundationGenerateRequest
     ) => Promise<IpcResult<ProjectFoundationGenerateResult | null>>;
-    getProviderStatus: () => Promise<{ gemini: boolean; anthropic: boolean }>;
+    getProviderStatus: () => Promise<AiProviderStatus>;
   };
   preferences: {
     get: () => Promise<UserPreferences>;
