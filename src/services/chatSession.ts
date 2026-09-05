@@ -117,25 +117,32 @@ export function appendChatTurn(
 
 export function buildFollowUpContext(messages: ChatMessage[], currentPrompt: string): FollowUpContext {
   const prior = dropCurrentUserTurn(messages, currentPrompt);
-  const lastAssistant = [...prior].reverse().find((message) => (
-    message.role === 'assistant' && message.id !== WELCOME_CHAT_MESSAGE_ID
-  ));
   const lastUser = [...prior].reverse().find((message) => message.role === 'user');
+  const lastApplied = [...prior].reverse().find((message) => (
+    message.role === 'assistant'
+    && message.id !== WELCOME_CHAT_MESSAGE_ID
+    && message.pendingApply !== true
+  ));
+  const lastAssistantProposalSource = lastApplied ?? [...prior].reverse().find((message) => (
+    message.role === 'assistant'
+    && message.id !== WELCOME_CHAT_MESSAGE_ID
+    && message.pendingApply !== true
+  ));
   const recentTurns: FollowUpTurn[] = [];
   if (lastUser) {
     recentTurns.push({ role: 'user', content: truncateContent(lastUser.content) });
   }
-  if (lastAssistant) {
-    recentTurns.push({ role: 'assistant', content: truncateContent(lastAssistant.content) });
+  if (lastAssistantProposalSource) {
+    recentTurns.push({ role: 'assistant', content: truncateContent(lastAssistantProposalSource.content) });
   }
   return {
     recentTurns,
-    lastAffectedTracks: uniqueNames(lastAssistant?.affectedTracks ?? []),
-    lastAssistantProposal: lastAssistant ? truncateContent(lastAssistant.explanation ?? lastAssistant.content) : '',
-    lastAppliedDelta: lastAssistant?.pendingApply
-      ? ['(not applied)']
-      : (lastAssistant?.projectDiffSummary ?? []).slice(0, 6),
-    lastScopeLabel: formatFollowUpScope(lastAssistant?.editScope),
+    lastAffectedTracks: uniqueNames(lastApplied?.affectedTracks ?? []),
+    lastAssistantProposal: lastAssistantProposalSource
+      ? truncateContent(lastAssistantProposalSource.explanation ?? lastAssistantProposalSource.content)
+      : '',
+    lastAppliedDelta: (lastApplied?.projectDiffSummary ?? []).slice(0, 6),
+    lastScopeLabel: formatFollowUpScope(lastApplied?.editScope),
   };
 }
 
