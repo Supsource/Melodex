@@ -6,9 +6,11 @@ import { fileURLToPath } from 'node:url';
 import { IPC_CHANNELS } from '../src/common/types';
 import { registerIpcHandlers } from '../src/main/ipcHandlers';
 import {
+  ensureFreshSession,
   exchangeDesktopCode,
   getPublicSession,
   loadStoredToken,
+  onAuthSessionChanged,
   parseMelodexAuthCode
 } from '../src/main/services/authManager';
 import { runtimeControlApiUrl } from '../src/main/services/controlPlaneClient';
@@ -24,9 +26,12 @@ dotenv.config({ path: envPath });
 
 console.log('Control API:', runtimeControlApiUrl());
 console.log('Gemini key loaded:', !!process.env.GEMINI_API_KEY);
+console.log('OpenAI/Experiential key loaded:', !!(process.env.EXPLABS_API_KEY || process.env.OPENAI_API_KEY));
+console.log('OpenAI base URL:', process.env.OPENAI_BASE_URL || process.env.EXPLABS_BASE_URL || '(default)');
+console.log('Anthropic key loaded:', !!process.env.ANTHROPIC_API_KEY);
 
-if (!process.env.GEMINI_API_KEY) {
-  console.warn('Gemini API key missing. Using fallback interpreter.');
+if (!process.env.GEMINI_API_KEY && !process.env.OPENAI_API_KEY && !process.env.EXPLABS_API_KEY && !process.env.ANTHROPIC_API_KEY) {
+  console.warn('No AI API keys found. Using fallback interpreter.');
 }
 
 const PRELOAD_PATH = fileURLToPath(new URL('../preload/index.mjs', import.meta.url));
@@ -137,6 +142,13 @@ async function bootstrap(): Promise<void> {
   }
 
   await loadStoredToken();
+  await ensureFreshSession();
+  onAuthSessionChanged((session) => {
+    sendAuthState(mainWindow);
+    if (!session.isAuthenticated) {
+      void fetchEntitlements().then((snapshot) => sendEntitlements(mainWindow, snapshot));
+    }
+  });
   if (getPublicSession().isAuthenticated) {
     void fetchEntitlements();
   }
