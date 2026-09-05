@@ -37,6 +37,12 @@ const INSTRUMENT_NAME_MAP: Record<string, { trackType: TrackType; name: string }
   melody: { trackType: 'lead', name: 'Melody' },
 };
 
+/** Exact map lookup only — no substring matching (ids like tr-drums must not infer type). */
+export function exactSemanticTrackType(token: string): TrackType | undefined {
+  const key = token.toLowerCase().trim().replace(/[\s-]+/g, '_');
+  return INSTRUMENT_NAME_MAP[key]?.trackType;
+}
+
 export function humanizeLabel(value: string): string {
   return value
     .replace(/[_-]+/g, ' ')
