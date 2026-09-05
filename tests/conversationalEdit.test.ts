@@ -66,6 +66,26 @@ describe('conversational editing', () => {
     projectHistory.reset();
   });
 
+  it('ignores unapplied pending proposals when building follow-up context', () => {
+    const messages = [
+      { id: 'u0', role: 'user' as const, content: 'Add more FX.', createdAt: '2020-01-01T00:00:00.000Z' },
+      {
+        id: 'a0',
+        role: 'assistant' as const,
+        content: 'Proposed FX swell.',
+        createdAt: '2020-01-01T00:00:00.000Z',
+        affectedTracks: ['Fx'],
+        pendingApply: true,
+        editScope: compactEditScopeFromActions([drumsBusier], copilotEvalProjectA()),
+      },
+      { id: 'u1', role: 'user' as const, content: 'Make the second half build more tension.', createdAt: '2020-01-01T00:00:00.000Z' },
+    ];
+    const followUp = buildFollowUpContext(messages, 'Make the second half build more tension.');
+    expect(followUp.lastAffectedTracks).toEqual([]);
+    expect(followUp.lastAppliedDelta ?? []).toEqual([]);
+    expect(followUp.lastAssistantProposal).toBe('');
+  });
+
   it('A: second follow-up context is built from the committed project', () => {
     const original = copilotEvalProjectA();
     const after = apply(original, [drumsBusier], 'busier drums');
