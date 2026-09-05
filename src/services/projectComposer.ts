@@ -22,10 +22,12 @@ import {
   partitionNotesByBarRange,
   readAllowedBarRange,
   readStringList,
+  resolveCurrentProjectTrack,
   resolveTrackAllocation,
   trackMatchesProtectRole,
   type BarRange,
 } from './editPlan';
+import { copilotTrace } from './copilotTrace';
 import {
   applyMusicalTransforms,
   hasMusicalTransforms,
@@ -1453,27 +1455,48 @@ function extractStringTracks(value: unknown): string[] {
 }
 
 function findTrack(project: MusicProject, target: unknown): Track | undefined {
-  if (typeof target === 'string') {
-    const targetName = target.toLowerCase();
-    const exactNameMatch = project.tracks.find((track) => track.name.toLowerCase() === targetName);
-    if (exactNameMatch) {
-      return exactNameMatch;
-    }
+  if (target == null || target === '') {
+    return undefined;
+  }
 
-    if (['flute', 'brass', 'sax', 'saxophone'].includes(targetName)) {
+  if (typeof target === 'string') {
+    const raw = target.trim();
+    const byId = project.tracks.find((track) => track.id === raw);
+    if (byId) {
+      copilotTrace('findTrack', { target: raw, status: 'resolved', id: byId.id, via: 'id' });
+      return byId;
+    }
+    const byName = project.tracks.filter((track) => track.name.toLowerCase() === raw.toLowerCase());
+    if (byName.length === 1) {
+      copilotTrace('findTrack', { target: raw, status: 'resolved', id: byName[0]!.id, via: 'name' });
+      return byName[0];
+    }
+    if (byName.length > 1) {
       return undefined;
     }
+    if (['flute', 'brass', 'sax', 'saxophone'].includes(raw.toLowerCase())) {
+      return undefined;
+    }
+    const resolved = resolveCurrentProjectTrack(project, raw);
+    copilotTrace('findTrack', {
+      target: raw,
+      status: resolved.status,
+      id: resolved.status === 'resolved' ? resolved.track.id : undefined,
+      via: 'semantic',
+    });
+    return resolved.status === 'resolved' ? resolved.track : undefined;
   }
 
   const { trackType, displayName } = resolveTrackTarget(target);
   if (displayName) {
-    const byName = project.tracks.find((track) => track.name.toLowerCase() === displayName.toLowerCase());
-    if (byName) {
-      return byName;
+    const byName = resolveCurrentProjectTrack(project, displayName);
+    if (byName.status === 'resolved') {
+      return byName.track;
     }
   }
 
-  return project.tracks.find((track) => trackMatchesType(track.type, trackType));
+  const byType = resolveCurrentProjectTrack(project, trackType);
+  return byType.status === 'resolved' ? byType.track : undefined;
 }
 
 function ensureTrack(
@@ -1803,6 +1826,15 @@ function findClipForSection(track: Track, section: Section) {
   ));
 }
 
+function clipOverlapsBarRange(
+  clip: { startBar: number; length?: number; lengthBars?: number },
+  range: BarRange
+): boolean {
+  const length = Math.max(1, clip.length ?? clip.lengthBars ?? 1);
+  const clipEnd = clip.startBar + length;
+  return clip.startBar < range.endBar && clipEnd > range.startBar;
+}
+
 function applyPendingEdits(
   project: MusicProject,
   pendingEdits: PendingEditAction[],
@@ -1814,10 +1846,12 @@ function applyPendingEdits(
   }
 
   const nextProject = cloneProject(project);
+  const originalTracks = new Map(project.tracks.map((track) => [track.id, track]));
 
   pendingEdits.forEach((edit) => {
     const targetSections = resolveEditSections(nextProject, edit.parameters);
     const targetTracks = resolveEditTracks(nextProject, edit, projectState);
+    const range = readAllowedBarRange(edit.parameters);
 
     targetTracks.forEach((track) => {
       let nextClips = [...getTrackClips(track)];
@@ -1832,13 +1866,17 @@ function applyPendingEdits(
           return;
         }
 
+        const clipStartBar = existingClip?.startBar ?? section.startBar;
+        if (range && existingClip && !clipOverlapsBarRange(existingClip, range)) {
+          return;
+        }
+
         const existingNotes = existingClip?.notes ?? [];
-        const range = readAllowedBarRange(edit.parameters);
         const notesForPatch = range
-          ? partitionNotesByBarRange(existingNotes, section.startBar, range).inside
+          ? partitionNotesByBarRange(existingNotes, clipStartBar, range).inside
           : existingNotes;
         const notesOutside = range
-          ? partitionNotesByBarRange(existingNotes, section.startBar, range).outside
+          ? partitionNotesByBarRange(existingNotes, clipStartBar, range).outside
           : [];
 
         const baseline = patchBaselines.get(track.id);
@@ -1878,19 +1916,18 @@ function applyPendingEdits(
         let stats = { notesAdded: 0, notesRemoved: 0, velocityChanges: 0 };
         if (hasPatchOps) {
           const patchResult = applyMidiPatchWithStats(notesForPatch, patchOp.operations, {
-            startBar: section.startBar,
-            lengthBars: section.length
+            startBar: clipStartBar,
+            lengthBars: existingClip?.length ?? existingClip?.lengthBars ?? section.length
           });
           patchedInside = (patchResult.notes as import('../common/types').MidiNoteEvent[])
-            .filter((entry) => !range || noteInBarRange(entry.startTick, section.startBar, range));
+            .filter((entry) => !range || noteInBarRange(entry.startTick, clipStartBar, range));
           stats = patchResult.stats;
         }
 
         if (wantsTransforms) {
-          const clipStartBar = existingClip?.startBar ?? section.startBar;
           const transformRange = range ?? {
             startBar: clipStartBar,
-            endBar: clipStartBar + section.length,
+            endBar: clipStartBar + (existingClip?.length ?? existingClip?.lengthBars ?? section.length),
           };
           patchedInside = applyMusicalTransforms(
             patchedInside,
@@ -1903,7 +1940,7 @@ function applyPendingEdits(
               seed: `${track.id}:${section.id}`,
             },
             parseMusicalTransformSpec(edit.parameters)
-          );
+          ).filter((entry) => !range || noteInBarRange(entry.startTick, clipStartBar, range));
         }
 
         const notes = [...notesOutside, ...patchedInside];
@@ -1923,10 +1960,10 @@ function applyPendingEdits(
         const patchedClip = syncClipFields({
           ...(existingClip ?? clipFallback),
           trackId: track.id,
-          sectionId: section.id,
-          startBar: section.startBar,
-          section: section.type,
-          length: section.length,
+          sectionId: existingClip?.sectionId ?? section.id,
+          startBar: clipStartBar,
+          section: existingClip?.section ?? section.type,
+          length: existingClip?.length ?? existingClip?.lengthBars ?? section.length,
           pattern: existingClip?.pattern ?? clipFallback.pattern,
           notes,
           updatedAt: new Date().toISOString()
@@ -1953,6 +1990,15 @@ function applyPendingEdits(
       nextProject.tracks = nextProject.tracks.map((candidate) => candidate.id === updatedTrack.id ? updatedTrack : candidate);
     });
   });
+
+  const sharedRange = pendingEdits
+    .map((edit) => readAllowedBarRange(edit.parameters))
+    .find((entry): entry is BarRange => Boolean(entry));
+  if (sharedRange) {
+    nextProject.tracks = nextProject.tracks.map((track) => (
+      constrainTrackNotesToBarRange(originalTracks.get(track.id), track, sharedRange)
+    ));
+  }
 
   return nextProject;
 }
@@ -2569,10 +2615,24 @@ export function applyActionsToProject(
   }
 
   const editedProject = applyPendingEdits(instrumentProject, pendingEdits, projectState, patchBaselines);
-  const generatedProject = applyAdjustTrackMixPatches(
+  let generatedProject = applyAdjustTrackMixPatches(
     cleanupProjectTracks(syncProjectTracks(editedProject)),
     actions
   );
+
+  if (scopeActive && !regenerateAll && mutationScope.allowedBarRange) {
+    const range = mutationScope.allowedBarRange;
+    generatedProject = {
+      ...generatedProject,
+      tracks: generatedProject.tracks.map((track) => (
+        constrainTrackNotesToBarRange(
+          project.tracks.find((entry) => entry.id === track.id),
+          track,
+          range
+        )
+      )),
+    };
+  }
 
   if (scopeActive && !regenerateAll) {
     const scopeResult = validateEditScope(project, generatedProject, mutationScope);
