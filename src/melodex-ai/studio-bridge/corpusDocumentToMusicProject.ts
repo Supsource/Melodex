@@ -196,8 +196,8 @@ function ticksToBars(ticks: number, ppq: number): number {
 }
 
 function shortId(value: string, fallback: string): string {
-  const cleaned = value.replace(/[^a-zA-Z0-9._-]/g, '').slice(0, 16);
-  return cleaned || fallback;
+  const cleaned = value.replace(/[^a-zA-Z0-9._-]/g, '');
+  return cleaned.slice(0, 64) || fallback;
 }
 
 function mapNotes(
