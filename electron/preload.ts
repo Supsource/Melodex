@@ -110,7 +110,9 @@ const bridge: ElectronBridge = {
         import('../src/common/types').IpcResult<ProjectFoundationGenerateResult | null>
       >,
     getProviderStatus: () =>
-      ipcRenderer.invoke(IPC_CHANNELS.aiProviderStatus) as Promise<{ gemini: boolean; anthropic: boolean }>
+      ipcRenderer.invoke(IPC_CHANNELS.aiProviderStatus) as Promise<
+        import('../src/common/types').AiProviderStatus
+      >
   },
   project: {
     newProject: () => ipcRenderer.invoke(IPC_CHANNELS.projectNew),
