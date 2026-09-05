@@ -14,15 +14,20 @@ export { melodexControlApiUrl, melodexWebBaseUrl } from './melodexUrls';
 export const SERVICE = 'melodex';
 export const ACCOUNT = 'auth_session';
 export const DESKTOP_AUTH_CALLBACK = 'melodex://auth';
+const REFRESH_SKEW_MS = 120_000;
 
 type StoredSession = {
   access_token: string;
   refresh_token: string;
-  expires_at?: number | null;
+  expires_at?: number | string | null;
 };
+
+export type SessionRefreshResult = 'ok' | 'invalid' | 'unavailable';
 
 let memorySession: StoredSession | null = null;
 let pkceVerifier: string | null = null;
+let refreshInFlight: Promise<SessionRefreshResult> | null = null;
+const authSessionListeners = new Set<(session: AuthPublicSession) => void>();
 
 function base64Url(bytes: Uint8Array): string {
   return Buffer.from(bytes).toString('base64url');
@@ -39,12 +44,12 @@ export async function codeChallengeS256(verifier: string): Promise<string> {
 }
 
 export function getMelodexLoginUrl(codeChallenge: string): string {
-  const page = process.env.MELODEX_LOGIN_PAGE_URL?.trim() ?? 'https://melodexstudio.com/login';
+  const page = process.env.MELODEX_LOGIN_PAGE_URL?.trim() ?? 'https://www.melodexstudio.com/login';
   let url: URL;
   try {
     url = new URL(page);
   } catch {
-    url = new URL('https://melodexstudio.com/login');
+    url = new URL('https://www.melodexstudio.com/login');
   }
   const q = new URLSearchParams(url.search);
   q.set('desktop', '1');
@@ -110,10 +115,59 @@ export function getRefreshToken(): string | null {
 }
 
 export function getPublicSession(): AuthPublicSession {
-  if (!memorySession?.access_token) {
+  if (!memorySession?.access_token && !memorySession?.refresh_token) {
     return { isAuthenticated: false, user: null };
   }
-  return { isAuthenticated: true, user: userFromJwt(memorySession.access_token) };
+  const token = memorySession?.access_token;
+  return { isAuthenticated: true, user: token ? userFromJwt(token) : null };
+}
+
+export function onAuthSessionChanged(listener: (session: AuthPublicSession) => void): () => void {
+  authSessionListeners.add(listener);
+  return () => {
+    authSessionListeners.delete(listener);
+  };
+}
+
+function notifyAuthSessionChanged(): void {
+  const session = getPublicSession();
+  for (const listener of authSessionListeners) {
+    listener(session);
+  }
+}
+
+export function storedExpiresAtMs(expiresAt: number | string | null | undefined): number | null {
+  if (typeof expiresAt === 'number' && Number.isFinite(expiresAt)) {
+    return expiresAt > 1e12 ? expiresAt : expiresAt * 1000;
+  }
+  if (typeof expiresAt === 'string' && expiresAt.trim().length > 0) {
+    const asNum = Number(expiresAt);
+    if (Number.isFinite(asNum) && asNum > 0) {
+      return asNum > 1e12 ? asNum : asNum * 1000;
+    }
+    const parsed = Date.parse(expiresAt);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return null;
+}
+
+export function jwtExpiryMs(token: string): number | null {
+  const payload = decodeJwtPayload(token);
+  if (!payload || typeof payload.exp !== 'number' || !Number.isFinite(payload.exp)) {
+    return null;
+  }
+  return payload.exp * 1000;
+}
+
+export function isAccessTokenStale(
+  session: { access_token: string; expires_at?: number | string | null },
+  now = Date.now()
+): boolean {
+  const exp = storedExpiresAtMs(session.expires_at) ?? jwtExpiryMs(session.access_token);
+  if (exp == null) {
+    return false;
+  }
+  return exp - REFRESH_SKEW_MS <= now;
 }
 
 export function authorizationHeaderRecord(): Record<string, string> {
@@ -126,6 +180,7 @@ export function authorizationHeaderRecord(): Record<string, string> {
 async function persistSession(session: StoredSession): Promise<void> {
   memorySession = session;
   await keytar.setPassword(SERVICE, ACCOUNT, JSON.stringify(session));
+  notifyAuthSessionChanged();
 }
 
 export async function setSession(session: StoredSession): Promise<void> {
@@ -155,6 +210,7 @@ export async function loadStoredToken(): Promise<void> {
 }
 
 export async function clearToken(): Promise<void> {
+  const hadSession = memorySession != null || pkceVerifier != null;
   memorySession = null;
   pkceVerifier = null;
   try {
@@ -162,6 +218,40 @@ export async function clearToken(): Promise<void> {
   } catch {
     /* best-effort */
   }
+  if (hadSession) {
+    notifyAuthSessionChanged();
+  }
+}
+
+async function postDesktopAuthJson(path: string, body: unknown): Promise<Response> {
+  const url = `${melodexWebBaseUrl()}${path}`;
+  const init: RequestInit = {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+    redirect: 'manual'
+  };
+  const response = await fetch(url, init);
+  if (response.status === 0 || response.type === 'opaqueredirect') {
+    return fetch(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+      redirect: 'follow'
+    });
+  }
+  if (response.status === 307 || response.status === 308) {
+    const location = response.headers.get('location');
+    if (location) {
+      return fetch(new URL(location, url).toString(), {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+        redirect: 'follow'
+      });
+    }
+  }
+  return response;
 }
 
 export async function exchangeDesktopCode(code: string): Promise<void> {
@@ -169,10 +259,9 @@ export async function exchangeDesktopCode(code: string): Promise<void> {
   if (!verifier) {
     throw new Error('Missing PKCE verifier');
   }
-  const response = await fetch(`${melodexWebBaseUrl()}/api/auth/desktop/exchange`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ code, code_verifier: verifier })
+  const response = await postDesktopAuthJson('/api/auth/desktop/exchange', {
+    code,
+    code_verifier: verifier
   });
   pkceVerifier = null;
   if (!response.ok) {
@@ -182,22 +271,61 @@ export async function exchangeDesktopCode(code: string): Promise<void> {
   await setSession(data);
 }
 
-export async function refreshDesktopSession(): Promise<boolean> {
+async function performSessionRefresh(): Promise<SessionRefreshResult> {
   const refresh = memorySession?.refresh_token;
   if (!refresh) {
-    return false;
+    return memorySession ? 'invalid' : 'unavailable';
   }
-  const response = await fetch(`${melodexWebBaseUrl()}/api/auth/desktop/refresh`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ refresh_token: refresh })
+  try {
+    const response = await postDesktopAuthJson('/api/auth/desktop/refresh', {
+      refresh_token: refresh
+    });
+    if (response.status === 401 || response.status === 403) {
+      return 'invalid';
+    }
+    if (!response.ok) {
+      return 'unavailable';
+    }
+    const data = (await response.json()) as StoredSession;
+    await setSession(data);
+    return 'ok';
+  } catch (err) {
+    console.warn('[auth] desktop session refresh failed', err);
+    return 'unavailable';
+  }
+}
+
+export async function refreshDesktopSession(): Promise<boolean> {
+  const result = await refreshDesktopSessionResult();
+  return result === 'ok';
+}
+
+export async function refreshDesktopSessionResult(): Promise<SessionRefreshResult> {
+  if (refreshInFlight) {
+    return refreshInFlight;
+  }
+  refreshInFlight = performSessionRefresh().finally(() => {
+    refreshInFlight = null;
   });
-  if (!response.ok) {
+  return refreshInFlight;
+}
+
+export async function ensureFreshSession(): Promise<boolean> {
+  if (!memorySession?.access_token && !memorySession?.refresh_token) {
     return false;
   }
-  const data = (await response.json()) as StoredSession;
-  await setSession(data);
-  return true;
+  if (memorySession.access_token && !isAccessTokenStale(memorySession)) {
+    return true;
+  }
+  const result = await refreshDesktopSessionResult();
+  if (result === 'ok') {
+    return true;
+  }
+  if (result === 'invalid') {
+    await clearToken();
+    return false;
+  }
+  return Boolean(memorySession?.access_token);
 }
 
 export function melodexApiBaseUrl(): string {
