@@ -533,7 +533,7 @@ const fallbackBridge: DesktopBridge = {
       );
     },
     async getProviderStatus() {
-      return { gemini: false, anthropic: false };
+      return { gemini: false, openai: false, anthropic: false };
     }
   },
   preferences: {
