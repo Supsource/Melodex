@@ -84,14 +84,24 @@ export async function GET(request: Request) {
     );
   }
 
+  let accessToken = session.access_token;
+  let refreshToken = session.refresh_token;
+  let expiresAt = session.expires_at;
+  const { data: rotated } = await supabase.auth.refreshSession();
+  if (rotated.session?.access_token && rotated.session.refresh_token) {
+    accessToken = rotated.session.access_token;
+    refreshToken = rotated.session.refresh_token;
+    expiresAt = rotated.session.expires_at;
+  }
+
   try {
     const { code } = await issueDesktopAuthCode({
       userId: user.id,
       codeChallenge,
       tokens: {
-        access_token: session.access_token,
-        refresh_token: session.refresh_token,
-        expires_at: session.expires_at,
+        access_token: accessToken,
+        refresh_token: refreshToken,
+        expires_at: expiresAt,
       },
     });
     return html(desktopHandoffHtml(code), 200, request.url);
