@@ -5,6 +5,7 @@ import {
   deepLinkContainsJwtParam,
   parseMelodexAuthCode
 } from '../src/main/services/authDeepLink';
+import { isAccessTokenStale, storedExpiresAtMs } from '../src/main/services/authManager';
 
 describe('desktop deep link', () => {
   it('accepts opaque codes only', () => {
@@ -29,5 +30,22 @@ describe('ipc surface', () => {
     expect(IPC_CHANNELS.generationBegin).toBe('generation:begin');
     expect(IPC_CHANNELS.generationComplete).toBe('generation:complete');
     expect(IPC_CHANNELS.generationFail).toBe('generation:fail');
+  });
+});
+
+describe('access token freshness', () => {
+  it('treats unix-second expires_at as milliseconds', () => {
+    expect(storedExpiresAtMs(1_700_000_000)).toBe(1_700_000_000_000);
+    expect(storedExpiresAtMs(1_700_000_000_000)).toBe(1_700_000_000_000);
+  });
+
+  it('refreshes tokens before they expire', () => {
+    const now = 1_700_000_000_000;
+    expect(
+      isAccessTokenStale({ access_token: 'a.b.c', expires_at: (now + 30_000) / 1000 }, now)
+    ).toBe(true);
+    expect(
+      isAccessTokenStale({ access_token: 'a.b.c', expires_at: (now + 10 * 60_000) / 1000 }, now)
+    ).toBe(false);
   });
 });
