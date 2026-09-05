@@ -43,7 +43,7 @@ export interface ProductionPlanExpressive {
 }
 
 export interface ProductionPlanPlannerMeta {
-  readonly id: 'gemini' | 'anthropic' | 'deterministic' | string;
+  readonly id: 'gemini' | 'openai' | 'anthropic' | 'deterministic' | string;
   readonly model?: string;
 }
 

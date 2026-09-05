@@ -697,12 +697,15 @@ export function TimelinePanel({
     updateViewportMetrics();
     element.addEventListener('scroll', updateViewportMetrics, { passive: true });
     window.addEventListener('resize', updateViewportMetrics);
+    const resizeObserver = new ResizeObserver(updateViewportMetrics);
+    resizeObserver.observe(element);
 
     return () => {
       element.removeEventListener('scroll', updateViewportMetrics);
       window.removeEventListener('resize', updateViewportMetrics);
+      resizeObserver.disconnect();
     };
-  }, [setViewport]);
+  }, [setViewport, hasTracks, currentProject?.id]);
 
   useEffect(() => {
     const element = scrollRef.current;

@@ -1,5 +1,6 @@
 import { memo, type CSSProperties, type PointerEvent as ReactPointerEvent, type MouseEvent as ReactMouseEvent } from 'react';
 
+import { getClipLength, getClipStartBar } from '@common/project';
 import type { MidiClip, MusicProject, Track } from '@common/types';
 
 import { visibleTrackClips } from './visibleTrackClips';
@@ -40,8 +41,8 @@ interface TimelineClipsLayerProps {
 }
 
 function intersectsVisibleRange(clip: MidiClip, visibleBars: VisibleBarRange): boolean {
-  const clipStart = clip.startBar;
-  const clipEnd = clip.startBar + clip.lengthBars;
+  const clipStart = getClipStartBar(clip);
+  const clipEnd = clipStart + getClipLength(clip);
 
   return clipStart < visibleBars.endBar + 1 && clipEnd > visibleBars.startBar;
 }

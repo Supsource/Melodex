@@ -27,7 +27,8 @@ import {
   nearestZoomPreset,
   playheadBarsFromSeconds,
   playheadXPx,
-  TIMELINE_ZOOM_LEVELS
+  TIMELINE_ZOOM_LEVELS,
+  visibleBarRange
 } from '../src/renderer/components/timeline/timelineMath';
 import { TrackHeadersLayer } from '../src/renderer/components/timeline/TrackHeadersLayer';
 import { visibleTrackClips } from '../src/renderer/components/timeline/visibleTrackClips';
@@ -70,6 +71,14 @@ describe('timeline pixel & beat math', () => {
 
     const sec2 = barDurationSecondsAtBpm(140) * 2;
     expect(playheadBarsFromSeconds(sec2, 140)).toBeCloseTo(2, 5);
+  });
+
+  it('does not cull the arrangement before the scroller reports a width', () => {
+    expect(visibleBarRange(0, 0, 64, 1.5, 4)).toEqual({ startBar: 1, endBar: 64 });
+    const measured = visibleBarRange(0, 800, 64, 1.5, 4);
+    expect(measured.startBar).toBe(1);
+    expect(measured.endBar).toBeGreaterThan(4);
+    expect(measured.endBar).toBeLessThanOrEqual(64);
   });
 
   it('steps zoom between structure and 1/32 presets', () => {

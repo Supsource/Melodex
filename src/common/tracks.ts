@@ -25,10 +25,15 @@ export function syncTrackClips(track: Track): Track {
   const seen = new Set<string>();
   const unique: Clip[] = [];
   for (const clip of clips) {
-    if (clip.id && !seen.has(clip.id)) {
-      seen.add(clip.id);
-      unique.push(clip);
+    const baseId = clip.id && clip.id.trim().length > 0 ? clip.id : `clip-${unique.length + 1}`;
+    let id = baseId;
+    let suffix = 2;
+    while (seen.has(id)) {
+      id = `${baseId}~${suffix}`;
+      suffix += 1;
     }
+    seen.add(id);
+    unique.push(id === clip.id ? clip : { ...clip, id });
   }
   return normalizeTrackClips(setTrackClips(track, unique));
 }

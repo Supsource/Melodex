@@ -4,7 +4,8 @@ import type { CreditBalance } from '../../common/types';
 import {
   authorizationHeaderRecord,
   clearToken,
-  refreshDesktopSession
+  ensureFreshSession,
+  refreshDesktopSessionResult
 } from './authManager';
 import { userFacingControlMessage } from './controlPlaneMessages';
 import { melodexControlApiUrl } from './melodexUrls';
@@ -20,32 +21,32 @@ export type ControlRequestResult<T> =
 
 export { parseEntitlementSnapshot, userFacingControlMessage } from './controlPlaneMessages';
 
+function controlFailure(response: Response): ControlRequestResult<never> {
+  if (response.status === 401 && authorizationHeaderRecord().Authorization) {
+    return { ok: false, status: 503, message: userFacingControlMessage(503) };
+  }
+  return { ok: false, status: response.status, message: userFacingControlMessage(response.status) };
+}
+
 async function authorizedFetch(path: string, init: RequestInit = {}): Promise<Response> {
-  const headers: Record<string, string> = {
+  await ensureFreshSession();
+  const buildHeaders = (): Record<string, string> => ({
     Accept: 'application/json',
     ...authorizationHeaderRecord(),
     ...(init.headers as Record<string, string> | undefined)
-  };
-  const request = () =>
+  });
+  const request = (headers: Record<string, string>) =>
     fetch(`${runtimeControlApiUrl()}${path}`, {
       ...init,
       headers
     });
 
-  let response = await request();
+  let response = await request(buildHeaders());
   if (response.status === 401) {
-    const refreshed = await refreshDesktopSession();
-    if (refreshed) {
-      const retryHeaders: Record<string, string> = {
-        Accept: 'application/json',
-        ...authorizationHeaderRecord(),
-        ...(init.headers as Record<string, string> | undefined)
-      };
-      response = await fetch(`${runtimeControlApiUrl()}${path}`, {
-        ...init,
-        headers: retryHeaders
-      });
-    } else {
+    const refreshed = await refreshDesktopSessionResult();
+    if (refreshed === 'ok') {
+      response = await request(buildHeaders());
+    } else if (refreshed === 'invalid') {
       await clearToken();
     }
   }
@@ -65,7 +66,7 @@ export async function controlGet<T>(path: string): Promise<ControlRequestResult<
     const response = await authorizedFetch(path, { method: 'GET' });
     const body = await readJson(response);
     if (!response.ok) {
-      return { ok: false, status: response.status, message: userFacingControlMessage(response.status) };
+      return controlFailure(response);
     }
     return { ok: true, status: response.status, data: body as T };
   } catch {
@@ -93,7 +94,7 @@ export async function controlSend<T>(
     });
     const parsed = await readJson(response);
     if (!response.ok) {
-      return { ok: false, status: response.status, message: userFacingControlMessage(response.status) };
+      return controlFailure(response);
     }
     return { ok: true, status: response.status, data: parsed as T };
   } catch {

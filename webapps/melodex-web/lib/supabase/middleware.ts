@@ -38,6 +38,10 @@ export async function updateSession(request: NextRequest) {
   const { pathname, searchParams } = request.nextUrl;
   const path = pathname.replace(/\/+$/, "") || "/";
 
+  if (path.startsWith("/api/auth/desktop/")) {
+    return NextResponse.next({ request });
+  }
+
   const queryChallenge = searchParams.get("code_challenge")?.trim() ?? "";
   const incomingDesktop =
     searchParams.get("desktop") === "1" ||

@@ -4,6 +4,21 @@ function stripSlash(value: string): string {
 
 const LOCAL_CONTROL_API = 'http://127.0.0.1:18080';
 const PRODUCTION_CONTROL_API = 'https://api.melodexstudio.com';
+const PRODUCTION_WEBSITE = 'https://www.melodexstudio.com';
+
+/** Apex host 307s to www; desktop token refresh must hit www directly. */
+export function canonicalWebsiteOrigin(raw: string): string {
+  const stripped = stripSlash(raw);
+  try {
+    const url = new URL(stripped.includes('://') ? stripped : `https://${stripped}`);
+    if (url.hostname.toLowerCase() === 'melodexstudio.com') {
+      url.hostname = 'www.melodexstudio.com';
+    }
+    return stripSlash(url.origin);
+  } catch {
+    return stripped;
+  }
+}
 
 export type ControlApiUrlOptions = {
   packaged: boolean;
@@ -24,17 +39,17 @@ export function melodexWebBaseUrl(
 ): string {
   const explicit = env.MELODEX_WEB_URL?.trim();
   if (explicit) {
-    return stripSlash(explicit);
+    return canonicalWebsiteOrigin(explicit);
   }
   const login = env.MELODEX_LOGIN_PAGE_URL?.trim();
   if (login) {
     try {
-      return new URL(login).origin;
+      return canonicalWebsiteOrigin(new URL(login).origin);
     } catch {
       /* fall through */
     }
   }
-  return 'https://melodexstudio.com';
+  return PRODUCTION_WEBSITE;
 }
 
 /**

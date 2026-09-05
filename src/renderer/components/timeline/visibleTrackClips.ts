@@ -1,6 +1,5 @@
 import { clipHasTimelineNotes } from '@common/midiSchedule';
 import { resolveClipNotes } from '@common/patterns';
-import { getTrackClipsFromProjectGraph } from '@common/projectGraphClips';
 import { getTrackClips } from '@common/tracks';
 import type { MidiClip, MusicProject, Track } from '@common/types';
 
@@ -25,8 +24,7 @@ export function isSilentArrangementClip(
 
 /** Clips shown in the arrangement: musical MIDI/audio only, never empty rest blocks. */
 export function visibleTrackClips(project: MusicProject | null, track: Track): MidiClip[] {
-  const fromGraph = project ? getTrackClipsFromProjectGraph(project, track) : [];
-  const clips = fromGraph.length > 0 ? fromGraph : getTrackClips(track);
+  const clips = getTrackClips(track);
   return clips
     .map((clip) =>
       clip.kind === 'audio' || !clip.patternRef

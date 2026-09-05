@@ -23,6 +23,7 @@ import {
   type MidiLibraryClipDetail
 } from '../../common/midiContentPack';
 import { midiFileToNoteEvents } from '../../common/midiFileToNoteEvents';
+import { melodexWebBaseUrl } from './melodexUrls';
 
 export type MidiContentProgressListener = (progress: MidiContentDownloadProgress) => void;
 
@@ -118,10 +119,7 @@ function fetchImpl(runtime: MidiContentRuntime): typeof fetch {
 }
 
 function apiBase(runtime: MidiContentRuntime): string {
-  return (runtime.apiBaseUrl ?? process.env.MELODEX_WEB_URL?.trim() ?? 'https://melodexstudio.com').replace(
-    /\/+$/,
-    ''
-  );
+  return (runtime.apiBaseUrl ?? melodexWebBaseUrl()).replace(/\/+$/, '');
 }
 
 async function readJsonFile(path: string): Promise<unknown | null> {
