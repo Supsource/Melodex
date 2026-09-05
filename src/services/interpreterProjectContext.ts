@@ -45,6 +45,9 @@ export interface InterpreterProjectContext {
 }
 
 function trackRole(track: Track): string {
+  if (track.role) {
+    return track.role;
+  }
   if (track.type === 'lead' || track.type === 'synth_lead' || /\b(melody|lead)\b/i.test(track.name)) {
     return 'melody';
   }
