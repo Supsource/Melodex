@@ -29,6 +29,10 @@ export default async function UsagesPage() {
 
   let available: number | null = entitlement.creditsAvailable ?? null;
   let events: UsageEvent[] = [];
+  const monthlyTotal =
+    typeof entitlement.monthlyCredits === "number" && entitlement.monthlyCredits > 0
+      ? entitlement.monthlyCredits
+      : null;
 
   try {
     const [creditsRes, usageRes] = await Promise.all([
@@ -49,13 +53,26 @@ export default async function UsagesPage() {
     /* keep entitlement fallback */
   }
 
+  const remainingPercent =
+    available !== null && monthlyTotal !== null
+      ? Math.min(100, Math.max(0, (available / monthlyTotal) * 100))
+      : null;
+  const remainingPercentLabel =
+    remainingPercent === null ? null : `${Number(remainingPercent.toFixed(1))}%`;
+  const creditsValue =
+    available === null
+      ? "—"
+      : remainingPercentLabel !== null && monthlyTotal !== null
+        ? `${available} of ${monthlyTotal} (${remainingPercentLabel} remaining)`
+        : String(available);
+
   const rows = [
     { label: "Plan", value: PLAN_LABELS[entitlement.planId] },
     { label: "Status", value: entitlement.status },
     { label: "Entitlement", value: entitlement.entitled ? "Active" : "Not entitled" },
     {
       label: "Credits",
-      value: available === null ? "—" : String(available),
+      value: creditsValue,
     },
     { label: "Period ends", value: period },
   ];
