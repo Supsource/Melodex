@@ -624,10 +624,12 @@ async function handleInterpretPrompt(
 
   try {
     const response = await interpretPrompt(prompt, targetProject);
-    const providerLabel =
-      response.provider === 'gemini'
-        ? `Gemini (${response.model ?? 'model unknown'})`
-        : `Anthropic (${response.model ?? 'model unknown'})`;
+    const providerNames: Record<typeof response.provider, string> = {
+      gemini: 'Gemini',
+      openai: 'OpenAI',
+      anthropic: 'Anthropic'
+    };
+    const providerLabel = `${providerNames[response.provider]} (${response.model ?? 'model unknown'})`;
     return ok(response, `Interpreted with ${providerLabel}.`);
   } catch (error) {
     return failure(
@@ -1190,6 +1192,7 @@ export function registerIpcHandlers(browserWindow: BrowserWindow): void {
 
   ipcMain.handle(IPC_CHANNELS.aiProviderStatus, async () => ({
     gemini: Boolean(process.env.GEMINI_API_KEY?.trim()),
+    openai: Boolean(process.env.OPENAI_API_KEY?.trim() || process.env.EXPLABS_API_KEY?.trim()),
     anthropic: Boolean(process.env.ANTHROPIC_API_KEY?.trim())
   }));
 
