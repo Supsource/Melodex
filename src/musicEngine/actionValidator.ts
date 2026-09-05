@@ -1,4 +1,5 @@
 import type { JsonValue, MusicAction, MusicProject } from '../common/types';
+import { finalizeActionScope, isAmbiguousEditPrompt, stampPlanScope } from '../services/editPlan';
 
 export const EDITING_KEYWORDS = [
     'increase',
@@ -87,7 +88,8 @@ function sanitizeEditParameters(
     delete nextParams.overwriteClip;
     delete nextParams.regenerateAll;
 
-    if (promptSection && actionType !== 'add_section' && actionType !== 'duplicate_section' && actionType !== 'extend_section' && actionType !== 'delete_section') {
+    if (!nextParams.section && !nextParams.sections && !nextParams.sectionId
+        && promptSection && actionType !== 'add_section' && actionType !== 'duplicate_section' && actionType !== 'extend_section' && actionType !== 'delete_section') {
         nextParams.section = promptSection;
     }
 
@@ -107,8 +109,13 @@ export function validateActions(
         return { actions, rejectedTypes };
     }
 
+    if (isAmbiguousEditPrompt(prompt)) {
+        return { actions: [], rejectedTypes };
+    }
+
     const isEditing = isEditingPrompt(prompt);
     const isExplicitNew = isExplicitNewSongPrompt(prompt);
+    const originalActionCount = actions.length;
 
     const transformedActions: MusicAction[] = [];
 
@@ -137,13 +144,13 @@ export function validateActions(
         }
 
         const nextParams = sanitizeEditParameters(action.parameters as Record<string, unknown>, promptSection, action.type);
-        transformedActions.push({
+        transformedActions.push(finalizeActionScope({
             ...action,
             parameters: nextParams
-        });
+        }, project, prompt));
     }
 
-    if (isEditing && hasDropIntent(prompt) && !transformedActions.some((action) => (
+    if (originalActionCount > 0 && isEditing && hasDropIntent(prompt) && !transformedActions.some((action) => (
         action.type === 'modify_section' &&
         (
             (action.parameters as Record<string, unknown>).drop === true ||
@@ -159,10 +166,8 @@ export function validateActions(
         });
     }
 
-    console.log(`[ActionValidator] Final actions (${transformedActions.length}):`, transformedActions.map(a => a.type));
-
     return {
-        actions: transformedActions,
+        actions: stampPlanScope(transformedActions, project, prompt),
         rejectedTypes
     };
 }
