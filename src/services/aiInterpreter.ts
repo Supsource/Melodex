@@ -21,6 +21,14 @@ import {
   type FollowUpContext,
 } from './chatSession';
 import {
+  applyClarificationResponse,
+  barsFromRange,
+  clarificationExplanation,
+  isAmbiguousEditPrompt,
+  readAllowedBarRange,
+} from './editPlan';
+import { buildInterpreterProjectContext } from './interpreterProjectContext';
+import {
   contextualIntentToAction,
   parseContextualEditIntent,
 } from './musicalEditContext';
@@ -57,11 +65,12 @@ const ACTION_SCHEMA = z.object({
 });
 
 const AI_RESPONSE_SCHEMA = z.object({
-  actions: z.array(ACTION_SCHEMA).min(1).max(6),
+  actions: z.array(ACTION_SCHEMA).min(0).max(6),
   explanation: z.string().min(1),
-  changes: z.array(z.string().min(1)).min(1).max(8).optional(),
+  changes: z.array(z.string().min(1)).max(8).optional(),
   affectedTracks: z.array(z.string().min(1)).max(16).optional(),
-  affectedBars: z.array(z.number().int().positive()).max(256).optional()
+  affectedBars: z.array(z.number().int().positive()).max(256).optional(),
+  warnings: z.array(z.string()).optional()
 });
 
 const SYSTEM_PROMPT = `
@@ -77,7 +86,7 @@ Required response shape:
     {
       "type": "create_song | add_instrument | add_section | duplicate_section | extend_section | delete_section | modify_section | adjust_track | change_tempo | change_key",
       "parameters": { "..." : "..." },
-      "reasoning": "one short sentence explaining the musical intent"
+      "reasoning": "one short user-safe rationale, e.g. Adds harmonic support to make the chorus feel fuller."
     }
   ],
   "explanation": "brief user-facing production summary",
@@ -146,14 +155,26 @@ CORRECT sketch (energetic genre with lead — only when intent needs it):
 Same shape, but tracks may include { "type": "melody", "presence": "chorus hook", "target": "chord tones" }.
 
 Follow-up edits: use modify_section, adjust_track, add_instrument etc. Preserve musicPlan-derived harmony unless user asks for new chords.
+Inspect the current project JSON first. It is evidence of what exists — occupancy, roles, note counts, and layers — not a recipe table.
+Do not hardcode mappings such as “bigger chorus → add strings”, “more energy → raise velocity”, or “fuller → add pads”.
+Choose the smallest set of create/modify actions that fits THIS project, or return actions: [] with a clarifying explanation if you cannot determine a coherent safe edit.
+reasoning on each action must be a concise user-safe rationale (why this operation for this project). Never emit chain-of-thought or hidden traces.
+If you specify section or barStart/barEnd/allowedBarRange, that range is a hard execution boundary. Also put those bars in affectedBars. Do not change material outside that range.
+A single request may return 1–6 actions that share the same protection and range. Empty actions is valid.
 Contextual edits (do NOT invent MIDI notes or chord lists from the current project):
 - When the user asks to add an instrument that matches / follows / complements an existing part, use add_instrument with:
-  parameters.section (intro|verse|chorus|...), parameters.referenceTrack (e.g. "strings"), parameters.relationship ("match"|"follow"|"complement"), parameters.preserveUnrelated true.
-- Example: "add guitar in the intro with matching the strings" → add_instrument { trackType: "guitar", section: "intro", referenceTrack: "strings", relationship: "match", preserveUnrelated: true }.
+  parameters.allocation "create", parameters.section, parameters.referenceTrack, parameters.relationship ("match"|"follow"|"complement").
+- "follow" or "match" does NOT imply modify. "add a bass line following the piano" is allocation create. "make the bass follow the piano" is adjust_track with allocation modify.
+- Example: "add guitar in the intro with matching the strings" → add_instrument { allocation: "create", trackType: "guitar", section: "intro", referenceTrack: "strings", relationship: "match" }.
 - Never output raw MIDI. The studio resolves current notes and generates the new part.
+- Vague prompts such as "do something with this" must return actions: [] and a clarifying explanation. Do not invent a track, reference, or operation. Returning no action is also correct when the project context does not support a safe edit.
 
 Action rules:
-- Use add_instrument when the user explicitly requests a specific instrument.
+- Every instrument-layer action must set allocation "create" or "modify".
+- CREATE a new layer: "add strings", "add another layer of strings", "add a bass line following the piano" → add_instrument allocation create. Do not reuse an existing track of that type.
+- MODIFY an existing layer: "make the strings warmer", "add more energy to the strings", "add notes to the existing strings", "make the bass follow the piano" → adjust_track allocation modify.
+- Set allowedTrackIds / allowedSectionIds to the entities this action may change. Set protectTrackIds or protectRoles for anything the user forbade (e.g. protectRoles: ["melody"]).
+- Use add_instrument when the user explicitly requests a new instrument/layer.
 - Do not use Ambient, Pads or Lead, until and unless user asked to use it.
 - Use create_song when the prompt asks to create, build, generate, sketch, start, or make a beat/song/track.
 - Use add_instrument when a new instrument/layer/texture is requested.
@@ -171,20 +192,17 @@ Action rules:
 - changes must contain 1-5 short bullet-friendly strings that summarize the audible edits.
 - affectedTracks must list the tracks or instruments that will change.
 - affectedBars must be a concrete list of bar numbers when they are knowable from the current arrangement. Use an empty array only if the exact bars are genuinely unclear.
-- For edits (not create_song), prefer expressive parameters such as:
-  - chordStyle: "jazzy voicings with 7ths and 9ths"
-  - harmonicStyle: "jazzy"
-  - intensity: 0.82
-  - noteDensity: 0.76
-  - drumComplexity: 0.84
-  - drumPattern: { kick: [0, 1.5, 2.75], snare: [1, 3], hat: [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5], swing: 0.12 }
-  - bassStyle: "root-note with passing tones"
-  - padStyle: "slow attack tape pad"
-  - velocityProfile: { drums: [0.88, 0.72, 0.58], chords: [0.62, 0.56, 0.5], bass: [0.74, 0.6] }
-  - melodyIdea: "short descending motif with warm syncopation"
+- For edits (not create_song), prefer expressive numeric parameters such as intensity, noteDensity, and drumComplexity. Optional style strings (chordStyle, bassStyle, padStyle, melodyIdea) describe intent for the existing engines — they are not a canned MIDI recipe.
+- For existing-project edits that need audible rhythm, dynamics, or drum activity on current notes, set these objects explicitly on modify_section / adjust_track. Shape only — not a recipe; do not copy a canned drumPattern grid. High-level user words (e.g. "tension") are not operations; choose tracks plus these structs, or return actions: []. Prose in reasoning is not executed.
+  rhythmicTransform: { mode: "subdivide"|"syncopate"|"activityRamp", subdivision: "8th"|"16th", amount: 0-1, maxAddedNotes }
+  dynamicTransform: { arc: "crescendo"|"diminuendo", amount: 0-1 }
+  drumTransform: { hatSubdivision: "8th"|"16th", ghostNotes: 0-1, closingFill: true|false, maxAddedNotes }
+- Do not copy example drum or velocity grids from this prompt. If you include drumPattern or velocityProfile, they must be specific to THIS project's current drums, not a generic template.
+- When making a high-level change to an existing section, inspect the current arrangement and choose the smallest appropriate set of existing or new musical elements based on what is already present. Do not blindly reuse a generic instrument recipe or example pattern.
 - For follow-up edits, target existing sections and tracks with specific musical changes, not generic statements.
-- Compact FOLLOW_UP_CONTEXT (lastAffectedTracks + recentTurns) is structured, not a chat dump. Pronouns like "those strings" refer to lastAffectedTracks unless the user names another track. The current project JSON is authoritative over earlier chat.
-- For follow-up edits on an existing project, preserve the current BPM, key, chord progression, and arrangement unless the user explicitly asks to change them.
+- Compact FOLLOW_UP_CONTEXT (lastAffectedTracks, lastAppliedDelta, lastScope, recentTurns) is structured, not a chat dump. Pronouns like "those strings" refer to lastAffectedTracks unless the user names another track. Continuation such as "more", "too much", "keep that, but change the piano" must inspect CURRENT project occupancy plus lastAppliedDelta. The current project JSON is authoritative over earlier chat.
+- For follow-up edits on an existing project, preserve the current BPM, key, chord progression, and arrangement unless the user explicitly asks to change them. Do not emit create_song when the project already has tracks unless the user explicitly asks for a new song.
+- If a follow-up range or target is unclear (for example "change the middle"), return actions: [] and ask which section or bars. Do not guess a large range.
 - For prompts like "add more drums", increase drumComplexity, noteDensity, intensity, kick variation, hat subdivision, and ghost notes instead of returning a vague instruction.
 - For prompts like "add a beat drop in the chorus", prefer modify_section with section=chorus and drop=true.
 - For prompts like "less jazzy", explicitly lower harmonicStyle and simplify chordProgression/chordStyle.
@@ -195,7 +213,8 @@ Production heuristics:
 - "make the drums punchier" should usually adjust_track for trackType=drums with higher intensity, stronger backbeat, more defined kick placements, and updated drumPattern or velocityProfile.
 - "add emotional strings in the chorus" should usually add_instrument for strings with section=chorus and emotional mood, and may also modify_section for chorus lift if needed.
 - If the current project already has useful context, build on it instead of restarting unless the user clearly asks for a new song.
-- Keep reasoning crisp and production-oriented.
+- Keep reasoning crisp, user-safe, and production-oriented. Do not emit chain-of-thought.
+- Production heuristics above illustrate parameter shape. They are not mandatory recipes; inspect this project and choose the smallest fitting plan, or none.
 `.trim();
 
 const SECTION_NAMES: ArrangementSection[] = ['intro', 'verse', 'chorus', 'bridge', 'outro'];
@@ -881,39 +900,22 @@ function enforceInstrumentIntent(prompt: string, currentProject: MusicProject, r
   };
 }
 
-function buildPromptContext(prompt: string, currentProject: MusicProject): string {
+export function buildPromptContext(prompt: string, currentProject: MusicProject): string {
   const instrumentIntent = extractInstrumentIntent(prompt);
   return JSON.stringify({
     prompt,
-    instrumentIntent: instrumentIntent.map((intent) => ({
-      instrument: intent.instrument,
-      role: intent.role,
-      style: intent.style,
-      trackName: intent.trackName,
-      trackType: intent.trackType,
-      sections: intent.sections
-    })),
-    project: {
-      name: currentProject.name,
-      bpm: currentProject.bpm,
-      key: currentProject.key,
-      timeSignature: currentProject.timeSignature,
-      durationBars: currentProject.durationBars,
-      arrangement: currentProject.arrangement,
-      style: currentProject.metadata.style,
-      mood: currentProject.metadata.mood,
-      tracks: currentProject.tracks.map((track) => ({
-        name: track.name,
-        type: track.type,
-        clipCount: track.midiData?.clips.length ?? 0,
-        clips: track.midiData?.clips.map((clip) => ({
-          section: clip.section,
-          pattern: clip.pattern,
-          barStart: clip.barStart,
-          barLength: clip.barLength
-        })) ?? []
-      }))
-    }
+    promptHints: {
+      source: 'prompt_extraction_only',
+      instrumentIntent: instrumentIntent.map((intent) => ({
+        instrument: intent.instrument,
+        role: intent.role,
+        style: intent.style,
+        trackName: intent.trackName,
+        trackType: intent.trackType,
+        sections: intent.sections
+      })),
+    },
+    project: buildInterpreterProjectContext(currentProject),
   });
 }
 
@@ -1004,6 +1006,10 @@ function inferAffectedBars(actions: MusicAction[], currentProject: MusicProject)
 
   const inferred = actions.flatMap((action) => {
     const parameters = action.parameters as Record<string, JsonValue>;
+    const range = readAllowedBarRange(parameters as Record<string, unknown>);
+    if (range) {
+      return barsFromRange(range);
+    }
     const section = normalizeSectionName(parameters.section ?? parameters.sectionType);
 
     return section ? barsForSection(currentProject, section) : [];
@@ -1056,7 +1062,7 @@ function inferExplanation(actions: MusicAction[]): string {
   const primaryAction = actions[0];
 
   if (!primaryAction) {
-    return 'I updated the arrangement to reflect your prompt.';
+    return clarificationExplanation();
   }
 
   const summary = describeActionChange(primaryAction).replace(/\.$/, '');
@@ -1544,6 +1550,120 @@ export async function interpretPrompt(
   );
 }
 
+function cloneAiResponse(response: AIResponse): AIResponse {
+  return JSON.parse(JSON.stringify(response)) as AIResponse;
+}
+
+export function isDeterministicFallbackResponse(response: AIResponse): boolean {
+  return response.model === 'deterministic-fallback'
+    || (typeof response.thinkingSummary === 'string' && response.thinkingSummary.startsWith('[Deterministic]'));
+}
+
+export type InterpretPromptInvalidReason = 'no_api_key' | 'provider_failed' | 'deterministic_fallback';
+
+export interface InterpretPromptTrace {
+  provider?: AIResponse['provider'];
+  model?: string;
+  raw: AIResponse;
+  afterContextualIntent: AIResponse;
+  afterInstrumentIntent: AIResponse;
+  afterClarification: AIResponse;
+  contextualIntentChanged: boolean;
+  instrumentIntentChanged: boolean;
+  clarificationApplied: boolean;
+}
+
+export type InterpretPromptWithTraceResult =
+  | {
+    ok: true;
+    response: AIResponse;
+    trace: InterpretPromptTrace;
+  }
+  | {
+    ok: false;
+    invalidReason: InterpretPromptInvalidReason;
+    errors: string[];
+  };
+
+function actionsJson(response: AIResponse): string {
+  return JSON.stringify(response.actions);
+}
+
+/**
+ * Observation-only sibling of interpretPrompt. Uses the same providers and overlays.
+ * Never calls deterministic fallback — eval must treat that as INVALID.
+ * Production Copilot continues to use interpretPrompt unchanged.
+ */
+export async function interpretPromptWithTrace(
+  prompt: string,
+  currentProject: MusicProject,
+  followUp?: FollowUpContext
+): Promise<InterpretPromptWithTraceResult> {
+  const errors: string[] = [];
+  let availableProviderCount = 0;
+
+  for (const provider of PROVIDERS) {
+    if (!provider.available()) {
+      continue;
+    }
+    availableProviderCount += 1;
+    try {
+      const { response } = await provider.run(prompt, currentProject);
+      if (isDeterministicFallbackResponse(response)) {
+        return { ok: false, invalidReason: 'deterministic_fallback', errors: ['Provider returned deterministic-fallback.'] };
+      }
+
+      const raw = cloneAiResponse(response);
+      const currentRequest = extractCurrentUserRequest(prompt);
+      let afterClarification = cloneAiResponse(raw);
+      let clarificationApplied = false;
+      if (isAmbiguousEditPrompt(currentRequest)) {
+        afterClarification = applyClarificationResponse(afterClarification);
+        clarificationApplied = true;
+      }
+      const afterContextualIntent = applyContextualIntent(currentRequest, currentProject, cloneAiResponse(afterClarification));
+      const afterInstrumentIntent = enforceInstrumentIntent(currentRequest, currentProject, cloneAiResponse(afterContextualIntent));
+      const finalized = followUp
+        ? applyFollowUpIntent(prompt, currentProject, followUp, afterInstrumentIntent)
+        : afterInstrumentIntent;
+      const withoutCreateSong = currentProject.tracks.length > 0 && !isExplicitNewSongPrompt(currentRequest)
+        ? { ...finalized, actions: finalized.actions.filter((action) => action.type !== 'create_song') }
+        : finalized;
+
+      return {
+        ok: true,
+        response: withoutCreateSong,
+        trace: {
+          provider: raw.provider,
+          ...(raw.model !== undefined ? { model: raw.model } : {}),
+          raw,
+          afterContextualIntent,
+          afterInstrumentIntent: cloneAiResponse(afterInstrumentIntent),
+          afterClarification,
+          contextualIntentChanged: actionsJson(afterClarification) !== actionsJson(afterContextualIntent),
+          instrumentIntentChanged: actionsJson(afterContextualIntent) !== actionsJson(afterInstrumentIntent),
+          clarificationApplied,
+        },
+      };
+    } catch (error) {
+      errors.push(`${provider.name} failed: ${error instanceof Error ? error.message : 'Unknown error.'}`);
+    }
+  }
+
+  if (availableProviderCount === 0) {
+    return {
+      ok: false,
+      invalidReason: 'no_api_key',
+      errors: ['No AI API key found.'],
+    };
+  }
+  return {
+    ok: false,
+    invalidReason: 'provider_failed',
+    errors,
+  };
+}
+
 function finalizeInterpreterIntent(
   prompt: string,
   currentProject: MusicProject,
@@ -1551,16 +1671,28 @@ function finalizeInterpreterIntent(
   response: AIResponse
 ): AIResponse {
   const currentRequest = extractCurrentUserRequest(prompt);
+  if (isAmbiguousEditPrompt(currentRequest)) {
+    return applyClarificationResponse(response);
+  }
   const contextual = applyContextualIntent(currentRequest, currentProject, response);
   const withIntent = enforceInstrumentIntent(currentRequest, currentProject, contextual);
-  if (!followUp) {
-    return withIntent;
+  const afterFollowUp = followUp
+    ? applyFollowUpIntent(prompt, currentProject, followUp, withIntent)
+    : withIntent;
+  if (currentProject.tracks.length > 0 && !isExplicitNewSongPrompt(currentRequest)) {
+    return {
+      ...afterFollowUp,
+      actions: afterFollowUp.actions.filter((action) => action.type !== 'create_song'),
+    };
   }
-  return applyFollowUpIntent(prompt, currentProject, followUp, withIntent);
+  return afterFollowUp;
 }
 
 export function applyContextualIntent(prompt: string, currentProject: MusicProject, response: AIResponse): AIResponse {
   const currentRequest = extractCurrentUserRequest(prompt);
+  if (isAmbiguousEditPrompt(currentRequest)) {
+    return applyClarificationResponse(response);
+  }
   const intent = parseContextualEditIntent(currentRequest);
   if (!intent || currentProject.tracks.length === 0) {
     return response;
