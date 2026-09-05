@@ -65,7 +65,8 @@ import {
 } from '../../services/chatSession';
 import { runLocalAiCommand } from '../../services/aiLocalCommandRunner';
 import { createProject, executeAIPlan } from '../../services/aiPlan';
-import { applyClarificationResponse, clarificationExplanation, isAmbiguousEditPrompt, planAffectedBars } from '../../services/editPlan';
+import { applyClarificationResponse, clarificationExplanation, isAmbiguousEditPrompt, planAffectedBars, readStringList } from '../../services/editPlan';
+import { copilotTrace } from '../../services/copilotTrace';
 import {
   compactEditScopeFromActions,
   finalizeAppliedMessage,
@@ -1051,6 +1052,10 @@ async function executePrompt(
     );
 
     const route = routeUserCommand(prompt, snapshot);
+    copilotTrace('routeUserCommand', {
+      routeKind: route.kind,
+      tracks: snapshot.tracks.map((track) => ({ id: track.id, name: track.name, type: track.type })),
+    });
 
     if (route.kind === 'unknown') {
       useTimelineStore.getState().clearAiHighlight();
@@ -1179,6 +1184,7 @@ async function executePrompt(
       !looksLikeContextualMusicalEdit(prompt) &&
       !skipCopilotForResolvedFollowUp
     ) {
+      copilotTrace('interpreter path', { path: 'anthropic_tools_empty_project' });
       useTimelineStore.getState().beginAiHighlight();
       const copilotHandled = await tryAnthropicCopilotWithTools(
         prompt,
@@ -1195,6 +1201,10 @@ async function executePrompt(
 
     const liveProject = useAppStore.getState().currentProject ?? snapshot;
     project = liveProject;
+    copilotTrace('interpreter path', {
+      path: 'interpretPrompt',
+      tracks: liveProject.tracks.map((track) => ({ id: track.id, name: track.name, type: track.type })),
+    });
 
     const interpretation = await api.ai.interpretPrompt(
       composeInterpreterUserPrompt(augmentedPromptForLlm, followUp),
@@ -1207,6 +1217,14 @@ async function executePrompt(
     }
 
     const planData = interpretation.data;
+    copilotTrace('raw interpreter actions', planData.actions.map((action) => ({
+      type: action.type,
+      trackId: action.parameters.trackId,
+      trackName: action.parameters.trackName,
+      trackType: action.parameters.trackType,
+      allowedTrackIds: action.parameters.allowedTrackIds,
+      protectTrackIds: action.parameters.protectTrackIds,
+    })));
     interpretation.data = applyFollowUpIntent(prompt, liveProject, followUp, planData);
     if (isAmbiguousEditPrompt(prompt) || interpretation.data.actions.length === 0) {
       interpretation.data = applyClarificationResponse(interpretation.data);
@@ -1222,6 +1240,15 @@ async function executePrompt(
 
     const isEmptyProject = !project.tracks || project.tracks.length === 0;
     const validated = validateActions(interpretation.data.actions, project, prompt);
+    copilotTrace('finalized actions', validated.actions.map((action) => ({
+      type: action.type,
+      trackId: action.parameters.trackId,
+      trackName: action.parameters.trackName,
+      trackType: action.parameters.trackType,
+      allowedTrackIds: readStringList(action.parameters as Record<string, unknown>, 'allowedTrackIds'),
+      protectTrackIds: readStringList(action.parameters as Record<string, unknown>, 'protectTrackIds'),
+      allowedBarRange: action.parameters.allowedBarRange,
+    })));
     const createSongAction = interpretation.data.actions.find((action) => action.type === 'create_song');
 
     console.log('[TRACE:useAppStore] interpretation.data.actions:');
