@@ -2,6 +2,7 @@ import { memo, type MouseEvent, type PointerEvent } from 'react';
 import { Music } from 'lucide-react';
 
 import { ticksToBars } from '@common/clips';
+import { getClipLength, getClipStartBar } from '@common/project';
 import { defaultClipEnergyFromSection } from '@common/timelineRoles';
 import type { MidiClip } from '@common/types';
 
@@ -252,8 +253,10 @@ export const TimelineClipBlock = memo(function TimelineClipBlock({
   const aiHighlightCutoffIso = useTimelineStore((s) => s.aiHighlightCutoffIso);
   const lastAiEditAt = useTimelineStore((s) => s.lastAiEditAt);
 
-  const clipLeft = barToX(clip.startBar, zoomLevel, beatsPerBar);
-  const clipWidth = clipWidthPx(clip.lengthBars, zoomLevel, beatsPerBar);
+  const startBar = getClipStartBar(clip);
+  const lengthBars = getClipLength(clip);
+  const clipLeft = barToX(startBar, zoomLevel, beatsPerBar);
+  const clipWidth = clipWidthPx(lengthBars, zoomLevel, beatsPerBar);
 
   const baseColor = getClipBaseColor(trackColor);
   const fillTop = hexToRgba(baseColor, isSelected ? 0.82 : 0.7);
@@ -333,15 +336,15 @@ export const TimelineClipBlock = memo(function TimelineClipBlock({
       <div className="pointer-events-none absolute inset-0 pl-[5px] pr-[3px] pt-[15px] pb-[3px]">
         {isAudio ? (
           <AudioWaveformPreviewWithData
-            lengthBars={clip.lengthBars}
+            lengthBars={lengthBars}
             trackId={clip.trackId}
             clipWaveformData={clip.waveformData}
           />
         ) : (
           <ClipMidiPreview
-            lengthBars={clip.lengthBars}
+            lengthBars={lengthBars}
             notes={clip.notes}
-            startBar={clip.startBar}
+            startBar={startBar}
             {...(typeof noteRangeMin === 'number' ? { noteRangeMin } : {})}
             {...(typeof noteRangeMax === 'number' ? { noteRangeMax } : {})}
           />
