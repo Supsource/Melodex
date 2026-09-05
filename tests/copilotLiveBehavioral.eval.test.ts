@@ -20,6 +20,7 @@ import {
   intensityClaimSatisfied,
   mutationFingerprint,
   projectContextFingerprint,
+  rangeMidiMutation,
   referencesPiano,
   runInterpretedEditEval,
   sanitizeEvidenceForLog,
@@ -29,10 +30,38 @@ import {
   stampedProtectsMelody,
   stringsNotesEqual,
 } from '../src/services/copilotBehavioralEval';
-import { COPILOT_EVAL_CORE_TRACK_IDS, copilotEvalProjectA, copilotEvalProjectB } from './fixtures/copilotEvalProjects';
+import { readStringList } from '../src/services/editPlan';
+import { COPILOT_EVAL_CORE_TRACK_IDS, copilotEvalProjectA, copilotEvalProjectB, copilotEvalRealisticProject } from './fixtures/copilotEvalProjects';
 
 const LIVE = Boolean(process.env.MELODEX_LIVE_LLM);
 const TIMEOUT_MS = 180_000;
+
+function currentProjectIds(project: ReturnType<typeof copilotEvalRealisticProject>): Set<string> {
+  return new Set(project.tracks.map((track) => track.id));
+}
+
+function assertStampedIdsAreCurrent(
+  project: ReturnType<typeof copilotEvalRealisticProject>,
+  actions: Array<{ parameters: Record<string, unknown> }>
+): void {
+  const ids = currentProjectIds(project);
+  for (const action of actions) {
+    const parameters = action.parameters;
+    if (typeof parameters.trackId === 'string') {
+      expect(ids.has(parameters.trackId)).toBe(true);
+    }
+    for (const id of readStringList(parameters, 'allowedTrackIds')) {
+      expect(ids.has(id)).toBe(true);
+    }
+    for (const id of readStringList(parameters, 'protectTrackIds')) {
+      expect(ids.has(id)).toBe(true);
+    }
+  }
+}
+
+function drumsSignature(project: ReturnType<typeof copilotEvalRealisticProject>): string {
+  return JSON.stringify(project.tracks.find((track) => track.id === 'tr-drums')?.midiData?.clips ?? []);
+}
 
 function requireValid(status: string, invalidReason?: string): void {
   if (status === 'invalid') {
@@ -116,24 +145,27 @@ describe.skipIf(!LIVE)('copilot live behavioral evaluation', () => {
   }, TIMEOUT_MS);
 
   it('TEST 5: second half tension — explicit range, first half unchanged', async () => {
-    const project = copilotEvalProjectA();
+    const project = copilotEvalRealisticProject();
     const evidence = await runInterpretedEditEval('Make the second half build more tension.', project);
     requireValid(evidence.status, evidence.invalidReason);
     console.log('[copilot-live] TEST 5', JSON.stringify(sanitizeEvidenceForLog(evidence), null, 2));
-    if (evidence.status === 'empty_no_execute') {
-      expect(evidence.executedProject).toBeUndefined();
-      return;
-    }
+    expect(evidence.routeKind).toBe('delegate_llm');
+    expect(evidence.status).toBe('ok');
+    expect(evidence.stamped.length).toBeGreaterThan(0);
+    expect(evidence.executed.some((action) => action.type === 'create_song')).toBe(false);
     const range = plannedRange(evidence.stamped);
     expect(range).toBeDefined();
-    expect(evidence.executed.some((action) => action.type === 'create_song')).toBe(false);
+    const hasSectionScope = evidence.stamped.some((action) => (
+      readStringList(action.parameters as Record<string, unknown>, 'allowedSectionIds').length > 0
+      || typeof action.parameters.section === 'string'
+      || Array.isArray(action.parameters.sections)
+    ));
+    expect(Boolean(range) || hasSectionScope).toBe(true);
+    assertStampedIdsAreCurrent(project, evidence.stamped);
+    expect(evidence.executedProject).toBeDefined();
     expect(notesBeforeRangeUnchanged(project, evidence.executedProject!, range!)).toBe(true);
-    if (planClaimsStructuralTransform(evidence.stamped) || planClaimsDensityOrPattern(evidence.stamped)) {
-      expect(densityClaimSatisfied(project, evidence.executedProject!, evidence.stamped)).toBe(true);
-    } else if (planClaimsIntensityOnly(evidence.stamped)) {
-      expect(intensityClaimSatisfied(project, evidence.executedProject!, evidence.stamped)).toBe(true);
-      expect(evidence.deltaLines.join(' ')).not.toMatch(/no structural changes/i);
-    }
+    const mutation = rangeMidiMutation(project, evidence.executedProject!, range!);
+    expect(mutation.structureChanged || mutation.velocityChanged).toBe(true);
   }, TIMEOUT_MS);
 
   it('TEST 6: do something with this — clarification, no mutation', async () => {
@@ -149,19 +181,24 @@ describe.skipIf(!LIVE)('copilot live behavioral evaluation', () => {
     expect(evidence.llmExplanation).toMatch(/more specific/i);
   }, TIMEOUT_MS);
 
-  it('TEST 8: conversational follow-up on the committed project', async () => {
-    const original = copilotEvalProjectA();
+  it('TEST 8: conversational follow-up on the committed realistic-name project', async () => {
+    const original = copilotEvalRealisticProject();
     const first = await runInterpretedEditEval('Make the second half build more tension.', original);
     requireValid(first.status, first.invalidReason);
     console.log('[copilot-live] TEST 8 turn 1', JSON.stringify(sanitizeEvidenceForLog(first), null, 2));
-    if (first.status === 'empty_no_execute' || !first.executedProject) {
-      expect(first.executed).toHaveLength(0);
-      return;
-    }
+    expect(first.routeKind).toBe('delegate_llm');
+    expect(first.status).toBe('ok');
+    expect(first.stamped.length).toBeGreaterThan(0);
     expect(first.executed.some((action) => action.type === 'create_song')).toBe(false);
-    expect(JSON.stringify(first.executedProject)).not.toEqual(JSON.stringify(original));
+    expect(first.executedProject).toBeDefined();
+    const firstRange = plannedRange(first.stamped);
+    expect(firstRange).toBeDefined();
+    assertStampedIdsAreCurrent(original, first.stamped);
+    expect(notesBeforeRangeUnchanged(original, first.executedProject!, firstRange!)).toBe(true);
+    const firstMutation = rangeMidiMutation(original, first.executedProject!, firstRange!);
+    expect(firstMutation.structureChanged || firstMutation.velocityChanged).toBe(true);
 
-    const intermediate = first.executedProject;
+    const intermediate = first.executedProject!;
     const followUp = {
       recentTurns: [
         { role: 'user' as const, content: 'Make the second half build more tension.' },
@@ -179,20 +216,29 @@ describe.skipIf(!LIVE)('copilot live behavioral evaluation', () => {
     );
     requireValid(second.status, second.invalidReason);
     console.log('[copilot-live] TEST 8 turn 2', JSON.stringify(sanitizeEvidenceForLog(second), null, 2));
-    if (second.status === 'empty_no_execute' || !second.executedProject) {
-      expect(second.executed).toHaveLength(0);
-      return;
-    }
+    expect(second.routeKind).toBe('delegate_llm');
+    expect(second.status).toBe('ok');
+    expect(second.stamped.length).toBeGreaterThan(0);
     expect(second.executed.some((action) => action.type === 'create_song')).toBe(false);
-    const drumsSig = (project: typeof original) => JSON.stringify(
-      project.tracks.find((track) => track.id === 'tr-drums')?.midiData?.clips ?? []
-    );
-    expect(drumsSig(intermediate)).not.toEqual(drumsSig(original));
-    expect(drumsSig(second.executedProject)).not.toEqual(drumsSig(original));
-    expect(pianoNotesEqual(intermediate, second.executedProject)).toBe(false);
-    expect(melodyNotesEqual(original, second.executedProject)).toBe(true);
-    expect(JSON.stringify(second.executedProject)).not.toEqual(JSON.stringify(original));
+    expect(second.executedProject).toBeDefined();
+    expect(extraTracksOfType(intermediate, second.executedProject!, 'piano')).toHaveLength(0);
+    const scope = scopeFingerprint(second.stamped);
+    expect(scope.allowedTrackIds).toEqual(['tr-piano']);
+    expect(scope.protectTrackIds).toContain('tr-drums');
+    assertStampedIdsAreCurrent(intermediate, second.stamped);
+    expect(pianoNotesEqual(intermediate, second.executedProject!)).toBe(false);
+    expect(drumsSignature(second.executedProject!)).toBe(drumsSignature(intermediate));
     expect(JSON.stringify(second.executedProject)).not.toEqual(JSON.stringify(intermediate));
+  }, TIMEOUT_MS);
+
+  it('ambiguous bass does not guess a track', async () => {
+    const project = copilotEvalRealisticProject();
+    const evidence = await runInterpretedEditEval('Make the bass more present.', project);
+    requireValid(evidence.status, evidence.invalidReason);
+    console.log('[copilot-live] ambiguous bass', JSON.stringify(sanitizeEvidenceForLog(evidence), null, 2));
+    expect(evidence.stamped).toHaveLength(0);
+    expect(evidence.status).toBe('empty_no_execute');
+    expect(evidence.executedProject).toBeUndefined();
   }, TIMEOUT_MS);
 
   it('A/B: same prompt, report context sensitivity (do not fail on identical plans)', async () => {
