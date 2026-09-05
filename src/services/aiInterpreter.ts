@@ -5,6 +5,7 @@ import { z } from 'zod';
 
 import type {
   AIResponse,
+  AiPlannerProvider,
   ArrangementSection,
   JsonValue,
   MusicAction,
@@ -30,6 +31,10 @@ import {
 } from '../musicEngine/trackReference';
 
 const GEMINI_MODELS = ['gemini-3.6-flash', 'gemini-3.5-flash-lite'] as const;
+const DEFAULT_OPENAI_MODELS = ['gpt-4o-mini', 'gpt-4o'] as const;
+const EXPERIENTIAL_OPENAI_MODELS = ['gpt-6-astra'] as const;
+const DEFAULT_OPENAI_BASE_URL = 'https://api.openai.com/v1';
+const EXPERIENTIAL_BASE_URL = 'https://api.experientiallabs.ai/v1';
 const ANTHROPIC_MODEL = 'claude-3-5-haiku-latest';
 
 const ACTION_SCHEMA = z.object({
@@ -201,7 +206,7 @@ interface ProviderResult {
 
 interface ProviderDefinition {
   available: () => boolean;
-  name: 'gemini' | 'anthropic';
+  name: AiPlannerProvider;
   run: (prompt: string, currentProject: MusicProject) => Promise<ProviderResult>;
 }
 
@@ -212,6 +217,18 @@ class GeminiRequestError extends Error {
   constructor(message: string, status: number, retryAfterMs?: number) {
     super(message);
     this.name = 'GeminiRequestError';
+    this.status = status;
+    this.retryAfterMs = retryAfterMs;
+  }
+}
+
+class OpenAIRequestError extends Error {
+  status: number;
+  retryAfterMs: number | undefined;
+
+  constructor(message: string, status: number, retryAfterMs?: number) {
+    super(message);
+    this.name = 'OpenAIRequestError';
     this.status = status;
     this.retryAfterMs = retryAfterMs;
   }
@@ -326,6 +343,37 @@ function readEnvFileValue(key: string): string | undefined {
 
 function getApiKey(key: string): string | undefined {
   return process.env[key] || readEnvFileValue(key);
+}
+
+function getOpenAIApiKey(): string | undefined {
+  return getApiKey('EXPLABS_API_KEY') || getApiKey('OPENAI_API_KEY');
+}
+
+function getOpenAIBaseUrl(): string {
+  const configured = getApiKey('OPENAI_BASE_URL') || getApiKey('EXPLABS_BASE_URL');
+  if (configured?.trim()) {
+    return configured.trim().replace(/\/$/, '');
+  }
+  if (getOpenAIApiKey()?.startsWith('xpl_')) {
+    return EXPERIENTIAL_BASE_URL;
+  }
+  return DEFAULT_OPENAI_BASE_URL;
+}
+
+function isExperientialBaseUrl(baseUrl: string): boolean {
+  return baseUrl.includes('experientiallabs.ai');
+}
+
+function getOpenAIModels(baseUrl: string): string[] {
+  const configured = getApiKey('OPENAI_MODELS') || getApiKey('OPENAI_MODEL');
+  if (configured?.trim()) {
+    return configured.split(',').map((model) => model.trim()).filter(Boolean);
+  }
+  return isExperientialBaseUrl(baseUrl) ? [...EXPERIENTIAL_OPENAI_MODELS] : [...DEFAULT_OPENAI_MODELS];
+}
+
+function openaiChatCompletionsUrl(baseUrl: string): string {
+  return `${baseUrl.replace(/\/$/, '')}/chat/completions`;
 }
 
 export function createHistoryLabelFromPrompt(prompt: string): string {
@@ -491,7 +539,7 @@ function extractJsonObject(raw: string): string | null {
   return null;
 }
 
-function parseStructuredResponse(raw: string, provider: 'gemini' | 'anthropic'): z.infer<typeof AI_RESPONSE_SCHEMA> {
+function parseStructuredResponse(raw: string, provider: AiPlannerProvider): z.infer<typeof AI_RESPONSE_SCHEMA> {
   const cleaned = cleanJsonResponse(raw);
   const candidates = [cleaned, extractJsonObject(cleaned), extractJsonObject(raw)].filter(
     (candidate): candidate is string => Boolean(candidate && candidate.trim())
@@ -1281,11 +1329,177 @@ async function tryGemini(prompt: string, currentProject: MusicProject): Promise<
   );
 }
 
+async function tryOpenAI(prompt: string, currentProject: MusicProject): Promise<ProviderResult> {
+  const apiKey = getOpenAIApiKey();
+  const baseUrl = getOpenAIBaseUrl();
+  const models = getOpenAIModels(baseUrl);
+
+  if (!apiKey) {
+    throw new Error('OPENAI_API_KEY or EXPLABS_API_KEY is not configured.');
+  }
+
+  if (models.length === 0) {
+    throw new Error('No OpenAI models configured. Set OPENAI_MODEL in .env.');
+  }
+
+  const sleep = (ms: number): Promise<void> => new Promise((resolveSleep) => setTimeout(resolveSleep, ms));
+  const parseRetryAfterMs = (value: string): number | undefined => {
+    const seconds = Number(value);
+    if (Number.isFinite(seconds) && seconds > 0) {
+      return Math.round(seconds * 1000);
+    }
+    return undefined;
+  };
+  const isRetryableOpenAIError = (error: unknown): error is OpenAIRequestError => (
+    error instanceof OpenAIRequestError &&
+    [429, 500, 502, 503, 504].includes(error.status)
+  );
+
+  const callOpenAIModel = async (model: string): Promise<ProviderResult> => {
+    const requestBody: Record<string, unknown> = {
+      model,
+      response_format: { type: 'json_object' },
+      messages: [
+        { role: 'system', content: SYSTEM_PROMPT },
+        { role: 'user', content: buildPromptContext(prompt, currentProject) }
+      ]
+    };
+
+    // GPT-6 Astra on Experiential is a reasoning route and rejects extra
+    // sampling fields such as max_tokens / temperature.
+    if (!isExperientialBaseUrl(baseUrl)) {
+      requestBody.max_tokens = 4096;
+    }
+
+    const response = await fetch(openaiChatCompletionsUrl(baseUrl), {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`
+      },
+      body: JSON.stringify(requestBody)
+    });
+
+    if (!response.ok) {
+      let errorDetail = '';
+      let retryAfterMs: number | undefined;
+      try {
+        const errorBody = await response.json() as { error?: { message?: string; type?: string } };
+        const message = errorBody.error?.message ?? '';
+        errorDetail = message ? ` — ${message}` : '';
+        console.error('[AI Interpreter] OpenAI error body:', { model, errorBody });
+      } catch {
+        // body was not JSON; ignore
+      }
+
+      const retryAfterHeader = response.headers.get('retry-after');
+      if (retryAfterHeader) {
+        retryAfterMs = parseRetryAfterMs(retryAfterHeader);
+      }
+
+      if (response.status === 429) {
+        throw new OpenAIRequestError('OpenAI request failed with 429 (rate limit or quota exceeded).', 429, retryAfterMs);
+      }
+
+      if (response.status === 401) {
+        throw new OpenAIRequestError(`OpenAI API key is invalid or expired. Update OPENAI_API_KEY or EXPLABS_API_KEY in .env.${errorDetail}`, 401);
+      }
+
+      throw new OpenAIRequestError(`OpenAI request failed with ${response.status}.${errorDetail}`, response.status, retryAfterMs);
+    }
+
+    const payload = await response.json() as {
+      choices?: Array<{
+        finish_reason?: string;
+        message?: {
+          content?: string | Array<{ type?: string; text?: string }> | null;
+        };
+      }>;
+    };
+
+    const choice = payload.choices?.[0];
+    const rawContent = choice?.message?.content;
+    const text = (
+      typeof rawContent === 'string'
+        ? rawContent
+        : Array.isArray(rawContent)
+          ? rawContent.map((part) => (typeof part === 'string' ? part : part.text ?? '')).join('\n')
+          : ''
+    ).trim();
+
+    if (!text) {
+      throw new OpenAIRequestError('OpenAI returned an empty response.', 502);
+    }
+
+    if (choice?.finish_reason && choice.finish_reason !== 'stop' && choice.finish_reason !== 'end_turn') {
+      console.error('[AI Interpreter] OpenAI returned incomplete candidate', {
+        model,
+        finishReason: choice.finish_reason,
+        preview: text.slice(0, 500)
+      });
+      throw new OpenAIRequestError(`OpenAI response was incomplete (${choice.finish_reason}).`, 502);
+    }
+
+    const parsed = parseStructuredResponse(text, 'openai');
+
+    return {
+      response: normalizeParsedResponse(parsed, 'openai', model, currentProject)
+    };
+  };
+
+  console.log(`[AI Interpreter] OpenAI endpoint=${baseUrl} models=${models.join(',')}`);
+
+  const modelErrors: string[] = [];
+  for (const model of models) {
+    const maxAttempts = 3;
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      try {
+        if (attempt > 1) {
+          console.log(`[AI Interpreter] OpenAI retry attempt ${attempt}/${maxAttempts} on ${model}.`);
+        }
+        const result = await callOpenAIModel(model);
+        if (model !== models[0]) {
+          console.log(`[AI Interpreter] Served OpenAI response from secondary model ${model}.`);
+        }
+        return result;
+      } catch (error) {
+        if (isRetryableOpenAIError(error) && attempt < maxAttempts) {
+          const baseDelay = 450 * (2 ** (attempt - 1));
+          const jitter = Math.floor(Math.random() * 250);
+          const retryDelay = Math.min(
+            Math.max(error.retryAfterMs ?? (baseDelay + jitter), 300),
+            3000
+          );
+          console.warn(`[AI Interpreter] OpenAI ${model} attempt ${attempt}/${maxAttempts} failed with ${error.status}. Retrying in ${retryDelay}ms.`);
+          await sleep(retryDelay);
+          continue;
+        }
+
+        const errorMessage = error instanceof Error ? error.message : 'Unknown error.';
+        modelErrors.push(`${model}: ${errorMessage}`);
+        if (isRetryableOpenAIError(error) && attempt >= maxAttempts) {
+          console.warn(`[AI Interpreter] OpenAI ${model} exhausted ${maxAttempts} attempts on ${error.status}. Trying next model in chain.`);
+        }
+        break;
+      }
+    }
+  }
+
+  throw new Error(
+    `OpenAI request failed across model chain. ${modelErrors.join(' | ')}`
+  );
+}
+
 const PROVIDERS: ProviderDefinition[] = [
   {
     name: 'gemini',
     available: () => Boolean(getApiKey('GEMINI_API_KEY')),
     run: tryGemini
+  },
+  {
+    name: 'openai',
+    available: () => Boolean(getOpenAIApiKey()),
+    run: tryOpenAI
   },
   {
     name: 'anthropic',
@@ -1318,7 +1532,7 @@ export async function interpretPrompt(
   }
 
   if (errors.length === 0) {
-    errors.push('No AI API key found. Set GEMINI_API_KEY and/or ANTHROPIC_API_KEY in .env.');
+    errors.push('No AI API key found. Set GEMINI_API_KEY, OPENAI_API_KEY / EXPLABS_API_KEY, and/or ANTHROPIC_API_KEY in .env.');
   }
 
   console.warn('[AI Interpreter] All LLM providers failed or no keys — using deterministic fallback composition:', errors.join(' | '));
