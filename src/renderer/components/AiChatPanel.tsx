@@ -20,6 +20,8 @@ interface AiChatPanelProps {
   onRegenerate: () => Promise<void>;
   onSend: () => Promise<void>;
   onRetryPrompt: (prompt: string) => Promise<void>;
+  onApply: () => Promise<void>;
+  onDismiss: () => void;
   projectName?: string;
 }
 
@@ -84,6 +86,8 @@ export function AiChatPanel({
   onRegenerate,
   onSend,
   onRetryPrompt,
+  onApply,
+  onDismiss,
   projectName: _projectName
 }: AiChatPanelProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -214,13 +218,34 @@ export function AiChatPanel({
               {message.projectDiffSummary && message.projectDiffSummary.length > 0 ? (
                 <div className="mt-2 rounded-lg border border-[#4d9bff]/25 bg-[#4d9bff]/[0.07] px-2.5 py-2">
                   <div className="text-[10px] font-medium uppercase tracking-[0.14em] text-[#4d9bff]/85">
-                    Project diff
+                    Applied
                   </div>
                   <ul className="mt-1 list-inside list-disc space-y-0.5 text-[12px] text-white/72">
                     {message.projectDiffSummary.map((line, i) => (
                       <li key={`${message.id}-diff-${i}`}>{line}</li>
                     ))}
                   </ul>
+                </div>
+              ) : null}
+              {message.pendingApply && !isBusy ? (
+                <div className="mt-2 flex gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    className="h-8 rounded-none border border-white/[0.12] bg-white/[0.08] text-[11px] text-white/90 hover:bg-white/[0.12]"
+                    onClick={() => void onApply()}
+                  >
+                    Apply
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="h-8 rounded-none text-[11px] text-white/60 hover:text-white/85"
+                    onClick={onDismiss}
+                  >
+                    Dismiss
+                  </Button>
                 </div>
               ) : null}
               {message.changes && message.changes.length > 0 && !message.projectDiffSummary ? (
