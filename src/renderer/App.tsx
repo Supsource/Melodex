@@ -150,6 +150,8 @@ export default function App() {
   const setPluginPanelTrackId = useAppStore((state) => state.setPluginPanelTrackId);
   const seekPlayback = useAppStore((state) => state.seekPlayback);
   const sendChatMessage = useAppStore((state) => state.sendChatMessage);
+  const applyPendingAIPlan = useAppStore((state) => state.applyPendingAIPlan);
+  const dismissPendingAIPlan = useAppStore((state) => state.dismissPendingAIPlan);
   const sendMutationPrompt = useAppStore((state) => state.sendMutationPrompt);
   const setDraft = useAppStore((state) => state.setDraft);
   const setStatusLine = useAppStore((state) => state.setStatusLine);
@@ -1267,6 +1269,8 @@ export default function App() {
                   onRegenerate={regenerateLastPrompt}
                   onSend={sendChatMessage}
                   onRetryPrompt={sendMutationPrompt}
+                  onApply={applyPendingAIPlan}
+                  onDismiss={dismissPendingAIPlan}
                   {...(currentProject?.name ? { projectName: currentProject.name } : {})}
                 />
               </div>
