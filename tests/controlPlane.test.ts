@@ -8,9 +8,9 @@ import { melodexControlApiUrl, melodexWebBaseUrl } from '../src/main/services/me
 import { isBillableAiRoute } from '../src/common/billableRoutes';
 
 describe('control-plane URLs', () => {
-  it('unpackaged + no env → local :18080; website defaults to melodexstudio.com', () => {
+  it('unpackaged + no env → local :18080; website defaults to www.melodexstudio.com', () => {
     expect(melodexControlApiUrl({}, { packaged: false })).toBe('http://127.0.0.1:18080');
-    expect(melodexWebBaseUrl({})).toBe('https://melodexstudio.com');
+    expect(melodexWebBaseUrl({})).toBe('https://www.melodexstudio.com');
   });
 
   it('unpackaged + non-loopback env → supplied URL', () => {
@@ -68,6 +68,15 @@ describe('control-plane URLs', () => {
   it('derives website origin from the login page', () => {
     expect(melodexWebBaseUrl({ MELODEX_LOGIN_PAGE_URL: 'https://example.test/login' })).toBe(
       'https://example.test'
+    );
+  });
+
+  it('canonicalizes apex melodexstudio.com to www for token refresh', () => {
+    expect(melodexWebBaseUrl({ MELODEX_WEB_URL: 'https://melodexstudio.com' })).toBe(
+      'https://www.melodexstudio.com'
+    );
+    expect(melodexWebBaseUrl({ MELODEX_LOGIN_PAGE_URL: 'https://melodexstudio.com/login' })).toBe(
+      'https://www.melodexstudio.com'
     );
   });
 });
