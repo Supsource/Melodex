@@ -9,8 +9,8 @@ export function HomeIntro() {
           Less clicking. More music.
         </h2>
         <p className="mx-auto mt-4 max-w-xl text-[18px] leading-[1.44] text-[#5d6c7b]">
-          Generate a first arrangement, or build by hand. Copilot writes into
-          the same session you mix and export.
+          Start from a sentence or start from scratch. Either way you end up
+          with tracks you can touch, not a file you have to accept.
         </p>
       </div>
     </section>
