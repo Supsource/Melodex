@@ -30,30 +30,30 @@ const solutions: Record<string, Solution> = {
     logoSrc: "/externalLogos/FlStudio.png",
     copy: {
       description:
-        "A pattern-first DAW from 1998’s playbook. Powerful once you have already learned the channel rack — useless at the blank page. You click every note in by hand.",
+        "A pattern-first DAW a lot of us grew up on. Great once you know the channel rack and playlist. You still build every note by hand, starting from an empty pattern.",
       features: {
         integration:
-          "Locked to Image-Line’s world. Moving a project out means stems, MIDI dumps, and rebuilding the mix from scratch. No AI session that travels with you.",
+          "Lives inside Image-Line's world. Taking a project elsewhere usually means bouncing stems and MIDI, then rebuilding the mix.",
         features:
-          "Great piano roll. Zero copilot. No prompt-to-arrangement, no language edits, no “write the second verse.” You still start from an empty pattern.",
+          "Excellent piano roll and step sequencer. No copilot, no prompt to arrangement, no describing a second verse in words.",
         pricing:
-          "“Lifetime license” until you need the next edition: Fruity, Producer, Signature, All Plugins — pay again to unlock the tools you thought you bought.",
+          "Tiered by edition: Fruity, Producer, Signature, All Plugins. The higher tiers add the tools most people end up wanting.",
         support:
-          "Forums and tickets. When you are stuck at 2am, you are searching old threads, not talking to a studio that can change the track for you.",
+          "Forums, docs, and tickets. At 2am you are mostly searching old threads.",
       },
     },
     melodex: {
       description:
-        "Melodex is the AI-native music OS. Describe the record. Get a full arrangement, MIDI, and mix-ready clips — then edit with language. FL asks you to draw. Melodex writes with you.",
+        "Melodex starts from a sentence and gives you an arrangement with MIDI you can change. If you love FL's piano roll, bounce stems out and finish there.",
       features: {
         integration:
-          "One studio that stays in sync everywhere, plus MIDI and stem export if you ever want FL’s plugins. You are not rebuilding a session just to work on another machine.",
+          "Your sessions stay in sync across machines. MIDI and stem export work fine when you want FL's plugins for finishing.",
         features:
-          "Narrative production, piano roll, drum grid, mixer, FX, and an AI copilot that generates, regenerates, and edits clips on command. That is the whole workflow FL never built.",
+          "Describe the track, get drums, bass, chords, and structure, then edit notes, mixer, and FX yourself. Piano roll and drum grid included.",
         pricing:
-          "Hobby, Creator, or Label — the full engine on every plan. You are not buying a higher SKU to get a usable piano roll or a second synth.",
+          "Hobby, Creator, or Label. The writing engine is included on every plan, no higher SKU needed to arrange a song.",
         support:
-          "The product itself unblocks you: ask the copilot. Plus docs and priority human help on Creator and Label — minutes, not forum archaeology.",
+          "Ask the copilot inside the session. Docs plus human help on Creator and Label.",
       },
     },
   },
@@ -62,30 +62,30 @@ const solutions: Record<string, Solution> = {
     logoSrc: "/externalLogos/Logicpro-icon.png",
     copy: {
       description:
-        "Apple’s Mac-only DAW. Beautiful stock sounds — if you already own the hardware, already know the arrange window, and are willing to place every region yourself.",
+        "Apple's Mac-only DAW with a deep stock library. Strong if you already own a Mac and know the arrange window. You still place every region yourself.",
       features: {
         integration:
-          "Mac or nothing. Windows producers are locked out. Round-tripping to any other DAW is still stems and MIDI. Your studio dies when the laptop does.",
+          "Mac only, so Windows producers are out. Moving to another DAW still means stems and MIDI.",
         features:
-          "Alchemy and scoring are deep. Composition is still mouse-and-click. There is no copilot that can rewrite a chorus, change key, or structure a song from a sentence.",
+          "Alchemy, scoring, and Flex tools run deep. Composition is still mouse and keyboard. Nothing rewrites a chorus from a sentence.",
         pricing:
-          "A cheap App Store price hides the real bill: a Mac, Apple silicon, and staying on Apple’s upgrade treadmill forever.",
+          "Low App Store price, but it assumes a Mac and staying on Apple's upgrade path.",
         support:
-          "AppleCare is for hardware. Music questions go to forums. Logic will not regenerate a section because you asked it to.",
+          "Apple support covers hardware. Music questions mostly live in forums.",
       },
     },
     melodex: {
       description:
-        "Melodex is the studio that is not a Mac accessory. Write in language, get a DAW-grade timeline, and open it on the machine you actually use — not the one Apple sold you.",
+        "Melodex runs on Mac and Windows and starts from words. You get a timeline you can edit, and you can hand it to Logic when a room asks for it.",
       features: {
         integration:
-          "Sessions, stems, and project state follow you. Export to Logic if a room demands it. You never wait on Apple silicon to start writing.",
+          "Sessions and stems follow you between machines. Export to Logic when you need its instruments or Flex editing.",
         features:
-          "Ask for the verse, the drum pattern, the key change — then edit MIDI, mixer, and FX in the same surface. Logic stores instruments. Melodex writes the song.",
+          "Ask for a verse, a drum pattern, or a key change, then tweak MIDI, mixer, and FX in the same window.",
         pricing:
-          "Pay for creation, not for a new Mac. Every Melodex plan includes the composition engine Logic never shipped.",
+          "Pay for the writing and editing, not new hardware. The composition engine is on every plan.",
         support:
-          "Talk to the copilot in the session. Priority humans on Creator and Label. You are not filing a ticket about a dongle to finish a cue.",
+          "Ask the copilot in the session. Human help on Creator and Label.",
       },
     },
   },
@@ -95,30 +95,30 @@ const solutions: Record<string, Solution> = {
     onLight: true,
     copy: {
       description:
-        "A performance DAW. Session View is legendary for DJs who already have clips. It will not invent those clips. Empty slots stay empty until you fill them.",
+        "A performance classic. Session View is great for launching clips live. You still need to make those clips first, one by one.",
       features: {
         integration:
-          "Max for Live is a second career. Getting a Live set into any other DAW is still a stem-and-MIDI rebuild. The “session” is trapped in Ableton.",
+          "Max for Live goes deep if you want it to. Moving a Live set to another DAW still means stems and MIDI.",
         features:
-          "You launch loops. You still write every clip. No language-to-arrangement, no surgical AI edits, no “make this drop twice as long.” Arrangement is homework after the jam.",
+          "You launch loops and jam arrangements. Writing the actual clips, longer structures, and drops is manual work after the jam.",
         pricing:
-          "Intro is a teaser. Standard is incomplete. Suite is the real product — and every major version is another invoice.",
+          "Intro, Standard, then Suite as the full version. Each major version is a separate purchase or upgrade.",
         support:
-          "Docs and tickets. If your rack is custom, you are on your own. Live will not rewrite the song because you asked.",
+          "Good docs and support tickets. Custom racks and sets are mostly yours to figure out.",
       },
     },
     melodex: {
       description:
-        "Melodex writes the set Ableton expects you to already have. Prompt the track, get clips and a full arrangement, then perform it anywhere — without living inside Session View to compose.",
+        "Melodex writes the starting clips and arrangement for you. Take the MIDI and stems into Live when you want to perform or warp them.",
       features: {
         integration:
-          "MIDI and stems out to Live if you want the stage. Melodex is the source of the music, not a loop graveyard you have to fill by hand.",
+          "Export MIDI and stems to Live for the stage. Use Melodex when you need the song sketched fast.",
         features:
-          "Copilot generates clips, structure, and mixer moves from language. Piano roll and drum grid included. Ableton launches what you made. Melodex makes it.",
+          "Copilot builds clips, structure, and basic mixer moves from a prompt. Piano roll and drum grid are built in for hand edits.",
         pricing:
-          "The full writing engine on every plan. You are not upsold from Intro to Suite just to finish a song that Melodex already arranged.",
+          "The writing engine is on every plan, so you can sketch full songs without stepping up tiers.",
         support:
-          "Ask the copilot to fix the verse. Humans on paid plans when you need them. No Max for Live rabbit hole required to ship a record.",
+          "Ask the copilot to change a section. Human help on paid plans when you need it.",
       },
     },
   },
@@ -127,30 +127,30 @@ const solutions: Record<string, Solution> = {
     logoSrc: "/externalLogos/ProTools.svg",
     copy: {
       description:
-        "The mix-room standard. Built for engineers who already have the music. If the idea is not recorded yet, Pro Tools is an empty console with a certification exam attached.",
+        "The mix room standard. Superb for tracking and editing audio that already exists. If the song is not written yet, you start from an empty timeline.",
       features: {
         integration:
-          "Avid hardware first. Creative tools last. There is no AI composition layer, and no session that writes music — only one that waits for you to record it.",
+          "Built around Avid hardware and post workflows. No composition layer that writes music from a description.",
         features:
-          "Surgical audio editing. Zero songwriting intelligence. It will not generate MIDI, structure a track, or change the arrangement because you described it.",
+          "Precise audio editing and mixing. No MIDI generation, no auto arrangement, no describing a change in words.",
         pricing:
-          "Artist / Studio / Ultimate subscriptions, plus interfaces, surfaces, and support contracts. You pay studio rent before you have a song.",
+          "Artist, Studio, and Ultimate subscriptions, often plus interfaces and support plans. Costs add up before you have a song.",
         support:
-          "Certified training is the product. Fast Avid help sits behind the expensive plan. The software will not compose its way out of a blank playlist.",
+          "Training and certification paths exist for a reason. Good help, usually tied to the higher plans.",
       },
     },
     melodex: {
       description:
-        "Melodex is the studio that exists before the mix. It writes, arranges, and mixes a first-class version of the idea — so Pro Tools is optional, not a prerequisite to making music.",
+        "Melodex is for the part before the mix. It sketches and arranges the idea, so you only open Pro Tools when a session actually needs it.",
       features: {
         integration:
-          "Export stems when a room demands Avid. Until then, Melodex is the full path: generate, edit, mix, export. You are not renting a Pro Tools seat to start.",
+          "Export stems when a studio asks for Avid. Until then, sketch, edit, mix, and export in one place.",
         features:
-          "AI copilot, piano roll, drum grid, mixer, and FX in one OS. Pro Tools finishes other people’s tracks. Melodex creates yours.",
+          "Copilot, piano roll, drum grid, mixer, and FX together. Built to create tracks, not just finish them.",
         pricing:
-          "Creator pricing for people who make records. No Ultimate tax, no control-surface tax, no “you must be certified” tax to get notes on a grid.",
+          "Simple Creator pricing for people making records. No hardware or certification needed to hear an idea.",
         support:
-          "The copilot is the first responder. Priority humans on Creator and Label. You do not need a week of Pro Tools 101 to hear your song.",
+          "The copilot answers first inside the session. Human help on Creator and Label.",
       },
     },
   },
@@ -159,30 +159,30 @@ const solutions: Record<string, Solution> = {
     logoSrc: "/externalLogos/cubase.webp",
     copy: {
       description:
-        "Steinberg’s classic composer DAW. Deep MIDI if you survive the interface. It assumes you already know how a 1990s arrange window works — and it will not write a bar for you.",
+        "Steinberg's long-running composer DAW. Deep MIDI and scoring once you learn the layout. It expects you to write every bar yourself.",
       features: {
         integration:
-          "VST is native. Everything else is an export. There is no AI session, no language layer, no studio that follows you without a Cubase install.",
+          "VST runs natively. Anything else leaves through export. No language layer or session that follows you without Cubase installed.",
         features:
-          "Expression maps and scoring for people who already compose. Dense, dated UX. Nothing generates the piece. You configure the studio, then you work.",
+          "Expression maps and score tools for people who already compose. Dense interface, nothing that drafts the piece for you.",
         pricing:
-          "Elements withholds features. Artist is a middle rung. Pro is the real product — then you pay again for the next major version.",
+          "Elements, Artist, then Pro as the full version. Major versions are paid upgrades.",
         support:
-          "Help Center and dealer courses. If you cannot find the inspector, that is the learning curve. Cubase will not compose the missing melody.",
+          "Help Center plus third-party courses. Finding the right panel is part of the learning curve.",
       },
     },
     melodex: {
       description:
-        "Melodex is what Cubase would be if it were built for making music, not for configuring a studio. Describe the cue. Get MIDI on a timeline. Edit in language. Ship.",
+        "Melodex drafts the cue from a description and puts MIDI on a timeline. Send that MIDI to Cubase only if you want a specific VST there.",
       features: {
         integration:
-          "Export MIDI into Cubase only if you want a specific VST. Day to day, Melodex is the DAW: generate, arrange, mix, export — no inspector maze.",
+          "Day to day you can stay in Melodex: sketch, arrange, mix, export. Use Cubase when you need its scoring or instruments.",
         features:
-          "Narrative production, piano roll, drum grid, mixer, and copilot. Cubase hides power behind panels. Melodex puts the music in front of you.",
+          "Prompt for structure, then edit notes, drums, mixer, and FX by hand. The music stays in front of you.",
         pricing:
-          "One plan. The full composition engine. No Elements / Artist / Pro ladder just to get a usable writing surface.",
+          "One writing engine on every plan. No tier ladder just to get a usable sketch surface.",
         support:
-          "Ask the copilot. Get a human on paid plans. You should never need a Cubase textbook to hear the next eight bars.",
+          "Ask the copilot, get a human on paid plans. You should not need a textbook to hear the next eight bars.",
       },
     },
   },
@@ -261,11 +261,11 @@ export function Compare1() {
             className="mt-3 font-medium tracking-tight text-[#1c2b33]"
             style={{ fontSize: "clamp(2rem, 4vw, 3rem)", lineHeight: 1.2 }}
           >
-            Built to replace the blank session
+            Made for the blank page
           </h2>
           <p className="mt-4 text-[18px] leading-[1.44] text-[#5d6c7b]">
-            Traditional DAWs wait for you to click. Melodex writes from
-            language — then lets you finish like a pro.
+            Normal DAWs wait for you to click every note in. Melodex drafts
+            the song from a sentence, then hands you the tracks to finish.
           </p>
         </div>
 

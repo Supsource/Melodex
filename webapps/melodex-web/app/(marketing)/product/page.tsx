@@ -6,7 +6,7 @@ import { ProductTour } from "@/components/landing/product-tour";
 export const metadata: Metadata = {
   title: "Product — Melodex Studio",
   description:
-    "How Melodex Studio works — projects, copilot, piano roll, library, and export.",
+    "See how Melodex Studio works: describe an idea, edit the session, export stems or MIDI.",
 };
 
 export default function ProductPage() {

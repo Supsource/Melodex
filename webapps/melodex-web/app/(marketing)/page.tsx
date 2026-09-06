@@ -22,7 +22,7 @@ export default function Home() {
         <FAQ
           heading="Questions about"
           highlight="Melodex?"
-          description="Generations, edits, exports, and how this sits next to the DAW you already use."
+          description="What you get, what you can change, and how it fits with the DAW you already use."
           items={homeFaqItems}
         />
       </main>

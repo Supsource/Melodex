@@ -64,10 +64,10 @@ export function Integrations() {
               className="text-balance font-medium tracking-tight text-[#1c2b33]"
               style={{ fontSize: "clamp(1.75rem, 3vw, 2.5rem)", lineHeight: 1.2 }}
             >
-              Compose here. Upload everywhere.
+              Finish here. Play it everywhere.
             </h2>
             <p className="text-[18px] leading-[1.44] text-[#5d6c7b]">
-              Finish a track in Melodex, then ship it to YouTube, Instagram, X,
+              Wrap a track in Melodex, then put it on YouTube, Instagram, X,
               Spotify, TikTok, and SoundCloud.
             </p>
 

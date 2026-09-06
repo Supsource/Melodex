@@ -7,7 +7,7 @@ import { cn } from "@/lib/utils";
 const tiers = [
   {
     name: "Hobby",
-    blurb: "Make music, explore ideas, and learn what Melodex can do.",
+    blurb: "For trying things out and finishing your first few tracks.",
     price: 15,
     cta: "Start with Hobby",
     featured: false,
@@ -28,7 +28,7 @@ const tiers = [
   },
   {
     name: "Creator",
-    blurb: "For creators turning ideas into finished music every week.",
+    blurb: "For people finishing music most weeks and sharing it.",
     price: 35,
     cta: "Upgrade to Creator",
     featured: true,
@@ -47,7 +47,7 @@ const tiers = [
   },
   {
     name: "Label",
-    blurb: "For professionals and teams producing music at scale.",
+    blurb: "For pros and small teams with a lot of output.",
     price: 80,
     cta: "Go Label",
     featured: false,
@@ -56,7 +56,6 @@ const tiers = [
       "1,000 AI generations / month",
       "2,000 AI edits / month",
       "Unlimited projects & tracks",
-      "Unlimited AI music creation at professional scale",
       "Unlimited cloud project storage",
       "5 collaboration seats",
       "Advanced export & mastering",
@@ -81,11 +80,11 @@ export function PricingSection() {
               lineHeight: 1.16,
             }}
           >
-            The full studio. Three ways to create.
+            One studio. Three ways to pay.
           </h1>
           <p className="mx-auto mt-5 max-w-lg text-[18px] leading-[1.44] text-white/70">
-            Every plan includes Melodex Studio. The difference is how much you
-            can generate, edit, and ship.
+            You get Melodex Studio on every plan. The difference is how much
+            you generate, how much you edit, and what you take out.
           </p>
           <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
             <StorePill href="/login?next=/app/pricing" onDark>

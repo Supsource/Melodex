@@ -71,8 +71,8 @@ export function Hero() {
             Melodex Studio
           </h1>
           <p className="mx-auto mt-5 max-w-lg text-[18px] leading-[1.44] text-white/70">
-            An AI-native composition environment. Describe the record. Edit
-            every note.
+            Type what you want to hear. Get real tracks back, not a dead
+            MP3. Then keep editing till it sounds like you.
           </p>
           <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
             <StorePill href="/download" onDark className="gap-1.5">
