@@ -24,6 +24,8 @@ export interface UserPreferences {
   exportDefaults: ExportDefaultsPreferences;
   rememberLastExportLocation: boolean;
   newProject: NewProjectPreferences;
+  plannerProvider: 'anthropic' | 'gemini' | 'openai';
+  plannerModel: string | null;
 }
 
 export const DEFAULT_USER_PREFERENCES: UserPreferences = {
@@ -40,7 +42,9 @@ export const DEFAULT_USER_PREFERENCES: UserPreferences = {
     bpm: 85,
     key: 'A Minor',
     timeSignature: '4/4'
-  }
+  },
+  plannerProvider: 'gemini',
+  plannerModel: null
 };
 
 const AUTOSAVE_ALLOWED: ReadonlySet<number> = new Set([15_000, 60_000, 300_000]);
@@ -154,8 +158,27 @@ export function mergeUserPreferences(stored: unknown): UserPreferences {
       typeof row.rememberLastExportLocation === 'boolean'
         ? row.rememberLastExportLocation
         : DEFAULT_USER_PREFERENCES.rememberLastExportLocation,
-    newProject: parseNewProject(row.newProject)
+    newProject: parseNewProject(row.newProject),
+    plannerProvider: parsePlannerProvider(row.plannerProvider),
+    plannerModel: parsePlannerModel(row.plannerModel)
   };
+}
+
+function parsePlannerProvider(value: unknown): UserPreferences['plannerProvider'] {
+  if (value === 'openai' || value === 'anthropic' || value === 'gemini') {
+    return value;
+  }
+  return DEFAULT_USER_PREFERENCES.plannerProvider;
+}
+
+function parsePlannerModel(value: unknown): string | null {
+  if (value === null) {
+    return null;
+  }
+  if (typeof value === 'string' && value.trim().length > 0) {
+    return value.trim();
+  }
+  return DEFAULT_USER_PREFERENCES.plannerModel;
 }
 
 const PATCH_KEYS = new Set([
@@ -164,7 +187,9 @@ const PATCH_KEYS = new Set([
   'midiInputDeviceId',
   'exportDefaults',
   'rememberLastExportLocation',
-  'newProject'
+  'newProject',
+  'plannerProvider',
+  'plannerModel'
 ]);
 
 /** Allowlisted patch only — never lastExportDirectory or apiKeys. */
@@ -190,6 +215,10 @@ export function sanitizePreferencesPatch(raw: unknown): Partial<UserPreferences>
       out.rememberLastExportLocation = row.rememberLastExportLocation;
     } else if (key === 'newProject') {
       out.newProject = parseNewProject(row.newProject);
+    } else if (key === 'plannerProvider') {
+      out.plannerProvider = parsePlannerProvider(row.plannerProvider);
+    } else if (key === 'plannerModel') {
+      out.plannerModel = parsePlannerModel(row.plannerModel);
     }
   }
   return out;
