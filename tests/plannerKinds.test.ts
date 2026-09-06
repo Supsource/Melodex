@@ -56,6 +56,7 @@ function jsonForA(): string {
     constraints: [{ type: 'ONLY_CHANGE_BARS', barRange: RANGE }],
     changes: [{
       kind: 'generatePattern',
+      targetMode: 'create',
       trackType: 'piano',
       patternType: 'arpeggiated',
       barRange: RANGE
@@ -111,6 +112,11 @@ describe('planner system prompt contract', () => {
     expect(PLANNER_SYSTEM_PROMPT).toMatch(/Never copy mutations/);
     expect(PLANNER_SYSTEM_PROMPT).toMatch(/HISTORY is context only/);
     expect(PLANNER_SYSTEM_PROMPT).toMatch(/changes: \[\]/);
+    expect(PLANNER_SYSTEM_PROMPT).toMatch(/targetMode "create"/);
+    expect(PLANNER_SYSTEM_PROMPT).toMatch(/Add a piano arpeggio/);
+    expect(PLANNER_SYSTEM_PROMPT).toMatch(/existing Piano track/);
+    expect(PLANNER_SYSTEM_PROMPT).toMatch(/Make the Piano more active/);
+    expect(PLANNER_SYSTEM_PROMPT).toMatch(/piano ≠ electric_piano ≠ Rhodes/);
   });
 });
 
@@ -124,6 +130,7 @@ describe('mocked planner kind selection', () => {
     expect((await claude.plan({ prompt: PROMPT_A, context: emptyContext() })).proposal.changes[0]?.kind).toBe('generatePattern');
     expect(parsed.changes.some((change) => change.kind === 'generatePattern')).toBe(true);
     expect(parsed.changes.find((change) => change.kind === 'generatePattern')?.patternType).toBe('arpeggiated');
+    expect(parsed.changes.find((change) => change.kind === 'generatePattern')?.targetMode).toBe('create');
     expect(parsed.changes.some((change) => change.kind === 'addCounterMelody')).toBe(false);
     const merged = mergeProposalConstraints(PROMPT_A, project, parsed);
     expect(merged.changes.some((change) => change.kind === 'addCounterMelody')).toBe(false);
