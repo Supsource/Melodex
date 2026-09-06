@@ -61,7 +61,7 @@ export function Footer() {
         title: "Melodex Studio",
       }}
       sections={sections}
-      description="An AI-native composition studio."
+      description="A studio that starts from words."
       socialLinks={socialLinks}
       copyright={`© ${new Date().getFullYear()} Melodex Studio. All rights reserved.`}
       legalLinks={legalLinks}
