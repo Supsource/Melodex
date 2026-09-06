@@ -16,6 +16,7 @@ describe('userPreferences', () => {
     expect(merged.autosaveDelayMs).toBe(60_000);
     expect(merged.confirmAutosaveRestore).toBe(true);
     expect(merged.rememberLastExportLocation).toBe(false);
+    expect(merged.plannerProvider).toBe('gemini');
   });
 
   it('clamps bpm and ignores lastExportDirectory in patches', () => {
