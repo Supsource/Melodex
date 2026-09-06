@@ -78,6 +78,7 @@ export function CopilotComposer({
   const [composerHeight, setComposerHeight] = useState(readComposerHeight);
   const [modeOpen, setModeOpen] = useState(false);
   const [speedOpen, setSpeedOpen] = useState(false);
+  const [plannerOpen, setPlannerOpen] = useState(false);
   const [mode, setMode] = useState<ComposerMode>(() =>
     readStored(MODE_STORAGE_KEY, 'agent', ['agent', 'ask'] as const)
   );
@@ -88,6 +89,9 @@ export function CopilotComposer({
   const musicalAttachments = useAppStore((s) => s.musicalAttachments);
   const addMusicalAttachment = useAppStore((s) => s.addMusicalAttachment);
   const removeMusicalAttachment = useAppStore((s) => s.removeMusicalAttachment);
+  const plannerStatus = useAppStore((s) => s.plannerStatus);
+  const plannerProvider = useAppStore((s) => s.userPreferences.plannerProvider);
+  const patchUserPreferences = useAppStore((s) => s.patchUserPreferences);
   const dragPayload = useMusicalDragStore((s) => s.payload);
 
   const canSend = draft.trim().length > 0 && !isBusy;
@@ -108,6 +112,7 @@ export function CopilotComposer({
     const close = () => {
       setModeOpen(false);
       setSpeedOpen(false);
+      setPlannerOpen(false);
     };
     window.addEventListener('click', close);
     return () => window.removeEventListener('click', close);
@@ -251,6 +256,7 @@ export function CopilotComposer({
                 e.stopPropagation();
                 setSpeedOpen((v) => !v);
                 setModeOpen(false);
+                setPlannerOpen(false);
               }}
               items={[
                 { id: 'auto', label: 'Auto' },
@@ -263,6 +269,28 @@ export function CopilotComposer({
                 setSpeed(next);
                 persist(SPEED_STORAGE_KEY, next);
                 setSpeedOpen(false);
+              }}
+            />
+            <ComposerMenu
+              open={plannerOpen}
+              label={plannerProvider === 'gemini' ? 'Gemini' : plannerProvider === 'openai' ? 'GPT' : 'Claude'}
+              onToggle={(e) => {
+                e.stopPropagation();
+                setPlannerOpen((v) => !v);
+                setModeOpen(false);
+                setSpeedOpen(false);
+              }}
+              items={[
+                { id: 'gemini', label: plannerStatus.gemini ? 'Gemini' : 'Gemini (no key)', disabled: !plannerStatus.gemini },
+                { id: 'openai', label: plannerStatus.openai ? 'GPT' : 'GPT (no key)', disabled: !plannerStatus.openai },
+                { id: 'anthropic', label: plannerStatus.anthropic ? 'Claude' : 'Claude (no key)', disabled: !plannerStatus.anthropic }
+              ]}
+              selected={plannerProvider}
+              onSelect={(id) => {
+                void patchUserPreferences({
+                  plannerProvider: id as 'gemini' | 'openai' | 'anthropic'
+                });
+                setPlannerOpen(false);
               }}
             />
           </div>
@@ -296,7 +324,7 @@ function ComposerMenu({
   open: boolean;
   label: string;
   leading?: ReactNode;
-  items: Array<{ id: string; label: string }>;
+  items: Array<{ id: string; label: string; disabled?: boolean }>;
   selected: string;
   onToggle: (e: MouseEvent) => void;
   onSelect: (id: string) => void;
@@ -322,9 +350,16 @@ function ComposerMenu({
               key={item.id}
               type="button"
               className={`flex w-full px-3 py-1.5 text-left text-[12px] ${
-                selected === item.id ? 'text-white' : 'text-white/65 hover:bg-white/[0.06] hover:text-white/90'
+                item.disabled
+                  ? 'cursor-not-allowed text-white/30'
+                  : selected === item.id
+                    ? 'text-white'
+                    : 'text-white/65 hover:bg-white/[0.06] hover:text-white/90'
               }`}
-              onClick={() => onSelect(item.id)}
+              disabled={item.disabled}
+              onClick={() => {
+                if (!item.disabled) onSelect(item.id);
+              }}
             >
               {item.label}
             </button>
