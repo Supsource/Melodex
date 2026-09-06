@@ -94,6 +94,14 @@ const bridge: ElectronBridge = {
   ai: {
     interpretPrompt: (prompt: string, project?: MusicProject) =>
       ipcRenderer.invoke(IPC_CHANNELS.aiInterpretPrompt, prompt, project),
+    planMusicalEdit: (input: {
+      prompt: string;
+      project: MusicProject;
+      provider: 'gemini' | 'openai' | 'anthropic';
+      model?: string;
+      selectedTrackIds?: string[];
+      selectedClipIds?: string[];
+    }) => ipcRenderer.invoke(IPC_CHANNELS.aiPlanMusicalEdit, input),
     copilotRound: (project: MusicProject, messages: CopilotApiMessage[]) =>
       ipcRenderer.invoke(IPC_CHANNELS.aiCopilotRound, project, messages),
     onCopilotStream: (listener: (event: CopilotStreamEvent) => void) => {
