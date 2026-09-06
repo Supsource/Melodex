@@ -256,6 +256,10 @@ export function routeUserCommand(text: string, project: MusicProject | null): Ro
     return { kind: 'delegate_llm' };
   }
 
+  if (shouldUseMusicalEditEngine(t, project)) {
+    return { kind: 'delegate_llm' };
+  }
+
   if (/\badd\b/.test(t)) {
     const rawAdd = extractAddInstrumentPhrase(text);
     if (rawAdd) {
@@ -285,6 +289,26 @@ export function routeUserCommand(text: string, project: MusicProject | null): Ro
   }
 
   return { kind: 'delegate_llm' };
+}
+
+/** Existing-project musical edits must not be stolen by local add-instrument shortcuts. */
+function shouldUseMusicalEditEngine(t: string, project: MusicProject | null): boolean {
+  if (!project || project.tracks.length === 0) {
+    return false;
+  }
+  if (/\bcounter(?:\s|-)?melody\b/.test(t)) {
+    return true;
+  }
+  if (/\bkeep(?:ing)?(?:\s+the)?\s+(?:melody|bass)\b/.test(t)) {
+    return true;
+  }
+  if (/\b(darker|brighter|tenser)\b/.test(t) && /\b(chorus|verse|harmony|chords?)\b/.test(t)) {
+    return true;
+  }
+  if (/\bbars?\s+\d+\s*(?:–|-|to)\s*\d+\b/.test(t) && /\b(only|keep|chorus|melody)\b/.test(t)) {
+    return true;
+  }
+  return false;
 }
 
 function inferFamilyWord(t: string): string | null {
