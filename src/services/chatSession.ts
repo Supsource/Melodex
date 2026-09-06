@@ -173,7 +173,9 @@ export function composeInterpreterUserPrompt(userPrompt: string, followUp: Follo
     ? lastAppliedDelta.map((line) => `- ${line}`).join('\n')
     : '- (none)';
   return [
-    'FOLLOW_UP_CONTEXT (structured; compact):',
+    'HISTORY (already applied to the current project). Do not repeat these as changes.',
+    'Do not copy historical bar ranges or KEEP_* into the new proposal constraints.',
+    'Occupancy lives on the current MusicProject tracks. History is context only.',
     `lastAffectedTracks: ${tracks}`,
     `lastAssistantProposal: ${lastAssistantProposal || '(none)'}`,
     'lastAppliedDelta:',
@@ -181,7 +183,7 @@ export function composeInterpreterUserPrompt(userPrompt: string, followUp: Follo
     `lastScope: ${followUp.lastScopeLabel || '(none)'}`,
     'recentTurns:',
     turns.length > 0 ? turns : '- (none)',
-    'Rules: Follow-ups like "those strings" refer to lastAffectedTracks unless the user names another track. Continuation words such as "more", "too much", or "keep that" refer to lastAppliedDelta and the CURRENT project occupancy. The current project in this request is authoritative over earlier chat or tool state.',
+    'Rules: Follow-ups like "those strings" refer to lastAffectedTracks unless the user names another track. Continuation words such as "more", "too much", or "keep that" refer to lastAppliedDelta and the CURRENT project occupancy. The current project in this request is authoritative. The CURRENT REQUEST below is the only source of constraints and changes.',
     '',
     'Current user request:',
     userPrompt,
