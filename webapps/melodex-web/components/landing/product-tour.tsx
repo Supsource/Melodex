@@ -94,11 +94,12 @@ export function ProductTour() {
               lineHeight: 1.16,
             }}
           >
-            How the studio works
+            Start with words. Finish with music.
           </h1>
           <p className="mx-auto mt-5 max-w-lg text-[18px] leading-[1.44] text-white/70">
-            Open a project. Generate a first arrangement or build by hand.
-            Export WAV, stems, or MIDI.
+            Describe what you want to hear. Get a real session back with
+            tracks and notes you can change. Export stems or MIDI when it
+            sounds like you.
           </p>
           <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
             <StorePill href="/download" onDark>
@@ -128,8 +129,8 @@ export function ProductTour() {
           <Copy
             tone="light"
             kicker="Projects"
-            title="Tempo, key, and length before you open anything."
-            body="Each row already shows BPM, key, and bar count. New starts a blank session. Open loads one from disk."
+            title="Skip the blank stare."
+            body="Every project shows tempo, key, and length before you open it. Start fresh when you want to build by hand, or pick up where you left off. You always know what you're walking into."
           />
           <Shot
             src="/product/projects.png"
@@ -146,8 +147,8 @@ export function ProductTour() {
           <Copy
             tone="dark"
             kicker="Empty session"
-            title="Generate a first pass, or add a track yourself."
-            body="Transport is live immediately — play, record, tap, Link. Piano roll, score, and step sequencer wait until you select a clip. Copilot is a panel. Close it if you don’t want it."
+            title="Empty doesn't mean stuck."
+            body="Hit play right away, tap a tempo, or just type what you want and let Copilot lay down a first draft. Rather play it yourself? Add a track and go. Piano roll, score, and step sequencer show up when you pick a clip. Copilot lives in its panel. Close it if you want quiet."
           />
           <Shot
             src="/product/empty-studio.png"
@@ -171,8 +172,8 @@ export function ProductTour() {
           <Copy
             tone="light"
             kicker="Copilot"
-            title="Type like you’re in the room. It writes into the timeline."
-            body="“Chill lo-fi beat.” Slash for skills, @ for context. Drop a MIDI clip on the composer if the next request should follow a groove. You get a project diff when it’s done — mute the Rhodes, fix the kick in the roll."
+            title="Say it like you'd tell a friend."
+            body="Type “chill lo-fi beat” and you get tracks, not a chat reply. Use slash for skills, @ to point at something specific. Drop a MIDI clip on it if you want the next part to follow your groove. When it's done you see what changed, so you can keep it, mute the Rhodes, or fix the kick yourself."
           />
         </div>
       </section>
@@ -182,8 +183,8 @@ export function ProductTour() {
           <Copy
             tone="dark"
             kicker="Arrangement"
-            title="What it built is still a session."
-            body="VinylKit, sub, tape bass, Rhodes, strings, FX. Intro through outro on the ruler. Mute, solo, volume on every lane. Search the picker if you want a different kit."
+            title="It's still your session after AI touches it."
+            body="Drums, bass, keys, strings, laid out intro to outro on the ruler. Mute, solo, and balance things like normal. Don't like the kit? Search the picker and swap it. It's all notes you can move."
           />
           <div className="mt-10 grid gap-6 md:grid-cols-2">
             <Shot
@@ -202,9 +203,9 @@ export function ProductTour() {
             />
           </div>
           <p className="mt-6 max-w-xl text-[18px] leading-[1.44] text-white/70">
-            Double-click a clip for the piano roll. Score and step sequencer
-            are the other tabs. Snap is optional. Scale lock follows the
-            project key.
+            Double-click any clip for the piano roll. Score and step
+            sequencer are right there too. Snap when you want it tight, off
+            when you don’t. Scale lock just follows your key.
           </p>
         </div>
       </section>
@@ -214,8 +215,8 @@ export function ProductTour() {
           <Copy
             tone="light"
             kicker="Library"
-            title="Instruments and MIDI you didn’t just generate."
-            body="Categories with counts. Clips tagged by part, length, and tempo. Drag to the timeline, or onto the copilot as context."
+            title="Sounds and MIDI worth keeping."
+            body="Instruments and clips tagged by part, length, and tempo so you can actually find them. Drag one to the timeline to use it, or drop it on Copilot to say “more like this.”"
           />
           <div className="mt-10 grid gap-6 md:grid-cols-2">
             <Shot
@@ -241,8 +242,8 @@ export function ProductTour() {
           <Copy
             tone="dark"
             kicker="Export"
-            title="Stems, a mix, or MIDI. Standard files."
-            body="WAV 24-bit. Loudness can target streaming (~14 LUFS). MIDI writes one file per track plus a combined file. Settings cover appearance, audio, MIDI, AI, and shortcuts — reset layout doesn’t wipe snap."
+            title="Take it with you. No lock-in."
+            body="Bounce a 24-bit WAV to share, print stems to mix somewhere else, or grab MIDI with one file per track and open it in Ableton, Logic, or FL. Loudness can aim for streaming if you want. Settings stay boring on purpose."
           />
           <Shot
             src="/product/export.png"
@@ -262,8 +263,8 @@ export function ProductTour() {
           Download Melodex Studio
         </h2>
         <p className="mx-auto mt-4 max-w-md text-[18px] leading-[1.44] text-[#5d6c7b]">
-          macOS and Windows. Finish here, or take the stems into
-          whatever you already use.
+          Mac and Windows. Finish in Melodex, or take the stems to the DAW
+          you already live in.
         </p>
         <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
           <StorePill href="/download">Download</StorePill>
