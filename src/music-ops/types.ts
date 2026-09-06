@@ -58,10 +58,10 @@ export type DensityIntent = 'busier' | 'sparser';
 export type PatternType = 'arpeggiated' | 'block' | 'ostinato' | 'rhythmic';
 export type PatternSubdivision = 'quarter' | '8th' | '16th';
 export type PatternRole = 'accompaniment' | 'harmony' | 'rhythm';
+export type PatternTargetMode = 'create' | 'reuse';
 
-/** Planner-facing change spec — not executable MIDI. */
-export interface MusicalChangeSpec {
-  kind: MusicalChangeKind;
+/** Shared planner fields (not all apply to every kind). */
+export interface MusicalChangeFields {
   harmony?: HarmonyIntent;
   density?: DensityIntent;
   velocityDelta?: number;
@@ -83,6 +83,18 @@ export interface MusicalChangeSpec {
   harmonySource?: 'project';
   role?: PatternRole;
 }
+
+export type GeneratePatternChangeSpec = MusicalChangeFields & {
+  kind: 'generatePattern';
+  targetMode?: PatternTargetMode;
+};
+
+export type OtherMusicalChangeSpec = MusicalChangeFields & {
+  kind: Exclude<MusicalChangeKind, 'generatePattern'>;
+};
+
+/** Planner-facing change spec — not executable MIDI. */
+export type MusicalChangeSpec = GeneratePatternChangeSpec | OtherMusicalChangeSpec;
 
 /** Canonical planner contract. */
 export interface MusicalEditProposal {
