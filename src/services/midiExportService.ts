@@ -11,14 +11,22 @@ export interface MidiExportResult {
   files: string[];
 }
 
+export function beatsPerBarFromTimeSignature(timeSignature: string | undefined): number {
+  const [numerator, denominator] = (timeSignature ?? '4/4').split('/').map(Number);
+  if (!numerator || !denominator) {
+    return 4;
+  }
+  return numerator * (4 / denominator);
+}
+
 function sanitizeFileName(name: string): string {
   return name.replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_').trim() || 'track';
 }
 
 /** Convert clip-relative PPQ ticks to absolute beats from project start (bar 1 = beat 0). */
-function absoluteBeats(clip: Clip, startTick: number): number {
+function absoluteBeats(clip: Clip, startTick: number, beatsPerBar: number): number {
   const clipStartBars0 = Math.max(0, clip.startBar - 1);
-  return clipStartBars0 * 4 + startTick / PPQ;
+  return clipStartBars0 * beatsPerBar + startTick / PPQ;
 }
 
 function trackHasMidiNotes(track: Track, project: MusicProject): boolean {
@@ -29,7 +37,8 @@ function trackHasMidiNotes(track: Track, project: MusicProject): boolean {
 
 function addTrackToMidi(midi: Midi, track: Track, project: MusicProject): void {
   const midiTrack = midi.addTrack();
-  midiTrack.name = track.name;
+  const role = track.role ? ` [${track.role}]` : '';
+  midiTrack.name = `${track.name}${role}`;
   if (typeof track.gmProgram === 'number') {
     midiTrack.instrument.number = track.gmProgram;
   }
@@ -57,12 +66,27 @@ function addTrackToMidi(midi: Midi, track: Track, project: MusicProject): void {
 
       midiTrack.addNote({
         midi: Math.round(pitch),
-        time: absoluteBeats(clip, startTick) * (60 / Math.max(1, project.bpm)),
+        time: absoluteBeats(clip, startTick, beatsPerBarFromTimeSignature(project.timeSignature)) *
+          (60 / Math.max(1, project.bpm)),
         duration: (durationTicks / PPQ) * (60 / Math.max(1, project.bpm)),
         velocity
       });
     }
   }
+}
+
+function stampArrangementMarkers(midi: Midi, project: MusicProject): void {
+  const beatsPerBar = beatsPerBarFromTimeSignature(project.timeSignature);
+  const meta = midi.header.meta ?? [];
+  for (const section of project.arrangement) {
+    const ticks = Math.max(0, (section.startBar - 1) * beatsPerBar * PPQ);
+    meta.push({
+      type: 'marker',
+      text: `${section.type}${section.id ? `:${section.id}` : ''}`,
+      ticks
+    } as (typeof meta)[number]);
+  }
+  midi.header.meta = meta;
 }
 
 function buildCombinedMidi(project: MusicProject, tracks: Track[]): Midi {
@@ -80,6 +104,7 @@ function buildCombinedMidi(project: MusicProject, tracks: Track[]): Midi {
   for (const track of tracks) {
     addTrackToMidi(midi, track, project);
   }
+  stampArrangementMarkers(midi, project);
   return midi;
 }
 
