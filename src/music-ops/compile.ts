@@ -1,7 +1,10 @@
-import type { MusicProject, Track, TrackRole, TrackType } from '../common/types';
+import { defaultInstrumentForTrackType } from '../common/audio';
+import { defaultTrackDisplayName } from '../common/trackDisplay';
+import type { MusicProject, Track, TrackRole } from '../common/types';
 import { isCounterMelodyTrack, resolvedTrackRole, tracksMatchingRole } from './notes';
 import { resolveScopeBarRange, resolveScopeTracks, sectionBarRange } from './scope';
 import type {
+  GeneratePatternChangeSpec,
   MusicalChangeSpec,
   MusicalEditProposal,
   MusicalMutation,
@@ -195,7 +198,7 @@ function compileChange(
 }
 
 function compileGeneratePattern(
-  change: MusicalChangeSpec,
+  change: GeneratePatternChangeSpec,
   project: MusicProject,
   barRange: ReturnType<typeof resolveScopeBarRange>
 ): MusicalMutation {
@@ -207,7 +210,7 @@ function compileGeneratePattern(
     ?? (change.density === 'busier' ? '16th' : change.density === 'sparser' ? 'quarter' : defaultSubdivision(patternType));
   const octave = typeof change.octave === 'number' ? change.octave : 4;
   const role: PatternRole = change.role ?? 'accompaniment';
-  const existing = resolvePatternTarget(project, change);
+  const existing = resolvePatternReuseTarget(project, change);
   if (existing) {
     return {
       type: 'generatePattern',
@@ -219,11 +222,11 @@ function compileGeneratePattern(
       role
     };
   }
-  const trackType = (change.trackType ?? 'other') as TrackType;
-  if (!change.trackType && !change.trackName) {
-    throw new CompileProposalError('generatePattern needs a target trackType, trackName, or existing trackId.');
+  if (!change.trackType) {
+    throw new CompileProposalError('generatePattern create requires trackType.');
   }
-  const name = titleTrackName(change.trackType ?? 'pattern', change.trackName);
+  const trackType = change.trackType;
+  const name = defaultTrackDisplayName(trackType);
   const trackId = `tr-pat-${trackType}-${barRange.startBar}-${barRange.endBar}`;
   return {
     type: 'generatePattern',
@@ -231,7 +234,7 @@ function compileGeneratePattern(
     createTrack: {
       name,
       trackType,
-      ...(change.instrumentId ? { instrumentId: change.instrumentId } : {}),
+      instrumentId: defaultInstrumentForTrackType(trackType),
       role: patternRoleToTrackRole(role)
     },
     barRange,
@@ -250,46 +253,38 @@ function patternRoleToTrackRole(role: PatternRole): TrackRole {
   return role === 'rhythm' ? 'rhythm' : 'harmony';
 }
 
-function titleTrackName(trackType: string, override?: string): string {
-  if (override && override.trim().length > 0) {
-    return override.trim();
+function usablePatternHost(track: Track | undefined): track is Track {
+  if (!track) {
+    return false;
   }
-  return trackType.replace(/_/g, ' ').replace(/\b[a-z]/g, (ch) => ch.toUpperCase());
+  return !isCounterMelodyTrack(track) && resolvedTrackRole(track) !== 'melody';
 }
 
-function resolvePatternTarget(project: MusicProject, change: MusicalChangeSpec): Track | undefined {
-  const usable = (track: Track | undefined): track is Track => {
-    if (!track) {
-      return false;
-    }
-    return !isCounterMelodyTrack(track) && resolvedTrackRole(track) !== 'melody';
-  };
+function resolvePatternReuseTarget(project: MusicProject, change: GeneratePatternChangeSpec): Track | undefined {
+  if (change.targetMode === 'create') {
+    return undefined;
+  }
 
   if (change.trackId) {
     const found = project.tracks.find((track) => track.id === change.trackId);
-    if (usable(found)) {
+    if (usablePatternHost(found)) {
       return found;
     }
+    throw new CompileProposalError(`generatePattern could not reuse trackId ${change.trackId}.`);
   }
-  if (change.trackType) {
-    const found = project.tracks.find((track) => track.type === change.trackType && usable(track));
-    if (found) {
+
+  if (change.targetMode === 'reuse') {
+    const wanted = change.trackName?.trim().toLowerCase();
+    if (!wanted) {
+      throw new CompileProposalError('generatePattern reuse requires trackId or an exact trackName.');
+    }
+    const found = project.tracks.find((track) => track.name.trim().toLowerCase() === wanted);
+    if (usablePatternHost(found)) {
       return found;
     }
+    throw new CompileProposalError(`generatePattern could not reuse track named ${change.trackName}.`);
   }
-  if (change.trackName) {
-    const wanted = change.trackName.trim().toLowerCase();
-    const found = project.tracks.find((track) => track.name.trim().toLowerCase() === wanted && usable(track));
-    if (found) {
-      return found;
-    }
-  }
-  if (change.instrumentId) {
-    const found = project.tracks.find((track) => track.instrumentId === change.instrumentId && usable(track));
-    if (found) {
-      return found;
-    }
-  }
+
   return undefined;
 }
 
