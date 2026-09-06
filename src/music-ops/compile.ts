@@ -1,0 +1,302 @@
+import type { MusicProject, Track, TrackRole, TrackType } from '../common/types';
+import { isCounterMelodyTrack, resolvedTrackRole, tracksMatchingRole } from './notes';
+import { resolveScopeBarRange, resolveScopeTracks, sectionBarRange } from './scope';
+import type {
+  MusicalChangeSpec,
+  MusicalEditProposal,
+  MusicalMutation,
+  PatternRole,
+  PatternSubdivision,
+  PatternType
+} from './types';
+
+export class CompileProposalError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'CompileProposalError';
+  }
+}
+
+function uniqueTracks(tracks: Track[]): Track[] {
+  const seen = new Set<string>();
+  return tracks.filter((track) => {
+    if (seen.has(track.id)) return false;
+    seen.add(track.id);
+    return true;
+  });
+}
+
+function harmonyTracks(project: MusicProject, specTrackId: string | undefined, scoped: Track[]): Track[] {
+  if (specTrackId) {
+    const found = project.tracks.find((track) => track.id === specTrackId);
+    return found ? [found] : [];
+  }
+  const fromScope = scoped.filter((track) => tracksMatchingRole(project, 'harmony').some((h) => h.id === track.id));
+  if (fromScope.length > 0) {
+    return fromScope;
+  }
+  return tracksMatchingRole(project, 'harmony');
+}
+
+function densityTracks(project: MusicProject, specTrackId: string | undefined, scoped: Track[]): Track[] {
+  if (specTrackId) {
+    const found = project.tracks.find((track) => track.id === specTrackId);
+    return found ? [found] : [];
+  }
+  const drums = scoped.filter((track) => tracksMatchingRole(project, 'drums').some((d) => d.id === track.id));
+  if (drums.length > 0) {
+    return drums;
+  }
+  const rhythm = tracksMatchingRole(project, 'drums');
+  return rhythm.length > 0 ? rhythm : scoped;
+}
+
+export function compileProposal(proposal: MusicalEditProposal, project: MusicProject): MusicalMutation[] {
+  if (!proposal.changes || proposal.changes.length === 0) {
+    throw new CompileProposalError('Proposal has no musical changes to compile.');
+  }
+
+  const scopeRange = resolveScopeBarRange(project, proposal.scope);
+  const onlyBars = proposal.constraints.find((constraint) => constraint.type === 'ONLY_CHANGE_BARS')?.barRange;
+  const scopedTracks = resolveScopeTracks(project, proposal.scope);
+  const mutations: MusicalMutation[] = [];
+
+  for (const change of proposal.changes) {
+    mutations.push(...compileChange(change, project, proposal, scopedTracks, scopeRange, onlyBars));
+  }
+
+  if (mutations.length === 0) {
+    throw new CompileProposalError('Proposal could not be compiled into musical mutations.');
+  }
+  return mutations;
+}
+
+function compileChange(
+  change: MusicalChangeSpec,
+  project: MusicProject,
+  proposal: MusicalEditProposal,
+  scopedTracks: Track[],
+  scopeRange: ReturnType<typeof resolveScopeBarRange>,
+  onlyBars: ReturnType<typeof resolveScopeBarRange>
+): MusicalMutation[] {
+  const chorusRange = sectionBarRange(
+    project,
+    proposal.scope.sectionTypes?.find((type) => type === 'chorus') ?? 'chorus'
+  );
+  const counterRange = proposal.changes.find((item) => item.kind === 'addCounterMelody')?.barRange;
+  const barRange = change.kind === 'addCounterMelody'
+    ? (change.barRange ?? onlyBars ?? proposal.scope.barRange ?? chorusRange ?? scopeRange)
+    : change.kind === 'changeHarmony'
+      ? (chorusRange ?? onlyBars ?? counterRange ?? change.barRange ?? scopeRange)
+      : (change.barRange ?? onlyBars ?? scopeRange);
+
+  switch (change.kind) {
+    case 'changeHarmony': {
+      const intent = change.harmony ?? 'darker';
+      const tracks = uniqueTracks(harmonyTracks(project, change.trackId, scopedTracks));
+      if (tracks.length === 0) {
+        throw new CompileProposalError('changeHarmony needs a harmony/chord/pad/piano track.');
+      }
+      return tracks.map((track) => ({
+        type: 'changeHarmony' as const,
+        trackId: track.id,
+        ...(barRange ? { barRange } : {}),
+        intent
+      }));
+    }
+    case 'changeDensity': {
+      const mode = change.density ?? 'sparser';
+      const tracks = uniqueTracks(densityTracks(project, change.trackId, scopedTracks));
+      if (tracks.length === 0) {
+        throw new CompileProposalError('changeDensity needs a target track.');
+      }
+      return tracks.map((track) => ({
+        type: 'changeDensity' as const,
+        trackId: track.id,
+        ...(barRange ? { barRange } : {}),
+        mode
+      }));
+    }
+    case 'changeVelocity': {
+      const tracks = change.trackId
+        ? project.tracks.filter((track) => track.id === change.trackId)
+        : scopedTracks;
+      return uniqueTracks(tracks).map((track) => ({
+        type: 'changeVelocity' as const,
+        trackId: track.id,
+        ...(barRange ? { barRange } : {}),
+        delta: change.velocityDelta ?? 8
+      }));
+    }
+    case 'transpose': {
+      const tracks = change.trackId
+        ? project.tracks.filter((track) => track.id === change.trackId)
+        : scopedTracks;
+      return uniqueTracks(tracks).map((track) => ({
+        type: 'transpose' as const,
+        trackId: track.id,
+        ...(barRange ? { barRange } : {}),
+        semitones: change.semitones ?? -2
+      }));
+    }
+    case 'addCounterMelody': {
+      if (project.tracks.some((track) => isCounterMelodyTrack(track))) {
+        return [];
+      }
+      const range = barRange ?? parseFallbackBars(project);
+      if (!range) {
+        throw new CompileProposalError('addCounterMelody requires a bar range.');
+      }
+      const source = change.trackId
+        ? project.tracks.find((track) => track.id === change.trackId)
+        : (tracksMatchingRole(project, 'melody').find((track) => !isCounterMelodyTrack(track))
+          ?? tracksMatchingRole(project, 'harmony').find((track) => !isCounterMelodyTrack(track)));
+      if (!source || isCounterMelodyTrack(source)) {
+        throw new CompileProposalError('addCounterMelody needs a melody source track.');
+      }
+      return [{ type: 'addCounterMelody', sourceTrackId: source.id, barRange: range }];
+    }
+    case 'setInstrumentation': {
+      if (!change.trackId) {
+        throw new CompileProposalError('setInstrumentation requires trackId.');
+      }
+      return [{
+        type: 'setInstrumentation',
+        trackId: change.trackId,
+        ...(change.instrumentId ? { instrumentId: change.instrumentId } : {}),
+        ...(typeof change.gmProgram === 'number' ? { gmProgram: change.gmProgram } : {})
+      }];
+    }
+    case 'removeTrack': {
+      if (!change.trackId) {
+        throw new CompileProposalError('removeTrack requires trackId.');
+      }
+      return [{ type: 'removeTrack', trackId: change.trackId }];
+    }
+    case 'setTempo':
+      if (typeof change.tempo !== 'number') {
+        throw new CompileProposalError('setTempo requires tempo.');
+      }
+      return [{ type: 'setTempo', bpm: change.tempo }];
+    case 'setKey':
+      if (!change.key) {
+        throw new CompileProposalError('setKey requires key.');
+      }
+      return [{ type: 'setKey', key: change.key }];
+    case 'generatePattern':
+      return [compileGeneratePattern(change, project, barRange)];
+    case 'replaceNotes':
+    case 'addTrack':
+    case 'modifySection':
+      throw new CompileProposalError(`${change.kind} is not compiled in this version.`);
+    default:
+      throw new CompileProposalError(`Unknown change kind: ${(change as MusicalChangeSpec).kind}`);
+  }
+}
+
+function compileGeneratePattern(
+  change: MusicalChangeSpec,
+  project: MusicProject,
+  barRange: ReturnType<typeof resolveScopeBarRange>
+): MusicalMutation {
+  if (!barRange) {
+    throw new CompileProposalError('generatePattern requires a bar range.');
+  }
+  const patternType: PatternType = change.patternType ?? 'arpeggiated';
+  const subdivision: PatternSubdivision = change.subdivision
+    ?? (change.density === 'busier' ? '16th' : change.density === 'sparser' ? 'quarter' : defaultSubdivision(patternType));
+  const octave = typeof change.octave === 'number' ? change.octave : 4;
+  const role: PatternRole = change.role ?? 'accompaniment';
+  const existing = resolvePatternTarget(project, change);
+  if (existing) {
+    return {
+      type: 'generatePattern',
+      trackId: existing.id,
+      barRange,
+      patternType,
+      subdivision,
+      octave,
+      role
+    };
+  }
+  const trackType = (change.trackType ?? 'other') as TrackType;
+  if (!change.trackType && !change.trackName) {
+    throw new CompileProposalError('generatePattern needs a target trackType, trackName, or existing trackId.');
+  }
+  const name = titleTrackName(change.trackType ?? 'pattern', change.trackName);
+  const trackId = `tr-pat-${trackType}-${barRange.startBar}-${barRange.endBar}`;
+  return {
+    type: 'generatePattern',
+    trackId,
+    createTrack: {
+      name,
+      trackType,
+      ...(change.instrumentId ? { instrumentId: change.instrumentId } : {}),
+      role: patternRoleToTrackRole(role)
+    },
+    barRange,
+    patternType,
+    subdivision,
+    octave,
+    role
+  };
+}
+
+function defaultSubdivision(patternType: PatternType): PatternSubdivision {
+  return patternType === 'block' ? 'quarter' : '8th';
+}
+
+function patternRoleToTrackRole(role: PatternRole): TrackRole {
+  return role === 'rhythm' ? 'rhythm' : 'harmony';
+}
+
+function titleTrackName(trackType: string, override?: string): string {
+  if (override && override.trim().length > 0) {
+    return override.trim();
+  }
+  return trackType.replace(/_/g, ' ').replace(/\b[a-z]/g, (ch) => ch.toUpperCase());
+}
+
+function resolvePatternTarget(project: MusicProject, change: MusicalChangeSpec): Track | undefined {
+  const usable = (track: Track | undefined): track is Track => {
+    if (!track) {
+      return false;
+    }
+    return !isCounterMelodyTrack(track) && resolvedTrackRole(track) !== 'melody';
+  };
+
+  if (change.trackId) {
+    const found = project.tracks.find((track) => track.id === change.trackId);
+    if (usable(found)) {
+      return found;
+    }
+  }
+  if (change.trackType) {
+    const found = project.tracks.find((track) => track.type === change.trackType && usable(track));
+    if (found) {
+      return found;
+    }
+  }
+  if (change.trackName) {
+    const wanted = change.trackName.trim().toLowerCase();
+    const found = project.tracks.find((track) => track.name.trim().toLowerCase() === wanted && usable(track));
+    if (found) {
+      return found;
+    }
+  }
+  if (change.instrumentId) {
+    const found = project.tracks.find((track) => track.instrumentId === change.instrumentId && usable(track));
+    if (found) {
+      return found;
+    }
+  }
+  return undefined;
+}
+
+function parseFallbackBars(project: MusicProject): { startBar: number; endBar: number } | undefined {
+  const chorus = project.arrangement.find((section) => section.type === 'chorus');
+  if (chorus) {
+    return { startBar: chorus.startBar, endBar: chorus.startBar + chorus.length };
+  }
+  return undefined;
+}
