@@ -506,36 +506,47 @@ describe('generatePattern', () => {
     return count;
   }
 
+  function createdPatternTracks(before: MusicProject, after: MusicProject): Track[] {
+    const beforeIds = new Set(before.tracks.map((track) => track.id));
+    return after.tracks.filter((track) => !beforeIds.has(track.id));
+  }
+
   it('follows existing harmony inside the requested bars', () => {
     const project = fixtureWithHarmony();
     const preview = previewMusicalEdit(project, mergeProposalConstraints(promptPattern, project, patternProposal()));
     expect(preview.status).toBe('preview');
     expect(preview.mutations.some((mutation) => mutation.type === 'generatePattern')).toBe(true);
-    const pcs = pitchClassesByBar(preview.proposedProject, 'tr-piano');
+    const created = createdPatternTracks(project, preview.proposedProject);
+    expect(created).toHaveLength(1);
+    expect(created[0]!.name).toBe('Piano');
+    expect(created[0]!.type).toBe('piano');
+    const pcs = pitchClassesByBar(preview.proposedProject, created[0]!.id);
     pcs.forEach((barPcs, index) => {
       expect(barPcs.length).toBeGreaterThan(0);
       for (const pc of barPcs) {
         expect(chordPcs[index]).toContain(pc);
       }
     });
-    expect(preview.diff.entries.some((entry) => /arpeggiated accompaniment/i.test(entry.summary))).toBe(true);
+    expect(preview.diff.entries.some((entry) => /\+ Piano/.test(entry.summary))).toBe(true);
+    expect(trackNoteSignature(preview.proposedProject.tracks.find((track) => track.id === 'tr-piano')!))
+      .toBe(trackNoteSignature(project.tracks.find((track) => track.id === 'tr-piano')!));
   });
 
   it('generates notes only inside ONLY_CHANGE_BARS', () => {
     const project = fixtureWithHarmony();
     const preview = previewMusicalEdit(project, mergeProposalConstraints(promptPattern, project, patternProposal()));
-    const piano = preview.proposedProject.tracks.find((track) => track.id === 'tr-piano')!;
-    for (const clip of getTrackClips(piano)) {
+    const created = createdPatternTracks(project, preview.proposedProject)[0]!;
+    for (const clip of getTrackClips(created)) {
       for (const note of clip.notes) {
         const abs = noteAbsStartBar(note.startTick, getClipStartBar(clip));
-        if (clip.startBar >= 13) {
-          expect(abs).toBeGreaterThanOrEqual(13);
-          expect(abs).toBeLessThan(17);
-        }
+        expect(abs).toBeGreaterThanOrEqual(13);
+        expect(abs).toBeLessThan(17);
       }
     }
+    const originalPiano = preview.proposedProject.tracks.find((track) => track.id === 'tr-piano')!;
+    expect(trackNoteSignature(originalPiano)).toBe(trackNoteSignature(project.tracks.find((track) => track.id === 'tr-piano')!));
     const introBefore = trackNoteSignature(project.tracks.find((track) => track.id === 'tr-piano')!, { startBar: 1, endBar: 5 });
-    const introAfter = trackNoteSignature(piano, { startBar: 1, endBar: 5 });
+    const introAfter = trackNoteSignature(originalPiano, { startBar: 1, endBar: 5 });
     expect(introAfter).toBe(introBefore);
     expect(preview.proposal.constraints.some((row) => row.type === 'ONLY_CHANGE_BARS' && row.barRange?.startBar === 13)).toBe(true);
   });
@@ -619,26 +630,65 @@ describe('generatePattern', () => {
     expect(reports.some((row) => row.constraint.type === 'ONLY_CHANGE_BARS' && row.status === 'FAILED')).toBe(true);
   });
 
-  it('creates a new track only when the target instrument is missing', () => {
+  it('creates a Guitar track with the canonical name when Piano already exists', () => {
     const project = fixtureWithHarmony();
     const guitar = previewMusicalEdit(project, mergeProposalConstraints(promptPattern, project, patternProposal({
       explanation: 'Add a guitar arpeggio to bars 13–16.',
-      changes: [{ kind: 'generatePattern', trackType: 'guitar', patternType: 'arpeggiated', barRange: range }]
+      changes: [{
+        kind: 'generatePattern',
+        targetMode: 'create',
+        trackType: 'guitar',
+        trackName: 'Shredmaster 9000',
+        patternType: 'arpeggiated',
+        barRange: range
+      }]
     })));
-    expect(guitar.proposedProject.tracks.some((track) => track.type === 'guitar')).toBe(true);
+    const created = createdPatternTracks(project, guitar.proposedProject);
+    expect(created).toHaveLength(1);
+    expect(created[0]!.type).toBe('guitar');
+    expect(created[0]!.name).toBe('Guitar');
+    expect(created[0]!.id).toBe('tr-pat-guitar-13-17');
+    expect(guitar.diff.entries.some((entry) => /\+ Guitar/.test(entry.summary))).toBe(true);
     expect(guitar.proposedProject.tracks.filter((track) => track.id === 'tr-piano')).toHaveLength(1);
     expect(trackNoteSignature(guitar.proposedProject.tracks.find((track) => track.id === 'tr-piano')!))
       .toBe(trackNoteSignature(project.tracks.find((track) => track.id === 'tr-piano')!));
-    const guitarTrack = guitar.proposedProject.tracks.find((track) => track.type === 'guitar')!;
-    expect(notesOutsideRange(guitar.proposedProject, guitarTrack.id)).toBe(0);
-    expect(guitarTrack.id).toBe('tr-pat-guitar-13-17');
+    expect(notesOutsideRange(guitar.proposedProject, created[0]!.id)).toBe(0);
   });
 
-  it('reuses an existing target track when present', () => {
+  it('reuses an existing target track when trackId or reuse+name is set', () => {
     const project = fixtureWithHarmony();
-    const preview = previewMusicalEdit(project, mergeProposalConstraints(promptPattern, project, patternProposal()));
-    expect(preview.mutations.some((mutation) => mutation.type === 'generatePattern' && mutation.trackId === 'tr-piano')).toBe(true);
-    expect(preview.proposedProject.tracks.filter((track) => track.type === 'piano')).toHaveLength(1);
+    const byId = previewMusicalEdit(project, mergeProposalConstraints(
+      'Add an arpeggio to the existing Piano track.',
+      project,
+      patternProposal({
+        changes: [{
+          kind: 'generatePattern',
+          targetMode: 'reuse',
+          trackId: 'tr-piano',
+          patternType: 'arpeggiated',
+          barRange: range
+        }]
+      })
+    ));
+    expect(byId.mutations.some((mutation) => mutation.type === 'generatePattern' && mutation.trackId === 'tr-piano')).toBe(true);
+    expect(createdPatternTracks(project, byId.proposedProject)).toHaveLength(0);
+    expect(byId.proposedProject.tracks.filter((track) => track.type === 'piano')).toHaveLength(1);
+
+    const byName = previewMusicalEdit(project, mergeProposalConstraints(
+      'Add an arpeggio to the existing Piano.',
+      project,
+      patternProposal({
+        changes: [{
+          kind: 'generatePattern',
+          targetMode: 'reuse',
+          trackName: 'Piano',
+          patternType: 'arpeggiated',
+          barRange: range
+        }]
+      })
+    ));
+    expect(byName.mutations.some((mutation) => mutation.type === 'generatePattern' && mutation.trackId === 'tr-piano')).toBe(true);
+    expect(createdPatternTracks(project, byName.proposedProject)).toHaveLength(0);
   });
 
   it('is deterministic for the same project and mutation', () => {
@@ -646,9 +696,10 @@ describe('generatePattern', () => {
     const compiled = compileProposal(mergeProposalConstraints(promptPattern, project, patternProposal()), project);
     const first = applyMutations(project, compiled);
     const second = applyMutations(project, compiled);
-    expect(trackNoteSignature(first.tracks.find((track) => track.id === 'tr-piano')!))
-      .toBe(trackNoteSignature(second.tracks.find((track) => track.id === 'tr-piano')!));
-    expect(compiled[0] && compiled[0].type === 'generatePattern' ? compiled[0].trackId : '').toBe('tr-piano');
+    const createdId = compiled[0] && compiled[0].type === 'generatePattern' ? compiled[0].trackId : '';
+    expect(createdId).toBe('tr-pat-piano-13-17');
+    expect(trackNoteSignature(first.tracks.find((track) => track.id === createdId)!))
+      .toBe(trackNoteSignature(second.tracks.find((track) => track.id === createdId)!));
   });
 
   it('lets mocked Gemini and Claude express the same generatePattern mutation', async () => {
@@ -701,6 +752,10 @@ describe('generatePattern', () => {
     expect(gemini.proposal.changes[0]?.patternType).toBe(claude.proposal.changes[0]?.patternType);
     const previewG = previewMusicalEdit(project, mergeProposalConstraints(promptPattern, project, gemini.proposal));
     const previewC = previewMusicalEdit(project, mergeProposalConstraints(promptPattern, project, claude.proposal));
+    const createdG = createdPatternTracks(project, previewG.proposedProject)[0]!;
+    const createdC = createdPatternTracks(project, previewC.proposedProject)[0]!;
+    expect(createdG.name).toBe('Piano');
+    expect(trackNoteSignature(createdG)).toBe(trackNoteSignature(createdC));
     expect(trackNoteSignature(previewG.proposedProject.tracks.find((track) => track.id === 'tr-piano')!))
       .toBe(trackNoteSignature(previewC.proposedProject.tracks.find((track) => track.id === 'tr-piano')!));
   });
@@ -728,6 +783,85 @@ describe('generatePattern', () => {
     expect(onlyBars).toHaveLength(1);
     expect(onlyBars[0]?.barRange).toEqual(range);
     expect(preview.proposedProject.tracks.filter((track) => /counter/i.test(track.name))).toHaveLength(0);
+  });
+
+  it('creates a separate Piano when the user adds a piano arpeggio beside an existing Piano', () => {
+    const project = fixtureWithHarmony();
+    const original = trackNoteSignature(project.tracks.find((track) => track.id === 'tr-piano')!);
+    const preview = previewMusicalEdit(project, mergeProposalConstraints(
+      'Add a piano arpeggio',
+      project,
+      patternProposal({
+        explanation: 'Add a piano arpeggio.',
+        changes: [{
+          kind: 'generatePattern',
+          targetMode: 'create',
+          trackType: 'piano',
+          trackId: 'tr-piano',
+          trackName: 'LLM Piano Name',
+          patternType: 'arpeggiated',
+          barRange: range
+        }]
+      })
+    ));
+    const created = createdPatternTracks(project, preview.proposedProject);
+    expect(created).toHaveLength(1);
+    expect(created[0]!.name).toBe('Piano');
+    expect(created[0]!.type).toBe('piano');
+    expect(created[0]!.id).not.toBe('tr-piano');
+    expect(preview.proposedProject.tracks.filter((track) => track.type === 'piano')).toHaveLength(2);
+    expect(trackNoteSignature(preview.proposedProject.tracks.find((track) => track.id === 'tr-piano')!)).toBe(original);
+    expect(preview.diff.entries.some((entry) => /\+ Piano/.test(entry.summary))).toBe(true);
+  });
+
+  it('reuses the existing Piano when the user adds an arpeggio to the existing Piano', () => {
+    const project = fixtureWithHarmony();
+    const preview = previewMusicalEdit(project, mergeProposalConstraints(
+      'Add an arpeggio to the existing Piano',
+      project,
+      patternProposal({
+        explanation: 'Add an arpeggio to the existing Piano.',
+        changes: [{
+          kind: 'generatePattern',
+          targetMode: 'reuse',
+          trackName: 'Piano',
+          patternType: 'arpeggiated',
+          barRange: range
+        }]
+      })
+    ));
+    expect(createdPatternTracks(project, preview.proposedProject)).toHaveLength(0);
+    expect(preview.mutations.some((mutation) => mutation.type === 'generatePattern' && mutation.trackId === 'tr-piano')).toBe(true);
+    expect(preview.proposedProject.tracks.filter((track) => track.type === 'piano' && track.name === 'Piano')).toHaveLength(1);
+    expect(trackNoteSignature(preview.proposedProject.tracks.find((track) => track.id === 'tr-piano')!, { startBar: 13, endBar: 17 }))
+      .not.toBe(trackNoteSignature(project.tracks.find((track) => track.id === 'tr-piano')!, { startBar: 13, endBar: 17 }));
+  });
+
+  it('does not treat Rhodes or electric piano as Piano', () => {
+    const project = fixtureWithHarmony();
+    const withRhodes: MusicProject = {
+      ...project,
+      tracks: [
+        ...project.tracks.filter((track) => track.id !== 'tr-piano'),
+        {
+          ...project.tracks.find((track) => track.id === 'tr-piano')!,
+          id: 'tr-rhodes',
+          name: 'Rhodes',
+          type: 'electric_piano'
+        }
+      ]
+    };
+    const preview = previewMusicalEdit(withRhodes, mergeProposalConstraints(
+      'Add a piano arpeggio',
+      withRhodes,
+      patternProposal()
+    ));
+    const created = createdPatternTracks(withRhodes, preview.proposedProject);
+    expect(created).toHaveLength(1);
+    expect(created[0]!.name).toBe('Piano');
+    expect(created[0]!.type).toBe('piano');
+    expect(trackNoteSignature(preview.proposedProject.tracks.find((track) => track.id === 'tr-rhodes')!))
+      .toBe(trackNoteSignature(withRhodes.tracks.find((track) => track.id === 'tr-rhodes')!));
   });
 });
 
@@ -808,7 +942,11 @@ describe('generatePattern absolute bar timing', () => {
       )
     );
     expect(preview.status).toBe('preview');
-    const piano = preview.proposedProject.tracks.find((track) => track.id === 'tr-piano')!;
+    const createdId = `tr-pat-piano-${startBar}-${endBar}`;
+    const piano = preview.proposedProject.tracks.find((track) => track.id === createdId)!;
+    expect(piano.name).toBe('Piano');
+    expect(trackNoteSignature(preview.proposedProject.tracks.find((track) => track.id === 'tr-piano')!))
+      .toBe(trackNoteSignature(project.tracks.find((track) => track.id === 'tr-piano')!));
     const generated: Array<{ bar: number; onset: number }> = [];
     for (const clip of getTrackClips(piano)) {
       for (const note of clip.notes) {
@@ -839,8 +977,9 @@ describe('generatePattern absolute bar timing', () => {
     const drumsBefore = trackNoteSignature(project.tracks.find((track) => track.id === 'tr-drums')!);
     const introBefore = trackNoteSignature(project.tracks.find((track) => track.id === 'tr-piano')!, { startBar: 1, endBar: 5 });
     const preview = previewMusicalEdit(project, mergeProposalConstraints(prompt, project, proposalForRange(13, 17)));
-    const piano = preview.proposedProject.tracks.find((track) => track.id === 'tr-piano')!;
-    const onsets = patternOnsets(preview.proposedProject, 'tr-piano');
+    const created = preview.proposedProject.tracks.find((track) => track.id === 'tr-pat-piano-13-17')!;
+    expect(created.name).toBe('Piano');
+    const onsets = patternOnsets(preview.proposedProject, created.id);
     expect(onsets.length).toBeGreaterThan(0);
     expect(Math.min(...onsets)).toBeGreaterThanOrEqual(12);
     expect(Math.min(...onsets)).toBeLessThan(13);
@@ -852,8 +991,11 @@ describe('generatePattern absolute bar timing', () => {
     expect(trackNoteSignature(preview.proposedProject.tracks.find((track) => track.id === 'tr-melody')!)).toBe(melodyBefore);
     expect(trackNoteSignature(preview.proposedProject.tracks.find((track) => track.id === 'tr-bass')!)).toBe(bassBefore);
     expect(trackNoteSignature(preview.proposedProject.tracks.find((track) => track.id === 'tr-drums')!)).toBe(drumsBefore);
-    expect(trackNoteSignature(piano, { startBar: 1, endBar: 5 })).toBe(introBefore);
+    const rhodes = preview.proposedProject.tracks.find((track) => track.id === 'tr-piano')!;
+    expect(trackNoteSignature(rhodes)).toBe(trackNoteSignature(project.tracks.find((track) => track.id === 'tr-piano')!));
+    expect(trackNoteSignature(rhodes, { startBar: 1, endBar: 5 })).toBe(introBefore);
     expect(preview.diff.entries.some((entry) => /bars 13–16/.test(entry.summary))).toBe(true);
+    expect(preview.diff.entries.some((entry) => /\+ Piano/.test(entry.summary))).toBe(true);
     expect(preview.diff.entries.some((entry) => /bars 17/.test(entry.summary))).toBe(false);
   });
 
