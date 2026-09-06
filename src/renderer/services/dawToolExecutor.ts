@@ -249,6 +249,18 @@ export async function executeDawTool(
   input: Record<string, unknown>,
   ctx: DawToolContext
 ): Promise<string> {
+  const gatedMusicalTools = new Set([
+    'generateMIDI',
+    'editClipNotes',
+    'replaceClipNotes',
+    'regenerateRange',
+    'regenerateTrackLayer',
+    'createTrack',
+    'duplicateSection'
+  ]);
+  if (gatedMusicalTools.has(toolName)) {
+    return `Musical edits go through the chat Accept/Reject loop. Tool "${toolName}" is gated.`;
+  }
   switch (toolName) {
     case 'createTrack': {
       const name = typeof input.name === 'string' ? input.name : 'Track';

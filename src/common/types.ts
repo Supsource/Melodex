@@ -42,6 +42,7 @@ export const IPC_CHANNELS = {
   projectCheckAutosaveRecovery: 'project:check-autosave-recovery',
   projectRestoreAutosave: 'project:restore-autosave',
   aiInterpretPrompt: 'ai:interpret-prompt',
+  aiPlanMusicalEdit: 'ai:plan-musical-edit',
   aiCopilotRound: 'ai:copilot-round',
   aiCopilotStream: 'ai:copilot-stream',
   menuAction: 'menu:action',
@@ -786,6 +787,8 @@ export interface ChatMessage {
   projectDiffSummary?: string[];
   /** Staged MusicAction plan waiting for Apply (existing-project edits). */
   pendingApply?: boolean;
+  /** Constraint verification rows for an AI edit proposal. */
+  editVerification?: Array<{ status: 'PASSED' | 'FAILED' | 'WARNING'; summary: string }>;
   /** Compact last-edit scope for follow-up context (names, not internal ids). */
   editScope?: {
     trackNames: string[];
@@ -973,6 +976,20 @@ export interface DesktopBridge {
       request: ProjectFoundationGenerateRequest
     ) => Promise<IpcResult<ProjectFoundationGenerateResult | null>>;
     getProviderStatus: () => Promise<AiProviderStatus>;
+    planMusicalEdit: (input: {
+      prompt: string;
+      project: MusicProject;
+      provider: AiPlannerProvider;
+      model?: string;
+      selectedTrackIds?: string[];
+      selectedClipIds?: string[];
+    }) => Promise<IpcResult<{
+      explanation: string;
+      intent: string;
+      scope: Record<string, unknown>;
+      constraints: unknown[];
+      changes: unknown[];
+    } | null>>;
   };
   preferences: {
     get: () => Promise<UserPreferences>;

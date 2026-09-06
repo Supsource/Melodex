@@ -259,7 +259,7 @@ describe('compact follow-up context and Strings 2 resolution', () => {
       { role: 'assistant', content: 'I added Strings 2 matching the FX gesture.' },
     ]);
     const composed = composeInterpreterUserPrompt('make those strings softer', followUp);
-    expect(composed).toContain('FOLLOW_UP_CONTEXT (structured; compact):');
+    expect(composed).toContain('HISTORY (already applied to the current project)');
     expect(composed).toContain('lastAffectedTracks: Strings 2');
     expect(composed).toContain('recentTurns:');
     expect(composed).toContain('Current user request:\nmake those strings softer');

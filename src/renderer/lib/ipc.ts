@@ -512,6 +512,19 @@ const fallbackBridge: DesktopBridge = {
         null
       );
     },
+    async planMusicalEdit(_input: {
+      prompt: string;
+      project: MusicProject;
+      provider: 'gemini' | 'openai' | 'anthropic';
+      model?: string;
+      selectedTrackIds?: string[];
+      selectedClipIds?: string[];
+    }) {
+      return createFallbackResult(
+        'Musical edit planner requires the Electron shell.',
+        null
+      );
+    },
     async copilotRound(): Promise<
       IpcResult<{
         stopReason: string | null;

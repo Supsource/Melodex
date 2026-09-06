@@ -1,8 +1,9 @@
 import { create } from 'zustand';
-import { validateActions } from '../../musicEngine/actionValidator';
+import { validateActions, isExplicitNewSongPrompt } from '../../musicEngine/actionValidator';
 import { resolveTrackReferenceFromParameters } from '../../musicEngine/trackReference';
 
 import { applyTrackInstrumentSelection, defaultInstrumentForTrackType } from '@common/audio';
+import { defaultTrackDisplayName } from '@common/trackDisplay';
 import { syncClipFields } from '@common/clips';
 import { hasPlayableContent } from '@common/playback';
 import { getPrimaryClipsUnmerged, getProjectLength, normalizeClip } from '@common/project';
@@ -29,7 +30,8 @@ import type {
   MusicAction,
   MusicProject,
   Track,
-  TrackType
+  TrackType,
+  AiProviderStatus
 } from '@common/types';
 import { buildPromptWithWebResults, parseAtWebDirective } from '@common/webSearchTrigger';
 import {
@@ -82,6 +84,10 @@ import { projectThumbnailToUint8Array } from '@/lib/projectThumbnail';
 import { useTimelineStore } from '@/hooks/useTimelineStore';
 import { executeDawTool, toolResultsForInvocations } from '@/services/dawToolExecutor';
 import type { DawToolContext } from '@/services/dawToolExecutor';
+import { parseMusicalEditProposal } from '../../music-ops/schema';
+import { mergeProposalConstraints, previewMusicalEdit } from '../../music-ops/pipeline';
+import { diffSummaries } from '../../music-ops/diff';
+import type { EditPreview, MusicalEditProposal } from '../../music-ops/types';
 
 function stripTrackMixerFields(track: Track): Omit<Track, 'volume' | 'pan' | 'muted' | 'solo' | 'color'> {
   const { volume: _v, pan: _p, muted: _m, solo: _s, color: _c, ...rest } = track;
@@ -106,6 +112,17 @@ function isMixerOnlyProjectChange(prev: MusicProject, next: MusicProject): boole
     }
   }
   return true;
+}
+
+function highlightProposedEdit(project: MusicProject, proposal: MusicalEditProposal): void {
+  const timeline = useTimelineStore.getState();
+  timeline.beginAiHighlight();
+  const scopedId = proposal.scope.sectionIds?.[0];
+  const typeMatch = proposal.scope.sectionTypes?.[0];
+  const sectionId = scopedId
+    ?? project.arrangement.find((section) => section.type === typeMatch)?.id
+    ?? null;
+  timeline.setFocusedSection(sectionId);
 }
 
 interface SaveOptions {
@@ -150,6 +167,8 @@ interface AppState {
     explanation: string;
     affectedTracks: string[];
   } | null;
+  pendingEdit: (EditPreview & { messageId: string; prompt: string }) | null;
+  plannerStatus: AiProviderStatus;
   messages: ChatMessage[];
   statusLine: string;
   waveformCache: Record<string, number[]>;
@@ -490,49 +509,11 @@ function pushAssistantMessage(response: AIResponse, projectDiffSummary?: string[
 function createTrack(request: TrackType | AddTrackRequest = 'other'): Track {
   const config: AddTrackRequest = typeof request === 'string' ? { type: request } : request;
   const type = config.type ?? 'other';
-  const names: Record<TrackType, string> = {
-    drums: 'Drums',
-    kick: 'Kick',
-    snare: 'Snare',
-    hihat: 'Hi-Hat',
-    clap: 'Clap',
-    percussion: 'Percussion',
-    bass: 'Bass',
-    sub_bass: 'Sub Bass',
-    synth_bass: 'Synth Bass',
-    piano: 'Piano',
-    electric_piano: 'Electric Piano',
-    organ: 'Organ',
-    pads: 'Pads',
-    ambient_pad: 'Ambient Pad',
-    choir_pad: 'Choir Pad',
-    lead: 'Lead',
-    synth_lead: 'Synth Lead',
-    pluck: 'Pluck',
-    guitar: 'Guitar',
-    acoustic_guitar: 'Acoustic Guitar',
-    electric_guitar: 'Electric Guitar',
-    synth: 'Synth',
-    strings: 'Strings',
-    violin: 'Violin',
-    cello: 'Cello',
-    ambient: 'Ambient',
-    vocals: 'Vocals',
-    fx: 'FX',
-    riser: 'Riser',
-    impact: 'Impact',
-    noise: 'Noise',
-    other: 'Track',
-    audio: 'Audio',
-    bansuri: 'Bansuri',
-    flute: 'Flute',
-    sitar: 'Sitar'
-  };
 
   return applyTrackInstrumentSelection(
     {
       id: crypto.randomUUID(),
-      name: config.name?.trim() || names[type],
+      name: config.name?.trim() || defaultTrackDisplayName(type),
       type,
       clips: [],
       instrumentId: config.instrumentId ?? defaultInstrumentForTrackType(type),
@@ -1030,6 +1011,7 @@ async function executePrompt(
     generationStage: 'interpreting',
     statusLine: 'Interpreting prompt...',
     pendingAIPlan: null,
+    pendingEdit: null,
     ...(timelineClipIds.length > 0 ? { selectedClipIds: new Set(timelineClipIds) } : {})
   });
 
@@ -1205,6 +1187,50 @@ async function executePrompt(
       path: 'interpretPrompt',
       tracks: liveProject.tracks.map((track) => ({ id: track.id, name: track.name, type: track.type })),
     });
+
+    if (liveProject.tracks.length > 0 && !isExplicitNewSongPrompt(prompt)) {
+      const prefs = useAppStore.getState().userPreferences;
+      const planResult = await api.ai.planMusicalEdit({
+        prompt: composeInterpreterUserPrompt(augmentedPromptForLlm, followUp),
+        project: liveProject,
+        provider: prefs.plannerProvider,
+        ...(prefs.plannerModel ? { model: prefs.plannerModel } : {}),
+        selectedClipIds: [...useAppStore.getState().selectedClipIds]
+      });
+      if (!planResult.success || planResult.data === null) {
+        throw new Error(planResult.error ?? planResult.message);
+      }
+      const proposal = mergeProposalConstraints(
+        prompt,
+        liveProject,
+        parseMusicalEditProposal(planResult.data)
+      );
+      const preview = previewMusicalEdit(liveProject, proposal);
+      const messageId = crypto.randomUUID();
+      const pendingMessage: ChatMessage = {
+        id: messageId,
+        role: 'assistant',
+        content: proposal.explanation,
+        createdAt: new Date().toISOString(),
+        pendingApply: true,
+        projectDiffSummary: diffSummaries(preview.diff),
+        editVerification: preview.verification.map((row) => ({
+          status: row.status,
+          summary: row.summary
+        }))
+      };
+      highlightProposedEdit(liveProject, proposal);
+      useAppStore.setState((state) => ({
+        messages: [...state.messages, pendingMessage],
+        pendingEdit: { ...preview, messageId, prompt },
+        lastPrompt: prompt,
+        generationStage: 'ready',
+        statusLine: preview.status === 'invalid'
+          ? 'Edit proposal failed constraint checks.'
+          : 'Review the proposed edit, then Accept.'
+      }));
+      return;
+    }
 
     const interpretation = await api.ai.interpretPrompt(
       composeInterpreterUserPrompt(augmentedPromptForLlm, followUp),
@@ -1538,6 +1564,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   lastAIResponse: null,
   lastPrompt: null,
   pendingAIPlan: null,
+  pendingEdit: null,
+  plannerStatus: { gemini: false, openai: false, anthropic: false },
   messages: INITIAL_MESSAGES,
   selectedClipIds: new Set<string>(),
   statusLine: 'Ready for the first prompt.',
@@ -1757,6 +1785,12 @@ export const useAppStore = create<AppState>((set, get) => ({
           const prefs = mergeUserPreferences(await getDesktopApi().preferences.get());
           set({ userPreferences: prefs });
           try {
+            const plannerStatus = await getDesktopApi().ai.getProviderStatus();
+            set({ plannerStatus });
+          } catch {
+            /* keep defaults */
+          }
+          try {
             await requestMidiAccess();
             setMidiInputDevice(prefs.midiInputDeviceId);
           } catch {
@@ -1969,6 +2003,50 @@ export const useAppStore = create<AppState>((set, get) => ({
     await executePrompt(draft);
   },
   async applyPendingAIPlan() {
+    const pendingEdit = get().pendingEdit;
+    if (pendingEdit) {
+      if (pendingEdit.status === 'invalid') {
+        set({ statusLine: 'Cannot accept an invalid edit.' });
+        return;
+      }
+      const snapshot = get().currentProject;
+      if (!snapshot) {
+        set({ statusLine: 'Nothing to apply.' });
+        return;
+      }
+      set({ isGenerating: true, generationStage: 'applying', statusLine: 'Accepting musical edit...' });
+      try {
+        await get().setCurrentProject(pendingEdit.proposedProject);
+        projectHistory.execute(
+          snapshotCommand(createHistoryLabelFromPrompt(pendingEdit.prompt), snapshot, pendingEdit.proposedProject),
+          snapshot
+        );
+        const summaries = diffSummaries(pendingEdit.diff);
+        set((state) => ({
+          messages: state.messages.map((message) => (
+            message.id === pendingEdit.messageId
+              ? {
+                  ...message,
+                  pendingApply: false,
+                  content: `Accepted:\n${summaries.map((line) => `• ${line}`).join('\n')}`,
+                  projectDiffSummary: summaries
+                }
+              : message
+          )),
+          pendingEdit: null,
+          isDirty: true,
+          generationStage: 'ready',
+          statusLine: 'Playback ready. AI edit committed.'
+        }));
+        useTimelineStore.getState().endAiHighlight();
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : 'Accept failed.';
+        set({ generationStage: 'error', statusLine: msg });
+      } finally {
+        set({ isGenerating: false });
+      }
+      return;
+    }
     const pending = get().pendingAIPlan;
     const snapshot = get().currentProject;
     if (!pending || !snapshot) {
@@ -2033,6 +2111,21 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
   dismissPendingAIPlan() {
+    const pendingEdit = get().pendingEdit;
+    if (pendingEdit) {
+      set((state) => ({
+        pendingEdit: null,
+        messages: state.messages.map((message) => (
+          message.id === pendingEdit.messageId
+            ? { ...message, pendingApply: false, content: `${message.content}\n\n(Not applied.)` }
+            : message
+        )),
+        statusLine: 'Proposed edit dismissed.'
+      }));
+      useTimelineStore.getState().clearAiHighlight();
+      useTimelineStore.getState().setFocusedSection(null);
+      return;
+    }
     const pending = get().pendingAIPlan;
     set((state) => ({
       pendingAIPlan: null,
