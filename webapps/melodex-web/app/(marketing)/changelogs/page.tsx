@@ -6,8 +6,7 @@ import { getChangelogEntries } from "@/lib/changelogs";
 
 export const metadata: Metadata = {
   title: "Changelogs — Melodex Studio",
-  description:
-    "Release notes and product updates for Melodex Studio.",
+  description: "What we shipped in Melodex Studio, in plain words.",
 };
 
 export default function ChangelogsPage() {
@@ -18,7 +17,7 @@ export default function ChangelogsPage() {
       <main className="flex-1">
         <Changelog1
           title="What's new"
-          description="What shipped in Melodex Studio — models, studio, and the file you take with you."
+          description="What we shipped, what got faster, and what you can try now."
           entries={entries}
         />
       </main>
