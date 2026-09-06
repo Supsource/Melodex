@@ -3,6 +3,7 @@ import { validateActions, isExplicitNewSongPrompt } from '../../musicEngine/acti
 import { resolveTrackReferenceFromParameters } from '../../musicEngine/trackReference';
 
 import { applyTrackInstrumentSelection, defaultInstrumentForTrackType } from '@common/audio';
+import { defaultTrackDisplayName } from '@common/trackDisplay';
 import { syncClipFields } from '@common/clips';
 import { hasPlayableContent } from '@common/playback';
 import { getPrimaryClipsUnmerged, getProjectLength, normalizeClip } from '@common/project';
@@ -508,49 +509,11 @@ function pushAssistantMessage(response: AIResponse, projectDiffSummary?: string[
 function createTrack(request: TrackType | AddTrackRequest = 'other'): Track {
   const config: AddTrackRequest = typeof request === 'string' ? { type: request } : request;
   const type = config.type ?? 'other';
-  const names: Record<TrackType, string> = {
-    drums: 'Drums',
-    kick: 'Kick',
-    snare: 'Snare',
-    hihat: 'Hi-Hat',
-    clap: 'Clap',
-    percussion: 'Percussion',
-    bass: 'Bass',
-    sub_bass: 'Sub Bass',
-    synth_bass: 'Synth Bass',
-    piano: 'Piano',
-    electric_piano: 'Electric Piano',
-    organ: 'Organ',
-    pads: 'Pads',
-    ambient_pad: 'Ambient Pad',
-    choir_pad: 'Choir Pad',
-    lead: 'Lead',
-    synth_lead: 'Synth Lead',
-    pluck: 'Pluck',
-    guitar: 'Guitar',
-    acoustic_guitar: 'Acoustic Guitar',
-    electric_guitar: 'Electric Guitar',
-    synth: 'Synth',
-    strings: 'Strings',
-    violin: 'Violin',
-    cello: 'Cello',
-    ambient: 'Ambient',
-    vocals: 'Vocals',
-    fx: 'FX',
-    riser: 'Riser',
-    impact: 'Impact',
-    noise: 'Noise',
-    other: 'Track',
-    audio: 'Audio',
-    bansuri: 'Bansuri',
-    flute: 'Flute',
-    sitar: 'Sitar'
-  };
 
   return applyTrackInstrumentSelection(
     {
       id: crypto.randomUUID(),
-      name: config.name?.trim() || names[type],
+      name: config.name?.trim() || defaultTrackDisplayName(type),
       type,
       clips: [],
       instrumentId: config.instrumentId ?? defaultInstrumentForTrackType(type),
