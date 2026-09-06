@@ -40,24 +40,7 @@ const scopeSchema = z.object({
   barRange: barRangeSchema.optional()
 });
 
-const changeKindSchema = z.enum([
-  'changeHarmony',
-  'changeDensity',
-  'changeVelocity',
-  'transpose',
-  'addCounterMelody',
-  'replaceNotes',
-  'setInstrumentation',
-  'addTrack',
-  'removeTrack',
-  'modifySection',
-  'setTempo',
-  'setKey',
-  'generatePattern'
-]);
-
-const changeSchema = z.object({
-  kind: changeKindSchema,
+const changeFields = {
   harmony: z.enum(['darker', 'brighter', 'tenser', 'simpler']).optional(),
   density: z.enum(['busier', 'sparser']).optional(),
   velocityDelta: z.number().optional(),
@@ -77,7 +60,33 @@ const changeSchema = z.object({
   octave: z.number().int().optional(),
   harmonySource: z.literal('project').optional(),
   role: z.enum(['accompaniment', 'harmony', 'rhythm']).optional()
+};
+
+const generatePatternChangeSchema = z.object({
+  kind: z.literal('generatePattern'),
+  targetMode: z.enum(['create', 'reuse']).optional(),
+  ...changeFields
 });
+
+const otherChangeSchema = z.object({
+  kind: z.enum([
+    'changeHarmony',
+    'changeDensity',
+    'changeVelocity',
+    'transpose',
+    'addCounterMelody',
+    'replaceNotes',
+    'setInstrumentation',
+    'addTrack',
+    'removeTrack',
+    'modifySection',
+    'setTempo',
+    'setKey'
+  ]),
+  ...changeFields
+});
+
+const changeSchema = z.union([generatePatternChangeSchema, otherChangeSchema]);
 
 export const MUSICAL_EDIT_PROPOSAL_SCHEMA = z.object({
   explanation: z.string().min(1),
