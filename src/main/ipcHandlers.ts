@@ -69,6 +69,12 @@ import {
 } from './services/pluginHostService';
 import * as mm from 'music-metadata';
 import { interpretPrompt } from '../services/aiInterpreter';
+import { planMusicalEdit } from '../ai/planner/registry';
+import { buildPlannerRequest } from '../ai/planner/userPayload';
+import { buildEditContext } from '../music-ops/context';
+import { extractConstraintsFromPrompt } from '../music-ops/constraints';
+import { mergeProposalConstraints } from '../music-ops/pipeline';
+import type { MusicalEditProposal } from '../music-ops/types';
 import {
   COPILOT_ANTHROPIC_MODEL,
   extractTextFromContent,
@@ -640,6 +646,33 @@ async function handleInterpretPrompt(
   }
 }
 
+async function handlePlanMusicalEdit(input: {
+  prompt: string;
+  project: MusicProject;
+  provider: 'gemini' | 'openai' | 'anthropic';
+  model?: string;
+  selectedTrackIds?: string[];
+  selectedClipIds?: string[];
+}): Promise<IpcResult<MusicalEditProposal | null>> {
+  try {
+    const hard = extractConstraintsFromPrompt(input.prompt, input.project);
+    const context = buildEditContext(input.project, {
+      selectedTrackIds: input.selectedTrackIds ?? [],
+      selectedClipIds: input.selectedClipIds ?? [],
+      constraints: hard
+    });
+    const { proposal } = await planMusicalEdit(input.provider, buildPlannerRequest(input.prompt, context), input.model);
+    const merged = mergeProposalConstraints(input.prompt, input.project, proposal);
+    return ok(merged, 'Musical edit planned.');
+  } catch (error) {
+    return failure(
+      null,
+      error,
+      error instanceof Error ? error.message : 'Unable to plan that musical edit.'
+    );
+  }
+}
+
 async function handleListRecent(): Promise<IpcResult<ProjectMeta[]>> {
   try {
     const recent = await loadRecentProjects();
@@ -928,6 +961,7 @@ export function registerIpcHandlers(browserWindow: BrowserWindow): void {
   ipcMain.removeHandler(IPC_CHANNELS.projectRemoveRecent);
   ipcMain.removeHandler(IPC_CHANNELS.projectOpenPath);
   ipcMain.removeHandler(IPC_CHANNELS.aiInterpretPrompt);
+  ipcMain.removeHandler(IPC_CHANNELS.aiPlanMusicalEdit);
   ipcMain.removeHandler(IPC_CHANNELS.aiCopilotRound);
   ipcMain.removeHandler(IPC_CHANNELS.audioImportFile);
   ipcMain.removeHandler(IPC_CHANNELS.audioStartRemixAnalysis);
@@ -1082,6 +1116,9 @@ export function registerIpcHandlers(browserWindow: BrowserWindow): void {
   );
   ipcMain.handle(IPC_CHANNELS.aiInterpretPrompt, async (_event, prompt: string, project: MusicProject | null) =>
     handleInterpretPrompt(prompt, project)
+  );
+  ipcMain.handle(IPC_CHANNELS.aiPlanMusicalEdit, async (_event, input: Parameters<typeof handlePlanMusicalEdit>[0]) =>
+    handlePlanMusicalEdit(input)
   );
   ipcMain.handle(
     IPC_CHANNELS.aiCopilotRound,
