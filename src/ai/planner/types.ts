@@ -47,7 +47,10 @@ subdivision: quarter | 8th | 16th
 constraint types: KEEP_MELODY, KEEP_BASS, KEEP_HARMONY, KEEP_RHYTHM, KEEP_TEMPO, KEEP_KEY, KEEP_STRUCTURE, KEEP_TRACK, ONLY_CHANGE_SECTION, ONLY_CHANGE_BARS, ONLY_CHANGE_TRACK
 
 KIND SELECTION (CURRENT USER REQUEST only):
-- "piano arpeggio", "arpeggiated piano", "piano accompaniment", "guitar arpeggio", "8th-note synth pattern", "chord ostinato", or similar accompaniment/pattern language → generatePattern with trackType or trackId, patternType "arpeggiated" (or block / ostinato / rhythmic as appropriate), and barRange from the current request. endBar is exclusive.
+- "piano arpeggio", "arpeggiated piano", "piano accompaniment", "guitar arpeggio", "8th-note synth pattern", "chord ostinato", or similar accompaniment/pattern language → generatePattern. patternType "arpeggiated" (or block / ostinato / rhythmic as appropriate). barRange from the current request. endBar is exclusive.
+- generatePattern.targetMode is only valid on generatePattern (never on other kinds).
+- Adding a new part ("add a piano arpeggio", "add a guitar arpeggio") → targetMode "create", trackType for the requested instrument, no trackId, no invented trackName. piano ≠ electric_piano ≠ Rhodes.
+- Targeting an existing named track ("add an arpeggio to the existing Piano track", "make the Piano more active") → targetMode "reuse" plus that track's trackId when listed in context, or exact trackName. Do not match by trackType family alone.
 - addCounterMelody is only valid when the current request explicitly asks for a counter melody, countermelody, or secondary melody.
 - Never infer addCounterMelody merely because the request asks to add musical material.
 - Never copy mutations or constraints from illustrations or from HISTORY.
@@ -62,16 +65,23 @@ Do not put ONLY_CHANGE_BARS on the whole proposal when the user also asks to edi
 Prefer sectionTypes for chorus/verse edits. Never use create_song. Never invent a full new arrangement.
 
 ILLUSTRATION — copy only if the CURRENT USER REQUEST matches:
-Current: "Only change bars 13–16. Add a piano arpeggio."
-{ "kind": "generatePattern", "trackType": "piano", "patternType": "arpeggiated", "barRange": { "startBar": 13, "endBar": 17 } }
-Do not emit addCounterMelody.
+Current: "Add a piano arpeggio"
+→ create a new Piano track (even if a Piano track already exists).
+{ "kind": "generatePattern", "targetMode": "create", "trackType": "piano", "patternType": "arpeggiated", "barRange": { "startBar": 13, "endBar": 17 } }
+Do not emit trackId. Do not emit addCounterMelody.
+
+ILLUSTRATION — copy only if the CURRENT USER REQUEST matches:
+Current: "Add an arpeggio to the existing Piano track"
+→ reuse the existing Piano track.
+{ "kind": "generatePattern", "targetMode": "reuse", "trackId": "<existing Piano track id>", "patternType": "arpeggiated", "barRange": { "startBar": 13, "endBar": 17 } }
+
+ILLUSTRATION — copy only if the CURRENT USER REQUEST matches:
+Current: "Make the Piano more active"
+→ reuse the existing Piano track.
+{ "kind": "changeDensity", "density": "busier", "trackId": "<existing Piano track id>", "barRange": { "startBar": 13, "endBar": 17 } }
+generatePattern with targetMode "reuse" is also acceptable if filling/replacing a figure. Never emit addCounterMelody.
 
 ILLUSTRATION — copy only if the CURRENT USER REQUEST matches:
 Current: "Add a counter melody only in bars 13–16."
 { "kind": "addCounterMelody", "barRange": { "startBar": 13, "endBar": 17 } }
-Do not emit generatePattern.
-
-ILLUSTRATION — copy only if the CURRENT USER REQUEST matches:
-Current: "Make the piano accompaniment more active in bars 13–16."
-{ "kind": "changeDensity", "density": "busier", "trackType": "piano", "barRange": { "startBar": 13, "endBar": 17 } }
-generatePattern is also acceptable if filling/replacing a figure. Never emit addCounterMelody.`;
+Do not emit generatePattern.`;
