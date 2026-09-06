@@ -23,7 +23,8 @@ const geistMono = Geist_Mono({
 
 export const metadata: Metadata = {
   title: "Melodex Studio",
-  description: "Professional music creation software.",
+  description:
+    "Type what you want to hear. Get real tracks back, then keep editing till it sounds like you.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
