@@ -4,6 +4,7 @@ import { Check, ExternalLink, Loader2, Sparkles, X } from 'lucide-react';
 import type { AIResponse, ChatMessage, GenerationStage, MusicProject } from '@common/types';
 import { Button } from '@/components/ui/button';
 import { MusicalAttachmentChip } from '@/components/copilot/MusicalAttachmentChip';
+import { EditProposalCard } from '@/components/EditProposalCard';
 import { CopilotComposer } from '@/components/CopilotComposer';
 import { useAppStore } from '@/hooks/useAppStore';
 
@@ -99,6 +100,7 @@ export function AiChatPanel({
   const copilotAwaitingFirstToken = useAppStore((s) => s.copilotAwaitingFirstToken);
   const copilotToolsWorking = useAppStore((s) => s.copilotToolsWorking);
   const copilotActiveToolCards = useAppStore((s) => s.copilotActiveToolCards);
+  const pendingEdit = useAppStore((s) => s.pendingEdit);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
@@ -215,7 +217,17 @@ export function AiChatPanel({
                   ))}
                 </div>
               ) : null}
-              {message.projectDiffSummary && message.projectDiffSummary.length > 0 ? (
+              {pendingEdit && pendingEdit.messageId === message.id ? (
+                <EditProposalCard
+                  explanation={pendingEdit.proposal.explanation}
+                  diff={pendingEdit.diff}
+                  verification={pendingEdit.verification}
+                  invalid={pendingEdit.status === 'invalid'}
+                  busy={isBusy}
+                  onAccept={() => void onApply()}
+                  onReject={onDismiss}
+                />
+              ) : message.projectDiffSummary && message.projectDiffSummary.length > 0 ? (
                 <div className="mt-2 rounded-lg border border-[#4d9bff]/25 bg-[#4d9bff]/[0.07] px-2.5 py-2">
                   <div className="text-[10px] font-medium uppercase tracking-[0.14em] text-[#4d9bff]/85">
                     Applied
@@ -227,7 +239,7 @@ export function AiChatPanel({
                   </ul>
                 </div>
               ) : null}
-              {message.pendingApply && !isBusy ? (
+              {message.pendingApply && !isBusy && !(pendingEdit && pendingEdit.messageId === message.id) ? (
                 <div className="mt-2 flex gap-2">
                   <Button
                     type="button"
