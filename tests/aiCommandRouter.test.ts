@@ -91,6 +91,10 @@ describe('routeUserCommand classification', () => {
     { prompt: 'regenerate the bass line', project: filled, expectedKind: 'regenerate_bass' },
     { prompt: 'add a flute melody', project: filled, expectedKind: 'add_melody_instrument' },
     { prompt: 'add guitar', project: filled, expectedKind: 'add_melody_instrument' },
+    { prompt: 'Add a piano arpeggio in bars 13–16.', project: filled, expectedKind: 'delegate_llm' },
+    { prompt: 'Add an arpeggio to the existing Piano in bars 17–20.', project: filled, expectedKind: 'delegate_llm' },
+    { prompt: 'Make the Rhodes more arpeggiated in bars 13–16.', project: filled, expectedKind: 'delegate_llm' },
+    { prompt: 'Add a guitar pattern in bars 21–24.', project: filled, expectedKind: 'delegate_llm' },
     {
       prompt: 'Keep the melody and bass exactly unchanged. Make the chorus darker. Add a counter melody only in bars 13–16.',
       project: filled,
