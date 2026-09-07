@@ -273,19 +273,38 @@ function resolvePatternReuseTarget(project: MusicProject, change: GeneratePatter
     throw new CompileProposalError(`generatePattern could not reuse trackId ${change.trackId}.`);
   }
 
-  if (change.targetMode === 'reuse') {
-    const wanted = change.trackName?.trim().toLowerCase();
-    if (!wanted) {
-      throw new CompileProposalError('generatePattern reuse requires trackId or an exact trackName.');
+  if (change.targetMode !== 'reuse') {
+    return undefined;
+  }
+
+  if (change.trackType) {
+    const sameType = project.tracks.filter((track) => track.type === change.trackType && usablePatternHost(track));
+    const wantedName = change.trackName?.trim().toLowerCase();
+    if (wantedName) {
+      const named = sameType.find((track) => track.name.trim().toLowerCase() === wantedName);
+      if (named) {
+        return named;
+      }
     }
-    const found = project.tracks.find((track) => track.name.trim().toLowerCase() === wanted);
-    if (usablePatternHost(found)) {
+    if (sameType.length === 1) {
+      return sameType[0];
+    }
+    if (sameType.length > 1) {
+      throw new CompileProposalError(`generatePattern reuse is ambiguous for trackType ${change.trackType}.`);
+    }
+    throw new CompileProposalError(`generatePattern could not reuse trackType ${change.trackType}.`);
+  }
+
+  const wantedName = change.trackName?.trim().toLowerCase();
+  if (wantedName) {
+    const found = project.tracks.find((track) => track.name.trim().toLowerCase() === wantedName && usablePatternHost(track));
+    if (found) {
       return found;
     }
     throw new CompileProposalError(`generatePattern could not reuse track named ${change.trackName}.`);
   }
 
-  return undefined;
+  throw new CompileProposalError('generatePattern reuse requires trackId or trackType.');
 }
 
 function parseFallbackBars(project: MusicProject): { startBar: number; endBar: number } | undefined {
