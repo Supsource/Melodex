@@ -5,6 +5,24 @@ import { join, dirname } from 'node:path';
 
 import type { ProjectMeta } from '../common/types';
 
+export class RecentProjectOpenError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'RecentProjectOpenError';
+  }
+}
+
+export function resolveRecentProjectPath(entry: ProjectMeta): string {
+  const filePath = entry.filePath?.trim();
+  if (!filePath) {
+    throw new RecentProjectOpenError('Project file not found.');
+  }
+  if (!existsSync(filePath)) {
+    throw new RecentProjectOpenError('Project file not found.');
+  }
+  return filePath;
+}
+
 const RECENT_PROJECTS_FILE = 'recent-projects.json';
 const MAX_RECENT_PROJECTS = 10;
 const THUMBNAILS_SUBDIR = 'thumbnails';
@@ -54,7 +72,15 @@ export async function saveRecentProjects(projects: ProjectMeta[]): Promise<void>
 
 export async function addRecentProject(project: ProjectMeta): Promise<ProjectMeta[]> {
   const recent = await loadRecentProjects();
-  const filtered = recent.filter((p) => p.id !== project.id);
+  const filtered = recent.filter((p) => {
+    if (p.id === project.id) {
+      return false;
+    }
+    if (project.filePath && p.filePath === project.filePath) {
+      return false;
+    }
+    return true;
+  });
   const updated = [project, ...filtered].slice(0, MAX_RECENT_PROJECTS);
   await saveRecentProjects(updated);
   return updated;
