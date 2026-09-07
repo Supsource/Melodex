@@ -5,6 +5,7 @@ import { getDesktopApi, hasElectronBridge } from '@/lib/ipc';
 import { useAppStore } from '@/hooks/useAppStore';
 import { useLibraryStore } from '@/hooks/useLibraryStore';
 import { Button } from '@/components/ui/button';
+import { useToastStore } from '@/hooks/useToastStore';
 
 function getDisplayName(name: string, filePath?: string): string {
   if (name && name !== 'Untitled Project') {
@@ -195,8 +196,8 @@ function ProjectRow({
 
 interface ProjectBrowserModalProps {
   onClose: () => void;
-  onNewProject: () => void;
-  onOpenProject: () => void;
+  onNewProject: () => Promise<void> | void;
+  onOpenProject: () => Promise<void> | void;
 }
 
 export function ProjectBrowserModal({ onClose, onNewProject, onOpenProject }: ProjectBrowserModalProps) {
@@ -205,26 +206,28 @@ export function ProjectBrowserModal({ onClose, onNewProject, onOpenProject }: Pr
   const loadRecentProjects = useLibraryStore((s) => s.loadRecentProjects);
   const removeRecentProjectEntry = useLibraryStore((s) => s.removeRecentProjectEntry);
   const currentProject = useAppStore((s) => s.currentProject);
-  const setCurrentProject = useAppStore((s) => s.setCurrentProject);
+  const adoptPersistedProject = useAppStore((s) => s.adoptPersistedProject);
 
   useEffect(() => {
     void loadRecentProjects();
   }, [loadRecentProjects]);
 
-  const handleSelectRecent = async (id: string, filePath: string | undefined) => {
-    const api = getDesktopApi();
-    let result;
-
-    if (filePath) {
-      result = await api.project.openProjectPath(filePath);
-    } else {
-      result = await api.project.openProjectById(id);
+  const handleSelectRecent = async (_id: string, filePath: string | undefined) => {
+    if (!filePath) {
+      useToastStore.getState().pushToast('Project file not found.');
+      return;
     }
+
+    const api = getDesktopApi();
+    const result = await api.project.openProjectPath(filePath);
 
     if (result.success && result.data) {
-      await setCurrentProject(result.data);
+      await adoptPersistedProject(result.data, 'open');
+      onClose();
+      return;
     }
-    onClose();
+
+    useToastStore.getState().pushToast(result.message || 'Project file not found.');
   };
 
   return (
@@ -236,8 +239,9 @@ export function ProjectBrowserModal({ onClose, onNewProject, onOpenProject }: Pr
             variant="default"
             size="sm"
             onClick={() => {
-              onNewProject();
-              onClose();
+              void (async () => {
+                await onNewProject();
+              })();
             }}
             className="h-7 gap-1.5 px-2.5 text-[12px]"
           >
@@ -248,8 +252,9 @@ export function ProjectBrowserModal({ onClose, onNewProject, onOpenProject }: Pr
             variant="secondary"
             size="sm"
             onClick={() => {
-              onOpenProject();
-              onClose();
+              void (async () => {
+                await onOpenProject();
+              })();
             }}
             className="h-7 gap-1.5 px-2.5 text-[12px]"
           >
