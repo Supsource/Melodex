@@ -127,6 +127,10 @@ const bridge: ElectronBridge = {
       ipcRenderer.invoke(IPC_CHANNELS.projectFoundationGenerate, request) as Promise<
         import('../src/common/types').IpcResult<ProjectFoundationGenerateResult | null>
       >,
+    generateWithLyria: (request: import('../src/common/types').LyriaGenerateRequest) =>
+      ipcRenderer.invoke(IPC_CHANNELS.aiLyriaGenerate, request) as Promise<
+        import('../src/common/types').IpcResult<import('../src/common/types').LyriaGenerateResult | null>
+      >,
     getProviderStatus: () =>
       ipcRenderer.invoke(IPC_CHANNELS.aiProviderStatus) as Promise<
         import('../src/common/types').AiProviderStatus
