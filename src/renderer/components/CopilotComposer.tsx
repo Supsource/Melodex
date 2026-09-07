@@ -5,6 +5,11 @@ import { parseMusicalDragPayload, promptAttachmentFromDrag } from '@common/music
 import { MusicalAttachmentChip } from '@/components/copilot/MusicalAttachmentChip';
 import { useAppStore } from '@/hooks/useAppStore';
 import { useMusicalDragStore } from '@/hooks/useMusicalDragStore';
+import {
+  persistComposerGenerationEngine,
+  readComposerGenerationEngine,
+  type ComposerGenerationEngine
+} from '@/lib/composerGenerationEngine';
 
 type ComposerMode = 'agent' | 'ask';
 type ComposerSpeed = 'auto' | 'fast' | 'medium';
@@ -79,12 +84,14 @@ export function CopilotComposer({
   const [modeOpen, setModeOpen] = useState(false);
   const [speedOpen, setSpeedOpen] = useState(false);
   const [plannerOpen, setPlannerOpen] = useState(false);
+  const [engineOpen, setEngineOpen] = useState(false);
   const [mode, setMode] = useState<ComposerMode>(() =>
     readStored(MODE_STORAGE_KEY, 'agent', ['agent', 'ask'] as const)
   );
   const [speed, setSpeed] = useState<ComposerSpeed>(() =>
     readStored(SPEED_STORAGE_KEY, 'medium', ['auto', 'fast', 'medium'] as const)
   );
+  const [engine, setEngine] = useState<ComposerGenerationEngine>(readComposerGenerationEngine);
   const [dropActive, setDropActive] = useState(false);
   const musicalAttachments = useAppStore((s) => s.musicalAttachments);
   const addMusicalAttachment = useAppStore((s) => s.addMusicalAttachment);
@@ -113,6 +120,7 @@ export function CopilotComposer({
       setModeOpen(false);
       setSpeedOpen(false);
       setPlannerOpen(false);
+      setEngineOpen(false);
     };
     window.addEventListener('click', close);
     return () => window.removeEventListener('click', close);
@@ -236,6 +244,8 @@ export function CopilotComposer({
                 e.stopPropagation();
                 setModeOpen((v) => !v);
                 setSpeedOpen(false);
+                setPlannerOpen(false);
+                setEngineOpen(false);
               }}
               items={[
                 { id: 'agent', label: 'Agent' },
@@ -257,6 +267,7 @@ export function CopilotComposer({
                 setSpeedOpen((v) => !v);
                 setModeOpen(false);
                 setPlannerOpen(false);
+                setEngineOpen(false);
               }}
               items={[
                 { id: 'auto', label: 'Auto' },
@@ -279,6 +290,7 @@ export function CopilotComposer({
                 setPlannerOpen((v) => !v);
                 setModeOpen(false);
                 setSpeedOpen(false);
+                setEngineOpen(false);
               }}
               items={[
                 { id: 'gemini', label: plannerStatus.gemini ? 'Gemini' : 'Gemini (no key)', disabled: !plannerStatus.gemini },
@@ -291,6 +303,32 @@ export function CopilotComposer({
                   plannerProvider: id as 'gemini' | 'openai' | 'anthropic'
                 });
                 setPlannerOpen(false);
+              }}
+            />
+            <ComposerMenu
+              open={engineOpen}
+              label={engine === 'lyria' ? 'Lyria' : 'Melodex'}
+              onToggle={(e) => {
+                e.stopPropagation();
+                setEngineOpen((v) => !v);
+                setModeOpen(false);
+                setSpeedOpen(false);
+                setPlannerOpen(false);
+              }}
+              items={[
+                { id: 'melodex', label: 'Melodex' },
+                {
+                  id: 'lyria',
+                  label: plannerStatus.lyria ? 'Lyria' : 'Lyria (no key)',
+                  disabled: !plannerStatus.lyria
+                }
+              ]}
+              selected={engine}
+              onSelect={(id) => {
+                const next = id as ComposerGenerationEngine;
+                setEngine(next);
+                persistComposerGenerationEngine(next);
+                setEngineOpen(false);
               }}
             />
           </div>
