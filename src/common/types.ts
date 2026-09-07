@@ -67,6 +67,7 @@ export const IPC_CHANNELS = {
   audioReadFile: 'audio:read-file',
   midiCopilotPredict: 'midi:copilot-predict',
   projectFoundationGenerate: 'ai:project-foundation-generate',
+  aiLyriaGenerate: 'ai:lyria-generate',
   featuresGetMidiCopilot: 'features:get-midi-copilot',
   featuresSetMidiCopilot: 'features:set-midi-copilot',
   preferencesGet: 'preferences:get',
@@ -695,6 +696,21 @@ export interface AiProviderStatus {
   gemini: boolean;
   openai: boolean;
   anthropic: boolean;
+  /** True when GEMINI_API_KEY is present; Lyria uses the same key. */
+  lyria: boolean;
+}
+
+export interface LyriaGenerateRequest {
+  prompt: string;
+  projectFilePath?: string;
+}
+
+export interface LyriaGenerateResult {
+  filePath: string;
+  durationSec: number;
+  mimeType: string;
+  model: string;
+  lyrics?: string;
 }
 
 export interface AIResponse {
@@ -979,6 +995,7 @@ export interface DesktopBridge {
     generateProjectFoundation: (
       request: ProjectFoundationGenerateRequest
     ) => Promise<IpcResult<ProjectFoundationGenerateResult | null>>;
+    generateWithLyria: (request: LyriaGenerateRequest) => Promise<IpcResult<LyriaGenerateResult | null>>;
     getProviderStatus: () => Promise<AiProviderStatus>;
     planMusicalEdit: (input: {
       prompt: string;
