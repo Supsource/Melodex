@@ -323,6 +323,12 @@ const fallbackBridge: DesktopBridge = {
     },
     async readAssetFile(_relativePath: string): Promise<Uint8Array> {
       throw new Error('Asset file access is unavailable in browser mode.');
+    },
+    onCloseRequest(_listener: (quit: boolean) => void) {
+      return () => undefined;
+    },
+    async confirmClose(_quit: boolean): Promise<void> {
+      return undefined;
     }
   },
   dialog: {
