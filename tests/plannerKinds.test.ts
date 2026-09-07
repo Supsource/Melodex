@@ -114,7 +114,10 @@ describe('planner system prompt contract', () => {
     expect(PLANNER_SYSTEM_PROMPT).toMatch(/changes: \[\]/);
     expect(PLANNER_SYSTEM_PROMPT).toMatch(/targetMode "create"/);
     expect(PLANNER_SYSTEM_PROMPT).toMatch(/Add a piano arpeggio/);
-    expect(PLANNER_SYSTEM_PROMPT).toMatch(/existing Piano track/);
+    expect(PLANNER_SYSTEM_PROMPT).toMatch(/existing Piano/);
+    expect(PLANNER_SYSTEM_PROMPT).toMatch(/Identify tracks by id and type/);
+    expect(PLANNER_SYSTEM_PROMPT).toMatch(/Acoustic Grand Piano is still type=piano/);
+    expect(PLANNER_SYSTEM_PROMPT).toMatch(/trackId": "<id from TRACKS>"/);
     expect(PLANNER_SYSTEM_PROMPT).toMatch(/Make the Piano more active/);
     expect(PLANNER_SYSTEM_PROMPT).toMatch(/piano ≠ electric_piano ≠ Rhodes/);
   });
