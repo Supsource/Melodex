@@ -76,6 +76,14 @@ import {
   userFacingProposalText,
 } from '../../services/conversationalEdit';
 import { tryGenerateSongViaPfm } from '../../services/projectFoundationGeneration';
+import { buildLyriaPrompt } from '../../services/lyria/buildLyriaPrompt';
+import { buildLyriaAudioProject } from '../../services/lyria/buildLyriaAudioProject';
+import {
+  resolveLyriaSongParams,
+  shouldBypassLocalMidiForLyria,
+  shouldSkipAnthropicCopilotForLyria
+} from '../../services/lyria/lyriaRouting';
+import { readComposerGenerationEngine } from '@/lib/composerGenerationEngine';
 import { summarizeProjectDelta } from '../../services/projectDiffSummary';
 import { projectHistory, snapshotCommand, type ProjectHistoryEntry } from '../../services/projectHistory';
 import { useAudioImportStore } from '@/features/audioImport/useAudioImport';
@@ -938,6 +946,98 @@ async function tryAnthropicCopilotWithTools(
   }
 }
 
+async function generateSongWithLyriaEngine(input: {
+  prompt: string;
+  snapshot: MusicProject;
+  project: MusicProject;
+  interpreterUserPrompt: string;
+}): Promise<void> {
+  const api = getDesktopApi();
+  useTimelineStore.getState().beginAiHighlight();
+  useAppStore.setState({
+    generationStage: 'interpreting',
+    statusLine: 'Interpreting prompt...'
+  });
+
+  let createSongParams: Record<string, JsonValue> | undefined;
+  let interpretationData: AIResponse | undefined;
+
+  try {
+    const interpretation = await api.ai.interpretPrompt(input.interpreterUserPrompt, input.project);
+    if (interpretation.success && interpretation.data) {
+      interpretationData = interpretation.data;
+      const createSong = interpretation.data.actions.find((action) => action.type === 'create_song');
+      if (createSong) {
+        createSongParams = createSong.parameters;
+      }
+    }
+  } catch {
+    // Interpreter is optional on the Lyria path; still generate audio from the user prompt.
+  }
+
+  const params = resolveLyriaSongParams(createSongParams, input.prompt);
+  useAppStore.setState({
+    generationStage: 'generating',
+    statusLine: 'Generating with Lyria…'
+  });
+
+  const lyriaResult = await api.ai.generateWithLyria({
+    prompt: buildLyriaPrompt(input.prompt, params),
+    ...(input.project.filePath ? { projectFilePath: input.project.filePath } : {})
+  });
+  if (!lyriaResult.success || lyriaResult.data === null) {
+    throw new Error(lyriaResult.error ?? lyriaResult.message);
+  }
+
+  useAppStore.setState({
+    generationStage: 'loading_audio',
+    statusLine: 'Loading Lyria audio…'
+  });
+
+  const lyriaProject = buildLyriaAudioProject(input.project, params, {
+    filePath: lyriaResult.data.filePath,
+    durationSec: lyriaResult.data.durationSec,
+    model: lyriaResult.data.model,
+    ...(lyriaResult.data.lyrics ? { lyrics: lyriaResult.data.lyrics } : {})
+  });
+
+  await useAppStore.getState().setCurrentProject(lyriaProject);
+  projectHistory.execute(
+    snapshotCommand(createHistoryLabelFromPrompt(input.prompt), input.snapshot, lyriaProject),
+    input.snapshot
+  );
+  useTimelineStore.getState().endAiHighlight();
+
+  const baseResponse: AIResponse = interpretationData ?? {
+    actions: [],
+    affectedBars: [],
+    affectedTracks: [],
+    changes: [],
+    explanation: '',
+    provider: 'gemini'
+  };
+  const finalizedResponse = finalizeAIResponse({
+    ...baseResponse,
+    explanation: lyriaResult.data.lyrics
+      ? `Lyria generated audio (not MIDI). ${lyriaResult.data.lyrics.slice(0, 280)}`
+      : 'Lyria generated a full-song audio clip. Playback uses the existing audio timeline — this is not a MIDI arrangement.',
+    affectedTracks: uniqueStrings([
+      ...baseResponse.affectedTracks,
+      ...changedTrackNames(input.snapshot, lyriaProject)
+    ])
+  }, lyriaProject);
+  const diffLines = summarizeProjectDelta(input.snapshot, lyriaProject);
+  pushAssistantMessage(finalizedResponse, diffLines);
+
+  useAppStore.setState({
+    isDirty: true,
+    generationStage: 'ready',
+    lastAIResponse: finalizedResponse,
+    lastPrompt: input.prompt,
+    statusLine: 'Playback ready. Lyria audio loaded.'
+  });
+}
+
 async function executePrompt(
   prompt: string,
   attachmentOverride?: MusicalPromptAttachment[]
@@ -1071,7 +1171,12 @@ async function executePrompt(
     }
 
     const runStudioWork = async () => {
-    if (route.kind !== 'delegate_llm') {
+    const lyriaEngine = readComposerGenerationEngine() === 'lyria';
+
+    if (
+      route.kind !== 'delegate_llm' &&
+      !shouldBypassLocalMidiForLyria(lyriaEngine ? 'lyria' : 'melodex', route.kind)
+    ) {
       useTimelineStore.getState().beginAiHighlight();
       useAppStore.setState({
         generationStage: 'applying',
@@ -1162,6 +1267,7 @@ async function executePrompt(
     }
 
     if (
+      !shouldSkipAnthropicCopilotForLyria(lyriaEngine ? 'lyria' : 'melodex') &&
       route.kind === 'delegate_llm' &&
       snapshot.tracks.length === 0 &&
       !looksLikeContextualMusicalEdit(prompt) &&
@@ -1180,6 +1286,16 @@ async function executePrompt(
         return;
       }
       useTimelineStore.getState().clearAiHighlight();
+    }
+
+    if (lyriaEngine) {
+      await generateSongWithLyriaEngine({
+        prompt,
+        snapshot,
+        project,
+        interpreterUserPrompt: composeInterpreterUserPrompt(augmentedPromptForLlm, followUp)
+      });
+      return;
     }
 
     const liveProject = useAppStore.getState().currentProject ?? snapshot;
@@ -1566,7 +1682,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   lastPrompt: null,
   pendingAIPlan: null,
   pendingEdit: null,
-  plannerStatus: { gemini: false, openai: false, anthropic: false },
+  plannerStatus: { gemini: false, openai: false, anthropic: false, lyria: false },
   messages: INITIAL_MESSAGES,
   selectedClipIds: new Set<string>(),
   statusLine: 'Ready for the first prompt.',
