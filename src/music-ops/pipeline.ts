@@ -6,7 +6,7 @@ import {
   promptAsksForCounterMelody
 } from './constraints';
 import { diffProjects } from './diff';
-import { unionConstraints } from './scope';
+import { unionConstraints, parseBarRangeFromPrompt } from './scope';
 import type { MusicProject } from '../common/types';
 import type { MusicalConstraint, EditPreview, MusicalEditProposal } from './types';
 import { previewStatus, verifyConstraints } from './verify';
@@ -49,13 +49,18 @@ export function mergeProposalConstraints(
   const counterBars = counterMelodyOnlyBarRange(prompt);
   const wantsCounter = promptAsksForCounterMelody(prompt);
   const constraints = mergePlannerConstraints(hard, proposal.constraints ?? [], Boolean(counterBars));
+  const parsedBars = parseBarRangeFromPrompt(prompt);
   const changes = proposal.changes
     .filter((change) => change.kind !== 'addCounterMelody' || wantsCounter)
-    .map((change) => (
-      change.kind === 'addCounterMelody' && counterBars && !change.barRange
-        ? { ...change, barRange: counterBars }
-        : change
-    ));
+    .map((change) => {
+      if (change.kind === 'addCounterMelody' && counterBars && !change.barRange) {
+        return { ...change, barRange: counterBars };
+      }
+      if (change.kind === 'generatePattern' && !change.barRange && parsedBars) {
+        return { ...change, barRange: parsedBars };
+      }
+      return change;
+    });
   return {
     ...proposal,
     constraints,
