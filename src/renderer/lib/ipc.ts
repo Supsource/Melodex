@@ -551,8 +551,11 @@ const fallbackBridge: DesktopBridge = {
         null
       );
     },
+    async generateWithLyria() {
+      return createFallbackResult('Lyria generation requires the Electron shell.', null);
+    },
     async getProviderStatus() {
-      return { gemini: false, openai: false, anthropic: false };
+      return { gemini: false, openai: false, anthropic: false, lyria: false };
     }
   },
   preferences: {
