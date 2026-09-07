@@ -176,7 +176,8 @@ interface AppState {
   versionHistoryOpen: boolean;
   exportDialogOpen: boolean;
   initializeApp: () => Promise<void>;
-  runProjectAction: (action: MenuAction) => Promise<void>;
+  runProjectAction: (action: MenuAction) => Promise<boolean>;
+  adoptPersistedProject: (project: MusicProject, kind: 'new' | 'open') => Promise<void>;
   sendChatMessage: () => Promise<void>;
   applyPendingAIPlan: () => Promise<void>;
   dismissPendingAIPlan: () => void;
@@ -1832,15 +1833,29 @@ export const useAppStore = create<AppState>((set, get) => ({
       set({ isInitializing: false });
     }
   },
+  async adoptPersistedProject(project, kind) {
+    resetCopilotConversation();
+    await get().setCurrentProject(project);
+    projectHistory.reset();
+    set({
+      isDirty: false,
+      statusLine: kind === 'new' ? 'Ready.' : `Opened ${project.name}.`,
+      messages: kind === 'new' ? [] : [...INITIAL_MESSAGES],
+      draft: '',
+      ...(kind === 'open'
+        ? { lastPrompt: null, lastAIResponse: null }
+        : {})
+    });
+  },
   async runProjectAction(action) {
     if (action === 'edit:undo') {
       await get().undo();
-      return;
+      return false;
     }
 
     if (action === 'edit:redo') {
       await get().redo();
-      return;
+      return false;
     }
 
     const api = getDesktopApi();
@@ -1852,7 +1867,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           lastAction: action,
           statusLine: 'Create or open a project before exporting.'
         });
-        return;
+        return false;
       }
 
       if (!hasElectronBridge()) {
@@ -1893,7 +1908,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         } finally {
           set({ isExporting: false });
         }
-        return;
+        return false;
       }
 
       set({
@@ -1901,7 +1916,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         exportDialogOpen: true,
         statusLine: 'Configure audio export.'
       });
-      return;
+      return false;
     }
 
     set({
@@ -1926,7 +1941,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           });
         }
 
-        return;
+        return false;
       }
 
       const result = action === 'project:new'
@@ -1936,55 +1951,33 @@ export const useAppStore = create<AppState>((set, get) => ({
           : await api.project.saveProject(currentProject as MusicProject);
 
       if (result.success && result.data !== null) {
-        if (action === 'project:new' || action === 'project:open') {
-          resetCopilotConversation();
-        }
-        await get().setCurrentProject(result.data);
-        set({
-          isDirty: false,
-          statusLine: action === 'project:new' ? 'Ready.' : result.message
-        });
-
         if (action === 'project:new') {
-          projectHistory.reset();
-        }
-
-        if (action === 'project:open') {
-          projectHistory.reset();
-        }
-
-        if (action === 'project:save') {
+          await get().adoptPersistedProject(result.data, 'new');
+        } else if (action === 'project:open') {
+          await get().adoptPersistedProject(result.data, 'open');
+        } else {
+          await get().setCurrentProject(result.data);
+          set({
+            isDirty: false,
+            statusLine: result.message
+          });
           projectHistory.replaceCurrent(
             result.data,
             projectHistory.getState().current?.label ?? `Saved ${result.data.name}`
           );
           void pushProjectThumbnail(result.data);
         }
-      } else {
-        set({
-          statusLine: result.message
-        });
+        return true;
       }
-
-      if (action === 'project:open' && result.success && result.data !== null) {
-        set({
-          messages: [...INITIAL_MESSAGES],
-          draft: '',
-          lastPrompt: null,
-          lastAIResponse: null
-        });
-      }
-
-      if (action === 'project:new' && result.success && result.data !== null) {
-        set({
-          messages: [],
-          draft: ''
-        });
-      }
+      set({
+        statusLine: result.message
+      });
+      return false;
     } catch (error) {
       set({
         statusLine: error instanceof Error ? error.message : 'Unexpected desktop bridge error.'
       });
+      return false;
     } finally {
       set({
         isExporting: false,
