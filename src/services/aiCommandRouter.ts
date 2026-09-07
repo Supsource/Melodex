@@ -305,7 +305,13 @@ function shouldUseMusicalEditEngine(t: string, project: MusicProject | null): bo
   if (/\b(darker|brighter|tenser)\b/.test(t) && /\b(chorus|verse|harmony|chords?)\b/.test(t)) {
     return true;
   }
-  if (/\bbars?\s+\d+\s*(?:–|-|to)\s*\d+\b/.test(t) && /\b(only|keep|chorus|melody)\b/.test(t)) {
+  if (/\bbars?\s+\d+\s*(?:–|-|to)\s*\d+\b/.test(t)) {
+    return true;
+  }
+  if (/\barpegg(?:io|iated)|ostinato|accompaniment|\bpattern\b/.test(t)) {
+    return true;
+  }
+  if (/\bexisting\b/.test(t) && /\b(add|make)\b/.test(t)) {
     return true;
   }
   return false;
