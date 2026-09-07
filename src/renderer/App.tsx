@@ -23,6 +23,7 @@ import { SignInScreen } from '@/components/auth/SignInScreen';
 import { LibraryPanel } from '@/components/LibraryPanel';
 import { MissingAssetsModal } from '@/components/project/MissingAssetsModal';
 import { ProjectBrowserModal } from '@/components/ProjectBrowser';
+import { SaveOnExitModal } from '@/components/SaveOnExitModal';
 import { VersionHistoryModal } from '@/components/project/VersionHistoryModal';
 import { ExportDialog } from '@/components/ExportDialog';
 import { ChordAssistantPanel } from '@/components/ChordAssistantPanel';
@@ -132,6 +133,8 @@ export default function App() {
   const isInitializing = useAppStore((state) => state.isInitializing);
   const isLoading = useAppStore((state) => state.isLoading);
   const isSaving = useAppStore((state) => state.isSaving);
+  const isDirty = useAppStore((state) => state.isDirty);
+  const saveCurrentProject = useAppStore((state) => state.saveCurrentProject);
   const messages = useAppStore((state) => state.messages);
   const regenerateLastPrompt = useAppStore((state) => state.regenerateLastPrompt);
   const runProjectAction = useAppStore((state) => state.runProjectAction);
@@ -188,6 +191,9 @@ export default function App() {
   const isLibraryOpen = useLibraryStore((s) => s.isLibraryOpen);
   const setProjectBrowserOpen = useLibraryStore((s) => s.setProjectBrowserOpen);
   const isProjectBrowserOpen = useLibraryStore((s) => s.isProjectBrowserOpen);
+  const [exitPrompt, setExitPrompt] = useState<{ quit: boolean } | null>(null);
+  const isDirtyRef = useRef(isDirty);
+  isDirtyRef.current = isDirty;
   const loadRecentProjects = useLibraryStore((s) => s.loadRecentProjects);
   const playbackLoop = useTimelineStore((s) => s.playbackLoop);
   const isAuthenticated = useAppStore((state) => state.isAuthenticated);
@@ -835,6 +841,20 @@ export default function App() {
   useEffect(() => subscribeToMenu(), [subscribeToMenu]);
 
   useEffect(() => {
+    const api = getDesktopApi();
+    if (!hasElectronBridge() || !api.app.onCloseRequest) {
+      return undefined;
+    }
+    return api.app.onCloseRequest((quit) => {
+      if (!isDirtyRef.current) {
+        void api.app.confirmClose?.(quit);
+        return;
+      }
+      setExitPrompt({ quit });
+    });
+  }, []);
+
+  useEffect(() => {
     return getDesktopApi().menu.onAction((action) => {
       if (action === 'app:settings') {
         setSettingsOpen(true);
@@ -1285,10 +1305,44 @@ export default function App() {
       {isProjectBrowserOpen && (
         <ProjectBrowserModal
           onClose={() => setProjectBrowserOpen(false)}
-          onNewProject={() => void runProjectAction('project:new')}
-          onOpenProject={() => void runProjectAction('project:open')}
+          onNewProject={async () => {
+            const created = await runProjectAction('project:new');
+            if (created) {
+              setProjectBrowserOpen(false);
+            }
+          }}
+          onOpenProject={async () => {
+            const opened = await runProjectAction('project:open');
+            if (opened) {
+              setProjectBrowserOpen(false);
+            }
+          }}
         />
       )}
+
+      {exitPrompt ? (
+        <SaveOnExitModal
+          saving={isSaving}
+          onCancel={() => setExitPrompt(null)}
+          onDiscard={() => {
+            const quit = exitPrompt.quit;
+            setExitPrompt(null);
+            void getDesktopApi().app.confirmClose?.(quit);
+          }}
+          onSave={() => {
+            void (async () => {
+              const saved = await saveCurrentProject();
+              if (!saved) {
+                useToastStore.getState().pushToast('Save failed. The app will stay open.');
+                return;
+              }
+              const quit = exitPrompt.quit;
+              setExitPrompt(null);
+              void getDesktopApi().app.confirmClose?.(quit);
+            })();
+          }}
+        />
+      ) : null}
 
       {missingAssets && missingAssets.length > 0 && currentProject?.filePath ? (
         <MissingAssetsModal
