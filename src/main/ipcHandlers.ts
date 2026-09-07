@@ -22,6 +22,7 @@ import {
   type MidiCopilotSettings,
   type ProjectFoundationGenerateRequest,
   type ProjectFoundationGenerateResult,
+  type LyriaGenerateRequest,
   type MusicProject,
   type ProjectMeta,
   type WebSearchResponse,
@@ -105,6 +106,8 @@ import {
   writeAutosaveCopy
 } from '../services/projectService';
 import { runRemixPipeline } from './remixPipeline';
+import { runLyriaGeneration } from '../services/lyria/lyriaGenerationService';
+import { LyriaError } from '../services/lyria/lyriaClient';
 import {
   applyPreferencesPatch,
   mergeUserPreferences,
@@ -977,6 +980,7 @@ export function registerIpcHandlers(browserWindow: BrowserWindow): void {
   ipcMain.removeHandler(IPC_CHANNELS.projectRestoreAutosave);
   ipcMain.removeHandler(IPC_CHANNELS.midiCopilotPredict);
   ipcMain.removeHandler(IPC_CHANNELS.projectFoundationGenerate);
+  ipcMain.removeHandler(IPC_CHANNELS.aiLyriaGenerate);
   ipcMain.removeHandler(IPC_CHANNELS.featuresGetMidiCopilot);
   ipcMain.removeHandler(IPC_CHANNELS.featuresSetMidiCopilot);
   ipcMain.removeHandler(IPC_CHANNELS.preferencesGet);
@@ -1201,6 +1205,17 @@ export function registerIpcHandlers(browserWindow: BrowserWindow): void {
     }
   );
 
+  ipcMain.handle(IPC_CHANNELS.aiLyriaGenerate, async (_event, request: LyriaGenerateRequest) => {
+    try {
+      const result = await runLyriaGeneration(request);
+      return ok(result, 'Lyria generated audio.');
+    } catch (error) {
+      const message =
+        error instanceof LyriaError ? error.message : 'Unable to generate with Lyria.';
+      return failure(null, error, message);
+    }
+  });
+
   ipcMain.handle(IPC_CHANNELS.featuresGetMidiCopilot, async () => {
     const feats = getMelodexSettingsStore().get('features');
     return { ...DEFAULT_MIDI_COPILOT, ...feats?.midiCopilot };
@@ -1233,7 +1248,8 @@ export function registerIpcHandlers(browserWindow: BrowserWindow): void {
   ipcMain.handle(IPC_CHANNELS.aiProviderStatus, async () => ({
     gemini: Boolean(process.env.GEMINI_API_KEY?.trim()),
     openai: Boolean(process.env.OPENAI_API_KEY?.trim() || process.env.EXPLABS_API_KEY?.trim()),
-    anthropic: Boolean(process.env.ANTHROPIC_API_KEY?.trim())
+    anthropic: Boolean(process.env.ANTHROPIC_API_KEY?.trim()),
+    lyria: Boolean(process.env.GEMINI_API_KEY?.trim())
   }));
 
   ipcMain.handle(IPC_CHANNELS.exportGetRememberedDirectory, async () => {
