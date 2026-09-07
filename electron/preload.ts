@@ -85,7 +85,17 @@ const bridge: ElectronBridge = {
       });
 
       return new Uint8Array(file);
-    }
+    },
+    onCloseRequest: (listener: (quit: boolean) => void) => {
+      const handler = (_event: Electron.IpcRendererEvent, quit: boolean) => {
+        listener(Boolean(quit));
+      };
+      ipcRenderer.on(IPC_CHANNELS.appCloseRequest, handler);
+      return () => {
+        ipcRenderer.removeListener(IPC_CHANNELS.appCloseRequest, handler);
+      };
+    },
+    confirmClose: (quit: boolean) => ipcRenderer.invoke(IPC_CHANNELS.appConfirmClose, quit) as Promise<void>
   },
   dialog: {
     openDirectory: (defaultPath?: string | null) =>

@@ -1192,6 +1192,47 @@ export async function createNewProject(
   });
 }
 
+export function ensureMusicprojPath(filePath: string): string {
+  const trimmed = filePath.trim();
+  if (trimmed.toLowerCase().endsWith('.musicproj')) {
+    return trimmed;
+  }
+  return `${trimmed}.musicproj`;
+}
+
+export function musicprojStem(filePath: string): string {
+  const base = basename(ensureMusicprojPath(filePath));
+  const lower = base.toLowerCase();
+  if (!lower.endsWith('.musicproj')) {
+    return base.trim();
+  }
+  return base.slice(0, -'.musicproj'.length).trim();
+}
+
+export async function createAndSaveNewProject(
+  filePath: string,
+  options?: {
+    bpm?: number;
+    key?: string;
+    timeSignature?: string;
+  }
+): Promise<MusicProject> {
+  const targetPath = ensureMusicprojPath(filePath);
+  const name = musicprojStem(targetPath);
+  if (!name) {
+    throw new Error('Project name cannot be empty.');
+  }
+  const created = await createNewProject(
+    name,
+    options?.bpm,
+    options?.key,
+    options?.timeSignature
+  );
+  const withPath: MusicProject = { ...created, name, filePath: targetPath };
+  await saveProject(withPath, targetPath, { appendHistorySnapshot: false });
+  return loadProject(targetPath);
+}
+
 export async function exportStems(_project: MusicProject): Promise<void> {
   return Promise.resolve();
 }

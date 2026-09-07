@@ -1,4 +1,4 @@
-import { Menu, type BrowserWindow, type MenuItemConstructorOptions } from 'electron';
+import { app, Menu, type BrowserWindow, type MenuItemConstructorOptions } from 'electron';
 
 import { IPC_CHANNELS, type MenuAction } from '../common/types';
 
@@ -24,7 +24,13 @@ export function createAppMenu(getWindow: () => BrowserWindow | null): void {
                 click: () => dispatchMenuAction('app:settings', getWindow())
               },
               { type: 'separator' },
-              { role: 'quit' }
+              {
+                label: 'Quit Melodex Studio',
+                accelerator: 'CmdOrCtrl+Q',
+                click: () => {
+                  app.quit();
+                }
+              }
             ]
           } satisfies MenuItemConstructorOptions
         ]
@@ -64,6 +70,13 @@ export function createAppMenu(getWindow: () => BrowserWindow | null): void {
                 label: 'Settings…',
                 accelerator: 'CmdOrCtrl+,',
                 click: () => dispatchMenuAction('app:settings', getWindow())
+              },
+              { type: 'separator' },
+              {
+                label: 'Exit',
+                click: () => {
+                  app.quit();
+                }
               }
             ] satisfies MenuItemConstructorOptions[])
           : [])

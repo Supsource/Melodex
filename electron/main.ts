@@ -16,6 +16,7 @@ import {
 import { runtimeControlApiUrl } from '../src/main/services/controlPlaneClient';
 import { fetchEntitlements } from '../src/main/services/entitlementsManager';
 import { createAppMenu } from '../src/main/menu';
+import { attachWindowCloseGuard, registerAppCloseIpc, registerBeforeQuitGuard } from '../src/main/appCloseGuard';
 import { registerExportFileHandler, registerExportFfmpegJobHandler, configureExportService } from '../src/services/exportService';
 
 const envPath = app.isPackaged
@@ -123,6 +124,8 @@ function createMainWindow(): BrowserWindow {
     void window.loadFile(RENDERER_INDEX_PATH);
   }
 
+  attachWindowCloseGuard(window);
+
   return window;
 }
 
@@ -167,6 +170,8 @@ async function bootstrap(): Promise<void> {
 
   mainWindow = createMainWindow();
   registerIpcHandlers(mainWindow);
+  registerAppCloseIpc();
+  registerBeforeQuitGuard();
   createAppMenu(() => mainWindow);
 
   while (pendingMelodexUrls.length > 0) {
