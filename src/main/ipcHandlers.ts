@@ -87,12 +87,16 @@ import {
   addRecentProject,
   attachThumbnailToRecent,
   loadRecentProjects,
+  RecentProjectOpenError,
   removeRecentProject,
+  resolveRecentProjectPath,
   saveThumbnailBuffer
 } from './recentProjects';
 import {
   autosavePathForProject,
-  createNewProject,
+  createAndSaveNewProject,
+  ensureMusicprojPath,
+  musicprojStem,
   loadProject,
   readHistorySnapshot,
   relinkAudioAsset,
@@ -306,30 +310,44 @@ function failure<T>(data: T, error: unknown, message: string): IpcResult<T> {
   };
 }
 
-async function handleNewProject(): Promise<IpcResult<MusicProject | null>> {
-  console.log('[IPC] handleNewProject called');
+function recentMetaFromProject(project: MusicProject): ProjectMeta {
+  return {
+    id: project.id,
+    name: project.name,
+    bpm: project.bpm,
+    key: project.key,
+    durationBars: project.durationBars ?? 16,
+    lastOpenedAt: new Date().toISOString(),
+    filePath: project.filePath
+  };
+}
+
+async function handleNewProject(browserWindow: BrowserWindow): Promise<IpcResult<MusicProject | null>> {
   try {
     const prefs = mergeUserPreferences(getMelodexSettingsStore().get('preferences'));
-    currentProject = await createNewProject(
-      'Untitled Project',
-      prefs.newProject.bpm,
-      prefs.newProject.key,
-      prefs.newProject.timeSignature
-    );
-    console.log('[IPC] handleNewProject created project:', { id: currentProject?.id, name: currentProject?.name, tracks: currentProject?.tracks?.length ?? 0 });
-    if (currentProject) {
-      const projectMeta: ProjectMeta = {
-        id: currentProject.id,
-        name: currentProject.name,
-        bpm: currentProject.bpm,
-        key: currentProject.key,
-        durationBars: currentProject.durationBars ?? 16,
-        lastOpenedAt: new Date().toISOString(),
-        filePath: currentProject.filePath,
-        projectData: JSON.stringify(currentProject)
-      };
-      await addRecentProject(projectMeta);
+    const result = await dialog.showSaveDialog(browserWindow, {
+      title: 'New Project',
+      defaultPath: join(app.getPath('documents'), 'Untitled Project.musicproj'),
+      filters: [
+        {
+          name: 'Melodex Studio Project',
+          extensions: ['musicproj']
+        }
+      ]
+    });
+    if (result.canceled || !result.filePath) {
+      return cancelled(null, 'New project was cancelled.');
     }
+    const targetPath = ensureMusicprojPath(result.filePath);
+    if (!musicprojStem(targetPath)) {
+      return failure(null, null, 'Project name cannot be empty.');
+    }
+    currentProject = await createAndSaveNewProject(targetPath, {
+      bpm: prefs.newProject.bpm,
+      key: prefs.newProject.key,
+      timeSignature: prefs.newProject.timeSignature
+    });
+    await addRecentProject(recentMetaFromProject(currentProject));
     return ok(currentProject, 'Ready.');
   } catch (error) {
     return failure(null, error, 'Unable to create a new project.');
@@ -362,17 +380,7 @@ async function handleOpenProject(browserWindow: BrowserWindow): Promise<IpcResul
     currentProject = await loadProject(selectedPath);
 
     if (currentProject) {
-      const projectMeta: ProjectMeta = {
-        id: currentProject.id,
-        name: currentProject.name,
-        bpm: currentProject.bpm,
-        key: currentProject.key,
-        durationBars: currentProject.durationBars ?? 16,
-        lastOpenedAt: new Date().toISOString(),
-        filePath: currentProject.filePath,
-        projectData: JSON.stringify(currentProject)
-      };
-      await addRecentProject(projectMeta);
+      await addRecentProject(recentMetaFromProject(currentProject));
     }
 
     emitMissingAssetsIfAny(browserWindow, currentProject);
@@ -391,6 +399,10 @@ async function handleOpenProjectPath(
     return cancelled(currentProject, 'No file path provided.');
   }
 
+  if (!existsSync(filePath)) {
+    return failure(null, null, 'Project file not found.');
+  }
+
   try {
     currentProject = await loadProject(filePath);
 
@@ -398,16 +410,7 @@ async function handleOpenProjectPath(
       return cancelled(currentProject, 'Unable to load project from path.');
     }
 
-    const projectMeta: ProjectMeta = {
-      id: currentProject.id,
-      name: currentProject.name,
-      bpm: currentProject.bpm,
-      key: currentProject.key,
-      durationBars: currentProject.durationBars ?? 16,
-      lastOpenedAt: new Date().toISOString(),
-      filePath: currentProject.filePath
-    };
-    await addRecentProject(projectMeta);
+    await addRecentProject(recentMetaFromProject(currentProject));
 
     emitMissingAssetsIfAny(browserWindow, currentProject);
 
@@ -477,16 +480,7 @@ async function handleSaveProject(
       key: currentProject.key
     });
 
-    const projectMeta: ProjectMeta = {
-      id: currentProject.id,
-      name: currentProject.name,
-      bpm: currentProject.bpm,
-      key: currentProject.key,
-      durationBars: currentProject.durationBars ?? 16,
-      lastOpenedAt: new Date().toISOString(),
-      filePath: currentProject.filePath
-    };
-    await addRecentProject(projectMeta);
+    await addRecentProject(recentMetaFromProject(currentProject));
 
     return ok(currentProject, `Saved ${currentProject.name}.`);
   } catch (error) {
@@ -698,13 +692,19 @@ async function handleOpenProjectById(projectId: string): Promise<IpcResult<Music
     if (!projectMeta) {
       return failure(null, null, 'Project not found in recent projects.');
     }
-    if (!projectMeta.projectData) {
-      return failure(null, null, 'Project data not available.');
+    const filePath = resolveRecentProjectPath(projectMeta);
+    currentProject = await loadProject(filePath);
+    await addRecentProject(recentMetaFromProject(currentProject));
+    const focused = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
+    if (focused) {
+      emitMissingAssetsIfAny(focused, currentProject);
     }
-    const project = JSON.parse(projectMeta.projectData) as MusicProject;
-    return ok(project, 'Project restored from recent.');
+    return ok(currentProject, `Opened ${currentProject.name}.`);
   } catch (error) {
-    return failure(null, error, 'Unable to restore project.');
+    const message = error instanceof RecentProjectOpenError
+      ? error.message
+      : 'Unable to open the project.';
+    return failure(null, error, message);
   }
 }
 
@@ -1027,7 +1027,10 @@ export function registerIpcHandlers(browserWindow: BrowserWindow): void {
     return picked.filePaths[0] ?? null;
   });
 
-  ipcMain.handle(IPC_CHANNELS.projectNew, async () => handleNewProject());
+  ipcMain.handle(IPC_CHANNELS.projectNew, async (event) => {
+    const parent = BrowserWindow.fromWebContents(event.sender) ?? browserWindow;
+    return handleNewProject(parent);
+  });
   ipcMain.handle(IPC_CHANNELS.projectOpen, async () => handleOpenProject(browserWindow));
   ipcMain.handle(IPC_CHANNELS.projectSave, async (_event, project: MusicProject | null) =>
     handleSaveProject(browserWindow, project)
