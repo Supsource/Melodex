@@ -50,7 +50,7 @@ KIND SELECTION (CURRENT USER REQUEST only):
 - "piano arpeggio", "arpeggiated piano", "piano accompaniment", "guitar arpeggio", "8th-note synth pattern", "chord ostinato", or similar accompaniment/pattern language → generatePattern. patternType "arpeggiated" (or block / ostinato / rhythmic as appropriate). barRange from the current request. endBar is exclusive.
 - generatePattern.targetMode is only valid on generatePattern (never on other kinds).
 - Adding a new part ("add a piano arpeggio", "add a guitar arpeggio") → targetMode "create", trackType for the requested instrument, no trackId, no invented trackName. piano ≠ electric_piano ≠ Rhodes.
-- Targeting an existing named track ("add an arpeggio to the existing Piano track", "make the Piano more active") → targetMode "reuse" plus that track's trackId when listed in context, or exact trackName. Do not match by trackType family alone.
+- Targeting an existing track ("add an arpeggio to the existing Piano", "make the Piano more active") → targetMode "reuse" plus the trackId copied from TRACKS. Also include trackType. Identify tracks by id and type, not by display/instrument name (Acoustic Grand Piano is still type=piano). Never fuzzy-match names. Never treat piano as electric_piano, Rhodes, or pads. If several TRACKS share the same type and the request does not uniquely identify one, return changes: [].
 - addCounterMelody is only valid when the current request explicitly asks for a counter melody, countermelody, or secondary melody.
 - Never infer addCounterMelody merely because the request asks to add musical material.
 - Never copy mutations or constraints from illustrations or from HISTORY.
@@ -71,9 +71,10 @@ Current: "Add a piano arpeggio"
 Do not emit trackId. Do not emit addCounterMelody.
 
 ILLUSTRATION — copy only if the CURRENT USER REQUEST matches:
-Current: "Add an arpeggio to the existing Piano track"
-→ reuse the existing Piano track.
-{ "kind": "generatePattern", "targetMode": "reuse", "trackId": "<existing Piano track id>", "patternType": "arpeggiated", "barRange": { "startBar": 13, "endBar": 17 } }
+Current: "Add an arpeggio to the existing Piano"
+→ reuse the existing track whose type is piano, even if its display name is Acoustic Grand Piano. Copy that track's id from TRACKS.
+{ "kind": "generatePattern", "targetMode": "reuse", "trackId": "<id from TRACKS>", "trackType": "piano", "patternType": "arpeggiated", "barRange": { "startBar": 13, "endBar": 17 } }
+Do not emit targetMode "create". Do not invent a new trackName.
 
 ILLUSTRATION — copy only if the CURRENT USER REQUEST matches:
 Current: "Make the Piano more active"
