@@ -33,6 +33,8 @@ export const IPC_CHANNELS = {
   projectRemoveRecent: 'project:remove-recent',
   projectOpenPath: 'project:open-path',
   projectOpenById: 'project:open-by-id',
+  appCloseRequest: 'app:close-request',
+  appConfirmClose: 'app:confirm-close',
   projectAssetsMissing: 'project:assets-missing',
   projectRelinkAsset: 'project:relink-asset',
   projectListHistory: 'project:list-history',
@@ -921,6 +923,8 @@ export interface DesktopBridge {
   app: {
     getInfo: () => Promise<AppInfo>;
     readAssetFile?: (relativePath: string) => Promise<Uint8Array>;
+    onCloseRequest?: (listener: (quit: boolean) => void) => () => void;
+    confirmClose?: (quit: boolean) => Promise<void>;
   };
   dialog?: {
     openDirectory: (defaultPath?: string | null) => Promise<string | null>;
