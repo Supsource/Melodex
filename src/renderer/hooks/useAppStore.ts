@@ -25,6 +25,7 @@ import type {
   JsonValue,
   MenuAction,
   MidiClip,
+  MidiNoteEvent,
   MidiCopilotSettings,
   MissingAssetRef,
   MusicAction,
@@ -92,6 +93,95 @@ import type { EditPreview, MusicalEditProposal } from '../../music-ops/types';
 function stripTrackMixerFields(track: Track): Omit<Track, 'volume' | 'pan' | 'muted' | 'solo' | 'color'> {
   const { volume: _v, pan: _p, muted: _m, solo: _s, color: _c, ...rest } = track;
   return rest;
+}
+
+function notesCoreEqual(left: MidiNoteEvent[] | undefined, right: MidiNoteEvent[] | undefined): boolean {
+  const a = left ?? [];
+  const b = right ?? [];
+  if (a.length !== b.length) {
+    return false;
+  }
+  for (let i = 0; i < a.length; i += 1) {
+    const x = a[i]!;
+    const y = b[i]!;
+    if (
+      x.id !== y.id ||
+      x.pitch !== y.pitch ||
+      x.startTick !== y.startTick ||
+      x.durationTicks !== y.durationTicks ||
+      x.velocity !== y.velocity ||
+      x.channel !== y.channel
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function projectsDifferForPersist(prev: MusicProject, next: MusicProject): boolean {
+  if (
+    prev.bpm !== next.bpm ||
+    prev.key !== next.key ||
+    prev.timeSignature !== next.timeSignature ||
+    prev.tracks.length !== next.tracks.length ||
+    (prev.patterns?.length ?? 0) !== (next.patterns?.length ?? 0)
+  ) {
+    return true;
+  }
+  for (let i = 0; i < prev.tracks.length; i += 1) {
+    const a = prev.tracks[i]!;
+    const b = next.tracks[i]!;
+    if (
+      a.id !== b.id ||
+      a.volume !== b.volume ||
+      a.pan !== b.pan ||
+      a.muted !== b.muted ||
+      a.solo !== b.solo ||
+      a.instrumentId !== b.instrumentId ||
+      a.type !== b.type
+    ) {
+      return true;
+    }
+    const aClips = a.midiData?.clips ?? [];
+    const bClips = b.midiData?.clips ?? [];
+    if (aClips.length !== bClips.length) {
+      return true;
+    }
+    for (let c = 0; c < aClips.length; c += 1) {
+      const ca = aClips[c]!;
+      const cb = bClips[c]!;
+      if (
+        ca.id !== cb.id ||
+        ca.startBar !== cb.startBar ||
+        ca.lengthBars !== cb.lengthBars ||
+        ca.patternRef !== cb.patternRef ||
+        !notesCoreEqual(ca.notes, cb.notes)
+      ) {
+        return true;
+      }
+    }
+  }
+  const aPat = prev.patterns ?? [];
+  const bPat = next.patterns ?? [];
+  for (let i = 0; i < aPat.length; i += 1) {
+    if (aPat[i]!.id !== bPat[i]!.id || !notesCoreEqual(aPat[i]!.notes, bPat[i]!.notes)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+let keepVoicesTimer: ReturnType<typeof setTimeout> | null = null;
+const KEEP_VOICES_DEBOUNCE_MS = 24;
+
+function scheduleKeepVoicesReschedule(): void {
+  if (keepVoicesTimer !== null) {
+    clearTimeout(keepVoicesTimer);
+  }
+  keepVoicesTimer = setTimeout(() => {
+    keepVoicesTimer = null;
+    void audioEngine.rescheduleNotesKeepVoices();
+  }, KEEP_VOICES_DEBOUNCE_MS);
 }
 
 function isMixerOnlyProjectChange(prev: MusicProject, next: MusicProject): boolean {
@@ -2233,7 +2323,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const baseProject = normalizeProjectClips(project) ?? project;
     const nextDraft = updater(baseProject);
     const updatedProject = normalizeProjectClips(nextDraft) ?? nextDraft;
-    const projectChanged = JSON.stringify(updatedProject) !== JSON.stringify(baseProject);
+    const projectChanged = projectsDifferForPersist(baseProject, updatedProject);
 
     if (!projectChanged) {
       return false;
@@ -2264,7 +2354,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (mixerOnly) {
       audioEngine.syncTrackMixerFromProject(nextProject);
     } else if (options?.keepVoicesReschedule && audioReady) {
-      await audioEngine.rescheduleNotesKeepVoices();
+      scheduleKeepVoicesReschedule();
     } else {
       await reloadAudio(nextProject);
     }
