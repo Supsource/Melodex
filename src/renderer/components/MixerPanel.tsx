@@ -3,10 +3,17 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { defaultAuxBuses } from '@common/mixerSends';
 import { defaultKickSidechain } from '@common/sidechain';
 import { gainToDb } from '@common/audioRender';
+import { getGenreLoudnessTarget } from '@common/exportLufs';
 import type { Track } from '@common/types';
 import { EffectChainPopover } from '@/components/EffectChainPopover';
 import { useAppStore } from '@/hooks/useAppStore';
 import { audioEngine } from '@/services/audioEngine';
+import { getMasterBus } from '@/audio/masterBus';
+import {
+  MASTER_REFERENCE_LIST,
+  applyMasterReference,
+  type MasterReferenceId
+} from '@/audio/masterReferences';
 
 function rmsDb(an: AnalyserNode | undefined): number {
   if (!an) return -96;
@@ -285,10 +292,45 @@ function ChannelStrip({
   );
 }
 
+function MasterLufsReadout({ targetLufs }: { targetLufs: number }) {
+  const [lufs, setLufs] = useState<number>(-70);
+  useEffect(() => {
+    const bus = getMasterBus();
+    let raf = 0;
+    let last = 0;
+    const tick = (now: number) => {
+      if (now - last >= 200) {
+        last = now;
+        try {
+          setLufs(typeof bus.readLufs === 'function' ? bus.readLufs() : -70);
+        } catch {
+          setLufs(-70);
+        }
+      }
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, []);
+  const delta = lufs - targetLufs;
+  const color = Math.abs(delta) < 1.5 ? '#4ade80' : Math.abs(delta) < 3 ? '#facc15' : '#f87171';
+  return (
+    <span className="tabular-nums text-[9px]" style={{ color }}>
+      {lufs > -60 ? lufs.toFixed(1) : '—'} / target {targetLufs}
+    </span>
+  );
+}
+
 export function MixerPanel() {
   const currentProject = useAppStore((s) => s.currentProject);
   const tracks = currentProject?.tracks ?? [];
   const [mixGen, setMixGen] = useState(0);
+  const style =
+    typeof currentProject?.metadata?.style === 'string'
+      ? (currentProject.metadata.style as string)
+      : undefined;
+  const [reference, setReference] = useState<MasterReferenceId>('reference_flat');
+  const targetLufs = getGenreLoudnessTarget(style).integratedLufs;
 
   useEffect(() => {
     audioEngine.ensureMasterMeters();
@@ -296,6 +338,10 @@ export function MixerPanel() {
 
   useEffect(() => {
     return audioEngine.subscribe(() => setMixGen((g) => g + 1));
+  }, []);
+
+  useEffect(() => {
+    applyMasterReference(getMasterBus(), 'reference_flat');
   }, []);
 
   void mixGen;
@@ -324,6 +370,21 @@ export function MixerPanel() {
           >
             SC kick
           </button>
+          <select
+            value={reference}
+            onChange={(e) => {
+              const next = e.target.value as MasterReferenceId;
+              setReference(next);
+              applyMasterReference(getMasterBus(), next);
+            }}
+            className="rounded border border-white/10 bg-transparent px-1 py-0.5 text-[9px] text-foreground/70 hover:bg-white/[0.06]"
+            title="Master reference preset"
+          >
+            {MASTER_REFERENCE_LIST.map((preset) => (
+              <option key={preset.id} value={preset.id}>{preset.label}</option>
+            ))}
+          </select>
+          <MasterLufsReadout targetLufs={targetLufs} />
           <span className="text-[9px] text-foreground/40">M — toggle</span>
         </div>
       </div>
