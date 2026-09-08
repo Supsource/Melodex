@@ -5,54 +5,69 @@ import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { defineConfig, type Plugin, type UserConfig } from 'vite';
 
-const VIRTUAL_WORKLET_ID = '\0bundled-worklet.js';
+const WORKLET_MODULES: Record<string, { virtual: string; input: string; injectSpessasynth?: boolean }> = {
+  'bundled-worklet.js': {
+    virtual: '\0bundled-worklet.js',
+    input: resolve(__dirname, 'src/renderer/audio/spessasynth-worklet.js'),
+    injectSpessasynth: true
+  },
+  'bundled-sfz-worklet.js': {
+    virtual: '\0bundled-sfz-worklet.js',
+    input: resolve(__dirname, 'src/renderer/audio/sfz-worklet.js')
+  }
+};
 
 function audioWorkletPlugin(): Plugin {
-  let bundledCode: string | null = null;
+  const bundledCode = new Map<string, string>();
 
   return {
     name: 'audio-worklet-bundler',
     enforce: 'pre' as const,
     resolveId(id: string) {
-      if (id === VIRTUAL_WORKLET_ID || id === 'bundled-worklet.js') {
-        return VIRTUAL_WORKLET_ID;
+      const entry = WORKLET_MODULES[id];
+      if (entry) {
+        return entry.virtual;
       }
       return null;
     },
     async load(id: string) {
-      if (id !== VIRTUAL_WORKLET_ID) {
+      const entry = Object.values(WORKLET_MODULES).find((item) => item.virtual === id);
+      if (!entry) {
         return null;
       }
 
-      if (bundledCode) {
-        return bundledCode;
+      const cached = bundledCode.get(id);
+      if (cached) {
+        return cached;
       }
 
       try {
         const rollup = await import('rollup');
-        const spessasynthCorePath = resolve(__dirname, 'node_modules/spessasynth_core/dist/index.js');
-        const spessasynthCoreCode = readFileSync(spessasynthCorePath, 'utf-8');
-
-        const virtualSpessasynthCore = {
-          name: 'virtual-spessasynth-core',
-          resolveId(source: string) {
-            if (source === 'spessasynth_core') {
-              return '\0spessasynth_core';
-            }
-            return null;
-          },
-          load(id: string) {
-            if (id !== '\0spessasynth_core') {
+        const plugins = [];
+        if (entry.injectSpessasynth) {
+          const spessasynthCorePath = resolve(__dirname, 'node_modules/spessasynth_core/dist/index.js');
+          const spessasynthCoreCode = readFileSync(spessasynthCorePath, 'utf-8');
+          plugins.push({
+            name: 'virtual-spessasynth-core',
+            resolveId(source: string) {
+              if (source === 'spessasynth_core') {
+                return '\0spessasynth_core';
+              }
               return null;
+            },
+            load(moduleId: string) {
+              if (moduleId !== '\0spessasynth_core') {
+                return null;
+              }
+              return spessasynthCoreCode;
             }
-            return spessasynthCoreCode;
-          }
-        };
+          });
+        }
 
         const build = await rollup.rollup({
-          input: resolve(__dirname, 'src/renderer/audio/spessasynth-worklet.js'),
+          input: entry.input,
           external: [],
-          plugins: [virtualSpessasynthCore]
+          plugins
         });
 
         const { output } = await build.generate({
@@ -62,12 +77,10 @@ function audioWorkletPlugin(): Plugin {
         await build.close();
 
         const firstOutput = output[0];
-        if ('code' in firstOutput) {
-          bundledCode = firstOutput.code;
-        } else {
-          bundledCode = '';
-        }
-        return `export default ${JSON.stringify(bundledCode)};`;
+        const code = 'code' in firstOutput ? firstOutput.code : '';
+        const moduleSource = `export default ${JSON.stringify(code)};`;
+        bundledCode.set(id, moduleSource);
+        return moduleSource;
       } catch (error) {
         console.error('[Worklet Plugin] Failed to bundle worklet:', error);
         return null;
