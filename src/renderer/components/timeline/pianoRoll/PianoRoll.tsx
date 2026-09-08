@@ -22,9 +22,9 @@ import {
   tickToBars,
   tickToX
 } from '@common/midiViewLayout';
-import { getClipLength, getClipStartBar } from '@common/project';
+import { getClipLength } from '@common/project';
 import { isMidiNoteAudibleInClip, clipLocalPlayheadBar } from '@common/midiSchedule';
-import { healMidiNoteTimingForClip, splitMidiNoteAtTick, ticksToBars } from '@common/clips';
+import { healMidiNoteTimingForClip, splitMidiNoteAtTick, attachNoteBarTimesFromTicks } from '@common/clips';
 import { resolveClipNotes } from '@common/patterns';
 import { formatBbt } from '@common/timeCoordinates';
 import {
@@ -77,9 +77,15 @@ function isNaturalWhiteKeyPitch(pitch: number): boolean {
   return [0, 2, 4, 5, 7, 9, 11].includes(((pitch % 12) + 12) % 12);
 }
 
-function clipWorkingNotes(clip: MidiClip, project: ReturnType<typeof useAppStore.getState>['currentProject']): MidiNoteEvent[] {
+function notesFingerprint(notes: MidiNoteEvent[]): string {
+  return notes
+    .map((n) => `${n.id}:${n.pitch}:${n.startTick}:${n.durationTicks}:${n.velocity}`)
+    .join('|');
+}
+
+function clipWorkingNotes(clip: MidiClip, project: ReturnType<typeof useAppStore.getState>['currentProject'], beatsPerBar = 4): MidiNoteEvent[] {
   return filterValidNotes(resolveClipNotes(clip, project))
-    .map((n) => healMidiNoteTimingForClip(n, clip))
+    .map((n) => healMidiNoteTimingForClip(n, clip, beatsPerBar))
     .filter((note) => isMidiNoteAudibleInClip(clip, note));
 }
 
@@ -126,6 +132,8 @@ export const PianoRoll = memo(function PianoRoll({
   const [selectedNoteIds, setSelectedNoteIds] = useState<string[]>([]);
   const [hoveredNoteId, setHoveredNoteId] = useState<string | null>(null);
   const [draftNotes, setDraftNotes] = useState<MidiNoteEvent[] | null>(null);
+  const draftNotesRef = useRef<MidiNoteEvent[] | null>(null);
+  draftNotesRef.current = draftNotes;
   const [marquee, setMarquee] = useState<MarqueeRect | null>(null);
   const [velocityLive, setVelocityLive] = useState<{ id: string; v: number; x: number; y: number } | null>(null);
   const editorTool = useTimelineStore((s) => s.editorTool);
@@ -135,7 +143,19 @@ export const PianoRoll = memo(function PianoRoll({
   const clipLen = getClipLength(clip);
   const widthPx = useMemo(() => clipLen * pixelsPerBar, [clipLen, pixelsPerBar]);
   const heightPx = PIANO_KEY_ROWS.length * rowHeight;
-  const committedNotes = useMemo(() => clipWorkingNotes(clip, project), [clip, project]);
+  const committedNotes = useMemo(
+    () => clipWorkingNotes(clip, project, beatsPerBar),
+    [beatsPerBar, clip, project]
+  );
+
+  useEffect(() => {
+    if (!draftNotes) {
+      return;
+    }
+    if (notesFingerprint(committedNotes) === notesFingerprint(draftNotes)) {
+      setDraftNotes(null);
+    }
+  }, [committedNotes, draftNotes]);
   const workingNotes = draftNotes ?? committedNotes;
   const visibleNotes = useMemo(
     () => [...workingNotes].sort((a, b) => a.startTick - b.startTick || a.pitch - b.pitch),
@@ -201,21 +221,22 @@ export const PianoRoll = memo(function PianoRoll({
   const commitNotes = useCallback(
     (notes: MidiNoteEvent[], historyLabel: string) => {
       clearGhostNotes();
-      setDraftNotes(null);
-      const t0 = getClipStartBar(clip) - 1;
-      const synced = notes.map((n) => ({
-        ...n,
-        time: t0 + ticksToBars(n.startTick),
-        duration: ticksToBars(n.durationTicks)
-      }));
+      const next = notes.filter((n) => n.id !== '_draw');
+      setDraftNotes(next);
+      const synced = next.map((n) => attachNoteBarTimesFromTicks(n, clip, beatsPerBar));
       void onUpdateNotes(synced, { historyLabel });
     },
-    [clearGhostNotes, clip, onUpdateNotes]
+    [beatsPerBar, clearGhostNotes, clip, onUpdateNotes]
   );
 
   const sourceNotes = useCallback((): MidiNoteEvent[] => {
-    return filterValidNotes(resolveClipNotes(clip, project)).map((n) => healMidiNoteTimingForClip(n, clip));
-  }, [clip, project]);
+    if (draftNotesRef.current) {
+      return draftNotesRef.current;
+    }
+    return filterValidNotes(resolveClipNotes(clip, project)).map((n) =>
+      healMidiNoteTimingForClip(n, clip, beatsPerBar)
+    );
+  }, [beatsPerBar, clip, project]);
 
   const acceptGhostNotes = useCallback(
     (notes: MidiNoteEvent[]) => {
@@ -445,7 +466,6 @@ export const PianoRoll = memo(function PianoRoll({
     const handlePointerUp = () => {
       window.removeEventListener('pointermove', handlePointerMove);
       window.removeEventListener('pointerup', handlePointerUp);
-      setDraftNotes(null);
       const changed = latest.some((n, i) => {
         const orig = base[i];
         return !orig || orig.pitch !== n.pitch || orig.startTick !== n.startTick;
@@ -503,7 +523,6 @@ export const PianoRoll = memo(function PianoRoll({
     const handlePointerUp = () => {
       window.removeEventListener('pointermove', handlePointerMove);
       window.removeEventListener('pointerup', handlePointerUp);
-      setDraftNotes(null);
       const changed = latest.some((n, i) => {
         const orig = base[i];
         return !orig || orig.startTick !== n.startTick || orig.durationTicks !== n.durationTicks;
@@ -617,7 +636,10 @@ export const PianoRoll = memo(function PianoRoll({
       return;
     }
     const b = gridEl.getBoundingClientRect();
-    const origin = { x: event.clientX - b.left, y: event.clientY - b.top };
+    const origin = {
+      x: Math.min(Math.max(0, event.clientX - b.left), Math.max(0, widthPx - 0.5)),
+      y: event.clientY - b.top
+    };
     const rawTick = pointerToStartTick(origin.x, pixelsPerBar, beatsPerBar);
     const startTick0 = Math.min(
       maxStartTick,
@@ -637,10 +659,12 @@ export const PianoRoll = memo(function PianoRoll({
         velocity: DEFAULT_VELOCITY,
         channel: midiChannel
       };
-      setDraftNotes(null);
       setSelectedNoteIds([created.id]);
       previewTrackPitch(trackId, midi0, DEFAULT_VELOCITY, 0.2);
-      commitNotes([...sourceNotes(), created], 'Create note');
+      commitNotes(
+        [...sourceNotes().filter((n) => n.id !== '_draw'), created],
+        'Create note'
+      );
     };
 
     if (event.detail > 1) {
@@ -666,7 +690,7 @@ export const PianoRoll = memo(function PianoRoll({
           velocity: DEFAULT_VELOCITY,
           channel: midiChannel
         };
-        setDraftNotes([...sourceNotes(), ghost]);
+        setDraftNotes([...sourceNotes().filter((n) => n.id !== '_draw'), ghost]);
       };
       const handleUp = (upEvent: PointerEvent) => {
         window.removeEventListener('pointermove', handleMove);
