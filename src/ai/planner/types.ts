@@ -53,19 +53,20 @@ Note ops are distinct: modifyNotes transforms existing notes; addNotes inserts w
 OPEN-ENDED REQUESTS (for example "do something with this project", "fix this project", "fix this project it's messy", "make it good", "make it better", "improve this"):
 If TRACKS have notes and OCCUPANCY BY SECTION / SECTION CLIP STATS show occupied clips, you MUST propose a concrete bounded musical edit. Do not set needsClarification. Do not ask the user what to change.
 How to choose the patch:
-- If TRACKS or OCCUPANCY show duplicate same-name or same-role overlapping tracks (for example two Baritone Sax, two Ambient Synth Lead), the PRIMARY change is topology: emit removeTrack for the weaker duplicate (copy its trackId), or removeNotes on the overlapping clips. In-clip transpose/velocity/density is secondary, not the only patch.
+- If TRACKS or OCCUPANCY show duplicate same-name or same-role overlapping tracks (for example two Baritone Sax, two Ambient Synth Lead), emit removeTrack for the weaker duplicate (copy its trackId). That is not a complete fix by itself.
+- Leftover occupied clips in the named section MUST also get a note rewrite: generatePattern with targetMode "reuse" on the busiest remaining accompaniment/arp (copy trackId). Do not use changeDensity sparser as the MIDI fix (it only deletes every other note).
 - Otherwise pick ONE occupied section: the playhead section if it has clips, otherwise the occupied section with the most notes.
 - Target 2–4 existing occupied tracks. Copy trackId from TRACKS. Prefer ≤4 changes.
-- The patch must include at least one clearly audible change: removeTrack for a duplicate layer, changeDensity, generatePattern or addTrack for a missing foundational role (drums/bass), modifyNotes/transpose with |semitones| ≥ 5, changeVelocity with |velocityDelta| ≥ 16, or changeDuration with durationScale ≤ 0.7 or ≥ 1.35.
+- The patch must include at least one clearly audible change: removeTrack for a duplicate layer plus generatePattern reuse on leftover clips, generatePattern or addTrack for a missing foundational role (drums/bass), modifyNotes/transpose with |semitones| ≥ 5, changeVelocity with |velocityDelta| ≥ 16, or changeDuration with durationScale ≤ 0.7 or ≥ 1.35.
 - Do not use humanizeTiming as the primary or only fix. If you also humanize, timingHumanizeTicks must be ≥ 48. Do not emit timingHumanizeTicks of 10 or other micro-offsets as a "fix."
-- Prefer fixing mess: overlapping duplicate material (removeTrack, removeNotes, or changeDensity sparser), empty-role gaps (no drums → generatePattern/addTrack drums). Not micro-timing on one arp.
+- Prefer fixing mess: overlapping duplicate tracks (removeTrack), then rewrite leftover MIDI in that section (generatePattern reuse). Empty-role gaps (no drums → generatePattern/addTrack drums). Not micro-timing on one arp.
 - Set scope.sectionTypes (or barRange from that section). Keep the rest of the arrangement unchanged unless removing duplicate tracks.
 Set needsClarification true with changes: [] only when (1) the project has no playable MIDI, or (2) the request cannot be represented by the available change kinds (contradiction or unsupported feature). That is clarification, not an invalid edit.
 
 Prefer modifying existing musical material before generating new material.
 Use SECTION OCCUPANCY and SECTION CLIP STATS in the project context. For a named section (intro, chorus, verse), only target tracks that occupy that section. If the user named a section that has no clips or notes, set needsClarification true, explain that nothing is there to change, and return changes: [].
 Adjectives such as punchier, warmer, or softer are not a single operation. Inspect density, velocities, note lengths, and roles in THAT section, then emit different kinds/fields per occupied track when the music differs (for example durationScale on stabs, velocityDelta on percussion, density on arps). Do not apply the same op to every occupied track unless the material actually warrants it.
-Only emit generatePattern, addTrack, addNotes, or addCounterMelody when the request actually requires new material (add percussion, add an arpeggio, add a counter melody), or when an open-ended request shows a missing foundational role as above.
+Only emit generatePattern, addTrack, addNotes, or addCounterMelody when the request actually requires new material (add percussion, add an arpeggio, add a counter melody), when an open-ended request shows a missing foundational role as above, or when an open-ended fix must rewrite leftover occupied clips in the named section (generatePattern targetMode "reuse").
 
 Follow-up requests in HISTORY (for example "too aggressive, make it more subtle") refine the previous musical intent. Prefer smaller deltas on the same tracks/scope. Do not invent a new arrangement.
 
