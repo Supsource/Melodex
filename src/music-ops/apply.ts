@@ -295,7 +295,8 @@ function applyInsertNotes(
     stripped,
     hostRange,
     track.id,
-    sectionAtBar(project, hostRange.startBar)
+    sectionAtBar(project, hostRange.startBar),
+    true
   );
   const filled = clips.map((clip) => (
     clip.id === host.id
@@ -369,9 +370,24 @@ function applyGeneratePattern(
     stripped,
     mutation.barRange,
     track.id,
-    sectionAtBar(next, mutation.barRange.startBar)
+    sectionAtBar(next, mutation.barRange.startBar),
+    Boolean(mutation.createTrack)
   );
-  const generated = generateScopedPattern(next, mutation, getClipStartBar(host));
+  const hostStart = getClipStartBar(host);
+  const hostEnd = hostStart + getClipLength(host);
+  const genRange = {
+    startBar: Math.max(mutation.barRange.startBar, hostStart),
+    endBar: Math.min(mutation.barRange.endBar, hostEnd)
+  };
+  if (genRange.endBar <= genRange.startBar) {
+    const nextTrack = setTrackClips(track, clips);
+    return {
+      ...next,
+      tracks: next.tracks.map((entry) => (entry.id === mutation.trackId ? nextTrack : entry)),
+      updatedAt: new Date().toISOString()
+    };
+  }
+  const generated = generateScopedPattern(next, { ...mutation, barRange: genRange }, hostStart, track);
   const filled = clips.map((clip) => (
     clip.id === host.id
       ? clipWithInlineNotes(clip, [...clip.notes, ...generated])
@@ -404,19 +420,39 @@ function resizeClipToCoverRange(clip: Clip, range: BarRange): Clip {
   };
 }
 
+function clipOverlapsRange(clip: Clip, range: BarRange): boolean {
+  const start = getClipStartBar(clip);
+  const end = start + getClipLength(clip);
+  return start < range.endBar && end > range.startBar;
+}
+
 function resolvePatternHostClip(
   clips: Clip[],
   range: BarRange,
   trackId: string,
-  section: { id?: string; type: ArrangementSection }
+  section: { id?: string; type: ArrangementSection },
+  allowResize: boolean
 ): { clips: Clip[]; host: Clip } {
   const covering = clips.find((clip) => clipFullyCoversRange(clip, range));
   if (covering) {
     return { clips, host: covering };
   }
+  const overlapping = clips
+    .filter((clip) => clipOverlapsRange(clip, range))
+    .sort((left, right) => getClipStartBar(left) - getClipStartBar(right));
+  if (overlapping[0] && !allowResize) {
+    return { clips, host: overlapping[0] };
+  }
   const sameStart = clips.find((clip) => getClipStartBar(clip) === range.startBar);
-  if (sameStart) {
+  if (sameStart && allowResize) {
     const host = resizeClipToCoverRange(sameStart, range);
+    return {
+      clips: clips.map((clip) => (clip.id === host.id ? host : clip)),
+      host
+    };
+  }
+  if (overlapping[0] && allowResize) {
+    const host = resizeClipToCoverRange(overlapping[0], range);
     return {
       clips: clips.map((clip) => (clip.id === host.id ? host : clip)),
       host
