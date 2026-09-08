@@ -50,7 +50,12 @@ import {
   rowHeightForZoomPct,
   type VerticalZoomPct
 } from './pianoRollLayout';
-import { noteIdsInMarquee, normalizeMarquee, type MarqueeRect } from './pianoRollSelection';
+import {
+  emptyGridSelectReleaseAction,
+  noteIdsInMarquee,
+  normalizeMarquee,
+  type MarqueeRect
+} from './pianoRollSelection';
 import { previewTrackPitch } from './pianoRollPreview';
 
 const PIANO_KEY_WIDTH = 56;
@@ -638,9 +643,7 @@ export const PianoRoll = memo(function PianoRoll({
       commitNotes([...sourceNotes(), created], 'Create note');
     };
 
-    if (event.detail === 2 && (editorTool === 'select' || editorTool === 'draw')) {
-      event.preventDefault();
-      commitCreated(clickDur);
+    if (event.detail > 1) {
       return;
     }
 
@@ -698,10 +701,12 @@ export const PianoRoll = memo(function PianoRoll({
         const cur = { x: upEvent.clientX - b.left, y: upEvent.clientY - b.top };
         const rect = normalizeMarquee(origin, cur);
         setMarquee(null);
-        if (rect.w < 3 && rect.h < 3) {
-          if (!additive) {
-            setSelectedNoteIds([]);
-          }
+        const action = emptyGridSelectReleaseAction(rect, additive);
+        if (action === 'create') {
+          commitCreated(clickDur);
+          return;
+        }
+        if (action === 'ignore') {
           return;
         }
         const hit = noteIdsInMarquee(visibleNotes, rect, pixelsPerBar, beatsPerBar, rowHeight);
