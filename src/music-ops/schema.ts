@@ -116,8 +116,26 @@ export const MUSICAL_EDIT_PROPOSAL_SCHEMA = z.object({
   clarificationQuestion: z.string().optional()
 });
 
+function coercePlannerProposalInput(raw: unknown): unknown {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return raw;
+  }
+  const record = raw as Record<string, unknown>;
+  if (!Array.isArray(record.constraints)) {
+    return raw;
+  }
+  const constraints = record.constraints.flatMap((entry) => {
+    if (typeof entry === 'string') {
+      const parsed = constraintTypeSchema.safeParse(entry);
+      return parsed.success ? [{ type: parsed.data }] : [];
+    }
+    return [entry];
+  });
+  return { ...record, constraints };
+}
+
 export function parseMusicalEditProposal(raw: unknown): MusicalEditProposal {
-  return MUSICAL_EDIT_PROPOSAL_SCHEMA.parse(raw) as MusicalEditProposal;
+  return MUSICAL_EDIT_PROPOSAL_SCHEMA.parse(coercePlannerProposalInput(raw)) as MusicalEditProposal;
 }
 
 export function safeParseMusicalEditProposal(raw: unknown): {
@@ -125,7 +143,7 @@ export function safeParseMusicalEditProposal(raw: unknown): {
   data?: MusicalEditProposal;
   error?: string;
 } {
-  const result = MUSICAL_EDIT_PROPOSAL_SCHEMA.safeParse(raw);
+  const result = MUSICAL_EDIT_PROPOSAL_SCHEMA.safeParse(coercePlannerProposalInput(raw));
   if (!result.success) {
     return { success: false, error: result.error.message };
   }
