@@ -10,6 +10,7 @@ import { diffProjects } from './diff';
 import { fingerprintProject } from './fingerprint';
 import { cloneProject } from './notes';
 import { normalizePlannerChanges } from './normalizePlannerChanges';
+import { ensureFixNoteRewrite } from './ensureFixNoteRewrite';
 import { currentUserRequestText, inferSectionTypeFromPrompt, unionConstraints, parseBarRangeFromPrompt } from './scope';
 import { getClipLength, getClipStartBar } from '../common/project';
 import { getTrackClips } from '../common/tracks';
@@ -186,8 +187,16 @@ export function hasMeasuredMusicalChange(
   return affected.clipIds.length > 0 || affected.trackIds.length > 0;
 }
 
-export function previewMusicalEdit(project: MusicProject, proposal: MusicalEditProposal): EditPreview {
-  const normalized = normalizePlannerChanges(proposal);
+export function previewMusicalEdit(
+  project: MusicProject,
+  proposal: MusicalEditProposal,
+  requestText?: string
+): EditPreview {
+  const normalized = ensureFixNoteRewrite(
+    normalizePlannerChanges(proposal),
+    project,
+    requestText ?? ''
+  );
   const proposalId = normalized.id ?? 'proposal';
   const baseFingerprint = fingerprintProject(project);
   const isolated = cloneProject(project);
