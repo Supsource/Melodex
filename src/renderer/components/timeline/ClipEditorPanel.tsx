@@ -30,6 +30,7 @@ import { resolveClipNotes } from '@common/patterns';
 import { parseTimeSignature, PX_PER_BEAT, gridStepBars, minClipLengthBars } from '@/components/timeline/timelineMath';
 import { resumeNativeAudioContext } from '../../../audio/engine/audioContext';
 import { getDesktopApi, hasElectronBridge } from '@/lib/ipc';
+import { getTrackClips } from '@common/tracks';
 import { useAppStore } from '@/hooks/useAppStore';
 import { useTimelineStore } from '@/hooks/useTimelineStore';
 import { parseProjectKey, type ScaleType } from '../../../music/harmonicContext';
@@ -360,6 +361,26 @@ export const ClipEditorPanel = memo(function ClipEditorPanel({
   const midiCopilotSettings = useAppStore((s) => s.midiCopilotSettings);
   const projectBpm = useAppStore((s) => s.currentProject?.bpm ?? 85);
   const currentProject = useAppStore((s) => s.currentProject);
+  const pendingEdit = useAppStore((s) => s.pendingEdit);
+  const proposalNotes = useMemo(() => {
+    if (!pendingEdit || pendingEdit.status === 'clarification' || pendingEdit.status === 'invalid') {
+      return [] as MidiNoteEvent[];
+    }
+    const affected = new Set([
+      ...pendingEdit.affected.clipIdsModified,
+      ...pendingEdit.affected.clipIdsAdded
+    ]);
+    if (!affected.has(clip.id)) {
+      return [] as MidiNoteEvent[];
+    }
+    for (const track of pendingEdit.proposedProject.tracks) {
+      const found = getTrackClips(track).find((entry) => entry.id === clip.id);
+      if (found) {
+        return resolveClipNotes(found, pendingEdit.proposedProject);
+      }
+    }
+    return [] as MidiNoteEvent[];
+  }, [pendingEdit, clip.id]);
   const [ghostNotes, setGhostNotes] = useState<MidiNoteEvent[]>([]);
   const copilotRequestId = useRef(0);
 
@@ -593,7 +614,7 @@ export const ClipEditorPanel = memo(function ClipEditorPanel({
           />
         ) : (
           <PianoRoll
-            clip={clip}
+            clip={proposalNotes.length > 0 ? { ...clip, notes: proposalNotes } : clip}
             trackId={track.id}
             onUpdateNotes={onUpdateNotes}
             pixelsPerBar={pixelsPerBar}
@@ -605,6 +626,7 @@ export const ClipEditorPanel = memo(function ClipEditorPanel({
             currentScale={highlightScale}
             midiChannel={midiChannelForTrackType(track.type)}
             ghostNotes={ghostNotes}
+            proposalNotes={[]}
             clearGhostNotes={() => setGhostNotes([])}
             copilotEnabled={midiCopilotSettings.enabled}
             chordProgression={
