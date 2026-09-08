@@ -647,17 +647,26 @@ async function handlePlanMusicalEdit(input: {
   model?: string;
   selectedTrackIds?: string[];
   selectedClipIds?: string[];
-}): Promise<IpcResult<MusicalEditProposal | null>> {
+  focusedSectionId?: string | null;
+  playbackLoop?: { startBar: number; endBar: number } | null;
+  playheadBar?: number;
+}): Promise<IpcResult<(MusicalEditProposal & { rawPlannerJson?: unknown }) | null>> {
   try {
     const hard = extractConstraintsFromPrompt(input.prompt, input.project);
     const context = buildEditContext(input.project, {
       selectedTrackIds: input.selectedTrackIds ?? [],
       selectedClipIds: input.selectedClipIds ?? [],
-      constraints: hard
+      constraints: hard,
+      ...(input.focusedSectionId !== undefined ? { focusedSectionId: input.focusedSectionId } : {}),
+      ...(input.playbackLoop !== undefined ? { playbackLoop: input.playbackLoop } : {}),
+      ...(input.playheadBar !== undefined ? { playheadBar: input.playheadBar } : {})
     });
-    const { proposal } = await planMusicalEdit(input.provider, buildPlannerRequest(input.prompt, context), input.model);
+    const { proposal, rawPlannerJson } = await planMusicalEdit(input.provider, buildPlannerRequest(input.prompt, context), input.model);
     const merged = mergeProposalConstraints(input.prompt, input.project, proposal);
-    return ok(merged, 'Musical edit planned.');
+    return ok(
+      rawPlannerJson !== undefined ? { ...merged, rawPlannerJson } : merged,
+      'Musical edit planned.'
+    );
   } catch (error) {
     return failure(
       null,
