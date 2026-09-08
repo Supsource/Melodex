@@ -6,6 +6,7 @@ import { readdirSync } from 'node:fs';
 
 import { PROJECT_VERSION, type MidiNoteEvent, type MusicProject, type Track } from '../src/common/types';
 import { getTrackClips } from '../src/common/tracks';
+import { DEFAULT_DRUM_LANE_MIDIS } from '../src/common/midiViewLayout';
 import { extractConstraintsFromPrompt } from '../src/music-ops/constraints';
 import { mergeProposalConstraints, previewMusicalEdit } from '../src/music-ops/pipeline';
 import { applyMutations } from '../src/music-ops/apply';
@@ -1040,6 +1041,32 @@ describe('generatePattern', () => {
     expect(createdPatternTracks(withTwo, preview.proposedProject)).toHaveLength(0);
     expect(trackNoteSignature(preview.proposedProject.tracks.find((track) => track.id === 'tr-piano')!)).toBe(firstBefore);
     expect(trackNoteSignature(preview.proposedProject.tracks.find((track) => track.id === 'tr-piano-2')!)).toBe(secondBefore);
+  });
+
+  it('writes GM kit pitches for drums generatePattern so the drum roll can show hits', () => {
+    const preview = previewMusicalEdit(fixtureProject(), {
+      explanation: 'Add a lofi drum groove.',
+      intent: 'drums',
+      scope: { barRange: range },
+      constraints: [{ type: 'ONLY_CHANGE_BARS', barRange: range }],
+      changes: [{
+        kind: 'generatePattern',
+        trackType: 'drums',
+        patternType: 'rhythmic',
+        barRange: range
+      }]
+    });
+    expect(preview.status).toBe('preview');
+    const drums = preview.proposedProject.tracks.find((track) => track.type === 'drums');
+    expect(drums).toBeTruthy();
+    const pitches = new Set(
+      getTrackClips(drums!).flatMap((clip) => clip.notes.map((entry) => entry.pitch))
+    );
+    expect([...pitches].every((pitch) => (DEFAULT_DRUM_LANE_MIDIS as readonly number[]).includes(pitch))).toBe(true);
+    expect(pitches.has(36)).toBe(true);
+    expect(pitches.has(38)).toBe(true);
+    expect(pitches.has(42)).toBe(true);
+    expect(pitches.has(60)).toBe(false);
   });
 });
 
