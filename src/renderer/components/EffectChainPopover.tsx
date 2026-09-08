@@ -4,7 +4,7 @@ import { GripVertical } from 'lucide-react';
 import type { FxKind, FxSlotState } from '@/audio/effectsChain';
 import { audioEngine } from '@/services/audioEngine';
 
-const FX_TYPES: FxKind[] = ['reverb', 'delay', 'compressor', 'eq', 'distortion', 'chorus'];
+const FX_TYPES: FxKind[] = ['reverb', 'delay', 'compressor', 'eq', 'distortion', 'chorus', 'saturation'];
 
 const FX_LABEL: Record<FxKind, string> = {
   reverb: 'Reverb',
@@ -12,7 +12,8 @@ const FX_LABEL: Record<FxKind, string> = {
   compressor: 'Compressor',
   eq: 'EQ',
   distortion: 'Distortion',
-  chorus: 'Chorus'
+  chorus: 'Chorus',
+  saturation: 'Saturation'
 };
 
 function MiniKnob({
@@ -118,6 +119,13 @@ function SlotEditor({
           <MiniKnob label="Rate" min={0.05} max={3} value={p.rate ?? 0.35} onChange={(v) => apply('rate', v)} />
           <MiniKnob label="Depth" min={0.0005} max={0.012} value={p.depth ?? 0.003} onChange={(v) => apply('depth', v)} />
           <MiniKnob label="Wet" min={0} max={1} value={p.wet ?? 0.35} onChange={(v) => apply('wet', v)} />
+        </div>
+      );
+    case 'saturation':
+      return (
+        <div className="mt-1 grid grid-cols-2 gap-1">
+          <MiniKnob label="Drive" min={0} max={1} value={p.drive ?? 0.18} onChange={(v) => apply('drive', v)} />
+          <MiniKnob label="Tone" min={0} max={1} value={p.tone ?? 0.45} onChange={(v) => apply('tone', v)} />
         </div>
       );
     default:
