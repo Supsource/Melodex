@@ -516,17 +516,17 @@ export function computeLibraryMidiDropPlacement(input: {
     return { barStart, trackIndex: null };
   }
 
-  const trackIndex = Math.max(
-    0,
-    Math.min(
-      input.trackCount - 1,
-      Math.floor(
-        (input.clientY - input.boundsTop + input.scrollTop - RULER_HEIGHT_PX) / TRACK_ROW_HEIGHT_PX
-      )
-    )
+  const rawIndex = Math.floor(
+    (input.clientY - input.boundsTop + input.scrollTop - RULER_HEIGHT_PX) / TRACK_ROW_HEIGHT_PX
   );
+  if (rawIndex < 0) {
+    return { barStart, trackIndex: 0 };
+  }
+  if (rawIndex >= input.trackCount) {
+    return { barStart, trackIndex: null };
+  }
 
-  return { barStart, trackIndex };
+  return { barStart, trackIndex: rawIndex };
 }
 
 export function nearestZoomPreset(currentZoom: number, direction: 1 | -1): number {

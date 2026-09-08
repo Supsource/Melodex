@@ -154,9 +154,7 @@ function beginLibraryMidiDrag(
 
 export function MidiClipList({ onDragStart, onAddClip }: MidiClipListProps) {
   const [query, setQuery] = useState('');
-  const [expanded, setExpanded] = useState<Set<string>>(
-    () => new Set([...MIDI_LIBRARY_CATEGORIES, ...midiPatterns.map((pattern) => pattern.category)])
-  );
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const [status, setStatus] = useState<MidiContentInstallStatus | null>(null);
   const [clips, setClips] = useState<MidiContentClipMeta[]>([]);
   const [progress, setProgress] = useState<MidiContentDownloadProgress | null>(null);

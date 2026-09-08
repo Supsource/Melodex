@@ -212,4 +212,31 @@ describe('musical snap and ruler labels', () => {
     expect(ghost.barStart).toBeGreaterThanOrEqual(1);
     expect(ghost.trackIndex).toBe(0);
   });
+
+  it('library MIDI drop on a track lane uses that lane, below the last lane creates a new track', () => {
+    const base = {
+      clientX: 200,
+      boundsLeft: 40,
+      boundsTop: 20,
+      scrollLeft: 0,
+      scrollTop: 0,
+      zoomLevel: 2,
+      beatsPerBar: 4,
+      beatUnit: 4,
+      gridSize: '1/4' as const,
+      altKey: false,
+      hasTracks: true,
+      trackCount: 3
+    };
+    const onSecondLane = computeLibraryMidiDropPlacement({
+      ...base,
+      clientY: 20 + 56 + 72 + 10
+    });
+    expect(onSecondLane.trackIndex).toBe(1);
+    const belowLanes = computeLibraryMidiDropPlacement({
+      ...base,
+      clientY: 20 + 56 + 72 * 3 + 10
+    });
+    expect(belowLanes.trackIndex).toBeNull();
+  });
 });

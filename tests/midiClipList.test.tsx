@@ -93,6 +93,7 @@ describe('MidiClipList', () => {
 
     render(<MidiClipList />);
     expect(await screen.findByText(/MIDI Core v3 · 1600 clips/i)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Guitar/i }));
     expect(await screen.findByText('Ambient Acoustic Gallop')).toBeTruthy();
     expect(screen.getByText(/Guitar · strum · guitar-figure · 4 bars · 86 BPM · A minor/i)).toBeTruthy();
     expect(screen.queryByRole('heading', { name: 'Built-in' })).toBeNull();
@@ -136,6 +137,8 @@ describe('MidiClipList', () => {
     mockPreviewLibraryClip.mockResolvedValue(undefined);
 
     render(<MidiClipList />);
+    expect(await screen.findByText(/MIDI Core v3 · 1600 clips/i)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Drums/i }));
     const preview = await screen.findByRole('button', { name: 'Preview Groove 14' });
     fireEvent.click(preview);
     expect(await screen.findByRole('status', { name: 'Playing' })).toBeTruthy();

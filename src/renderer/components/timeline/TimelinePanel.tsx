@@ -15,7 +15,6 @@ import { useAppStore } from '@/hooks/useAppStore';
 import { useMusicalDragStore } from '@/hooks/useMusicalDragStore';
 import { useTimelineStore } from '@/hooks/useTimelineStore';
 import { readDragPayload } from '@/lib/dragPayload';
-import { useToastStore } from '@/hooks/useToastStore';
 import { InstrumentPicker } from '../tracks/InstrumentPicker';
 import { SnapGuides } from './SnapGuides';
 import { TimeRuler } from './TimeRuler';
@@ -370,15 +369,23 @@ export function TimelinePanel({
           trackCount: tracks.length
         });
         const requested = Math.max(1, musical.metadata?.bars ?? 4);
-        const targetTrackId =
-          placement.trackIndex !== null ? tracks[placement.trackIndex]?.id ?? null : null;
+        const hoveredTrack =
+          placement.trackIndex !== null ? tracks[placement.trackIndex] : undefined;
+        const category = musical.metadata?.libraryCategory;
+        const compatibility = evaluateTrackCompatibility({
+          ...(category ? { libraryCategory: category } : {}),
+          ...(hoveredTrack ? { targetTrackType: hoveredTrack.type } : {})
+        });
+        const ghostTrackIndex =
+          placement.trackIndex !== null && compatibility.compatible ? placement.trackIndex : null;
+        const targetTrackId = hoveredTrack && compatibility.compatible ? hoveredTrack.id : null;
         const lengthBars =
           currentProject && targetTrackId
             ? libraryClipLengthAtBar(currentProject, targetTrackId, placement.barStart, requested)
             : requested;
         setLibraryDropGhost({
           barStart: placement.barStart,
-          trackIndex: placement.trackIndex,
+          trackIndex: ghostTrackIndex,
           lengthBars
         });
       }
@@ -464,10 +471,8 @@ export function TimelinePanel({
             ...(category ? { libraryCategory: category } : {}),
             ...(targetTrack ? { targetTrackType: targetTrack.type } : {})
           });
-          if (!compatibility.compatible && compatibility.reason) {
-            useToastStore.getState().pushToast(compatibility.reason);
-          }
-          void onDropMidiClip(midiId, targetTrackId, barStart);
+          const dropTrackId = !targetTrack || !compatibility.compatible ? null : targetTrackId;
+          void onDropMidiClip(midiId, dropTrackId, barStart);
         }
       } catch {
         // Invalid drop data
@@ -506,6 +511,9 @@ export function TimelinePanel({
   const timelineBarCount = Math.max(renderedBars, initialBars);
   const timelineWidth = currentProject ? totalTimelineWidth(currentProject, zoomLevel, timelineBarCount) : 16 * 112;
   const trackContentHeight = tracks.length * TRACK_ROW_HEIGHT_PX;
+  const libraryNewLaneHeight =
+    libraryDropGhost && libraryDropGhost.trackIndex === null ? TRACK_ROW_HEIGHT_PX : 0;
+  const trackAreaHeight = trackContentHeight + libraryNewLaneHeight;
   const visibleBars = useMemo(
     () =>
       currentProject
@@ -1148,7 +1156,7 @@ export function TimelinePanel({
               >
                   <div
                     className="relative"
-                    style={{ width: timelineWidth, height: RULER_HEIGHT_PX + trackContentHeight }}
+                    style={{ width: timelineWidth, height: RULER_HEIGHT_PX + trackAreaHeight }}
                     onPointerDown={(event) => {
                       const target = event.target as HTMLElement;
 
@@ -1206,7 +1214,7 @@ export function TimelinePanel({
                       />
                       <div
                         className="absolute left-0 right-0"
-                        style={{ top: RULER_HEIGHT_PX, height: trackContentHeight, zIndex: 3 }}
+                        style={{ top: RULER_HEIGHT_PX, height: trackAreaHeight, zIndex: 3 }}
                       >
                         {(moveState?.isDragging || resizeState) && (
                           <SnapGuides
@@ -1221,7 +1229,7 @@ export function TimelinePanel({
                             style={{
                               top:
                                 libraryDropGhost.trackIndex === null
-                                  ? 4
+                                  ? tracks.length * TRACK_ROW_HEIGHT_PX + 4
                                   : libraryDropGhost.trackIndex * TRACK_ROW_HEIGHT_PX + 4,
                               height: TRACK_ROW_HEIGHT_PX - 8,
                               left: barToX(libraryDropGhost.barStart, zoomLevel, beatsPerBar),
