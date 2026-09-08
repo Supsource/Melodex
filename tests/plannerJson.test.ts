@@ -91,4 +91,19 @@ describe('planner JSON repair', () => {
       changes: []
     });
   });
+
+  it('coerces constraint strings into typed objects', () => {
+    const raw = `{
+      "explanation": "Turn this into a lofi beat.",
+      "intent": "lofi beat",
+      "scope": {},
+      "constraints": ["KEEP_STRUCTURE", "ONLY_CHANGE_BARS", "NOT_A_CONSTRAINT"],
+      "changes": []
+    }`;
+    const parsed = proposalFromPlannerText(raw);
+    expect(parsed.proposal.constraints).toEqual([
+      { type: 'KEEP_STRUCTURE' },
+      { type: 'ONLY_CHANGE_BARS' }
+    ]);
+  });
 });
