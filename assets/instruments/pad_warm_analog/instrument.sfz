@@ -1,0 +1,92 @@
+<control>
+default_path=
+<global>
+amp_veltrack=100
+loop_mode=loop_continuous
+ampeg_attack=0.18
+ampeg_release=0.45
+<region>
+sample=samples/key36_v1.wav
+lokey=0 hikey=42
+lovel=0 hivel=42
+pitch_keycenter=36
+loop_start=2048
+loop_end=12000
+<region>
+sample=samples/key36_v2.wav
+lokey=0 hikey=42
+lovel=43 hivel=84
+pitch_keycenter=36
+loop_start=2048
+loop_end=12000
+<region>
+sample=samples/key36_v3.wav
+lokey=0 hikey=42
+lovel=85 hivel=127
+pitch_keycenter=36
+loop_start=2048
+loop_end=12000
+<region>
+sample=samples/key48_v1.wav
+lokey=42 hikey=54
+lovel=0 hivel=42
+pitch_keycenter=48
+loop_start=2048
+loop_end=12000
+<region>
+sample=samples/key48_v2.wav
+lokey=42 hikey=54
+lovel=43 hivel=84
+pitch_keycenter=48
+loop_start=2048
+loop_end=12000
+<region>
+sample=samples/key48_v3.wav
+lokey=42 hikey=54
+lovel=85 hivel=127
+pitch_keycenter=48
+loop_start=2048
+loop_end=12000
+<region>
+sample=samples/key60_v1.wav
+lokey=54 hikey=66
+lovel=0 hivel=42
+pitch_keycenter=60
+loop_start=2048
+loop_end=12000
+<region>
+sample=samples/key60_v2.wav
+lokey=54 hikey=66
+lovel=43 hivel=84
+pitch_keycenter=60
+loop_start=2048
+loop_end=12000
+<region>
+sample=samples/key60_v3.wav
+lokey=54 hikey=66
+lovel=85 hivel=127
+pitch_keycenter=60
+loop_start=2048
+loop_end=12000
+<region>
+sample=samples/key72_v1.wav
+lokey=66 hikey=127
+lovel=0 hivel=42
+pitch_keycenter=72
+loop_start=2048
+loop_end=12000
+<region>
+sample=samples/key72_v2.wav
+lokey=66 hikey=127
+lovel=43 hivel=84
+pitch_keycenter=72
+loop_start=2048
+loop_end=12000
+<region>
+sample=samples/key72_v3.wav
+lokey=66 hikey=127
+lovel=85 hivel=127
+pitch_keycenter=72
+loop_start=2048
+loop_end=12000
+// pad_warm_analog
