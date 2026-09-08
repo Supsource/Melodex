@@ -119,7 +119,20 @@ describe('planner system prompt contract', () => {
     expect(PLANNER_SYSTEM_PROMPT).toMatch(/Acoustic Grand Piano is still type=piano/);
     expect(PLANNER_SYSTEM_PROMPT).toMatch(/trackId": "<id from TRACKS>"/);
     expect(PLANNER_SYSTEM_PROMPT).toMatch(/Make the Piano more active/);
-    expect(PLANNER_SYSTEM_PROMPT).toMatch(/piano ≠ electric_piano ≠ Rhodes/);
+    expect(PLANNER_SYSTEM_PROMPT).toMatch(/SECTION OCCUPANCY/);
+    expect(PLANNER_SYSTEM_PROMPT).toMatch(/OPEN-ENDED REQUESTS/);
+    expect(PLANNER_SYSTEM_PROMPT).toMatch(/do something with this project/);
+    expect(PLANNER_SYSTEM_PROMPT).toMatch(/MUST propose a concrete bounded musical edit/);
+    expect(PLANNER_SYSTEM_PROMPT).toMatch(/clearly audible change/);
+    expect(PLANNER_SYSTEM_PROMPT).toMatch(/Do not use humanizeTiming as the primary or only fix/);
+    expect(PLANNER_SYSTEM_PROMPT).toMatch(/timingHumanizeTicks must be ≥ 48|timingHumanizeTicks must be >= 48/);
+    expect(PLANNER_SYSTEM_PROMPT).toMatch(/missing foundational role/);
+    expect(PLANNER_SYSTEM_PROMPT).toMatch(/occupancy|OCCUPANCY BY SECTION/i);
+    expect(PLANNER_SYSTEM_PROMPT).toMatch(/duplicate same-name or same-role overlapping tracks/);
+    expect(PLANNER_SYSTEM_PROMPT).toMatch(/PRIMARY change is topology/);
+    expect(PLANNER_SYSTEM_PROMPT).toMatch(/emit removeTrack/);
+    expect(PLANNER_SYSTEM_PROMPT).not.toMatch(/drums punchier →/);
+    expect(PLANNER_SYSTEM_PROMPT).not.toMatch(/vague \(for example "make this better"\)/);
   });
 });
 
@@ -237,11 +250,37 @@ describe('planner request payload (useAppStore / chatSession shape)', () => {
     expect(currentBlock).not.toContain('Make drums twice as dense in bars 17–24...');
   });
 
+  it('parses clarification as a first-class proposal field', () => {
+    const parsed = proposalFromPlannerText(JSON.stringify({
+      explanation: 'Which tracks should I change?',
+      intent: 'clarify',
+      scope: {},
+      constraints: [],
+      changes: [],
+      needsClarification: true
+    }));
+    expect(parsed.proposal.needsClarification).toBe(true);
+    expect(parsed.proposal.changes).toHaveLength(0);
+    expect(parsed.rawPlannerJson).toEqual(expect.objectContaining({ needsClarification: true }));
+  });
+
   it('providers do not wrap the prompt as USER REQUEST', () => {
     const dir = join(dirname(fileURLToPath(import.meta.url)), '../src/ai/planner/providers');
     for (const file of ['geminiPlanner.ts', 'openaiPlanner.ts', 'anthropicPlanner.ts']) {
       const text = readFileSync(join(dir, file), 'utf8');
       expect(text).not.toMatch(/USER REQUEST:/);
     }
+  });
+
+  it('Gemini planner retries transient HTTP statuses then falls back to lite', () => {
+    const text = readFileSync(
+      join(dirname(fileURLToPath(import.meta.url)), '../src/ai/planner/providers/geminiPlanner.ts'),
+      'utf8'
+    );
+    expect(text).toMatch(/429/);
+    expect(text).toMatch(/503/);
+    expect(text).toMatch(/gemini-3\.5-flash-lite/);
+    expect(text).toMatch(/PRIMARY_ATTEMPTS/);
+    expect(text).toMatch(/Return a single valid JSON object/);
   });
 });
