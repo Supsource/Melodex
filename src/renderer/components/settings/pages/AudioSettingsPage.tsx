@@ -20,9 +20,7 @@ export function AudioSettingsPage() {
     setCtxState(ctx.state);
     setSampleRate(`${ctx.sampleRate.toFixed(0)} Hz`);
     const base = typeof ctx.baseLatency === 'number' ? ctx.baseLatency : null;
-    const output = typeof ctx.outputLatency === 'number' ? ctx.outputLatency : null;
-    const ms = ((output ?? base ?? 0) * 1000).toFixed(1);
-    setLatency(base !== null || output !== null ? `${ms} ms` : '—');
+    setLatency(base !== null ? `${(base * 1000).toFixed(1)} ms (buffer)` : '—');
   }, [engineMode]);
 
   return (
