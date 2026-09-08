@@ -1,9 +1,18 @@
 import { describe, expect, it } from 'vitest';
 
 import type { MidiNoteEvent } from '../src/common/types';
-import { noteIdsInMarquee } from '../src/renderer/components/timeline/pianoRoll/pianoRollSelection';
+import {
+  emptyGridSelectReleaseAction,
+  noteIdsInMarquee
+} from '../src/renderer/components/timeline/pianoRoll/pianoRollSelection';
 
 describe('pianoRollSelection', () => {
+  it('places a note on a select-tool click and marquees on drag', () => {
+    expect(emptyGridSelectReleaseAction({ w: 1, h: 1 }, false)).toBe('create');
+    expect(emptyGridSelectReleaseAction({ w: 1, h: 1 }, true)).toBe('ignore');
+    expect(emptyGridSelectReleaseAction({ w: 40, h: 12 }, false)).toBe('marquee');
+  });
+
   it('hits notes whose blocks intersect the marquee', () => {
     const notes: MidiNoteEvent[] = [
       { id: 'a', pitch: 60, startTick: 0, durationTicks: 480, velocity: 100, channel: 0 },
