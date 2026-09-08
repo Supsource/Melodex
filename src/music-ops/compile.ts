@@ -428,7 +428,7 @@ function resolvePatternReuseTarget(project: MusicProject, change: GeneratePatter
 
   if (change.trackId) {
     const found = project.tracks.find((track) => track.id === change.trackId);
-    if (usablePatternHost(found)) {
+    if (found) {
       return found;
     }
     throw new CompileProposalError(`generatePattern could not reuse trackId ${change.trackId}.`);
