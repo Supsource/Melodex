@@ -41,7 +41,23 @@ const LIBRARY_PREVIEW_TRACK_ID = '__library_preview__';
 const LIBRARY_PREVIEW_CLIP_ID = 'library-preview';
 
 function voiceMode(voices: Iterable<TrackVoice>): AudioEngineMode {
-  void voices;
+  const kinds = new Set<TrackVoice['kind']>();
+  for (const voice of voices) {
+    kinds.add(voice.kind);
+  }
+  if (kinds.size === 0) {
+    return 'soundfont';
+  }
+  if (kinds.size > 1) {
+    return 'mixed';
+  }
+  const only = [...kinds][0];
+  if (only === 'synthesized') {
+    return 'synth';
+  }
+  if (only === 'sfz') {
+    return 'sfz';
+  }
   return 'soundfont';
 }
 
