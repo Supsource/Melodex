@@ -55,7 +55,7 @@ export default defineConfig({
     root: resolve(__dirname),
     base: "./",
     publicDir: resolve(__dirname, 'assets'),
-    assetsInclude: ['**/*.sf2', '**/*.sf3'],
+    assetsInclude: ['**/*.sf2', '**/*.sf3', '**/*.sfz', '**/*.wav'],
     optimizeDeps: {
       include: ['spessasynth_core']
     },
