@@ -20,7 +20,7 @@ describe('midi-core v2 catalog', () => {
   });
 
   it('includes authored hero patterns in full candidate pool selection', () => {
-    const { drafts } = generateMidiCoreV2Catalog({ requestedCount: 520 });
+    const { drafts } = generateMidiCoreV2Catalog({ requestedCount: 1600 });
     const ids = new Set(drafts.map((draft) => draft.meta.id));
     for (const pattern of midiPatterns) {
       expect(ids.has(pattern.id)).toBe(true);
@@ -28,12 +28,12 @@ describe('midi-core v2 catalog', () => {
   });
 
   it('uses only allowed bar lengths', () => {
-    const { drafts } = generateMidiCoreV2Catalog({ requestedCount: 520 });
+    const { drafts } = generateMidiCoreV2Catalog({ requestedCount: 1600 });
     expect(drafts.every((draft) => [2, 4, 8].includes(draft.meta.bars))).toBe(true);
   });
 
   it('exposes extended quality report fields', () => {
-    const { stats } = generateMidiCoreV2Catalog({ requestedCount: 520 });
+    const { stats } = generateMidiCoreV2Catalog({ requestedCount: 1600 });
     expect(stats.quality.uniqueRatio).toBeGreaterThanOrEqual(0.95);
     expect(stats.quality.duplicateClusters).toEqual([]);
     expect(stats.byCategoryUnique).toBeTruthy();
