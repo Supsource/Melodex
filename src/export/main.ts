@@ -6,7 +6,7 @@ import { ticksToBars } from '@common/clips';
 import { getProjectLength } from '@common/project';
 import { clipStart0 } from '@common/midiViewLayout';
 import { resolveClipNotes } from '@common/patterns';
-import { parseLoudnormInputIntegrated } from '@common/exportLufs';
+import { getGenreLoudnessTarget, parseLoudnormInputIntegrated } from '@common/exportLufs';
 import type { ExportProjectResult, ExportRendererRequest, ExportRunFffmpegRequest, MusicProject, Track } from '@common/types';
 import { hasPlayableContent } from '@common/playback';
 import {
@@ -471,12 +471,13 @@ function loudnormStereoMixArgs(
   inputPath: string,
   outputPath: string,
   codec: 'mp3' | 'wav24' | 'flac',
-  targetLufs: number | null
+  targetLufs: number | null,
+  truePeakDb: number = -1
 ): string[] {
   const base =
     targetLufs == null
       ? ['-y', '-i', inputPath, '-ar', '44100']
-      : ['-y', '-i', inputPath, '-af', `loudnorm=I=${targetLufs}:LRA=11:TP=-1`, '-ar', '44100'];
+      : ['-y', '-i', inputPath, '-af', `loudnorm=I=${targetLufs}:LRA=11:TP=${truePeakDb}`, '-ar', '44100'];
 
   if (codec === 'mp3') {
     return [...base, '-c:a', 'libmp3lame', '-b:a', '320k', outputPath];
@@ -524,6 +525,7 @@ async function runExport(request: ExportRendererRequest): Promise<ExportProjectR
 
   const files: string[] = [];
   let masterMeasuredLufs: number | undefined;
+  let masterTargetLufsResolved: number = DEFAULT_MASTER_TARGET_LUFS;
 
   if (options.stems) {
     const totalStems = stemTracks.length;
@@ -687,9 +689,14 @@ async function runExport(request: ExportRendererRequest): Promise<ExportProjectR
     const outPathMix = siblingExportPath(rawMixPath, suggestedOut);
 
     const codec: 'mp3' | 'wav24' | 'flac' = fmt === 'mp3' ? 'mp3' : fmt === 'flac' ? 'flac' : 'wav24';
+    const genreStyle =
+      typeof project.metadata?.style === 'string' ? (project.metadata.style as string) : undefined;
+    const genreTarget = getGenreLoudnessTarget(genreStyle);
     const targetLufs =
-      options.masterTargetLufs === undefined ? DEFAULT_MASTER_TARGET_LUFS : options.masterTargetLufs;
-    const argv = loudnormStereoMixArgs(rawMixPath, outPathMix, codec, targetLufs);
+      options.masterTargetLufs === undefined ? genreTarget.integratedLufs : options.masterTargetLufs;
+    masterTargetLufsResolved = typeof targetLufs === 'number' ? targetLufs : DEFAULT_MASTER_TARGET_LUFS;
+    const truePeakDb = genreTarget.truePeakDb;
+    const argv = loudnormStereoMixArgs(rawMixPath, outPathMix, codec, targetLufs, truePeakDb);
     const run = await runJobFfmpeg(jobId, argv, [rawMixPath]);
 
     masterMeasuredLufs = parseLoudnormInputIntegrated(run.stderr);
@@ -721,7 +728,7 @@ async function runExport(request: ExportRendererRequest): Promise<ExportProjectR
             : {
                 masterTargetLufs:
                   options.masterTargetLufs === undefined
-                    ? DEFAULT_MASTER_TARGET_LUFS
+                    ? masterTargetLufsResolved
                     : options.masterTargetLufs
               })
         }
