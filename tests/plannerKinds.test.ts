@@ -129,8 +129,11 @@ describe('planner system prompt contract', () => {
     expect(PLANNER_SYSTEM_PROMPT).toMatch(/missing foundational role/);
     expect(PLANNER_SYSTEM_PROMPT).toMatch(/occupancy|OCCUPANCY BY SECTION/i);
     expect(PLANNER_SYSTEM_PROMPT).toMatch(/duplicate same-name or same-role overlapping tracks/);
-    expect(PLANNER_SYSTEM_PROMPT).toMatch(/PRIMARY change is topology/);
+    expect(PLANNER_SYSTEM_PROMPT).toMatch(/That is not a complete fix by itself/);
     expect(PLANNER_SYSTEM_PROMPT).toMatch(/emit removeTrack/);
+    expect(PLANNER_SYSTEM_PROMPT).toMatch(/Leftover occupied clips in the named section MUST also get a note rewrite/);
+    expect(PLANNER_SYSTEM_PROMPT).toMatch(/generatePattern with targetMode "reuse"/);
+    expect(PLANNER_SYSTEM_PROMPT).toMatch(/Do not use changeDensity sparser as the MIDI fix/);
     expect(PLANNER_SYSTEM_PROMPT).not.toMatch(/drums punchier →/);
     expect(PLANNER_SYSTEM_PROMPT).not.toMatch(/vague \(for example "make this better"\)/);
   });
