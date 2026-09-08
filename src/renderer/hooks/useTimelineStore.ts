@@ -92,6 +92,8 @@ interface TimelineState {
   /** Wall clock when AI edit finished; dims stale clips until TTL */
   lastAiEditAt: number | null;
   focusedSectionId: string | null;
+  aiAffectedClipIds: string[];
+  aiPitchFreezeByClipId: Record<string, { min: number; max: number }>;
   aiGhostLayers: TimelineGhostLayer[];
   activeGenerationBranchId: string;
   editorTool: EditorTool;
@@ -112,6 +114,8 @@ interface TimelineState {
   clearAiGhostLayers: () => void;
   setActiveGenerationBranch: (branchId: string) => void;
   setFocusedSection: (sectionId: string | null) => void;
+  setAiAffectedClipIds: (clipIds: string[]) => void;
+  setAiPitchFreezeByClipId: (ranges: Record<string, { min: number; max: number }>) => void;
   /** Selecting a track in the arrangement clears clip selection (DAW-style focus). */
   setSelectedTrack: (trackId: string | null) => void;
 }
@@ -132,6 +136,8 @@ export const useTimelineStore = create<TimelineState>((set) => ({
   aiHighlightCutoffIso: null,
   lastAiEditAt: null,
   focusedSectionId: null,
+  aiAffectedClipIds: [],
+  aiPitchFreezeByClipId: {},
   aiGhostLayers: [],
   activeGenerationBranchId: 'main',
   editorTool: 'select',
@@ -157,11 +163,18 @@ export const useTimelineStore = create<TimelineState>((set) => ({
       lastAiEditAt: null
     }),
   endAiHighlight: () => set({ lastAiEditAt: Date.now() }),
-  clearAiHighlight: () => set({ aiHighlightCutoffIso: null, lastAiEditAt: null }),
+  clearAiHighlight: () => set({
+    aiHighlightCutoffIso: null,
+    lastAiEditAt: null,
+    aiAffectedClipIds: [],
+    aiPitchFreezeByClipId: {}
+  }),
   setAiGhostLayers: (aiGhostLayers) => set({ aiGhostLayers }),
   addAiGhostLayer: (layer) => set((state) => ({ aiGhostLayers: [...state.aiGhostLayers, layer] })),
   clearAiGhostLayers: () => set({ aiGhostLayers: [] }),
   setActiveGenerationBranch: (activeGenerationBranchId) => set({ activeGenerationBranchId }),
   setFocusedSection: (focusedSectionId) => set({ focusedSectionId }),
+  setAiAffectedClipIds: (aiAffectedClipIds) => set({ aiAffectedClipIds }),
+  setAiPitchFreezeByClipId: (aiPitchFreezeByClipId) => set({ aiPitchFreezeByClipId }),
   setSelectedTrack: (selectedTrackId) => set({ selectedTrackId }),
 }));
