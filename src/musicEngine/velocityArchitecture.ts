@@ -12,7 +12,8 @@
  */
 
 import type { MidiNoteEvent, ArrangementSection, TrackRole } from '../common/types';
-import { deterministicUnit, deterministicRange } from './grooveHumanizer';
+import { phraseDynamicsMultiplier } from '../core-music/performance-brain/SectionPerformanceProfile';
+import { deterministicRange } from './grooveHumanizer';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -34,19 +35,10 @@ export interface VelocityArchConfig {
 // Phrase velocity curves (4-bar arcs)
 // ---------------------------------------------------------------------------
 
-const PHRASE_CRESCENDO: number[] = [0.75, 0.85, 0.95, 1.0];
-const PHRASE_DECRESCENDO: number[] = [1.0, 0.9, 0.8, 0.7];
-const PHRASE_ARCH: number[] = [0.8, 0.95, 1.0, 0.85];
-const PHRASE_FLAT: number[] = [0.85, 0.88, 0.85, 0.88];
+// Phrase-level arcs now live in SectionPerformanceProfile.phraseDynamicsMultiplier.
 
-function pickPhraseCurve(seed: string, section: ArrangementSection): number[] {
-  const r = deterministicUnit(`${seed}:curve`);
-  if (section === 'intro' || section === 'outro') return PHRASE_DECRESCENDO;
-  if (section === 'chorus') return r < 0.6 ? PHRASE_ARCH : PHRASE_CRESCENDO;
-  if (section === 'bridge') return r < 0.5 ? PHRASE_DECRESCENDO : PHRASE_FLAT;
-  if (section === 'build') return PHRASE_CRESCENDO;
-  if (section === 'break') return PHRASE_DECRESCENDO;
-  return PHRASE_FLAT;
+function arrangementToSectionType(section: ArrangementSection): 'intro' | 'verse' | 'chorus' | 'bridge' | 'outro' | 'build' | 'break' {
+  return section;
 }
 
 // ---------------------------------------------------------------------------
@@ -79,15 +71,14 @@ export function applyVelocityArchitecture(
 ): MidiNoteEvent[] {
   if (notes.length === 0) return notes;
 
-  const phraseCurve = pickPhraseCurve(config.seed, config.section);
   const accentWeights = getAccentWeights(config.role);
   const seed = `${config.seed}:velarch`;
 
   return notes.map((note, idx) => {
     const time = note.time;
     const barIndex = Math.max(0, Math.floor(time - (barStart - 1)));
-    const clampedBarIndex = Math.min(barIndex, phraseCurve.length - 1);
-    const phraseMul = phraseCurve[clampedBarIndex] ?? 1.0;
+    const t = config.barLength > 0 ? Math.min(1, Math.max(0, (time - (barStart - 1)) / config.barLength)) : 0;
+    const phraseMul = phraseDynamicsMultiplier(arrangementToSectionType(config.section), t, config.intensity);
 
     const beatPos = (time % 1) * 4;
     const sixteenthIndex = clamp(
