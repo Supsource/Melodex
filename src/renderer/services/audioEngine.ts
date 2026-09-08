@@ -1458,10 +1458,15 @@ class AudioEngine {
     });
   }
 
-  /**
-   * Audition a library MIDI clip without mutating the loaded project.
-   */
+  async stopLibraryPreview(): Promise<void> {
+    if (!this.isLibraryPreview()) {
+      return;
+    }
+    await this.finishClipPreviewNaturalEnd();
+  }
+
   async previewLibraryClip(input: {
+    clipId?: string;
     notes: MidiNoteEvent[];
     instrumentId?: string;
     lengthBars: number;
@@ -1488,8 +1493,9 @@ class AudioEngine {
       solo: false,
       midiData: { clips: [], template: 'lofi' }
     };
+    const previewClipId = input.clipId?.trim() || LIBRARY_PREVIEW_CLIP_ID;
     const clip: MidiClip = {
-      id: LIBRARY_PREVIEW_CLIP_ID,
+      id: previewClipId,
       trackId: track.id,
       startBar: 1,
       lengthBars,

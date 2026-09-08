@@ -203,3 +203,13 @@ body {
 .scrollbar-none {
   scrollbar-width: none;
 }
+
+@keyframes libraryPreviewBar {
+  0%,
+  100% {
+    height: 4px;
+  }
+  50% {
+    height: 12px;
+  }
+}
