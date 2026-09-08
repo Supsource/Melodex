@@ -11,6 +11,7 @@
 
 import type { MusicStyle, TrackType } from '../common/types';
 import type { InstrumentId } from '../audio/instruments/instrumentRegistry';
+import { preferPaletteInstrumentId } from '../audio/instruments/palette';
 import { shouldPreferInstrument } from './genreTemplates';
 import { deterministicUnit } from '../musicEngine/grooveHumanizer';
 
@@ -48,6 +49,23 @@ export interface InstrumentProfile {
 }
 
 const INSTRUMENT_LIBRARY: InstrumentProfile[] = [
+  // Palette (preferred)
+  { name: 'palette-acoustic-kit', category: 'drums', instrumentId: 'kit_acoustic_dry', trackType: 'drums', genres: ['rock', 'jazz', 'cinematic'] },
+  { name: 'palette-lofi-kit', category: 'drums', instrumentId: 'kit_lofi', trackType: 'drums', genres: ['lofi', 'hiphop'] },
+  { name: 'palette-trap-kit', category: 'drums', instrumentId: 'kit_trap', trackType: 'drums', genres: ['hiphop', 'edm'] },
+  { name: 'palette-808-clean', category: 'bass', instrumentId: '808_clean_sub', trackType: 'sub_bass', genres: ['hiphop', 'edm'] },
+  { name: 'palette-808-dist', category: 'bass', instrumentId: '808_distorted', trackType: 'sub_bass', genres: ['edm', 'hiphop'] },
+  { name: 'palette-pick-bass', category: 'bass', instrumentId: 'bass_pick_electric', trackType: 'bass', genres: ['rock', 'jazz', 'lofi'] },
+  { name: 'palette-moog-bass', category: 'bass', instrumentId: 'bass_synth_moog', trackType: 'synth_bass', genres: ['edm', 'hiphop'] },
+  { name: 'palette-upright-piano', category: 'chords', instrumentId: 'piano_upright_close', trackType: 'piano', genres: ['lofi', 'jazz', 'ambient'] },
+  { name: 'palette-grand-piano', category: 'chords', instrumentId: 'piano_grand_studio', trackType: 'piano', genres: ['jazz', 'cinematic', 'rock', 'bollywood'] },
+  { name: 'palette-analog-lead', category: 'lead', instrumentId: 'synth_analog_lead', trackType: 'lead', genres: ['edm', 'hiphop'] },
+  { name: 'palette-pluck', category: 'lead', instrumentId: 'synth_pluck', trackType: 'pluck', genres: ['edm', 'hiphop', 'lofi'] },
+  { name: 'palette-warm-pad', category: 'chords', instrumentId: 'pad_warm_analog', trackType: 'pads', genres: ['ambient', 'lofi', 'edm'] },
+  { name: 'palette-cinematic-pad', category: 'fx', instrumentId: 'pad_evolving_cinematic', trackType: 'pads', genres: ['cinematic', 'ambient'] },
+  { name: 'palette-strat', category: 'chords', instrumentId: 'guitar_clean_strat', trackType: 'guitar', genres: ['rock', 'lofi'] },
+  { name: 'palette-nylon', category: 'chords', instrumentId: 'guitar_nylon_intimate', trackType: 'guitar', genres: ['world', 'bollywood', 'lofi', 'jazz'] },
+
   // DRUMS
   { name: 'lofi-kit', category: 'drums', instrumentId: 'drum_lofi', trackType: 'drums', genres: ['lofi', 'hiphop'] },
   { name: 'acoustic-kit', category: 'drums', instrumentId: 'drum_acoustic', trackType: 'drums', genres: ['rock', 'jazz'] },
@@ -132,12 +150,12 @@ function hashString(str: string): number {
   return hash >>> 0;
 }
 
-function pickFromPool<T>(pool: T[], seed: string): T {
-  if (pool.length === 0) {
-    throw new Error('Cannot pick from empty pool');
+function withPaletteId(profile: InstrumentProfile): InstrumentProfile {
+  const nextId = preferPaletteInstrumentId(profile.instrumentId);
+  if (nextId === profile.instrumentId) {
+    return profile;
   }
-  const index = hashString(seed) % pool.length;
-  return pool[index]!;
+  return { ...profile, instrumentId: nextId as InstrumentId };
 }
 
 export function getInstrumentsForGenre(genre: MusicStyle): Record<InstrumentCategory, InstrumentProfile[]> {
@@ -187,18 +205,18 @@ export function selectInstrumentsForSong(
 
   const pool = getInstrumentsForGenre(genre);
 
-  const drums = pickWeightedFromPool(pool.drums, `${effectiveToken}:drums:${genre}`, genre);
-  const bass = pickWeightedFromPool(pool.bass, `${effectiveToken}:bass:${genre}`, genre);
-  const chords = pickWeightedFromPool(pool.chords, `${effectiveToken}:chords:${genre}`, genre);
+  const drums = withPaletteId(pickWeightedFromPool(pool.drums, `${effectiveToken}:drums:${genre}`, genre));
+  const bass = withPaletteId(pickWeightedFromPool(pool.bass, `${effectiveToken}:bass:${genre}`, genre));
+  const chords = withPaletteId(pickWeightedFromPool(pool.chords, `${effectiveToken}:chords:${genre}`, genre));
 
   let lead: InstrumentProfile | null = null;
   if (includeLead && pool.lead.length > 0) {
-    lead = pickWeightedFromPool(pool.lead, `${effectiveToken}:lead:${genre}`, genre);
+    lead = withPaletteId(pickWeightedFromPool(pool.lead, `${effectiveToken}:lead:${genre}`, genre));
   }
 
   let fx: InstrumentProfile | null = null;
   if (includeFx && pool.fx.length > 0) {
-    fx = pickWeightedFromPool(pool.fx, `${effectiveToken}:fx:${genre}`, genre);
+    fx = withPaletteId(pickWeightedFromPool(pool.fx, `${effectiveToken}:fx:${genre}`, genre));
   }
 
   console.log('[InstrumentSelector] Selected instruments for song:', {
