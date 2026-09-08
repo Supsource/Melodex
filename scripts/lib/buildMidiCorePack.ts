@@ -26,7 +26,7 @@ export interface WriteMidiCorePackOptions {
   fixture?: boolean;
 }
 
-export function generateMidiCoreDrafts(limit = 500, fixture = false): Draft[] {
+export function generateMidiCoreDrafts(limit = 1600, fixture = false): Draft[] {
   const { drafts } = generateMidiCoreV2Catalog({
     requestedCount: limit,
     fixture
@@ -39,7 +39,7 @@ export async function writeMidiCorePack(
   options?: WriteMidiCorePackOptions
 ): Promise<MidiContentManifest> {
   const fixture = options?.fixture ?? false;
-  const requestedCount = options?.limit ?? (fixture ? 12 : 520);
+  const requestedCount = options?.limit ?? (fixture ? 12 : 1600);
   const { drafts, stats } = generateMidiCoreV2Catalog({ requestedCount, fixture });
 
   await mkdir(join(outDir, 'clips'), { recursive: true });
@@ -52,12 +52,12 @@ export async function writeMidiCorePack(
   const pending: MidiContentManifest = {
     schemaVersion: 1,
     packId: MIDI_CORE_PACK_ID,
-    packVersion: 2,
+    packVersion: 3,
     clipCount: drafts.length,
     sha256: 'pending',
     byteSize: 0,
     createdAt: new Date().toISOString(),
-    changelog: 'MIDI core v2 catalog with source/transform pipeline and normalized dedupe',
+    changelog: 'MIDI core v3: 1600 unique clips',
     clips: drafts.map((draft) => draft.meta)
   };
 
