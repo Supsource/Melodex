@@ -2,6 +2,11 @@ import {
   GM_LIBRARY_INSTRUMENTS,
   type GmInstrumentFamily
 } from '../../common/instruments';
+import {
+  PALETTE_INSTRUMENT_DEFINITIONS,
+  PALETTE_INSTRUMENT_IDS,
+  type PaletteInstrumentId
+} from './palette';
 
 export const INSTRUMENT_CATEGORIES = [
   'piano',
@@ -20,7 +25,8 @@ export const INSTRUMENT_CATEGORIES = [
 ] as const;
 
 export type InstrumentCategory = typeof INSTRUMENT_CATEGORIES[number];
-export type InstrumentType = 'soundfont';
+export type InstrumentType = 'soundfont' | 'sfz';
+export type InstrumentRenderPreferred = 'sfz' | 'sf3';
 
 export interface InstrumentDefinition {
   id: string;
@@ -29,6 +35,8 @@ export interface InstrumentDefinition {
   category: InstrumentCategory;
   programNumber: number;
   isPercussion?: boolean;
+  renderPreferred?: InstrumentRenderPreferred;
+  sfzId?: string;
 }
 
 const LEGACY_INSTRUMENT_IDS = [
@@ -254,7 +262,7 @@ type GroupIds<Group extends InstrumentGroup> = `${Group['prefix']}_${Group['name
 
 export type RegistryInstrumentId = GroupIds<InstrumentGroup>;
 export type GmLibraryInstrumentId = `gm-${string}`;
-export type InstrumentId = RegistryInstrumentId | LegacyInstrumentId | GmLibraryInstrumentId;
+export type InstrumentId = RegistryInstrumentId | LegacyInstrumentId | GmLibraryInstrumentId | PaletteInstrumentId;
 
 function titleCase(value: string): string {
   return value
@@ -407,12 +415,14 @@ export const instrumentRegistry: Record<string, InstrumentDefinition> = {
   ...Object.fromEntries(gmLibraryDefinitions.map((definition) => [definition.id, definition])),
   ...Object.fromEntries(
     Object.entries(LEGACY_INSTRUMENT_DEFINITIONS).filter((entry): entry is [string, InstrumentDefinition] => Boolean(entry[1]))
-  )
+  ),
+  ...PALETTE_INSTRUMENT_DEFINITIONS
 };
 
 const registryIds = new Set(Object.keys(generatedInstrumentRegistry));
 const legacyIds = new Set<string>(LEGACY_INSTRUMENT_IDS);
 const gmLibraryIds = new Set(gmLibraryDefinitions.map((definition) => definition.id));
+const paletteIds = new Set<string>(PALETTE_INSTRUMENT_IDS);
 
 export function isInstrumentCategory(value: string): value is InstrumentCategory {
   return (INSTRUMENT_CATEGORIES as readonly string[]).includes(value);
@@ -423,7 +433,7 @@ export function isRegistryInstrumentId(value: string): value is RegistryInstrume
 }
 
 export function isInstrumentId(value: string): value is InstrumentId {
-  return registryIds.has(value) || legacyIds.has(value) || gmLibraryIds.has(value);
+  return registryIds.has(value) || legacyIds.has(value) || gmLibraryIds.has(value) || paletteIds.has(value);
 }
 
 export function getInstrumentDefinition(instrumentId: string): InstrumentDefinition | undefined {
