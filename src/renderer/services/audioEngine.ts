@@ -37,6 +37,9 @@ import { duckingGainAt } from '../../common/sidechain';
 import { PPQ } from '@common/types';
 import { getDesktopApi } from '../lib/ipc';
 
+const LIBRARY_PREVIEW_TRACK_ID = '__library_preview__';
+const LIBRARY_PREVIEW_CLIP_ID = 'library-preview';
+
 function voiceMode(voices: Iterable<TrackVoice>): AudioEngineMode {
   void voices;
   return 'soundfont';
@@ -80,6 +83,11 @@ class AudioEngine {
   private clipPreview: { trackId: string; clipId: string } | null = null;
 
   private clipPreviewEndBars: number | null = null;
+
+  /** Reused SoundFont voice for MIDI library audition — never stored in `voices`. */
+  private libraryPreviewVoice: TrackVoice | null = null;
+
+  private libraryPreviewInstrumentId: string | null = null;
 
   private loopPlaybackEnabled = false;
 
@@ -256,6 +264,39 @@ class AudioEngine {
     this.voices.clear();
   }
 
+  private disposeLibraryPreviewVoice(): void {
+    if (!this.libraryPreviewVoice) {
+      return;
+    }
+    disposeVoice(this.libraryPreviewVoice);
+    this.libraryPreviewVoice = null;
+    this.libraryPreviewInstrumentId = null;
+  }
+
+  private isLibraryPreview(): boolean {
+    return this.clipPreview?.trackId === LIBRARY_PREVIEW_TRACK_ID;
+  }
+
+  private async ensureLibraryPreviewVoice(
+    previewProject: MusicProject,
+    track: Track,
+    instrumentId: AudioInstrumentId
+  ): Promise<TrackVoice | null> {
+    if (this.libraryPreviewVoice && this.libraryPreviewInstrumentId === instrumentId) {
+      return this.libraryPreviewVoice;
+    }
+    this.disposeLibraryPreviewVoice();
+    const voice = await this.buildSingleTrackVoice(previewProject, track);
+    if (!voice) {
+      return null;
+    }
+    await prepareVoiceInstrument(voice);
+    await wireVoicesToMasterBus(new Map([[track.id, voice]]));
+    this.libraryPreviewVoice = voice;
+    this.libraryPreviewInstrumentId = instrumentId;
+    return voice;
+  }
+
   private disposeAudioPlayers(): void {
     console.warn('[AudioEngine] disposeAudioPlayers()', { count: this.audioPlayers.size });
     this.audioPlayers.forEach((player) => {
@@ -425,6 +466,7 @@ class AudioEngine {
     this.transport.stop();
     this.cancelScheduledEvents();
     this.disposeVoices();
+    this.disposeLibraryPreviewVoice();
     this.disposeAudioPlayers();
     this.audioBufferCache.clear();
     console.warn('[AudioEngine] instrumentManager.stopAll(true) from clear');
@@ -795,18 +837,24 @@ class AudioEngine {
         this.currentProject = live;
       }
 
-      // Cancel any active clip preview and reload the full project
+      // Cancel any active clip preview without tearing down arrangement voices for library audition.
       if (this.clipPreview && this.currentProject) {
+        const libraryPreview = this.isLibraryPreview();
         this.clearPlayheadInterval();
         this.clipPreview = null;
         this.clipPreviewEndBars = null;
         this.logTransportStop('play:cancel-clip-preview');
         this.transport.stop();
         this.cancelScheduledEvents();
-        this.disposeAudioPlayers();
-        this.disposeVoices();
-        await instrumentManager.stopAll(true);
-        await this.loadProject(this.currentProject);
+        if (libraryPreview) {
+          void instrumentManager.stopAll(false);
+          await this.scheduleProject(this.currentProject, this.voices, false);
+        } else {
+          this.disposeAudioPlayers();
+          this.disposeVoices();
+          await instrumentManager.stopAll(true);
+          await this.loadProject(this.currentProject);
+        }
       }
 
       // Already playing — nothing to do
@@ -1254,6 +1302,7 @@ class AudioEngine {
     this.transport.stop();
     this.cancelScheduledEvents();
     this.disposeVoices();
+    this.disposeLibraryPreviewVoice();
     this.disposeAudioPlayers();
     this.audioBufferCache.clear();
     console.warn('[AudioEngine] instrumentManager.stopAll(true) from dispose');
@@ -1427,7 +1476,7 @@ class AudioEngine {
       input.instrumentId && isInstrumentId(input.instrumentId) ? input.instrumentId : 'rhodes';
     const now = new Date().toISOString();
     const track: Track = {
-      id: '__library_preview__',
+      id: LIBRARY_PREVIEW_TRACK_ID,
       name: 'Library Preview',
       type: 'other',
       clips: [],
@@ -1440,7 +1489,7 @@ class AudioEngine {
       midiData: { clips: [], template: 'lofi' }
     };
     const clip: MidiClip = {
-      id: 'library-preview',
+      id: LIBRARY_PREVIEW_CLIP_ID,
       trackId: track.id,
       startBar: 1,
       lengthBars,
@@ -1471,16 +1520,14 @@ class AudioEngine {
     this.logTransportStop('previewLibraryClip');
     this.transport.stop();
     this.cancelScheduledEvents();
-    this.disposeAudioPlayers();
-    this.disposeVoices();
-    await instrumentManager.stopAll(true);
+    await instrumentManager.stopAll(false);
 
     this.transport.bpm.value = bpm;
     this.transport.timeSignature = 4;
     this.transport.position = 0;
     this.transport.loop = false;
 
-    const voice = await this.buildSingleTrackVoice(previewProject, track);
+    const voice = await this.ensureLibraryPreviewVoice(previewProject, track, instrumentId);
     if (!voice) {
       this.clipPreview = null;
       this.clipPreviewEndBars = null;
@@ -1491,9 +1538,6 @@ class AudioEngine {
       });
       return;
     }
-    this.voices.set(track.id, voice);
-    await prepareVoiceInstrument(voice);
-    await wireVoicesToMasterBus(new Map([[track.id, voice]]));
 
     const t0 = clipStart0(clip);
     let scheduledAny = false;
@@ -1533,8 +1577,6 @@ class AudioEngine {
     if (!scheduledAny) {
       this.clipPreview = null;
       this.clipPreviewEndBars = null;
-      this.disposeVoices();
-      void instrumentManager.stopAll(true);
       this.publish({
         ...this.state,
         error: 'No playable notes in this clip for preview.',
@@ -1626,22 +1668,38 @@ class AudioEngine {
     if (!this.clipPreview) {
       return;
     }
+    const libraryPreview = this.isLibraryPreview();
     this.clearPlayheadInterval();
     this.clipPreview = null;
     this.clipPreviewEndBars = null;
     this.logTransportStop('finishClipPreviewNaturalEnd');
     this.transport.stop();
     this.cancelScheduledEvents();
-    this.disposeAudioPlayers();
-    this.disposeVoices();
-    console.warn('[AudioEngine] instrumentManager.stopAll(true) from finishClipPreviewNaturalEnd');
-    void instrumentManager.stopAll(true);
     this.stopTransportWatchdog();
-    if (this.currentProject) {
-      try {
-        await this.loadProject(this.currentProject);
-      } catch {
-        // best-effort restore
+    if (libraryPreview) {
+      void instrumentManager.stopAll(false);
+      if (this.currentProject) {
+        try {
+          this.transport.bpm.value = this.currentProject.bpm;
+          this.transport.timeSignature = beatsPerBarFromProject(this.currentProject);
+          this.transport.position = 0;
+          this.applyTransportLoopInternal(this.currentProject);
+          await this.scheduleProject(this.currentProject, this.voices, false);
+        } catch {
+          // best-effort restore without tearing down voices
+        }
+      }
+    } else {
+      this.disposeAudioPlayers();
+      this.disposeVoices();
+      console.warn('[AudioEngine] instrumentManager.stopAll(true) from finishClipPreviewNaturalEnd');
+      void instrumentManager.stopAll(true);
+      if (this.currentProject) {
+        try {
+          await this.loadProject(this.currentProject);
+        } catch {
+          // best-effort restore
+        }
       }
     }
     this.publish({
