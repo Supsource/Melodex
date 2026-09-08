@@ -27,10 +27,10 @@ import { getClipLength } from '@common/project';
 import { isMidiNoteAudibleInClip, clipLocalPlayheadBar } from '@common/midiSchedule';
 import { healMidiNoteTimingForClip, midiChannelForTrackType } from '@common/clips';
 import { resolveClipNotes } from '@common/patterns';
+import { clipWithPreviewNotes, notesForClipPreview } from '@/components/timeline/clipPreviewNotes';
 import { parseTimeSignature, PX_PER_BEAT, gridStepBars, minClipLengthBars } from '@/components/timeline/timelineMath';
 import { resumeNativeAudioContext } from '../../../audio/engine/audioContext';
 import { getDesktopApi, hasElectronBridge } from '@/lib/ipc';
-import { getTrackClips } from '@common/tracks';
 import { useAppStore } from '@/hooks/useAppStore';
 import { useTimelineStore } from '@/hooks/useTimelineStore';
 import { parseProjectKey, type ScaleType } from '../../../music/harmonicContext';
@@ -362,25 +362,28 @@ export const ClipEditorPanel = memo(function ClipEditorPanel({
   const projectBpm = useAppStore((s) => s.currentProject?.bpm ?? 85);
   const currentProject = useAppStore((s) => s.currentProject);
   const pendingEdit = useAppStore((s) => s.pendingEdit);
-  const proposalNotes = useMemo(() => {
-    if (!pendingEdit || pendingEdit.status === 'clarification' || pendingEdit.status === 'invalid') {
-      return [] as MidiNoteEvent[];
-    }
-    const affected = new Set([
-      ...pendingEdit.affected.clipIdsModified,
-      ...pendingEdit.affected.clipIdsAdded
-    ]);
-    if (!affected.has(clip.id)) {
-      return [] as MidiNoteEvent[];
-    }
-    for (const track of pendingEdit.proposedProject.tracks) {
-      const found = getTrackClips(track).find((entry) => entry.id === clip.id);
-      if (found) {
-        return resolveClipNotes(found, pendingEdit.proposedProject);
+  const pendingPreview = pendingEdit?.status === 'preview'
+    ? {
+        status: pendingEdit.status,
+        proposedProject: pendingEdit.proposedProject,
+        affected: pendingEdit.affected
       }
+    : null;
+  const previewThisClip = Boolean(
+    pendingPreview
+    && (pendingPreview.affected.clipIdsModified.includes(clip.id)
+      || pendingPreview.affected.clipIdsAdded.includes(clip.id))
+  );
+  const proposalNotes = useMemo(() => {
+    if (!previewThisClip || !pendingPreview) {
+      return [] as MidiNoteEvent[];
     }
-    return [] as MidiNoteEvent[];
-  }, [pendingEdit, clip.id]);
+    return notesForClipPreview({
+      clip,
+      liveProject: currentProject,
+      pending: pendingPreview
+    });
+  }, [clip, currentProject, pendingPreview, previewThisClip]);
   const [ghostNotes, setGhostNotes] = useState<MidiNoteEvent[]>([]);
   const copilotRequestId = useRef(0);
 
@@ -604,7 +607,7 @@ export const ClipEditorPanel = memo(function ClipEditorPanel({
           <EmptyEditorState message="No MIDI clips on this track — project data may need normalization." />
         ) : track.type === 'drums' ? (
           <DrumRoll
-            clip={clip}
+            clip={previewThisClip ? clipWithPreviewNotes(clip, proposalNotes) : clip}
             trackId={track.id}
             onUpdateNotes={onUpdateNotes}
             pixelsPerBar={pixelsPerBar}
@@ -614,7 +617,7 @@ export const ClipEditorPanel = memo(function ClipEditorPanel({
           />
         ) : (
           <PianoRoll
-            clip={proposalNotes.length > 0 ? { ...clip, notes: proposalNotes } : clip}
+            clip={previewThisClip ? clipWithPreviewNotes(clip, proposalNotes) : clip}
             trackId={track.id}
             onUpdateNotes={onUpdateNotes}
             pixelsPerBar={pixelsPerBar}
