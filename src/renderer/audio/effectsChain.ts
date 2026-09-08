@@ -1,4 +1,4 @@
-export type FxKind = 'reverb' | 'delay' | 'compressor' | 'eq' | 'distortion' | 'chorus';
+export type FxKind = 'reverb' | 'delay' | 'compressor' | 'eq' | 'distortion' | 'chorus' | 'saturation';
 
 export interface FxSlotState {
   id: string;
@@ -12,6 +12,7 @@ export interface DynamicTrackFxChain {
   readonly output: GainNode;
   getSlots(): FxSlotState[];
   addEffect(kind: FxKind): void;
+  addEffectWithParams(kind: FxKind, params: Record<string, number>): void;
   removeSlot(id: string): void;
   setBypass(id: string, bypass: boolean): void;
   setParam(id: string, key: string, value: number): void;
@@ -56,6 +57,19 @@ function getOrCreateReverbImpulse(context: AudioContext, decaySeconds: number): 
   return impulse;
 }
 
+function makeSaturationCurve(drive: number, tone: number): Float32Array {
+  const n = 1024;
+  const curve = new Float32Array(n);
+  const k = 0.4 + drive * 2.2;
+  const warmth = tone < 0.5 ? 1.15 : 1.0;
+  for (let i = 0; i < n; i++) {
+    const x = (i * 2) / n - 1;
+    const y = Math.tanh(x * k) / Math.tanh(k);
+    curve[i] = y * warmth * (1 - Math.abs(x) * drive * 0.08);
+  }
+  return curve;
+}
+
 function makeDistortionCurve(amount: number): Float32Array {
   const n = 1024;
   const curve = new Float32Array(n);
@@ -90,6 +104,8 @@ function defaultParams(kind: FxKind): Record<string, number> {
       return { drive: 0.35, tone: 2500 };
     case 'chorus':
       return { rate: 0.35, depth: 0.003, wet: 0.35 };
+    case 'saturation':
+      return { drive: 0.18, tone: 0.45 };
     default:
       return {};
   }
@@ -268,6 +284,23 @@ export function createDynamicTrackFxChain(context: AudioContext, getBpm: GetBpm)
           });
           break;
         }
+        case 'saturation': {
+          const shaper = context.createWaveShaper();
+          shaper.oversample = '4x';
+          shaper.curve = makeSaturationCurve(params.drive ?? 0.18, params.tone ?? 0.45) as unknown as Float32Array<ArrayBuffer>;
+          const tone = context.createBiquadFilter();
+          tone.type = 'lowpass';
+          tone.frequency.value = 1800 + (params.tone ?? 0.45) * 7000;
+          inGain.connect(shaper);
+          shaper.connect(tone);
+          tone.connect(outGain);
+          nodes.push(shaper, tone);
+          disposers.push(() => {
+            shaper.disconnect();
+            tone.disconnect();
+          });
+          break;
+        }
         default:
           inGain.connect(outGain);
       }
@@ -345,6 +378,13 @@ export function createDynamicTrackFxChain(context: AudioContext, getBpm: GetBpm)
         base.offset.value = 0.018;
         break;
       }
+      case 'saturation': {
+        const shaper = slot.nodes[0] as WaveShaperNode;
+        const tone = slot.nodes[1] as BiquadFilterNode;
+        shaper.curve = makeSaturationCurve(slot.params.drive ?? 0.18, slot.params.tone ?? 0.45) as unknown as Float32Array<ArrayBuffer>;
+        tone.frequency.value = 1800 + (slot.params.tone ?? 0.45) * 7000;
+        break;
+      }
       default:
         break;
     }
@@ -388,6 +428,16 @@ export function createDynamicTrackFxChain(context: AudioContext, getBpm: GetBpm)
         return;
       }
       slots.push(buildSlot(kind));
+      rebuild();
+    },
+    addEffectWithParams(kind, params) {
+      if (slots.length >= MAX_SLOTS) {
+        return;
+      }
+      const slot = buildSlot(kind);
+      Object.assign(slot.params, params);
+      patchParams(slot);
+      slots.push(slot);
       rebuild();
     },
     removeSlot(id) {
