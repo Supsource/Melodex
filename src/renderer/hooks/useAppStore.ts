@@ -1344,7 +1344,7 @@ async function executePrompt(
           playbackLoop: timeline.playbackLoop
         }
       );
-      const preview = previewMusicalEdit(latestProject, proposal);
+      const preview = previewMusicalEdit(latestProject, proposal, prompt);
       const messageId = crypto.randomUUID();
       const pendingMessage: ChatMessage = {
         id: messageId,
