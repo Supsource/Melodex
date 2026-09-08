@@ -3,7 +3,7 @@ import { midiPatterns } from '../../../src/music/midiPatterns';
 import { CATEGORY_ALLOCATION, type CatalogBuildStats } from './types';
 
 const MIN_UNIQUE_RATIO = 0.95;
-const MIN_CATALOG_SIZE = 480;
+const MIN_CATALOG_SIZE = 1520;
 
 export class MidiCoreQualityGateError extends Error {
   readonly stats: CatalogBuildStats;
