@@ -45,10 +45,11 @@ export function describeExecutedMutation(mutation: MusicalMutation): string | nu
     case 'transpose':
       return mutation.semitones >= 0 ? `Pitch +${mutation.semitones}` : `Pitch ${mutation.semitones}`;
     case 'addNotes':
-    case 'generatePattern':
     case 'addCounterMelody':
     case 'addTrack':
       return 'Added musical layer';
+    case 'generatePattern':
+      return mutation.createTrack ? 'Added musical layer' : 'Rewritten figure';
     case 'setInstrumentation':
       return 'Changed instrument';
     case 'removeNotes':
