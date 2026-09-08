@@ -425,6 +425,11 @@ export function shouldAddExtraTrack(token: string, trackType: 'texture' | 'count
 
 export const styleInstrumentMap: Record<MusicStyle, PaletteEntry[]> = {
   lofi: [
+    { type: 'drums', instrument: 'kit_lofi' },
+    { type: 'bass', instrument: 'bass_pick_electric' },
+    { type: 'piano', instrument: 'piano_upright_close' },
+    { type: 'pads', instrument: 'pad_warm_analog' },
+    { type: 'guitar', instrument: 'guitar_nylon_intimate' },
     { type: 'drums', instrument: 'drum_lofi' },
     { type: 'drums', instrument: 'drum_break' },
     { type: 'bass', instrument: 'bass_round' },
@@ -474,6 +479,10 @@ export const styleInstrumentMap: Record<MusicStyle, PaletteEntry[]> = {
   ],
 
   hiphop: [
+    { type: 'drums', instrument: 'kit_trap' },
+    { type: 'bass', instrument: '808_clean_sub' },
+    { type: 'lead', instrument: 'synth_analog_lead' },
+    { type: 'piano', instrument: 'piano_upright_close' },
     { type: 'drums', instrument: 'drum_trap' },
     { type: 'drums', instrument: 'drum_boom' },
     { type: 'drums', instrument: 'drum_house' },
@@ -489,6 +498,11 @@ export const styleInstrumentMap: Record<MusicStyle, PaletteEntry[]> = {
   ],
 
   edm: [
+    { type: 'drums', instrument: 'kit_trap' },
+    { type: 'bass', instrument: '808_distorted' },
+    { type: 'lead', instrument: 'synth_analog_lead' },
+    { type: 'pluck', instrument: 'synth_pluck' },
+    { type: 'pads', instrument: 'pad_warm_analog' },
     { type: 'drums', instrument: 'drum_house' },
     { type: 'drums', instrument: 'drum_room' },
     { type: 'drums', instrument: 'drum_vintage' },
