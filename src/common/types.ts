@@ -721,6 +721,8 @@ export interface AudioPlaybackState {
   /** Set when the transport is playing a single MIDI clip in isolation (e.g. clip editor). */
   clipPreviewClipId?: string;
   lastLoadedProjectId?: string;
+  /** Isolated AI proposal audition. Arrangement play must not share this schedule. */
+  playbackMode?: 'arrangement' | 'previewing_proposal';
   error?: string;
 }
 
@@ -987,12 +989,16 @@ export interface DesktopBridge {
       model?: string;
       selectedTrackIds?: string[];
       selectedClipIds?: string[];
+      focusedSectionId?: string | null;
+      playbackLoop?: { startBar: number; endBar: number } | null;
+      playheadBar?: number;
     }) => Promise<IpcResult<{
       explanation: string;
       intent: string;
       scope: Record<string, unknown>;
       constraints: unknown[];
       changes: unknown[];
+      rawPlannerJson?: unknown;
     } | null>>;
   };
   preferences: {
