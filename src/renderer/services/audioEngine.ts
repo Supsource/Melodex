@@ -70,7 +70,8 @@ class AudioEngine {
     isLoadingVoices: false,
     engineMode: 'soundfont',
     currentPlayhead: 0,
-    currentTimeSeconds: 0
+    currentTimeSeconds: 0,
+    playbackMode: 'arrangement'
   };
 
   private subscribers = new Set<(state: AudioPlaybackState) => void>();
@@ -78,6 +79,12 @@ class AudioEngine {
   private readonly transport = getToneTransport();
 
   private currentProject: MusicProject | null = null;
+
+  private proposalPreviewActive = false;
+
+  private arrangementProject: MusicProject | null = null;
+
+  private startingProposalPlayback = false;
 
   /** When set, the transport plays only this clip; length is 0..clip length (bars) from transport 0. */
   private clipPreview: { trackId: string; clipId: string } | null = null;
@@ -462,6 +469,9 @@ class AudioEngine {
     this.loadToken += 1;
     this.clipPreview = null;
     this.clipPreviewEndBars = null;
+    this.proposalPreviewActive = false;
+    this.arrangementProject = null;
+    this.startingProposalPlayback = false;
     this.logTransportStop('clear');
     this.transport.stop();
     this.cancelScheduledEvents();
@@ -481,7 +491,8 @@ class AudioEngine {
       isLoadingVoices: false,
       currentPlayhead: 0,
       currentTimeSeconds: 0,
-      engineMode: 'soundfont'
+      engineMode: 'soundfont',
+      playbackMode: 'arrangement'
     });
   }
 
@@ -831,9 +842,13 @@ class AudioEngine {
         await resumeNativeAudioContext();
       }
 
+      if (this.proposalPreviewActive && !this.startingProposalPlayback) {
+        await this.stopProposalPreview();
+      }
+
       const { useAppStore } = await import('../hooks/useAppStore');
       const live = useAppStore.getState().currentProject;
-      if (live && (!this.currentProject || live.id === this.currentProject.id)) {
+      if (!this.proposalPreviewActive && live && (!this.currentProject || live.id === this.currentProject.id)) {
         this.currentProject = live;
       }
 
@@ -922,7 +937,8 @@ class AudioEngine {
       this.publish({
         ...this.clearErrorState(),
         isPlaying: true,
-        isLoadingVoices: false
+        isLoadingVoices: false,
+        playbackMode: this.proposalPreviewActive ? 'previewing_proposal' : 'arrangement'
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Unable to start playback.';
@@ -977,6 +993,17 @@ class AudioEngine {
     console.warn('[AudioEngine] instrumentManager.stopAll(true) from stop');
     void instrumentManager.stopAll(true);
     this.stopTransportWatchdog();
+    if (this.proposalPreviewActive) {
+      this.haltProposalPlayback();
+      void (async () => {
+        const { useAppStore } = await import('../hooks/useAppStore');
+        const live = useAppStore.getState().currentProject;
+        if (live) {
+          await this.loadProject(live);
+        }
+      })();
+      return;
+    }
     if (this.clipPreview && this.currentProject) {
       this.clipPreview = null;
       this.clipPreviewEndBars = null;
@@ -991,6 +1018,68 @@ class AudioEngine {
       currentPlayhead: 0,
       currentTimeSeconds: 0
     });
+  }
+
+  isPreviewingProposal(): boolean {
+    return this.proposalPreviewActive;
+  }
+
+  async playProposalPreview(
+    proposed: MusicProject,
+    loop?: { startBar: number; endBar: number } | null
+  ): Promise<void> {
+    await this.init();
+    if (!this.proposalPreviewActive) {
+      this.arrangementProject = this.currentProject;
+    }
+    this.clearPlayheadInterval();
+    this.unscheduleMetronome();
+    this.logTransportStop('playProposalPreview');
+    this.transport.stop();
+    void instrumentManager.stopAll(true);
+    this.proposalPreviewActive = true;
+    await this.loadProject(proposed);
+    if (loop) {
+      this.applyTransportLoop(true, loop.startBar, loop.endBar);
+    }
+    this.publish({
+      ...this.state,
+      playbackMode: 'previewing_proposal'
+    });
+    this.startingProposalPlayback = true;
+    try {
+      await this.play();
+    } finally {
+      this.startingProposalPlayback = false;
+    }
+  }
+
+  haltProposalPlayback(): void {
+    this.proposalPreviewActive = false;
+    this.arrangementProject = null;
+    this.startingProposalPlayback = false;
+    this.clearPlayheadInterval();
+    this.unscheduleMetronome();
+    this.logTransportStop('haltProposalPlayback');
+    this.transport.stop();
+    void instrumentManager.stopAll(true);
+    this.stopTransportWatchdog();
+    this.publish({
+      ...this.state,
+      isPlaying: false,
+      currentPlayhead: 0,
+      currentTimeSeconds: 0,
+      playbackMode: 'arrangement'
+    });
+  }
+
+  async stopProposalPreview(): Promise<void> {
+    this.haltProposalPlayback();
+    const { useAppStore } = await import('../hooks/useAppStore');
+    const live = useAppStore.getState().currentProject;
+    if (live) {
+      await this.loadProject(live);
+    }
   }
 
   setBPM(bpm: number): void {
@@ -1293,6 +1382,9 @@ class AudioEngine {
   dispose(): void {
     this.loadToken += 1;
     this.currentProject = null;
+    this.proposalPreviewActive = false;
+    this.arrangementProject = null;
+    this.startingProposalPlayback = false;
     this.unscheduleMetronome();
     if (this.metronomeSynth) {
       this.metronomeSynth.dispose();
@@ -1317,7 +1409,8 @@ class AudioEngine {
       isLoadingVoices: false,
       engineMode: 'soundfont',
       currentPlayhead: 0,
-      currentTimeSeconds: 0
+      currentTimeSeconds: 0,
+      playbackMode: 'arrangement'
     });
   }
 
