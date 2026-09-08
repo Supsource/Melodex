@@ -17,6 +17,23 @@ export function normalizeMarquee(a: { x: number; y: number }, b: { x: number; y:
   return { x, y, w: Math.abs(b.x - a.x), h: Math.abs(b.y - a.y) };
 }
 
+const CLICK_DRAG_THRESHOLD_PX = 3;
+
+/** Select tool: click empty grid to place a note; drag to marquee. Shift-click does not place. */
+export function emptyGridSelectReleaseAction(
+  rect: Pick<MarqueeRect, 'w' | 'h'>,
+  additive: boolean
+): 'create' | 'marquee' | 'ignore' {
+  const isClick = rect.w < CLICK_DRAG_THRESHOLD_PX && rect.h < CLICK_DRAG_THRESHOLD_PX;
+  if (!isClick) {
+    return 'marquee';
+  }
+  if (additive) {
+    return 'ignore';
+  }
+  return 'create';
+}
+
 function intersects(
   ax: number,
   ay: number,
