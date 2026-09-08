@@ -274,10 +274,12 @@ export const TimelineClipBlock = memo(function TimelineClipBlock({
   const isAiTouched = aiHighlightCutoffIso != null && clip.updatedAt.localeCompare(aiHighlightCutoffIso) >= 0;
 
   const pendingEdit = useAppStore((s) => s.pendingEdit);
+  const liveProject = useAppStore((s) => s.currentProject);
   const isProposalRemoved = Boolean(pendingEdit?.affected.clipIdsRemoved.includes(clip.id));
   const isProposalAdded = Boolean(pendingEdit?.affected.clipIdsAdded.includes(clip.id));
   const midiPreview = resolveClipMidiPreview({
     clip,
+    liveProject,
     isGhost,
     pending: pendingEdit
       ? {
