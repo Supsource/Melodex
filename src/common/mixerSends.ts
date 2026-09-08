@@ -16,8 +16,8 @@ export interface TrackSend {
 
 export function defaultAuxBuses(): AuxBus[] {
   return [
-    { id: DEFAULT_AUX_REVERB_ID, name: 'Reverb', kind: 'reverb', returnLevel: 0.85 },
-    { id: DEFAULT_AUX_DELAY_ID, name: 'Delay', kind: 'delay', returnLevel: 0.7 }
+    { id: DEFAULT_AUX_REVERB_ID, name: 'Reverb', kind: 'reverb', returnLevel: 0.42 },
+    { id: DEFAULT_AUX_DELAY_ID, name: 'Delay', kind: 'delay', returnLevel: 0.35 }
   ];
 }
 
