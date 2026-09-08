@@ -12,8 +12,12 @@ import { generateChordVoicing } from './ChordVoicer';
 import { generateTexturePad } from './TexturePad';
 import { generateTransitionNotes } from '../transitions/TransitionEngine';
 import { buildArrangementPlan, type TrackConfig, getActiveTracksForSection } from '../arrangement/ArrangementEngine';
-import { applySectionHumanization } from '../humanization/Microtiming';
 import { createGenToken, deterministicPick } from '../prng';
+import {
+  buildSectionPerformanceProfile,
+  countSectionOccurrences
+} from '../performance-brain/SectionPerformanceProfile';
+import { renderExpressiveNotes } from '../performance-brain/expressiveRenderer';
 
 export interface GenerateOptions {
   tempo: number;
@@ -22,6 +26,33 @@ export interface GenerateOptions {
   mood: string;
   seed?: number | undefined;
   durationBars?: number | undefined;
+}
+
+function applyExpressivePerformance(
+  notes: GenNote[],
+  section: SongIntent['sections'][number],
+  track: TrackConfig,
+  intent: SongIntent,
+  previousNotes?: GenNote[]
+): GenNote[] {
+  const currentIndex = intent.sections.findIndex((candidate) => candidate.id === section.id);
+  const occurrence = countSectionOccurrences(intent.sections, Math.max(0, currentIndex));
+  const source = occurrence > 0 && previousNotes && previousNotes.length > 0
+    ? previousNotes.map((note) => ({ ...note }))
+    : notes;
+  if (source.length === 0) {
+    return source;
+  }
+  const profile = buildSectionPerformanceProfile(section, track, intent, {
+    identityPreserving: occurrence > 0,
+    occurrence
+  });
+  return renderExpressiveNotes(source, profile, {
+    genre: intent.genre,
+    instrument: track.role,
+    energy: section.energy,
+    sectionLengthBeats: section.length * 4
+  });
 }
 
 function notesToGenNotes(notes: PhraseNote[], channel: number, token?: string): GenNote[] {
@@ -229,6 +260,7 @@ export function generateSong(options: GenerateOptions): GenSong {
 
   // Phase 5: Generate per-section, per-track content
   const sectionClips = new Map<string, Map<string, GenNote[]>>();
+  const rawSectionClips = new Map<string, Map<string, GenNote[]>>();
 
   for (const section of intent.sections) {
     const energy = section.energy;
@@ -237,6 +269,7 @@ export function generateSong(options: GenerateOptions): GenSong {
 
     const activeTracks = getActiveTracksForSection(arrangementPlan, section.id);
     const sectionClipsMap = new Map<string, GenNote[]>();
+    const rawMap = new Map<string, GenNote[]>();
 
     for (const track of activeTracks) {
       let notes: GenNote[] = [];
@@ -271,28 +304,18 @@ export function generateSong(options: GenerateOptions): GenSong {
         }
       }
 
-      // Phase 6: Apply genre-aware, role-aware humanization
       if (notes.length > 0) {
-        const humanized = applySectionHumanization(
-          notes,
-          energy,
-          section.startBar,
-          `${token}:human-${section.id}-${track.id}`,
-          intent.genre,
-          track.role,
-        );
-        notes = notes.map((n, i) => ({
-          ...n,
-          startBeat: humanized[i]?.startBeat ?? n.startBeat,
-          duration: humanized[i]?.duration ?? n.duration,
-          velocity: humanized[i]?.velocity ?? n.velocity,
-        }));
+        const previousSection = intent.sections.find((candidate, index) => candidate.type === section.type && index < section.index);
+        const previousRaw = previousSection ? rawSectionClips.get(previousSection.id)?.get(track.id) : undefined;
+        rawMap.set(track.id, (previousRaw ?? notes).map((note) => ({ ...note })));
+        notes = applyExpressivePerformance(notes, section, track, intent, previousRaw);
       }
 
       sectionClipsMap.set(track.id, notes);
     }
 
     sectionClips.set(section.id, sectionClipsMap);
+    rawSectionClips.set(section.id, rawMap);
   }
 
   // Phase 7: Assemble tracks and clips
@@ -390,6 +413,7 @@ export function generateSongFromIntent(intent: SongIntent): GenSong {
   const transitionNotes = collectTransitions(intent, token);
 
   const sectionClips = new Map<string, Map<string, GenNote[]>>();
+  const rawSectionClips = new Map<string, Map<string, GenNote[]>>();
 
   for (const section of intent.sections) {
     const energy = section.energy;
@@ -398,6 +422,7 @@ export function generateSongFromIntent(intent: SongIntent): GenSong {
 
     const activeTracks = getActiveTracksForSection(arrangementPlan, section.id);
     const sectionClipsMap = new Map<string, GenNote[]>();
+    const rawMap = new Map<string, GenNote[]>();
 
     for (const track of activeTracks) {
       let notes: GenNote[] = [];
@@ -427,23 +452,16 @@ export function generateSongFromIntent(intent: SongIntent): GenSong {
       }
 
       if (notes.length > 0) {
-        const humanized = applySectionHumanization(
-          notes, energy, section.startBar,
-          `${token}:human-${section.id}-${track.id}`,
-          intent.genre,
-          track.role,
-        );
-        notes = notes.map((n, i) => ({
-          ...n,
-          startBeat: humanized[i]?.startBeat ?? n.startBeat,
-          duration: humanized[i]?.duration ?? n.duration,
-          velocity: humanized[i]?.velocity ?? n.velocity,
-        }));
+        const previousSection = intent.sections.find((candidate, index) => candidate.type === section.type && index < section.index);
+        const previousRaw = previousSection ? rawSectionClips.get(previousSection.id)?.get(track.id) : undefined;
+        rawMap.set(track.id, (previousRaw ?? notes).map((note) => ({ ...note })));
+        notes = applyExpressivePerformance(notes, section, track, intent, previousRaw);
       }
 
       sectionClipsMap.set(track.id, notes);
     }
     sectionClips.set(section.id, sectionClipsMap);
+    rawSectionClips.set(section.id, rawMap);
   }
 
   const tracks: GenTrack[] = arrangementPlan.tracks.map(track => {
