@@ -20,6 +20,19 @@ export class CompileProposalError extends Error {
   }
 }
 
+function stamp(
+  proposal: MusicalEditProposal,
+  change: MusicalChangeSpec,
+  mutation: MusicalMutation
+): MusicalMutation {
+  return {
+    ...mutation,
+    source: 'ai',
+    ...(proposal.id ? { proposalId: proposal.id } : {}),
+    ...(change.operationId ? { operationId: change.operationId } : {})
+  };
+}
+
 function uniqueTracks(tracks: Track[]): Track[] {
   const seen = new Set<string>();
   return tracks.filter((track) => {
@@ -65,7 +78,11 @@ export function compileProposal(proposal: MusicalEditProposal, project: MusicPro
   const mutations: MusicalMutation[] = [];
 
   for (const change of proposal.changes) {
-    mutations.push(...compileChange(change, project, proposal, scopedTracks, scopeRange, onlyBars));
+    mutations.push(
+      ...compileChange(change, project, proposal, scopedTracks, scopeRange, onlyBars).map((mutation) =>
+        stamp(proposal, change, mutation)
+      )
+    );
   }
 
   if (mutations.length === 0) {
@@ -121,6 +138,10 @@ function compileChange(
       }));
     }
     case 'changeVelocity': {
+      if (typeof change.velocityDelta !== 'number') {
+        throw new CompileProposalError('changeVelocity requires velocityDelta.');
+      }
+      const delta = change.velocityDelta;
       const tracks = change.trackId
         ? project.tracks.filter((track) => track.id === change.trackId)
         : scopedTracks;
@@ -128,7 +149,7 @@ function compileChange(
         type: 'changeVelocity' as const,
         trackId: track.id,
         ...(barRange ? { barRange } : {}),
-        delta: change.velocityDelta ?? 8
+        delta
       }));
     }
     case 'transpose': {
@@ -188,13 +209,153 @@ function compileChange(
       return [{ type: 'setKey', key: change.key }];
     case 'generatePattern':
       return [compileGeneratePattern(change, project, barRange)];
+    case 'modifyNotes':
+    case 'humanizeTiming':
+    case 'changeDuration':
+      return compileModifyNotes(change, project, scopedTracks, barRange);
+    case 'addNotes':
+      return compileAddOrReplaceNotes('addNotes', change, project, barRange);
+    case 'removeNotes':
+      return compileRemoveNotes(change, project, barRange);
     case 'replaceNotes':
+      return compileAddOrReplaceNotes('replaceNotes', change, project, barRange);
     case 'addTrack':
+      return compileAddTrack(change);
     case 'modifySection':
-      throw new CompileProposalError(`${change.kind} is not compiled in this version.`);
+      return compileModifySection(change, project, proposal, scopedTracks, barRange);
     default:
       throw new CompileProposalError(`Unknown change kind: ${(change as MusicalChangeSpec).kind}`);
   }
+}
+
+function compileModifyNotes(
+  change: MusicalChangeSpec,
+  project: MusicProject,
+  scopedTracks: Track[],
+  barRange: ReturnType<typeof resolveScopeBarRange>
+): MusicalMutation[] {
+  const tracks = change.trackId
+    ? project.tracks.filter((track) => track.id === change.trackId)
+    : scopedTracks;
+  if (tracks.length === 0) {
+    throw new CompileProposalError(`${change.kind} needs a target track.`);
+  }
+  const velocityDelta = change.kind === 'modifyNotes' ? change.velocityDelta : undefined;
+  const semitones = change.kind === 'modifyNotes' ? change.semitones : undefined;
+  const durationScale =
+    change.kind === 'changeDuration' ? (change.durationScale ?? 0.75) : change.durationScale;
+  const timingHumanizeTicks =
+    change.kind === 'humanizeTiming' ? (change.timingHumanizeTicks ?? 40) : change.timingHumanizeTicks;
+  if (
+    velocityDelta == null &&
+    semitones == null &&
+    durationScale == null &&
+    timingHumanizeTicks == null
+  ) {
+    throw new CompileProposalError('modifyNotes requires velocityDelta, semitones, durationScale, or timingHumanizeTicks.');
+  }
+  return uniqueTracks(tracks).map((track) => ({
+    type: 'modifyNotes' as const,
+    trackId: track.id,
+    ...(barRange ? { barRange } : {}),
+    ...(velocityDelta != null ? { velocityDelta } : {}),
+    ...(semitones != null ? { semitones } : {}),
+    ...(durationScale != null ? { durationScale } : {}),
+    ...(timingHumanizeTicks != null ? { timingHumanizeTicks } : {})
+  }));
+}
+
+function compileAddOrReplaceNotes(
+  type: 'addNotes' | 'replaceNotes',
+  change: MusicalChangeSpec,
+  project: MusicProject,
+  barRange: ReturnType<typeof resolveScopeBarRange>
+): MusicalMutation[] {
+  if (!change.trackId) {
+    throw new CompileProposalError(`${type} requires trackId.`);
+  }
+  if (!project.tracks.some((track) => track.id === change.trackId)) {
+    throw new CompileProposalError(`${type} referenced missing track ${change.trackId}.`);
+  }
+  if (!change.notes || change.notes.length === 0) {
+    throw new CompileProposalError(`${type} requires notes.`);
+  }
+  const range = change.barRange ?? barRange;
+  if (type === 'addNotes') {
+    return range
+      ? [{ type: 'addNotes', trackId: change.trackId, notes: change.notes, barRange: range }]
+      : [{ type: 'addNotes', trackId: change.trackId, notes: change.notes }];
+  }
+  return range
+    ? [{ type: 'replaceNotes', trackId: change.trackId, notes: change.notes, barRange: range }]
+    : [{ type: 'replaceNotes', trackId: change.trackId, notes: change.notes }];
+}
+
+function compileRemoveNotes(
+  change: MusicalChangeSpec,
+  project: MusicProject,
+  barRange: ReturnType<typeof resolveScopeBarRange>
+): MusicalMutation[] {
+  if (!change.trackId) {
+    throw new CompileProposalError('removeNotes requires trackId.');
+  }
+  if (!project.tracks.some((track) => track.id === change.trackId)) {
+    throw new CompileProposalError(`removeNotes referenced missing track ${change.trackId}.`);
+  }
+  const range = change.barRange ?? barRange;
+  if (range && change.noteIds && change.noteIds.length > 0) {
+    return [{ type: 'removeNotes', trackId: change.trackId, barRange: range, noteIds: change.noteIds }];
+  }
+  if (range) {
+    return [{ type: 'removeNotes', trackId: change.trackId, barRange: range }];
+  }
+  if (change.noteIds && change.noteIds.length > 0) {
+    return [{ type: 'removeNotes', trackId: change.trackId, noteIds: change.noteIds }];
+  }
+  return [{ type: 'removeNotes', trackId: change.trackId }];
+}
+
+function compileAddTrack(change: MusicalChangeSpec): MusicalMutation[] {
+  if (!change.trackType) {
+    throw new CompileProposalError('addTrack requires trackType.');
+  }
+  const trackType = change.trackType;
+  const trackId = change.trackId?.trim() || `tr-add-${trackType}`;
+  return [{
+    type: 'addTrack',
+    trackId,
+    name: change.trackName?.trim() || defaultTrackDisplayName(trackType),
+    trackType,
+    ...(change.instrumentId ? { instrumentId: change.instrumentId } : {}),
+    role: patternRoleToTrackRole(change.role ?? 'accompaniment')
+  }];
+}
+
+function compileModifySection(
+  change: MusicalChangeSpec,
+  project: MusicProject,
+  proposal: MusicalEditProposal,
+  scopedTracks: Track[],
+  barRange: ReturnType<typeof resolveScopeBarRange>
+): MusicalMutation[] {
+  const mutations: MusicalMutation[] = [];
+  if (typeof change.velocityDelta === 'number') {
+    mutations.push(...compileModifyNotes({ ...change, kind: 'modifyNotes' }, project, scopedTracks, barRange));
+  }
+  if (change.density) {
+    mutations.push(...compileChange(
+      { ...change, kind: 'changeDensity' },
+      project,
+      proposal,
+      scopedTracks,
+      barRange,
+      barRange
+    ));
+  }
+  if (mutations.length === 0) {
+    throw new CompileProposalError('modifySection requires explicit velocityDelta or density (or use modifyNotes / addNotes / removeNotes).');
+  }
+  return mutations;
 }
 
 function compileGeneratePattern(
