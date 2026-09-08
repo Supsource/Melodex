@@ -1,11 +1,12 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, Download, FileMusic, Loader2, Plus, Search } from 'lucide-react';
 
 import {
   MIDI_LIBRARY_CATEGORIES,
   type MidiContentClipMeta,
   type MidiContentDownloadProgress,
-  type MidiContentInstallStatus
+  type MidiContentInstallStatus,
+  type MidiLibraryClipDetail
 } from '@common/midiContentPack';
 import { midiPatterns } from '../../../music/midiPatterns';
 import { trackTypeForMidiLibraryCategory } from '@common/libraryMidiInsert';
@@ -74,6 +75,8 @@ export function MidiClipList({ onDragStart, onAddClip }: MidiClipListProps) {
   const [statusError, setStatusError] = useState<string | null>(null);
   const [updateAvailable, setUpdateAvailable] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const clipDetailCache = useRef(new Map<string, MidiLibraryClipDetail>());
+  const clipDetailCachePackVersion = useRef<number | null>(null);
 
   const refresh = useCallback(async () => {
     if (!hasElectronBridge()) {
@@ -95,6 +98,10 @@ export function MidiClipList({ onDragStart, onAddClip }: MidiClipListProps) {
       const nextStatus = await api.content.midi.status();
       setStatus(nextStatus);
       setStatusError(null);
+      if (nextStatus.packVersion !== clipDetailCachePackVersion.current) {
+        clipDetailCache.current.clear();
+        clipDetailCachePackVersion.current = nextStatus.packVersion;
+      }
       if (nextStatus.installed) {
         const rows = await api.content.midi.search(query, null);
         setClips(rows);
@@ -169,7 +176,13 @@ export function MidiClipList({ onDragStart, onAddClip }: MidiClipListProps) {
 
   const previewClip = async (clipId: string, fallbackName?: string) => {
     const api = getDesktopApi();
-    const packClip = hasElectronBridge() ? await api.content.midi.getClip(clipId) : null;
+    let packClip = clipDetailCache.current.get(clipId) ?? null;
+    if (!packClip && hasElectronBridge()) {
+      packClip = await api.content.midi.getClip(clipId);
+      if (packClip) {
+        clipDetailCache.current.set(clipId, packClip);
+      }
+    }
     if (packClip) {
       await audioEngine.previewLibraryClip({
         notes: packClip.notes,
