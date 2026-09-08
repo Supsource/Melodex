@@ -5,6 +5,8 @@ import type { MidiClip, MusicProject, Track } from '@common/types';
 
 import { LANE_INSET_PX, TRACK_ROW_HEIGHT_PX, xToBar, xToBarPosition } from './timelineMath';
 import { TimelineClipBlock } from './TimelineClipBlock';
+import { useAppStore } from '@/hooks/useAppStore';
+import { getTrackClips } from '@common/tracks';
 
 interface TrackLaneProps {
   activeClipId?: string | null;
@@ -58,7 +60,21 @@ export const TrackLane = memo(function TrackLane({
   onRubberBand,
   onRubberBandMove
 }: TrackLaneProps) {
-  const handleLanePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+  const pendingEdit = useAppStore((s) => s.pendingEdit);
+  const proposedAddedClips = (() => {
+    if (!pendingEdit || pendingEdit.status === 'invalid' || pendingEdit.status === 'clarification') {
+      return [] as MidiClip[];
+    }
+    const proposedTrack = pendingEdit.proposedProject.tracks.find((entry) => entry.id === track.id);
+    if (!proposedTrack) {
+      return [] as MidiClip[];
+    }
+    const liveIds = new Set(clips.map((clip) => clip.id));
+    return getTrackClips(proposedTrack).filter((clip) => (
+      pendingEdit.affected.clipIdsAdded.includes(clip.id) && !liveIds.has(clip.id)
+    ));
+  })();
+  const handleLanePointerDown = (event: PointerEvent<HTMLDivElement>) => {
     const target = event.target as HTMLElement;
 
     if (target.closest('[data-clip-block="true"]')) {
@@ -183,6 +199,24 @@ export const TrackLane = memo(function TrackLane({
           onSelect={(ev) => onClipSelect(clip.id, track.id, ev)}
           onMoveStart={(event) => onMoveClipStart(event, clip, clips)}
           onResizeStart={(edge, event) => onResizeClipStart(edge, event, clip, clips)}
+          zoomLevel={zoomLevel}
+        />
+      ))}
+      {proposedAddedClips.map((clip) => (
+        <TimelineClipBlock
+          key={`${track.id}-proposed-${clip.id}`}
+          clip={clip}
+          beatsPerBar={beatsPerBar}
+          trackColor={track.color}
+          isGhost={true}
+          isMoving={false}
+          isSelected={false}
+          isSectionDimmed={false}
+          onDoubleClick={() => {}}
+          onContextMenu={() => {}}
+          onSelect={() => {}}
+          onMoveStart={() => {}}
+          onResizeStart={() => {}}
           zoomLevel={zoomLevel}
         />
       ))}
