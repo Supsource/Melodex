@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { MIDI_PPQ, midiToY, pitchToNoteName, tickToX, xToTick, yToMidi } from '../src/common/midiViewLayout';
+import { MIDI_PPQ, midiToY, pitchToNoteName, quantizeStartTickToGrid, tickToX, xToTick, yToMidi } from '../src/common/midiViewLayout';
 import { pointerToMidi, pointerToStartTick } from '../src/renderer/components/timeline/pianoRoll/pianoRollCoords';
 
 describe('piano roll coordinates', () => {
@@ -27,5 +27,11 @@ describe('piano roll coordinates', () => {
       expect(xToTick(x, px, bpb)).toBeCloseTo(tick, 6);
       expect(pointerToStartTick(x, px, bpb)).toBeCloseTo(tick, 6);
     }
+  });
+
+  it('snaps a mid-16th click to the 1/16 grid, not a 1/2 bar edge', () => {
+    const sixteenth = 0.0625;
+    const raw = MIDI_PPQ / 2;
+    expect(quantizeStartTickToGrid(raw, sixteenth, 4)).toBe(raw);
   });
 });
