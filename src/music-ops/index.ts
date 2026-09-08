@@ -5,7 +5,11 @@ export { extractConstraintsFromPrompt, counterMelodyOnlyBarRange, promptAsksForC
 export { verifyConstraints, previewStatus, harmonyChangedInRange } from './verify';
 export { diffProjects, diffSummaries } from './diff';
 export { buildEditContext, formatEditContextForPlanner } from './context';
-export { mergeProposalConstraints, previewMusicalEdit } from './pipeline';
+export { mergeProposalConstraints, mergeUiSelectionIntoProposal, previewMusicalEdit } from './pipeline';
+export { fingerprintProject } from './fingerprint';
+export { normalizePlannerChanges } from './normalizePlannerChanges';
+export { deriveAffectedRegions } from './affected';
+export { buildProposalCardSummary, describeExecutedMutation } from './proposalSummary';
 export { inferSectionTypeFromPrompt, parseBarRangeFromPrompt, unionConstraints, resolveScopeBarRange, currentUserRequestText } from './scope';
 export { tracksMatchingRole, trackNoteSignature, resolvedTrackRole, isCounterMelodyTrack } from './notes';
 export { generateDensityEchoes, generateScopedPattern } from './scopedGenerate';
