@@ -268,7 +268,7 @@ export type ActionType =
 export type JsonPrimitive = string | number | boolean | null;
 export type JsonValue = JsonPrimitive | JsonValue[] | { [key: string]: JsonValue };
 
-export type AudioEngineMode = 'soundfont' | 'synth' | 'mixed';
+export type AudioEngineMode = 'soundfont' | 'synth' | 'sfz' | 'mixed';
 
 export const PPQ = 480;
 
@@ -495,6 +495,12 @@ export interface TrackEffectsConfig {
   eq?: boolean;
 }
 
+export interface TrackInsertFx {
+  kind: 'reverb' | 'delay' | 'compressor' | 'eq' | 'distortion' | 'chorus' | 'saturation';
+  bypass?: boolean;
+  params: Record<string, number>;
+}
+
 export type PluginFormat = 'vst3' | 'au';
 
 export interface PluginSlot {
@@ -574,6 +580,7 @@ export interface Track {
   isPrimaryMelody?: boolean;
   isSecondaryMelody?: boolean;
   effects?: TrackEffectsConfig;
+  insertFx?: TrackInsertFx[];
   pluginChain?: PluginSlot[];
   sends?: TrackSend[];
   recordArmed?: boolean;
