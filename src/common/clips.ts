@@ -2,9 +2,11 @@ import { getClipLength, getClipStartBar } from './project';
 import type { Clip, MidiClip, MidiGenNote, MidiNoteEvent, TrackType } from './types';
 import { PPQ } from './types';
 
-export const barsToTicks = (bars: number, ppq = PPQ): number => Math.round(bars * 4 * ppq);
+export const barsToTicks = (bars: number, ppq = PPQ, beatsPerBar = 4): number =>
+  Math.round(bars * Math.max(1, beatsPerBar) * ppq);
 
-export const ticksToBars = (ticks: number, ppq = PPQ): number => ticks / (4 * ppq);
+export const ticksToBars = (ticks: number, ppq = PPQ, beatsPerBar = 4): number =>
+  ticks / (Math.max(1, beatsPerBar) * ppq);
 
 /** MIDI note velocity: UI + audio expect 1–127; generators may still emit 0–1. */
 export function normalizeNoteVelocity(velocity: unknown): number {
@@ -49,27 +51,48 @@ export function rebaseClipNotesToClipStart(
   });
 }
 
+/** Clip-relative ticks are canonical; `time`/`duration` are derived for timeline consumers. */
+export function attachNoteBarTimesFromTicks(
+  note: MidiNoteEvent,
+  clip: Pick<Clip, 'startBar' | 'barStart'>,
+  beatsPerBar = 4
+): MidiNoteEvent {
+  const t0 = getClipStartBar(clip) - 1;
+  const bpb = Math.max(1, beatsPerBar);
+  return {
+    ...note,
+    time: t0 + ticksToBars(note.startTick, PPQ, bpb),
+    duration: ticksToBars(Math.max(1, note.durationTicks), PPQ, bpb)
+  };
+}
+
 /** Fix in-memory clips where `time` is correct but `startTick` was derived from absolute bars. */
 export function healMidiNoteTimingForClip(
   note: MidiNoteEvent,
-  clip: Pick<Clip, 'startBar' | 'barStart' | 'length' | 'lengthBars' | 'barLength'>
+  clip: Pick<Clip, 'startBar' | 'barStart' | 'length' | 'lengthBars' | 'barLength'>,
+  beatsPerBar = 4
 ): MidiNoteEvent {
   const t0 = getClipStartBar(clip) - 1;
   const len = getClipLength(clip);
   const t1 = t0 + len;
-  const absFromTicks = t0 + ticksToBars(note.startTick);
+  const bpb = Math.max(1, beatsPerBar);
+  const absFromTicks = t0 + ticksToBars(note.startTick, PPQ, bpb);
+  const ticksInClip =
+    Number.isFinite(note.startTick) && absFromTicks >= t0 - 1e-3 && absFromTicks < t1 - 1e-3;
+  if (ticksInClip) {
+    return { ...note, velocity: normalizeNoteVelocity(note.velocity) };
+  }
   const absTime = typeof note.time === 'number' && Number.isFinite(note.time) ? note.time : Number.NaN;
-  const tickLooksWrong = absFromTicks < t0 - 1e-3 || absFromTicks >= t1 - 1e-3;
   const timeLooksInClip = absTime >= t0 - 1e-3 && absTime < t1 - 1e-3;
-  if (Number.isFinite(absTime) && tickLooksWrong && timeLooksInClip) {
+  if (Number.isFinite(absTime) && timeLooksInClip) {
     const dur =
       typeof note.duration === 'number' && Number.isFinite(note.duration)
         ? note.duration
-        : ticksToBars(note.durationTicks);
+        : ticksToBars(note.durationTicks, PPQ, bpb);
     return {
       ...note,
-      startTick: Math.max(0, barsToTicks(absTime - t0)),
-      durationTicks: Math.max(1, barsToTicks(dur)),
+      startTick: Math.max(0, barsToTicks(absTime - t0, PPQ, bpb)),
+      durationTicks: Math.max(1, barsToTicks(dur, PPQ, bpb)),
       velocity: normalizeNoteVelocity(note.velocity)
     };
   }
