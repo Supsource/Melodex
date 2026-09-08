@@ -1,6 +1,7 @@
 import { instrumentManager } from '../../audio/engine/instrumentManager';
 import { clamp, dbToGain } from '@common/audioRender';
 import { createDynamicTrackFxChain, type DynamicTrackFxChain } from '../audio/effectsChain';
+import { getProductionPreset, isFxKind, presetSends } from '../audio/productionPresets';
 import {
   getNativeAudioContext,
   isOfflineAudioContext,
@@ -8,6 +9,7 @@ import {
 } from '../../audio/engine/audioContext';
 import { getMasterBus } from '../audio/masterBus';
 import { soundfontEngine } from '../../audio/engine/soundfontEngine';
+import { sfzEngine } from '../../audio/engine/sfzEngine';
 import type {
   AudioInstrumentId,
   MidiNoteEvent,
@@ -21,7 +23,7 @@ const MELODIC_CHANNELS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15] as 
 const GM_DRUM_CHANNEL_ZERO_BASED = 9;
 
 export interface TrackVoice {
-  kind: 'soundfont' | 'synthesized';
+  kind: 'soundfont' | 'synthesized' | 'sfz';
   instrumentId: AudioInstrumentId;
   trackType: TrackType;
   channel: number;
@@ -74,6 +76,21 @@ function createTrackVoice(
   voiceGain.gain.value = trackLinearGain;
 
   const fxChain = createDynamicTrackFxChain(audioContext, getBpm);
+  const preset = getProductionPreset(track.instrumentId);
+  const inserts = track.insertFx && track.insertFx.length > 0 ? track.insertFx : preset?.inserts;
+  if (inserts) {
+    for (const insert of inserts) {
+      if (isFxKind(insert.kind)) {
+        fxChain.addEffectWithParams(insert.kind, insert.params);
+      }
+    }
+  }
+  if (preset && (!track.sends || track.sends.length === 0)) {
+    track.sends = presetSends(preset);
+  }
+  if (preset && Math.abs(track.pan) < 0.001) {
+    panNode.pan.value = clamp(preset.pan, -1, 1);
+  }
 
   const meterSplitter = audioContext.createChannelSplitter(2);
   const meterAnalyserL = audioContext.createAnalyser();
@@ -189,7 +206,8 @@ export async function prepareVoiceInstrument(voice: TrackVoice, context?: BaseAu
   }
 
   const inst = await voice.instrumentPromise;
-  voice.kind = 'kind' in inst && inst.kind === 'synthesized' ? 'synthesized' : 'soundfont';
+  voice.kind =
+    'kind' in inst && inst.kind === 'synthesized' ? 'synthesized' : 'kind' in inst && inst.kind === 'sfz' ? 'sfz' : 'soundfont';
 
   console.log('[AudioGraph] prepareVoiceInstrument ready:', {
     instrumentId: voice.instrumentId,
@@ -216,6 +234,9 @@ export async function connectVoiceFromWorklet(worklet: AudioWorkletNode, voice: 
   if (voice.kind === 'soundfont' && voice.channel >= 0 && voice.channel < 16) {
     worklet.connect(voice.panNode, voice.channel);
   }
+  if (voice.kind === 'sfz' && voice.channel >= 0 && voice.channel < 16) {
+    worklet.connect(voice.panNode, voice.channel);
+  }
 
   connectVoiceInternals(voice);
 }
@@ -231,6 +252,20 @@ export function disposeVoice(voice: TrackVoice): void {
     hasVoiceGain: Boolean(voice.voiceGain)
   });
   // Only try to disconnect from worklet if voice was soundfont-based; synthesized voices never wired to worklet.
+  if (voice.kind === 'sfz' && voice.panNode) {
+    const pNode = voice.panNode;
+    void sfzEngine
+      .getWorkletNode()
+      .then((node) => {
+        try {
+          node.disconnect(pNode);
+        } catch {
+          /* noop */
+        }
+      })
+      .catch(() => {});
+  }
+
   if (voice.kind === 'soundfont' && voice.panNode) {
     const pNode = voice.panNode;
     void soundfontEngine
@@ -408,18 +443,27 @@ export async function wireVoicesToDestination(
     return;
   }
 
-  // Wire through soundfont worklet when needed, using the same context as voices.
-  const worklet =
-    contextOverride != null && 'audioWorklet' in contextOverride
+  // Wire through soundfont / SFZ worklets when needed, using the same context as voices.
+  const needsSfz = [...voices.values()].some((voice) => voice.kind === 'sfz');
+  const needsSoundfont = [...voices.values()].some((voice) => voice.kind === 'soundfont');
+
+  const soundfontWorklet = needsSoundfont
+    ? contextOverride != null && 'audioWorklet' in contextOverride
       ? await soundfontEngine.getWorkletNodeForContext(contextOverride as AnyWorkletCapableContext)
-      : await soundfontEngine.getWorkletNode();
+      : await soundfontEngine.getWorkletNode()
+    : null;
+  const sfzWorklet = needsSfz
+    ? contextOverride != null && 'audioWorklet' in contextOverride
+      ? await sfzEngine.getWorkletNodeForContext(contextOverride as AnyWorkletCapableContext)
+      : await sfzEngine.getWorkletNode()
+    : null;
 
   for (const voice of voices.values()) {
-    if (voice.kind === 'soundfont') {
-      await connectVoiceFromWorklet(worklet, voice);
+    if (voice.kind === 'soundfont' && soundfontWorklet) {
+      await connectVoiceFromWorklet(soundfontWorklet, voice);
+    } else if (voice.kind === 'sfz' && sfzWorklet) {
+      await connectVoiceFromWorklet(sfzWorklet, voice);
     } else {
-      // Synthesized voices already connected via prepareVoiceInstrument → panNode
-      // Still need to ensure internals are wired.
       connectVoiceInternals(voice);
     }
     voice.voiceGain.disconnect();
