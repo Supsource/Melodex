@@ -61,3 +61,11 @@ pnpm-debug.log*
 /content/midi-core/v1/
 /content/midi-core/v2/
 /tests/fixtures/midi-core/
+
+# generated SFZ palette sample bundles — fetched via `npm run instruments:fetch`
+# and (re)built via `npm run instruments:build`. Keep the .sfz + MANIFEST.json
+# metadata in git; skip large WAV bodies.
+/assets/instruments/**/samples/*.wav
+/assets/instruments/**/samples/*.WAV
+/assets/instruments/**/samples/*.flac
+/assets/instruments/**/samples/*.ogg
