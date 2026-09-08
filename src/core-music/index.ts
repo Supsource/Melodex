@@ -8,6 +8,11 @@ export { RhythmBrain, generateRhythmPlan } from './rhythm-brain/RhythmBrain';
 export { ArrangementBrain, generateArrangementTimeline } from './arrangement-brain/ArrangementBrain';
 export { MotifEngine, generateMotifStructurePlan } from './motif-engine/MotifEngine';
 export { PerformanceBrain, humanizePerformance } from './performance-brain/PerformanceBrain';
+export {
+  buildSectionPerformanceProfile,
+  phraseDynamicsMultiplier
+} from './performance-brain/SectionPerformanceProfile';
+export { renderExpressiveNotes } from './performance-brain/expressiveRenderer';
 export { ProductionBrain, generateProductionPlan } from './production-brain/ProductionBrain';
 export { GenerationConductor, runGenerationPipeline } from './conductor/GenerationConductor';
 export { buildFullSongHarmonicPlan, buildProgressionForSection, voiceChord, getChordAtBar, getSectionTensionAtBar } from './harmony/HarmonicArchitect';
