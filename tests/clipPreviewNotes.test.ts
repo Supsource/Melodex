@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { PROJECT_VERSION, type MidiClip, type MusicProject, type Track } from '../src/common/types';
 import {
+  notesForClipPreview,
   previewPitchBounds,
   resolveClipMidiPreview
 } from '../src/renderer/components/timeline/clipPreviewNotes';
@@ -22,7 +23,7 @@ function clip(overrides: Partial<MidiClip> & Pick<MidiClip, 'id' | 'notes'>): Mi
   };
 }
 
-function projectWithClip(c: MidiClip): MusicProject {
+function projectWithClip(c: MidiClip, extra?: Partial<MusicProject>): MusicProject {
   const track: Track = {
     id: 'tr1',
     name: 'Keys',
@@ -47,7 +48,8 @@ function projectWithClip(c: MidiClip): MusicProject {
     durationBars: 16,
     arrangement: [],
     tracks: [track],
-    metadata: {}
+    metadata: {},
+    ...extra
   };
 }
 
@@ -104,6 +106,31 @@ describe('resolveClipMidiPreview', () => {
     });
     expect(result.notes).toBe(proposed.notes);
     expect(result.freezePitchRange).toBe(false);
+  });
+
+  it('resolves proposed inline notes even when the live clip still has a patternRef', () => {
+    const bankNotes = [note('bank', 48)];
+    const rewritten = [note('arp1', 60), note('arp2', 64), note('arp3', 67)];
+    const liveClip = clip({
+      id: 'c1',
+      notes: bankNotes,
+      patternRef: 'pat-old'
+    });
+    const proposedClip = clip({ id: 'c1', notes: rewritten });
+    const liveProject = projectWithClip(liveClip, {
+      patterns: [{ id: 'pat-old', name: 'Old', trackType: 'piano', lengthBars: 4, notes: [note('bank', 40)] }]
+    });
+    const pending = {
+      status: 'preview',
+      proposedProject: projectWithClip(proposedClip),
+      affected: { clipIdsModified: ['c1'] }
+    };
+    const helperNotes = notesForClipPreview({ clip: liveClip, liveProject, pending });
+    const thumb = resolveClipMidiPreview({ clip: liveClip, liveProject, pending });
+    expect(helperNotes.map((n) => n.pitch)).toEqual([60, 64, 67]);
+    expect(thumb.notes.map((n) => n.pitch)).toEqual([60, 64, 67]);
+    expect(thumb.noteRangeMin).toBe(40);
+    expect(thumb.noteRangeMax).toBe(40);
   });
 });
 
