@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, Download, FileMusic, Loader2, Plus, Search } from 'lucide-react';
+import { ChevronDown, Download, Loader2, Pause, Play, Plus, Search } from 'lucide-react';
 
 import {
   MIDI_LIBRARY_CATEGORIES,
@@ -53,6 +53,95 @@ function groupClipsByCategory<T extends { category: string }>(
     .filter((group) => group.items.length > 0);
 }
 
+function PreviewLevelMeter() {
+  return (
+    <span className="flex h-3 items-end gap-px" aria-label="Playing" role="status">
+      <span className="h-1 w-[3px] animate-[libraryPreviewBar_0.7s_ease-in-out_infinite] rounded-sm bg-white/80" />
+      <span className="h-1 w-[3px] animate-[libraryPreviewBar_0.7s_ease-in-out_0.12s_infinite] rounded-sm bg-white/80" />
+      <span className="h-1 w-[3px] animate-[libraryPreviewBar_0.7s_ease-in-out_0.24s_infinite] rounded-sm bg-white/80" />
+    </span>
+  );
+}
+
+function LibraryClipRow({
+  clipId,
+  name,
+  metaLine,
+  tags,
+  isPreviewing,
+  isPreviewLoading,
+  onPreview,
+  onAdd,
+  onDragStart
+}: {
+  clipId: string;
+  name: string;
+  metaLine: string;
+  tags?: readonly string[];
+  isPreviewing: boolean;
+  isPreviewLoading: boolean;
+  onPreview: () => void;
+  onAdd?: () => void;
+  onDragStart: (event: React.DragEvent) => void;
+}) {
+  return (
+    <div
+      data-clip-id={clipId}
+      data-previewing={isPreviewing ? 'true' : 'false'}
+      draggable
+      onDragStart={onDragStart}
+      onDragEnd={() => useMusicalDragStore.getState().setPayload(null)}
+      className="group flex w-full cursor-grab items-center gap-2 rounded-[6px] px-2 py-1.5 text-left transition-colors hover:bg-white/[0.04] active:cursor-grabbing"
+    >
+      <button
+        type="button"
+        className="flex size-6 shrink-0 items-center justify-center rounded-[4px] bg-white/[0.06]"
+        title={isPreviewing ? 'Stop preview' : 'Preview'}
+        aria-label={isPreviewing ? `Stop preview of ${name}` : `Preview ${name}`}
+        aria-pressed={isPreviewing}
+        onClick={() => onPreview()}
+      >
+        {isPreviewLoading ? (
+          <Loader2 className="size-3 animate-spin text-muted-foreground/80" />
+        ) : isPreviewing ? (
+          <Pause className="size-3 text-muted-foreground/80" />
+        ) : (
+          <Play className="size-3 text-muted-foreground/80" />
+        )}
+      </button>
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center gap-1.5">
+          <div className="truncate text-xs text-foreground/90">{name}</div>
+          {isPreviewing ? <PreviewLevelMeter /> : null}
+        </div>
+        <div className="truncate text-[9px] text-muted-foreground/60">{metaLine}</div>
+        {tags && tags.length > 0 ? (
+          <div className="mt-0.5 flex gap-1">
+            {tags.slice(0, 2).map((tag) => (
+              <span
+                key={tag}
+                className="rounded-[3px] bg-white/[0.04] px-1 py-0.5 text-[9px] text-muted-foreground/60"
+              >
+                {tag}
+              </span>
+            ))}
+          </div>
+        ) : null}
+      </div>
+      {onAdd ? (
+        <button
+          type="button"
+          title="Add to selected track"
+          className="rounded p-1 text-muted-foreground/50 hover:text-white"
+          onClick={onAdd}
+        >
+          <Plus className="size-3.5" />
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
 function beginLibraryMidiDrag(
   event: React.DragEvent,
   payload: MusicalDragPayload,
@@ -75,6 +164,8 @@ export function MidiClipList({ onDragStart, onAddClip }: MidiClipListProps) {
   const [statusError, setStatusError] = useState<string | null>(null);
   const [updateAvailable, setUpdateAvailable] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [pendingPreviewId, setPendingPreviewId] = useState<string | null>(null);
+  const [enginePreviewId, setEnginePreviewId] = useState<string | null>(null);
   const clipDetailCache = useRef(new Map<string, MidiLibraryClipDetail>());
   const clipDetailCachePackVersion = useRef<number | null>(null);
 
@@ -174,33 +265,61 @@ export function MidiClipList({ onDragStart, onAddClip }: MidiClipListProps) {
     await refresh();
   };
 
-  const previewClip = async (clipId: string, fallbackName?: string) => {
-    const api = getDesktopApi();
-    let packClip = clipDetailCache.current.get(clipId) ?? null;
-    if (!packClip && hasElectronBridge()) {
-      packClip = await api.content.midi.getClip(clipId);
-      if (packClip) {
-        clipDetailCache.current.set(clipId, packClip);
+  useEffect(() => {
+    return audioEngine.subscribe((state) => {
+      const nextId = state.isPlaying && state.clipPreviewClipId ? state.clipPreviewClipId : null;
+      setEnginePreviewId((prev) => (prev === nextId ? prev : nextId));
+      if (nextId) {
+        setPendingPreviewId((pending) => (pending === nextId ? null : pending));
+      } else if (!state.isPlaying) {
+        setPendingPreviewId((pending) => (pending === null ? pending : null));
       }
-    }
-    if (packClip) {
-      await audioEngine.previewLibraryClip({
-        notes: packClip.notes,
-        ...(packClip.clip.instrumentId ? { instrumentId: packClip.clip.instrumentId } : {}),
-        lengthBars: packClip.clip.bars,
-        bpm: packClip.clip.bpm
-      });
-      return;
-    }
-    const pattern = midiPatterns.find((entry) => entry.id === clipId);
-    if (!pattern) {
-      return;
-    }
-    await audioEngine.previewLibraryClip({
-      notes: createMidiNotesFromPattern(pattern, 1),
-      lengthBars: pattern.durationBars,
-      bpm: 90
     });
+  }, []);
+
+  const previewingClipId = pendingPreviewId ?? enginePreviewId;
+
+  const previewClip = async (clipId: string, fallbackName?: string) => {
+    if (previewingClipId === clipId && !pendingPreviewId) {
+      await audioEngine.stopLibraryPreview();
+      setEnginePreviewId(null);
+      setPendingPreviewId(null);
+      return;
+    }
+    setPendingPreviewId(clipId);
+    try {
+      const api = getDesktopApi();
+      let packClip = clipDetailCache.current.get(clipId) ?? null;
+      if (!packClip && hasElectronBridge()) {
+        packClip = await api.content.midi.getClip(clipId);
+        if (packClip) {
+          clipDetailCache.current.set(clipId, packClip);
+        }
+      }
+      if (packClip) {
+        await audioEngine.previewLibraryClip({
+          clipId,
+          notes: packClip.notes,
+          ...(packClip.clip.instrumentId ? { instrumentId: packClip.clip.instrumentId } : {}),
+          lengthBars: packClip.clip.bars,
+          bpm: packClip.clip.bpm
+        });
+        return;
+      }
+      const pattern = midiPatterns.find((entry) => entry.id === clipId);
+      if (!pattern) {
+        setPendingPreviewId(null);
+        return;
+      }
+      await audioEngine.previewLibraryClip({
+        clipId,
+        notes: createMidiNotesFromPattern(pattern, 1),
+        lengthBars: pattern.durationBars,
+        bpm: 90
+      });
+    } catch {
+      setPendingPreviewId(null);
+    }
     void fallbackName;
   };
 
@@ -249,15 +368,6 @@ export function MidiClipList({ onDragStart, onAddClip }: MidiClipListProps) {
 
   return (
     <div className="flex flex-col gap-1">
-      <div className="mb-2 px-1">
-        <h3 className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground/70">
-          MIDI Clip Library
-        </h3>
-        <p className="mt-0.5 text-[9px] text-muted-foreground/45">
-          Browse downloadable MIDI Core clips and starter patterns.
-        </p>
-      </div>
-
       <div className="relative mb-1">
         <Search className="pointer-events-none absolute left-2 top-1/2 size-3 -translate-y-1/2 text-white/35" />
         <input
@@ -333,9 +443,16 @@ export function MidiClipList({ onDragStart, onAddClip }: MidiClipListProps) {
 
               {open
                 ? group.items.map((clip) => (
-                    <div
+                    <LibraryClipRow
                       key={clip.id}
-                      draggable
+                      clipId={clip.id}
+                      name={clip.name}
+                      metaLine={clipMetaLine(clip)}
+                      tags={clip.tags}
+                      isPreviewing={previewingClipId === clip.id}
+                      isPreviewLoading={pendingPreviewId === clip.id && enginePreviewId !== clip.id}
+                      onPreview={() => void previewClip(clip.id)}
+                      {...(onAddClip ? { onAdd: () => onAddClip(clip.id) } : {})}
                       onDragStart={(event) => {
                         beginLibraryMidiDrag(
                           event,
@@ -354,42 +471,7 @@ export function MidiClipList({ onDragStart, onAddClip }: MidiClipListProps) {
                           onDragStart
                         );
                       }}
-                      onDragEnd={() => useMusicalDragStore.getState().setPayload(null)}
-                      className="group flex w-full cursor-grab items-center gap-2 rounded-[6px] px-2 py-1.5 text-left transition-colors hover:bg-white/[0.04] active:cursor-grabbing"
-                    >
-                      <button
-                        type="button"
-                        className="flex size-6 shrink-0 items-center justify-center rounded-[4px] bg-white/[0.06]"
-                        title="Preview"
-                        onClick={() => void previewClip(clip.id)}
-                      >
-                        <FileMusic className="size-3 text-muted-foreground/70" />
-                      </button>
-                      <div className="min-w-0 flex-1">
-                        <div className="truncate text-xs text-foreground/90">{clip.name}</div>
-                        <div className="truncate text-[9px] text-muted-foreground/60">{clipMetaLine(clip)}</div>
-                        <div className="mt-0.5 flex gap-1">
-                          {clip.tags.slice(0, 2).map((tag) => (
-                            <span
-                              key={tag}
-                              className="rounded-[3px] bg-white/[0.04] px-1 py-0.5 text-[9px] text-muted-foreground/60"
-                            >
-                              {tag}
-                            </span>
-                          ))}
-                        </div>
-                      </div>
-                      {onAddClip && (
-                        <button
-                          type="button"
-                          title="Add to selected track"
-                          className="rounded p-1 text-muted-foreground/50 hover:text-white"
-                          onClick={() => onAddClip(clip.id)}
-                        >
-                          <Plus className="size-3.5" />
-                        </button>
-                      )}
-                    </div>
+                    />
                   ))
                 : null}
             </div>
@@ -428,9 +510,15 @@ export function MidiClipList({ onDragStart, onAddClip }: MidiClipListProps) {
 
               {open
                 ? group.items.map((pattern) => (
-                    <div
+                    <LibraryClipRow
                       key={pattern.id}
-                      draggable
+                      clipId={pattern.id}
+                      name={pattern.name}
+                      metaLine={`${pattern.durationBars} bars`}
+                      isPreviewing={previewingClipId === pattern.id}
+                      isPreviewLoading={pendingPreviewId === pattern.id && enginePreviewId !== pattern.id}
+                      onPreview={() => void previewClip(pattern.id, pattern.name)}
+                      {...(onAddClip ? { onAdd: () => onAddClip(pattern.id) } : {})}
                       onDragStart={(event) => {
                         beginLibraryMidiDrag(
                           event,
@@ -449,30 +537,7 @@ export function MidiClipList({ onDragStart, onAddClip }: MidiClipListProps) {
                           onDragStart
                         );
                       }}
-                      onDragEnd={() => useMusicalDragStore.getState().setPayload(null)}
-                      className="group flex w-full cursor-grab items-center gap-2 rounded-[6px] px-2 py-1.5 hover:bg-white/[0.04] active:cursor-grabbing"
-                    >
-                      <button
-                        type="button"
-                        className="flex size-6 shrink-0 items-center justify-center rounded-[4px] bg-white/[0.06]"
-                        onClick={() => void previewClip(pattern.id, pattern.name)}
-                      >
-                        <FileMusic className="size-3 text-muted-foreground/70" />
-                      </button>
-                      <div className="min-w-0 flex-1">
-                        <div className="truncate text-xs text-foreground/90">{pattern.name}</div>
-                        <div className="text-[9px] text-muted-foreground/60">{pattern.durationBars} bars</div>
-                      </div>
-                      {onAddClip && (
-                        <button
-                          type="button"
-                          className="rounded p-1 text-muted-foreground/50 hover:text-white"
-                          onClick={() => onAddClip(pattern.id)}
-                        >
-                          <Plus className="size-3.5" />
-                        </button>
-                      )}
-                    </div>
+                    />
                   ))
                 : null}
             </div>
