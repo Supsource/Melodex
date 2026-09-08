@@ -1,5 +1,7 @@
 import { defaultInstrumentForTrackType } from '../common/audio';
 import { isInstrumentId } from '../audio/instruments/instrumentRegistry';
+import { preferPaletteInstrumentId } from '../audio/instruments/palette';
+import { getProductionPreset, presetSends } from '../renderer/audio/productionPresets';
 import { defaultDrumKitForGenre } from '../music/instrumentRegistry';
 import { shiftClipNotes, syncClipFields } from '../common/clips';
 import { arrangementFromUnknown, ensureProjectArrangement, getClipLength } from '../common/project';
@@ -849,22 +851,30 @@ function createDefaultTrack(type: TrackType = 'other', style: MusicStyle = 'lofi
   };
 
   const baseTrack = trackMap[type] ?? trackMap.other!;
-  let instrumentId = defaultInstrumentForTrackType(type);
+  let instrumentId = preferPaletteInstrumentId(defaultInstrumentForTrackType(type));
   if (type === 'drums' || type === 'percussion') {
     const kitId = defaultDrumKitForGenre(style).instrumentId;
     if (isInstrumentId(kitId)) {
-      instrumentId = kitId;
+      instrumentId = preferPaletteInstrumentId(kitId);
     }
   }
 
+  const preset = getProductionPreset(instrumentId);
   return {
     id: crypto.randomUUID(),
     clips: [],
-    instrumentId,
     ...baseTrack,
+    instrumentId: instrumentId as AudioInstrumentId,
     type,
     userCreated: false,
-    name: trackMap[type]?.name ?? (type.charAt(0).toUpperCase() + type.slice(1).replace('_', ' '))
+    name: trackMap[type]?.name ?? (type.charAt(0).toUpperCase() + type.slice(1).replace('_', ' ')),
+    ...(preset
+      ? {
+          pan: preset.pan,
+          insertFx: preset.inserts,
+          sends: presetSends(preset)
+        }
+      : {})
   };
 }
 
@@ -1294,16 +1304,21 @@ function createOrchestratedTrackList(config: {
     console.log(`  - ${track.name} (type: ${track.type}, instrument: ${track.instrumentId}, gm: ${track.gmProgram ?? 'n/a'})`);
   }
   
-  return boundPlans.map((t) => ({
+  return boundPlans.map((t) => {
+    const instrumentId = preferPaletteInstrumentId(t.instrumentId);
+    const preset = getProductionPreset(instrumentId);
+    return {
     name: t.name,
     trackType: t.type,
-    instrumentId: t.instrumentId,
+    instrumentId,
     ...(typeof t.gmProgram === 'number' ? { gmProgram: t.gmProgram } : {}),
     noteRangeMin: t.midiRange[0],
     noteRangeMax: t.midiRange[1],
     ...(t.isPrimaryMelody ? { isPrimaryMelody: true } : {}),
-    ...(t.isSecondaryMelody ? { isSecondaryMelody: true } : {})
-  }));
+    ...(t.isSecondaryMelody ? { isSecondaryMelody: true } : {}),
+    ...(preset ? { pan: preset.pan } : {})
+  };
+  });
 }
 
 interface InferredTrack {
@@ -2223,7 +2238,15 @@ export function applyActionsToProject(
             projectState.style
           );
           if (orchestrated.instrumentId) {
-            track.instrumentId = orchestrated.instrumentId as AudioInstrumentId;
+            track.instrumentId = preferPaletteInstrumentId(orchestrated.instrumentId) as AudioInstrumentId;
+            const preset = getProductionPreset(track.instrumentId);
+            if (preset) {
+              track.insertFx = preset.inserts;
+              track.sends = presetSends(preset);
+              if (Math.abs(track.pan) < 0.001) {
+                track.pan = preset.pan;
+              }
+            }
           }
           if (typeof orchestrated.gmProgram === 'number') {
             track.gmProgram = orchestrated.gmProgram;
