@@ -525,6 +525,9 @@ const fallbackBridge: DesktopBridge = {
       model?: string;
       selectedTrackIds?: string[];
       selectedClipIds?: string[];
+      focusedSectionId?: string | null;
+      playbackLoop?: { startBar: number; endBar: number } | null;
+      playheadBar?: number;
     }) {
       return createFallbackResult(
         'Musical edit planner requires the Electron shell.',
