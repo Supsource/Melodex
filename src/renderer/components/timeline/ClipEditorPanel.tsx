@@ -16,18 +16,18 @@ import {
   MIDI_PPQ,
   barToX,
   barsToTick,
-  DRUM_LANE_NAMES,
-  DEFAULT_DRUM_LANE_MIDIS,
   displayMidiVelocity,
+  drumEditorRows,
   filterValidNotes,
   quantizeDurationTicksToGrid,
-  quantizeStartTickToGrid
+  quantizeStartTickToGrid,
+  tickToX
 } from '@common/midiViewLayout';
 import { getClipLength } from '@common/project';
 import { isMidiNoteAudibleInClip, clipLocalPlayheadBar } from '@common/midiSchedule';
 import { healMidiNoteTimingForClip, midiChannelForTrackType } from '@common/clips';
 import { resolveClipNotes } from '@common/patterns';
-import { clipWithPreviewNotes, notesForClipPreview } from '@/components/timeline/clipPreviewNotes';
+import { clipWithPreviewNotes, noteMidi, notesForClipPreview } from '@/components/timeline/clipPreviewNotes';
 import { parseTimeSignature, PX_PER_BEAT, gridStepBars, minClipLengthBars } from '@/components/timeline/timelineMath';
 import { resumeNativeAudioContext } from '../../../audio/engine/audioContext';
 import { getDesktopApi, hasElectronBridge } from '@/lib/ipc';
@@ -52,8 +52,17 @@ function scaleTypeForMidiCopilot(scale: ScaleType): string {
   return scale;
 }
 
-function clipVisibleNotes(clip: MidiClip): MidiNoteEvent[] {
-  return filterValidNotes(clip.notes)
+function clipVisibleNotes(
+  clip: MidiClip,
+  project: ReturnType<typeof useAppStore.getState>['currentProject']
+): MidiNoteEvent[] {
+  return filterValidNotes(
+    resolveClipNotes(clip, project).map((note) => ({
+      ...note,
+      pitch: noteMidi(note),
+      channel: typeof note.channel === 'number' && Number.isFinite(note.channel) ? note.channel : 9
+    }))
+  )
     .map((n) => healMidiNoteTimingForClip(n, clip))
     .filter((note) => isMidiNoteAudibleInClip(clip, note));
 }
@@ -110,15 +119,7 @@ const DrumRoll = memo(function DrumRoll({
   trackColor: string;
   snapBars: number;
 }) {
-  const drumRows = useMemo(
-    () =>
-      DEFAULT_DRUM_LANE_MIDIS.map((midi) => ({
-        pitch: midi,
-        label: DRUM_LANE_NAMES[midi] ?? `MIDI ${midi}`
-      })),
-    []
-  );
-
+  const project = useAppStore((s) => s.currentProject);
   const editorToolDrum = useTimelineStore((s) => s.editorTool);
   const clipLenDrum = getClipLength(clip);
   const widthPx = useMemo(() => barToX(clipLenDrum, pixelsPerBar), [clipLenDrum, pixelsPerBar]);
@@ -126,7 +127,11 @@ const DrumRoll = memo(function DrumRoll({
   const numBars = Math.max(1, Math.ceil(clipLenDrum));
   const gridWDrum = Math.max(2400, widthPx);
   const scrollRefDrum = useRef<HTMLDivElement | null>(null);
-  const drumNotes = useMemo(() => clipVisibleNotes(clip), [clip]);
+  const drumNotes = useMemo(() => clipVisibleNotes(clip, project), [clip, project]);
+  const drumRows = useMemo(
+    () => drumEditorRows(drumNotes.map((note) => noteMidi(note))),
+    [drumNotes]
+  );
 
   const tickPerStep = MIDI_PPQ / 4;
   const sixteenthIndex = (startTick: number) => Math.round(startTick / tickPerStep);
@@ -136,7 +141,7 @@ const DrumRoll = memo(function DrumRoll({
 
   const findDrumHit = (pitch: number, barIdx: number, stepIdx: number): MidiNoteEvent | undefined => {
     const cellIdx = sixteenthIndex(stepStartTick(barIdx, stepIdx));
-    return drumNotes.find((n) => n.pitch === pitch && sixteenthIndex(n.startTick) === cellIdx);
+    return drumNotes.find((n) => noteMidi(n) === pitch && sixteenthIndex(n.startTick) === cellIdx);
   };
 
   const toggleDrumStep = (pitch: number, barIdx: number, stepIdx: number) => {
@@ -233,6 +238,27 @@ const DrumRoll = memo(function DrumRoll({
               aria-hidden
             />
           ) : null}
+          <div className="pointer-events-none absolute inset-0 z-[5]">
+            {drumNotes.map((note) => {
+              const midi = noteMidi(note);
+              const row = Math.max(0, drumRows.findIndex((entry) => entry.pitch === midi));
+              const left = tickToX(note.startTick, pixelsPerBar, beatsPerBar);
+              const width = Math.max(4, tickToX(note.durationTicks, pixelsPerBar, beatsPerBar));
+              return (
+                <div
+                  key={note.id}
+                  className="absolute rounded-[2px]"
+                  style={{
+                    left,
+                    top: row * DRUM_ROW_HEIGHT + 4,
+                    width,
+                    height: DRUM_ROW_HEIGHT - 8,
+                    background: `hsla(${row * 37}, 70%, 58%, ${Math.max(0.45, displayMidiVelocity(note.velocity) / 127)})`
+                  }}
+                />
+              );
+            })}
+          </div>
           <div className="flex h-full flex-col">
             {drumRows.map((row, rowIdx) => (
               <div
@@ -261,7 +287,11 @@ const DrumRoll = memo(function DrumRoll({
                             tabIndex={0}
                             className="flex h-full min-h-0 min-w-0 flex-1 cursor-pointer items-center justify-center outline-none focus-visible:ring-1 focus-visible:ring-sky-400/50"
                             style={{
-                              background: isDownbeat ? 'rgba(255,255,255,0.03)' : 'transparent',
+                              background: isOn
+                                ? 'rgba(255,255,255,0.06)'
+                                : isDownbeat
+                                  ? 'rgba(255,255,255,0.03)'
+                                  : 'transparent',
                               borderLeft: isDownbeat
                                 ? '1px solid rgba(255,255,255,0.08)'
                                 : '1px solid rgba(255,255,255,0.03)'
@@ -276,21 +306,7 @@ const DrumRoll = memo(function DrumRoll({
                               e.stopPropagation();
                               toggleDrumStep(row.pitch, barIdx, step);
                             }}
-                          >
-                            {isOn ? (
-                              <div
-                                className="rounded-none"
-                                style={{
-                                  width: 24,
-                                  height: 24,
-                                  background: `hsla(${rowIdx * 37}, 70%, 58%, ${Math.max(
-                                    0.35,
-                                    displayMidiVelocity(beat.velocity) / 127
-                                  )})`
-                                }}
-                              />
-                            ) : null}
-                          </div>
+                          />
                         );
                       })}
                     </div>
@@ -384,6 +400,10 @@ export const ClipEditorPanel = memo(function ClipEditorPanel({
       pending: pendingPreview
     });
   }, [clip, currentProject, pendingPreview, previewThisClip]);
+  const editorNotes = useMemo(
+    () => (previewThisClip ? proposalNotes : resolveClipNotes(clip, currentProject)),
+    [clip, currentProject, previewThisClip, proposalNotes]
+  );
   const [ghostNotes, setGhostNotes] = useState<MidiNoteEvent[]>([]);
   const copilotRequestId = useRef(0);
 
@@ -548,7 +568,7 @@ export const ClipEditorPanel = memo(function ClipEditorPanel({
           <span style={{ fontSize: 11, color: 'rgba(255,255,255,0.4)', marginLeft: 12 }}>
             {isPreviewPlaying
               ? '▶ Playing preview...'
-              : `${clip.notes?.length ?? 0} notes · ${Number(clipLenDisplay).toFixed(1)} bars`}
+              : `${editorNotes.length} notes · ${Number(clipLenDisplay).toFixed(1)} bars`}
           </span>
           <button
             type="button"
