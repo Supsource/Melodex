@@ -434,4 +434,170 @@ describe('proposal density recap', () => {
       mode: 'busier'
     })).toBe('Busier texture');
   });
+
+  it('labels generatePattern reuse as a rewritten figure', () => {
+    expect(describeExecutedMutation({
+      type: 'generatePattern',
+      trackId: 'tr-arp',
+      barRange: { startBar: 1, endBar: 5 },
+      patternType: 'arpeggiated',
+      subdivision: '8th',
+      octave: 4,
+      role: 'accompaniment'
+    })).toBe('Rewritten figure');
+    expect(describeExecutedMutation({
+      type: 'generatePattern',
+      trackId: 'tr-new',
+      createTrack: {
+        name: 'Piano',
+        trackType: 'piano',
+        role: 'harmony'
+      },
+      barRange: { startBar: 1, endBar: 5 },
+      patternType: 'arpeggiated',
+      subdivision: '8th',
+      octave: 4,
+      role: 'accompaniment'
+    })).toBe('Added musical layer');
+  });
+});
+
+describe('fix leftover MIDI rewrite', () => {
+  function denseArpNotes(): MidiNoteEvent[] {
+    return Array.from({ length: 8 }, (_, index) => note(`a${index}`, 60 + (index % 4), index * 240, 200, 90));
+  }
+
+  function introMessProject(): MusicProject {
+    const project = fixtureProject();
+    return {
+      ...project,
+      tracks: [
+        namedTrack('tr-lead-a', 'Ambient Synth Lead', 'synth_lead', [
+          { sectionId: 'sec-intro', section: 'intro', startBar: 1, length: 4, notes: [note('la1', 76, 0, 960)] }
+        ]),
+        namedTrack('tr-lead-b', 'Ambient Synth Lead', 'synth_lead', [
+          { sectionId: 'sec-intro', section: 'intro', startBar: 1, length: 4, notes: [note('lb1', 79, 0, 960)] }
+        ]),
+        namedTrack('tr-arp', 'Ambient Arp Syncopated', 'synth', [
+          { sectionId: 'sec-intro', section: 'intro', startBar: 1, length: 4, notes: denseArpNotes() }
+        ])
+      ]
+    };
+  }
+
+  it('rewrites leftover intro arp MIDI when the proposal only removes a duplicate track', () => {
+    const project = introMessProject();
+    const originalArp = getTrackClips(project.tracks.find((track) => track.id === 'tr-arp')!)[0]!.notes;
+    const everyOther = originalArp.filter((_, index) => index % 2 === 0);
+    const preview = previewMusicalEdit(project, {
+      explanation: 'Remove a duplicate lead.',
+      intent: 'fix intro',
+      scope: { sectionTypes: ['intro'] },
+      constraints: [],
+      changes: [{ kind: 'removeTrack', trackId: 'tr-lead-b' }]
+    }, 'fix the intro');
+    expect(preview.status).toBe('preview');
+    expect(preview.mutations.some((mutation) => mutation.type === 'generatePattern' && mutation.trackId === 'tr-arp')).toBe(true);
+    expect(preview.affected.clipIdsModified).toContain('clip-tr-arp-sec-intro');
+    const afterArp = getTrackClips(preview.proposedProject.tracks.find((track) => track.id === 'tr-arp')!)[0]!.notes;
+    const afterKey = afterArp.map((entry) => `${entry.pitch}:${entry.startTick}`).join('|');
+    const originalKey = originalArp.map((entry) => `${entry.pitch}:${entry.startTick}`).join('|');
+    const everyOtherKey = everyOther.map((entry) => `${entry.pitch}:${entry.startTick}`).join('|');
+    expect(afterKey).not.toBe(originalKey);
+    expect(afterKey).not.toBe(everyOtherKey);
+    expect(preview.proposedProject.tracks.some((track) => track.id === 'tr-lead-b')).toBe(false);
+  });
+
+  it('upgrades changeDensity sparser on a fix prompt to a pattern rewrite', () => {
+    const project = introMessProject();
+    const originalArp = getTrackClips(project.tracks.find((track) => track.id === 'tr-arp')!)[0]!.notes;
+    const preview = previewMusicalEdit(project, {
+      explanation: 'Thin the arp.',
+      intent: 'fix intro',
+      scope: { sectionTypes: ['intro'] },
+      constraints: [],
+      changes: [{
+        kind: 'changeDensity',
+        density: 'sparser',
+        trackId: 'tr-arp',
+        barRange: { startBar: 1, endBar: 5 }
+      }]
+    }, 'fix this intro');
+    expect(preview.mutations.some((mutation) => mutation.type === 'changeDensity')).toBe(false);
+    expect(preview.mutations.some((mutation) => mutation.type === 'generatePattern' && mutation.trackId === 'tr-arp')).toBe(true);
+    const afterArp = getTrackClips(preview.proposedProject.tracks.find((track) => track.id === 'tr-arp')!)[0]!.notes;
+    expect(afterArp.map((entry) => `${entry.pitch}:${entry.startTick}`).join('|'))
+      .not.toBe(originalArp.filter((_, index) => index % 2 === 0).map((entry) => `${entry.pitch}:${entry.startTick}`).join('|'));
+  });
+
+  it('does not inject a rewrite for a non-fix humanize request', () => {
+    const project = introMessProject();
+    const preview = previewMusicalEdit(project, {
+      explanation: 'Humanize the arp.',
+      intent: 'humanize',
+      scope: { trackIds: ['tr-arp'], barRange: { startBar: 1, endBar: 5 } },
+      constraints: [],
+      changes: [{
+        kind: 'humanizeTiming',
+        trackId: 'tr-arp',
+        timingHumanizeTicks: 48,
+        barRange: { startBar: 1, endBar: 5 }
+      }]
+    }, 'humanize the arp');
+    expect(preview.mutations.some((mutation) => mutation.type === 'generatePattern')).toBe(false);
+    expect(preview.mutations.some((mutation) => mutation.type === 'modifyNotes')).toBe(true);
+  });
+
+  it('reuses an explicit lead trackId for generatePattern instead of failing compile', () => {
+    const project = introMessProject();
+    const preview = previewMusicalEdit(project, {
+      explanation: 'Rewrite the intro lead.',
+      intent: 'fix intro',
+      scope: { sectionTypes: ['intro'] },
+      constraints: [],
+      changes: [{
+        kind: 'generatePattern',
+        targetMode: 'reuse',
+        trackId: 'tr-lead-a',
+        trackType: 'synth_lead',
+        patternType: 'ostinato',
+        barRange: { startBar: 1, endBar: 5 }
+      }]
+    }, 'fix the intro');
+    expect(preview.status).toBe('preview');
+    expect(preview.compileError).toBeUndefined();
+    expect(preview.mutations.some((mutation) => (
+      mutation.type === 'generatePattern' && mutation.trackId === 'tr-lead-a'
+    ))).toBe(true);
+  });
+
+  it('does not turn a leftover arp into stacked block chords or stretch the clip', () => {
+    const project = introMessProject();
+    const beforeLen = getTrackClips(project.tracks.find((track) => track.id === 'tr-arp')!)[0]!.lengthBars;
+    const preview = previewMusicalEdit(project, {
+      explanation: 'Rewrite the intro arp.',
+      intent: 'fix intro',
+      scope: { sectionTypes: ['intro'] },
+      constraints: [],
+      changes: [{
+        kind: 'generatePattern',
+        targetMode: 'reuse',
+        trackId: 'tr-arp',
+        trackType: 'synth',
+        patternType: 'block',
+        subdivision: 'quarter',
+        barRange: { startBar: 1, endBar: 9 }
+      }]
+    }, 'fix the intro');
+    expect(preview.status).toBe('preview');
+    const pattern = preview.mutations.find((mutation) => mutation.type === 'generatePattern');
+    expect(pattern && 'patternType' in pattern ? pattern.patternType : null).toBe('arpeggiated');
+    const afterClip = getTrackClips(preview.proposedProject.tracks.find((track) => track.id === 'tr-arp')!)[0]!;
+    expect(afterClip.lengthBars).toBe(beforeLen);
+    const byTick = new Map<number, number>();
+    for (const note of afterClip.notes) {
+      byTick.set(note.startTick, (byTick.get(note.startTick) ?? 0) + 1);
+    }
+    expect([...byTick.values()].every((count) => count === 1)).toBe(true);
+  });
 });
