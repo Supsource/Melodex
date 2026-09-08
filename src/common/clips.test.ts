@@ -17,6 +17,11 @@ describe('clips PPQ conversion helpers', () => {
     expect(ticksToBars(2 * PPQ)).toBe(0.5);
   });
 
+  it('maps 3/4 bars with explicit beatsPerBar', () => {
+    expect(barsToTicks(1, PPQ, 3)).toBe(3 * PPQ);
+    expect(ticksToBars(3 * PPQ, PPQ, 3)).toBe(1);
+  });
+
   it('ticksToSeconds at 120 BPM (quarter = 0.5s)', () => {
     const bpm = 120;
     expect(ticksToSeconds(0, bpm)).toBe(0);
