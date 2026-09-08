@@ -5,6 +5,7 @@ import {
   type InstrumentCategory,
   type InstrumentId
 } from '../instruments/instrumentRegistry';
+import { getPaletteDefinition, preferPaletteInstrumentId } from '../instruments/palette';
 import {
   createIndianInstrument,
   isIndianInstrument,
@@ -12,8 +13,7 @@ import {
 } from '../instruments/indianInstruments';
 import {
   createElectronicInstrument,
-  isElectronicInstrument,
-  type SynthesizedInstrument as ElectronicSynth
+  isElectronicInstrument
 } from '../instruments/electronicInstruments';
 import {
   getNativeAudioContext,
@@ -21,6 +21,7 @@ import {
   type AnyWorkletCapableContext
 } from './audioContext';
 import { soundfontEngine, type SoundfontEngineInstrument } from './soundfontEngine';
+import { sfzEngine, type SfzEngineInstrument } from './sfzEngine';
 
 const CATEGORY_PROGRAMS: Record<
   InstrumentCategory,
@@ -49,6 +50,13 @@ export interface ManagedInstrument extends SoundfontEngineInstrument {
   category: InstrumentCategory;
 }
 
+export interface SfzManagedInstrument extends SfzEngineInstrument {
+  kind: 'sfz';
+  instrumentId: InstrumentId;
+  category: InstrumentCategory;
+  programNumber: number;
+}
+
 export interface SynthesizedVoice extends ManagedInstrument {
   kind: 'synthesized';
   synth: SynthesizedInstrument;
@@ -64,16 +72,21 @@ export interface InstrumentRequest {
   gmProgram?: number;
 }
 
-const loadedInstruments = new WeakMap<BaseAudioContext, Map<string, Promise<ManagedInstrument>>>();
+const loadedInstruments = new WeakMap<
+  BaseAudioContext,
+  Map<string, Promise<ManagedInstrument | SynthesizedVoice | SfzManagedInstrument>>
+>();
 
-function instrumentCacheForContext(context: BaseAudioContext): Map<string, Promise<ManagedInstrument>> {
+function instrumentCacheForContext(
+  context: BaseAudioContext
+): Map<string, Promise<ManagedInstrument | SynthesizedVoice | SfzManagedInstrument>> {
   const cached = loadedInstruments.get(context);
 
   if (cached) {
     return cached;
   }
 
-  const nextCache = new Map<string, Promise<ManagedInstrument>>();
+  const nextCache = new Map<string, Promise<ManagedInstrument | SynthesizedVoice | SfzManagedInstrument>>();
   loadedInstruments.set(context, nextCache);
   return nextCache;
 }
@@ -407,7 +420,7 @@ class InstrumentManager {
     instrumentId: InstrumentId,
     request?: InstrumentRequest,
     contextOverride?: BaseAudioContext
-  ): Promise<ManagedInstrument | SynthesizedVoice> {
+  ): Promise<ManagedInstrument | SynthesizedVoice | SfzManagedInstrument> {
     const context = contextOverride ?? getNativeAudioContext();
     const isOffline = isOfflineAudioContext(context);
     const cache = instrumentCacheForContext(context);
@@ -420,6 +433,7 @@ class InstrumentManager {
     }
 
     const resolved = resolveInstrumentCategory(instrumentId, request?.trackType);
+    const palette = getPaletteDefinition(instrumentId) ?? getPaletteDefinition(preferPaletteInstrumentId(instrumentId));
     const useSoundfont = (window as { __MELODEX_USE_SOUNDFONT?: boolean }).__MELODEX_USE_SOUNDFONT !== false;
 
     if (!useSoundfont) {
@@ -493,19 +507,59 @@ class InstrumentManager {
       }
     }
 
+    if (palette?.sfzId && useSoundfont) {
+      const sfzId = palette.sfzId;
+      const contextForSfz = (isOffline && 'audioWorklet' in context
+        ? (context as AnyWorkletCapableContext)
+        : undefined);
+      const nextSfz = sfzEngine
+        .getInstrument(sfzId, {
+          channel,
+          isPercussion: resolved.isPercussion,
+          ...(contextForSfz ? { context: contextForSfz } : {})
+        })
+        .then((instrument): SfzManagedInstrument => ({
+          ...instrument,
+          kind: 'sfz',
+          instrumentId,
+          category: resolved.category,
+          programNumber: resolved.programNumber
+        }))
+        .catch((error) => {
+          console.warn(`[InstrumentManager] SFZ failed for "${instrumentId}", falling back to SoundFont`, {
+            instrumentId,
+            sfzId,
+            error: error?.message
+          });
+          return null;
+        });
+
+      const wrapped = nextSfz.then((sfzVoice) => {
+        if (sfzVoice) {
+          return sfzVoice;
+        }
+        return this.loadSoundfontInstrument(instrumentId, resolved, request, context, channel, isOffline);
+      });
+      cache.set(cacheKey, wrapped);
+      return wrapped;
+    }
+
+    const nextInstrument = this.loadSoundfontInstrument(instrumentId, resolved, request, context, channel, isOffline);
+    cache.set(cacheKey, nextInstrument);
+    return nextInstrument;
+  }
+
+  private loadSoundfontInstrument(
+    instrumentId: InstrumentId,
+    resolved: { category: InstrumentCategory; programNumber: number; isPercussion: boolean },
+    request: InstrumentRequest | undefined,
+    context: BaseAudioContext,
+    channel: number,
+    isOffline: boolean
+  ): Promise<ManagedInstrument | SynthesizedVoice> {
     const soundfontProgramNumber = resolved.isPercussion
       ? GM_DRUM_CHANNEL_ENTRY.gmProgram
       : resolveSf3MelodicProgram(request?.gmProgram ?? resolved.programNumber);
-
-    if (resolved.isPercussion && resolved.programNumber !== GM_DRUM_CHANNEL_ENTRY.gmProgram) {
-      if (import.meta.env?.DEV) {
-        console.warn('[InstrumentManager] Percussion registry programNumber != GM drum entry; using GM channel kit', {
-          instrumentId,
-          registryProgram: resolved.programNumber,
-          gmDrumProgram: GM_DRUM_CHANNEL_ENTRY.gmProgram
-        });
-      }
-    }
 
     console.info(`[InstrumentManager] Resolving instrument "${instrumentId}" → SOUNDFONT`, {
       instrumentId,
@@ -513,19 +567,19 @@ class InstrumentManager {
       trackType: request?.trackType,
       category: resolved.category,
       programNumber: soundfontProgramNumber,
-      registryProgramNumber: resolved.programNumber,
       isPercussion: resolved.isPercussion
     });
 
-    const nextInstrument = (isOffline && 'audioWorklet' in context
-      ? soundfontEngine.getInstrumentForContext(soundfontProgramNumber, context as AnyWorkletCapableContext, {
-          channel,
-          isPercussion: resolved.isPercussion
-        })
-      : soundfontEngine.getInstrument(soundfontProgramNumber, {
-          channel,
-          isPercussion: resolved.isPercussion
-        })
+    return (
+      isOffline && 'audioWorklet' in context
+        ? soundfontEngine.getInstrumentForContext(soundfontProgramNumber, context as AnyWorkletCapableContext, {
+            channel,
+            isPercussion: resolved.isPercussion
+          })
+        : soundfontEngine.getInstrument(soundfontProgramNumber, {
+            channel,
+            isPercussion: resolved.isPercussion
+          })
     )
       .then((instrument) => ({
         ...instrument,
@@ -541,9 +595,6 @@ class InstrumentManager {
         });
         return createFallbackSynth(resolved.category, channel, resolved.isPercussion, instrumentId, context);
       });
-
-    cache.set(cacheKey, nextInstrument);
-    return nextInstrument;
   }
 
   releaseInstrument(_instrumentId: InstrumentId, _request?: InstrumentRequest): void {
@@ -564,7 +615,7 @@ class InstrumentManager {
   }
 
   async noteOn(
-    instrument: ManagedInstrument | SynthesizedVoice,
+    instrument: ManagedInstrument | SynthesizedVoice | SfzManagedInstrument,
     midiNote: number,
     velocity: number,
     time: number
@@ -573,12 +624,24 @@ class InstrumentManager {
       instrument.synth.noteOn(midiNote, velocity, time);
       return;
     }
+    if ('kind' in instrument && instrument.kind === 'sfz') {
+      await sfzEngine.noteOn(instrument, midiNote, velocity, time);
+      return;
+    }
     await soundfontEngine.noteOn(instrument, midiNote, velocity, time);
   }
 
-  async noteOff(instrument: ManagedInstrument | SynthesizedVoice, midiNote: number, time: number): Promise<void> {
+  async noteOff(
+    instrument: ManagedInstrument | SynthesizedVoice | SfzManagedInstrument,
+    midiNote: number,
+    time: number
+  ): Promise<void> {
     if ('kind' in instrument && instrument.kind === 'synthesized') {
       instrument.synth.noteOff(midiNote, time);
+      return;
+    }
+    if ('kind' in instrument && instrument.kind === 'sfz') {
+      await sfzEngine.noteOff(instrument, midiNote, time);
       return;
     }
     await soundfontEngine.noteOff(instrument, midiNote, time);
@@ -586,7 +649,7 @@ class InstrumentManager {
 
   async stopAll(force = true): Promise<void> {
     console.warn('[InstrumentManager] stopAll()', { force });
-    await soundfontEngine.stopAll(force);
+    await Promise.all([soundfontEngine.stopAll(force), sfzEngine.stopAll()]);
   }
 }
 
