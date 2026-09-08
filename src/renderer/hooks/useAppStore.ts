@@ -8,7 +8,7 @@ import { syncClipFields } from '@common/clips';
 import { hasPlayableContent } from '@common/playback';
 import { getPrimaryClipsUnmerged, getProjectLength, normalizeClip } from '@common/project';
 import { TRACK_COLORS } from '@common/trackColors';
-import { cleanupProjectTracks, syncProjectTracks } from '@common/tracks';
+import { cleanupProjectTracks, getTrackClips, syncProjectTracks } from '@common/tracks';
 import type {
   AddTrackRequest,
   AIResponse,
@@ -86,9 +86,12 @@ import { useTimelineStore } from '@/hooks/useTimelineStore';
 import { executeDawTool, toolResultsForInvocations } from '@/services/dawToolExecutor';
 import type { DawToolContext } from '@/services/dawToolExecutor';
 import { parseMusicalEditProposal } from '../../music-ops/schema';
-import { mergeProposalConstraints, previewMusicalEdit } from '../../music-ops/pipeline';
-import { diffSummaries } from '../../music-ops/diff';
+import { mergeProposalConstraints, mergeUiSelectionIntoProposal, previewMusicalEdit, hasMeasuredMusicalChange } from '../../music-ops/pipeline';
+import { fingerprintProject, shouldMarkProposalStale } from '../../music-ops/fingerprint';
+import { buildProposalCardSummary } from '../../music-ops/proposalSummary';
 import type { EditPreview, MusicalEditProposal } from '../../music-ops/types';
+import { haltProposalPlayback, playProposalPreview, stopProposalPreview } from '../services/proposalPlayback';
+import { buildAiPitchFreezeMap } from '../components/timeline/clipPreviewNotes';
 
 function stripTrackMixerFields(track: Track): Omit<Track, 'volume' | 'pan' | 'muted' | 'solo' | 'color'> {
   const { volume: _v, pan: _p, muted: _m, solo: _s, color: _c, ...rest } = track;
@@ -204,7 +207,7 @@ function isMixerOnlyProjectChange(prev: MusicProject, next: MusicProject): boole
   return true;
 }
 
-function highlightProposedEdit(project: MusicProject, proposal: MusicalEditProposal): void {
+function highlightProposedEdit(project: MusicProject, proposal: MusicalEditProposal, clipIds: string[]): void {
   const timeline = useTimelineStore.getState();
   timeline.beginAiHighlight();
   const scopedId = proposal.scope.sectionIds?.[0];
@@ -213,6 +216,24 @@ function highlightProposedEdit(project: MusicProject, proposal: MusicalEditPropo
     ?? project.arrangement.find((section) => section.type === typeMatch)?.id
     ?? null;
   timeline.setFocusedSection(sectionId);
+  timeline.setAiAffectedClipIds(clipIds);
+  timeline.setAiPitchFreezeByClipId(buildAiPitchFreezeMap(project, clipIds));
+  focusFirstAffectedClip(project, clipIds);
+}
+
+function focusFirstAffectedClip(project: MusicProject, clipIds: string[]): void {
+  const clipId = clipIds.find((id) => id.length > 0);
+  if (!clipId) {
+    return;
+  }
+  for (const track of project.tracks) {
+    if (getTrackClips(track).some((clip) => clip.id === clipId)) {
+      useTimelineStore.getState().openClipEditor(clipId, track.id);
+      useTimelineStore.setState({ selectedTrackId: track.id });
+      useAppStore.setState({ selectedClipIds: new Set([clipId]) });
+      return;
+    }
+  }
 }
 
 interface SaveOptions {
@@ -258,6 +279,7 @@ interface AppState {
     affectedTracks: string[];
   } | null;
   pendingEdit: (EditPreview & { messageId: string; prompt: string }) | null;
+  committingAiEdit: boolean;
   plannerStatus: AiProviderStatus;
   messages: ChatMessage[];
   statusLine: string;
@@ -271,6 +293,7 @@ interface AppState {
   sendChatMessage: () => Promise<void>;
   applyPendingAIPlan: () => Promise<void>;
   dismissPendingAIPlan: () => void;
+  previewPendingEdit: () => Promise<void>;
   sendMutationPrompt: (prompt: string) => Promise<void>;
   regenerateLastPrompt: () => Promise<void>;
   setDraft: (value: string) => void;
@@ -1093,6 +1116,11 @@ async function executePrompt(
   ];
   let snapshotForUndo: MusicProject | null = null;
 
+  if (audioEngine.isPreviewingProposal()) {
+    await stopProposalPreview();
+  }
+  useTimelineStore.getState().clearAiHighlight();
+
   useAppStore.setState({
     draft: '',
     musicalAttachments: [],
@@ -1100,7 +1128,7 @@ async function executePrompt(
     messages: nextMessages,
     isGenerating: true,
     generationStage: 'interpreting',
-    statusLine: 'Interpreting prompt...',
+    statusLine: 'Understanding your project...',
     pendingAIPlan: null,
     pendingEdit: null,
     ...(timelineClipIds.length > 0 ? { selectedClipIds: new Set(timelineClipIds) } : {})
@@ -1281,44 +1309,70 @@ async function executePrompt(
 
     if (liveProject.tracks.length > 0 && !isExplicitNewSongPrompt(prompt)) {
       const prefs = useAppStore.getState().userPreferences;
+      const timeline = useTimelineStore.getState();
+      const liveState = useAppStore.getState();
       const planResult = await api.ai.planMusicalEdit({
         prompt: composeInterpreterUserPrompt(augmentedPromptForLlm, followUp),
         project: liveProject,
         provider: prefs.plannerProvider,
         ...(prefs.plannerModel ? { model: prefs.plannerModel } : {}),
-        selectedClipIds: [...useAppStore.getState().selectedClipIds]
+        selectedTrackIds: timeline.selectedTrackId ? [timeline.selectedTrackId] : [],
+        selectedClipIds: [...liveState.selectedClipIds],
+        focusedSectionId: timeline.focusedSectionId,
+        playbackLoop: timeline.playbackLoop,
+        playheadBar: liveState.audioState.currentPlayhead
       });
       if (!planResult.success || planResult.data === null) {
         throw new Error(planResult.error ?? planResult.message);
       }
-      const proposal = mergeProposalConstraints(
+      const rawPlannerJson = 'rawPlannerJson' in planResult.data
+        ? planResult.data.rawPlannerJson
+        : undefined;
+      const latestProject = normalizeProjectClips(useAppStore.getState().currentProject) ?? liveProject;
+      const proposal = mergeUiSelectionIntoProposal(
         prompt,
-        liveProject,
-        parseMusicalEditProposal(planResult.data)
+        mergeProposalConstraints(
+          prompt,
+          latestProject,
+          parseMusicalEditProposal(planResult.data)
+        ),
+        {
+          project: latestProject,
+          selectedTrackId: timeline.selectedTrackId,
+          selectedClipIds: [...liveState.selectedClipIds],
+          focusedSectionId: timeline.focusedSectionId,
+          playbackLoop: timeline.playbackLoop
+        }
       );
-      const preview = previewMusicalEdit(liveProject, proposal);
+      const preview = previewMusicalEdit(latestProject, proposal, prompt);
       const messageId = crypto.randomUUID();
       const pendingMessage: ChatMessage = {
         id: messageId,
         role: 'assistant',
-        content: proposal.explanation,
+        content: preview.status === 'clarification'
+          ? (preview.proposal.clarificationQuestion ?? proposal.explanation)
+          : preview.status === 'invalid'
+            ? (preview.compileError ?? 'This edit could not be applied.')
+            : '',
         createdAt: new Date().toISOString(),
-        pendingApply: true,
-        projectDiffSummary: diffSummaries(preview.diff),
-        editVerification: preview.verification.map((row) => ({
-          status: row.status,
-          summary: row.summary
-        }))
+        pendingApply: preview.status === 'preview'
       };
-      highlightProposedEdit(liveProject, proposal);
+      const clipIds = [
+        ...preview.affected.clipIdsModified,
+        ...preview.affected.clipIdsAdded
+      ];
+      highlightProposedEdit(latestProject, proposal, clipIds);
+      const statusLine = preview.status === 'invalid'
+        ? 'Edit proposal failed constraint checks.'
+        : preview.status === 'clarification'
+          ? 'Need a bit more detail before proposing an edit.'
+          : 'Review the proposed edit, then Keep.';
       useAppStore.setState((state) => ({
         messages: [...state.messages, pendingMessage],
-        pendingEdit: { ...preview, messageId, prompt },
+        pendingEdit: { ...preview, messageId, prompt, ...(rawPlannerJson !== undefined ? { rawPlannerJson } : {}) },
         lastPrompt: prompt,
         generationStage: 'ready',
-        statusLine: preview.status === 'invalid'
-          ? 'Edit proposal failed constraint checks.'
-          : 'Review the proposed edit, then Accept.'
+        statusLine
       }));
       return;
     }
@@ -1656,6 +1710,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   lastPrompt: null,
   pendingAIPlan: null,
   pendingEdit: null,
+  committingAiEdit: false,
   plannerStatus: { gemini: false, openai: false, anthropic: false },
   messages: INITIAL_MESSAGES,
   selectedClipIds: new Set<string>(),
@@ -2088,31 +2143,88 @@ export const useAppStore = create<AppState>((set, get) => ({
   async applyPendingAIPlan() {
     const pendingEdit = get().pendingEdit;
     if (pendingEdit) {
+      const failKeep = (status: 'stale' | 'invalid', commitFailure: string) => {
+        haltProposalPlayback();
+        set({
+          pendingEdit: { ...pendingEdit, status, commitFailure },
+          statusLine: commitFailure,
+          committingAiEdit: false,
+          isGenerating: false
+        });
+      };
+
       if (pendingEdit.status === 'invalid') {
-        set({ statusLine: 'Cannot accept an invalid edit.' });
+        failKeep('invalid', pendingEdit.commitFailure ?? 'Cannot keep an invalid edit.');
         return;
       }
-      const snapshot = get().currentProject;
-      if (!snapshot) {
-        set({ statusLine: 'Nothing to apply.' });
+      if (pendingEdit.status === 'clarification') {
+        haltProposalPlayback();
+        set({ statusLine: 'Answer the clarification before keeping.' });
         return;
       }
-      set({ isGenerating: true, generationStage: 'applying', statusLine: 'Accepting musical edit...' });
+
+      const before = normalizeProjectClips(get().currentProject) ?? get().currentProject;
+      if (!before) {
+        failKeep('invalid', 'Nothing to keep.');
+        return;
+      }
+      if (pendingEdit.status === 'stale' || fingerprintProject(before) !== pendingEdit.baseFingerprint) {
+        failKeep('stale', 'The project changed.');
+        return;
+      }
+      if (!hasMeasuredMusicalChange(before, pendingEdit.proposedProject, pendingEdit.affected)) {
+        failKeep('invalid', 'Nothing musical changed in this proposal.');
+        return;
+      }
+      for (const mutation of pendingEdit.mutations) {
+        if (!('trackId' in mutation) || typeof mutation.trackId !== 'string') {
+          continue;
+        }
+        const creating = mutation.type === 'addTrack'
+          || (mutation.type === 'generatePattern' && Boolean(mutation.createTrack));
+        if (!creating && !before.tracks.some((track) => track.id === mutation.trackId)) {
+          failKeep('stale', 'This proposal references a track that no longer exists.');
+          return;
+        }
+      }
+
+      haltProposalPlayback();
+      set({
+        committingAiEdit: true,
+        isGenerating: true,
+        generationStage: 'applying',
+        statusLine: 'Keeping musical edit...'
+      });
       try {
-        await get().setCurrentProject(pendingEdit.proposedProject);
+        const live = normalizeProjectClips(get().currentProject) ?? get().currentProject;
+        if (!live || fingerprintProject(live) !== pendingEdit.baseFingerprint) {
+          failKeep('stale', 'The project changed.');
+          return;
+        }
+        const proposed = pendingEdit.proposedProject;
+        await get().setCurrentProject(proposed);
         projectHistory.execute(
-          snapshotCommand(createHistoryLabelFromPrompt(pendingEdit.prompt), snapshot, pendingEdit.proposedProject),
-          snapshot
+          snapshotCommand(createHistoryLabelFromPrompt(pendingEdit.prompt), before, proposed),
+          before
         );
-        const summaries = diffSummaries(pendingEdit.diff);
+        const summary = buildProposalCardSummary(
+          before,
+          proposed,
+          pendingEdit.proposal,
+          pendingEdit.mutations,
+          pendingEdit.affected,
+          pendingEdit.prompt
+        );
+        const recap = summary.changing.length > 0
+          ? `Kept: ${summary.changing.map((item) => `${item.trackName} — ${item.description.toLowerCase()}`).join('; ')}`
+          : 'Kept the proposed edit.';
         set((state) => ({
           messages: state.messages.map((message) => (
             message.id === pendingEdit.messageId
               ? {
                   ...message,
                   pendingApply: false,
-                  content: `Accepted:\n${summaries.map((line) => `• ${line}`).join('\n')}`,
-                  projectDiffSummary: summaries
+                  content: recap
                 }
               : message
           )),
@@ -2122,11 +2234,22 @@ export const useAppStore = create<AppState>((set, get) => ({
           statusLine: 'Playback ready. AI edit committed.'
         }));
         useTimelineStore.getState().endAiHighlight();
+        focusFirstAffectedClip(proposed, [
+          ...pendingEdit.affected.clipIdsModified,
+          ...pendingEdit.affected.clipIdsAdded
+        ]);
       } catch (error) {
-        const msg = error instanceof Error ? error.message : 'Accept failed.';
-        set({ generationStage: 'error', statusLine: msg });
+        haltProposalPlayback();
+        const msg = error instanceof Error ? error.message : 'Keep failed.';
+        set({
+          generationStage: 'error',
+          statusLine: msg,
+          pendingEdit: get().pendingEdit
+            ? { ...get().pendingEdit!, commitFailure: msg }
+            : get().pendingEdit
+        });
       } finally {
-        set({ isGenerating: false });
+        set({ isGenerating: false, committingAiEdit: false });
       }
       return;
     }
@@ -2196,11 +2319,14 @@ export const useAppStore = create<AppState>((set, get) => ({
   dismissPendingAIPlan() {
     const pendingEdit = get().pendingEdit;
     if (pendingEdit) {
+      if (audioEngine.isPreviewingProposal()) {
+        void stopProposalPreview();
+      }
       set((state) => ({
         pendingEdit: null,
         messages: state.messages.map((message) => (
           message.id === pendingEdit.messageId
-            ? { ...message, pendingApply: false, content: `${message.content}\n\n(Not applied.)` }
+            ? { ...message, pendingApply: false, content: message.content || '(Not kept.)' }
             : message
         )),
         statusLine: 'Proposed edit dismissed.'
@@ -2219,6 +2345,26 @@ export const useAppStore = create<AppState>((set, get) => ({
       )),
       statusLine: 'Proposed edit dismissed.',
     }));
+  },
+  async previewPendingEdit() {
+    const pendingEdit = get().pendingEdit;
+    if (!pendingEdit || pendingEdit.status !== 'preview') {
+      return;
+    }
+    try {
+      if (audioEngine.isPreviewingProposal()) {
+        await stopProposalPreview();
+        set({ statusLine: 'Proposal preview stopped.' });
+        return;
+      }
+      await audioEngine.init();
+      await playProposalPreview(pendingEdit.proposedProject, pendingEdit.affected.barRange);
+      set({ statusLine: 'Previewing proposed edit.' });
+    } catch (error) {
+      set({
+        statusLine: error instanceof Error ? error.message : 'Unable to preview proposed edit.'
+      });
+    }
   },
   async sendMutationPrompt(prompt) {
     if (get().isGenerating || !prompt.trim()) {
@@ -2277,6 +2423,11 @@ export const useAppStore = create<AppState>((set, get) => ({
         }
       }
     }
+    const pendingBeforeLoad = get().pendingEdit;
+    const previousProject = get().currentProject;
+    const previousFingerprint = previousProject
+      ? fingerprintProject(normalizeProjectClips(previousProject) ?? previousProject)
+      : '';
     set({
       currentProject: structuredClone(normalizedProject) as MusicProject,
       selectedClipIds: new Set(),
@@ -2311,6 +2462,26 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
     
     console.log('[AppStore] setCurrentProject END - state updated');
+    const pendingAfterLoad = get().pendingEdit ?? pendingBeforeLoad;
+    if (pendingAfterLoad && normalizedProject) {
+      const nextFingerprint = fingerprintProject(normalizedProject);
+      if (
+        nextFingerprint !== previousFingerprint
+        && shouldMarkProposalStale(
+          get().committingAiEdit,
+          pendingAfterLoad,
+          nextFingerprint
+        )
+      ) {
+        set({
+          pendingEdit: {
+            ...pendingAfterLoad,
+            status: 'stale',
+            commitFailure: 'The project changed.'
+          }
+        });
+      }
+    }
     await reloadAudio(normalizedProject);
   },
   async updateProject(updater, options) {
@@ -2360,6 +2531,17 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
 
     scheduleDebouncedAutosave(nextProject);
+
+    const pendingEdit = get().pendingEdit;
+    if (shouldMarkProposalStale(get().committingAiEdit, pendingEdit, fingerprintProject(nextProject))) {
+      set({
+        pendingEdit: {
+          ...pendingEdit!,
+          status: 'stale',
+          commitFailure: 'The project changed.'
+        }
+      });
+    }
 
     return true;
   },

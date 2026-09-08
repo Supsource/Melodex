@@ -34,6 +34,18 @@ function noteCountInRange(project: MusicProject, trackId: string, startBar: numb
   return count;
 }
 
+function withProvenance(entry: MusicalDiffEntry, mutation?: MusicalMutation): MusicalDiffEntry {
+  if (!mutation) {
+    return entry;
+  }
+  return {
+    ...entry,
+    ...(mutation.proposalId ? { proposalId: mutation.proposalId } : {}),
+    ...(mutation.operationId ? { operationId: mutation.operationId } : {}),
+    ...(mutation.source ? { source: mutation.source } : {})
+  };
+}
+
 export function diffProjects(
   before: MusicProject,
   after: MusicProject,
@@ -45,18 +57,18 @@ export function diffProjects(
   );
 
   if (before.bpm !== after.bpm) {
-    entries.push({
+    entries.push(withProvenance({
       polarity: 'change',
       kind: 'tempo',
       summary: `Changed BPM ${before.bpm} → ${after.bpm}`
-    });
+    }, mutations.find((mutation) => mutation.type === 'setTempo')));
   }
   if (before.key !== after.key) {
-    entries.push({
+    entries.push(withProvenance({
       polarity: 'change',
       kind: 'key',
       summary: `Changed key ${before.key} → ${after.key}`
-    });
+    }, mutations.find((mutation) => mutation.type === 'setKey')));
   }
 
   const beforeIds = new Set(before.tracks.map((track) => track.id));
@@ -64,12 +76,15 @@ export function diffProjects(
   for (const track of after.tracks) {
     if (!beforeIds.has(track.id) && !patternTrackIds.has(track.id)) {
       const notes = getTrackClips(track).reduce((sum, clip) => sum + clip.notes.length, 0);
-      entries.push({
+      entries.push(withProvenance({
         polarity: 'add',
         kind: 'track',
         trackId: track.id,
         summary: `+ Added ${track.name} (${notes} notes)`
-      });
+      }, mutations.find((mutation) => (
+        (mutation.type === 'addTrack' || mutation.type === 'generatePattern' || mutation.type === 'addCounterMelody')
+        && 'trackId' in mutation && mutation.trackId === track.id
+      )) ?? mutations.find((mutation) => mutation.type === 'addTrack')));
     }
   }
   for (const track of before.tracks) {
@@ -90,20 +105,20 @@ export function diffProjects(
     const track = after.tracks.find((entry) => entry.id === mutation.trackId);
     const name = track?.name ?? mutation.createTrack?.name ?? mutation.trackId;
     const count = noteCountInRange(after, mutation.trackId, mutation.barRange.startBar, mutation.barRange.endBar);
-    entries.push({
+    entries.push(withProvenance({
       polarity: 'add',
       kind: 'notes',
       trackId: mutation.trackId,
       barRange: mutation.barRange,
       summary: `+ ${name} / bars ${mutation.barRange.startBar}–${mutation.barRange.endBar - 1}: ${patternLabel(mutation.patternType)}`
-    });
-    entries.push({
+    }, mutation));
+    entries.push(withProvenance({
       polarity: 'add',
       kind: 'notes',
       trackId: mutation.trackId,
       barRange: mutation.barRange,
       summary: `+ ${count} notes`
-    });
+    }, mutation));
   }
 
   for (const afterTrack of after.tracks) {
@@ -128,12 +143,12 @@ export function diffProjects(
     }
     const delta = afterCount - beforeCount;
     const countBit = delta === 0 ? 'voicing/notes' : delta > 0 ? `+${delta} notes` : `${delta} notes`;
-    entries.push({
+    entries.push(withProvenance({
       polarity: 'change',
       kind,
       trackId: afterTrack.id,
       summary: `~ ${afterTrack.name}: ${countBit}`
-    });
+    }, mutations.find((mutation) => 'trackId' in mutation && mutation.trackId === afterTrack.id)));
   }
 
   for (const role of ['melody', 'bass'] as const) {

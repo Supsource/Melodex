@@ -7,6 +7,8 @@ import { MusicalAttachmentChip } from '@/components/copilot/MusicalAttachmentChi
 import { EditProposalCard } from '@/components/EditProposalCard';
 import { CopilotComposer } from '@/components/CopilotComposer';
 import { useAppStore } from '@/hooks/useAppStore';
+import { buildProposalCardSummary } from '../../music-ops/proposalSummary';
+import { currentUserRequestText } from '../../music-ops/scope';
 
 interface AiChatPanelProps {
   draft: string;
@@ -34,7 +36,7 @@ function statusLabel(stage: GenerationStage, isBusy: boolean): string {
   if (isBusy) {
     switch (stage) {
       case 'interpreting':
-        return 'Understanding request';
+        return 'Understanding your project';
       case 'applying':
         return 'Updating project';
       case 'generating':
@@ -81,7 +83,7 @@ export function AiChatPanel({
   isGenerating,
   lastAIResponse,
   messages,
-  currentProject: _currentProject,
+  currentProject,
   onDraftChange,
   onClose,
   onRegenerate,
@@ -101,6 +103,8 @@ export function AiChatPanel({
   const copilotToolsWorking = useAppStore((s) => s.copilotToolsWorking);
   const copilotActiveToolCards = useAppStore((s) => s.copilotActiveToolCards);
   const pendingEdit = useAppStore((s) => s.pendingEdit);
+  const previewPendingEdit = useAppStore((s) => s.previewPendingEdit);
+  const audioState = useAppStore((s) => s.audioState);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
@@ -150,7 +154,9 @@ export function AiChatPanel({
               </div>
             ) : (
               <div className="space-y-2 text-[13px] leading-relaxed text-white/78">
+              {pendingEdit && pendingEdit.messageId === message.id ? null : (
               <div className="whitespace-pre-wrap">{renderInlineBold(message.content)}</div>
+              )}
               {(message.webSearchQuery || (message.webSearchResults && message.webSearchResults.length > 0) || message.webSearchError) ? (
                 <div className="mt-2 space-y-1.5 rounded-lg border border-[#4d9bff]/20 bg-[#4d9bff]/[0.05] p-2">
                   <div className="text-[10px] font-medium uppercase tracking-[0.14em] text-[#4d9bff]/85">
@@ -219,15 +225,26 @@ export function AiChatPanel({
               ) : null}
               {pendingEdit && pendingEdit.messageId === message.id ? (
                 <EditProposalCard
-                  explanation={pendingEdit.proposal.explanation}
-                  diff={pendingEdit.diff}
+                  summary={buildProposalCardSummary(
+                    currentProject ?? pendingEdit.proposedProject,
+                    pendingEdit.proposedProject,
+                    pendingEdit.proposal,
+                    pendingEdit.mutations,
+                    pendingEdit.affected,
+                    currentUserRequestText(pendingEdit.prompt)
+                  )}
                   verification={pendingEdit.verification}
-                  invalid={pendingEdit.status === 'invalid'}
+                  status={pendingEdit.status}
                   busy={isBusy}
+                  previewing={audioState.playbackMode === 'previewing_proposal'}
+                  clarification={pendingEdit.proposal.clarificationQuestion ?? pendingEdit.proposal.explanation}
+                  commitFailure={pendingEdit.commitFailure}
                   onAccept={() => void onApply()}
                   onReject={onDismiss}
+                  onPreview={() => void previewPendingEdit()}
+                  onRegenerate={() => void useAppStore.getState().sendMutationPrompt(pendingEdit.prompt)}
                 />
-              ) : message.projectDiffSummary && message.projectDiffSummary.length > 0 ? (
+              ) : message.projectDiffSummary && message.projectDiffSummary.length > 0 && !message.pendingApply ? (
                 <div className="mt-2 rounded-lg border border-[#4d9bff]/25 bg-[#4d9bff]/[0.07] px-2.5 py-2">
                   <div className="text-[10px] font-medium uppercase tracking-[0.14em] text-[#4d9bff]/85">
                     Applied
@@ -344,7 +361,7 @@ export function AiChatPanel({
         copilotActiveToolCards.length === 0 ? (
           <div className="flex items-center gap-2 text-[13px] text-white/45">
             <Loader2 className="size-3.5 animate-spin text-white/40" aria-hidden />
-            <span>Thinking…</span>
+            <span>Understanding your project…</span>
           </div>
         ) : null}
 

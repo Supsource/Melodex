@@ -111,6 +111,9 @@ const bridge: ElectronBridge = {
       model?: string;
       selectedTrackIds?: string[];
       selectedClipIds?: string[];
+      focusedSectionId?: string | null;
+      playbackLoop?: { startBar: number; endBar: number } | null;
+      playheadBar?: number;
     }) => ipcRenderer.invoke(IPC_CHANNELS.aiPlanMusicalEdit, input),
     copilotRound: (project: MusicProject, messages: CopilotApiMessage[]) =>
       ipcRenderer.invoke(IPC_CHANNELS.aiCopilotRound, project, messages),

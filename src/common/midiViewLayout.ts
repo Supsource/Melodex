@@ -197,6 +197,26 @@ export function drumYFromRow(row: number, rowHeight: number = PIANO_ROW_HEIGHT):
   return row * rowHeight;
 }
 
+/** Kit lanes plus a row per off-kit pitch so the drum editor never hides notes. */
+export function drumEditorRows(pitches: number[]): Array<{ pitch: number; label: string }> {
+  const kit = [...DEFAULT_DRUM_LANE_MIDIS];
+  const seen = new Set<number>(kit);
+  const extra: number[] = [];
+  for (const pitch of pitches) {
+    const rounded = Math.round(pitch);
+    if (!Number.isFinite(rounded) || seen.has(rounded)) {
+      continue;
+    }
+    seen.add(rounded);
+    extra.push(rounded);
+  }
+  extra.sort((a, b) => b - a);
+  return [...kit, ...extra].map((pitch) => ({
+    pitch,
+    label: DRUM_LANE_NAMES[pitch] ?? pitchToNoteName(pitch)
+  }));
+}
+
 export function noteOpacityFromVelocity(velocity: number | undefined): number {
   if (typeof velocity !== 'number' || !Number.isFinite(velocity)) {
     return 0.75;

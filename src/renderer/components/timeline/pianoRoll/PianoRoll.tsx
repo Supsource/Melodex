@@ -103,6 +103,7 @@ export interface PianoRollProps {
   currentScale?: ScaleType | undefined;
   midiChannel: number;
   ghostNotes: MidiNoteEvent[];
+  proposalNotes?: MidiNoteEvent[];
   clearGhostNotes: () => void;
   copilotEnabled: boolean;
   chordProgression?: string[] | undefined;
@@ -123,6 +124,7 @@ export const PianoRoll = memo(function PianoRoll({
   currentScale,
   midiChannel,
   ghostNotes,
+  proposalNotes = [],
   clearGhostNotes,
   copilotEnabled,
   chordProgression,
@@ -896,11 +898,33 @@ export const PianoRoll = memo(function PianoRoll({
                   />
                 );
               })}
+              {proposalNotes.map((note, pi) => {
+                const live = visibleNotes.find((entry) => entry.id === note.id);
+                if (live && live.pitch === note.pitch && live.startTick === note.startTick && live.durationTicks === note.durationTicks) {
+                  return null;
+                }
+                const gl = tickToX(note.startTick, pixelsPerBar, beatsPerBar);
+                const gw = Math.max(4, durationToWidth(tickToBars(note.durationTicks, beatsPerBar), pixelsPerBar));
+                const pitch = clampMidi(note.pitch);
+                return (
+                  <div
+                    key={`proposal-${note.id}-${pi}`}
+                    className="pointer-events-none absolute z-[4] rounded-[2px] border border-dashed border-[#4d9bff]/70 bg-[#4d9bff]/25"
+                    style={{
+                      left: gl,
+                      top: midiRowTop(pitch, rowHeight) + 1,
+                      width: Math.max(8, gw - 1),
+                      height: rowHeight - 2
+                    }}
+                  />
+                );
+              })}
               {visibleNotes.map((note) => {
                 const left = tickToX(note.startTick, pixelsPerBar, beatsPerBar);
                 const w = durationToWidth(tickToBars(note.durationTicks, beatsPerBar), pixelsPerBar);
                 const hit = noteHitGeometry(left, w);
                 const pitch = clampMidi(note.pitch);
+                const proposalRemoved = proposalNotes.length > 0 && !proposalNotes.some((entry) => entry.id === note.id);
                 const selected = selectedNoteIds.includes(note.id);
                 const pc = ((pitch % 12) + 12) % 12;
                 const isInScale = scalePitchClasses ? scalePitchClasses.pcs.has(pc) : true;
@@ -919,7 +943,8 @@ export const PianoRoll = memo(function PianoRoll({
                         hit.bodyLeft + hit.bodyWidth
                       ) - Math.min(hit.leftHandleLeft, hit.visualLeft),
                       height: noteH,
-                      zIndex: selected ? 3 : 2
+                      zIndex: selected ? 3 : 2,
+                      opacity: proposalRemoved ? 0.28 : 1
                     }}
                     onPointerEnter={() => setHoveredNoteId(note.id)}
                     onPointerLeave={() => setHoveredNoteId((id) => (id === note.id ? null : id))}

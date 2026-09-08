@@ -25,5 +25,5 @@ export function readEnvValue(key: string): string | undefined {
 
 export function proposalFromPlannerText(text: string): PlannerResult {
   const raw = extractJsonObject(text);
-  return { proposal: parseMusicalEditProposal(raw) };
+  return { proposal: parseMusicalEditProposal(raw), rawPlannerJson: raw };
 }

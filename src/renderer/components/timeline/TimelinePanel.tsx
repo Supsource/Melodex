@@ -19,6 +19,7 @@ import { InstrumentPicker } from '../tracks/InstrumentPicker';
 import { SnapGuides } from './SnapGuides';
 import { TimeRuler } from './TimeRuler';
 import { TimelineLoopOverlay } from './TimelineLoopOverlay';
+import { TimelineProposalRangeOverlay } from './TimelineProposalRangeOverlay';
 import { TimelineClipsLayer } from './TimelineClipsLayer';
 import { TimelineGrid } from './TimelineGrid';
 import { TimelinePlayhead } from './TimelinePlayhead';
@@ -1208,6 +1209,11 @@ export function TimelinePanel({
                         beatsPerBar={beatsPerBar}
                       />
                       <TimelineLoopOverlay
+                        zoomLevel={zoomLevel}
+                        trackAreaHeight={trackContentHeight}
+                        beatsPerBar={beatsPerBar}
+                      />
+                      <TimelineProposalRangeOverlay
                         zoomLevel={zoomLevel}
                         trackAreaHeight={trackContentHeight}
                         beatsPerBar={beatsPerBar}

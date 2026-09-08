@@ -44,6 +44,9 @@ export type MusicalChangeKind =
   | 'changeVelocity'
   | 'transpose'
   | 'addCounterMelody'
+  | 'modifyNotes'
+  | 'addNotes'
+  | 'removeNotes'
   | 'replaceNotes'
   | 'setInstrumentation'
   | 'addTrack'
@@ -51,7 +54,9 @@ export type MusicalChangeKind =
   | 'modifySection'
   | 'setTempo'
   | 'setKey'
-  | 'generatePattern';
+  | 'generatePattern'
+  | 'humanizeTiming'
+  | 'changeDuration';
 
 export type HarmonyIntent = 'darker' | 'brighter' | 'tenser' | 'simpler';
 export type DensityIntent = 'busier' | 'sparser';
@@ -76,7 +81,11 @@ export interface MusicalChangeFields {
   sectionType?: ArrangementSection;
   barRange?: BarRange;
   notes?: MidiNoteEvent[];
+  noteIds?: string[];
+  durationScale?: number;
+  timingHumanizeTicks?: number;
   explanation?: string;
+  operationId?: string;
   patternType?: PatternType;
   subdivision?: PatternSubdivision;
   octave?: number;
@@ -98,74 +107,114 @@ export type MusicalChangeSpec = GeneratePatternChangeSpec | OtherMusicalChangeSp
 
 /** Canonical planner contract. */
 export interface MusicalEditProposal {
+  id?: string;
   explanation: string;
   intent: string;
   scope: EditScope;
   constraints: MusicalConstraint[];
   changes: MusicalChangeSpec[];
+  needsClarification?: boolean;
+  clarificationQuestion?: string;
 }
 
-export type MusicalMutation =
-  | {
-      type: 'transpose';
-      trackId: string;
-      barRange?: BarRange;
-      semitones: number;
-    }
-  | {
-      type: 'changeVelocity';
-      trackId: string;
-      barRange?: BarRange;
-      delta: number;
-    }
-  | {
-      type: 'changeDensity';
-      trackId: string;
-      barRange?: BarRange;
-      mode: DensityIntent;
-    }
-  | {
-      type: 'changeHarmony';
-      trackId: string;
-      barRange?: BarRange;
-      intent: HarmonyIntent;
-    }
-  | {
-      type: 'addCounterMelody';
-      sourceTrackId: string;
-      barRange: BarRange;
-      destTrackId?: string;
-    }
-  | {
-      type: 'replaceNotes';
-      trackId: string;
-      barRange?: BarRange;
-      notes: MidiNoteEvent[];
-    }
-  | {
-      type: 'setInstrumentation';
-      trackId: string;
-      instrumentId?: string;
-      gmProgram?: number;
-    }
-  | { type: 'removeTrack'; trackId: string }
-  | { type: 'setTempo'; bpm: number }
-  | { type: 'setKey'; key: string }
-  | {
-      type: 'generatePattern';
-      trackId: string;
-      createTrack?: {
+export interface AiOpProvenance {
+  proposalId?: string;
+  operationId?: string;
+  source?: 'ai';
+}
+
+export type MusicalMutation = AiOpProvenance &
+  (
+    | {
+        type: 'transpose';
+        trackId: string;
+        barRange?: BarRange;
+        semitones: number;
+      }
+    | {
+        type: 'changeVelocity';
+        trackId: string;
+        barRange?: BarRange;
+        delta: number;
+      }
+    | {
+        type: 'changeDensity';
+        trackId: string;
+        barRange?: BarRange;
+        mode: DensityIntent;
+      }
+    | {
+        type: 'changeHarmony';
+        trackId: string;
+        barRange?: BarRange;
+        intent: HarmonyIntent;
+      }
+    | {
+        type: 'addCounterMelody';
+        sourceTrackId: string;
+        barRange: BarRange;
+        destTrackId?: string;
+      }
+    | {
+        type: 'modifyNotes';
+        trackId: string;
+        barRange?: BarRange;
+        velocityDelta?: number;
+        semitones?: number;
+        durationScale?: number;
+        timingHumanizeTicks?: number;
+      }
+    | {
+        type: 'addNotes';
+        trackId: string;
+        barRange?: BarRange;
+        notes: MidiNoteEvent[];
+      }
+    | {
+        type: 'removeNotes';
+        trackId: string;
+        barRange?: BarRange;
+        noteIds?: string[];
+      }
+    | {
+        type: 'replaceNotes';
+        trackId: string;
+        barRange?: BarRange;
+        notes: MidiNoteEvent[];
+      }
+    | {
+        type: 'setInstrumentation';
+        trackId: string;
+        instrumentId?: string;
+        gmProgram?: number;
+      }
+    | { type: 'removeTrack'; trackId: string }
+    | {
+        type: 'addTrack';
+        trackId: string;
         name: string;
         trackType: TrackType;
         instrumentId?: string;
-        role: TrackRole;
-      };
-      barRange: BarRange;
-      patternType: PatternType;
-      subdivision: PatternSubdivision;
-      octave: number;
-      role: PatternRole;
-    };
+        role?: TrackRole;
+      }
+    | { type: 'setTempo'; bpm: number }
+    | { type: 'setKey'; key: string }
+    | {
+        type: 'generatePattern';
+        trackId: string;
+        createTrack?: {
+          name: string;
+          trackType: TrackType;
+          instrumentId?: string;
+          role: TrackRole;
+        };
+        barRange: BarRange;
+        patternType: PatternType;
+        subdivision: PatternSubdivision;
+        octave: number;
+        role: PatternRole;
+      }
+  );
 
 export type ConstraintStatus = 'PASSED' | 'FAILED' | 'WARNING';
 
@@ -194,21 +243,40 @@ export interface MusicalDiffEntry {
   summary: string;
   trackId?: string;
   sectionId?: string;
+  clipId?: string;
   barRange?: BarRange;
+  proposalId?: string;
+  operationId?: string;
+  source?: 'ai';
 }
 
 export interface MusicalDiff {
   entries: MusicalDiffEntry[];
 }
 
+export interface AffectedEditRegions {
+  trackIds: string[];
+  sectionIds: string[];
+  clipIds: string[];
+  clipIdsAdded: string[];
+  clipIdsRemoved: string[];
+  clipIdsModified: string[];
+  barRange: BarRange | null;
+}
+
 export interface EditPreview {
   proposal: MusicalEditProposal;
+  proposalId: string;
   mutations: MusicalMutation[];
   proposedProject: MusicProject;
   diff: MusicalDiff;
   verification: ConstraintReport[];
-  status: 'preview' | 'invalid';
+  status: 'preview' | 'invalid' | 'stale' | 'clarification';
   compileError?: string;
+  commitFailure?: string;
+  rawPlannerJson?: unknown;
+  baseFingerprint: string;
+  affected: AffectedEditRegions;
 }
 
 export interface EditContextTrack {
@@ -235,6 +303,17 @@ export interface EditContext {
   tracks: EditContextTrack[];
   selectedTrackIds: string[];
   selectedClipIds: string[];
+  focusedSectionId?: string | null;
+  playbackLoop?: { startBar: number; endBar: number } | null;
+  playheadBar?: number;
   constraints: MusicalConstraint[];
   harmonyProgression?: string[];
+  clipSummaries?: string[];
+  occupancyBySection?: Record<string, Array<{
+    trackId: string;
+    name: string;
+    type: TrackType;
+    noteCount: number;
+  }>>;
+  sectionClipStats?: string[];
 }

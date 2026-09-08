@@ -11,6 +11,7 @@ import { useMusicalDragStore } from '@/hooks/useMusicalDragStore';
 import { useAppStore } from '@/hooks/useAppStore';
 import { useTimelineStore } from '@/hooks/useTimelineStore';
 import { BEATS_PER_BAR, barToX, clipWidthPx } from './timelineMath';
+import { noteMidi, previewPitchBounds, resolveClipMidiPreview } from './clipPreviewNotes';
 
 function hexToRgb(hex: string | undefined): { r: number; g: number; b: number } {
   const fallback = { r: 124, g: 58, b: 237 };
@@ -82,12 +83,6 @@ function noteDurationBars(note: MidiClip['notes'][number]): number {
   return 0.125;
 }
 
-function noteMidi(note: MidiClip['notes'][number]): number {
-  if (typeof note.midi === 'number' && Number.isFinite(note.midi)) return note.midi;
-  if (typeof note.pitch === 'number' && Number.isFinite(note.pitch)) return note.pitch;
-  return 60;
-}
-
 function clipTitle(clip: MidiClip): string {
   if (clip.pattern === 'audio' || clip.kind === 'audio') {
     return clip.name?.trim() || 'Audio';
@@ -107,13 +102,15 @@ const ClipMidiPreview = memo(function ClipMidiPreview({
   notes,
   startBar,
   noteRangeMin,
-  noteRangeMax
+  noteRangeMax,
+  freezePitchRange
 }: {
   lengthBars: number;
   notes: MidiClip['notes'];
   startBar: number;
   noteRangeMin?: number;
   noteRangeMax?: number;
+  freezePitchRange?: boolean;
 }) {
   const span = Math.max(0.05, lengthBars);
   const clipStart0 = startBar - 1;
@@ -131,10 +128,13 @@ const ClipMidiPreview = memo(function ClipMidiPreview({
   const midiVals = subset.map((n) => noteMidi(n));
   const dataMin = Math.min(...midiVals);
   const dataMax = Math.max(...midiVals);
-  const lo = typeof noteRangeMin === 'number' ? noteRangeMin : dataMin;
-  const hi = typeof noteRangeMax === 'number' ? noteRangeMax : dataMax;
-  const minMidi = Math.min(lo, dataMin);
-  const maxMidi = Math.max(hi, dataMax);
+  const { minMidi, maxMidi } = previewPitchBounds({
+    dataMin,
+    dataMax,
+    freezePitchRange: Boolean(freezePitchRange),
+    ...(typeof noteRangeMin === 'number' ? { noteRangeMin } : {}),
+    ...(typeof noteRangeMax === 'number' ? { noteRangeMax } : {})
+  });
   const pRange = Math.max(1, maxMidi - minMidi);
   const noteH = Math.max(3.2, Math.min(7.5, 92 / Math.min(24, pRange + 2)));
 
@@ -251,7 +251,9 @@ export const TimelineClipBlock = memo(function TimelineClipBlock({
   noteRangeMax
 }: TimelineClipBlockProps) {
   const aiHighlightCutoffIso = useTimelineStore((s) => s.aiHighlightCutoffIso);
+  const aiAffectedClipIds = useTimelineStore((s) => s.aiAffectedClipIds);
   const lastAiEditAt = useTimelineStore((s) => s.lastAiEditAt);
+  const aiPitchFreezeByClipId = useTimelineStore((s) => s.aiPitchFreezeByClipId);
 
   const startBar = getClipStartBar(clip);
   const lengthBars = getClipLength(clip);
@@ -271,9 +273,44 @@ export const TimelineClipBlock = memo(function TimelineClipBlock({
     lastAiEditAt != null && aiHighlightCutoffIso != null && Date.now() - lastAiEditAt < aiSessionTtlMs;
   const isAiTouched = aiHighlightCutoffIso != null && clip.updatedAt.localeCompare(aiHighlightCutoffIso) >= 0;
 
+  const pendingEdit = useAppStore((s) => s.pendingEdit);
+  const liveProject = useAppStore((s) => s.currentProject);
+  const isProposalRemoved = Boolean(pendingEdit?.affected.clipIdsRemoved.includes(clip.id));
+  const isProposalAdded = Boolean(pendingEdit?.affected.clipIdsAdded.includes(clip.id));
+  const midiPreview = resolveClipMidiPreview({
+    clip,
+    liveProject,
+    isGhost,
+    pending: pendingEdit
+      ? {
+          status: pendingEdit.status,
+          proposedProject: pendingEdit.proposedProject,
+          affected: pendingEdit.affected
+        }
+      : null,
+    sessionFreeze: aiPitchFreezeByClipId[clip.id] ?? null,
+    trackRange:
+      typeof noteRangeMin === 'number' && typeof noteRangeMax === 'number'
+        ? { min: noteRangeMin, max: noteRangeMax }
+        : null,
+    highlightActive: Boolean(
+      pendingEdit?.status === 'preview' || (sessionActive && aiAffectedClipIds.includes(clip.id))
+    )
+  });
+  const previewRangeMin = midiPreview.freezePitchRange ? midiPreview.noteRangeMin : noteRangeMin;
+  const previewRangeMax = midiPreview.freezePitchRange ? midiPreview.noteRangeMax : noteRangeMax;
+
   let clipOpacity = 1;
+  const proposalHighlight = aiAffectedClipIds.length > 0;
+  const isProposalAffected = proposalHighlight && aiAffectedClipIds.includes(clip.id);
   if (!isGhost && !isSelected) {
-    clipOpacity = isSectionDimmed ? 0.45 : 1;
+    if (isProposalRemoved) {
+      clipOpacity = 0.28;
+    } else if (proposalHighlight) {
+      clipOpacity = isProposalAffected ? 1 : 0.38;
+    } else {
+      clipOpacity = isSectionDimmed ? 0.45 : 1;
+    }
   }
 
   const isAudio = clip.pattern === 'audio' || clip.kind === 'audio';
@@ -303,7 +340,7 @@ export const TimelineClipBlock = memo(function TimelineClipBlock({
       onContextMenu={isGhost ? undefined : onContextMenu}
       className={`absolute z-10 overflow-hidden rounded-[3px] ${
         isGhost ? 'pointer-events-none' : ''
-      } ${isAiTouched && sessionActive && !isGhost ? 'ring-1 ring-[rgba(234,179,8,0.28)]' : ''}`}
+      } ${isProposalRemoved && !isGhost ? 'ring-1 ring-red-400/35' : isProposalAdded || isGhost ? 'ring-1 ring-[#4d9bff]/40' : isProposalAffected && !isGhost ? 'ring-1 ring-[rgba(77,155,255,0.55)]' : ''} ${isAiTouched && sessionActive && !isGhost ? 'ring-1 ring-[rgba(234,179,8,0.28)]' : ''}`}
       style={{
         top: '4px',
         bottom: '4px',
@@ -343,10 +380,11 @@ export const TimelineClipBlock = memo(function TimelineClipBlock({
         ) : (
           <ClipMidiPreview
             lengthBars={lengthBars}
-            notes={clip.notes}
+            notes={midiPreview.notes}
             startBar={startBar}
-            {...(typeof noteRangeMin === 'number' ? { noteRangeMin } : {})}
-            {...(typeof noteRangeMax === 'number' ? { noteRangeMax } : {})}
+            freezePitchRange={midiPreview.freezePitchRange}
+            {...(typeof previewRangeMin === 'number' ? { noteRangeMin: previewRangeMin } : {})}
+            {...(typeof previewRangeMax === 'number' ? { noteRangeMax: previewRangeMax } : {})}
           />
         )}
       </div>
