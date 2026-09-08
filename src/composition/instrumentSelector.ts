@@ -3,6 +3,7 @@
  */
 
 import { instrumentRegistry, type InstrumentId } from '../audio/instruments/instrumentRegistry';
+import { preferPaletteInstrumentId } from '../audio/instruments/palette';
 import {
   GM_DRUM_CHANNEL_ENTRY,
   getGmMelodicEntry,
@@ -218,7 +219,7 @@ export function applyGmCatalogToTrackPlans(
     const idx = counts[layer] ?? 0;
     counts[layer] = idx + 1;
     const entry = pickFromPool(pool, idx);
-    const instrumentId = registryInstrumentIdForGmProgram(entry.gmProgram, plan.type);
+    const instrumentId = preferPaletteInstrumentId(registryInstrumentIdForGmProgram(entry.gmProgram, plan.type));
 
     return {
       ...plan,
