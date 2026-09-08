@@ -1,23 +1,51 @@
 import { useEffect, useMemo, useState } from 'react';
 
+import { peekNativeAudioContext } from '../../../audio/engine/audioContext';
 import { formatBbt } from '@common/timeCoordinates';
 import { projectBeatsPerBar } from '@/components/timeline/timelineMath';
 import { useAppStore } from '@/hooks/useAppStore';
 import { audioEngine } from '@/services/audioEngine';
+
+function readOutputLatencyMs(ctx: AudioContext): string | null {
+  const base = typeof ctx.baseLatency === 'number' ? ctx.baseLatency : null;
+  const output = typeof ctx.outputLatency === 'number' ? ctx.outputLatency : null;
+  if (base === null && output === null) {
+    return null;
+  }
+  return `${((output ?? base ?? 0) * 1000).toFixed(1)} ms`;
+}
 
 export function StatusBar() {
   const appInfo = useAppStore((s) => s.appInfo);
   const currentProject = useAppStore((s) => s.currentProject);
   const currentPlayhead = useAppStore((s) => s.audioState.currentPlayhead);
   const isPlaying = useAppStore((s) => s.audioState.isPlaying);
-  const [cpuHint, setCpuHint] = useState(7);
+  const engineMode = useAppStore((s) => s.audioState.engineMode);
   const [livePlayhead, setLivePlayhead] = useState(currentPlayhead);
+  const [sampleRateLabel, setSampleRateLabel] = useState('—');
+  const [latencyLabel, setLatencyLabel] = useState('—');
 
   const beatsPerBar = useMemo(() => projectBeatsPerBar(currentProject), [currentProject]);
 
   useEffect(() => {
     setLivePlayhead(currentPlayhead);
   }, [currentPlayhead]);
+
+  useEffect(() => {
+    const sync = () => {
+      const ctx = peekNativeAudioContext();
+      if (!ctx) {
+        setSampleRateLabel('—');
+        setLatencyLabel('—');
+        return;
+      }
+      setSampleRateLabel(`${(ctx.sampleRate / 1000).toFixed(1)} kHz`);
+      setLatencyLabel(readOutputLatencyMs(ctx) ?? '—');
+    };
+    sync();
+    const id = window.setInterval(sync, 2000);
+    return () => window.clearInterval(id);
+  }, [engineMode, isPlaying]);
 
   useEffect(() => {
     if (!isPlaying) {
@@ -32,16 +60,6 @@ export function StatusBar() {
     return () => window.cancelAnimationFrame(frame);
   }, [isPlaying]);
 
-  useEffect(() => {
-    const id = window.setInterval(() => {
-      setCpuHint((prev) => {
-        const jitter = Math.round((Math.random() - 0.5) * 4);
-        return Math.max(3, Math.min(28, prev + jitter));
-      });
-    }, 2000);
-    return () => window.clearInterval(id);
-  }, []);
-
   const bbt = formatBbt(isPlaying ? livePlayhead : currentPlayhead, beatsPerBar);
 
   return (
@@ -54,10 +72,9 @@ export function StatusBar() {
         <span className="text-[11px] tracking-wide text-white/80">{bbt}</span>
       </div>
       <div className="flex shrink-0 items-center gap-3 font-mono tabular-nums">
-        <span>48.0 kHz</span>
-        <span>23.4 ms</span>
+        <span>{sampleRateLabel}</span>
+        <span title="Audio output buffer (hardware), not piano-roll edit delay">{latencyLabel}</span>
         <span className="text-white/45">MIDI In/Out</span>
-        <span>CPU {cpuHint}%</span>
         {appInfo?.version ? <span className="text-white/35">v{appInfo.version}</span> : null}
       </div>
     </footer>

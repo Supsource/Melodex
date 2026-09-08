@@ -44,6 +44,8 @@ const emptyStatus = (): MidiContentInstallStatus => ({
 
 let cachedManifest: MidiContentManifest | null = null;
 let cachedPackVersion: number | null = null;
+let cachedClipNotes = new Map<string, MidiLibraryClipDetail['notes']>();
+let cachedClipNotesPackVersion: number | null = null;
 let activeAbort: AbortController | null = null;
 let downloadInFlight: Promise<MidiContentInstallStatus> | null = null;
 
@@ -69,6 +71,10 @@ export function midiCoreTmpDir(userDataPath: string): string {
 
 export function sha256Hex(bytes: Uint8Array | Buffer): string {
   return createHash('sha256').update(bytes).digest('hex');
+}
+
+function cloneMidiNotes(notes: MidiLibraryClipDetail['notes']): MidiLibraryClipDetail['notes'] {
+  return notes.map((note) => ({ ...note }));
 }
 
 export function assertSafeArchivePath(entryName: string, rootDir: string): string {
@@ -228,14 +234,24 @@ export async function getInstalledMidiClip(
   if (!clip) {
     return null;
   }
+  if (cachedClipNotesPackVersion !== current.packVersion) {
+    cachedClipNotes.clear();
+    cachedClipNotesPackVersion = current.packVersion;
+  }
+  const cachedNotes = cachedClipNotes.get(clipId);
+  if (cachedNotes) {
+    return { clip, notes: cloneMidiNotes(cachedNotes) };
+  }
   const absPath = assertSafeArchivePath(clip.path, midiCoreVersionDir(userDataPath, current.packVersion));
   if (!existsSync(absPath)) {
     throw new Error(`Missing MIDI file for clip ${clipId}`);
   }
   const bytes = await readFile(absPath);
+  const notes = midiFileToNoteEvents(bytes);
+  cachedClipNotes.set(clipId, notes);
   return {
     clip,
-    notes: midiFileToNoteEvents(bytes)
+    notes: cloneMidiNotes(notes)
   };
 }
 
@@ -327,6 +343,8 @@ async function writeCurrentAtomic(userDataPath: string, record: MidiContentCurre
   await rename(tmp, dest);
   cachedManifest = null;
   cachedPackVersion = null;
+  cachedClipNotes.clear();
+  cachedClipNotesPackVersion = null;
 }
 
 export async function installMidiCoreFromZip(

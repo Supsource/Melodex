@@ -39,7 +39,7 @@ function createAudioContext(): AudioContext {
     throw new Error('Web Audio is unavailable in this Electron renderer.');
   }
 
-  return new AudioContext();
+  return new AudioContext({ latencyHint: 'interactive' });
 }
 
 export function getNativeAudioContext(): AudioContext {

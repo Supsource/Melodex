@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import { attachNoteBarTimesFromTicks, healMidiNoteTimingForClip } from '../src/common/clips';
 import { attackReleaseBarsInClipWindow } from '../src/common/midiSchedule';
 import { pitchToNoteName } from '../src/common/midiViewLayout';
 import type { MidiNoteEvent } from '../src/common/types';
@@ -64,5 +65,18 @@ describe('piano roll musical integrity', () => {
     expect(windowed).not.toBeNull();
     expect(after.pitch).toBe(61);
     expect(after.velocity).toBe(40);
+  });
+
+  it('commit/heal keep clip-relative ticks when they already sit in the clip', () => {
+    const clip = { startBar: 1, barStart: 1, lengthBars: 4, length: 4, barLength: 4 };
+    const placed = n('click', 72, 960);
+    const withBars = attachNoteBarTimesFromTicks(placed, clip, 4);
+    expect(withBars.startTick).toBe(960);
+    expect(withBars.time).toBeCloseTo(0.5, 8);
+    expect(withBars.duration).toBeCloseTo(0.25, 8);
+    const healed = healMidiNoteTimingForClip(withBars, clip, 4);
+    expect(healed.startTick).toBe(960);
+    expect(healed.durationTicks).toBe(480);
+    expect(healed.pitch).toBe(72);
   });
 });
