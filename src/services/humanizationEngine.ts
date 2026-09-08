@@ -1,4 +1,5 @@
 import type { ArrangementSection, MidiGenNote, MusicalIntent, TrackType } from '../common/types';
+import { isPaletteInstrumentId, preferPaletteInstrumentId } from '../audio/instruments/palette';
 import {
   applyGrooveHumanization,
   applySwing,
@@ -19,6 +20,8 @@ export interface HumanizeOptions {
   /** From project metadata — phrase shaping and dynamic arc. */
   musicalIntent?: MusicalIntent;
   arrangementSection?: ArrangementSection;
+  instrumentId?: string;
+  skipRandomHumanization?: boolean;
 }
 
 interface TimingConfig {
@@ -399,10 +402,18 @@ export function humanizeMidi(
   notes: MidiGenNote[],
   options: HumanizeOptions
 ): MidiGenNote[] {
-  const { trackType, bpm, seed, grooveTemplate, musicalIntent, arrangementSection } = options;
+  const { trackType, bpm, seed, grooveTemplate, musicalIntent, arrangementSection, instrumentId, skipRandomHumanization } = options;
   const seedBase = seed ?? `humanize:anon:${trackType}:${bpm}:${notes.length}`;
 
   if (notes.length === 0) {
+    return notes;
+  }
+
+  const paletteInstrument = Boolean(
+    skipRandomHumanization ||
+      (instrumentId && isPaletteInstrumentId(preferPaletteInstrumentId(instrumentId)))
+  );
+  if (paletteInstrument) {
     return notes;
   }
 
