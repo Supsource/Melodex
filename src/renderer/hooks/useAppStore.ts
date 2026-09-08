@@ -1839,7 +1839,7 @@ export const useAppStore = create<AppState>((set, get) => ({
             lastAudioNotice = mixedNotice;
             nextState.statusLine = mixedNotice;
           }
-        } else if (audioState.engineMode === 'soundfont') {
+        } else if (audioState.engineMode === 'soundfont' || audioState.engineMode === 'sfz') {
           lastAudioNotice = null;
         }
 
