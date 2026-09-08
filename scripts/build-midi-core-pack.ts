@@ -19,7 +19,7 @@ async function main(): Promise<void> {
   const args = process.argv.slice(2);
   const out = argValue(args, '--out') ?? 'content/midi-core/v2';
   const fixture = args.includes('--fixture');
-  const manifest = await writeMidiCorePack(out, { limit: fixture ? 12 : 520, fixture });
+  const manifest = await writeMidiCorePack(out, { limit: fixture ? 12 : 1600, fixture });
   const counts = manifest.clips.reduce<Record<string, number>>((acc, clip) => {
     acc[clip.category] = (acc[clip.category] ?? 0) + 1;
     return acc;

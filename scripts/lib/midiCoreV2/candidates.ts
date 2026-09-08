@@ -1,7 +1,7 @@
 import { PROGRESSIONS_MAP } from '../../../src/music/chordLibrary';
 import { createMidiNotesFromPattern, midiPatterns } from '../../../src/music/midiPatterns';
 import { generateTrackMidi } from '../../../src/music/midiGenerators';
-import { chordSymbolsFromProgression, getChordProgression } from '../../../src/music/musicTheory';
+import { chordSymbolsFromProgression, chordsFromRomanProgression, getChordProgression } from '../../../src/music/musicTheory';
 import { bassGrooves } from '../../../src/musicTheory/bassGrooves';
 import { brassPhrases } from '../../../src/musicTheory/brassPhrases';
 import { drumPatterns, tablaPatterns, worldPercPatterns } from '../../../src/musicTheory/drumPatterns';
@@ -23,7 +23,8 @@ import {
   renderGuitarFigure,
   renderMotif,
   renderPadSwell,
-  renderPhrase
+  renderPhrase,
+  renderStaccatoChords
 } from './transforms';
 import { hitsToNotes, qualityOk, ruleNotesToMidiEvents, slug, titleCase } from './noteUtils';
 import { CANONICAL_KEY, type MidiCoreCandidate } from './types';
@@ -210,13 +211,16 @@ function progressionCandidates(): MidiCoreCandidate[] {
 
   for (const source of progressionSources()) {
     const genre = normalizeGenre(source.genre);
-    const chords = getChordProgression(CANONICAL_KEY, genre, source.sourceId);
+    const chords = chordsFromRomanProgression(CANONICAL_KEY, source.row);
     const symbols = chordSymbolsFromProgression(chords);
     const baseTags = [source.genre, 'progression'];
 
     const chordTransforms = [
       { id: 'chords.block', role: 'harmony-block', bars: 4 as const, render: () => renderBlockChords(chords, 4) },
+      { id: 'chords.block-2', role: 'harmony-block', bars: 2 as const, render: () => renderBlockChords(chords, 2) },
+      { id: 'chords.block-inv1', role: 'harmony-inversion', bars: 4 as const, render: () => renderBlockChords(chords, 4, 1) },
       { id: 'chords.broken', role: 'harmony-broken', bars: 4 as const, render: () => renderBrokenChords(chords, 4) },
+      { id: 'chords.staccato', role: 'harmony-staccato', bars: 4 as const, render: () => renderStaccatoChords(chords, 4) },
       { id: 'chords.pad-swell', role: 'harmony-pad', bars: 8 as const, render: () => renderPadSwell(chords, 8) }
     ];
 
@@ -224,10 +228,10 @@ function progressionCandidates(): MidiCoreCandidate[] {
       const compNotes = renderCompChords(chords, 4, rhythmIndex);
       const compCandidate = makeCandidate({
         id: `chords-${source.genre}-${source.index}-comp-${rhythmIndex}`,
-        name: titleCase(`${source.genre} Comp ${source.index}`),
+        name: titleCase(`${source.genre} Comp ${source.index} ${rhythmIndex}`),
         category: 'Chords',
         sourceId: source.sourceId,
-        transformId: 'chords.comp',
+        transformId: `chords.comp.${rhythmIndex}`,
         sourceFamily: 'chord-progression',
         musicalRole: 'harmony-comp',
         bars: 4,
@@ -335,27 +339,29 @@ function progressionCandidates(): MidiCoreCandidate[] {
 
     for (let figureIndex = 0; figureIndex < guitarFigures.length; figureIndex += 1) {
       const figure = guitarFigures[figureIndex]!;
-      const notes = renderGuitarFigure(chords, figure.beats, 4, figure.fingerpick);
-      const candidate = makeCandidate({
-        id: `guitar-${source.genre}-${source.index}-${slug(figure.name)}`,
-        name: titleCase(`${source.genre} ${figure.name}`),
-        category: 'Guitar',
-        sourceId: source.sourceId,
-        transformId: figure.fingerpick ? 'guitar.fingerpick' : 'guitar.strum',
-        sourceFamily: 'guitar-figure',
-        musicalRole: figure.fingerpick ? 'fingerpick' : 'strum',
-        bars: 4,
-        bpm: 86,
-        notes,
-        tags: [...baseTags, 'guitar', figure.name],
-        instrumentId: 'guitar_clean',
-        provenance: 'melodex-generated',
-        genre: source.genre,
-        key: CANONICAL_KEY,
-        priority: 58
-      });
-      if (candidate) {
-        out.push(candidate);
+      for (const bars of [2, 4] as const) {
+        const notes = renderGuitarFigure(chords, figure.beats, bars, figure.fingerpick);
+        const candidate = makeCandidate({
+          id: `guitar-${source.genre}-${source.index}-${slug(figure.name)}-${bars}`,
+          name: titleCase(`${source.genre} ${figure.name}`),
+          category: 'Guitar',
+          sourceId: source.sourceId,
+          transformId: `guitar.${figure.fingerpick ? 'fingerpick' : 'strum'}.${slug(figure.name)}`,
+          sourceFamily: 'guitar-figure',
+          musicalRole: figure.fingerpick ? 'fingerpick' : 'strum',
+          bars,
+          bpm: 86,
+          notes,
+          tags: [...baseTags, 'guitar', figure.name],
+          instrumentId: 'guitar_clean',
+          provenance: 'melodex-generated',
+          genre: source.genre,
+          key: CANONICAL_KEY,
+          priority: 58
+        });
+        if (candidate) {
+          out.push(candidate);
+        }
       }
     }
 

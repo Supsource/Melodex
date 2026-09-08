@@ -16,9 +16,9 @@ describe('midi-core pack generator', () => {
     }
   });
 
-  it('builds a quality-gated v2 catalog with no filler', () => {
-    const drafts = generateMidiCoreDrafts(520);
-    expect(drafts.length).toBeGreaterThanOrEqual(480);
+  it('builds a quality-gated v3 catalog with no filler', () => {
+    const drafts = generateMidiCoreDrafts(1600);
+    expect(drafts.length).toBeGreaterThanOrEqual(1520);
     expect(drafts.every((draft) => !draft.meta.id.startsWith('fill-'))).toBe(true);
     expect(drafts.every((draft) => draft.meta.sourceFamily)).toBe(true);
   });

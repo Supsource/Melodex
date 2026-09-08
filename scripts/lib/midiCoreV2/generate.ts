@@ -10,7 +10,7 @@ export interface GenerateMidiCoreV2Result {
 
 export function generateMidiCoreV2Catalog(options: GenerateMidiCoreV2Options = {}): GenerateMidiCoreV2Result {
   const fixture = options.fixture ?? false;
-  const requestedCount = options.requestedCount ?? (fixture ? 12 : 520);
+  const requestedCount = options.requestedCount ?? (fixture ? 12 : 1600);
   const candidates = generateAllCandidates(fixture);
   const { drafts, stats } = selectCatalog(candidates, requestedCount, fixture);
   assertQualityGate(stats, fixture, drafts.map((draft) => draft.meta.id));

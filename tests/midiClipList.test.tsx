@@ -12,7 +12,7 @@ vi.mock('@/lib/ipc', () => ({
     content: {
       midi: {
         status: mockStatus,
-        latest: async () => ({ success: true, data: { packVersion: 2, changelog: 'v2' }, message: 'ok' }),
+        latest: async () => ({ success: true, data: { packVersion: 3, changelog: 'v3' }, message: 'ok' }),
         download: async () => ({ success: false, data: null, message: 'offline' }),
         cancel: async () => undefined,
         onProgress: () => () => undefined,
@@ -54,12 +54,12 @@ describe('MidiClipList', () => {
     expect(await screen.findByText('Basic Beat')).toBeTruthy();
   });
 
-  it('lists installed v2 clips with metadata when the pack is installed', async () => {
+  it('lists installed v3 clips with metadata when the pack is installed', async () => {
     mockStatus.mockResolvedValue({
       installed: true,
       packId: 'midi-core',
-      packVersion: 2,
-      clipCount: 520,
+      packVersion: 3,
+      clipCount: 1600,
       sha256: 'abc',
       installedAt: '2026-09-03T00:00:00.000Z'
     });
@@ -81,7 +81,7 @@ describe('MidiClipList', () => {
     ]);
 
     render(<MidiClipList />);
-    expect(await screen.findByText(/MIDI Core v2 · 520 clips/i)).toBeTruthy();
+    expect(await screen.findByText(/MIDI Core v3 · 1600 clips/i)).toBeTruthy();
     expect(await screen.findByText('Ambient Acoustic Gallop')).toBeTruthy();
     expect(screen.getByText(/Guitar · strum · guitar-figure · 4 bars · 86 BPM · A minor/i)).toBeTruthy();
     expect(screen.queryByRole('heading', { name: 'Built-in' })).toBeNull();

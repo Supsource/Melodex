@@ -64,7 +64,7 @@ describe('midi content pack end-to-end', () => {
     }
   });
 
-  it('installs the full v2 production pack when built locally', async () => {
+  it('installs the full v3 production pack when built locally', async () => {
     if (!existsSync(fullPackZip)) {
       return;
     }
@@ -72,11 +72,11 @@ describe('midi content pack end-to-end', () => {
     try {
       const status = await installPackFromFile(dir, fullPackZip);
       expect(status.installed).toBe(true);
-      expect(status.packVersion).toBe(2);
-      expect(status.clipCount).toBe(520);
+      expect(status.packVersion).toBe(3);
+      expect(status.clipCount).toBe(1600);
 
       const manifest = await loadInstalledManifest(dir);
-      expect(manifest?.clips).toHaveLength(520);
+      expect(manifest?.clips).toHaveLength(1600);
       expect(searchMidiContentClips(manifest!.clips, 'guitar-figure', 'Guitar').length).toBeGreaterThan(0);
 
       const sampleIds = ['drum-basic-beat', 'bass-808-pattern', 'chord-major-lofi'];
