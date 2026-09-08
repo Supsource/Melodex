@@ -152,25 +152,29 @@ export function getScale(key: string): number[] {
   return intervals.map((interval) => keyInfo.tonicMidi + interval);
 }
 
-export function getChordProgression(key: string, genre: string, seed = `${key}:${genre}`): TheoryChord[] {
+export function chordsFromRomanProgression(key: string, pattern: readonly string[]): TheoryChord[] {
   const keyInfo = parseKeySignature(key);
   const intervals = keyInfo.mode === 'major' ? MAJOR_INTERVALS : MINOR_INTERVALS;
+  return pattern.map((roman) => {
+    const degree = romanToDegree(roman);
+    const root = keyInfo.tonicMidi + (intervals[degree] ?? 0);
+    return buildChord(root, chordTypeForRoman(roman, keyInfo.mode));
+  }).map((chord) => ({
+    ...chord,
+    notes: chord.notes.map((note) => {
+      const octaveLift = chord.root < 55 ? 12 : 0;
+      return note + octaveLift;
+    })
+  }));
+}
+
+export function getChordProgression(key: string, genre: string, seed = `${key}:${genre}`): TheoryChord[] {
+  const keyInfo = parseKeySignature(key);
   const normalizedGenre = (genre.toLowerCase() in PROGRESSION_PATTERNS ? genre.toLowerCase() : 'lofi') as SupportedGenre;
   const families = PROGRESSION_PATTERNS[normalizedGenre];
   const variants = [families[keyInfo.mode]];
   const pattern = variants[Math.floor(deterministicRange(`${seed}:pattern`, 0, variants.length - 0.001))] ?? families[keyInfo.mode];
-
-  return pattern.map((roman, index) => {
-    const degree = romanToDegree(roman);
-    const root = keyInfo.tonicMidi + (intervals[degree] ?? 0);
-    return buildChord(root, chordTypeForRoman(roman, keyInfo.mode));
-  }).map((chord, index) => ({
-    ...chord,
-    notes: chord.notes.map((note) => {
-      const octaveLift = index > 0 && chord.root < 55 ? 12 : 0;
-      return note + octaveLift;
-    })
-  }));
+  return chordsFromRomanProgression(key, pattern);
 }
 
 export function voiceChord(chord: TheoryChord): number[] {
