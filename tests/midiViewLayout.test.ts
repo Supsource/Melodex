@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  drumEditorRows,
   MIDI_PPQ,
   barsToTick,
   midiToY,
@@ -18,6 +19,14 @@ describe('midiViewLayout', () => {
   it('pitchToNoteName matches sharp spelling', () => {
     expect(pitchToNoteName(60)).toBe('C4');
     expect(pitchToNoteName(66)).toBe('F#4');
+  });
+
+  it('adds extra drum rows for off-kit pitches instead of hiding them', () => {
+    const rows = drumEditorRows([36, 60, 64, 36]);
+    expect(rows.slice(0, 3).map((row) => row.pitch)).toEqual([36, 38, 42]);
+    expect(rows.map((row) => row.pitch)).toContain(60);
+    expect(rows.map((row) => row.pitch)).toContain(64);
+    expect(rows.find((row) => row.pitch === 60)?.label).toBe('C4');
   });
 
   it('barsToTick and tickToBars round-trip at 4/4', () => {
