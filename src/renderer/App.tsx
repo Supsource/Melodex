@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ComponentProps } from 'react';
 import { MessageSquarePlus } from 'lucide-react';
 import { Group, Panel, Separator, useGroupRef } from 'react-resizable-panels';
 
@@ -121,9 +121,50 @@ function readCopilotWidth(): number {
   }
 }
 
+function ConnectedTransportBar(
+  props: Omit<ComponentProps<typeof TransportBar>, 'currentPlayhead' | 'isPlaying'>
+) {
+  const currentPlayhead = useAppStore((state) => state.audioState.currentPlayhead);
+  const isPlaying = useAppStore((state) => state.audioState.isPlaying);
+  return <TransportBar {...props} currentPlayhead={currentPlayhead} isPlaying={isPlaying} />;
+}
+
+function ConnectedTimelinePanel(
+  props: Omit<ComponentProps<typeof TimelinePanel>, 'currentPlayhead' | 'isPlaying'>
+) {
+  const currentPlayhead = useAppStore((state) => state.audioState.currentPlayhead);
+  const isPlaying = useAppStore((state) => state.audioState.isPlaying);
+  return <TimelinePanel {...props} currentPlayhead={currentPlayhead} isPlaying={isPlaying} />;
+}
+
+function ConnectedEditorDock(
+  props: Omit<ComponentProps<typeof EditorDock>, 'audioState' | 'isPreviewPlaying'> & {
+    activeClipId: string | null;
+  }
+) {
+  const audioState = useAppStore((state) => state.audioState);
+  const { activeClipId, ...dockProps } = props;
+  const isPreviewPlaying = Boolean(
+    activeClipId && activeClipId === audioState.clipPreviewClipId && audioState.isPlaying
+  );
+  return <EditorDock {...dockProps} audioState={audioState} isPreviewPlaying={isPreviewPlaying} />;
+}
+
+function ConnectedChordAssistantPanel(
+  props: Omit<ComponentProps<typeof ChordAssistantPanel>, 'audioState'>
+) {
+  const audioState = useAppStore((state) => state.audioState);
+  return <ChordAssistantPanel {...props} audioState={audioState} />;
+}
+
+function ConnectedDrumMachinePanel(props: Omit<ComponentProps<typeof DrumMachinePanel>, 'audioState'>) {
+  const audioState = useAppStore((state) => state.audioState);
+  return <DrumMachinePanel {...props} audioState={audioState} />;
+}
+
 export default function App() {
   const addTrack = useAppStore((state) => state.addTrack);
-  const audioState = useAppStore((state) => state.audioState);
+  const audioIsPlaying = useAppStore((state) => state.audioState.isPlaying);
   const currentProject = useAppStore((state) => state.currentProject);
   const draft = useAppStore((state) => state.draft);
   const generationStage = useAppStore((state) => state.generationStage);
@@ -260,7 +301,7 @@ export default function App() {
     beginMidiCapture();
     setRecording(true);
     setStatusLine(`Recording MIDI on ${track.name}…`);
-    if (!audioState.isPlaying) {
+    if (!audioIsPlaying) {
       await togglePlayback();
     }
   };
@@ -668,7 +709,7 @@ export default function App() {
     notes: MidiClip['notes'],
     options?: { historyLabel?: string }
   ) => {
-    const changed = await updateProject(
+    await updateProject(
       (project) => updateClipNotesInProject(project, trackId, clipId, notes),
       {
         historyLabel: options?.historyLabel ?? 'Updated clip notes',
@@ -676,9 +717,6 @@ export default function App() {
         keepVoicesReschedule: true
       }
     );
-    if (changed) {
-      useToastStore.getState().pushToast('Notes updated');
-    }
   };
 
   const handleClipAction = async (
@@ -807,7 +845,7 @@ export default function App() {
   const handleSplitSelectedAtPlayhead = async () => {
     if (!currentProject || selectedClipIds.size === 0) return;
 
-    const playhead1Based = audioState.currentPlayhead + 1;
+    const playhead1Based = (useAppStore.getState().audioState.currentPlayhead ?? 0) + 1;
     const changed = await updateProject(
       (project) => splitClipsAtPlayheadInProject(project, selectedClipIds, playhead1Based),
       { historyLabel: 'Split clips at playhead', preserveStatusLine: true }
@@ -975,10 +1013,8 @@ export default function App() {
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-background text-foreground">
       <ToastHost />
-      <TransportBar
+      <ConnectedTransportBar
         project={currentProject}
-        currentPlayhead={audioState.currentPlayhead}
-        isPlaying={audioState.isPlaying}
         canPlay={canPlayProject}
         playbackHint={playbackHint}
         isBusy={isBusy}
@@ -1101,11 +1137,10 @@ export default function App() {
               groupRef={studioSplitRef}
             >
               <Panel id="arrangement" defaultSize={58} minSize={12} className="min-h-0">
-                <TimelinePanel
+                <ConnectedTimelinePanel
                   hideTrackHeaders
                   compactChrome
                   selectedClipIds={selectedClipIds}
-                  currentPlayhead={audioState.currentPlayhead}
                   headerAction={
                     !isCopilotOpen ? (
                       <Button
@@ -1121,7 +1156,6 @@ export default function App() {
                       </Button>
                     ) : null
                   }
-                  isPlaying={audioState.isPlaying}
                   onAddTrack={(request) => void addTrack(request)}
                   onAddClip={handleAddClip}
                   onDropMidiClip={handleDropMidiClip}
@@ -1160,9 +1194,9 @@ export default function App() {
                 <div className="h-px w-full bg-inherit" />
               </Separator>
               <Panel id="editor" defaultSize={42} minSize={18} className="min-h-0">
-                <EditorDock
+                <ConnectedEditorDock
                   project={currentProject}
-                  audioState={audioState}
+                  activeClipId={activeClip?.id ?? null}
                   activeClip={activeClip}
                   activeClipTrack={activeClipTrack}
                   onUpdateNotes={handleUpdateClipNotes}
@@ -1183,12 +1217,6 @@ export default function App() {
                       ? 'Add at least one note in this clip to hear it.'
                       : 'Play this clip in isolation (this track’s instrument only)'
                   }
-                  isPreviewPlaying={Boolean(
-                    currentProject &&
-                      activeClip &&
-                      activeClip.id === audioState.clipPreviewClipId &&
-                      audioState.isPlaying
-                  )}
                   editorFocused={editorFocused}
                   onToggleEditorFocus={() => {
                     const handle = studioSplitRef.current;
@@ -1220,14 +1248,12 @@ export default function App() {
               <div className="h-full w-px bg-[var(--panel-divider)]" />
               <div className="flex h-full w-[min(320px,40vw)] shrink-0 flex-col overflow-hidden border-l border-white/6 bg-[#14161b]">
                 {toolsMode === 'chord' ? (
-                  <ChordAssistantPanel
-                    audioState={audioState}
+                  <ConnectedChordAssistantPanel
                     currentProject={currentProject}
                     updateProject={updateProject}
                   />
                 ) : (
-                  <DrumMachinePanel
-                    audioState={audioState}
+                  <ConnectedDrumMachinePanel
                     currentProject={currentProject}
                     updateProject={updateProject}
                   />
