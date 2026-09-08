@@ -41,6 +41,47 @@ export function findProposedClip(proposedProject: MusicProject, clipId: string):
   return undefined;
 }
 
+export type PendingClipPreview = {
+  status: string;
+  proposedProject: MusicProject;
+  affected: { clipIdsModified: string[]; clipIdsAdded?: string[] };
+} | null;
+
+function pendingTouchesClip(
+  pending: PendingClipPreview | undefined,
+  clipId: string,
+  isGhost?: boolean | undefined
+): boolean {
+  if (isGhost || pending?.status !== 'preview') {
+    return false;
+  }
+  const { clipIdsModified, clipIdsAdded } = pending.affected;
+  return clipIdsModified.includes(clipId) || Boolean(clipIdsAdded?.includes(clipId));
+}
+
+/** One note array for timeline thumbnails and the piano roll during AI preview. */
+export function notesForClipPreview(args: {
+  clip: MidiClip;
+  liveProject?: MusicProject | null | undefined;
+  isGhost?: boolean | undefined;
+  pending?: PendingClipPreview | undefined;
+}): MidiNoteEvent[] {
+  const { clip, liveProject, isGhost, pending } = args;
+  if (pendingTouchesClip(pending, clip.id, isGhost)) {
+    const proposed = findProposedClip(pending!.proposedProject, clip.id);
+    if (proposed) {
+      return resolveClipNotes(proposed, pending!.proposedProject);
+    }
+  }
+  return resolveClipNotes(clip, liveProject);
+}
+
+/** Inline notes only so resolveClipNotes cannot fall back to a live pattern bank. */
+export function clipWithPreviewNotes(clip: MidiClip, notes: MidiNoteEvent[]): MidiClip {
+  const { patternRef: _removed, ...rest } = clip;
+  return { ...rest, notes };
+}
+
 export function trackPitchRange(track: Pick<Track, 'midiData'>): { min: number; max: number } | null {
   const min = track.midiData?.noteRangeMin;
   const max = track.midiData?.noteRangeMax;
@@ -74,35 +115,22 @@ export function buildAiPitchFreezeMap(
 
 export function resolveClipMidiPreview(args: {
   clip: MidiClip;
-  isGhost?: boolean;
-  pending?: {
-    status: string;
-    proposedProject: MusicProject;
-    affected: { clipIdsModified: string[] };
-  } | null;
-  sessionFreeze?: { min: number; max: number } | null;
-  trackRange?: { min: number; max: number } | null;
-  highlightActive?: boolean;
+  liveProject?: MusicProject | null | undefined;
+  isGhost?: boolean | undefined;
+  pending?: PendingClipPreview | undefined;
+  sessionFreeze?: { min: number; max: number } | null | undefined;
+  trackRange?: { min: number; max: number } | null | undefined;
+  highlightActive?: boolean | undefined;
 }): {
   notes: MidiNoteEvent[];
   freezePitchRange: boolean;
   noteRangeMin?: number;
   noteRangeMax?: number;
 } {
-  const { clip, isGhost, pending, sessionFreeze, trackRange, highlightActive } = args;
-  const proposedSwap = Boolean(
-    !isGhost
-    && pending?.status === 'preview'
-    && pending.affected.clipIdsModified.includes(clip.id)
-  );
-  let notes = clip.notes;
-  if (proposedSwap) {
-    const proposed = findProposedClip(pending!.proposedProject, clip.id);
-    if (proposed) {
-      notes = proposed.notes;
-    }
-  }
-  const liveRange = midiRangeFromNotes(clip.notes);
+  const { clip, liveProject, isGhost, pending, sessionFreeze, trackRange, highlightActive } = args;
+  const proposedSwap = pendingTouchesClip(pending, clip.id, isGhost);
+  const notes = notesForClipPreview({ clip, liveProject, isGhost, pending });
+  const liveRange = midiRangeFromNotes(resolveClipNotes(clip, liveProject));
   const freeze = sessionFreeze
     ?? (proposedSwap ? liveRange : null)
     ?? (highlightActive ? trackRange : null)
