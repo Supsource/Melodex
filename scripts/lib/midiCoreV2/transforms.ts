@@ -5,12 +5,17 @@ import { generateBassline, getScale, voiceChord, type RuleNote, type TheoryChord
 import { midiNote } from './noteUtils';
 import { CANONICAL_KEY } from './types';
 
-export function renderBlockChords(chords: TheoryChord[], bars: number): MidiNoteEvent[] {
+export function renderBlockChords(chords: TheoryChord[], bars: number, inversion = 0): MidiNoteEvent[] {
   const notes: MidiNoteEvent[] = [];
   const chordCount = Math.max(1, chords.length);
   for (let bar = 0; bar < bars; bar += 1) {
     const chord = chords[bar % chordCount]!;
-    voiceChord(chord).forEach((pitch, voice) => {
+    const voiced = voiceChord(chord);
+    const rotated = voiced.map((_, index) => {
+      const pitch = voiced[(index + inversion) % voiced.length] ?? voiced[0] ?? 60;
+      return inversion > 0 && index + inversion >= voiced.length ? pitch + 12 : pitch;
+    });
+    rotated.forEach((pitch, voice) => {
       notes.push(midiNote(`b${bar}${voice}`, pitch, barsToTicks(bar), barsToTicks(1) - 40, 88, 0));
     });
   }
@@ -36,17 +41,43 @@ export function renderBrokenChords(chords: TheoryChord[], bars: number): MidiNot
 export function renderCompChords(chords: TheoryChord[], bars: number, rhythmIndex: number): MidiNoteEvent[] {
   const rhythm = CHORD_RHYTHM_PATTERNS[rhythmIndex % CHORD_RHYTHM_PATTERNS.length]!;
   const notes: MidiNoteEvent[] = [];
-  let bar = 0;
+  const totalTicks = barsToTicks(bars);
+  let tick = 0;
   let chordIndex = 0;
-  while (bar < bars) {
+  while (tick < totalTicks) {
     const chord = chords[chordIndex % chords.length]!;
     const voiced = voiceChord(chord);
     const hold = rhythm[chordIndex % rhythm.length] ?? 1;
+    const holdTicks = Math.max(1, Math.min(barsToTicks(hold), totalTicks - tick));
     voiced.forEach((pitch, voice) => {
-      notes.push(midiNote(`c${bar}${voice}`, pitch, barsToTicks(bar), barsToTicks(hold) - 24, 82, 0));
+      notes.push(midiNote(`c${tick}${voice}`, pitch, tick, Math.max(1, holdTicks - 24), 82, 0));
     });
-    bar += Math.max(1, Math.round(hold));
+    tick += holdTicks;
     chordIndex += 1;
+  }
+  return notes;
+}
+
+export function renderStaccatoChords(chords: TheoryChord[], bars: number): MidiNoteEvent[] {
+  const notes: MidiNoteEvent[] = [];
+  const chordCount = Math.max(1, chords.length);
+  for (let bar = 0; bar < bars; bar += 1) {
+    const chord = chords[bar % chordCount]!;
+    const voiced = voiceChord(chord);
+    [0, 1.5, 2.5].forEach((beat, step) => {
+      voiced.forEach((pitch, voice) => {
+        notes.push(
+          midiNote(
+            `st${bar}${step}${voice}`,
+            pitch,
+            Math.round((bar * 4 + beat) * PPQ),
+            Math.round(PPQ * 0.18),
+            90 - voice * 3,
+            0
+          )
+        );
+      });
+    });
   }
   return notes;
 }
