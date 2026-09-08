@@ -6,13 +6,12 @@ import { projectBeatsPerBar } from '@/components/timeline/timelineMath';
 import { useAppStore } from '@/hooks/useAppStore';
 import { audioEngine } from '@/services/audioEngine';
 
-function readOutputLatencyMs(ctx: AudioContext): string | null {
+function readEngineLatencyMs(ctx: AudioContext): string | null {
   const base = typeof ctx.baseLatency === 'number' ? ctx.baseLatency : null;
-  const output = typeof ctx.outputLatency === 'number' ? ctx.outputLatency : null;
-  if (base === null && output === null) {
+  if (base === null) {
     return null;
   }
-  return `${((output ?? base ?? 0) * 1000).toFixed(1)} ms`;
+  return `${(base * 1000).toFixed(1)} ms`;
 }
 
 export function StatusBar() {
@@ -40,7 +39,7 @@ export function StatusBar() {
         return;
       }
       setSampleRateLabel(`${(ctx.sampleRate / 1000).toFixed(1)} kHz`);
-      setLatencyLabel(readOutputLatencyMs(ctx) ?? '—');
+      setLatencyLabel(readEngineLatencyMs(ctx) ?? '—');
     };
     sync();
     const id = window.setInterval(sync, 2000);
@@ -73,7 +72,7 @@ export function StatusBar() {
       </div>
       <div className="flex shrink-0 items-center gap-3 font-mono tabular-nums">
         <span>{sampleRateLabel}</span>
-        <span title="Audio output buffer (hardware), not piano-roll edit delay">{latencyLabel}</span>
+        <span title="AudioContext baseLatency (engine buffer). Speaker path can add more; playhead is compensated for this plus Tone lookAhead.">{latencyLabel}</span>
         <span className="text-white/45">MIDI In/Out</span>
         {appInfo?.version ? <span className="text-white/35">v{appInfo.version}</span> : null}
       </div>
