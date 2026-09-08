@@ -7,7 +7,7 @@ export { diffProjects, diffSummaries } from './diff';
 export { buildEditContext, formatEditContextForPlanner } from './context';
 export { mergeProposalConstraints, mergeUiSelectionIntoProposal, previewMusicalEdit } from './pipeline';
 export { fingerprintProject } from './fingerprint';
-export { normalizePlannerChanges } from './normalizePlannerChanges';
+export { ensureFixNoteRewrite, isFixLikeRequest } from './ensureFixNoteRewrite';
 export { deriveAffectedRegions } from './affected';
 export { buildProposalCardSummary, describeExecutedMutation } from './proposalSummary';
 export { inferSectionTypeFromPrompt, parseBarRangeFromPrompt, unionConstraints, resolveScopeBarRange, currentUserRequestText } from './scope';
