@@ -23,19 +23,19 @@ export interface CategoryAllocation {
 }
 
 export const CATEGORY_ALLOCATION: Record<MidiLibraryCategory, CategoryAllocation> = {
-  Drums: { target: 70, min: 60, max: 80 },
-  Bass: { target: 45, min: 40, max: 55 },
-  Chords: { target: 55, min: 45, max: 65 },
-  Melodies: { target: 55, min: 45, max: 65 },
-  Piano: { target: 35, min: 25, max: 45 },
-  Guitar: { target: 35, min: 25, max: 45 },
-  Synth: { target: 35, min: 25, max: 45 },
-  Arpeggios: { target: 35, min: 25, max: 45 },
-  Strings: { target: 30, min: 20, max: 40 },
-  Brass: { target: 20, min: 15, max: 25 },
-  Woodwinds: { target: 20, min: 15, max: 25 },
-  World: { target: 25, min: 20, max: 30 },
-  Other: { target: 8, min: 5, max: 10 }
+  Drums: { target: 200, min: 150, max: 235 },
+  Bass: { target: 145, min: 110, max: 165 },
+  Chords: { target: 170, min: 140, max: 185 },
+  Melodies: { target: 170, min: 140, max: 185 },
+  Piano: { target: 115, min: 90, max: 130 },
+  Guitar: { target: 115, min: 90, max: 125 },
+  Synth: { target: 115, min: 90, max: 125 },
+  Arpeggios: { target: 115, min: 90, max: 125 },
+  Strings: { target: 100, min: 75, max: 115 },
+  Brass: { target: 60, min: 45, max: 75 },
+  Woodwinds: { target: 60, min: 45, max: 70 },
+  World: { target: 75, min: 55, max: 85 },
+  Other: { target: 20, min: 10, max: 30 }
 };
 
 export interface MidiCoreCandidate {
