@@ -114,15 +114,15 @@ function upsertSlot(slots: FxSlotState[], id: string, kind: FxKind, params: Reco
 
 function volumeForRole(track: Track, genre: string): number {
   const type = track.type;
-  if (isDrumTrack(track)) return genre === 'edm' ? 1 : 0;
-  if (type === 'sub_bass') return -1.5;
-  if (isBassType(type)) return -2;
-  if (isPadType(type) || type === 'strings') return -6.5;
-  if (isLeadType(type)) return -3.5;
-  if (type === 'fx' || type === 'riser' || type === 'noise') return -10;
-  if (type === 'piano' || type === 'electric_piano') return -4;
-  if (type === 'guitar' || type === 'acoustic_guitar' || type === 'electric_guitar') return -5;
-  return -3;
+  if (isDrumTrack(track)) return genre === 'edm' ? -2 : -4;
+  if (type === 'sub_bass') return -5;
+  if (isBassType(type)) return -5;
+  if (isPadType(type) || type === 'strings') return -8;
+  if (isLeadType(type)) return -6;
+  if (type === 'fx' || type === 'riser' || type === 'noise') return -12;
+  if (type === 'piano' || type === 'electric_piano') return -7;
+  if (type === 'guitar' || type === 'acoustic_guitar' || type === 'electric_guitar') return -7;
+  return -6;
 }
 
 function sendLevelForRole(track: Track, genre: string): number {
