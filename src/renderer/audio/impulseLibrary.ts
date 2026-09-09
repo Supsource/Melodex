@@ -28,6 +28,25 @@ const VIBE_FILES: Record<VibeKind, string> = {
 const loaded = new Map<string, AudioBuffer>();
 const inflight = new Map<string, Promise<AudioBuffer | null>>();
 
+/** Keep generated / loaded IRs from adding post-limiter peaks on the master or aux bus. */
+function peakNormalizeBuffer(buffer: AudioBuffer, peak = 0.89): void {
+  let max = 0;
+  for (let ch = 0; ch < buffer.numberOfChannels; ch++) {
+    const data = buffer.getChannelData(ch);
+    for (let i = 0; i < data.length; i++) {
+      max = Math.max(max, Math.abs(data[i] ?? 0));
+    }
+  }
+  if (max < 1e-6) return;
+  const gain = peak / max;
+  for (let ch = 0; ch < buffer.numberOfChannels; ch++) {
+    const data = buffer.getChannelData(ch);
+    for (let i = 0; i < data.length; i++) {
+      data[i] = (data[i] ?? 0) * gain;
+    }
+  }
+}
+
 function mulberry32(seed: number): () => number {
   let a = seed >>> 0;
   return () => {
@@ -79,6 +98,7 @@ export function generateCharacterImpulse(
       data[i] = (hp * 0.85 + noise * 0.08 + early) * env * air * 2.4;
     }
   }
+  peakNormalizeBuffer(buffer, 0.89);
   return buffer;
 }
 
@@ -100,7 +120,9 @@ async function decodeAssetWav(context: BaseAudioContext, relativePath: string): 
       bytes = await res.arrayBuffer();
     }
     if (!bytes || bytes.byteLength < 64) return null;
-    return await (context as AudioContext).decodeAudioData(bytes.slice(0));
+    const decoded = await (context as AudioContext).decodeAudioData(bytes.slice(0));
+    peakNormalizeBuffer(decoded, 0.89);
+    return decoded;
   } catch {
     return null;
   }
@@ -173,6 +195,7 @@ export function generateVibeImpulse(context: BaseAudioContext, kind: VibeKind): 
       data[i] = (hp * 0.9 + early) * env * air * 1.8;
     }
   }
+  peakNormalizeBuffer(buffer, 0.89);
   return buffer;
 }
 
