@@ -77,7 +77,12 @@ function CompactMeter() {
             s += v * v;
           }
           const rms = Math.sqrt(s / buf.length);
-          const db = rms > 0 ? 20 * Math.log10(rms) : -96;
+          let peak = 0;
+          for (let i = 0; i < buf.length; i++) {
+            peak = Math.max(peak, Math.abs(buf[i] ?? 0));
+          }
+          const mag = Math.max(rms, peak);
+          const db = mag > 0 ? 20 * Math.log10(mag) : -96;
           const w = c.width;
           const h = c.height;
           ctx.clearRect(0, 0, w, h);
@@ -85,7 +90,7 @@ function CompactMeter() {
           ctx.fillRect(0, 0, w, h);
           if (db > -48) {
             const norm = Math.min(1, Math.max(0, (db + 50) / 50));
-            ctx.fillStyle = db > -3 ? '#f87171' : db > -12 ? '#facc15' : '#4ade80';
+            ctx.fillStyle = db > -1 ? '#f87171' : db > -8 ? '#facc15' : '#4ade80';
             ctx.fillRect(1, 1, Math.max(1, (w - 2) * norm), h - 2);
           }
         }
