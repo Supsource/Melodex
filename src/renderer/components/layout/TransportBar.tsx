@@ -89,8 +89,9 @@ function CompactMeter() {
           ctx.fillStyle = 'rgba(0,0,0,0.45)';
           ctx.fillRect(0, 0, w, h);
           if (db > -48) {
-            const norm = Math.min(1, Math.max(0, (db + 50) / 50));
-            ctx.fillStyle = db > -1 ? '#f87171' : db > -8 ? '#facc15' : '#4ade80';
+            const floor = -36;
+            const norm = Math.min(1, Math.max(0, (db - floor) / -floor));
+            ctx.fillStyle = db > -3 ? '#f87171' : db > -9 ? '#facc15' : '#4ade80';
             ctx.fillRect(1, 1, Math.max(1, (w - 2) * norm), h - 2);
           }
         }
