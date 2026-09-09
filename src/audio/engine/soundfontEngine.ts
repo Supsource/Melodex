@@ -609,7 +609,7 @@ class SoundfontEngine {
     const runtime = this.cachedRuntime ?? await this.getRuntime();
     if (!this.cachedRuntime) this.cachedRuntime = runtime;
 
-    const velocityValue = midiVelocity(Math.max(0.15, velocity));
+    const velocityValue = midiVelocity(Math.max(0.05, velocity));
     const eventTime = scheduledTime(runtime.context, time);
 
     postEvent(runtime, 'noteOn', {
