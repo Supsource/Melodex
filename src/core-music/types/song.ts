@@ -86,6 +86,13 @@ export interface SongIntent {
   arrangementTimeline?: import('./arrangementTimeline').ArrangementTimeline | undefined;
   motifPlan?: import('./motifEngine').MotifStructurePlan | undefined;
   productionPlan?: import('./production').ProductionPlan | undefined;
+  /** From musicPlan.expressive — consumed by MelodyArchitect. */
+  expressive?: {
+    melodicContour?: 'ascending' | 'descending' | 'arch' | 'wave';
+    phraseLengthBars?: 2 | 4;
+    repetitionVsVariation?: number;
+    dynamicArc?: 'lift_to_chorus' | 'flat' | 'crescendo';
+  };
 }
 
 export interface PlanSectionSpec {
@@ -106,6 +113,7 @@ export interface SongBrainInput {
   planSections?: PlanSectionSpec[];
   /** Existing DAW tracks mapped to generation roles — skips genre palettes. */
   instrumentRoles?: InstrumentRole[];
-  explicitProgression?: string[];
-  harmonyFallbackReason?: string;
+    explicitProgression?: string[];
+    harmonyFallbackReason?: string;
+    expressive?: SongIntent['expressive'];
 }
