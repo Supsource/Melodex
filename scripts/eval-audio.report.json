@@ -1,0 +1,394 @@
+{
+  "version": 1,
+  "generatedAt": "2026-09-09T11:00:56.155Z",
+  "overall": {
+    "prompts": 20,
+    "failed": 0,
+    "avgNotes": 1438.75,
+    "avgOnsetJitterMs": 10.696000000000002,
+    "avgVelocityStd": 0.23600000000000004,
+    "chorusRepetitionCosineAvg": 0.6362907187319288
+  },
+  "results": [
+    {
+      "prompt": {
+        "id": "lofi_1",
+        "genre": "lofi",
+        "mood": "chill",
+        "key": "C Minor",
+        "tempo": 78,
+        "seed": 1001,
+        "durationBars": 32
+      },
+      "totalTracks": 6,
+      "totalNotes": 1082,
+      "onsetJitterMsMean": 17.18,
+      "onsetJitterMsStd": 19.71,
+      "velocityMean": 0.63,
+      "velocityStd": 0.24,
+      "chorusRepetitionCosine": 0.6804485315449161,
+      "errors": []
+    },
+    {
+      "prompt": {
+        "id": "lofi_2",
+        "genre": "lofi",
+        "mood": "nostalgic",
+        "key": "F Minor",
+        "tempo": 72,
+        "seed": 1002,
+        "durationBars": 32
+      },
+      "totalTracks": 6,
+      "totalNotes": 1841,
+      "onsetJitterMsMean": 18.65,
+      "onsetJitterMsStd": 19.03,
+      "velocityMean": 0.57,
+      "velocityStd": 0.21,
+      "chorusRepetitionCosine": 0.5570860145311556,
+      "errors": []
+    },
+    {
+      "prompt": {
+        "id": "lofi_3",
+        "genre": "lofi",
+        "mood": "focused",
+        "key": "Eb Major",
+        "tempo": 82,
+        "seed": 1003,
+        "durationBars": 32
+      },
+      "totalTracks": 6,
+      "totalNotes": 1240,
+      "onsetJitterMsMean": 13.21,
+      "onsetJitterMsStd": 14.62,
+      "velocityMean": 0.6,
+      "velocityStd": 0.22,
+      "chorusRepetitionCosine": 0.7252378661191555,
+      "errors": []
+    },
+    {
+      "prompt": {
+        "id": "lofi_4",
+        "genre": "lofi",
+        "mood": "emotional",
+        "key": "A Minor",
+        "tempo": 76,
+        "seed": 1004,
+        "durationBars": 32
+      },
+      "totalTracks": 6,
+      "totalNotes": 1277,
+      "onsetJitterMsMean": 14.45,
+      "onsetJitterMsStd": 13.56,
+      "velocityMean": 0.6,
+      "velocityStd": 0.22,
+      "chorusRepetitionCosine": 0.7428571428571429,
+      "errors": []
+    },
+    {
+      "prompt": {
+        "id": "hiphop_1",
+        "genre": "hiphop",
+        "mood": "energetic",
+        "key": "F Minor",
+        "tempo": 92,
+        "seed": 2001,
+        "durationBars": 32
+      },
+      "totalTracks": 6,
+      "totalNotes": 1716,
+      "onsetJitterMsMean": 14.8,
+      "onsetJitterMsStd": 22.79,
+      "velocityMean": 0.58,
+      "velocityStd": 0.27,
+      "chorusRepetitionCosine": 0.5010438424723078,
+      "errors": []
+    },
+    {
+      "prompt": {
+        "id": "hiphop_2",
+        "genre": "hiphop",
+        "mood": "dark",
+        "key": "G Minor",
+        "tempo": 88,
+        "seed": 2002,
+        "durationBars": 32
+      },
+      "totalTracks": 6,
+      "totalNotes": 1715,
+      "onsetJitterMsMean": 13.2,
+      "onsetJitterMsStd": 19.02,
+      "velocityMean": 0.6,
+      "velocityStd": 0.27,
+      "chorusRepetitionCosine": 0.648424664440323,
+      "errors": []
+    },
+    {
+      "prompt": {
+        "id": "hiphop_3",
+        "genre": "hiphop",
+        "mood": "confident",
+        "key": "C Minor",
+        "tempo": 95,
+        "seed": 2003,
+        "durationBars": 32
+      },
+      "totalTracks": 6,
+      "totalNotes": 1703,
+      "onsetJitterMsMean": 15.51,
+      "onsetJitterMsStd": 22.69,
+      "velocityMean": 0.56,
+      "velocityStd": 0.26,
+      "chorusRepetitionCosine": 0.7826237921249265,
+      "errors": []
+    },
+    {
+      "prompt": {
+        "id": "hiphop_4",
+        "genre": "hiphop",
+        "mood": "chill",
+        "key": "D Minor",
+        "tempo": 84,
+        "seed": 2004,
+        "durationBars": 32
+      },
+      "totalTracks": 6,
+      "totalNotes": 1921,
+      "onsetJitterMsMean": 17.65,
+      "onsetJitterMsStd": 24.62,
+      "velocityMean": 0.57,
+      "velocityStd": 0.27,
+      "chorusRepetitionCosine": 0.4204204962476953,
+      "errors": []
+    },
+    {
+      "prompt": {
+        "id": "pop_1",
+        "genre": "pop",
+        "mood": "uplifting",
+        "key": "G Major",
+        "tempo": 120,
+        "seed": 3001,
+        "durationBars": 32
+      },
+      "totalTracks": 6,
+      "totalNotes": 1356,
+      "onsetJitterMsMean": 10.61,
+      "onsetJitterMsStd": 11.86,
+      "velocityMean": 0.61,
+      "velocityStd": 0.22,
+      "chorusRepetitionCosine": 0.7239227659930269,
+      "errors": []
+    },
+    {
+      "prompt": {
+        "id": "pop_2",
+        "genre": "pop",
+        "mood": "happy",
+        "key": "C Major",
+        "tempo": 126,
+        "seed": 3002,
+        "durationBars": 32
+      },
+      "totalTracks": 6,
+      "totalNotes": 1767,
+      "onsetJitterMsMean": 9,
+      "onsetJitterMsStd": 10.63,
+      "velocityMean": 0.61,
+      "velocityStd": 0.23,
+      "chorusRepetitionCosine": 0.5513075026485199,
+      "errors": []
+    },
+    {
+      "prompt": {
+        "id": "pop_3",
+        "genre": "pop",
+        "mood": "nostalgic",
+        "key": "A Minor",
+        "tempo": 108,
+        "seed": 3003,
+        "durationBars": 32
+      },
+      "totalTracks": 6,
+      "totalNotes": 1286,
+      "onsetJitterMsMean": 10.36,
+      "onsetJitterMsStd": 13.13,
+      "velocityMean": 0.63,
+      "velocityStd": 0.23,
+      "chorusRepetitionCosine": 0.5714285714285714,
+      "errors": []
+    },
+    {
+      "prompt": {
+        "id": "pop_4",
+        "genre": "pop",
+        "mood": "emotional",
+        "key": "F Major",
+        "tempo": 112,
+        "seed": 3004,
+        "durationBars": 32
+      },
+      "totalTracks": 6,
+      "totalNotes": 1372,
+      "onsetJitterMsMean": 9.15,
+      "onsetJitterMsStd": 8.24,
+      "velocityMean": 0.62,
+      "velocityStd": 0.22,
+      "chorusRepetitionCosine": 0.7289455447033454,
+      "errors": []
+    },
+    {
+      "prompt": {
+        "id": "edm_1",
+        "genre": "edm",
+        "mood": "energetic",
+        "key": "A Minor",
+        "tempo": 128,
+        "seed": 4001,
+        "durationBars": 32
+      },
+      "totalTracks": 6,
+      "totalNotes": 1743,
+      "onsetJitterMsMean": 1.11,
+      "onsetJitterMsStd": 1.37,
+      "velocityMean": 0.69,
+      "velocityStd": 0.22,
+      "chorusRepetitionCosine": null,
+      "errors": []
+    },
+    {
+      "prompt": {
+        "id": "edm_2",
+        "genre": "edm",
+        "mood": "euphoric",
+        "key": "F# Minor",
+        "tempo": 128,
+        "seed": 4002,
+        "durationBars": 32
+      },
+      "totalTracks": 6,
+      "totalNotes": 1818,
+      "onsetJitterMsMean": 1.28,
+      "onsetJitterMsStd": 2.67,
+      "velocityMean": 0.69,
+      "velocityStd": 0.22,
+      "chorusRepetitionCosine": null,
+      "errors": []
+    },
+    {
+      "prompt": {
+        "id": "edm_3",
+        "genre": "edm",
+        "mood": "dark",
+        "key": "D Minor",
+        "tempo": 124,
+        "seed": 4003,
+        "durationBars": 32
+      },
+      "totalTracks": 6,
+      "totalNotes": 1694,
+      "onsetJitterMsMean": 2.13,
+      "onsetJitterMsStd": 6.66,
+      "velocityMean": 0.71,
+      "velocityStd": 0.23,
+      "chorusRepetitionCosine": null,
+      "errors": []
+    },
+    {
+      "prompt": {
+        "id": "edm_4",
+        "genre": "edm",
+        "mood": "uplifting",
+        "key": "E Minor",
+        "tempo": 130,
+        "seed": 4004,
+        "durationBars": 32
+      },
+      "totalTracks": 6,
+      "totalNotes": 1717,
+      "onsetJitterMsMean": 2.12,
+      "onsetJitterMsStd": 6.3,
+      "velocityMean": 0.69,
+      "velocityStd": 0.23,
+      "chorusRepetitionCosine": null,
+      "errors": []
+    },
+    {
+      "prompt": {
+        "id": "cinema_1",
+        "genre": "cinematic",
+        "mood": "epic",
+        "key": "D Minor",
+        "tempo": 96,
+        "seed": 5001,
+        "durationBars": 32
+      },
+      "totalTracks": 6,
+      "totalNotes": 918,
+      "onsetJitterMsMean": 8.11,
+      "onsetJitterMsStd": 14.17,
+      "velocityMean": 0.67,
+      "velocityStd": 0.23,
+      "chorusRepetitionCosine": 0.7122536028727371,
+      "errors": []
+    },
+    {
+      "prompt": {
+        "id": "cinema_2",
+        "genre": "cinematic",
+        "mood": "emotional",
+        "key": "C Minor",
+        "tempo": 84,
+        "seed": 5002,
+        "durationBars": 32
+      },
+      "totalTracks": 6,
+      "totalNotes": 846,
+      "onsetJitterMsMean": 15.05,
+      "onsetJitterMsStd": 23.35,
+      "velocityMean": 0.65,
+      "velocityStd": 0.25,
+      "chorusRepetitionCosine": 0.38290811597191543,
+      "errors": []
+    },
+    {
+      "prompt": {
+        "id": "cinema_3",
+        "genre": "cinematic",
+        "mood": "dark",
+        "key": "F Minor",
+        "tempo": 90,
+        "seed": 5003,
+        "durationBars": 32
+      },
+      "totalTracks": 6,
+      "totalNotes": 874,
+      "onsetJitterMsMean": 13.41,
+      "onsetJitterMsStd": 22.28,
+      "velocityMean": 0.67,
+      "velocityStd": 0.25,
+      "chorusRepetitionCosine": 0.695221787153807,
+      "errors": []
+    },
+    {
+      "prompt": {
+        "id": "cinema_4",
+        "genre": "cinematic",
+        "mood": "hopeful",
+        "key": "A Major",
+        "tempo": 100,
+        "seed": 5004,
+        "durationBars": 32
+      },
+      "totalTracks": 6,
+      "totalNotes": 889,
+      "onsetJitterMsMean": 6.94,
+      "onsetJitterMsStd": 13.13,
+      "velocityMean": 0.72,
+      "velocityStd": 0.23,
+      "chorusRepetitionCosine": 0.756521258601316,
+      "errors": []
+    }
+  ]
+}
