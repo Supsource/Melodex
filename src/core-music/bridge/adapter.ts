@@ -1,4 +1,5 @@
 import type { GenSong, GenTrack, GenNote } from '../types';
+import type { ArticulationType } from '../types/performance';
 import { defaultInstrumentForTrackType, isAudioInstrumentId } from '../../common/audio';
 import type { TrackType } from '../../common/types';
 import type { InstrumentId } from '../../audio/instruments/instrumentRegistry';
@@ -21,6 +22,7 @@ interface CommonMidiNoteEvent {
   durationTicks: number;
   velocity: number;
   channel: number;
+  articulation?: ArticulationType;
 }
 
 interface CommonClip {
@@ -83,6 +85,7 @@ function genNoteToMidiEvent(note: GenNote, clipStartBar: number, channel: number
     durationTicks: Math.max(1, barsToTicks(durationInBars)),
     velocity: Math.max(1, Math.min(127, Math.round(note.velocity * 127))),
     channel: note.channel ?? channel,
+    ...(note.articulation && note.articulation !== 'normal' ? { articulation: note.articulation } : {}),
   };
 }
 
