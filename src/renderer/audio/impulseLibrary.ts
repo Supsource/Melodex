@@ -4,14 +4,25 @@
  * Prefers CC-licensed WAV IRs from `assets/impulses/` (see scripts/fetch-impulses.ts).
  * Until those files are present, generates character-specific synthetic IRs so
  * room / plate / hall no longer share one filtered-noise tail.
+ *
+ * Also hosts short (50–200 ms) master-bus "vibe" IRs used as mix glue, not reverb.
  */
 
 export type ImpulseKind = 'room' | 'plate' | 'hall';
+export type VibeKind = 'lofi' | 'hiphop' | 'pop' | 'edm' | 'cinematic';
 
 const IR_FILES: Record<ImpulseKind, string> = {
   room: 'impulses/room_small.wav',
   plate: 'impulses/plate_studio.wav',
   hall: 'impulses/hall_large.wav'
+};
+
+const VIBE_FILES: Record<VibeKind, string> = {
+  lofi: 'impulses/vibe/lofi.wav',
+  hiphop: 'impulses/vibe/hiphop.wav',
+  pop: 'impulses/vibe/pop.wav',
+  edm: 'impulses/vibe/edm.wav',
+  cinematic: 'impulses/vibe/cinematic.wav'
 };
 
 const loaded = new Map<string, AudioBuffer>();
@@ -129,4 +140,71 @@ export function preloadImpulseLibrary(context: BaseAudioContext): void {
   void preloadImpulse(context, 'room');
   void preloadImpulse(context, 'plate');
   void preloadImpulse(context, 'hall');
+  void preloadVibeLibrary(context);
+}
+
+export function generateVibeImpulse(context: BaseAudioContext, kind: VibeKind): AudioBuffer {
+  const sampleRate = context.sampleRate;
+  const duration =
+    kind === 'edm' ? 0.07 : kind === 'hiphop' ? 0.09 : kind === 'pop' ? 0.12 : kind === 'cinematic' ? 0.2 : 0.16;
+  const length = Math.max(64, Math.ceil(duration * sampleRate));
+  const buffer = context.createBuffer(2, length, sampleRate);
+  const seed =
+    kind === 'lofi' ? 0x10f1 : kind === 'hiphop' ? 0x20bb : kind === 'pop' ? 0x30c0 : kind === 'edm' ? 0x40ed : 0x51ce;
+  const rng = mulberry32(seed);
+  const cutoff = kind === 'lofi' ? 0.12 : kind === 'cinematic' ? 0.1 : kind === 'edm' ? 0.32 : kind === 'hiphop' ? 0.22 : 0.2;
+  const hpLeak = kind === 'lofi' ? 0.992 : kind === 'cinematic' ? 0.988 : 0.97;
+  for (let ch = 0; ch < 2; ch++) {
+    const data = buffer.getChannelData(ch);
+    let lp = 0;
+    let hp = 0;
+    for (let i = 0; i < length; i++) {
+      const t = i / length;
+      const noise = rng() * 2 - 1;
+      lp += cutoff * (noise - lp);
+      hp = lp - hp * hpLeak;
+      const env = Math.pow(1 - t, kind === 'edm' ? 4.2 : kind === 'hiphop' ? 3.6 : kind === 'cinematic' ? 1.8 : 2.4);
+      let early = 0;
+      if (i < sampleRate * 0.018) {
+        const tap = Math.floor(i / (sampleRate * 0.004));
+        early = ((tap % 2 === ch ? 1 : -0.65) * (1 - i / (sampleRate * 0.018))) * 0.45;
+      }
+      const air = kind === 'pop' ? 1.15 : kind === 'lofi' ? 0.75 : 1;
+      data[i] = (hp * 0.9 + early) * env * air * 1.8;
+    }
+  }
+  return buffer;
+}
+
+export function getVibeImpulse(context: BaseAudioContext, kind: VibeKind): AudioBuffer {
+  const cacheKey = `vibe:${kind}:${Math.round(context.sampleRate)}`;
+  const real = loaded.get(cacheKey);
+  if (real) return real;
+  const synthKey = `${cacheKey}:synth`;
+  const cachedSynth = loaded.get(synthKey);
+  if (cachedSynth) return cachedSynth;
+  const generated = generateVibeImpulse(context, kind);
+  loaded.set(synthKey, generated);
+  void preloadVibe(context, kind);
+  return generated;
+}
+
+async function preloadVibe(context: BaseAudioContext, kind: VibeKind): Promise<void> {
+  const cacheKey = `vibe:${kind}:${Math.round(context.sampleRate)}`;
+  if (loaded.has(cacheKey) || inflight.has(cacheKey)) return;
+  const task = decodeAssetWav(context, VIBE_FILES[kind]).then((buf) => {
+    if (buf) loaded.set(cacheKey, buf);
+    inflight.delete(cacheKey);
+    return buf;
+  });
+  inflight.set(cacheKey, task);
+  await task;
+}
+
+export function preloadVibeLibrary(context: BaseAudioContext): void {
+  void preloadVibe(context, 'lofi');
+  void preloadVibe(context, 'hiphop');
+  void preloadVibe(context, 'pop');
+  void preloadVibe(context, 'edm');
+  void preloadVibe(context, 'cinematic');
 }
