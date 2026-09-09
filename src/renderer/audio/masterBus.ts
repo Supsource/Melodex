@@ -25,17 +25,37 @@ export interface MasterBus {
   dispose(): void;
 }
 
-/** ~5 ms pseudo-lookahead. Sufficient for transient peak catching without audible pre-delay. */
-const LOOKAHEAD_SECONDS = 0.005;
+/** Keep the limiter in-graph without adding a 5 ms pre-delay to every sound. */
+const LOOKAHEAD_SECONDS = 0;
 
-/** Gentle saturation into a hard ceiling so kick transients cannot crack the DAC. */
-function createSoftClipCurve(samples: number = 1024, ceiling = 0.89): Float32Array {
+/** Pass-through in [-1, 1]; only hard-guards samples that already exceeded 0 dBFS. */
+function createLinearGuardCurve(samples: number = 256): Float32Array {
   const curve = new Float32Array(samples);
   const last = Math.max(2, samples) - 1;
   for (let i = 0; i <= last; i++) {
+    curve[i] = (i * 2) / last - 1;
+  }
+  return curve as unknown as Float32Array;
+}
+
+/** Near-linear, then a short knee into the ceiling. No extra harmonic drive. */
+function createSoftClipCurve(samples: number = 2048, ceiling = 0.97): Float32Array {
+  const curve = new Float32Array(samples);
+  const last = Math.max(2, samples) - 1;
+  const cap = Math.max(0.5, Math.min(0.99, ceiling));
+  const knee = Math.min(cap * 0.94, 0.92);
+  for (let i = 0; i <= last; i++) {
     const x = (i * 2) / last - 1;
-    const y = Math.tanh(x * 1.35);
-    curve[i] = Math.max(-ceiling, Math.min(ceiling, y));
+    const ax = Math.abs(x);
+    const sign = x < 0 ? -1 : 1;
+    let y: number;
+    if (ax <= knee) {
+      y = ax;
+    } else {
+      const t = (ax - knee) / Math.max(1e-6, 1 - knee);
+      y = knee + (cap - knee) * Math.tanh(t);
+    }
+    curve[i] = sign * Math.min(cap, y);
   }
   return curve as unknown as Float32Array;
 }
@@ -50,36 +70,33 @@ export function createMasterBus(context?: BaseAudioContext): MasterBus {
   const audioContext = (context ?? getNativeAudioContext()) as AudioContext;
 
   const input = audioContext.createGain();
-  input.gain.value = 1;
+  // Summing pad so 6–8 hot tracks never sit on the clipper.
+  input.gain.value = 0.5;
 
   const compressor = audioContext.createDynamicsCompressor();
-  compressor.threshold.value = -12;
-  compressor.knee.value = 10;
-  compressor.ratio.value = 3;
-  compressor.attack.value = 0.005;
-  compressor.release.value = 0.15;
+  compressor.threshold.value = -18;
+  compressor.knee.value = 8;
+  compressor.ratio.value = 4;
+  compressor.attack.value = 0.003;
+  compressor.release.value = 0.18;
 
   const makeupGain = audioContext.createGain();
-  // Bus compressor already adds density. +5 dB makeup (1.8) slammed the clipper
-  // once insert FX started passing signal and made headphone output crack.
-  makeupGain.gain.value = 1.15;
+  makeupGain.gain.value = 1.0;
 
   const softClipper = audioContext.createWaveShaper();
-  softClipper.oversample = '2x';
+  softClipper.oversample = 'none';
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  softClipper.curve = createSoftClipCurve(1024, 0.95) as any;
+  softClipper.curve = createLinearGuardCurve(256) as any;
 
-  // --- Pseudo-lookahead brickwall limiter stage --------------------------------
   const lookaheadDelay = audioContext.createDelay(0.05);
   lookaheadDelay.delayTime.value = LOOKAHEAD_SECONDS;
 
   const limiter = audioContext.createDynamicsCompressor();
-  limiter.threshold.value = -3;
-  limiter.knee.value = 0;
+  limiter.threshold.value = -8;
+  limiter.knee.value = 2;
   limiter.ratio.value = 20;
-  limiter.attack.value = 0.0005;
-  limiter.release.value = 0.08;
-  // -----------------------------------------------------------------------------
+  limiter.attack.value = 0.001;
+  limiter.release.value = 0.12;
 
   const vibeDry = audioContext.createGain();
   vibeDry.gain.value = 1;
@@ -90,9 +107,10 @@ export function createMasterBus(context?: BaseAudioContext): MasterBus {
   vibeSum.gain.value = 1;
 
   const ceiling = audioContext.createWaveShaper();
-  ceiling.oversample = '2x';
+  ceiling.oversample = 'none';
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  ceiling.curve = createSoftClipCurve(2048, 0.89) as any;
+  // Safety net only — peaks should already be below this after the limiter.
+  ceiling.curve = createSoftClipCurve(2048, 0.97) as any;
 
   const finalGain = audioContext.createGain();
   finalGain.gain.value = 1.0;
@@ -110,11 +128,11 @@ export function createMasterBus(context?: BaseAudioContext): MasterBus {
   vibeConvolver.connect(vibeWet);
   vibeDry.connect(vibeSum);
   vibeWet.connect(vibeSum);
-  // Ceiling after vibe: wet+dry + unnormalized IRs can exceed 0 dBFS post-limiter.
-  vibeSum.connect(ceiling);
-  ceiling.connect(finalGain);
+  vibeSum.connect(finalGain);
+  // Ceiling last so the master fader cannot drive the DAC into clipping.
+  finalGain.connect(ceiling);
+  ceiling.connect(audioContext.destination);
   ceiling.connect(meterTap);
-  finalGain.connect(audioContext.destination);
 
   const connectFrom = (node: AudioNode): AudioNode => {
     node.connect(input);
@@ -158,11 +176,38 @@ export function createMasterBus(context?: BaseAudioContext): MasterBus {
 
 let masterBusInstance: MasterBus | null = null;
 
+/** Push live (HMR) buses onto the same headroom so peaks stop slamming the clipper. */
+export function applyMasterHeadroom(bus: MasterBus): void {
+  bus.input.gain.value = 0.5;
+  bus.compressor.threshold.value = -18;
+  bus.compressor.knee.value = 8;
+  bus.compressor.ratio.value = 4;
+  bus.compressor.attack.value = 0.003;
+  bus.compressor.release.value = 0.18;
+  bus.makeupGain.gain.value = 1.0;
+  bus.limiter.threshold.value = -8;
+  bus.limiter.knee.value = 2;
+  bus.limiter.ratio.value = 20;
+  bus.limiter.attack.value = 0.001;
+  bus.limiter.release.value = 0.12;
+  try {
+    bus.softClipper.oversample = 'none';
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    bus.softClipper.curve = createLinearGuardCurve(256) as any;
+    bus.ceiling.oversample = 'none';
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    bus.ceiling.curve = createSoftClipCurve(2048, 0.97) as any;
+  } catch {
+    /* curve assignment can throw on a closed context */
+  }
+}
+
 export function getMasterBus(context?: AudioContext): MasterBus {
   if (!masterBusInstance || !masterBusInstance.ceiling) {
     masterBusInstance?.dispose();
     masterBusInstance = createMasterBus(context);
   }
+  applyMasterHeadroom(masterBusInstance);
   return masterBusInstance;
 }
 
@@ -200,11 +245,12 @@ export function applyMasterVibe(bus: MasterBus, context: BaseAudioContext, vibe:
 export function ensureMasterOutput(bus: MasterBus = getMasterBus()): void {
   const ctx = getNativeAudioContext();
   try {
-    bus.finalGain.disconnect();
+    bus.ceiling.disconnect();
   } catch {
     /* not connected */
   }
-  bus.finalGain.connect(ctx.destination);
+  bus.ceiling.connect(ctx.destination);
+  bus.ceiling.connect(bus.meterTap);
 }
 
 export function applyProjectMasterReference(bus: MasterBus, context: BaseAudioContext, project: MusicProject): void {
