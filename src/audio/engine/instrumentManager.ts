@@ -21,6 +21,7 @@ import {
   type AnyWorkletCapableContext
 } from './audioContext';
 import { soundfontEngine, type SoundfontEngineInstrument } from './soundfontEngine';
+import { tryCreateSampledInstrument } from './sampledInstrumentEngine';
 
 const CATEGORY_PROGRAMS: Record<
   InstrumentCategory,
@@ -420,6 +421,24 @@ class InstrumentManager {
     }
 
     const resolved = resolveInstrumentCategory(instrumentId, request?.trackType);
+
+    const sampled = await tryCreateSampledInstrument(instrumentId, context);
+    if (sampled) {
+      const voice: SynthesizedVoice = {
+        kind: 'synthesized',
+        instrumentId,
+        category: resolved.category,
+        channel,
+        programNumber: resolved.programNumber,
+        isPercussion: resolved.isPercussion,
+        synth: sampled
+      };
+      this.synthesizedVoices.set(cacheKey, voice);
+      cache.set(cacheKey, Promise.resolve(voice));
+      console.info('[InstrumentManager] Using sampled palette instrument', { instrumentId });
+      return voice;
+    }
+
     const useSoundfont = (window as { __MELODEX_USE_SOUNDFONT?: boolean }).__MELODEX_USE_SOUNDFONT !== false;
 
     if (!useSoundfont) {
@@ -442,7 +461,7 @@ class InstrumentManager {
     }
 
     const normalizedId = instrumentId.toLowerCase();
-    
+
     if (isIndianInstrument(normalizedId)) {
       console.info(`[InstrumentManager] Resolving instrument "${instrumentId}" → INDIAN SYNTH (explicit)`, {
         instrumentId,
