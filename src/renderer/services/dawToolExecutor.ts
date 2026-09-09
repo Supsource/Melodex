@@ -19,6 +19,10 @@ import {
   setTrackEffectsInProject
 } from '../../services/projectMutation';
 import { replaceClipNotesInProject } from '../../common/replaceClipNotes';
+import { applyMixToProject, analyzeProjectMix, formatMixAnalysis } from '../../services/mixBrain/applier';
+import { polishGeneratedProject } from '../../services/mixBrain/polish';
+import { applyNeuralDrumRenderer } from '../../services/neuralRender/drumStem';
+import { getMasterReference } from '../audio/masterReferences';
 
 export interface DawToolContext {
   getProject: () => MusicProject | null;
@@ -526,6 +530,71 @@ export async function executeDawTool(
         statusLine: `Regenerated ${layer} layer only.`,
       });
       return `Regenerated layer "${layer}" on ${trackIds.length} track(s). Other tracks preserved.`;
+    }
+    case 'mix.analyze': {
+      const project = ctx.getProject();
+      if (!project) return 'No project loaded.';
+      const genre = typeof input.genre === 'string' ? input.genre : styleFromProject(project);
+      return formatMixAnalysis(analyzeProjectMix(project, genre));
+    }
+    case 'mix.apply': {
+      const intentRaw = typeof input.intent === 'string' ? input.intent : 'default';
+      const intent =
+        intentRaw === 'punchier' ||
+        intentRaw === 'cleaner' ||
+        intentRaw === 'bigger_drums' ||
+        intentRaw === 'more_space'
+          ? intentRaw
+          : 'default';
+      const project = ctx.getProject();
+      if (!project) return 'No project loaded.';
+      await ctx.updateProject(
+        (p) => applyMixToProject(p, { genre: styleFromProject(p), intent }),
+        { historyLabel: 'Mix Brain', statusLine: 'Mix Brain applied.' }
+      );
+      return `Mix Brain applied (${intent}) on ${project.tracks.length} track(s).`;
+    }
+    case 'mix.matchReference': {
+      const project = ctx.getProject();
+      if (!project) return 'No project loaded.';
+      const genre = typeof input.genre === 'string' ? input.genre : styleFromProject(project);
+      const ref = getMasterReference(genre);
+      await ctx.updateProject(
+        (p) => {
+          const mixed = applyMixToProject(p, { genre });
+          return {
+            ...mixed,
+            metadata: {
+              ...mixed.metadata,
+              style: genre,
+              masterReference: ref.id,
+              vibeWet: ref.vibeWet,
+              targetLufs: ref.targetLufs
+            }
+          };
+        },
+        { historyLabel: 'Match reference', statusLine: `Matched ${ref.label} reference.` }
+      );
+      return `Matched ${ref.label}: Mix Brain + master vibe IR (${ref.vibeIr}, wet ${Math.round(ref.vibeWet * 100)}%), target ${ref.targetLufs} LUFS.`;
+    }
+    case 'neural.enhanceDrums': {
+      const project = ctx.getProject();
+      if (!project) return 'No project loaded.';
+      await ctx.updateProject((p) => applyNeuralDrumRenderer(p), {
+        historyLabel: 'Neural drums',
+        statusLine: 'Neural drum stem renderer on.'
+      });
+      return `Neural drum renderer enabled on drum/kit tracks. MIDI stays in the piano roll; playback uses the stem.`;
+    }
+    case 'neural.enhance': {
+      const project = ctx.getProject();
+      if (!project) return 'No project loaded.';
+      const genre = typeof input.genre === 'string' ? input.genre : styleFromProject(project);
+      await ctx.updateProject(
+        (p) => polishGeneratedProject(p, genre, { neuralDrums: true }),
+        { historyLabel: 'Neural enhance', statusLine: 'Mix Brain + neural drums applied.' }
+      );
+      return `Enhanced ${project.tracks.length} track(s): genre pack, Mix Brain, and neural drum stems (${genre}).`;
     }
     default:
       return `Unknown tool: ${toolName}`;
