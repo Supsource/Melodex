@@ -664,6 +664,7 @@ export function buildSongIntent(input: SongBrainInput): SongIntent {
       ? { explicitProgression: [...input.explicitProgression] }
       : {}),
     ...(input.harmonyFallbackReason ? { harmonyFallbackReason: input.harmonyFallbackReason } : {}),
+    ...(input.expressive ? { expressive: input.expressive } : {}),
   };
 
   if (intentResult.dna) {
