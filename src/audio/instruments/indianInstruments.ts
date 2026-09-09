@@ -26,10 +26,7 @@ export class TablaSynthesizer implements SynthesizedInstrument {
 
   constructor(channel: number = 9) {
     this.channel = channel;
-    // Phase 3: shared output tail so the mixer can reroute this instrument
-    // through per-track FX + master. Initial `.toDestination()` keeps sound
-    // audible if `connectMixerOutput` is never called; bridging overrides it.
-    this.masterOut = new Tone.Gain(1).toDestination();
+    this.masterOut = new Tone.Gain(1);
   }
 
   private createVoice(midi: number): TablaVoice {
@@ -142,7 +139,7 @@ export class DholakSynthesizer implements SynthesizedInstrument {
   private masterOut: Tone.Gain;
 
   constructor() {
-    this.masterOut = new Tone.Gain(1).toDestination();
+    this.masterOut = new Tone.Gain(1);
   }
 
   private createVoice(midi: number): TablaVoice {
@@ -217,7 +214,7 @@ export class TanpuraSynthesizer implements SynthesizedInstrument {
   private reverb: Tone.Reverb | null = null;
   
   constructor() {
-    this.reverb = new Tone.Reverb({ decay: 4, wet: 0.3 }).toDestination();
+    this.reverb = new Tone.Reverb({ decay: 4, wet: 0.3 });
     
     const baseFreqs = [110, 165, 220, 330];
     
@@ -262,7 +259,7 @@ export class SitarSynthesizer implements SynthesizedInstrument {
   private masterOut: Tone.Gain;
 
   constructor() {
-    this.masterOut = new Tone.Gain(1).toDestination();
+    this.masterOut = new Tone.Gain(1);
   }
 
   private createVoice(midi: number): Tone.Synth {
@@ -326,7 +323,7 @@ export class HarmoniumSynthesizer implements SynthesizedInstrument {
   private masterOut: Tone.Gain;
 
   constructor() {
-    this.masterOut = new Tone.Gain(1).toDestination();
+    this.masterOut = new Tone.Gain(1);
   }
 
   private createVoice(midi: number): Tone.Synth {
