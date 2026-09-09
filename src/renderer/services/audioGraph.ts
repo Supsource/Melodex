@@ -73,7 +73,9 @@ function createTrackVoice(
   const trackLinearGain = clamp(dbToGain(track.volume), 0.05, 2.0);
   voiceGain.gain.value = trackLinearGain;
 
-  const fxChain = createDynamicTrackFxChain(audioContext, getBpm);
+  // Phase 1: hydrate persisted insert-FX slots from the project. Legacy projects
+  // without `insertFx` create an empty chain (identity input→output).
+  const fxChain = createDynamicTrackFxChain(audioContext, getBpm, track.insertFx);
 
   const meterSplitter = audioContext.createChannelSplitter(2);
   const meterAnalyserL = audioContext.createAnalyser();
