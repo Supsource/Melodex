@@ -544,6 +544,20 @@ import type { AutomationLane } from './automation';
 import type { AuxBus, TrackSend } from './mixerSends';
 import type { SidechainRoute } from './sidechain';
 
+/**
+ * Serializable per-track insert-FX slot state (mirror of the renderer's `FxSlotState`
+ * kept in `common` so the shape is safe to persist inside `MusicProject` without
+ * pulling renderer-only imports into shared code).
+ */
+export type FxKind = 'reverb' | 'delay' | 'compressor' | 'eq' | 'distortion' | 'chorus';
+
+export interface FxSlotState {
+  id: string;
+  kind: FxKind;
+  bypass: boolean;
+  params: Record<string, number>;
+}
+
 export type { AutomationLane, AutomationPoint, StudioAutomationTarget } from './automation';
 export type { AuxBus, TrackSend } from './mixerSends';
 export type { SidechainRoute } from './sidechain';
@@ -576,6 +590,11 @@ export interface Track {
   effects?: TrackEffectsConfig;
   pluginChain?: PluginSlot[];
   sends?: TrackSend[];
+  /**
+   * Persisted per-track insert FX chain (Phase 1: mixer persistence).
+   * Absent on legacy projects → treated as empty (no insert FX).
+   */
+  insertFx?: FxSlotState[];
   recordArmed?: boolean;
 }
 
