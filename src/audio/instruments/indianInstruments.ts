@@ -22,13 +22,18 @@ interface TablaVoice {
 export class TablaSynthesizer implements SynthesizedInstrument {
   private voices = new Map<number, TablaVoice>();
   private channel: number;
-  
+  private masterOut: Tone.Gain;
+
   constructor(channel: number = 9) {
     this.channel = channel;
+    // Phase 3: shared output tail so the mixer can reroute this instrument
+    // through per-track FX + master. Initial `.toDestination()` keeps sound
+    // audible if `connectMixerOutput` is never called; bridging overrides it.
+    this.masterOut = new Tone.Gain(1).toDestination();
   }
-  
+
   private createVoice(midi: number): TablaVoice {
-    const gain = new Tone.Gain(0.8).toDestination();
+    const gain = new Tone.Gain(0.8).connect(this.masterOut);
     const filter = new Tone.Filter({
       frequency: 800 + (midi % 12) * 50,
       type: 'lowpass',
@@ -117,6 +122,10 @@ export class TablaSynthesizer implements SynthesizedInstrument {
     }
   }
   
+  connectMixerOutput(dest: AudioNode): void {
+    bridgeIndianOutput(this.masterOut, dest);
+  }
+
   dispose(): void {
     for (const voice of this.voices.values()) {
       voice.synth.dispose();
@@ -124,16 +133,20 @@ export class TablaSynthesizer implements SynthesizedInstrument {
       voice.gain.dispose();
     }
     this.voices.clear();
+    this.masterOut.dispose();
   }
 }
 
 export class DholakSynthesizer implements SynthesizedInstrument {
   private voices = new Map<number, TablaVoice>();
-  
-  constructor() {}
-  
+  private masterOut: Tone.Gain;
+
+  constructor() {
+    this.masterOut = new Tone.Gain(1).toDestination();
+  }
+
   private createVoice(midi: number): TablaVoice {
-    const gain = new Tone.Gain(0.7).toDestination();
+    const gain = new Tone.Gain(0.7).connect(this.masterOut);
     const filter = new Tone.Filter({
       frequency: 1200 + (midi % 12) * 80,
       type: 'bandpass',
@@ -183,6 +196,10 @@ export class DholakSynthesizer implements SynthesizedInstrument {
     }
   }
   
+  connectMixerOutput(dest: AudioNode): void {
+    bridgeIndianOutput(this.masterOut, dest);
+  }
+
   dispose(): void {
     for (const voice of this.voices.values()) {
       voice.synth.dispose();
@@ -190,6 +207,7 @@ export class DholakSynthesizer implements SynthesizedInstrument {
       voice.gain.dispose();
     }
     this.voices.clear();
+    this.masterOut.dispose();
   }
 }
 
@@ -241,11 +259,14 @@ export class TanpuraSynthesizer implements SynthesizedInstrument {
 
 export class SitarSynthesizer implements SynthesizedInstrument {
   private voices = new Map<number, Tone.Synth>();
-  
-  constructor() {}
-  
+  private masterOut: Tone.Gain;
+
+  constructor() {
+    this.masterOut = new Tone.Gain(1).toDestination();
+  }
+
   private createVoice(midi: number): Tone.Synth {
-    const gain = new Tone.Gain(0.5).toDestination();
+    const gain = new Tone.Gain(0.5).connect(this.masterOut);
     const filter = new Tone.Filter({
       frequency: 2000 + (midi % 12) * 100,
       type: 'lowpass',
@@ -286,22 +307,30 @@ export class SitarSynthesizer implements SynthesizedInstrument {
       voice.triggerRelease(time);
     }
   }
-  
+
+  connectMixerOutput(dest: AudioNode): void {
+    bridgeIndianOutput(this.masterOut, dest);
+  }
+
   dispose(): void {
     for (const voice of this.voices.values()) {
       voice.dispose();
     }
     this.voices.clear();
+    this.masterOut.dispose();
   }
 }
 
 export class HarmoniumSynthesizer implements SynthesizedInstrument {
   private voices = new Map<number, Tone.Synth>();
-  
-  constructor() {}
-  
+  private masterOut: Tone.Gain;
+
+  constructor() {
+    this.masterOut = new Tone.Gain(1).toDestination();
+  }
+
   private createVoice(midi: number): Tone.Synth {
-    const gain = new Tone.Gain(0.6).toDestination();
+    const gain = new Tone.Gain(0.6).connect(this.masterOut);
     const vibrato = new Tone.Vibrato({
       frequency: 5,
       depth: 0.02
@@ -341,12 +370,17 @@ export class HarmoniumSynthesizer implements SynthesizedInstrument {
       voice.triggerRelease(time);
     }
   }
-  
+
+  connectMixerOutput(dest: AudioNode): void {
+    bridgeIndianOutput(this.masterOut, dest);
+  }
+
   dispose(): void {
     for (const voice of this.voices.values()) {
       voice.dispose();
     }
     this.voices.clear();
+    this.masterOut.dispose();
   }
 }
 
