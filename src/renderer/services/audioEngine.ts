@@ -25,7 +25,7 @@ import type {
 } from '@common/types';
 import { PROJECT_VERSION } from '@common/types';
 import { isInstrumentId } from '../../audio/instruments/instrumentRegistry';
-import { getMasterBus } from '../audio/masterBus';
+import { getMasterBus, applyProjectMasterReference, ensureMasterOutput } from '../audio/masterBus';
 import type { DynamicTrackFxChain } from '../audio/effectsChain';
 import { getNativeAudioContext, getToneTransport, resumeNativeAudioContext } from '../../audio/engine/audioContext';
 import { instrumentManager } from '../../audio/engine/instrumentManager';
@@ -36,6 +36,7 @@ import { sampleAutomationLane, ticksToSeconds, volumeUnitToGain, filterUnitToHz 
 import { duckingGainAt } from '../../common/sidechain';
 import { PPQ } from '@common/types';
 import { getDesktopApi } from '../lib/ipc';
+import { isNeuralDrumTrack, renderDrumStemBuffer, startDrumStemSource } from '../../services/neuralRender/drumStem';
 
 const LIBRARY_PREVIEW_TRACK_ID = '__library_preview__';
 const LIBRARY_PREVIEW_CLIP_ID = 'library-preview';
@@ -49,6 +50,10 @@ class AudioEngine {
   private voices = new Map<string, TrackVoice>();
 
   private audioPlayers = new Map<string, Tone.Player>();
+
+  private neuralBufferSources: AudioBufferSourceNode[] = [];
+
+  private neuralStemBuffers = new Map<string, AudioBuffer>();
 
   private audioBufferCache = new Map<string, AudioBuffer>();
 
@@ -311,6 +316,78 @@ class AudioEngine {
       player.dispose();
     });
     this.audioPlayers.clear();
+    this.stopNeuralSources();
+  }
+
+  private stopNeuralSources(): void {
+    for (const src of this.neuralBufferSources) {
+      try {
+        src.stop();
+      } catch {
+        /* already stopped */
+      }
+      try {
+        src.disconnect();
+      } catch {
+        /* noop */
+      }
+    }
+    this.neuralBufferSources = [];
+  }
+
+  private neuralStemCacheKey(project: MusicProject, track: Track, sampleRate: number): string {
+    return `${project.id}:${track.id}:${project.bpm}:${project.updatedAt}:${sampleRate}:${track.rendererId ?? ''}`;
+  }
+
+  private prepareNeuralDrumBuffers(project: MusicProject): Map<string, AudioBuffer> {
+    const ctx = getNativeAudioContext();
+    const ready = new Map<string, AudioBuffer>();
+    for (const track of project.tracks) {
+      if (!isNeuralDrumTrack(track) || track.muted) continue;
+      const key = this.neuralStemCacheKey(project, track, ctx.sampleRate);
+      let buffer = this.neuralStemBuffers.get(key);
+      if (!buffer) {
+        const started = performance.now();
+        try {
+          buffer = renderDrumStemBuffer(ctx, project, track);
+          this.neuralStemBuffers.set(key, buffer);
+          console.info('[AudioEngine] neural drum stem pre-rendered', {
+            track: track.name,
+            duration: Number(buffer.duration.toFixed(2)),
+            ms: Math.round(performance.now() - started)
+          });
+        } catch (err) {
+          console.error('[AudioEngine] neural drum stem render failed; falling back to MIDI', track.name, err);
+          continue;
+        }
+      }
+      ready.set(track.id, buffer);
+    }
+    return ready;
+  }
+
+  private scheduleNeuralDrumStems(
+    project: MusicProject,
+    offsetSec: number,
+    buffers: Map<string, AudioBuffer>
+  ): void {
+    const ctx = getNativeAudioContext();
+    for (const track of project.tracks) {
+      const buffer = buffers.get(track.id);
+      if (!buffer) continue;
+      const voice = this.voices.get(track.id);
+      if (!voice?.panNode) continue;
+      const dest = voice.panNode;
+      const eventId = this.transport.schedule((time) => {
+        try {
+          const src = startDrumStemSource(ctx, project, track, dest, time, offsetSec, buffer);
+          this.neuralBufferSources.push(src);
+        } catch (err) {
+          console.error('[AudioEngine] neural drum stem failed', track.name, err);
+        }
+      }, offsetSec);
+      this.scheduledEventIds.push(eventId);
+    }
   }
 
   private async getAudioBuffer(path: string): Promise<AudioBuffer | null> {
@@ -545,6 +622,10 @@ class AudioEngine {
     // Dispose previous audio players before re-scheduling
     this.disposeAudioPlayers();
 
+    // Live playback always uses MIDI instruments. Neural stems stay on export until
+    // the stem can start without stealing the transport callback / skipping notes.
+    const neuralBuffers = new Map<string, AudioBuffer>();
+
     let audioTracksScheduled = 0;
     for (const track of project.tracks) {
       if (this.trackHasAudioClips(track)) {
@@ -684,6 +765,8 @@ class AudioEngine {
 
     await Promise.all([...this.voices.values()].map((voice) => prepareVoiceInstrument(voice)));
     await wireVoicesToMasterBus(this.voices);
+    ensureMasterOutput();
+    applyProjectMasterReference(getMasterBus(), getNativeAudioContext(), project);
     // Phase 1 (mixer persistence): re-apply per-track sends after voices are wired
     // so `Track.sends` restored from disk actually routes to aux buses on load.
     this.syncTrackMixerFromProject(project);
@@ -693,6 +776,7 @@ class AudioEngine {
       Math.max(0, barsToSeconds(getProjectLength(project), project.bpm) - 0.05)
     );
     this.transport.seconds = boundedSeconds;
+    this.scheduleNeuralDrumStems(project, boundedSeconds, neuralBuffers);
 
     if (resumePlayback) {
       this.transport.start();
@@ -800,8 +884,8 @@ class AudioEngine {
     const token = this.loadToken;
     const trackClipCounts = project.tracks.map((track) => ({
       name: track.name,
-      clips: track.midiData?.clips.length ?? 0,
-      notes: track.midiData?.clips.reduce((total, clip) => total + clip.notes.length, 0) ?? 0
+      clips: track.midiData?.clips?.length ?? 0,
+      notes: track.midiData?.clips?.reduce((total, clip) => total + clip.notes.length, 0) ?? 0
     }));
 
     console.log('[AudioEngine] Loading project', {
@@ -887,12 +971,13 @@ class AudioEngine {
         return;
       }
 
-      const hasMidi = this.voices.size > 0;
-      const hasAudio = this.currentProject.tracks.some(
-        (t) => t.source && ((t.midiData?.clips?.length ?? 0) > 0 || (t.clips?.length ?? 0) > 0)
-      );
+      if (this.transport.state !== 'paused') {
+        const voices =
+          this.voices.size > 0 ? this.voices : await this.buildTrackVoices(this.currentProject);
+        await this.scheduleProject(this.currentProject, voices, this.voices.size === 0);
+      }
 
-      if (!hasMidi && !hasAudio) {
+      if (this.voices.size === 0 && this.scheduledEventIds.length === 0) {
         console.warn('[AudioEngine] No clips or notes to play');
         return;
       }
@@ -909,6 +994,7 @@ class AudioEngine {
         })
       );
       await wireVoicesToMasterBus(this.voices);
+      ensureMasterOutput();
 
       // Ensure audio context is running
       const context = await resumeNativeAudioContext();
