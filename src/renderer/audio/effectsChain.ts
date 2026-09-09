@@ -59,6 +59,8 @@ function defaultParams(kind: FxKind): Record<string, number> {
       return { drive: 0.35, tone: 2500 };
     case 'chorus':
       return { rate: 0.35, depth: 0.003, wet: 0.35 };
+    case 'transient':
+      return { attack: 0.55, sustain: 0.4 };
     default:
       return {};
   }
@@ -241,6 +243,50 @@ export function createDynamicTrackFxChain(
           });
           break;
         }
+        case 'transient': {
+          const attackAmt = params.attack ?? 0.55;
+          const sustainAmt = params.sustain ?? 0.4;
+          const hp = context.createBiquadFilter();
+          hp.type = 'highpass';
+          hp.frequency.value = 150;
+          const lp = context.createBiquadFilter();
+          lp.type = 'lowpass';
+          lp.frequency.value = 150;
+          const atkComp = context.createDynamicsCompressor();
+          atkComp.threshold.value = -18;
+          atkComp.knee.value = 8;
+          atkComp.ratio.value = 3;
+          atkComp.attack.value = 0.001;
+          atkComp.release.value = 0.06;
+          const susComp = context.createDynamicsCompressor();
+          susComp.threshold.value = -22;
+          susComp.knee.value = 10;
+          susComp.ratio.value = 2.5;
+          susComp.attack.value = 0.04;
+          susComp.release.value = 0.22;
+          const atkGain = context.createGain();
+          atkGain.gain.value = 0.45 + attackAmt * 1.2;
+          const susGain = context.createGain();
+          susGain.gain.value = 0.5 + sustainAmt;
+          inGain.connect(hp);
+          hp.connect(atkComp);
+          atkComp.connect(atkGain);
+          atkGain.connect(outGain);
+          inGain.connect(lp);
+          lp.connect(susComp);
+          susComp.connect(susGain);
+          susGain.connect(outGain);
+          nodes.push(hp, lp, atkComp, susComp, atkGain, susGain);
+          disposers.push(() => {
+            hp.disconnect();
+            lp.disconnect();
+            atkComp.disconnect();
+            susComp.disconnect();
+            atkGain.disconnect();
+            susGain.disconnect();
+          });
+          break;
+        }
         default:
           inGain.connect(outGain);
       }
@@ -316,6 +362,13 @@ export function createDynamicTrackFxChain(
         oscGain.gain.value = slot.params.depth ?? 0.003;
         osc.frequency.value = slot.params.rate ?? 0.35;
         base.offset.value = 0.018;
+        break;
+      }
+      case 'transient': {
+        const atkGain = slot.nodes[4] as GainNode;
+        const susGain = slot.nodes[5] as GainNode;
+        atkGain.gain.value = 0.45 + (slot.params.attack ?? 0.55) * 1.2;
+        susGain.gain.value = 0.5 + (slot.params.sustain ?? 0.4);
         break;
       }
       default:
