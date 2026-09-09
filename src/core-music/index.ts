@@ -17,6 +17,8 @@ export { generateDrumTrack, generateKickPattern, generateSnarePattern, generateH
 export { buildArrangementPlan, getActiveTracksForSection } from './arrangement/ArrangementEngine';
 export { generateTransitionNotes } from './transitions/TransitionEngine';
 export { applySectionHumanization } from './humanization/Microtiming';
+export { applyPerformancePlan, composePerformancePlan } from './performance/applyPerformancePlan';
+export { ensureCompositionBrains, structurePlanFromIntent } from './song-brain/ensureCompositionBrains';
 export { generateSong, generateSongFromIntent, buildMelodyForSection } from './generator/SongGenerator';
 export { generateBassLine } from './generator/BassLine';
 export { generateChordVoicing } from './generator/ChordVoicer';
