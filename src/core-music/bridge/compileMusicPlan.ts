@@ -28,6 +28,7 @@ export interface MusicPlanCompileInput {
     presence?: string;
     target?: string;
   }>;
+  expressive?: SongIntent['expressive'];
 }
 
 export interface ExistingTrackRef {
@@ -234,6 +235,7 @@ export function compileMusicPlanToSongIntent(
     instrumentRoles: compileInstrumentRoles(plan, existingTracks),
     explicitProgression: [...plan.harmony.progression],
     ...(parsed.ok ? {} : { harmonyFallbackReason: parsed.reason }),
+    ...(plan.expressive ? { expressive: plan.expressive } : {}),
   });
 
   return intent;
