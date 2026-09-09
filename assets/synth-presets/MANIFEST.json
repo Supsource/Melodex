@@ -1,0 +1,26 @@
+{
+  "license": "Original Melodex Tone.js patches. MIT. Not third-party Vital/TAL files.",
+  "presets": [
+    "trap808",
+    "trap808slide",
+    "distortedSub",
+    "reeseBass",
+    "sawBass",
+    "analogBass",
+    "edmSupersaw",
+    "festivalLead",
+    "hooverLead",
+    "pluckyLead",
+    "trapLead",
+    "squareLead",
+    "bellLead",
+    "futureBass",
+    "sidechainPad",
+    "airyPad",
+    "darkTrapPad",
+    "lofiRhodes",
+    "warmTapePad",
+    "supersawPad",
+    "popLead"
+  ]
+}
