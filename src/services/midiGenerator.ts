@@ -18,6 +18,7 @@ import type { MusicPlanCompileInput, ExistingTrackRef } from '../core-music/brid
 import type { ContextualGenerationInput } from './musicalEditContext';
 import { buildSongIntent } from '../core-music/song-brain/SongBrain';
 import type { SongIntent, GenNote } from '../core-music/types';
+import { parseMusicalIntentFromUnknown } from './musicPlan';
 import { deterministicInt } from '../core-music/prng';
 import { getTrackClips, setTrackClips } from '../common/tracks';
 
@@ -75,14 +76,23 @@ function resolveMusicPlan(
   project: MusicProject,
   options: GenerateMidiOptions
 ): MusicPlanCompileInput | undefined {
-  if (options.musicPlan && isMusicPlanCompileInput(options.musicPlan)) {
-    return options.musicPlan;
-  }
-  const fromMeta = project.metadata?.musicPlan;
-  if (isMusicPlanCompileInput(fromMeta)) {
-    return fromMeta;
-  }
-  return undefined;
+  const raw =
+    (options.musicPlan && isMusicPlanCompileInput(options.musicPlan) ? options.musicPlan : undefined) ??
+    (isMusicPlanCompileInput(project.metadata?.musicPlan) ? (project.metadata?.musicPlan as MusicPlanCompileInput) : undefined);
+  if (!raw) return undefined;
+  if (raw.expressive) return raw;
+  const fromMeta = parseMusicalIntentFromUnknown(project.metadata?.musicalIntent);
+  if (!fromMeta) return raw;
+  return {
+    ...raw,
+    expressive: {
+      ...(fromMeta.melodicContour ? { melodicContour: fromMeta.melodicContour } : {}),
+      ...(fromMeta.phraseLengthBars ? { phraseLengthBars: fromMeta.phraseLengthBars } : {}),
+      ...(fromMeta.repetitionVsVariation !== undefined
+        ? { repetitionVsVariation: fromMeta.repetitionVsVariation }
+        : {})
+    }
+  };
 }
 
 function existingTrackRefs(project: MusicProject): ExistingTrackRef[] {
