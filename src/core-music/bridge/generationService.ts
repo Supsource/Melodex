@@ -1,4 +1,4 @@
-import { generateSongFromIntent } from '../generator/SongGenerator';
+import { generateSongFromIntent, buildMelodyForSection } from '../generator/SongGenerator';
 import { genSongToMusicProject } from './adapter';
 import { buildSongIntent } from '../song-brain/SongBrain';
 import { compileMusicPlanToSongIntent, type MusicPlanCompileInput, type ExistingTrackRef } from './compileMusicPlan';
@@ -13,7 +13,6 @@ import { generateChordVoicing, type ChordVoicingOptions, type ChordVoicingStyle 
 import type { ContextualGenerationInput } from '../../services/musicalEditContext';
 import { noteSignature } from '../../services/musicalEditContext';
 import { generateTexturePad } from '../generator/TexturePad';
-import { generateSectionPhrases, buildMotifSignature, phrasesToNotes } from '../melody/MelodyArchitect';
 import type { SongIntent, GenNote, GenClip, GenSong, SectionHarmonyPlan } from '../types';
 import type { SectionIntent, InstrumentRole } from '../types/song';
 import { PPQ, type TrackType } from '../../common/types';
@@ -332,17 +331,15 @@ function generateNotesForRole(
         track.channel, `${token}:chords-${section.id}`
       );
     case 'melody': {
-      const motifIdx = Math.floor(section.index / 2) % intent.motifs.length;
-      const motifSeed = intent.motifs[motifIdx]?.seed ?? intent.seed;
-      const motif = buildMotifSignature(`melody-${section.id}-${motifSeed}`, 6);
-      const scaleRoot = intent.scale.length > 0 ? (intent.scale[0] ?? 0) : 0;
-      const basePitch = scaleRoot + 60;
-      const phrases = generateSectionPhrases(
-        section.type, section.length, motif, basePitch, track.octave,
-        intent.scale, track.densityMultiplier, `${token}:melody-${section.id}`,
-        harmonicPlan,
+      return buildMelodyForSection(
+        section,
+        intent,
+        track.channel,
+        token,
+        track.octave,
+        track.densityMultiplier,
+        harmonicPlan
       );
-      return notesToGenNotes(phrasesToNotes(phrases), track.channel, `${token}:melody-${section.id}`);
     }
     case 'texture':
       return notesToGenNotes(
@@ -351,17 +348,15 @@ function generateNotesForRole(
       );
     case 'fx':
       if (section.dominantRole === 'climax' || section.dominantRole === 'release') {
-        const motifIdx = Math.floor(section.index / 2) % intent.motifs.length;
-        const motifSeed = intent.motifs[motifIdx]?.seed ?? intent.seed;
-        const motif = buildMotifSignature(`melody-${section.id}-${motifSeed}`, 6);
-        const scaleRoot = intent.scale.length > 0 ? (intent.scale[0] ?? 0) : 0;
-        const basePitch = scaleRoot + 60;
-        const phrases = generateSectionPhrases(
-          section.type, section.length, motif, basePitch, track.octave + 1,
-          intent.scale, 0.3, `${token}:melody-${section.id}`,
-          harmonicPlan,
+        return buildMelodyForSection(
+          section,
+          intent,
+          track.channel,
+          token,
+          track.octave + 1,
+          0.3,
+          harmonicPlan
         );
-        return notesToGenNotes(phrasesToNotes(phrases), track.channel, `${token}:melody-${section.id}`);
       }
       return [];
     default:
