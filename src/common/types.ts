@@ -356,6 +356,8 @@ export interface MidiNoteEvent {
   durationTicks: number;
   velocity: number; // 1–127
   channel: number; // 0-indexed; 9 = drums
+  /** Performance articulation (Phase 2). Absent on legacy notes → treated as normal. */
+  articulation?: 'legato' | 'staccato' | 'tenuto' | 'accent' | 'ghost' | 'normal';
   /** Temporary migration compatibility for legacy fields (`midi`, `time`, `duration`). */
   [legacyField: string]: any;
 }
@@ -370,6 +372,7 @@ export interface MidiGenNote {
   time: number;
   duration: number;
   velocity: number;
+  articulation?: MidiNoteEvent['articulation'];
 }
 
 /** Per-pass memory for section-to-section variation (MidiGenerator post-pass). */
