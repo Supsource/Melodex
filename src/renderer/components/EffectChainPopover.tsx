@@ -20,7 +20,7 @@ function persistFxSlots(trackId: string): void {
   }));
 }
 
-const FX_TYPES: FxKind[] = ['reverb', 'delay', 'compressor', 'eq', 'distortion', 'chorus'];
+const FX_TYPES: FxKind[] = ['reverb', 'delay', 'compressor', 'eq', 'distortion', 'chorus', 'transient'];
 
 const FX_LABEL: Record<FxKind, string> = {
   reverb: 'Reverb',
@@ -28,7 +28,8 @@ const FX_LABEL: Record<FxKind, string> = {
   compressor: 'Compressor',
   eq: 'EQ',
   distortion: 'Distortion',
-  chorus: 'Chorus'
+  chorus: 'Chorus',
+  transient: 'Transient'
 };
 
 function MiniKnob({
@@ -135,6 +136,13 @@ function SlotEditor({
           <MiniKnob label="Rate" min={0.05} max={3} value={p.rate ?? 0.35} onChange={(v) => apply('rate', v)} />
           <MiniKnob label="Depth" min={0.0005} max={0.012} value={p.depth ?? 0.003} onChange={(v) => apply('depth', v)} />
           <MiniKnob label="Wet" min={0} max={1} value={p.wet ?? 0.35} onChange={(v) => apply('wet', v)} />
+        </div>
+      );
+    case 'transient':
+      return (
+        <div className="mt-1 grid grid-cols-2 gap-1">
+          <MiniKnob label="Attack" min={0} max={1} value={p.attack ?? 0.55} onChange={(v) => apply('attack', v)} />
+          <MiniKnob label="Sustain" min={0} max={1} value={p.sustain ?? 0.4} onChange={(v) => apply('sustain', v)} />
         </div>
       );
     default:
