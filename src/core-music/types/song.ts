@@ -93,6 +93,8 @@ export interface SongIntent {
     repetitionVsVariation?: number;
     dynamicArc?: 'lift_to_chorus' | 'flat' | 'crescendo';
   };
+  /** Phrase-level performance recipe (Phase 2). */
+  performancePlan?: import('./performance').PerformancePlan | undefined;
 }
 
 export interface PlanSectionSpec {
