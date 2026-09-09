@@ -78,14 +78,16 @@ function CompactMeter() {
           }
           const rms = Math.sqrt(s / buf.length);
           const db = rms > 0 ? 20 * Math.log10(rms) : -96;
-          const norm = Math.min(1, Math.max(0, (db + 50) / 50));
           const w = c.width;
           const h = c.height;
           ctx.clearRect(0, 0, w, h);
           ctx.fillStyle = 'rgba(0,0,0,0.45)';
           ctx.fillRect(0, 0, w, h);
-          ctx.fillStyle = db > -3 ? '#f87171' : db > -12 ? '#facc15' : '#4ade80';
-          ctx.fillRect(1, 1, Math.max(1, (w - 2) * norm), h - 2);
+          if (db > -48) {
+            const norm = Math.min(1, Math.max(0, (db + 50) / 50));
+            ctx.fillStyle = db > -3 ? '#f87171' : db > -12 ? '#facc15' : '#4ade80';
+            ctx.fillRect(1, 1, Math.max(1, (w - 2) * norm), h - 2);
+          }
         }
       }
       id = requestAnimationFrame(draw);
