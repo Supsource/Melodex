@@ -15,6 +15,7 @@ export interface PhraseNote {
   startBeat: number;
   duration: number;
   velocity: number;
+  articulation?: import('./performance').ArticulationType;
 }
 
 export interface Phrase {
