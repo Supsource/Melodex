@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 
 import { BlogCard } from "@/components/blog";
-import { Footer, StoreGhost, StorePill } from "@/components/landing";
+import { Footer, PageHero, StoreGhost, StorePill } from "@/components/landing";
 import { getAllBlogPosts } from "@/lib/blogs";
 
 export const metadata: Metadata = {
@@ -16,41 +16,25 @@ export default function BlogPage() {
 
   return (
     <>
-      <main className="flex-1">
-        <section className="bg-black px-6 pb-10 pt-32 text-center md:px-10 md:pb-12 md:pt-40">
-          <div className="mx-auto max-w-[720px]">
-            <p className="text-[14px] font-medium tracking-[-0.14px] text-white/55">
-              Stories
-            </p>
-            <h1
-              className="mt-3 font-medium tracking-tight text-white"
-              style={{
-                fontSize: "clamp(2.5rem, 7vw, 4rem)",
-                lineHeight: 1.16,
-              }}
-            >
-              Music, models, and the studio
-            </h1>
-            <p className="mx-auto mt-5 max-w-lg text-[18px] leading-[1.44] text-white/70">
-              How we&apos;re building Melodex Studio and Tansen.
-            </p>
-            <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
-              <StorePill href="/product" onDark>
-                Product
-              </StorePill>
-              <StoreGhost href="/changelogs" onDark>
-                What&apos;s new
-              </StoreGhost>
-            </div>
-          </div>
-        </section>
+      <main className="flex-1 bg-mdx-canvas">
+        <PageHero
+          kicker="Stories"
+          title="Music, models, and the studio"
+          description="How we're building Melodex Studio and Tansen."
+          actions={
+            <>
+              <StorePill href="/product">Product</StorePill>
+              <StoreGhost href="/changelogs">What&apos;s new</StoreGhost>
+            </>
+          }
+        />
 
-        <section className="bg-black px-4 pb-16 md:px-8 md:pb-24">
-          <div className="mx-auto max-w-[1440px]">
+        <section className="px-5 pb-16 md:px-6 md:pb-24">
+          <div className="mx-auto max-w-[1120px]">
             {featured ? (
               <BlogCard post={featured} index={0} featured />
             ) : (
-              <p className="rounded-[24px] bg-white/5 px-8 py-16 text-center text-[18px] text-white/60">
+              <p className="rounded-[4px] bg-mdx-surface px-8 py-16 text-center text-[15px] text-mdx-muted">
                 No stories yet.
               </p>
             )}
@@ -58,8 +42,8 @@ export default function BlogPage() {
         </section>
 
         {rest.length > 0 ? (
-          <section className="bg-[#f1f4f7] px-6 py-16 md:px-10 md:py-24">
-            <div className="mx-auto grid max-w-[1440px] gap-6 md:grid-cols-2">
+          <section className="px-5 pb-16 md:px-6 md:pb-24">
+            <div className="mx-auto grid max-w-[1120px] gap-3 md:grid-cols-2">
               {rest.map((post, index) => (
                 <BlogCard key={post.slug} post={post} index={index + 1} />
               ))}
