@@ -6,7 +6,8 @@ import { buildFullSongHarmonicPlan } from '../harmony/HarmonicArchitect';
 import { interpretNaturalLanguage, applyPatchToIntent } from '../patch/PatchEngine';
 import { buildArrangementPlan, getActiveTracksForSection } from '../arrangement/ArrangementEngine';
 import { createGenToken } from '../prng';
-import { applySectionHumanization } from '../humanization/Microtiming';
+import { applyPerformancePlan } from '../performance/applyPerformancePlan';
+import { ensureCompositionBrains } from '../song-brain/ensureCompositionBrains';
 import { generateDrumTrack } from '../rhythm/GrooveEngine';
 import { generateBassLine } from '../generator/BassLine';
 import { generateChordVoicing, type ChordVoicingOptions, type ChordVoicingStyle } from '../generator/ChordVoicer';
@@ -77,6 +78,7 @@ function resolveIntentSection(
 /** Generate MIDI clips for an existing project track/section using the core-music pipeline. */
 export function generateClipsForProjectTrack(params: GenerateClipsForProjectTrackParams): GenClip[] {
   const token = createGenToken(String(params.seed ?? `${params.track.id}:${params.section.id}`));
+  ensureCompositionBrains(params.intent);
   const ctx = params.contextualInput;
   const workingIntent = ctx ? cloneIntentForContext(params.intent, ctx) : params.intent;
   const intentSection = resolveIntentSection(workingIntent, params.section);
@@ -139,20 +141,16 @@ export function generateClipsForProjectTrack(params: GenerateClipsForProjectTrac
     return [];
   }
 
-  const humanized = applySectionHumanization(
-    notes,
-    generationSection.energy,
-    generationSection.startBar,
-    `${token}:human-${generationSection.id}-${params.track.id}`,
-    params.intent.genre,
+  const humanized = applyPerformancePlan(notes, {
+    genre: params.intent.genre,
     role,
-  );
-  notes = notes.map((note, index) => ({
-    ...note,
-    startBeat: humanized[index]?.startBeat ?? note.startBeat,
-    duration: humanized[index]?.duration ?? note.duration,
-    velocity: humanized[index]?.velocity ?? note.velocity,
-  }));
+    energy: generationSection.energy,
+    seed: `${token}:human-${generationSection.id}-${params.track.id}`,
+    sectionType: generationSection.type,
+    trackId: params.track.id,
+    ...(params.intent.performancePlan ? { plan: params.intent.performancePlan } : {}),
+  });
+  notes = humanized;
 
   const offsetNotes = notes.map((note) => ({
     ...note,
@@ -225,7 +223,7 @@ export function generateSongFromParams(params: GenerateSongParams) {
   };
 }
 
-function notesToGenNotes(notes: { pitch: number; startBeat: number; duration: number; velocity: number }[], channel: number, token: string): GenNote[] {
+function notesToGenNotes(notes: { pitch: number; startBeat: number; duration: number; velocity: number; articulation?: GenNote['articulation'] }[], channel: number, token: string): GenNote[] {
   return notes.map((n, i) => ({
     pitch: n.pitch,
     startBeat: n.startBeat,
@@ -233,6 +231,7 @@ function notesToGenNotes(notes: { pitch: number; startBeat: number; duration: nu
     velocity: n.velocity,
     channel,
     id: `${token}-note-${i}`,
+    ...(n.articulation && n.articulation !== 'normal' ? { articulation: n.articulation } : {}),
   }));
 }
 
@@ -242,6 +241,7 @@ function notesToGenNotes(notes: { pitch: number; startBeat: number; duration: nu
  */
 export function generateTrackRange(params: GenerateTrackRangeParams): GenClip[] {
   const { intent, trackId, startBar, lengthBars, seed } = params;
+  ensureCompositionBrains(intent);
   const token = createGenToken((seed ?? intent.seed).toString());
   const harmonicPlans = buildFullSongHarmonicPlan(intent, token);
   const arrangementPlan = buildArrangementPlan(intent, token);
@@ -264,17 +264,15 @@ export function generateTrackRange(params: GenerateTrackRangeParams): GenClip[] 
     let notes = generateNotesForRole(track.role, section, intent, harmonicPlan, track, token);
 
     if (notes.length > 0) {
-      const humanized = applySectionHumanization(
-        notes, section.energy, section.startBar,
-        `${token}:human-${section.id}-${track.id}`,
-        intent.genre, track.role,
-      );
-      notes = notes.map((n, i) => ({
-        ...n,
-        startBeat: humanized[i]?.startBeat ?? n.startBeat,
-        duration: humanized[i]?.duration ?? n.duration,
-        velocity: humanized[i]?.velocity ?? n.velocity,
-      }));
+      notes = applyPerformancePlan(notes, {
+        genre: intent.genre,
+        role: track.role,
+        energy: section.energy,
+        seed: `${token}:human-${section.id}-${track.id}`,
+        sectionType: section.type,
+        trackId: track.id,
+        ...(intent.performancePlan ? { plan: intent.performancePlan } : {}),
+      });
     }
 
     const offsetNotes = notes.map((n) => ({
@@ -307,11 +305,30 @@ function generateNotesForRole(
   voicingOptions?: ChordVoicingOptions
 ): GenNote[] {
   switch (role) {
-    case 'rhythm':
+    case 'rhythm': {
+      const groovePlan = intent.rhythmPlan?.sectionGrooves.find(
+        (g) => g.sectionId === section.id || g.sectionType === section.type
+      );
       return notesToGenNotes(
-        generateDrumTrack(section.length, section.type, section.energy, intent.genre, `${token}:drums-${section.id}`),
+        groovePlan
+          ? generateDrumTrack(
+              section.length,
+              section.type,
+              section.energy,
+              intent.genre,
+              `${token}:drums-${section.id}`,
+              groovePlan
+            )
+          : generateDrumTrack(
+              section.length,
+              section.type,
+              section.energy,
+              intent.genre,
+              `${token}:drums-${section.id}`
+            ),
         track.channel, `${token}:drums-${section.id}`
       );
+    }
     case 'bass':
       return notesToGenNotes(
         generateBassLine(section.length, section.energy, harmonicPlan, intent, `${token}:bass-${section.id}`),
