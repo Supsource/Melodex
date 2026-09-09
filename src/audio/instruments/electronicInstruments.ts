@@ -78,7 +78,7 @@ export class SubBass808Synthesizer implements SynthesizedInstrument {
   noteOn(midi: number, velocity: number, time: number): void {
     const voice = this.getVoice(midi);
     const freq = Tone.Frequency(midi, 'midi').toFrequency();
-    voice.synth.triggerAttackRelease(freq, '2n', time, velocity * 0.9);
+    voice.synth.triggerAttack(freq, time, velocity * 0.9);
     voice.activeNotes.add(midi);
   }
 
@@ -148,7 +148,7 @@ export class SynthLeadSynthesizer implements SynthesizedInstrument {
   noteOn(midi: number, velocity: number, time: number): void {
     const voice = this.getVoice(midi);
     const freq = Tone.Frequency(midi, 'midi').toFrequency();
-    voice.synth.triggerAttackRelease(freq, '8n', time, velocity * 0.7);
+    voice.synth.triggerAttack(freq, time, velocity * 0.7);
     voice.activeNotes.add(midi);
   }
 
@@ -213,7 +213,7 @@ export class SupersawLeadSynthesizer implements SynthesizedInstrument {
   noteOn(midi: number, velocity: number, time: number): void {
     const voice = this.getVoice(midi);
     const freq = Tone.Frequency(midi, 'midi').toFrequency();
-    voice.synth.triggerAttackRelease(freq, '4n', time, velocity * 0.65);
+    voice.synth.triggerAttack(freq, time, velocity * 0.65);
     voice.activeNotes.add(midi);
   }
 
@@ -280,7 +280,7 @@ export class SynthPadSynthesizer implements SynthesizedInstrument {
   noteOn(midi: number, velocity: number, time: number): void {
     const voice = this.getVoice(midi);
     const freq = Tone.Frequency(midi, 'midi').toFrequency();
-    voice.synth.triggerAttackRelease(freq, '2n', time, velocity * 0.5);
+    voice.synth.triggerAttack(freq, time, velocity * 0.5);
     voice.activeNotes.add(midi);
   }
 
@@ -344,7 +344,7 @@ export class PluckySynthesizer implements SynthesizedInstrument {
   noteOn(midi: number, velocity: number, time: number): void {
     const voice = this.getVoice(midi);
     const freq = Tone.Frequency(midi, 'midi').toFrequency();
-    voice.synth.triggerAttackRelease(freq, '16n', time, velocity * 0.8);
+    voice.synth.triggerAttack(freq, time, velocity * 0.8);
     voice.activeNotes.add(midi);
   }
 
@@ -407,7 +407,7 @@ export class WarmPadSynthesizer implements SynthesizedInstrument {
   noteOn(midi: number, velocity: number, time: number): void {
     const voice = this.getVoice(midi);
     const freq = Tone.Frequency(midi, 'midi').toFrequency();
-    voice.synth.triggerAttackRelease(freq, '2n', time, velocity * 0.45);
+    voice.synth.triggerAttack(freq, time, velocity * 0.45);
     voice.activeNotes.add(midi);
   }
 
@@ -492,7 +492,7 @@ export class FutureBassSynthesizer implements SynthesizedInstrument {
   noteOn(midi: number, velocity: number, time: number): void {
     const voice = this.getVoice(midi);
     const freq = Tone.Frequency(midi, 'midi').toFrequency();
-    voice.synth.triggerAttackRelease(freq, '4n', time, velocity * 0.75);
+    voice.synth.triggerAttack(freq, time, velocity * 0.75);
     voice.activeNotes.add(midi);
   }
 
@@ -538,10 +538,10 @@ export class ElectricPianoSynthesizer implements SynthesizedInstrument {
     const synth = new Tone.Synth({
       oscillator: { type: 'triangle' },
       envelope: {
-        attack: 0.001,
+        attack: 0.012,
         decay: 0.3,
         sustain: 0.4,
-        release: 0.5
+        release: 0.45
       }
     }).connect(gain);
 
@@ -560,7 +560,7 @@ export class ElectricPianoSynthesizer implements SynthesizedInstrument {
   noteOn(midi: number, velocity: number, time: number): void {
     const voice = this.getVoice(midi);
     const freq = Tone.Frequency(midi, 'midi').toFrequency();
-    voice.synth.triggerAttackRelease(freq, '4n', time, velocity * 0.7);
+    voice.synth.triggerAttack(freq, time, velocity * 0.7);
     voice.activeNotes.add(midi);
   }
 

@@ -25,6 +25,10 @@ const envPath = app.isPackaged
 
 dotenv.config({ path: envPath });
 
+// Chromium audio callback size. 512 frames @ 48 kHz ≈ 10.7 ms — tight DAW default.
+// Must be set before app.whenReady().
+app.commandLine.appendSwitch('audio-buffer-size', '512');
+
 console.log('Control API:', runtimeControlApiUrl());
 console.log('Gemini key loaded:', !!process.env.GEMINI_API_KEY);
 console.log('OpenAI/Experiential key loaded:', !!(process.env.EXPLABS_API_KEY || process.env.OPENAI_API_KEY));

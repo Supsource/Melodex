@@ -150,17 +150,66 @@ function regionKey(region: LoadedRegion): string {
   return `${region.trigger}:${region.rootMidi}:${region.lovel}:${region.hivel}`;
 }
 
+interface SampledSynthOptions {
+  /** Drum one-shots must not be pitch-shifted — GM extras (toms, rides, perc) alias and crackle. */
+  oneshot: boolean;
+  maxVoices: number;
+  outputGain: number;
+}
+
 class SampledSynth implements SynthesizedInstrument {
   private output: GainNode;
   private active = new Map<number, Array<{ source: AudioBufferSourceNode; gain: GainNode }>>();
   private rrCursor = new Map<string, number>();
+  private readonly oneshot: boolean;
+  private readonly maxVoices: number;
 
   constructor(
     private readonly context: BaseAudioContext,
-    private readonly regions: LoadedRegion[]
+    private readonly regions: LoadedRegion[],
+    options: SampledSynthOptions
   ) {
+    this.oneshot = options.oneshot;
+    this.maxVoices = Math.max(4, options.maxVoices);
     this.output = context.createGain();
-    this.output.gain.value = 1;
+    this.output.gain.value = options.outputGain;
+  }
+
+  private voiceCount(): number {
+    let n = 0;
+    for (const voices of this.active.values()) n += voices.length;
+    return n;
+  }
+
+  private fadeStop(
+    voice: { source: AudioBufferSourceNode; gain: GainNode },
+    time: number,
+    fade = 0.01
+  ): void {
+    const t = Math.max(this.context.currentTime + 0.001, time);
+    try {
+      voice.gain.gain.cancelScheduledValues(t);
+      voice.gain.gain.setValueAtTime(Math.max(0.0001, voice.gain.gain.value), t);
+      voice.gain.gain.exponentialRampToValueAtTime(0.0001, t + fade);
+      voice.source.stop(t + fade + 0.01);
+    } catch {
+      /* already stopped */
+    }
+  }
+
+  private stealVoices(keep: number, time: number): void {
+    while (this.voiceCount() > keep) {
+      const oldestMidi = this.active.keys().next().value;
+      if (oldestMidi === undefined) return;
+      const stack = this.active.get(oldestMidi);
+      if (!stack?.length) {
+        this.active.delete(oldestMidi);
+        continue;
+      }
+      const oldest = stack.shift();
+      if (oldest) this.fadeStop(oldest, time, 0.008);
+      if (!stack.length) this.active.delete(oldestMidi);
+    }
   }
 
   private pickRegion(midi: number, midiVel: number, trigger: SampleTrigger): LoadedRegion | null {
@@ -191,12 +240,24 @@ class SampledSynth implements SynthesizedInstrument {
 
   private startRegion(region: LoadedRegion, midi: number, unitVel: number, time: number, attackMs: number): void {
     const startAt = Math.max(this.context.currentTime + 0.002, Number.isFinite(time) ? time : this.context.currentTime);
+    if (this.oneshot) {
+      const prev = this.active.get(midi);
+      if (prev) {
+        for (const voice of prev) this.fadeStop(voice, startAt, 0.006);
+        this.active.delete(midi);
+      }
+    }
+    this.stealVoices(this.maxVoices - 1, startAt);
+
     const source = this.context.createBufferSource();
     source.buffer = region.buffer;
-    source.playbackRate.value = Math.pow(2, (midi - region.rootMidi) / 12);
+    const semitones = midi - region.rootMidi;
+    const limited = this.oneshot ? 0 : Math.max(-12, Math.min(12, semitones));
+    source.playbackRate.value = Math.pow(2, limited / 12);
     const gain = this.context.createGain();
-    gain.gain.setValueAtTime(0.0001, startAt);
-    gain.gain.exponentialRampToValueAtTime(Math.max(0.02, unitVel), startAt + attackMs);
+    const peak = this.oneshot ? Math.min(0.72, unitVel) : unitVel;
+    gain.gain.setValueAtTime(0, startAt);
+    gain.gain.linearRampToValueAtTime(Math.max(0.02, peak), startAt + Math.max(0.002, attackMs));
     source.connect(gain);
     gain.connect(this.output);
     source.start(startAt);
@@ -218,23 +279,27 @@ class SampledSynth implements SynthesizedInstrument {
     const unitVel = Math.max(0.05, Math.min(1, midiVel / 127));
     const region = this.pickRegion(midi, midiVel, 'attack');
     if (!region) return;
-    this.startRegion(region, midi, unitVel, time, 0.008);
+    this.startRegion(region, midi, unitVel, time, this.oneshot ? 0.003 : 0.006);
   }
 
   noteOff(midi: number, time: number): void {
-    const voices = this.active.get(midi);
-    const releaseAt = Math.max(this.context.currentTime + 0.002, Number.isFinite(time) ? time : this.context.currentTime);
-    const releaseRegion = this.pickRegion(midi, 64, 'release');
-    if (releaseRegion) {
-      this.startRegion(releaseRegion, midi, 0.22, releaseAt, 0.004);
+    if (this.oneshot) {
+      return;
     }
+    const voices = this.active.get(midi);
     if (!voices?.length) return;
+    const releaseAt = Math.max(this.context.currentTime + 0.002, Number.isFinite(time) ? time : this.context.currentTime);
+    const fade = 0.22;
     for (const voice of voices) {
-      voice.gain.gain.cancelScheduledValues(releaseAt);
-      voice.gain.gain.setValueAtTime(Math.max(0.0001, voice.gain.gain.value), releaseAt);
-      voice.gain.gain.exponentialRampToValueAtTime(0.0001, releaseAt + (releaseRegion ? 0.08 : 0.18));
       try {
-        voice.source.stop(releaseAt + (releaseRegion ? 0.1 : 0.2));
+        const param = voice.gain.gain;
+        if (typeof param.cancelAndHoldAtTime === 'function') {
+          param.cancelAndHoldAtTime(releaseAt);
+        } else {
+          param.cancelScheduledValues(releaseAt);
+        }
+        param.exponentialRampToValueAtTime(0.0001, releaseAt + fade);
+        voice.source.stop(releaseAt + fade + 0.03);
       } catch {
         /* already stopped */
       }
@@ -269,5 +334,10 @@ export async function tryCreateSampledInstrument(
   if (!paletteId) return null;
   const regions = await loadRegions(context, paletteId);
   if (regions.length === 0) return null;
-  return new SampledSynth(context, regions);
+  const oneshot = paletteId.startsWith('kit_') || paletteId.includes('drum');
+  return new SampledSynth(context, regions, {
+    oneshot,
+    maxVoices: oneshot ? 10 : 24,
+    outputGain: oneshot ? 0.5 : 0.85
+  });
 }

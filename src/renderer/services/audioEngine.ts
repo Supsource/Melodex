@@ -33,7 +33,6 @@ import { transportPositionToBars } from '@common/timeCoordinates';
 import { buildVoiceMap, disposeVoice, prepareVoiceInstrument, triggerVoiceAttack, triggerVoiceRelease, wireVoicesToMasterBus, type TrackVoice } from './audioGraph';
 import { connectTrackSends } from '../audio/mixerGraph';
 import { sampleAutomationLane, ticksToSeconds, volumeUnitToGain, filterUnitToHz } from '../../common/automation';
-import { duckingGainAt } from '../../common/sidechain';
 import { PPQ } from '@common/types';
 import { getDesktopApi } from '../lib/ipc';
 import { isNeuralDrumTrack, renderDrumStemBuffer, startDrumStemSource } from '../../services/neuralRender/drumStem';
@@ -231,16 +230,8 @@ class AudioEngine {
     }
   }
 
-  private startTransportWatchdog(tag: string): void {
+  private startTransportWatchdog(_tag: string): void {
     this.stopTransportWatchdog();
-    this.transportWatchdogId = window.setInterval(() => {
-      console.log('[AudioEngine][TransportWatchdog]', {
-        tag,
-        state: this.transport.state,
-        position: this.transport.position,
-        seconds: this.transport.seconds
-      });
-    }, 250);
   }
 
   private stopTransportWatchdog(): void {
@@ -446,7 +437,7 @@ class AudioEngine {
     });
     const gainNode = new Tone.Gain(finalGain);
     player.connect(gainNode);
-    gainNode.toDestination();
+    gainNode.connect(getMasterBus().input);
 
     const clip = track.midiData?.clips?.[0] ?? track.clips?.[0];
     if (clip) {
@@ -507,7 +498,7 @@ class AudioEngine {
       const clipGain = clip.gainDb != null ? dbToGain(clip.gainDb) : 1;
       const gainNode = new Tone.Gain(finalGain * clipGain);
       player.connect(gainNode);
-      gainNode.toDestination();
+      gainNode.connect(getMasterBus().input);
 
       const offsetSec = Math.max(0, clip.audioOffsetSec ?? 0);
       const durationSec =
@@ -849,8 +840,9 @@ class AudioEngine {
     });
 
     try {
+      const context = getNativeAudioContext();
       await Tone.start();
-      const context = await resumeNativeAudioContext();
+      await resumeNativeAudioContext();
       const { preloadImpulseLibrary } = await import('../audio/impulseLibrary');
       preloadImpulseLibrary(context);
 
@@ -1361,7 +1353,7 @@ class AudioEngine {
         continue;
       }
       const routeGain = this.calculateTrackGain(track, project);
-      const linear = clamp(dbToGain(track.volume), 0.05, 2.0);
+      const linear = clamp(dbToGain(track.volume), 0.05, 1.0);
       // voiceGain handles the full volume: mute/solo gate * dB-to-linear
       voice.voiceGain.gain.value = routeGain * linear;
       // velocityScale stays at 1.0 — volume is handled by the gain node
@@ -1441,12 +1433,27 @@ class AudioEngine {
         hits.push({ timeSeconds: barsToSeconds(windowed.attackBars, project.bpm) });
       }
     }
-    for (let tick = 0; tick <= endTick; tick += step) {
-      const when = ticksToSeconds(tick, project.bpm);
-      const gain = duckingGainAt(when, hits, route);
+    const duck = destVoice.sidechainGain;
+    duck.gain.value = 1;
+    const attackSec = Math.max(0.008, route.attackMs / 1000);
+    const releaseSec = Math.max(0.05, route.releaseMs / 1000);
+    const ducked = Math.max(0.12, 1 - route.depth);
+    for (const hit of hits) {
       const id = this.transport.schedule((time) => {
-        destVoice.sidechainGain?.gain.setValueAtTime(gain, time);
-      }, when);
+        const param = duck.gain;
+        try {
+          if (typeof param.cancelAndHoldAtTime === 'function') {
+            param.cancelAndHoldAtTime(time);
+          } else {
+            param.cancelScheduledValues(time);
+            param.setValueAtTime(param.value, time);
+          }
+        } catch {
+          param.cancelScheduledValues(time);
+        }
+        param.linearRampToValueAtTime(ducked, time + attackSec);
+        param.setTargetAtTime(1, time + attackSec, releaseSec / 3);
+      }, hit.timeSeconds);
       this.scheduledEventIds.push(id);
     }
   }

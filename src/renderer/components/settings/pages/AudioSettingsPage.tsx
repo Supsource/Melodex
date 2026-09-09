@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 
-import { peekNativeAudioContext } from '../../../../audio/engine/audioContext';
+import { getAudioClockInfo, peekNativeAudioContext } from '../../../../audio/engine/audioContext';
 import { useAppStore } from '@/hooks/useAppStore';
 import { SettingsRow, SettingsSection } from '../SettingsSection';
 
@@ -19,17 +19,22 @@ export function AudioSettingsPage() {
     }
     setCtxState(ctx.state);
     setSampleRate(`${ctx.sampleRate.toFixed(0)} Hz`);
-    const base = typeof ctx.baseLatency === 'number' ? ctx.baseLatency : null;
-    const output = typeof ctx.outputLatency === 'number' ? ctx.outputLatency : null;
-    const ms = ((output ?? base ?? 0) * 1000).toFixed(1);
-    setLatency(base !== null || output !== null ? `${ms} ms` : '—');
+    const info = getAudioClockInfo(ctx);
+    if (!info) {
+      setLatency('—');
+    } else if (info.engineMs != null && info.deviceMs != null && info.deviceMs > 80) {
+      setLatency(`${info.engineMs.toFixed(1)} ms engine · ${info.deviceMs.toFixed(0)} ms device`);
+    } else {
+      const ms = info.engineMs ?? info.deviceMs;
+      setLatency(ms != null ? `${ms.toFixed(1)} ms` : '—');
+    }
   }, [engineMode]);
 
   return (
     <SettingsSection
       overline="Audio"
       title="Engine status"
-      description="Read-only. Device, buffer size, and sample-rate selection are not available in this build."
+      description="Engine buffer vs output device. Wireless headphones add hundreds of milliseconds that the engine cannot remove."
     >
       <SettingsRow label="Context">
         <span className="font-mono text-[11px] tabular-nums text-white/70">{ctxState}</span>

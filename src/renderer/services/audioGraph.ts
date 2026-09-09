@@ -71,7 +71,7 @@ function createTrackVoice(
   panNode.pan.value = clamp(track.pan, -1, 1);
 
   const voiceGain = audioContext.createGain();
-  const trackLinearGain = clamp(dbToGain(track.volume), 0.05, 2.0);
+  const trackLinearGain = clamp(dbToGain(track.volume), 0.05, 1.0);
   voiceGain.gain.value = trackLinearGain;
 
   // Phase 1: hydrate persisted insert-FX slots from the project. Legacy projects

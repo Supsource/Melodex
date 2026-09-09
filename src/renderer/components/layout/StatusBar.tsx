@@ -1,18 +1,29 @@
 import { useEffect, useMemo, useState } from 'react';
 
-import { peekNativeAudioContext } from '../../../audio/engine/audioContext';
+import { getAudioClockInfo, peekNativeAudioContext } from '../../../audio/engine/audioContext';
 import { formatBbt } from '@common/timeCoordinates';
 import { projectBeatsPerBar } from '@/components/timeline/timelineMath';
 import { useAppStore } from '@/hooks/useAppStore';
 import { audioEngine } from '@/services/audioEngine';
 
-function readOutputLatencyMs(ctx: AudioContext): string | null {
-  const base = typeof ctx.baseLatency === 'number' ? ctx.baseLatency : null;
-  const output = typeof ctx.outputLatency === 'number' ? ctx.outputLatency : null;
-  if (base === null && output === null) {
-    return null;
+function readLatencyLabel(ctx: AudioContext): { text: string; title: string } {
+  const info = getAudioClockInfo(ctx);
+  if (!info) {
+    return { text: '—', title: '' };
   }
-  return `${((output ?? base ?? 0) * 1000).toFixed(1)} ms`;
+  const engine = info.engineMs;
+  const device = info.deviceMs;
+  if (engine != null && device != null && device > 80 && device > engine + 30) {
+    return {
+      text: `${engine.toFixed(0)} ms`,
+      title: `Engine buffer ${engine.toFixed(1)} ms. Output device is ${device.toFixed(0)} ms (Bluetooth/wireless). Use wired output for tight monitoring.`
+    };
+  }
+  const ms = engine ?? device;
+  return {
+    text: ms != null ? `${ms.toFixed(1)} ms` : '—',
+    title: 'Engine audio buffer (not piano-roll edit delay)'
+  };
 }
 
 export function StatusBar() {
@@ -24,6 +35,7 @@ export function StatusBar() {
   const [livePlayhead, setLivePlayhead] = useState(currentPlayhead);
   const [sampleRateLabel, setSampleRateLabel] = useState('—');
   const [latencyLabel, setLatencyLabel] = useState('—');
+  const [latencyTitle, setLatencyTitle] = useState('Engine audio buffer');
 
   const beatsPerBar = useMemo(() => projectBeatsPerBar(currentProject), [currentProject]);
 
@@ -37,10 +49,13 @@ export function StatusBar() {
       if (!ctx) {
         setSampleRateLabel('—');
         setLatencyLabel('—');
+        setLatencyTitle('');
         return;
       }
       setSampleRateLabel(`${(ctx.sampleRate / 1000).toFixed(1)} kHz`);
-      setLatencyLabel(readOutputLatencyMs(ctx) ?? '—');
+      const latency = readLatencyLabel(ctx);
+      setLatencyLabel(latency.text);
+      setLatencyTitle(latency.title);
     };
     sync();
     const id = window.setInterval(sync, 2000);
@@ -73,7 +88,7 @@ export function StatusBar() {
       </div>
       <div className="flex shrink-0 items-center gap-3 font-mono tabular-nums">
         <span>{sampleRateLabel}</span>
-        <span title="Audio output buffer (hardware), not piano-roll edit delay">{latencyLabel}</span>
+        <span title={latencyTitle || undefined}>{latencyLabel}</span>
         <span className="text-white/45">MIDI In/Out</span>
         {appInfo?.version ? <span className="text-white/35">v{appInfo.version}</span> : null}
       </div>
