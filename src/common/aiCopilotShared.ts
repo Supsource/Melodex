@@ -155,7 +155,7 @@ export const DAW_TOOLS: DawToolDefinition[] = [
         trackId: { type: 'string' },
         effect: {
           type: 'string',
-          enum: ['reverb', 'delay', 'compressor', 'eq', 'distortion', 'chorus']
+          enum: ['reverb', 'delay', 'compressor', 'eq', 'distortion', 'chorus', 'transient']
         },
         params: { type: 'object' }
       },
@@ -365,6 +365,60 @@ export const DAW_TOOLS: DawToolDefinition[] = [
       },
       required: ['layer']
     }
+  },
+  {
+    name: 'mix.analyze',
+    description:
+      'Analyze the current mix for masking (kick vs bass), missing insert FX, and gain staging. Does not change the project.',
+    input_schema: {
+      type: 'object',
+      properties: {}
+    }
+  },
+  {
+    name: 'mix.apply',
+    description:
+      'Run Mix Brain: stage volumes, add genre EQ/compressors/transient shaping, aux sends, and kick→bass sidechain.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        intent: {
+          type: 'string',
+          enum: ['default', 'punchier', 'cleaner', 'bigger_drums', 'more_space']
+        }
+      }
+    }
+  },
+  {
+    name: 'mix.matchReference',
+    description:
+      'Apply Mix Brain plus the per-genre master reference (target LUFS, spectral balance, vibe IR on the master bus).',
+    input_schema: {
+      type: 'object',
+      properties: {
+        genre: { type: 'string', description: 'lofi, hiphop, pop, edm, cinematic, ambient, jazz, rock' }
+      }
+    }
+  },
+  {
+    name: 'neural.enhanceDrums',
+    description:
+      'Play drum tracks as a MIDI-conditioned neural stem instead of GM/sample hits. Piano roll MIDI stays editable.',
+    input_schema: {
+      type: 'object',
+      properties: {}
+    }
+  },
+  {
+    name: 'neural.enhance',
+    description:
+      'Polish the mix (genre pack + Mix Brain + master vibe) and switch drum tracks to the neural stem renderer.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        genre: { type: 'string', description: 'lofi, hiphop, pop, edm, cinematic, ambient, jazz, rock' }
+      }
+    }
   }
 ];
 
@@ -374,11 +428,13 @@ Use the provided tools to change the project (tracks, tempo, key, MIDI, mix, exp
 Prefer calling tools instead of only describing what you would do.
 
 Musical workflow:
-- For full beats or songs: setTempo / setKey if the user specified them, createTrack for drums/bass/chords/melody as needed, then generateMIDI per track for concrete musical material.
+- For full beats or songs: setTempo / setKey if the user specified them, createTrack for drums/bass/chords/melody as needed, then generateMIDI per track for concrete musical material. New generates already apply Mix Brain and neural drum stems.
 - For surgical edits (move/resize/delete clips, transpose notes, adjust mix): use the clip and note tools directly.
 - For re-generating a specific section or track: prefer regenerateTrackLayer or regenerateRange over generateMIDI — it preserves unaffected content.
 - regenerateTrackLayer is best when the user says "redo the bass" / "new drums" / "different lead".
 - Use setTrackMix for volume/pan/mute/solo adjustments.
+- Use mix.analyze / mix.apply / mix.matchReference when the user asks to mix, glue, or match a genre loudness/vibe.
+- Use neural.enhance after creating a beat so drums render as a neural stem and Mix Brain is applied. Use neural.enhanceDrums to switch only drums.
 - Use editClipNotes for transpose, quantize, or removing notes in a range.
 - Use replaceClipNotes to rewrite notes on ONE clip. You MUST pass that clip's clipId and trackId. Never pick a clip by display name.
 - If ATTACHED MUSICAL OBJECTS lists a timeline clip, all clip edits MUST use that clipId and trackId. Never resolve attached project clips by display name or fuzzy matching. lastAffectedTracks names do not override attached ids.

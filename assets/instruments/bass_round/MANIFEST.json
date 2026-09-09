@@ -1,0 +1,59 @@
+{
+  "version": 2,
+  "id": "bass_round",
+  "label": "Electric bass (tonejs-instruments)",
+  "license": "MIT",
+  "attribution": "Neil Brosowsky — tonejs-instruments",
+  "samples": [
+    {
+      "file": "bass-electric_E1.wav",
+      "rootMidi": 28,
+      "lovel": 1,
+      "hivel": 127,
+      "trigger": "attack",
+      "bytes": 1653806,
+      "sha256_12": "77d13be3fc71",
+      "source": "download"
+    },
+    {
+      "file": "bass-electric_G1.wav",
+      "rootMidi": 31,
+      "lovel": 1,
+      "hivel": 127,
+      "trigger": "attack",
+      "bytes": 1571118,
+      "sha256_12": "f2c873edba3e",
+      "source": "download"
+    },
+    {
+      "file": "bass-electric_E2.wav",
+      "rootMidi": 40,
+      "lovel": 1,
+      "hivel": 127,
+      "trigger": "attack",
+      "bytes": 1157678,
+      "sha256_12": "41a6454a4bc3",
+      "source": "download"
+    },
+    {
+      "file": "bass-electric_G2.wav",
+      "rootMidi": 43,
+      "lovel": 1,
+      "hivel": 127,
+      "trigger": "attack",
+      "bytes": 1157678,
+      "sha256_12": "006f2b388048",
+      "source": "download"
+    },
+    {
+      "file": "bass-electric_E3.wav",
+      "rootMidi": 52,
+      "lovel": 1,
+      "hivel": 127,
+      "trigger": "attack",
+      "bytes": 909614,
+      "sha256_12": "a3a48e7dd986",
+      "source": "download"
+    }
+  ]
+}

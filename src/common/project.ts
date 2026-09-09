@@ -10,10 +10,11 @@ import type {
   TrackType
 } from './types';
 
-/** Legacy projects may have clips only on `track.clips`; once `midiData.clips` exists it is canonical. */
+/** Legacy projects may have clips only on `track.clips`; once `midiData.clips` is non-empty it is canonical. */
 export function getPrimaryClipsUnmerged(track: Pick<Track, 'clips' | 'midiData'>): Clip[] {
-  if (track.midiData?.clips) {
-    return track.midiData.clips;
+  const midiClips = track.midiData?.clips;
+  if (midiClips && midiClips.length > 0) {
+    return midiClips;
   }
   return track.clips ?? [];
 }

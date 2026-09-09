@@ -1,0 +1,69 @@
+{
+  "version": 2,
+  "id": "string_ensemble",
+  "label": "String ensemble (cello + violin, tonejs-instruments)",
+  "license": "MIT",
+  "attribution": "Neil Brosowsky — tonejs-instruments",
+  "samples": [
+    {
+      "file": "cello_A2.wav",
+      "rootMidi": 45,
+      "lovel": 1,
+      "hivel": 127,
+      "trigger": "attack",
+      "bytes": 361666,
+      "sha256_12": "44372f87684e",
+      "source": "download"
+    },
+    {
+      "file": "cello_A3.wav",
+      "rootMidi": 57,
+      "lovel": 1,
+      "hivel": 127,
+      "trigger": "attack",
+      "bytes": 262844,
+      "sha256_12": "536c7cb2448c",
+      "source": "download"
+    },
+    {
+      "file": "cello_A4.wav",
+      "rootMidi": 69,
+      "lovel": 1,
+      "hivel": 127,
+      "trigger": "attack",
+      "bytes": 217406,
+      "sha256_12": "0adc09595ec7",
+      "source": "download"
+    },
+    {
+      "file": "violin_A3.wav",
+      "rootMidi": 57,
+      "lovel": 1,
+      "hivel": 127,
+      "trigger": "attack",
+      "bytes": 1432264,
+      "sha256_12": "a8e4e0661b94",
+      "source": "download"
+    },
+    {
+      "file": "violin_A4.wav",
+      "rootMidi": 69,
+      "lovel": 1,
+      "hivel": 127,
+      "trigger": "attack",
+      "bytes": 1244286,
+      "sha256_12": "de4a5371b7cf",
+      "source": "download"
+    },
+    {
+      "file": "violin_E5.wav",
+      "rootMidi": 76,
+      "lovel": 1,
+      "hivel": 127,
+      "trigger": "attack",
+      "bytes": 1182610,
+      "sha256_12": "5300ab49fcab",
+      "source": "download"
+    }
+  ]
+}

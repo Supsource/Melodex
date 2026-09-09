@@ -9,12 +9,10 @@ import {
   type AnyWorkletCapableContext
 } from './audioContext';
 import { getMasterBus, createMasterBus } from '../../renderer/audio/masterBus';
+import { DEFAULT_SOUNDBANK_ID, SOUND_BANKS, soundBankById } from './soundBanks';
 
 // @ts-ignore - Virtual module provided by plugin
 import bundledWorkletCode from 'bundled-worklet.js';
-
-const DEFAULT_SOUNDFONT_PATH = 'soundfonts/MuseScore_General.sf3';
-const DEFAULT_SOUNDBANK_ID = 'melodex-general-midi';
 const MIN_SCHEDULE_AHEAD_SECONDS = 0.001;
 const SOUNDFONT_LOAD_TIMEOUT_MS = 15_000;
 const WORKLET_PROCESSOR_NAME = 'melodex-soundfont-processor';
@@ -40,6 +38,8 @@ export interface SoundfontEngineInstrument {
   channel: number;
   programNumber: number;
   isPercussion: boolean;
+  soundBankId?: string;
+  bankOffset?: number;
 }
 
 interface PendingRequest {
@@ -64,6 +64,7 @@ interface SoundfontRuntime {
   readyPromise: Promise<void>;
   rejectReady: (reason?: unknown) => void;
   resolveReady: () => void;
+  loadedBankIds: Set<string>;
 }
 
 const runtimeCache = new WeakMap<BaseAudioContext, Promise<SoundfontRuntime>>();
@@ -282,33 +283,44 @@ function postEvent(runtime: SoundfontRuntime, type: string, payload: Record<stri
   });
 }
 
-async function loadSoundfontBytes(): Promise<ArrayBuffer> {
-  if (window.electron?.app.readAssetFile) {
-    const file = await window.electron.app.readAssetFile(DEFAULT_SOUNDFONT_PATH);
-    const soundBankBuffer = file.slice().buffer;
-    console.info('[SoundfontEngine] Loaded SoundFont from filesystem bridge', {
-      relativePath: DEFAULT_SOUNDFONT_PATH,
-      bytes: file.byteLength
+async function loadSoundBankBytes(relativePath: string, required: boolean): Promise<ArrayBuffer | null> {
+  try {
+    if (window.electron?.app.readAssetFile) {
+      const file = await window.electron.app.readAssetFile(relativePath);
+      if (!file?.byteLength) {
+        if (required) {
+          throw new Error(`SoundFont missing at ${relativePath}`);
+        }
+        return null;
+      }
+      console.info('[SoundfontEngine] Loaded SoundFont from filesystem bridge', {
+        relativePath,
+        bytes: file.byteLength
+      });
+      return file.slice().buffer;
+    }
+
+    const fetchPath = `/${relativePath}`;
+    const response = await fetch(fetchPath);
+    if (!response.ok) {
+      if (required) {
+        throw new Error(
+          `Unable to load ${relativePath} from ${fetchPath}. Add the soundfont to assets/soundfonts/.`
+        );
+      }
+      return null;
+    }
+    const soundBankBuffer = await response.arrayBuffer();
+    console.info('[SoundfontEngine] Loaded SoundFont via fetch fallback', {
+      fetchPath,
+      bytes: soundBankBuffer.byteLength
     });
-
     return soundBankBuffer;
+  } catch (error) {
+    if (required) throw error;
+    console.info('[SoundfontEngine] Optional sound bank skipped', { relativePath, error });
+    return null;
   }
-
-  const fetchPath = `/${DEFAULT_SOUNDFONT_PATH}`;
-  const response = await fetch(fetchPath);
-
-  if (!response.ok) {
-    throw new Error(
-      `Unable to load MuseScore_General.sf3 from ${fetchPath}. Add the soundfont to assets/soundfonts/.`
-    );
-  }
-
-  const soundBankBuffer = await response.arrayBuffer();
-  console.info('[SoundfontEngine] Loaded SoundFont via fetch fallback', {
-    fetchPath,
-    bytes: soundBankBuffer.byteLength
-  });
-  return soundBankBuffer;
 }
 
 function scheduledTime(context: BaseAudioContext, time: number): number {
@@ -317,6 +329,62 @@ function scheduledTime(context: BaseAudioContext, time: number): number {
 
 function midiVelocity(value: number): number {
   return Math.max(1, Math.min(127, Math.round(value * 127)));
+}
+
+const BANK_SELECT_MSB = 0;
+const BANK_SELECT_LSB = 32;
+
+function resolveLoadedBank(runtime: SoundfontRuntime, soundBankId?: string) {
+  if (soundBankId && runtime.loadedBankIds.has(soundBankId)) {
+    const spec = soundBankById(soundBankId);
+    if (spec) return spec;
+  }
+  return soundBankById(DEFAULT_SOUNDBANK_ID)!;
+}
+
+function configureSoundfontChannel(
+  runtime: SoundfontRuntime,
+  programNumber: number,
+  channel: number,
+  isPercussion: boolean,
+  soundBankId?: string
+): SoundfontEngineInstrument {
+  const bank = resolveLoadedBank(runtime, soundBankId);
+  const configured = runtime.configuredChannels.get(channel);
+  if (
+    configured &&
+    configured.programNumber === programNumber &&
+    configured.isPercussion === isPercussion &&
+    configured.soundBankId === bank.id
+  ) {
+    return configured;
+  }
+
+  const time = runtime.context.currentTime;
+  postEvent(runtime, 'setDrums', { channel, isPercussion, time });
+  if (!isPercussion) {
+    postEvent(runtime, 'controllerChange', { channel, controller: BANK_SELECT_MSB, value: bank.bankOffset, time });
+    postEvent(runtime, 'controllerChange', { channel, controller: BANK_SELECT_LSB, value: 0, time });
+    postEvent(runtime, 'programChange', { channel, programNumber, time });
+  }
+
+  const instrument: SoundfontEngineInstrument = {
+    channel,
+    programNumber,
+    isPercussion,
+    soundBankId: bank.id,
+    bankOffset: bank.bankOffset
+  };
+  runtime.configuredChannels.set(channel, instrument);
+  console.info('[SoundfontEngine] Instrument configured', {
+    instrumentId: `${programNumber}`,
+    channel,
+    programNumber,
+    isPercussion,
+    soundBankId: bank.id,
+    bankOffset: bank.bankOffset
+  });
+  return instrument;
 }
 
 export function disposeRuntimeForContext(context: BaseAudioContext): void {
@@ -384,7 +452,8 @@ function runtimeForContext(context: AnyWorkletCapableContext): Promise<Soundfont
       pendingRequests: new Map<string, PendingRequest>(),
       readyPromise,
       rejectReady,
-      resolveReady
+      resolveReady,
+      loadedBankIds: new Set<string>()
     };
 
     bindRuntimePort(runtime);
@@ -392,25 +461,33 @@ function runtimeForContext(context: AnyWorkletCapableContext): Promise<Soundfont
 
     await withTimeout(runtime.readyPromise, 'Initializing AudioWorklet processor');
 
-    const soundBankBuffer = await loadSoundfontBytes();
-    const bytes = soundBankBuffer.byteLength;
+    for (const bank of SOUND_BANKS) {
+      const required = bank.id === DEFAULT_SOUNDBANK_ID;
+      const soundBankBuffer = await loadSoundBankBytes(bank.relativePath, required);
+      if (!soundBankBuffer) continue;
+      const bytes = soundBankBuffer.byteLength;
+      await postRequest(
+        runtime,
+        'loadSoundBank',
+        {
+          bankOffset: bank.bankOffset,
+          soundBankBuffer,
+          soundBankId: bank.id
+        },
+        `Loading SoundFont ${bank.id}`,
+        [soundBankBuffer]
+      );
+      runtime.loadedBankIds.add(bank.id);
+      console.info('[SoundfontEngine] SoundFont loaded', {
+        soundBankId: bank.id,
+        bankOffset: bank.bankOffset,
+        bytes
+      });
+    }
 
-    await postRequest(
-      runtime,
-      'loadSoundBank',
-      {
-        bankOffset: 0,
-        soundBankBuffer,
-        soundBankId: DEFAULT_SOUNDBANK_ID
-      },
-      'Loading SoundFont',
-      [soundBankBuffer]
-    );
-
-    console.info('[SoundfontEngine] SoundFont loaded', {
-      soundBankId: DEFAULT_SOUNDBANK_ID,
-      bytes
-    });
+    if (!runtime.loadedBankIds.has(DEFAULT_SOUNDBANK_ID)) {
+      throw new Error(`Required sound bank ${DEFAULT_SOUNDBANK_ID} failed to load.`);
+    }
 
     return runtime;
   })();
@@ -447,6 +524,7 @@ class SoundfontEngine {
     options?: {
       channel?: number;
       isPercussion?: boolean;
+      soundBankId?: string;
     }
   ): Promise<SoundfontEngineInstrument> {
     const channel = options?.channel ?? 0;
@@ -454,49 +532,7 @@ class SoundfontEngine {
 
     try {
       const runtime = await this.getRuntimeForContext(context);
-      const configured = runtime.configuredChannels.get(channel);
-
-      if (
-        !configured ||
-        configured.programNumber !== programNumber ||
-        configured.isPercussion !== isPercussion
-      ) {
-        postEvent(runtime, 'setDrums', {
-          channel,
-          isPercussion,
-          time: runtime.context.currentTime
-        });
-
-        if (!isPercussion) {
-          postEvent(runtime, 'programChange', {
-            channel,
-            programNumber,
-            time: runtime.context.currentTime
-          });
-        }
-
-        const instrument = {
-          channel,
-          programNumber,
-          isPercussion
-        };
-
-        runtime.configuredChannels.set(channel, instrument);
-        console.info('[SoundfontEngine] Instrument configured (offline context)', {
-          instrumentId: `${programNumber}`,
-          channel,
-          programNumber,
-          isPercussion
-        });
-        return instrument;
-      }
-
-      console.info('[SoundfontEngine] Instrument cache hit (offline context)', {
-        channel,
-        programNumber,
-        isPercussion
-      });
-      return configured;
+      return configureSoundfontChannel(runtime, programNumber, channel, isPercussion, options?.soundBankId);
     } catch (error) {
       this.loadFailed = true;
       this.loadError = error instanceof Error ? error.message : String(error);
@@ -532,11 +568,21 @@ class SoundfontEngine {
     return rt.node;
   }
 
+  async getAvailableBankIds(): Promise<string[]> {
+    try {
+      const runtime = await this.getRuntime();
+      return [...runtime.loadedBankIds];
+    } catch {
+      return [DEFAULT_SOUNDBANK_ID];
+    }
+  }
+
   async getInstrument(
     programNumber: number,
     options?: {
       channel?: number;
       isPercussion?: boolean;
+      soundBankId?: string;
     }
   ): Promise<SoundfontEngineInstrument> {
     const channel = options?.channel ?? 0;
@@ -544,49 +590,7 @@ class SoundfontEngine {
 
     try {
       const runtime = await this.getRuntime();
-      const configured = runtime.configuredChannels.get(channel);
-
-      if (
-        !configured ||
-        configured.programNumber !== programNumber ||
-        configured.isPercussion !== isPercussion
-      ) {
-        postEvent(runtime, 'setDrums', {
-          channel,
-          isPercussion,
-          time: runtime.context.currentTime
-        });
-
-        if (!isPercussion) {
-          postEvent(runtime, 'programChange', {
-            channel,
-            programNumber,
-            time: runtime.context.currentTime
-          });
-        }
-
-        const instrument = {
-          channel,
-          programNumber,
-          isPercussion
-        };
-
-        runtime.configuredChannels.set(channel, instrument);
-        console.info('[SoundfontEngine] Instrument configured', { 
-          instrumentId: `${programNumber}`,
-          channel,
-          programNumber,
-          isPercussion
-        });
-        return instrument;
-      }
-
-      console.info('[SoundfontEngine] Instrument cache hit', {
-        channel,
-        programNumber,
-        isPercussion
-      });
-      return configured;
+      return configureSoundfontChannel(runtime, programNumber, channel, isPercussion, options?.soundBankId);
     } catch (error) {
       this.loadFailed = true;
       this.loadError = error instanceof Error ? error.message : String(error);
@@ -609,7 +613,7 @@ class SoundfontEngine {
     const runtime = this.cachedRuntime ?? await this.getRuntime();
     if (!this.cachedRuntime) this.cachedRuntime = runtime;
 
-    const velocityValue = midiVelocity(Math.max(0.15, velocity));
+    const velocityValue = midiVelocity(Math.max(0.05, velocity));
     const eventTime = scheduledTime(runtime.context, time);
 
     postEvent(runtime, 'noteOn', {

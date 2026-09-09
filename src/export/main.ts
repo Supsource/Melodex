@@ -18,6 +18,11 @@ import {
 } from '@/services/audioGraph';
 import { supportsOfflineAudioWorklet } from '../audio/engine/audioContext';
 import { clamp, dbToGain } from '@common/audioRender';
+import { createMasterBus, applyProjectMasterReference } from '@/audio/masterBus';
+import { buildAuxBusesInContext, connectTrackSendsInContext } from '@/audio/mixerGraph';
+import { createDynamicTrackFxChain } from '@/audio/effectsChain';
+import { defaultAuxBuses } from '@common/mixerSends';
+import { isNeuralDrumTrack, startDrumStemSource } from '../services/neuralRender/drumStem';
 
 const SAMPLE_RATE = 44_100;
 const EXPORT_TAIL_SECONDS = 1.5;
@@ -162,31 +167,50 @@ async function renderOfflineBufferManualFallback(
     length: offlineCtx.length
   });
 
-  // Use a minimal synth that guarantees same-context nodes: one gain per track
-  // directly connected to destination, plus simple oscillators per note.
-  // This bypasses buildVoiceMap / instrumentManager / Tone entirely.
+  // Phase 1 (export parity): fallback synths still hit the same mix path as
+  // playback — insert FX, aux sends, then master (limiter / soft-clip).
+  const exportMaster = createMasterBus(offlineCtx);
+  applyProjectMasterReference(exportMaster, offlineCtx, project);
+  const exportAuxes = buildAuxBusesInContext(
+    offlineCtx,
+    project.auxBuses ?? defaultAuxBuses(),
+    exportMaster.input
+  );
+
   const trackGains = new Map<string, GainNode>();
   for (const track of tracks) {
     const gain = offlineCtx.createGain();
     const linear = clamp(dbToGain(track.volume), 0.05, 2.0);
     gain.gain.value = linear;
-    // Simple pan via StereoPanner if available and offline supports it
-    let node: AudioNode = gain;
+
+    const fxChain = createDynamicTrackFxChain(
+      offlineCtx as unknown as AudioContext,
+      () => project.bpm,
+      track.insertFx
+    );
+
     try {
       const panner = offlineCtx.createStereoPanner();
       panner.pan.value = clamp(track.pan, -1, 1);
-      gain.connect(panner);
-      panner.connect(offlineCtx.destination);
-      node = gain;
-      trackGains.set(track.id, gain);
-      // Keep panner reference for debugging
-      (gain as unknown as { __panner?: StereoPannerNode }).__panner = panner;
+      panner.connect(fxChain.input);
+      fxChain.output.connect(gain);
+      gain.connect(exportMaster.input);
+      (gain as unknown as { __fxIn?: AudioNode }).__fxIn = panner;
     } catch {
-      gain.connect(offlineCtx.destination);
-      trackGains.set(track.id, gain);
+      fxChain.output.connect(gain);
+      gain.connect(exportMaster.input);
+      (gain as unknown as { __fxIn?: AudioNode }).__fxIn = fxChain.input;
     }
+
+    trackGains.set(track.id, gain);
+    connectTrackSendsInContext(
+      offlineCtx,
+      { voiceGain: gain, sendGains: new Map<string, GainNode>() } as never,
+      track.sends,
+      exportAuxes
+    );
   }
-  console.info('[Export] manual track gains created', { count: trackGains.size });
+  console.info('[Export] manual track gains created', { count: trackGains.size, auxCount: exportAuxes.size });
 
   let scheduledNotes = 0;
   const isDrumTrack = (track: Track) =>
@@ -196,8 +220,13 @@ async function renderOfflineBufferManualFallback(
   for (const track of tracks) {
     const trackGain = trackGains.get(track.id);
     if (!trackGain) continue;
-    const panner = (trackGain as unknown as { __panner?: StereoPannerNode }).__panner;
-    const outNode: AudioNode = panner ?? trackGain;
+    const fxIn = (trackGain as unknown as { __fxIn?: AudioNode }).__fxIn;
+    const outNode: AudioNode = fxIn ?? trackGain;
+
+    if (isNeuralDrumTrack(track)) {
+      startDrumStemSource(offlineCtx, project, track, outNode, 0, 0);
+      continue;
+    }
 
     for (const clip of track.midiData?.clips ?? []) {
       const t0 = clipStart0(clip);
@@ -352,8 +381,32 @@ async function renderOfflineBuffer(project: MusicProject, tracks: Track[]): Prom
             kinds: [...voices.values()].map((v) => `${v.trackType}:${v.kind}`)
           });
 
-          console.info('[Export] wiring voices');
-          await wireVoicesToDestination(voices, destination, rawContext);
+          // Phase 1 (export parity): build a per-context master bus AND per-context
+          // aux-bus network, then route voices through them. Previously voices
+          // connected straight to `destination`, so the exported audio bypassed
+          // both the master bus and the aux (reverb / delay) sends entirely —
+          // the mixer settings the user heard live were silently missing from
+          // the file. Insert-FX chains ride with the voice because they are
+          // built inside `createTrackVoice` from `track.insertFx`.
+          const exportMaster = createMasterBus(rawContext);
+          applyProjectMasterReference(exportMaster, rawContext, project);
+          const exportAuxes = buildAuxBusesInContext(
+            rawContext,
+            project.auxBuses ?? defaultAuxBuses(),
+            exportMaster.input
+          );
+          console.info('[Export] created per-context master + aux buses', {
+            auxCount: exportAuxes.size
+          });
+
+          console.info('[Export] wiring voices to export master bus');
+          await wireVoicesToDestination(voices, exportMaster.input, rawContext);
+          // Wire per-track sends into the offline-context aux buses.
+          for (const track of tracks) {
+            const voice = voices.get(track.id);
+            if (!voice) continue;
+            connectTrackSendsInContext(rawContext, voice, track.sends, exportAuxes);
+          }
           console.info('[Export] voices wired');
 
           transport.cancel();
@@ -366,6 +419,11 @@ async function renderOfflineBuffer(project: MusicProject, tracks: Track[]): Prom
             const voice = voices.get(track.id);
 
             if (!voice) {
+              continue;
+            }
+
+            if (isNeuralDrumTrack(track) && voice.panNode) {
+              startDrumStemSource(rawContext, project, track, voice.panNode, 0, 0);
               continue;
             }
 

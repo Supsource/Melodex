@@ -1,0 +1,323 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"/>
+<title>Melodex Phase 4.5 eval gate</title>
+<style>
+  body { font-family: ui-sans-serif, system-ui, sans-serif; background:#111; color:#eee; margin:24px; }
+  table { border-collapse: collapse; width: 100%; font-size: 13px; }
+  th, td { border: 1px solid #333; padding: 6px 8px; text-align: left; }
+  th { background: #1c1c1c; }
+  .ok { color: #7dcea0; }
+  .warn { color: #f5b041; }
+  .verdict { font-size: 22px; margin: 12px 0 24px; }
+  code { background:#222; padding:2px 6px; border-radius:4px; }
+</style></head>
+<body>
+<h1>Melodex Phase 4.5 eval gate</h1>
+<p>Generated 2026-09-09T13:18:23.132Z</p>
+<p class="verdict warn">Phase 5: CLOSED — Subjective Suno A/B is not scored. Phase 5 stays closed (expected).</p>
+<h2>Gate checklist</h2>
+<ul><li class="ok">PASS: Composition (0 throws)</li><li class="ok">PASS: Mix Brain coverage</li><li class="ok">PASS: Master reference / vibe IR</li><li class="ok">PASS: EDM synth pack wired</li><li class="ok">PASS: Drums not mapped to piano</li><li class="warn">OPEN: Subjective Suno listen (5 listeners)</li></ul>
+<h2>Why Phase 5 stays off</h2>
+<ul><li>Subjective Suno A/B is not scored. Phase 5 stays closed (expected).</li></ul>
+<h2>Regression vs previous report</h2><ul><li>No composition metric moved more than 5% vs the previous report.</li></ul>
+<h2>Overall</h2>
+<pre>{
+  "prompts": 20,
+  "failed": 0,
+  "avgNotes": 1116.65,
+  "avgOnsetJitterMs": 6.977999999999999,
+  "avgVelocityStd": 0.242,
+  "chorusRepetitionCosineAvg": 0.5663605833970204,
+  "mixApplied": 20,
+  "sidechain": 20,
+  "avgSynthPackTracks": 1.95
+}</pre>
+<h2>Per prompt</h2>
+<table>
+<thead><tr>
+  <th>id</th><th>genre</th><th>notes</th><th>jitter ms</th><th>vel std</th><th>hook sim</th>
+  <th>mix</th><th>sidechain</th><th>synth pack</th><th>drums</th><th>master</th><th>errors</th>
+</tr></thead>
+<tbody><tr>
+        <td>lofi_1</td>
+        <td>lofi</td>
+        <td>1267</td>
+        <td class="ok">14.91</td>
+        <td>0.24</td>
+        <td>0.434</td>
+        <td>yes</td>
+        <td>yes</td>
+        <td>1</td>
+        <td>drum_acoustic</td>
+        <td>lofi @ -14 LUFS</td>
+        <td>—</td>
+      </tr>
+<tr>
+        <td>lofi_2</td>
+        <td>lofi</td>
+        <td>1089</td>
+        <td class="ok">13</td>
+        <td>0.24</td>
+        <td>0.638</td>
+        <td>yes</td>
+        <td>yes</td>
+        <td>1</td>
+        <td>drum_acoustic</td>
+        <td>lofi @ -14 LUFS</td>
+        <td>—</td>
+      </tr>
+<tr>
+        <td>lofi_3</td>
+        <td>lofi</td>
+        <td>1147</td>
+        <td class="warn">15.58</td>
+        <td>0.23</td>
+        <td>0.543</td>
+        <td>yes</td>
+        <td>yes</td>
+        <td>1</td>
+        <td>drum_acoustic</td>
+        <td>lofi @ -14 LUFS</td>
+        <td>—</td>
+      </tr>
+<tr>
+        <td>lofi_4</td>
+        <td>lofi</td>
+        <td>913</td>
+        <td class="ok">12.52</td>
+        <td>0.24</td>
+        <td>0.722</td>
+        <td>yes</td>
+        <td>yes</td>
+        <td>1</td>
+        <td>drum_acoustic</td>
+        <td>lofi @ -14 LUFS</td>
+        <td>—</td>
+      </tr>
+<tr>
+        <td>hiphop_1</td>
+        <td>hiphop</td>
+        <td>1071</td>
+        <td class="ok">7.44</td>
+        <td>0.24</td>
+        <td>0.478</td>
+        <td>yes</td>
+        <td>yes</td>
+        <td>2</td>
+        <td>drum_acoustic</td>
+        <td>hiphop @ -12 LUFS</td>
+        <td>—</td>
+      </tr>
+<tr>
+        <td>hiphop_2</td>
+        <td>hiphop</td>
+        <td>1144</td>
+        <td class="ok">9.46</td>
+        <td>0.24</td>
+        <td>0.368</td>
+        <td>yes</td>
+        <td>yes</td>
+        <td>3</td>
+        <td>drum_acoustic</td>
+        <td>hiphop @ -12 LUFS</td>
+        <td>—</td>
+      </tr>
+<tr>
+        <td>hiphop_3</td>
+        <td>hiphop</td>
+        <td>1135</td>
+        <td class="ok">7.4</td>
+        <td>0.25</td>
+        <td>0.814</td>
+        <td>yes</td>
+        <td>yes</td>
+        <td>2</td>
+        <td>drum_acoustic</td>
+        <td>hiphop @ -12 LUFS</td>
+        <td>—</td>
+      </tr>
+<tr>
+        <td>hiphop_4</td>
+        <td>hiphop</td>
+        <td>1219</td>
+        <td class="ok">10.3</td>
+        <td>0.25</td>
+        <td>0.760</td>
+        <td>yes</td>
+        <td>yes</td>
+        <td>3</td>
+        <td>drum_acoustic</td>
+        <td>hiphop @ -12 LUFS</td>
+        <td>—</td>
+      </tr>
+<tr>
+        <td>pop_1</td>
+        <td>pop</td>
+        <td>1012</td>
+        <td class="ok">4.24</td>
+        <td>0.24</td>
+        <td>0.459</td>
+        <td>yes</td>
+        <td>yes</td>
+        <td>2</td>
+        <td>drum_acoustic</td>
+        <td>pop @ -12 LUFS</td>
+        <td>—</td>
+      </tr>
+<tr>
+        <td>pop_2</td>
+        <td>pop</td>
+        <td>1272</td>
+        <td class="ok">4.02</td>
+        <td>0.24</td>
+        <td>0.613</td>
+        <td>yes</td>
+        <td>yes</td>
+        <td>2</td>
+        <td>drum_acoustic</td>
+        <td>pop @ -12 LUFS</td>
+        <td>—</td>
+      </tr>
+<tr>
+        <td>pop_3</td>
+        <td>pop</td>
+        <td>1198</td>
+        <td class="ok">4.49</td>
+        <td>0.25</td>
+        <td>0.307</td>
+        <td>yes</td>
+        <td>yes</td>
+        <td>2</td>
+        <td>drum_acoustic</td>
+        <td>pop @ -12 LUFS</td>
+        <td>—</td>
+      </tr>
+<tr>
+        <td>pop_4</td>
+        <td>pop</td>
+        <td>859</td>
+        <td class="ok">4.36</td>
+        <td>0.25</td>
+        <td>0.130</td>
+        <td>yes</td>
+        <td>yes</td>
+        <td>2</td>
+        <td>drum_acoustic</td>
+        <td>pop @ -12 LUFS</td>
+        <td>—</td>
+      </tr>
+<tr>
+        <td>edm_1</td>
+        <td>edm</td>
+        <td>1489</td>
+        <td class="warn">1.67</td>
+        <td>0.23</td>
+        <td>0.499</td>
+        <td>yes</td>
+        <td>yes</td>
+        <td>4</td>
+        <td>drum_acoustic</td>
+        <td>edm @ -9 LUFS</td>
+        <td>—</td>
+      </tr>
+<tr>
+        <td>edm_2</td>
+        <td>edm</td>
+        <td>1454</td>
+        <td class="warn">1.73</td>
+        <td>0.24</td>
+        <td>0.771</td>
+        <td>yes</td>
+        <td>yes</td>
+        <td>4</td>
+        <td>drum_acoustic</td>
+        <td>edm @ -9 LUFS</td>
+        <td>—</td>
+      </tr>
+<tr>
+        <td>edm_3</td>
+        <td>edm</td>
+        <td>1559</td>
+        <td class="warn">1.72</td>
+        <td>0.24</td>
+        <td>0.598</td>
+        <td>yes</td>
+        <td>yes</td>
+        <td>4</td>
+        <td>drum_acoustic</td>
+        <td>edm @ -9 LUFS</td>
+        <td>—</td>
+      </tr>
+<tr>
+        <td>edm_4</td>
+        <td>edm</td>
+        <td>1860</td>
+        <td class="ok">2.46</td>
+        <td>0.23</td>
+        <td>0.921</td>
+        <td>yes</td>
+        <td>yes</td>
+        <td>5</td>
+        <td>drum_acoustic</td>
+        <td>edm @ -9 LUFS</td>
+        <td>—</td>
+      </tr>
+<tr>
+        <td>cinema_1</td>
+        <td>cinematic</td>
+        <td>694</td>
+        <td class="ok">7.52</td>
+        <td>0.25</td>
+        <td>0.877</td>
+        <td>yes</td>
+        <td>yes</td>
+        <td>0</td>
+        <td>drum_acoustic</td>
+        <td>cinematic @ -16 LUFS</td>
+        <td>—</td>
+      </tr>
+<tr>
+        <td>cinema_2</td>
+        <td>cinematic</td>
+        <td>694</td>
+        <td class="ok">7.27</td>
+        <td>0.25</td>
+        <td>0.175</td>
+        <td>yes</td>
+        <td>yes</td>
+        <td>0</td>
+        <td>drum_acoustic</td>
+        <td>cinematic @ -16 LUFS</td>
+        <td>—</td>
+      </tr>
+<tr>
+        <td>cinema_3</td>
+        <td>cinematic</td>
+        <td>663</td>
+        <td class="ok">5.13</td>
+        <td>0.25</td>
+        <td>0.818</td>
+        <td>yes</td>
+        <td>yes</td>
+        <td>0</td>
+        <td>drum_acoustic</td>
+        <td>cinematic @ -16 LUFS</td>
+        <td>—</td>
+      </tr>
+<tr>
+        <td>cinema_4</td>
+        <td>cinematic</td>
+        <td>594</td>
+        <td class="ok">4.34</td>
+        <td>0.24</td>
+        <td>0.402</td>
+        <td>yes</td>
+        <td>yes</td>
+        <td>0</td>
+        <td>drum_acoustic</td>
+        <td>cinematic @ -16 LUFS</td>
+        <td>—</td>
+      </tr></tbody>
+</table>
+<p>Listen in the DAW: generate each genre (or ask Copilot <code>mix.matchReference</code> on the current session). Score realism 1–5 vs a Suno instrumental. Open Phase 5 only if ≥5/20 sit &gt;0.5 below Suno on one instrument family after extra packs fail.</p>
+</body></html>

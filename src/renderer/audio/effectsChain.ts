@@ -1,11 +1,9 @@
-export type FxKind = 'reverb' | 'delay' | 'compressor' | 'eq' | 'distortion' | 'chorus';
-
-export interface FxSlotState {
-  id: string;
-  kind: FxKind;
-  bypass: boolean;
-  params: Record<string, number>;
-}
+// FxKind / FxSlotState canonical definitions now live in `@common/types` so the
+// same shape can be persisted inside `MusicProject.tracks[].insertFx`.
+// Renderer code keeps using these names via a re-export.
+export type { FxKind, FxSlotState } from '@common/types';
+import type { FxKind, FxSlotState } from '@common/types';
+import { getImpulse, impulseKindFromDecay, preloadImpulseLibrary } from './impulseLibrary';
 
 export interface DynamicTrackFxChain {
   readonly input: GainNode;
@@ -22,38 +20,9 @@ export interface DynamicTrackFxChain {
 
 const MAX_SLOTS = 8;
 
-function generateReverbImpulse(context: AudioContext, decaySeconds: number): AudioBuffer {
-  const sampleRate = context.sampleRate;
-  const length = Math.ceil(decaySeconds * sampleRate);
-  const buffer = context.createBuffer(2, length, sampleRate);
-
-  for (let channel = 0; channel < 2; channel++) {
-    const channelData: Float32Array = buffer.getChannelData(channel);
-    let lastOut = 0;
-
-    for (let i = 0; i < length; i++) {
-      const n = length - i;
-      const exponent = Math.pow(n / length, 2);
-      const noise = Math.random() * 2 - 1;
-      lastOut = (lastOut + 0.02 * noise) / 1.02;
-      channelData[i] = lastOut * exponent * 3.5;
-    }
-  }
-
-  return buffer;
-}
-
-const reverbImpulseCache = new Map<number, AudioBuffer>();
-
 function getOrCreateReverbImpulse(context: AudioContext, decaySeconds: number): AudioBuffer {
-  const key = Math.round(decaySeconds * 100);
-  const cached = reverbImpulseCache.get(key);
-  if (cached) {
-    return cached;
-  }
-  const impulse = generateReverbImpulse(context, decaySeconds);
-  reverbImpulseCache.set(key, impulse);
-  return impulse;
+  preloadImpulseLibrary(context);
+  return getImpulse(context, impulseKindFromDecay(decaySeconds), decaySeconds);
 }
 
 function makeDistortionCurve(amount: number): Float32Array {
@@ -74,6 +43,8 @@ interface InternalSlot extends FxSlotState {
   outGain: GainNode;
   disposers: Array<() => void>;
   nodes: AudioNode[];
+  /** Reconnect inGain → processors → outGain after a topology disconnect. */
+  rewire: () => void;
 }
 
 function defaultParams(kind: FxKind): Record<string, number> {
@@ -90,12 +61,18 @@ function defaultParams(kind: FxKind): Record<string, number> {
       return { drive: 0.35, tone: 2500 };
     case 'chorus':
       return { rate: 0.35, depth: 0.003, wet: 0.35 };
+    case 'transient':
+      return { attack: 0.55, sustain: 0.4 };
     default:
       return {};
   }
 }
 
-export function createDynamicTrackFxChain(context: AudioContext, getBpm: GetBpm): DynamicTrackFxChain {
+export function createDynamicTrackFxChain(
+  context: AudioContext,
+  getBpm: GetBpm,
+  initialSlots?: FxSlotState[]
+): DynamicTrackFxChain {
   const input = context.createGain();
   input.gain.value = 1;
   const output = context.createGain();
@@ -103,10 +80,10 @@ export function createDynamicTrackFxChain(context: AudioContext, getBpm: GetBpm)
 
   const slots: InternalSlot[] = [];
 
-  function buildSlot(fxKind: FxKind): InternalSlot {
-    const id = crypto.randomUUID();
-    const bypass = false;
-    const params = { ...defaultParams(fxKind) };
+  function buildSlot(fxKind: FxKind, seed?: Partial<FxSlotState>): InternalSlot {
+    const id = seed?.id ?? crypto.randomUUID();
+    const bypass = seed?.bypass ?? false;
+    const params = { ...defaultParams(fxKind), ...(seed?.params ?? {}) };
     const inGain = context.createGain();
     inGain.gain.value = 1;
     const outGain = context.createGain();
@@ -114,7 +91,17 @@ export function createDynamicTrackFxChain(context: AudioContext, getBpm: GetBpm)
     const disposers: Array<() => void> = [];
     const nodes: AudioNode[] = [];
 
-    const slot: InternalSlot = { id, kind: fxKind, bypass, params, inGain, outGain, disposers, nodes };
+    const slot: InternalSlot = {
+      id,
+      kind: fxKind,
+      bypass,
+      params,
+      inGain,
+      outGain,
+      disposers,
+      nodes,
+      rewire: () => undefined
+    };
 
     const wireKind = (): void => {
       nodes.length = 0;
@@ -268,11 +255,56 @@ export function createDynamicTrackFxChain(context: AudioContext, getBpm: GetBpm)
           });
           break;
         }
+        case 'transient': {
+          const attackAmt = params.attack ?? 0.55;
+          const sustainAmt = params.sustain ?? 0.4;
+          const hp = context.createBiquadFilter();
+          hp.type = 'highpass';
+          hp.frequency.value = 150;
+          const lp = context.createBiquadFilter();
+          lp.type = 'lowpass';
+          lp.frequency.value = 150;
+          const atkComp = context.createDynamicsCompressor();
+          atkComp.threshold.value = -18;
+          atkComp.knee.value = 8;
+          atkComp.ratio.value = 3;
+          atkComp.attack.value = 0.001;
+          atkComp.release.value = 0.06;
+          const susComp = context.createDynamicsCompressor();
+          susComp.threshold.value = -22;
+          susComp.knee.value = 10;
+          susComp.ratio.value = 2.5;
+          susComp.attack.value = 0.04;
+          susComp.release.value = 0.22;
+          const atkGain = context.createGain();
+          atkGain.gain.value = 0.45 + attackAmt * 1.2;
+          const susGain = context.createGain();
+          susGain.gain.value = 0.5 + sustainAmt;
+          inGain.connect(hp);
+          hp.connect(atkComp);
+          atkComp.connect(atkGain);
+          atkGain.connect(outGain);
+          inGain.connect(lp);
+          lp.connect(susComp);
+          susComp.connect(susGain);
+          susGain.connect(outGain);
+          nodes.push(hp, lp, atkComp, susComp, atkGain, susGain);
+          disposers.push(() => {
+            hp.disconnect();
+            lp.disconnect();
+            atkComp.disconnect();
+            susComp.disconnect();
+            atkGain.disconnect();
+            susGain.disconnect();
+          });
+          break;
+        }
         default:
           inGain.connect(outGain);
       }
     };
 
+    slot.rewire = wireKind;
     wireKind();
 
     return slot;
@@ -345,17 +377,40 @@ export function createDynamicTrackFxChain(context: AudioContext, getBpm: GetBpm)
         base.offset.value = 0.018;
         break;
       }
+      case 'transient': {
+        const atkGain = slot.nodes[4] as GainNode;
+        const susGain = slot.nodes[5] as GainNode;
+        atkGain.gain.value = 0.45 + (slot.params.attack ?? 0.55) * 1.2;
+        susGain.gain.value = 0.5 + (slot.params.sustain ?? 0.4);
+        break;
+      }
       default:
         break;
     }
   }
 
   function disconnectStructure(): void {
-    input.disconnect();
-    output.disconnect();
+    try {
+      input.disconnect();
+    } catch {
+      /* already disconnected */
+    }
+    try {
+      output.disconnect();
+    } catch {
+      /* already disconnected */
+    }
     for (const s of slots) {
-      s.inGain.disconnect();
-      s.outGain.disconnect();
+      try {
+        s.inGain.disconnect();
+      } catch {
+        /* already disconnected */
+      }
+      try {
+        s.outGain.disconnect();
+      } catch {
+        /* already disconnected */
+      }
     }
   }
 
@@ -366,13 +421,16 @@ export function createDynamicTrackFxChain(context: AudioContext, getBpm: GetBpm)
       return;
     }
 
+    // inGain.disconnect() also severs inGain → processors. Re-wire each slot's
+    // internal graph before stitching the series chain, or Mix Brain insert FX
+    // become a dead end and the track is silent.
     let tail: AudioNode = input;
     for (const slot of slots) {
+      tail.connect(slot.inGain);
       if (slot.bypass) {
-        tail.connect(slot.inGain);
         slot.inGain.connect(slot.outGain);
       } else {
-        tail.connect(slot.inGain);
+        slot.rewire();
       }
       tail = slot.outGain;
     }
@@ -436,7 +494,18 @@ export function createDynamicTrackFxChain(context: AudioContext, getBpm: GetBpm)
     }
   };
 
-  input.connect(output);
+  // Hydrate persisted slots (Phase 1: mixer persistence) before any external
+  // consumer calls `rebuild()` from wiring code. If hydration produced any
+  // slots, rebuild the topology so `input → [slots] → output` is correct.
+  if (initialSlots && initialSlots.length > 0) {
+    for (const seed of initialSlots) {
+      if (slots.length >= MAX_SLOTS) break;
+      slots.push(buildSlot(seed.kind, seed));
+    }
+    rebuild();
+  } else {
+    input.connect(output);
+  }
 
   return api;
 }

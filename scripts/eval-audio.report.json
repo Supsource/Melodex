@@ -1,0 +1,797 @@
+{
+  "version": 2,
+  "generatedAt": "2026-09-09T13:18:23.132Z",
+  "overall": {
+    "prompts": 20,
+    "failed": 0,
+    "avgNotes": 1116.65,
+    "avgOnsetJitterMs": 6.977999999999999,
+    "avgVelocityStd": 0.242,
+    "chorusRepetitionCosineAvg": 0.5663605833970204,
+    "mixApplied": 20,
+    "sidechain": 20,
+    "avgSynthPackTracks": 1.95
+  },
+  "gate": {
+    "compositionPass": true,
+    "mixCoveragePass": true,
+    "masterRefPass": true,
+    "edmSynthPackPass": true,
+    "drumsNotPianoPass": true,
+    "subjectiveListen": "required",
+    "openPhase5": false,
+    "reasons": [
+      "Subjective Suno A/B is not scored. Phase 5 stays closed (expected)."
+    ]
+  },
+  "regression": [
+    "No composition metric moved more than 5% vs the previous report."
+  ],
+  "results": [
+    {
+      "prompt": {
+        "id": "lofi_1",
+        "genre": "lofi",
+        "mood": "chill",
+        "key": "C Minor",
+        "tempo": 78,
+        "seed": 1001,
+        "durationBars": 32
+      },
+      "totalTracks": 6,
+      "totalNotes": 1267,
+      "onsetJitterMsMean": 14.91,
+      "onsetJitterMsStd": 15.12,
+      "velocityMean": 0.59,
+      "velocityStd": 0.24,
+      "chorusRepetitionCosine": 0.43355498476206006,
+      "mixApplied": true,
+      "sidechain": true,
+      "tracksWithFx": 6,
+      "vibeIr": "lofi",
+      "targetLufs": -14,
+      "synthPackTracks": 1,
+      "drumInstrument": "drum_acoustic",
+      "instruments": [
+        "Drums:drum_acoustic:transient+compressor",
+        "Bass:bass_round:eq+compressor",
+        "Electric Piano:rhodes:eq",
+        "Synth Lead:supersawLead:eq",
+        "Warm Pad:darkPad:eq+chorus",
+        "Vibraphone:pluck_marimba:eq"
+      ],
+      "mixFindings": [
+        "masking.kick_bass",
+        "masking.pad_lead"
+      ],
+      "errors": []
+    },
+    {
+      "prompt": {
+        "id": "lofi_2",
+        "genre": "lofi",
+        "mood": "nostalgic",
+        "key": "F Minor",
+        "tempo": 72,
+        "seed": 1002,
+        "durationBars": 32
+      },
+      "totalTracks": 6,
+      "totalNotes": 1089,
+      "onsetJitterMsMean": 13,
+      "onsetJitterMsStd": 9.78,
+      "velocityMean": 0.59,
+      "velocityStd": 0.24,
+      "chorusRepetitionCosine": 0.6383106423916776,
+      "mixApplied": true,
+      "sidechain": true,
+      "tracksWithFx": 5,
+      "vibeIr": "lofi",
+      "targetLufs": -14,
+      "synthPackTracks": 1,
+      "drumInstrument": "drum_acoustic",
+      "instruments": [
+        "Drums:drum_acoustic:transient+compressor",
+        "Bass:bass_round:eq+compressor",
+        "Electric Piano:rhodes:eq",
+        "Synth Lead:supersawLead:eq",
+        "Warm Pad:darkPad:eq+chorus",
+        "Nylon Guitar:guitar_nylon:dry"
+      ],
+      "mixFindings": [
+        "masking.kick_bass",
+        "masking.pad_lead",
+        "fx.missing"
+      ],
+      "errors": []
+    },
+    {
+      "prompt": {
+        "id": "lofi_3",
+        "genre": "lofi",
+        "mood": "focused",
+        "key": "Eb Major",
+        "tempo": 82,
+        "seed": 1003,
+        "durationBars": 32
+      },
+      "totalTracks": 6,
+      "totalNotes": 1147,
+      "onsetJitterMsMean": 15.58,
+      "onsetJitterMsStd": 16.39,
+      "velocityMean": 0.56,
+      "velocityStd": 0.23,
+      "chorusRepetitionCosine": 0.543346257260969,
+      "mixApplied": true,
+      "sidechain": true,
+      "tracksWithFx": 5,
+      "vibeIr": "lofi",
+      "targetLufs": -14,
+      "synthPackTracks": 1,
+      "drumInstrument": "drum_acoustic",
+      "instruments": [
+        "Drums:drum_acoustic:transient+compressor",
+        "Bass:bass_round:eq+compressor",
+        "Electric Piano:rhodes:eq",
+        "Synth Lead:supersawLead:eq",
+        "Warm Pad:darkPad:eq+chorus",
+        "Nylon Guitar:guitar_nylon:dry"
+      ],
+      "mixFindings": [
+        "masking.kick_bass",
+        "masking.pad_lead",
+        "fx.missing"
+      ],
+      "errors": []
+    },
+    {
+      "prompt": {
+        "id": "lofi_4",
+        "genre": "lofi",
+        "mood": "emotional",
+        "key": "A Minor",
+        "tempo": 76,
+        "seed": 1004,
+        "durationBars": 32
+      },
+      "totalTracks": 5,
+      "totalNotes": 913,
+      "onsetJitterMsMean": 12.52,
+      "onsetJitterMsStd": 11.41,
+      "velocityMean": 0.57,
+      "velocityStd": 0.24,
+      "chorusRepetitionCosine": 0.721703999527459,
+      "mixApplied": true,
+      "sidechain": true,
+      "tracksWithFx": 5,
+      "vibeIr": "lofi",
+      "targetLufs": -14,
+      "synthPackTracks": 1,
+      "drumInstrument": "drum_acoustic",
+      "instruments": [
+        "Drums:drum_acoustic:transient+compressor",
+        "Bass:bass_round:eq+compressor",
+        "Electric Piano:rhodes:eq",
+        "Synth Lead:supersawLead:eq",
+        "Warm Pad:darkPad:eq+chorus"
+      ],
+      "mixFindings": [
+        "masking.kick_bass",
+        "masking.pad_lead"
+      ],
+      "errors": []
+    },
+    {
+      "prompt": {
+        "id": "hiphop_1",
+        "genre": "hiphop",
+        "mood": "energetic",
+        "key": "F Minor",
+        "tempo": 92,
+        "seed": 2001,
+        "durationBars": 32
+      },
+      "totalTracks": 5,
+      "totalNotes": 1071,
+      "onsetJitterMsMean": 7.44,
+      "onsetJitterMsStd": 6.6,
+      "velocityMean": 0.57,
+      "velocityStd": 0.24,
+      "chorusRepetitionCosine": 0.47776654295295456,
+      "mixApplied": true,
+      "sidechain": true,
+      "tracksWithFx": 5,
+      "vibeIr": "hiphop",
+      "targetLufs": -12,
+      "synthPackTracks": 2,
+      "drumInstrument": "drum_acoustic",
+      "instruments": [
+        "808 Kit:drum_acoustic:transient+compressor",
+        "808 Bass:808Bass:eq+compressor",
+        "Piano:grandPiano:eq",
+        "Flute Lead:bansuriFlute:eq",
+        "Dark Pad:darkTrapPad:eq+chorus"
+      ],
+      "mixFindings": [
+        "masking.kick_bass",
+        "masking.pad_lead"
+      ],
+      "errors": []
+    },
+    {
+      "prompt": {
+        "id": "hiphop_2",
+        "genre": "hiphop",
+        "mood": "dark",
+        "key": "G Minor",
+        "tempo": 88,
+        "seed": 2002,
+        "durationBars": 32
+      },
+      "totalTracks": 6,
+      "totalNotes": 1144,
+      "onsetJitterMsMean": 9.46,
+      "onsetJitterMsStd": 12.09,
+      "velocityMean": 0.58,
+      "velocityStd": 0.24,
+      "chorusRepetitionCosine": 0.36847776333038806,
+      "mixApplied": true,
+      "sidechain": true,
+      "tracksWithFx": 6,
+      "vibeIr": "hiphop",
+      "targetLufs": -12,
+      "synthPackTracks": 3,
+      "drumInstrument": "drum_acoustic",
+      "instruments": [
+        "808 Kit:drum_acoustic:transient+compressor",
+        "808 Bass:808Bass:eq+compressor",
+        "Piano:grandPiano:eq",
+        "Flute Lead:bansuriFlute:eq",
+        "Dark Pad:darkTrapPad:eq+chorus",
+        "Bell:bellLead:eq"
+      ],
+      "mixFindings": [
+        "masking.kick_bass",
+        "masking.pad_lead"
+      ],
+      "errors": []
+    },
+    {
+      "prompt": {
+        "id": "hiphop_3",
+        "genre": "hiphop",
+        "mood": "confident",
+        "key": "C Minor",
+        "tempo": 95,
+        "seed": 2003,
+        "durationBars": 32
+      },
+      "totalTracks": 6,
+      "totalNotes": 1135,
+      "onsetJitterMsMean": 7.4,
+      "onsetJitterMsStd": 8.58,
+      "velocityMean": 0.56,
+      "velocityStd": 0.25,
+      "chorusRepetitionCosine": 0.8140915784106942,
+      "mixApplied": true,
+      "sidechain": true,
+      "tracksWithFx": 6,
+      "vibeIr": "hiphop",
+      "targetLufs": -12,
+      "synthPackTracks": 2,
+      "drumInstrument": "drum_acoustic",
+      "instruments": [
+        "808 Kit:drum_acoustic:transient+compressor",
+        "808 Bass:808Bass:eq+compressor",
+        "Piano:grandPiano:eq",
+        "Flute Lead:bansuriFlute:eq",
+        "Dark Pad:darkTrapPad:eq+chorus",
+        "Strings:stringEnsemble:eq+chorus"
+      ],
+      "mixFindings": [
+        "masking.kick_bass",
+        "masking.pad_lead"
+      ],
+      "errors": []
+    },
+    {
+      "prompt": {
+        "id": "hiphop_4",
+        "genre": "hiphop",
+        "mood": "chill",
+        "key": "D Minor",
+        "tempo": 84,
+        "seed": 2004,
+        "durationBars": 32
+      },
+      "totalTracks": 6,
+      "totalNotes": 1219,
+      "onsetJitterMsMean": 10.3,
+      "onsetJitterMsStd": 13.14,
+      "velocityMean": 0.59,
+      "velocityStd": 0.25,
+      "chorusRepetitionCosine": 0.7599110400121809,
+      "mixApplied": true,
+      "sidechain": true,
+      "tracksWithFx": 6,
+      "vibeIr": "hiphop",
+      "targetLufs": -12,
+      "synthPackTracks": 3,
+      "drumInstrument": "drum_acoustic",
+      "instruments": [
+        "808 Kit:drum_acoustic:transient+compressor",
+        "808 Bass:808Bass:eq+compressor",
+        "Piano:grandPiano:eq",
+        "Flute Lead:bansuriFlute:eq",
+        "Dark Pad:darkTrapPad:eq+chorus",
+        "Bell:bellLead:eq"
+      ],
+      "mixFindings": [
+        "masking.kick_bass",
+        "masking.pad_lead"
+      ],
+      "errors": []
+    },
+    {
+      "prompt": {
+        "id": "pop_1",
+        "genre": "pop",
+        "mood": "uplifting",
+        "key": "G Major",
+        "tempo": 120,
+        "seed": 3001,
+        "durationBars": 32
+      },
+      "totalTracks": 6,
+      "totalNotes": 1012,
+      "onsetJitterMsMean": 4.24,
+      "onsetJitterMsStd": 2.97,
+      "velocityMean": 0.59,
+      "velocityStd": 0.24,
+      "chorusRepetitionCosine": 0.45853026072441494,
+      "mixApplied": true,
+      "sidechain": true,
+      "tracksWithFx": 6,
+      "vibeIr": "pop",
+      "targetLufs": -12,
+      "synthPackTracks": 2,
+      "drumInstrument": "drum_acoustic",
+      "instruments": [
+        "Drums:drum_acoustic:transient+compressor",
+        "Bass:bass_round:eq+compressor",
+        "Electric Piano:rhodes:eq",
+        "Synth Lead:pluckyLead:eq",
+        "Warm Pad:darkPad:eq+chorus",
+        "Vibraphone:pluckyLead:eq"
+      ],
+      "mixFindings": [
+        "masking.kick_bass",
+        "masking.pad_lead"
+      ],
+      "errors": []
+    },
+    {
+      "prompt": {
+        "id": "pop_2",
+        "genre": "pop",
+        "mood": "happy",
+        "key": "C Major",
+        "tempo": 126,
+        "seed": 3002,
+        "durationBars": 32
+      },
+      "totalTracks": 6,
+      "totalNotes": 1272,
+      "onsetJitterMsMean": 4.02,
+      "onsetJitterMsStd": 2.89,
+      "velocityMean": 0.59,
+      "velocityStd": 0.24,
+      "chorusRepetitionCosine": 0.6132441406718664,
+      "mixApplied": true,
+      "sidechain": true,
+      "tracksWithFx": 6,
+      "vibeIr": "pop",
+      "targetLufs": -12,
+      "synthPackTracks": 2,
+      "drumInstrument": "drum_acoustic",
+      "instruments": [
+        "Drums:drum_acoustic:transient+compressor",
+        "Bass:bass_round:eq+compressor",
+        "Electric Piano:rhodes:eq",
+        "Synth Lead:pluckyLead:eq",
+        "Warm Pad:darkPad:eq+chorus",
+        "Vibraphone:pluckyLead:eq"
+      ],
+      "mixFindings": [
+        "masking.kick_bass",
+        "masking.pad_lead"
+      ],
+      "errors": []
+    },
+    {
+      "prompt": {
+        "id": "pop_3",
+        "genre": "pop",
+        "mood": "nostalgic",
+        "key": "A Minor",
+        "tempo": 108,
+        "seed": 3003,
+        "durationBars": 32
+      },
+      "totalTracks": 6,
+      "totalNotes": 1198,
+      "onsetJitterMsMean": 4.49,
+      "onsetJitterMsStd": 3.4,
+      "velocityMean": 0.6,
+      "velocityStd": 0.25,
+      "chorusRepetitionCosine": 0.30743773095067284,
+      "mixApplied": true,
+      "sidechain": true,
+      "tracksWithFx": 6,
+      "vibeIr": "pop",
+      "targetLufs": -12,
+      "synthPackTracks": 2,
+      "drumInstrument": "drum_acoustic",
+      "instruments": [
+        "Drums:drum_acoustic:transient+compressor",
+        "Bass:bass_round:eq+compressor",
+        "Electric Piano:rhodes:eq",
+        "Synth Lead:pluckyLead:eq",
+        "Warm Pad:darkPad:eq+chorus",
+        "Vibraphone:pluckyLead:eq"
+      ],
+      "mixFindings": [
+        "masking.kick_bass",
+        "masking.pad_lead"
+      ],
+      "errors": []
+    },
+    {
+      "prompt": {
+        "id": "pop_4",
+        "genre": "pop",
+        "mood": "emotional",
+        "key": "F Major",
+        "tempo": 112,
+        "seed": 3004,
+        "durationBars": 32
+      },
+      "totalTracks": 6,
+      "totalNotes": 859,
+      "onsetJitterMsMean": 4.36,
+      "onsetJitterMsStd": 3.35,
+      "velocityMean": 0.6,
+      "velocityStd": 0.25,
+      "chorusRepetitionCosine": 0.12974982402692048,
+      "mixApplied": true,
+      "sidechain": true,
+      "tracksWithFx": 6,
+      "vibeIr": "pop",
+      "targetLufs": -12,
+      "synthPackTracks": 2,
+      "drumInstrument": "drum_acoustic",
+      "instruments": [
+        "Drums:drum_acoustic:transient+compressor",
+        "Bass:bass_round:eq+compressor",
+        "Electric Piano:rhodes:eq",
+        "Synth Lead:pluckyLead:eq",
+        "Warm Pad:darkPad:eq+chorus",
+        "Vibraphone:pluckyLead:eq"
+      ],
+      "mixFindings": [
+        "masking.kick_bass",
+        "masking.pad_lead"
+      ],
+      "errors": []
+    },
+    {
+      "prompt": {
+        "id": "edm_1",
+        "genre": "edm",
+        "mood": "energetic",
+        "key": "A Minor",
+        "tempo": 128,
+        "seed": 4001,
+        "durationBars": 32
+      },
+      "totalTracks": 5,
+      "totalNotes": 1489,
+      "onsetJitterMsMean": 1.67,
+      "onsetJitterMsStd": 1.22,
+      "velocityMean": 0.62,
+      "velocityStd": 0.23,
+      "chorusRepetitionCosine": 0.4992047076244685,
+      "mixApplied": true,
+      "sidechain": true,
+      "tracksWithFx": 5,
+      "vibeIr": "edm",
+      "targetLufs": -9,
+      "synthPackTracks": 4,
+      "drumInstrument": "drum_acoustic",
+      "instruments": [
+        "EDM Kit:drum_acoustic:transient+compressor",
+        "Synth Bass:808Bass:eq+compressor",
+        "Supersaw Lead:supersawLead:eq",
+        "Supersaw Pad:sidechainPad:eq+chorus",
+        "Pluck Synth:pluckyLead:eq"
+      ],
+      "mixFindings": [
+        "masking.kick_bass",
+        "masking.pad_lead"
+      ],
+      "errors": []
+    },
+    {
+      "prompt": {
+        "id": "edm_2",
+        "genre": "edm",
+        "mood": "euphoric",
+        "key": "F# Minor",
+        "tempo": 128,
+        "seed": 4002,
+        "durationBars": 32
+      },
+      "totalTracks": 6,
+      "totalNotes": 1454,
+      "onsetJitterMsMean": 1.73,
+      "onsetJitterMsStd": 1.21,
+      "velocityMean": 0.65,
+      "velocityStd": 0.24,
+      "chorusRepetitionCosine": 0.7710529222942674,
+      "mixApplied": true,
+      "sidechain": true,
+      "tracksWithFx": 5,
+      "vibeIr": "edm",
+      "targetLufs": -9,
+      "synthPackTracks": 4,
+      "drumInstrument": "drum_acoustic",
+      "instruments": [
+        "EDM Kit:drum_acoustic:transient+compressor",
+        "Synth Bass:808Bass:eq+compressor",
+        "Supersaw Lead:supersawLead:eq",
+        "Supersaw Pad:sidechainPad:eq+chorus",
+        "Pluck Synth:pluckyLead:eq",
+        "Vocal Chops:femaleChoir:dry"
+      ],
+      "mixFindings": [
+        "masking.kick_bass",
+        "masking.pad_lead",
+        "fx.missing"
+      ],
+      "errors": []
+    },
+    {
+      "prompt": {
+        "id": "edm_3",
+        "genre": "edm",
+        "mood": "dark",
+        "key": "D Minor",
+        "tempo": 124,
+        "seed": 4003,
+        "durationBars": 32
+      },
+      "totalTracks": 6,
+      "totalNotes": 1559,
+      "onsetJitterMsMean": 1.72,
+      "onsetJitterMsStd": 1.22,
+      "velocityMean": 0.64,
+      "velocityStd": 0.24,
+      "chorusRepetitionCosine": 0.5981522865804639,
+      "mixApplied": true,
+      "sidechain": true,
+      "tracksWithFx": 5,
+      "vibeIr": "edm",
+      "targetLufs": -9,
+      "synthPackTracks": 4,
+      "drumInstrument": "drum_acoustic",
+      "instruments": [
+        "EDM Kit:drum_acoustic:transient+compressor",
+        "Synth Bass:808Bass:eq+compressor",
+        "Supersaw Lead:supersawLead:eq",
+        "Supersaw Pad:sidechainPad:eq+chorus",
+        "Pluck Synth:pluckyLead:eq",
+        "Risers/Impacts:fx_riser:dry"
+      ],
+      "mixFindings": [
+        "masking.kick_bass",
+        "masking.pad_lead",
+        "fx.missing"
+      ],
+      "errors": []
+    },
+    {
+      "prompt": {
+        "id": "edm_4",
+        "genre": "edm",
+        "mood": "uplifting",
+        "key": "E Minor",
+        "tempo": 130,
+        "seed": 4004,
+        "durationBars": 32
+      },
+      "totalTracks": 6,
+      "totalNotes": 1860,
+      "onsetJitterMsMean": 2.46,
+      "onsetJitterMsStd": 5.5,
+      "velocityMean": 0.58,
+      "velocityStd": 0.23,
+      "chorusRepetitionCosine": 0.9205585658905819,
+      "mixApplied": true,
+      "sidechain": true,
+      "tracksWithFx": 6,
+      "vibeIr": "edm",
+      "targetLufs": -9,
+      "synthPackTracks": 5,
+      "drumInstrument": "drum_acoustic",
+      "instruments": [
+        "EDM Kit:drum_acoustic:transient+compressor",
+        "Synth Bass:808Bass:eq+compressor",
+        "Supersaw Lead:supersawLead:eq",
+        "Supersaw Pad:sidechainPad:eq+chorus",
+        "Pluck Synth:pluckyLead:eq",
+        "Arpeggio:pluckyLead:eq"
+      ],
+      "mixFindings": [
+        "masking.kick_bass",
+        "masking.pad_lead"
+      ],
+      "errors": []
+    },
+    {
+      "prompt": {
+        "id": "cinema_1",
+        "genre": "cinematic",
+        "mood": "epic",
+        "key": "D Minor",
+        "tempo": 96,
+        "seed": 5001,
+        "durationBars": 32
+      },
+      "totalTracks": 6,
+      "totalNotes": 694,
+      "onsetJitterMsMean": 7.52,
+      "onsetJitterMsStd": 12.46,
+      "velocityMean": 0.58,
+      "velocityStd": 0.25,
+      "chorusRepetitionCosine": 0.8773280079294955,
+      "mixApplied": true,
+      "sidechain": true,
+      "tracksWithFx": 5,
+      "vibeIr": "cinematic",
+      "targetLufs": -16,
+      "synthPackTracks": 0,
+      "drumInstrument": "drum_acoustic",
+      "instruments": [
+        "Orchestral Percussion:drum_acoustic:transient+compressor",
+        "Cello Bass:lowStrings:eq+compressor",
+        "String Ensemble:stringEnsemble:eq+chorus",
+        "French Horn:hornEnsemble:eq",
+        "Choir:maleChoir:eq+chorus",
+        "Brass Section:cinematicBrass:dry"
+      ],
+      "mixFindings": [
+        "masking.kick_bass",
+        "masking.pad_lead",
+        "fx.missing"
+      ],
+      "errors": []
+    },
+    {
+      "prompt": {
+        "id": "cinema_2",
+        "genre": "cinematic",
+        "mood": "emotional",
+        "key": "C Minor",
+        "tempo": 84,
+        "seed": 5002,
+        "durationBars": 32
+      },
+      "totalTracks": 6,
+      "totalNotes": 694,
+      "onsetJitterMsMean": 7.27,
+      "onsetJitterMsStd": 10.39,
+      "velocityMean": 0.58,
+      "velocityStd": 0.25,
+      "chorusRepetitionCosine": 0.1750350105035012,
+      "mixApplied": true,
+      "sidechain": true,
+      "tracksWithFx": 5,
+      "vibeIr": "cinematic",
+      "targetLufs": -16,
+      "synthPackTracks": 0,
+      "drumInstrument": "drum_acoustic",
+      "instruments": [
+        "Orchestral Percussion:drum_acoustic:transient+compressor",
+        "Cello Bass:lowStrings:eq+compressor",
+        "String Ensemble:stringEnsemble:eq+chorus",
+        "French Horn:hornEnsemble:eq",
+        "Choir:maleChoir:eq+chorus",
+        "Brass Section:cinematicBrass:dry"
+      ],
+      "mixFindings": [
+        "masking.kick_bass",
+        "masking.pad_lead",
+        "fx.missing"
+      ],
+      "errors": []
+    },
+    {
+      "prompt": {
+        "id": "cinema_3",
+        "genre": "cinematic",
+        "mood": "dark",
+        "key": "F Minor",
+        "tempo": 90,
+        "seed": 5003,
+        "durationBars": 32
+      },
+      "totalTracks": 6,
+      "totalNotes": 663,
+      "onsetJitterMsMean": 5.13,
+      "onsetJitterMsStd": 4.05,
+      "velocityMean": 0.61,
+      "velocityStd": 0.25,
+      "chorusRepetitionCosine": 0.8179128813519698,
+      "mixApplied": true,
+      "sidechain": true,
+      "tracksWithFx": 5,
+      "vibeIr": "cinematic",
+      "targetLufs": -16,
+      "synthPackTracks": 0,
+      "drumInstrument": "drum_acoustic",
+      "instruments": [
+        "Orchestral Percussion:drum_acoustic:transient+compressor",
+        "Cello Bass:lowStrings:eq+compressor",
+        "String Ensemble:stringEnsemble:eq+chorus",
+        "French Horn:hornEnsemble:eq",
+        "Choir:maleChoir:eq+chorus",
+        "Brass Section:cinematicBrass:dry"
+      ],
+      "mixFindings": [
+        "masking.kick_bass",
+        "masking.pad_lead",
+        "fx.missing"
+      ],
+      "errors": []
+    },
+    {
+      "prompt": {
+        "id": "cinema_4",
+        "genre": "cinematic",
+        "mood": "hopeful",
+        "key": "A Major",
+        "tempo": 100,
+        "seed": 5004,
+        "durationBars": 32
+      },
+      "totalTracks": 6,
+      "totalNotes": 594,
+      "onsetJitterMsMean": 4.34,
+      "onsetJitterMsStd": 3.66,
+      "velocityMean": 0.63,
+      "velocityStd": 0.24,
+      "chorusRepetitionCosine": 0.40184252074340193,
+      "mixApplied": true,
+      "sidechain": true,
+      "tracksWithFx": 5,
+      "vibeIr": "cinematic",
+      "targetLufs": -16,
+      "synthPackTracks": 0,
+      "drumInstrument": "drum_acoustic",
+      "instruments": [
+        "Orchestral Percussion:drum_acoustic:transient+compressor",
+        "Cello Bass:lowStrings:eq+compressor",
+        "String Ensemble:stringEnsemble:eq+chorus",
+        "French Horn:hornEnsemble:eq",
+        "Choir:maleChoir:eq+chorus",
+        "Oboe:bansuriFlute:dry"
+      ],
+      "mixFindings": [
+        "masking.kick_bass",
+        "masking.pad_lead",
+        "fx.missing"
+      ],
+      "errors": []
+    }
+  ]
+}

@@ -1,0 +1,69 @@
+{
+  "version": 2,
+  "id": "guitar_electric",
+  "label": "Electric guitar (tonejs-instruments)",
+  "license": "MIT",
+  "attribution": "Neil Brosowsky — tonejs-instruments",
+  "samples": [
+    {
+      "file": "guitar-electric_E2.wav",
+      "rootMidi": 40,
+      "lovel": 1,
+      "hivel": 127,
+      "trigger": "attack",
+      "bytes": 372142,
+      "sha256_12": "d938140442c1",
+      "source": "download"
+    },
+    {
+      "file": "guitar-electric_A2.wav",
+      "rootMidi": 45,
+      "lovel": 1,
+      "hivel": 127,
+      "trigger": "attack",
+      "bytes": 372142,
+      "sha256_12": "80cd32148727",
+      "source": "download"
+    },
+    {
+      "file": "guitar-electric_C3.wav",
+      "rootMidi": 48,
+      "lovel": 1,
+      "hivel": 127,
+      "trigger": "attack",
+      "bytes": 372142,
+      "sha256_12": "21e33e8d4bab",
+      "source": "download"
+    },
+    {
+      "file": "guitar-electric_Fs3.wav",
+      "rootMidi": 54,
+      "lovel": 1,
+      "hivel": 127,
+      "trigger": "attack",
+      "bytes": 372142,
+      "sha256_12": "f5a72ecaf750",
+      "source": "download"
+    },
+    {
+      "file": "guitar-electric_A3.wav",
+      "rootMidi": 57,
+      "lovel": 1,
+      "hivel": 127,
+      "trigger": "attack",
+      "bytes": 372142,
+      "sha256_12": "42b03c0478f4",
+      "source": "download"
+    },
+    {
+      "file": "guitar-electric_C4.wav",
+      "rootMidi": 60,
+      "lovel": 1,
+      "hivel": 127,
+      "trigger": "attack",
+      "bytes": 372142,
+      "sha256_12": "08e94923af0e",
+      "source": "download"
+    }
+  ]
+}

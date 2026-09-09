@@ -61,3 +61,12 @@ pnpm-debug.log*
 /content/midi-core/v1/
 /content/midi-core/v2/
 /tests/fixtures/midi-core/
+
+# Fetched instrument samples (scripts/fetch-palette-samples.ts)
+/assets/instruments/**/samples/
+
+# Optional HQ soundfonts (scripts/fetch-soundfonts.ts). Keep MuseScore_General.sf3.
+/assets/soundfonts/*.sf2
+/assets/soundfonts/FluidR3_GM.sf3
+/assets/soundfonts/GeneralUserGS.sf2
+/assets/soundfonts/GeneralUserGS.sf3

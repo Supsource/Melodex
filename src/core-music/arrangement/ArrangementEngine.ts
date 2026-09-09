@@ -215,7 +215,57 @@ export function buildArrangementPlan(intent: SongIntent, seed: string): Arrangem
     }
   }
 
+  applyArrangementTimeline(tracks, sectionTrackMap, intent);
+
   return { tracks, sectionTrackMap };
+}
+
+function instrumentMatchesTrack(instrumentName: string, track: TrackConfig): boolean {
+  const n = instrumentName.toLowerCase();
+  if (n.includes('drum') || n === 'kick') return track.role === 'rhythm';
+  if (n.includes('bass')) return track.role === 'bass';
+  if (n.includes('pad') || n.includes('string') || n.includes('choir')) {
+    return track.role === 'texture' || track.role === 'harmony';
+  }
+  if (n.includes('lead') || n.includes('vocal') || n.includes('melody')) return track.role === 'melody';
+  if (n.includes('piano') || n.includes('guitar')) return track.role === 'harmony' || track.role === 'melody';
+  if (n.includes('fx')) return track.role === 'fx';
+  return track.name.toLowerCase().includes(n) || track.type.toLowerCase().includes(n);
+}
+
+function applyArrangementTimeline(
+  tracks: TrackConfig[],
+  sectionTrackMap: Record<string, TrackConfig[]>,
+  intent: SongIntent
+): void {
+  const timeline = intent.arrangementTimeline;
+  if (!timeline?.sectionArrangements.length) return;
+
+  for (const section of intent.sections) {
+    const arr =
+      timeline.sectionArrangements.find((a) => a.sectionId === section.id) ??
+      timeline.sectionArrangements.find((a) => a.sectionType === section.type);
+    if (!arr) continue;
+
+    let next = tracks.filter((track) => {
+      if (arr.mutedInstruments.some((name) => instrumentMatchesTrack(name, track))) return false;
+      if (arr.activeInstruments.length === 0) return true;
+      return arr.activeInstruments.some((name) => instrumentMatchesTrack(name, track));
+    });
+    if (next.length === 0) {
+      next = tracks.filter((t) => t.role === 'rhythm' || t.role === 'bass');
+    }
+    sectionTrackMap[section.id] = next;
+    for (const track of tracks) {
+      const on = next.some((t) => t.id === track.id);
+      if (on && !track.activeInSections.includes(section.id)) {
+        track.activeInSections.push(section.id);
+      }
+      if (!on) {
+        track.activeInSections = track.activeInSections.filter((id) => id !== section.id);
+      }
+    }
+  }
 }
 
 export function getActiveTracksForSection(plan: ArrangementPlan, sectionId: string): TrackConfig[] {

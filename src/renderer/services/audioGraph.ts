@@ -21,13 +21,14 @@ const MELODIC_CHANNELS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15] as 
 const GM_DRUM_CHANNEL_ZERO_BASED = 9;
 
 export interface TrackVoice {
-  kind: 'soundfont' | 'synthesized';
+  kind: 'soundfont' | 'synthesized' | 'neural';
   instrumentId: AudioInstrumentId;
   trackType: TrackType;
   channel: number;
   pan: number;
   velocityScale: number;
   gmProgram?: number;
+  rendererId?: string;
   panNode?: StereoPannerNode;
   voiceGain: GainNode;
   fxChain: DynamicTrackFxChain;
@@ -73,7 +74,9 @@ function createTrackVoice(
   const trackLinearGain = clamp(dbToGain(track.volume), 0.05, 2.0);
   voiceGain.gain.value = trackLinearGain;
 
-  const fxChain = createDynamicTrackFxChain(audioContext, getBpm);
+  // Phase 1: hydrate persisted insert-FX slots from the project. Legacy projects
+  // without `insertFx` create an empty chain (identity input→output).
+  const fxChain = createDynamicTrackFxChain(audioContext, getBpm, track.insertFx);
 
   const meterSplitter = audioContext.createChannelSplitter(2);
   const meterAnalyserL = audioContext.createAnalyser();
@@ -99,6 +102,7 @@ function createTrackVoice(
     pan: clamp(track.pan, -1, 1),
     velocityScale: 1.0,
     ...(typeof track.gmProgram === 'number' ? { gmProgram: track.gmProgram } : {}),
+    ...(track.rendererId ? { rendererId: track.rendererId } : {}),
     panNode,
     voiceGain,
     fxChain,
@@ -159,7 +163,8 @@ function ensureVoiceInstrument(voice: TrackVoice, context?: BaseAudioContext) {
       {
         channel: voice.channel,
         trackType: voice.trackType,
-        ...(typeof voice.gmProgram === 'number' ? { gmProgram: voice.gmProgram } : {})
+        ...(typeof voice.gmProgram === 'number' ? { gmProgram: voice.gmProgram } : {}),
+        ...(voice.rendererId ? { rendererId: voice.rendererId } : {})
       },
       context
     );
@@ -182,7 +187,8 @@ export async function prepareVoiceInstrument(voice: TrackVoice, context?: BaseAu
       {
         channel: voice.channel,
         trackType: voice.trackType,
-        ...(typeof voice.gmProgram === 'number' ? { gmProgram: voice.gmProgram } : {})
+        ...(typeof voice.gmProgram === 'number' ? { gmProgram: voice.gmProgram } : {}),
+        ...(voice.rendererId ? { rendererId: voice.rendererId } : {})
       },
       context
     );
@@ -267,7 +273,8 @@ export function disposeVoice(voice: TrackVoice): void {
   instrumentManager.releaseInstrument(voice.instrumentId, {
     channel: voice.channel,
     trackType: voice.trackType,
-    ...(typeof voice.gmProgram === 'number' ? { gmProgram: voice.gmProgram } : {})
+    ...(typeof voice.gmProgram === 'number' ? { gmProgram: voice.gmProgram } : {}),
+    ...(voice.rendererId ? { rendererId: voice.rendererId } : {})
   });
 }
 
@@ -288,7 +295,11 @@ export function triggerVoiceAttack(
   }
 
   const scaledVelocity = (noteEvent.velocity / 127) * voice.velocityScale * trackGain;
-  const velocity = clamp(scaledVelocity, 0.02, 1);
+  let velocity = clamp(scaledVelocity, 0.02, 1);
+  const articulation = noteEvent.articulation;
+  if (articulation === 'accent') velocity = clamp(velocity * 1.18, 0.02, 1);
+  if (articulation === 'ghost') velocity = clamp(velocity * 0.5, 0.02, 0.55);
+  if (articulation === 'staccato') velocity = clamp(velocity * 0.96, 0.02, 1);
 
   if (attackCounter <= 5) {
     console.log('[Voice] attack', {
@@ -319,16 +330,21 @@ export function triggerVoiceAttack(
 export function triggerVoiceRelease(voice: TrackVoice, noteEvent: MidiNoteEvent, time: number): void {
   releaseCounter += 1;
 
+  let releaseTime = time;
+  if (noteEvent.articulation === 'legato') {
+    releaseTime += 0.05;
+  }
+
   const cached = resolvedInstrumentCache.get(voice);
   if (cached) {
-    instrumentManager.noteOff(cached, noteEvent.pitch, time);
+    instrumentManager.noteOff(cached, noteEvent.pitch, releaseTime);
     return;
   }
 
   void ensureVoiceInstrument(voice)
     .then((instrument) => {
       resolvedInstrumentCache.set(voice, instrument);
-      return instrumentManager.noteOff(instrument, noteEvent.pitch, time);
+      return instrumentManager.noteOff(instrument, noteEvent.pitch, releaseTime);
     })
     .catch((error) => {
       console.error(`[Voice] noteOff failed: ${voice.instrumentId} pitch=${noteEvent.pitch}`, error);
@@ -384,7 +400,7 @@ export async function wireVoicesToDestination(
   contextOverride?: BaseAudioContext
 ): Promise<void> {
   // For synthesized fallback voices we don't need a worklet. If all voices are synthesized, skip worklet.
-  const needsWorklet = [...voices.values()].some((voice) => voice.kind !== 'synthesized');
+  const needsWorklet = [...voices.values()].some((voice) => voice.kind === 'soundfont');
   // If contextOverride is OfflineAudioContext without worklet support, skip worklet wiring.
   const offlineWithoutWorklet =
     contextOverride != null &&
@@ -394,6 +410,7 @@ export async function wireVoicesToDestination(
   if (offlineWithoutWorklet) {
     console.info('[AudioGraph] Offline context without AudioWorklet — skipping worklet wiring, using fallback synths');
     for (const voice of voices.values()) {
+      connectVoiceInternals(voice);
       voice.voiceGain.disconnect();
       voice.voiceGain.connect(dest);
     }
@@ -402,6 +419,7 @@ export async function wireVoicesToDestination(
 
   if (!needsWorklet) {
     for (const voice of voices.values()) {
+      connectVoiceInternals(voice);
       voice.voiceGain.disconnect();
       voice.voiceGain.connect(dest);
     }
@@ -418,8 +436,7 @@ export async function wireVoicesToDestination(
     if (voice.kind === 'soundfont') {
       await connectVoiceFromWorklet(worklet, voice);
     } else {
-      // Synthesized voices already connected via prepareVoiceInstrument → panNode
-      // Still need to ensure internals are wired.
+      // Synthesized / neural voices play into panNode; keep insert FX + master wiring.
       connectVoiceInternals(voice);
     }
     voice.voiceGain.disconnect();

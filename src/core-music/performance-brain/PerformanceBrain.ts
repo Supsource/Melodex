@@ -52,7 +52,6 @@ export class PerformanceBrain {
       // Velocity Variation
       let velVar = deterministicRange(`${barSeed}:vel`, -baseVelocityVar, baseVelocityVar);
       if (isDownbeat) velVar += 0.08 * energy;
-      const finalVelocity = Number(Math.min(1, Math.max(0.1, note.velocity + velVar)).toFixed(2));
 
       // Articulation & Legato / Staccato
       let articulation: ArticulationType = 'normal';
@@ -61,6 +60,11 @@ export class PerformanceBrain {
       if (isDownbeat && energy > 0.7) {
         articulation = 'accent';
         durationMultiplier = 1.05;
+        velVar += 0.1;
+      } else if (!isDownbeat && deterministicUnit(`${barSeed}:ghost`) < (inst.includes('drum') || inst.includes('rhythm') ? 0.16 : 0.05)) {
+        articulation = 'ghost';
+        durationMultiplier = 0.7;
+        velVar -= 0.22;
       } else if (note.duration <= 0.5 && deterministicUnit(`${barSeed}:stacc`) < 0.4) {
         articulation = 'staccato';
         durationMultiplier = 0.55;
@@ -71,6 +75,8 @@ export class PerformanceBrain {
         articulation = 'tenuto';
         durationMultiplier = 1.02;
       }
+
+      const finalVelocity = Number(Math.min(1, Math.max(0.08, note.velocity + velVar)).toFixed(2));
 
       // Phrase Breathing
       let phraseBreathing = 0;

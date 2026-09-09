@@ -186,6 +186,9 @@ function validateTrack(value: unknown, index: number): Track {
     clips,
     ...(instrumentId ? { instrumentId } : {}),
     ...(gmProgram !== undefined ? { gmProgram } : {}),
+    ...(typeof value.rendererId === 'string' && value.rendererId.length > 0
+      ? { rendererId: value.rendererId }
+      : {}),
     color: assertString(value.color, `tracks[${index}].color`),
     volume: clamp(assertNumber(value.volume, `tracks[${index}].volume`), -60, 12),
     pan: clamp(assertNumber(value.pan, `tracks[${index}].pan`), -1, 1),
@@ -200,6 +203,7 @@ function validateTrack(value: unknown, index: number): Track {
     ...(typeof value.source === 'string' && value.source.length > 0 ? { source: value.source } : {}),
     ...(Array.isArray(value.pluginChain) ? { pluginChain: value.pluginChain as NonNullable<Track['pluginChain']> } : {}),
     ...(Array.isArray(value.sends) ? { sends: value.sends as NonNullable<Track['sends']> } : {}),
+    ...(Array.isArray(value.insertFx) ? { insertFx: value.insertFx as NonNullable<Track['insertFx']> } : {}),
     ...(typeof value.recordArmed === 'boolean' ? { recordArmed: value.recordArmed } : {})
   });
 }
@@ -398,6 +402,7 @@ function serializeTrackForZip(track: Track): { json: Record<string, unknown>; mi
     activationProfile: track.activationProfile,
     clips: clipsStripped,
     gmProgram: track.gmProgram,
+    ...(track.rendererId ? { rendererId: track.rendererId } : {}),
     color: track.color,
     volume: track.volume,
     pan: track.pan,
@@ -413,6 +418,7 @@ function serializeTrackForZip(track: Track): { json: Record<string, unknown>; mi
     effectChain: track.effects ? [track.effects] : [],
     pluginChain: track.pluginChain ?? [],
     sends: track.sends ?? [],
+    insertFx: track.insertFx ?? [],
     recordArmed: Boolean(track.recordArmed)
   };
 

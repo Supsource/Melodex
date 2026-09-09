@@ -3,8 +3,24 @@ import { GripVertical } from 'lucide-react';
 
 import type { FxKind, FxSlotState } from '@/audio/effectsChain';
 import { audioEngine } from '@/services/audioEngine';
+import { useAppStore } from '@/hooks/useAppStore';
 
-const FX_TYPES: FxKind[] = ['reverb', 'delay', 'compressor', 'eq', 'distortion', 'chorus'];
+/**
+ * Phase 1 (mixer persistence): after every live chain mutation, mirror
+ * `chain.getSlots()` back into `Track.insertFx` via `updateTrack`, so the
+ * insert FX survive save/reload and travel to export.
+ */
+function persistFxSlots(trackId: string): void {
+  const chain = audioEngine.getTrackFxChain(trackId);
+  if (!chain) return;
+  const snapshot: FxSlotState[] = chain.getSlots();
+  void useAppStore.getState().updateTrack(trackId, (track) => ({
+    ...track,
+    insertFx: snapshot
+  }));
+}
+
+const FX_TYPES: FxKind[] = ['reverb', 'delay', 'compressor', 'eq', 'distortion', 'chorus', 'transient'];
 
 const FX_LABEL: Record<FxKind, string> = {
   reverb: 'Reverb',
@@ -12,7 +28,8 @@ const FX_LABEL: Record<FxKind, string> = {
   compressor: 'Compressor',
   eq: 'EQ',
   distortion: 'Distortion',
-  chorus: 'Chorus'
+  chorus: 'Chorus',
+  transient: 'Transient'
 };
 
 function MiniKnob({
@@ -61,9 +78,10 @@ function SlotEditor({
   const apply = useCallback(
     (key: string, v: number) => {
       chain?.setParam(slot.id, key, v);
+      persistFxSlots(trackId);
       bump();
     },
-    [chain, slot.id, bump]
+    [chain, slot.id, bump, trackId]
   );
 
   const p = slot.params;
@@ -118,6 +136,13 @@ function SlotEditor({
           <MiniKnob label="Rate" min={0.05} max={3} value={p.rate ?? 0.35} onChange={(v) => apply('rate', v)} />
           <MiniKnob label="Depth" min={0.0005} max={0.012} value={p.depth ?? 0.003} onChange={(v) => apply('depth', v)} />
           <MiniKnob label="Wet" min={0} max={1} value={p.wet ?? 0.35} onChange={(v) => apply('wet', v)} />
+        </div>
+      );
+    case 'transient':
+      return (
+        <div className="mt-1 grid grid-cols-2 gap-1">
+          <MiniKnob label="Attack" min={0} max={1} value={p.attack ?? 0.55} onChange={(v) => apply('attack', v)} />
+          <MiniKnob label="Sustain" min={0} max={1} value={p.sustain ?? 0.4} onChange={(v) => apply('sustain', v)} />
         </div>
       );
     default:
@@ -177,6 +202,7 @@ export function EffectChainPopover({
             onDrop={() => {
               if (dragIndex !== null && dragIndex !== index) {
                 chain?.reorderSlot(dragIndex, index);
+                persistFxSlots(trackId);
                 bump();
               }
               setDragIndex(null);
@@ -192,6 +218,7 @@ export function EffectChainPopover({
                   checked={!slot.bypass}
                   onChange={(e) => {
                     chain?.setBypass(slot.id, !e.target.checked);
+                    persistFxSlots(trackId);
                     bump();
                   }}
                 />
@@ -202,6 +229,7 @@ export function EffectChainPopover({
                 className="text-[10px] text-red-300/80 hover:text-red-200"
                 onClick={() => {
                   chain?.removeSlot(slot.id);
+                  persistFxSlots(trackId);
                   bump();
                 }}
               >
@@ -230,6 +258,7 @@ export function EffectChainPopover({
                   className="block w-full px-3 py-1.5 text-left text-[11px] text-foreground/80 hover:bg-white/[0.06]"
                   onClick={() => {
                     chain?.addEffect(k);
+                    persistFxSlots(trackId);
                     bump();
                     setAddOpen(false);
                   }}

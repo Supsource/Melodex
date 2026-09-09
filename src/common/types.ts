@@ -356,6 +356,8 @@ export interface MidiNoteEvent {
   durationTicks: number;
   velocity: number; // 1–127
   channel: number; // 0-indexed; 9 = drums
+  /** Performance articulation (Phase 2). Absent on legacy notes → treated as normal. */
+  articulation?: 'legato' | 'staccato' | 'tenuto' | 'accent' | 'ghost' | 'normal';
   /** Temporary migration compatibility for legacy fields (`midi`, `time`, `duration`). */
   [legacyField: string]: any;
 }
@@ -370,6 +372,7 @@ export interface MidiGenNote {
   time: number;
   duration: number;
   velocity: number;
+  articulation?: MidiNoteEvent['articulation'];
 }
 
 /** Per-pass memory for section-to-section variation (MidiGenerator post-pass). */
@@ -544,6 +547,20 @@ import type { AutomationLane } from './automation';
 import type { AuxBus, TrackSend } from './mixerSends';
 import type { SidechainRoute } from './sidechain';
 
+/**
+ * Serializable per-track insert-FX slot state (mirror of the renderer's `FxSlotState`
+ * kept in `common` so the shape is safe to persist inside `MusicProject` without
+ * pulling renderer-only imports into shared code).
+ */
+export type FxKind = 'reverb' | 'delay' | 'compressor' | 'eq' | 'distortion' | 'chorus' | 'transient';
+
+export interface FxSlotState {
+  id: string;
+  kind: FxKind;
+  bypass: boolean;
+  params: Record<string, number>;
+}
+
 export type { AutomationLane, AutomationPoint, StudioAutomationTarget } from './automation';
 export type { AuxBus, TrackSend } from './mixerSends';
 export type { SidechainRoute } from './sidechain';
@@ -562,6 +579,12 @@ export interface Track {
   instrumentId?: AudioInstrumentId;
   /** Optional GM program override from composition catalog; passed to the audio engine for program change. */
   gmProgram?: number;
+  /**
+   * Renderer selector. Examples: `sf3:melodex-general-midi`,
+   * `sf3:melodex-orchestra:48`, `sampled:string_ensemble`, `neural:drums:v1`.
+   * Neural renderers keep MIDI as the source of truth and swap playback/export.
+   */
+  rendererId?: string;
   color: string;
   volume: number;
   pan: number;
@@ -576,6 +599,11 @@ export interface Track {
   effects?: TrackEffectsConfig;
   pluginChain?: PluginSlot[];
   sends?: TrackSend[];
+  /**
+   * Persisted per-track insert FX chain (Phase 1: mixer persistence).
+   * Absent on legacy projects → treated as empty (no insert FX).
+   */
+  insertFx?: FxSlotState[];
   recordArmed?: boolean;
 }
 

@@ -15,9 +15,11 @@ import {
   generateClipsForProjectTrack,
 } from '../core-music/bridge/generationService';
 import type { MusicPlanCompileInput, ExistingTrackRef } from '../core-music/bridge/compileMusicPlan';
+import { polishGeneratedProject } from './mixBrain/polish';
 import type { ContextualGenerationInput } from './musicalEditContext';
 import { buildSongIntent } from '../core-music/song-brain/SongBrain';
 import type { SongIntent, GenNote } from '../core-music/types';
+import { parseMusicalIntentFromUnknown } from './musicPlan';
 import { deterministicInt } from '../core-music/prng';
 import { getTrackClips, setTrackClips } from '../common/tracks';
 
@@ -75,14 +77,23 @@ function resolveMusicPlan(
   project: MusicProject,
   options: GenerateMidiOptions
 ): MusicPlanCompileInput | undefined {
-  if (options.musicPlan && isMusicPlanCompileInput(options.musicPlan)) {
-    return options.musicPlan;
-  }
-  const fromMeta = project.metadata?.musicPlan;
-  if (isMusicPlanCompileInput(fromMeta)) {
-    return fromMeta;
-  }
-  return undefined;
+  const raw =
+    (options.musicPlan && isMusicPlanCompileInput(options.musicPlan) ? options.musicPlan : undefined) ??
+    (isMusicPlanCompileInput(project.metadata?.musicPlan) ? (project.metadata?.musicPlan as MusicPlanCompileInput) : undefined);
+  if (!raw) return undefined;
+  if (raw.expressive) return raw;
+  const fromMeta = parseMusicalIntentFromUnknown(project.metadata?.musicalIntent);
+  if (!fromMeta) return raw;
+  return {
+    ...raw,
+    expressive: {
+      ...(fromMeta.melodicContour ? { melodicContour: fromMeta.melodicContour } : {}),
+      ...(fromMeta.phraseLengthBars ? { phraseLengthBars: fromMeta.phraseLengthBars } : {}),
+      ...(fromMeta.repetitionVsVariation !== undefined
+        ? { repetitionVsVariation: fromMeta.repetitionVsVariation }
+        : {})
+    }
+  };
 }
 
 function existingTrackRefs(project: MusicProject): ExistingTrackRef[] {
@@ -134,6 +145,10 @@ function mergeGeneratedClipsIntoProject(
           ...track,
           clips: genClips,
           midiData: { ...(track.midiData ?? {}), clips: genClips },
+          ...(genTrack.insertFx ? { insertFx: genTrack.insertFx } : {}),
+          ...(genTrack.sends ? { sends: genTrack.sends } : {}),
+          ...(genTrack.rendererId ? { rendererId: genTrack.rendererId } : {}),
+          volume: typeof genTrack.volume === 'number' ? genTrack.volume : track.volume
         };
       }
 
@@ -250,14 +265,14 @@ export function generateAddedInstrumentClips(
   }
 
   const updatedTrack = setTrackClips(track, nextClips.sort((left, right) => left.startBar - right.startBar));
-  return {
+  return polishGeneratedProject({
     ...project,
     metadata: {
       ...(project.metadata ?? {}),
       coreMusicIntent: intent as unknown as JsonValue,
     },
     tracks: project.tracks.map((candidate) => (candidate.id === updatedTrack.id ? updatedTrack : candidate)),
-  };
+  }, resolveStyle(project), { neuralDrums: true });
 }
 
 export function generateProjectMidi(
@@ -289,7 +304,7 @@ export function generateProjectMidi(
       targetTrackIds,
       options.targetSections
     );
-    return {
+    return polishGeneratedProject({
       ...merged,
       id: project.id,
       arrangement: project.arrangement,
@@ -303,7 +318,7 @@ export function generateProjectMidi(
           ? { harmonyFallbackReason: intent.harmonyFallbackReason }
           : {}),
       },
-    };
+    }, style, { neuralDrums: true });
   }
 
   const storedIntent = getStoredIntent(project);
@@ -312,9 +327,13 @@ export function generateProjectMidi(
     if (options.targetTrackIds) regenParams.targetTrackIds = options.targetTrackIds;
     if (options.targetSections) regenParams.targetSectionIds = options.targetSections;
     const { project: genResult } = regenerateFromIntent(regenParams);
-    return mergeGeneratedClipsIntoProject(
-      project, genResult as unknown as MusicProject,
-      options.targetTrackIds, options.targetSections
+    return polishGeneratedProject(
+      mergeGeneratedClipsIntoProject(
+        project, genResult as unknown as MusicProject,
+        options.targetTrackIds, options.targetSections
+      ),
+      style,
+      { neuralDrums: true }
     );
   }
 
@@ -337,11 +356,15 @@ export function generateProjectMidi(
     },
   } as unknown as MusicProject;
 
-  if (!hasTargets) return fullResult;
+  if (!hasTargets) return polishGeneratedProject(fullResult, style, { neuralDrums: true });
 
-  return mergeGeneratedClipsIntoProject(
-    project, fullResult,
-    options.targetTrackIds, options.targetSections
+  return polishGeneratedProject(
+    mergeGeneratedClipsIntoProject(
+      project, fullResult,
+      options.targetTrackIds, options.targetSections
+    ),
+    style,
+    { neuralDrums: true }
   );
 }
 
@@ -376,11 +399,15 @@ export function generateSongStructure(
     },
   } as unknown as MusicProject;
 
-  if (!hasTargets) return fullResult;
+  if (!hasTargets) return polishGeneratedProject(fullResult, style, { neuralDrums: true });
 
-  return mergeGeneratedClipsIntoProject(
-    project, fullResult,
-    options.targetTrackIds, options.targetSections
+  return polishGeneratedProject(
+    mergeGeneratedClipsIntoProject(
+      project, fullResult,
+      options.targetTrackIds, options.targetSections
+    ),
+    style,
+    { neuralDrums: true }
   );
 }
 

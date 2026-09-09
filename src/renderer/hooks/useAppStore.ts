@@ -796,8 +796,8 @@ async function reloadAudio(project: MusicProject | null): Promise<void> {
     tracks: project.tracks.map((track) => ({
       id: track.id,
       name: track.name,
-      clips: track.midiData?.clips.length ?? 0,
-      notes: track.midiData?.clips.reduce((total, clip) => total + clip.notes.length, 0) ?? 0
+      clips: track.midiData?.clips?.length ?? 0,
+      notes: track.midiData?.clips?.reduce((total, clip) => total + clip.notes.length, 0) ?? 0
     }))
   });
 
@@ -847,6 +847,16 @@ function formatCopilotToolLabel(
       return `${tool.name}: "${trName(String(tool.input.trackId ?? ''))}"`;
     case 'applyEffect':
       return `${tool.name}: ${String(tool.input.effect ?? '')} on "${trName(String(tool.input.trackId ?? ''))}"`;
+    case 'mix.analyze':
+      return 'Analyzing mix';
+    case 'mix.apply':
+      return `Mix Brain (${String(tool.input.intent ?? 'default')})`;
+    case 'mix.matchReference':
+      return `Match reference (${String(tool.input.genre ?? 'current genre')})`;
+    case 'neural.enhanceDrums':
+      return 'Neural drum stems';
+    case 'neural.enhance':
+      return `Neural enhance (${String(tool.input.genre ?? 'current genre')})`;
     case 'duplicateSection':
       return `${tool.name}: bars ${String(tool.input.startBar ?? '')}–${String(tool.input.endBar ?? '')} → ${String(tool.input.toBar ?? '')}`;
     case 'exportStems':

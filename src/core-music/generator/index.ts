@@ -1,4 +1,4 @@
-export { generateSong, generateSongFromIntent } from './SongGenerator';
+export { generateSong, generateSongFromIntent, buildMelodyForSection } from './SongGenerator';
 export type { GenerateOptions } from './SongGenerator';
 export { generateBassLine } from './BassLine';
 export { generateChordVoicing } from './ChordVoicer';

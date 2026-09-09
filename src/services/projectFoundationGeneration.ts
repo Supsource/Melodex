@@ -16,6 +16,7 @@ import type {
   ProjectFoundationGenerateResult,
 } from '../common/types';
 import { corpusDocumentToMusicProject } from '../melodex-ai/studio-bridge';
+import { polishGeneratedProject } from './mixBrain/polish';
 import { applyCorpusAutomationToTracks } from '../melodex-ai/studio-bridge/applyCorpusAutomation';
 import type { CorpusDocument } from '../melodex-ai/corpus';
 import {
@@ -166,9 +167,11 @@ export async function generateFromProductionPlan(
     source: 'melodex-ai.project_foundation_v0',
     generationSource: reportSource,
     productionPlanSchema: plan.schemaVersion,
+    style: plan.genre,
     noAudio: true,
     noLyrics: true,
   };
+  project = polishGeneratedProject(project, plan.genre, { neuralDrums: true });
 
   const validation = validateGeneratedProject(project, {
     expectedBars: plan.bars ?? 8,

@@ -124,7 +124,8 @@ export function genNotesToClipTickNotes(notes: MidiGenNote[], clipStartBar: numb
     time: n.time,
     duration: n.duration,
     velocity: Math.max(1, Math.min(127, Math.round(n.velocity * 127))),
-    channel
+    channel,
+    ...(n.articulation && n.articulation !== 'normal' ? { articulation: n.articulation } : {})
   }));
 }
 
