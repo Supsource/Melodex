@@ -1,6 +1,7 @@
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Grid2X2, Pause, Play, Zap } from 'lucide-react';
 import { MelodexLogo } from '@/components/ui/MelodexLogo';
+import { audioEngine } from '@/services/audioEngine';
 
 import { buildTimelineSuggestions } from '@common/timelineSuggestions';
 import { getProjectLength, normalizeArrangement } from '@common/project';
@@ -200,7 +201,13 @@ export function TimelinePanel({
   toolsRow
 }: TimelinePanelProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
-  const userScrolledRef = useRef(false);
+  const followPlayheadRef = useRef(true);
+  const programmaticScrollRef = useRef(false);
+  const lastScrollLeftRef = useRef(0);
+  const zoomLevelRef = useRef(1);
+  const beatsPerBarRef = useRef(BEATS_PER_BAR);
+  const timelineWidthRef = useRef(0);
+  const [followPlayhead, setFollowPlayhead] = useState(true);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [moveState, setMoveState] = useState<MoveState | null>(null);
   const [resizeState, setResizeState] = useState<ResizeState | null>(null);
@@ -276,6 +283,26 @@ export function TimelinePanel({
     setZoomLevel(readZoomLevel());
   }, [setZoomLevel]);
 
+  const writeScrollLeft = useCallback((el: HTMLElement, nextLeft: number) => {
+    const maxLeft = Math.max(0, el.scrollWidth - el.clientWidth);
+    const clamped = Math.max(0, Math.min(nextLeft, maxLeft));
+    if (Math.abs(el.scrollLeft - clamped) < 0.5) {
+      return;
+    }
+    programmaticScrollRef.current = true;
+    el.scrollLeft = clamped;
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        programmaticScrollRef.current = false;
+      });
+    });
+  }, []);
+
+  const setFollowPlayheadEnabled = useCallback((next: boolean) => {
+    followPlayheadRef.current = next;
+    setFollowPlayhead((current) => (current === next ? current : next));
+  }, []);
+
   const applyZoom = (nextZoom: number) => {
     const safeZoom = clampZoomLevel(nextZoom);
     const el = scrollRef.current;
@@ -285,7 +312,7 @@ export function TimelinePanel({
       const playheadXNew = playheadXPx(currentPlayhead, safeZoom, bpb);
       const center = el.clientWidth / 2;
       const nextScroll = playheadXNew - center;
-      el.scrollLeft = Math.max(0, Math.min(nextScroll, twNew - el.clientWidth));
+      writeScrollLeft(el, Math.max(0, Math.min(nextScroll, twNew - el.clientWidth)));
     }
     setZoomLevel(safeZoom);
     persistZoomLevel(safeZoom);
@@ -606,8 +633,8 @@ export function TimelinePanel({
     if (alreadyVisible) {
       return;
     }
-    scrollEl.scrollLeft = Math.max(0, clipX - 48);
-  }, [beatsPerBar, currentProject, totalClipCount, tracks, zoomLevel]);
+    writeScrollLeft(scrollEl, Math.max(0, clipX - 48));
+  }, [beatsPerBar, currentProject, totalClipCount, tracks, writeScrollLeft, zoomLevel]);
 
   const previewTracks = useMemo(() => {
     if (!hasTracks) {
@@ -694,7 +721,7 @@ export function TimelinePanel({
       return;
     }
 
-    const updateViewportMetrics = () => {
+    const publishViewport = () => {
       setViewport({
         scrollX: element.scrollLeft,
         scrollY: element.scrollTop,
@@ -703,15 +730,37 @@ export function TimelinePanel({
       });
     };
 
-    updateViewportMetrics();
-    element.addEventListener('scroll', updateViewportMetrics, { passive: true });
-    window.addEventListener('resize', updateViewportMetrics);
-    const resizeObserver = new ResizeObserver(updateViewportMetrics);
+    const onScroll = () => {
+      const nextLeft = element.scrollLeft;
+      const prevLeft = lastScrollLeftRef.current;
+      lastScrollLeftRef.current = nextLeft;
+
+      if (
+        !programmaticScrollRef.current &&
+        Math.abs(nextLeft - prevLeft) > 1 &&
+        followPlayheadRef.current
+      ) {
+        followPlayheadRef.current = false;
+        setFollowPlayhead(false);
+      }
+
+      publishViewport();
+    };
+
+    const onResize = () => {
+      lastScrollLeftRef.current = element.scrollLeft;
+      publishViewport();
+    };
+
+    onResize();
+    element.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('resize', onResize);
+    const resizeObserver = new ResizeObserver(onResize);
     resizeObserver.observe(element);
 
     return () => {
-      element.removeEventListener('scroll', updateViewportMetrics);
-      window.removeEventListener('resize', updateViewportMetrics);
+      element.removeEventListener('scroll', onScroll);
+      window.removeEventListener('resize', onResize);
       resizeObserver.disconnect();
     };
   }, [setViewport, hasTracks, currentProject?.id]);
@@ -724,40 +773,53 @@ export function TimelinePanel({
     }
   }, [scrollY]);
 
+  zoomLevelRef.current = zoomLevel;
+  beatsPerBarRef.current = beatsPerBar;
+  timelineWidthRef.current = timelineWidth;
+
+  const scrollPlayheadIntoView = useCallback(() => {
+    const scrollEl = scrollRef.current;
+    if (!scrollEl) {
+      return;
+    }
+    const playheadX = playheadXPx(
+      isPlaying ? audioEngine.getPlayheadBars() : currentPlayhead,
+      zoomLevel,
+      beatsPerBar
+    );
+    const margin = Math.max(48, scrollEl.clientWidth * 0.15);
+    writeScrollLeft(scrollEl, Math.max(0, playheadX - margin));
+  }, [beatsPerBar, currentPlayhead, isPlaying, writeScrollLeft, zoomLevel]);
+
   useEffect(() => {
-    if (!isPlaying || !scrollRef.current) {
+    if (!isPlaying) {
       return;
     }
 
-    userScrolledRef.current = false;
-    let animationFrameId: number;
+    let animationFrameId = 0;
 
     const checkPlayheadVisibility = () => {
       const scrollEl = scrollRef.current;
-      if (!scrollEl || !currentProject) return;
-
-      if (userScrolledRef.current) {
-        animationFrameId = requestAnimationFrame(checkPlayheadVisibility);
-        return;
-      }
-
-      const playheadX = playheadXPx(currentPlayhead, zoomLevel, beatsPerBar);
-      const visibleStart = scrollEl.scrollLeft;
-      const visibleEnd = visibleStart + viewportWidth;
-      const margin = 50;
-
-      if (playheadX > visibleEnd - margin) {
-        scrollEl.scrollLeft = Math.min(
-          playheadX - margin,
-          timelineWidth - viewportWidth
+      if (scrollEl && followPlayheadRef.current) {
+        const playheadX = playheadXPx(
+          audioEngine.getPlayheadBars(),
+          zoomLevelRef.current,
+          beatsPerBarRef.current
         );
-      } else if (playheadX < visibleStart + margin) {
-        scrollEl.scrollLeft = Math.max(0, playheadX - margin);
+        const visibleStart = scrollEl.scrollLeft;
+        const viewportW = scrollEl.clientWidth;
+        const visibleEnd = visibleStart + viewportW;
+        const margin = 50;
+        const maxScroll = Math.max(0, timelineWidthRef.current - viewportW);
+
+        if (playheadX > visibleEnd - margin) {
+          writeScrollLeft(scrollEl, Math.min(playheadX - margin, maxScroll));
+        } else if (playheadX < visibleStart) {
+          writeScrollLeft(scrollEl, Math.max(0, playheadX - viewportW * 0.15));
+        }
       }
 
-      if (isPlaying) {
-        animationFrameId = requestAnimationFrame(checkPlayheadVisibility);
-      }
+      animationFrameId = requestAnimationFrame(checkPlayheadVisibility);
     };
 
     animationFrameId = requestAnimationFrame(checkPlayheadVisibility);
@@ -765,7 +827,7 @@ export function TimelinePanel({
     return () => {
       cancelAnimationFrame(animationFrameId);
     };
-  }, [isPlaying, currentPlayhead, currentProject, timelineWidth, timelineBarCount, viewportWidth, zoomLevel, beatsPerBar]);
+  }, [isPlaying, writeScrollLeft]);
 
   useEffect(() => {
     if (!moveState || !currentProject) {
@@ -1028,6 +1090,36 @@ export function TimelinePanel({
             onZoomOut={() => applyZoom(nearestZoomPreset(zoomLevel, -1))}
             zoomLabel={`${zoomLevel.toFixed(2)}×`}
           />
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className={`size-7 rounded-none p-0 ${followPlayhead ? 'bg-white/[0.08] text-foreground' : 'text-muted-foreground'}`}
+            title={followPlayhead ? 'Following playhead — click or scroll to unlock' : 'Follow playhead'}
+            aria-label="Follow playhead"
+            aria-pressed={followPlayhead}
+            onClick={() => {
+              const next = !followPlayheadRef.current;
+              setFollowPlayheadEnabled(next);
+              if (next) {
+                scrollPlayheadIntoView();
+              }
+            }}
+          >
+            <svg viewBox="0 0 16 16" className="size-3.5" aria-hidden="true">
+              <rect
+                x="2.5"
+                y="3.5"
+                width="11"
+                height="9"
+                rx="1"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.25"
+              />
+              <path d="M8 3.5v9" stroke="currentColor" strokeWidth="1.25" />
+            </svg>
+          </Button>
           {!compactChrome ? (
             <>
               <BpmField
@@ -1144,15 +1236,21 @@ export function TimelinePanel({
                 ref={scrollRef}
                 className="timeline-grid h-full overflow-auto"
                 onWheel={(event) => {
-                  if (!event.ctrlKey && !event.metaKey) {
-                    if (isPlaying) {
-                      userScrolledRef.current = true;
-                    }
+                  if (event.ctrlKey || event.metaKey) {
+                    event.preventDefault();
+                    applyZoom(zoomLevel + (event.deltaY < 0 ? 0.25 : -0.25));
                     return;
                   }
 
-                  event.preventDefault();
-                  applyZoom(zoomLevel + (event.deltaY < 0 ? 0.25 : -0.25));
+                  const el = scrollRef.current;
+                  const canScrollY = Boolean(el && el.scrollHeight - el.clientHeight > 1);
+                  const horizontal =
+                    Math.abs(event.deltaX) > Math.abs(event.deltaY) ||
+                    event.shiftKey ||
+                    (!canScrollY && Math.abs(event.deltaY) > 0);
+                  if (horizontal && followPlayheadRef.current) {
+                    setFollowPlayheadEnabled(false);
+                  }
                 }}
               >
                   <div
@@ -1179,7 +1277,7 @@ export function TimelinePanel({
                         ? Math.max(1, snapPointerBar(rawBar, event.altKey))
                         : Math.max(1, rawBar);
                       onSelectClip(null);
-                      userScrolledRef.current = false;
+                      setFollowPlayheadEnabled(true);
                       onSeek(Math.max(0, Math.round(nextBar - 1)));
                     }}
                   >
@@ -1200,7 +1298,7 @@ export function TimelinePanel({
                         zoomLevel={zoomLevel}
                         bpm={currentProject?.bpm ?? 120}
                         onSeek={(bar: number) => {
-                          userScrolledRef.current = false;
+                          setFollowPlayheadEnabled(true);
                           onSeek(bar);
                         }}
                         arrangement={arrangement}
@@ -1258,7 +1356,7 @@ export function TimelinePanel({
                           zoomLevel={zoomLevel}
                           onAddClip={onAddClip}
                           onSeekBar={(barStart) => {
-                            userScrolledRef.current = false;
+                            setFollowPlayheadEnabled(true);
                             onSeek(Math.max(0, Math.round(barStart - 1)));
                           }}
                           onLaneClearSelection={() => onSelectClip(null)}
