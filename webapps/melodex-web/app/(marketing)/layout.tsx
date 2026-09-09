@@ -6,7 +6,7 @@ export default function MarketingLayout({
   children: React.ReactNode;
 }) {
   return (
-    <div className="min-h-full bg-white text-[#1c2b33] [color-scheme:light]">
+    <div className="min-h-full bg-mdx-canvas text-mdx-ink [color-scheme:light]">
       <Navbar />
       {children}
     </div>
