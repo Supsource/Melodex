@@ -1,4 +1,5 @@
 import * as Tone from 'tone';
+import { createPresetInstrument, isSynthPresetInstrument } from './synthPresetPack';
 
 function bridgeSynthOutput(tail: Tone.ToneAudioNode, dest: AudioNode): void {
   tail.disconnect();
@@ -30,7 +31,7 @@ export class SubBass808Synthesizer implements SynthesizedInstrument {
       ratio: 12,
       attack: 0.003,
       release: 0.25
-    }).toDestination();
+    });
     
     this.masterGain = new Tone.Gain(0.85).connect(this.compressor);
   }
@@ -110,7 +111,7 @@ export class SynthLeadSynthesizer implements SynthesizedInstrument {
   private masterGain: Tone.Gain;
 
   constructor() {
-    this.masterGain = new Tone.Gain(0.5).toDestination();
+    this.masterGain = new Tone.Gain(0.5);
   }
 
   private createVoice(midi: number): SynthVoice {
@@ -180,7 +181,7 @@ export class SupersawLeadSynthesizer implements SynthesizedInstrument {
   private reverb: Tone.Reverb;
 
   constructor() {
-    this.reverb = new Tone.Reverb({ decay: 2, wet: 0.3 }).toDestination();
+    this.reverb = new Tone.Reverb({ decay: 2, wet: 0.3 });
     this.masterGain = new Tone.Gain(0.45).connect(this.reverb);
   }
 
@@ -247,7 +248,7 @@ export class SynthPadSynthesizer implements SynthesizedInstrument {
 
   constructor() {
     this.chorus = new Tone.Chorus(4, 2.5, 0.5).start();
-    this.reverb = new Tone.Reverb({ decay: 4, wet: 0.4 }).toDestination();
+    this.reverb = new Tone.Reverb({ decay: 4, wet: 0.4 });
     this.masterGain = new Tone.Gain(0.4).connect(this.chorus).connect(this.reverb);
   }
 
@@ -312,7 +313,7 @@ export class PluckySynthesizer implements SynthesizedInstrument {
   private masterGain: Tone.Gain;
 
   constructor() {
-    this.masterGain = new Tone.Gain(0.55).toDestination();
+    this.masterGain = new Tone.Gain(0.55);
   }
 
   private createVoice(midi: number): SynthVoice {
@@ -374,7 +375,7 @@ export class WarmPadSynthesizer implements SynthesizedInstrument {
   private reverb: Tone.Reverb;
 
   constructor() {
-    this.reverb = new Tone.Reverb({ decay: 3, wet: 0.35 }).toDestination();
+    this.reverb = new Tone.Reverb({ decay: 3, wet: 0.35 });
     this.masterGain = new Tone.Gain(0.45).connect(this.reverb);
   }
 
@@ -444,7 +445,7 @@ export class FutureBassSynthesizer implements SynthesizedInstrument {
       ratio: 4,
       attack: 0.005,
       release: 0.1
-    }).toDestination();
+    });
     
     this.masterGain = new Tone.Gain(0.7).connect(this.compressor);
   }
@@ -528,7 +529,7 @@ export class ElectricPianoSynthesizer implements SynthesizedInstrument {
   constructor() {
     this.chorus = new Tone.Chorus(2, 0.5, 0.3).start();
     this.reverb = new Tone.Reverb({ decay: 2, wet: 0.2 });
-    this.masterGain = new Tone.Gain(0.5).connect(this.chorus).connect(this.reverb).toDestination();
+    this.masterGain = new Tone.Gain(0.5).connect(this.chorus).connect(this.reverb);
   }
 
   private createVoice(midi: number): SynthVoice {
@@ -588,6 +589,11 @@ export class ElectricPianoSynthesizer implements SynthesizedInstrument {
 }
 
 export function createElectronicInstrument(instrumentId: string): SynthesizedInstrument | null {
+  const fromPack = createPresetInstrument(instrumentId);
+  if (fromPack) {
+    return fromPack;
+  }
+
   const normalized = instrumentId.toLowerCase().replace(/[-_]/g, '');
   
   if (normalized.includes('808') || normalized.includes('subbass') || normalized.includes('sub_bass')) {
@@ -630,12 +636,20 @@ export function createElectronicInstrument(instrumentId: string): SynthesizedIns
 }
 
 export function isElectronicInstrument(instrumentId: string): boolean {
+  if (isSynthPresetInstrument(instrumentId)) {
+    return true;
+  }
   const electronicInstruments = new Set([
-    '808', 'subbass', 'synthlead', 'supersaw', 'superSaw',
+    '808', '808bass', 'subbass', 'synthlead', 'supersaw', 'supersawlead',
     'synthpad', 'sidechainpad', 'warmpad', 'pluck', 'plucky', 'bell',
     'futurebass', 'sawbass', 'rhodes', 'electricpiano', 'ambientpad',
-    'atmosPad', 'darkpad', 'trplead', 'lead', 'pads', 'supersawlead'
+    'atmosPad', 'atmospad', 'darkpad', 'traplead', 'lead', 'pads'
   ]);
   const normalized = instrumentId.toLowerCase().replace(/[-_]/g, '');
-  return electronicInstruments.has(normalized);
+  return electronicInstruments.has(normalized) ||
+    normalized.includes('808') ||
+    normalized.includes('supersaw') ||
+    normalized.includes('synthlead') ||
+    normalized.includes('reese') ||
+    normalized.includes('festivallead');
 }
