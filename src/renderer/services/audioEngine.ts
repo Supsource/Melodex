@@ -684,6 +684,9 @@ class AudioEngine {
 
     await Promise.all([...this.voices.values()].map((voice) => prepareVoiceInstrument(voice)));
     await wireVoicesToMasterBus(this.voices);
+    // Phase 1 (mixer persistence): re-apply per-track sends after voices are wired
+    // so `Track.sends` restored from disk actually routes to aux buses on load.
+    this.syncTrackMixerFromProject(project);
 
     const boundedSeconds = Math.min(
       Math.max(0, resumeSeconds),
@@ -764,6 +767,8 @@ class AudioEngine {
     try {
       await Tone.start();
       const context = await resumeNativeAudioContext();
+      const { preloadImpulseLibrary } = await import('../audio/impulseLibrary');
+      preloadImpulseLibrary(context);
 
       Tone.Destination.volume.value = 0;
       console.info('[AudioEngine] Audio context initialized', {
