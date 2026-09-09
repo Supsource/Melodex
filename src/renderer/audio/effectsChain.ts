@@ -1,11 +1,9 @@
-export type FxKind = 'reverb' | 'delay' | 'compressor' | 'eq' | 'distortion' | 'chorus';
-
-export interface FxSlotState {
-  id: string;
-  kind: FxKind;
-  bypass: boolean;
-  params: Record<string, number>;
-}
+// FxKind / FxSlotState canonical definitions now live in `@common/types` so the
+// same shape can be persisted inside `MusicProject.tracks[].insertFx`.
+// Renderer code keeps using these names via a re-export.
+export type { FxKind, FxSlotState } from '@common/types';
+import type { FxKind, FxSlotState } from '@common/types';
+import { getImpulse, impulseKindFromDecay, preloadImpulseLibrary } from './impulseLibrary';
 
 export interface DynamicTrackFxChain {
   readonly input: GainNode;
@@ -22,38 +20,9 @@ export interface DynamicTrackFxChain {
 
 const MAX_SLOTS = 8;
 
-function generateReverbImpulse(context: AudioContext, decaySeconds: number): AudioBuffer {
-  const sampleRate = context.sampleRate;
-  const length = Math.ceil(decaySeconds * sampleRate);
-  const buffer = context.createBuffer(2, length, sampleRate);
-
-  for (let channel = 0; channel < 2; channel++) {
-    const channelData: Float32Array = buffer.getChannelData(channel);
-    let lastOut = 0;
-
-    for (let i = 0; i < length; i++) {
-      const n = length - i;
-      const exponent = Math.pow(n / length, 2);
-      const noise = Math.random() * 2 - 1;
-      lastOut = (lastOut + 0.02 * noise) / 1.02;
-      channelData[i] = lastOut * exponent * 3.5;
-    }
-  }
-
-  return buffer;
-}
-
-const reverbImpulseCache = new Map<number, AudioBuffer>();
-
 function getOrCreateReverbImpulse(context: AudioContext, decaySeconds: number): AudioBuffer {
-  const key = Math.round(decaySeconds * 100);
-  const cached = reverbImpulseCache.get(key);
-  if (cached) {
-    return cached;
-  }
-  const impulse = generateReverbImpulse(context, decaySeconds);
-  reverbImpulseCache.set(key, impulse);
-  return impulse;
+  preloadImpulseLibrary(context);
+  return getImpulse(context, impulseKindFromDecay(decaySeconds), decaySeconds);
 }
 
 function makeDistortionCurve(amount: number): Float32Array {
@@ -95,7 +64,11 @@ function defaultParams(kind: FxKind): Record<string, number> {
   }
 }
 
-export function createDynamicTrackFxChain(context: AudioContext, getBpm: GetBpm): DynamicTrackFxChain {
+export function createDynamicTrackFxChain(
+  context: AudioContext,
+  getBpm: GetBpm,
+  initialSlots?: FxSlotState[]
+): DynamicTrackFxChain {
   const input = context.createGain();
   input.gain.value = 1;
   const output = context.createGain();
@@ -103,10 +76,10 @@ export function createDynamicTrackFxChain(context: AudioContext, getBpm: GetBpm)
 
   const slots: InternalSlot[] = [];
 
-  function buildSlot(fxKind: FxKind): InternalSlot {
-    const id = crypto.randomUUID();
-    const bypass = false;
-    const params = { ...defaultParams(fxKind) };
+  function buildSlot(fxKind: FxKind, seed?: Partial<FxSlotState>): InternalSlot {
+    const id = seed?.id ?? crypto.randomUUID();
+    const bypass = seed?.bypass ?? false;
+    const params = { ...defaultParams(fxKind), ...(seed?.params ?? {}) };
     const inGain = context.createGain();
     inGain.gain.value = 1;
     const outGain = context.createGain();
@@ -436,7 +409,18 @@ export function createDynamicTrackFxChain(context: AudioContext, getBpm: GetBpm)
     }
   };
 
-  input.connect(output);
+  // Hydrate persisted slots (Phase 1: mixer persistence) before any external
+  // consumer calls `rebuild()` from wiring code. If hydration produced any
+  // slots, rebuild the topology so `input → [slots] → output` is correct.
+  if (initialSlots && initialSlots.length > 0) {
+    for (const seed of initialSlots) {
+      if (slots.length >= MAX_SLOTS) break;
+      slots.push(buildSlot(seed.kind, seed));
+    }
+    rebuild();
+  } else {
+    input.connect(output);
+  }
 
   return api;
 }
