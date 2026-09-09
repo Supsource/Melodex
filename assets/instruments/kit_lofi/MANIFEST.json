@@ -1,8 +1,87 @@
 {
-  "version": 1,
+  "version": 2,
   "id": "kit_lofi",
-  "label": "Lofi drum kit (starter, mixed CC0 sources)",
-  "license": "CC0 1.0",
-  "attribution": "Freesound / Public domain",
-  "samples": []
+  "label": "Lofi drum kit (round-robin starter)",
+  "license": "CC0 1.0 / generated fallback",
+  "attribution": "Public domain / Melodex character one-shots if remote files are unavailable",
+  "samples": [
+    {
+      "file": "kick_rr1.wav",
+      "rootMidi": 36,
+      "lovel": 1,
+      "hivel": 127,
+      "seq": 1,
+      "bytes": 39734,
+      "sha256_12": "ad739659d642",
+      "source": "download"
+    },
+    {
+      "file": "kick_rr2.wav",
+      "rootMidi": 36,
+      "lovel": 1,
+      "hivel": 127,
+      "seq": 2,
+      "bytes": 39734,
+      "sha256_12": "5b7c51e93bb6",
+      "source": "download"
+    },
+    {
+      "file": "snare_rr1.wav",
+      "rootMidi": 38,
+      "lovel": 1,
+      "hivel": 127,
+      "seq": 1,
+      "bytes": 39734,
+      "sha256_12": "0ac471b99ae6",
+      "source": "download"
+    },
+    {
+      "file": "snare_rr2.wav",
+      "rootMidi": 38,
+      "lovel": 1,
+      "hivel": 127,
+      "seq": 2,
+      "bytes": 39734,
+      "sha256_12": "c08c01de2a96",
+      "source": "download"
+    },
+    {
+      "file": "chh_rr1.wav",
+      "rootMidi": 42,
+      "lovel": 1,
+      "hivel": 127,
+      "seq": 1,
+      "bytes": 39734,
+      "sha256_12": "a96c51c5dc45",
+      "source": "download"
+    },
+    {
+      "file": "chh_rr2.wav",
+      "rootMidi": 42,
+      "lovel": 1,
+      "hivel": 127,
+      "seq": 2,
+      "bytes": 39734,
+      "sha256_12": "136b6328f4b0",
+      "source": "download"
+    },
+    {
+      "file": "ohh.wav",
+      "rootMidi": 46,
+      "lovel": 1,
+      "hivel": 127,
+      "bytes": 39734,
+      "sha256_12": "c7aaf1648478",
+      "source": "download"
+    },
+    {
+      "file": "ride.wav",
+      "rootMidi": 51,
+      "lovel": 1,
+      "hivel": 127,
+      "bytes": 105884,
+      "sha256_12": "306538add157",
+      "source": "download"
+    }
+  ]
 }
