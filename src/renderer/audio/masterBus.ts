@@ -1,4 +1,7 @@
 import { getNativeAudioContext } from '../../audio/engine/audioContext';
+import { getVibeImpulse, preloadVibeLibrary, type VibeKind } from './impulseLibrary';
+import { getMasterReference, type VibeIrId } from './masterReferences';
+import type { MusicProject } from '../../common/types';
 
 export interface MasterBus {
   input: GainNode;
@@ -9,6 +12,10 @@ export interface MasterBus {
   lookaheadDelay: DelayNode;
   /** Brickwall limiter (ceiling near -1 dBFS) placed after the soft clipper. */
   limiter: DynamicsCompressorNode;
+  vibeDry: GainNode;
+  vibeWet: GainNode;
+  vibeConvolver: ConvolverNode;
+  vibeSum: GainNode;
   finalGain: GainNode;
   /** Parallel tap off the soft clipper for metering (not in series with final gain makeup). */
   meterTap: GainNode;
@@ -62,11 +69,6 @@ export function createMasterBus(context?: BaseAudioContext): MasterBus {
   softClipper.curve = createSoftClipCurve(256) as any;
 
   // --- Pseudo-lookahead brickwall limiter stage --------------------------------
-  // A DelayNode in front of a fast, high-ratio DynamicsCompressor forms a cheap
-  // but effective brickwall limiter: the compressor's envelope follower sees the
-  // signal that the delayed path is about to hit, so peaks are attenuated before
-  // they arrive at the output. Not as clean as a true FFT-based lookahead limiter
-  // but audibly a large upgrade over soft-clip alone.
   const lookaheadDelay = audioContext.createDelay(0.05);
   lookaheadDelay.delayTime.value = LOOKAHEAD_SECONDS;
 
@@ -77,6 +79,14 @@ export function createMasterBus(context?: BaseAudioContext): MasterBus {
   limiter.attack.value = 0.0005;  // 0.5 ms — the lookahead delay hides this
   limiter.release.value = 0.05;   // 50 ms release for musical program material
   // -----------------------------------------------------------------------------
+
+  const vibeDry = audioContext.createGain();
+  vibeDry.gain.value = 1;
+  const vibeWet = audioContext.createGain();
+  vibeWet.gain.value = 0;
+  const vibeConvolver = audioContext.createConvolver();
+  const vibeSum = audioContext.createGain();
+  vibeSum.gain.value = 1;
 
   const finalGain = audioContext.createGain();
   finalGain.gain.value = 1.0;
@@ -92,7 +102,12 @@ export function createMasterBus(context?: BaseAudioContext): MasterBus {
   // Main path continues through pseudo-lookahead + brickwall.
   softClipper.connect(lookaheadDelay);
   lookaheadDelay.connect(limiter);
-  limiter.connect(finalGain);
+  limiter.connect(vibeDry);
+  limiter.connect(vibeConvolver);
+  vibeConvolver.connect(vibeWet);
+  vibeDry.connect(vibeSum);
+  vibeWet.connect(vibeSum);
+  vibeSum.connect(finalGain);
   finalGain.connect(audioContext.destination);
 
   const connectFrom = (node: AudioNode): AudioNode => {
@@ -107,6 +122,10 @@ export function createMasterBus(context?: BaseAudioContext): MasterBus {
     softClipper.disconnect();
     lookaheadDelay.disconnect();
     limiter.disconnect();
+    vibeDry.disconnect();
+    vibeWet.disconnect();
+    vibeConvolver.disconnect();
+    vibeSum.disconnect();
     finalGain.disconnect();
     meterTap.disconnect();
   };
@@ -118,6 +137,10 @@ export function createMasterBus(context?: BaseAudioContext): MasterBus {
     softClipper,
     lookaheadDelay,
     limiter,
+    vibeDry,
+    vibeWet,
+    vibeConvolver,
+    vibeSum,
     finalGain,
     meterTap,
     connectFrom,
@@ -139,4 +162,49 @@ export function disposeMasterBus(): void {
     masterBusInstance.dispose();
     masterBusInstance = null;
   }
+}
+
+export function applyMasterVibe(bus: MasterBus, context: BaseAudioContext, vibe: VibeIrId, wet: number): void {
+  const amount = Math.max(0, Math.min(0.4, wet));
+  if (vibe === 'none' || amount <= 0.001) {
+    bus.vibeWet.gain.value = 0;
+    bus.vibeDry.gain.value = 1;
+    return;
+  }
+  try {
+    const kind = vibe as VibeKind;
+    preloadVibeLibrary(context);
+    const ir = getVibeImpulse(context, kind);
+    if (ir) {
+      bus.vibeConvolver.buffer = ir;
+      bus.vibeWet.gain.value = amount;
+      bus.vibeDry.gain.value = 1 - amount * 0.35;
+      return;
+    }
+  } catch (err) {
+    console.warn('[MasterBus] vibe IR failed; keeping dry master', err);
+  }
+  bus.vibeWet.gain.value = 0;
+  bus.vibeDry.gain.value = 1;
+}
+
+export function ensureMasterOutput(bus: MasterBus = getMasterBus()): void {
+  const ctx = getNativeAudioContext();
+  try {
+    bus.finalGain.disconnect();
+  } catch {
+    /* not connected */
+  }
+  bus.finalGain.connect(ctx.destination);
+}
+
+export function applyProjectMasterReference(bus: MasterBus, context: BaseAudioContext, project: MusicProject): void {
+  const genre =
+    (typeof project.metadata?.masterReference === 'string' ? project.metadata.masterReference : undefined) ??
+    (typeof project.metadata?.mixBrainGenre === 'string' ? project.metadata.mixBrainGenre : undefined) ??
+    (typeof project.metadata?.style === 'string' ? project.metadata.style : 'lofi');
+  const ref = getMasterReference(genre);
+  const wetOverride =
+    typeof project.metadata?.vibeWet === 'number' ? project.metadata.vibeWet : ref.vibeWet;
+  applyMasterVibe(bus, context, ref.vibeIr, wetOverride);
 }
