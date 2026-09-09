@@ -51,6 +51,7 @@ interface CommonTrack {
   solo: boolean;
   instrumentId?: string;
   gmProgram?: number;
+  rendererId?: string;
 }
 
 interface CommonArrangementSection {
@@ -228,9 +229,14 @@ export function resolveTrackInstrument(
   gmProgram: number,
 ): { trackType: TrackType; instrumentId: InstrumentId } {
   const trackType = TYPE_TO_TRACK_TYPE[type] ?? 'other';
-  const fromGm = GM_TO_INSTRUMENT[gmProgram];
-  if (fromGm && isAudioInstrumentId(fromGm)) {
-    return { trackType, instrumentId: fromGm };
+  const drumTypes: TrackType[] = ['drums', 'kick', 'snare', 'hihat', 'clap', 'percussion'];
+  // GM program 0 is Acoustic Grand. Drum palettes use gm:0 as "channel 10 kit",
+  // not piano — never take the GM piano mapping for percussion tracks.
+  if (!drumTypes.includes(trackType)) {
+    const fromGm = GM_TO_INSTRUMENT[gmProgram];
+    if (fromGm && isAudioInstrumentId(fromGm)) {
+      return { trackType, instrumentId: fromGm };
+    }
   }
   const fromType = TYPE_TO_INSTRUMENT[type];
   if (fromType && isAudioInstrumentId(fromType)) {
