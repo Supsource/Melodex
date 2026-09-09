@@ -6,6 +6,9 @@ import { buildSongIntent, SongBrain } from '../song-brain/SongBrain';
 import { buildSongDNA } from '../song-dna/SongDNAPlanner';
 import { buildFullSongHarmonicPlan } from '../harmony/HarmonicArchitect';
 import { generateSectionPhrases, buildMotifSignature, phrasesToNotes } from '../melody/MelodyArchitect';
+import { MotifEngine } from '../motif-engine/MotifEngine';
+import type { MotifTransformationType, MotifTransformationOptions } from '../types/motifEngine';
+import type { Hook } from '../types/hook';
 import { generateDrumTrack } from '../rhythm/GrooveEngine';
 import { generateBassLine } from './BassLine';
 import { generateChordVoicing } from './ChordVoicer';
@@ -55,7 +58,7 @@ function transitionClipBounds(notes: GenNote[], fallbackStartBar: number): { sta
 // Per-role generators — each uses the full context it needs
 // ---------------------------------------------------------------------------
 
-function buildMelodyForSection(
+export function buildMelodyForSection(
   section: SongIntent['sections'][number],
   intent: SongIntent,
   channel: number,
@@ -66,7 +69,69 @@ function buildMelodyForSection(
 ): GenNote[] {
   const motifIdx = Math.floor(section.index / 2) % intent.motifs.length;
   const motifSeed = intent.motifs[motifIdx]?.seed ?? intent.seed;
-  const motif = buildMotifSignature(`melody-${section.id}-${motifSeed}`, 6);
+
+  // Phase 1: HookBrain wiring. When the interpreter/HookBrain has populated
+  // `intent.hooks.mainHook`, prefer its interval pattern + rhythm as the motif
+  // signature for hook-carrying sections (chorus / drop / release). This is
+  // what makes the chorus sound recognizably "the hook" instead of a fresh
+  // random motif — the previous behavior discarded HookBrain output entirely.
+  //
+  // Phase 1: Chorus-2 mutation pass. When the same hook is reused across
+  // multiple choruses, transform it on the second (and later) occurrence via
+  // `MotifEngine.transformHook` so chorus 2 does not sound identical to
+  // chorus 1. The transformation is preferred from `intent.motifPlan`
+  // (ArrangementBrain / MotifEngine.buildMotifStructurePlan output) when
+  // present; otherwise a deterministic fallback is used based on how many
+  // hook-carrying sections came before this one.
+  const mainHook = intent.hooks?.mainHook;
+  const useHookMotif =
+    Boolean(mainHook) &&
+    (section.type === 'chorus' || section.type === 'drop');
+
+  const motif = useHookMotif && mainHook
+    ? (() => {
+        // Look up the planned transformation for this section, if any.
+        const planned = intent.motifPlan?.assignments.find(
+          (a) => a.sectionId === section.id
+        );
+        // Fallback: count prior hook-carrying sections in intent.sections up to
+        // (but excluding) this one. First occurrence -> no transform. Later
+        // occurrences alternate between rhythmic_variation and octave_displacement.
+        let priorHookSections = 0;
+        for (const prev of intent.sections) {
+          if (prev.id === section.id) break;
+          if (
+            prev.type === 'chorus' ||
+            prev.type === 'drop'
+          ) {
+            priorHookSections++;
+          }
+        }
+        const fallbackTransformation: MotifTransformationType | undefined =
+          priorHookSections === 0
+            ? undefined
+            : priorHookSections % 2 === 1
+              ? 'rhythmic_variation'
+              : 'octave_displacement';
+        const transformation: MotifTransformationType | undefined =
+          planned?.transformation ?? fallbackTransformation;
+
+        // Apply transformation (if any) to the hook, then extract motif signature.
+        const transformOpts: MotifTransformationOptions = {
+          seed: `${section.id}:${transformation}`
+        };
+        if (transformation === 'rhythmic_variation') transformOpts.rhythmFactor = 1.25;
+        if (transformation === 'octave_displacement') transformOpts.octaves = 1;
+        const finalHook: Hook = transformation
+          ? new MotifEngine().transformHook(mainHook, transformation, transformOpts)
+          : mainHook;
+        return {
+          intervals: finalHook.intervalPattern.slice(),
+          rhythm: finalHook.rhythm.slice(),
+          length: Math.min(finalHook.intervalPattern.length, finalHook.rhythm.length)
+        };
+      })()
+    : buildMotifSignature(`melody-${section.id}-${motifSeed}`, 6);
   const scaleRoot = intent.scale.length > 0 ? (intent.scale[0] ?? 0) : 0;
   const basePitch = scaleRoot + 60;
 
@@ -80,6 +145,13 @@ function buildMelodyForSection(
     densityMul,
     `${token}:melody-${section.id}`,
     harmonicPlan,
+    {
+      ...(intent.expressive?.melodicContour ? { contour: intent.expressive.melodicContour } : {}),
+      ...(intent.expressive?.phraseLengthBars ? { phraseLengthBars: intent.expressive.phraseLengthBars } : {}),
+      ...(intent.expressive?.repetitionVsVariation !== undefined
+        ? { repetitionVsVariation: intent.expressive.repetitionVsVariation }
+        : {}),
+    },
   );
   const allNotes = phrasesToNotes(phrases);
   return notesToGenNotes(allNotes, channel, `${token}:melody-${section.id}`);
