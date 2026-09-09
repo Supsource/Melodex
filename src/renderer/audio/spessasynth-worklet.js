@@ -130,6 +130,12 @@ class MelodexSoundfontProcessor extends AudioWorkletProcessor {
           });
           break;
         }
+        case 'controllerChange': {
+          this.scheduleEvent(message.time, () => {
+            this.synth.controllerChange(message.channel, message.controller, message.value);
+          });
+          break;
+        }
         case 'noteOn': {
           this.scheduleEvent(message.time, () => {
             this.synth.noteOn(message.channel, message.midiNote, message.velocity);
