@@ -22,6 +22,7 @@ import {
 } from './audioContext';
 import { soundfontEngine, type SoundfontEngineInstrument } from './soundfontEngine';
 import { tryCreateSampledInstrument } from './sampledInstrumentEngine';
+import { inferSoundBankId, parseRendererId } from './soundBanks';
 
 const CATEGORY_PROGRAMS: Record<
   InstrumentCategory,
@@ -63,6 +64,8 @@ export interface InstrumentRequest {
   trackType?: TrackType;
   /** When set (melodic), overrides registry program for soundfont program change. */
   gmProgram?: number;
+  /** Phase 3: `sf3:<bankId>` / `sf3:<bankId>:<program>` / `sampled:<paletteId>`. */
+  rendererId?: string;
 }
 
 const loadedInstruments = new WeakMap<BaseAudioContext, Map<string, Promise<ManagedInstrument>>>();
@@ -216,6 +219,10 @@ function inferCategoryFromInstrumentId(instrumentId: string): InstrumentCategory
   return undefined;
 }
 
+function trackTypeIsPercussion(trackType?: TrackType): boolean {
+  return !!trackType && ['drums', 'kick', 'snare', 'hihat', 'clap', 'percussion'].includes(trackType);
+}
+
 function resolveInstrumentCategory(
   instrumentId: string,
   trackType?: TrackType
@@ -225,22 +232,25 @@ function resolveInstrumentCategory(
   isPercussion: boolean;
 } {
   const definition = getInstrumentDefinition(instrumentId);
+  const perc = trackTypeIsPercussion(trackType);
 
   if (definition) {
     return {
-      category: definition.category,
-      programNumber: definition.programNumber,
-      isPercussion: definition.isPercussion ?? false
+      category: perc ? 'drums' : definition.category,
+      programNumber: perc ? 0 : definition.programNumber,
+      isPercussion: perc || (definition.isPercussion ?? false)
     };
   }
 
-  const category = inferCategoryFromInstrumentId(instrumentId) ?? fallbackCategoryForTrackType(trackType);
+  const category = perc
+    ? 'drums'
+    : inferCategoryFromInstrumentId(instrumentId) ?? fallbackCategoryForTrackType(trackType);
   const fallback = CATEGORY_PROGRAMS[category];
 
   return {
     category,
     programNumber: fallback.programNumber,
-    isPercussion: fallback.isPercussion ?? false
+    isPercussion: perc || (fallback.isPercussion ?? false)
   };
 }
 
@@ -413,7 +423,7 @@ class InstrumentManager {
     const isOffline = isOfflineAudioContext(context);
     const cache = instrumentCacheForContext(context);
     const channel = request?.channel ?? 0;
-    const cacheKey = `${channel}:${instrumentId}:${request?.trackType ?? 'track'}:${request?.gmProgram ?? 'x'}`;
+    const cacheKey = `${channel}:${instrumentId}:${request?.trackType ?? 'track'}:${request?.gmProgram ?? 'x'}:${request?.rendererId ?? 'auto'}`;
 
     const cached = cache.get(cacheKey);
     if (cached) {
@@ -422,7 +432,14 @@ class InstrumentManager {
 
     const resolved = resolveInstrumentCategory(instrumentId, request?.trackType);
 
-    const sampled = await tryCreateSampledInstrument(instrumentId, context);
+    const renderer = parseRendererId(request?.rendererId);
+    const sampledPalette = renderer?.kind === 'sampled' ? renderer.paletteId : undefined;
+    const sampled =
+      renderer?.kind === 'sf3'
+        ? null
+        : sampledPalette
+          ? await tryCreateSampledInstrument(instrumentId, context, sampledPalette)
+          : await tryCreateSampledInstrument(instrumentId, context);
     if (sampled) {
       const voice: SynthesizedVoice = {
         kind: 'synthesized',
@@ -512,9 +529,12 @@ class InstrumentManager {
       }
     }
 
-    const soundfontProgramNumber = resolved.isPercussion
-      ? GM_DRUM_CHANNEL_ENTRY.gmProgram
-      : resolveSf3MelodicProgram(request?.gmProgram ?? resolved.programNumber);
+    const soundfontProgramNumber =
+      renderer?.kind === 'sf3' && typeof renderer.program === 'number'
+        ? renderer.program
+        : resolved.isPercussion
+          ? GM_DRUM_CHANNEL_ENTRY.gmProgram
+          : resolveSf3MelodicProgram(request?.gmProgram ?? resolved.programNumber);
 
     if (resolved.isPercussion && resolved.programNumber !== GM_DRUM_CHANNEL_ENTRY.gmProgram) {
       if (import.meta.env?.DEV) {
@@ -526,6 +546,18 @@ class InstrumentManager {
       }
     }
 
+    let availableBanks: Set<string> | undefined;
+    try {
+      availableBanks = new Set(await soundfontEngine.getAvailableBankIds());
+    } catch {
+      availableBanks = undefined;
+    }
+    const soundBankId = inferSoundBankId({
+      ...(request?.rendererId ? { rendererId: request.rendererId } : {}),
+      ...(request?.trackType ? { trackType: request.trackType } : {}),
+      ...(availableBanks ? { availableBankIds: availableBanks } : {})
+    });
+
     console.info(`[InstrumentManager] Resolving instrument "${instrumentId}" → SOUNDFONT`, {
       instrumentId,
       channel,
@@ -533,18 +565,19 @@ class InstrumentManager {
       category: resolved.category,
       programNumber: soundfontProgramNumber,
       registryProgramNumber: resolved.programNumber,
-      isPercussion: resolved.isPercussion
+      isPercussion: resolved.isPercussion,
+      soundBankId
     });
 
+    const sfOptions = {
+      channel,
+      isPercussion: resolved.isPercussion,
+      ...(soundBankId ? { soundBankId } : {})
+    };
+
     const nextInstrument = (isOffline && 'audioWorklet' in context
-      ? soundfontEngine.getInstrumentForContext(soundfontProgramNumber, context as AnyWorkletCapableContext, {
-          channel,
-          isPercussion: resolved.isPercussion
-        })
-      : soundfontEngine.getInstrument(soundfontProgramNumber, {
-          channel,
-          isPercussion: resolved.isPercussion
-        })
+      ? soundfontEngine.getInstrumentForContext(soundfontProgramNumber, context as AnyWorkletCapableContext, sfOptions)
+      : soundfontEngine.getInstrument(soundfontProgramNumber, sfOptions)
     )
       .then((instrument) => ({
         ...instrument,
@@ -571,7 +604,7 @@ class InstrumentManager {
 
   private getCacheKey(instrumentId: InstrumentId, request?: InstrumentRequest): string {
     const channel = request?.channel ?? 0;
-    return `${channel}:${instrumentId}:${request?.trackType ?? 'track'}:${request?.gmProgram ?? 'x'}`;
+    return `${channel}:${instrumentId}:${request?.trackType ?? 'track'}:${request?.gmProgram ?? 'x'}:${request?.rendererId ?? 'auto'}`;
   }
 
   private disposeSynthesized(cacheKey: string): void {
