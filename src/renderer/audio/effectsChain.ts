@@ -43,6 +43,8 @@ interface InternalSlot extends FxSlotState {
   outGain: GainNode;
   disposers: Array<() => void>;
   nodes: AudioNode[];
+  /** Reconnect inGain → processors → outGain after a topology disconnect. */
+  rewire: () => void;
 }
 
 function defaultParams(kind: FxKind): Record<string, number> {
@@ -89,7 +91,17 @@ export function createDynamicTrackFxChain(
     const disposers: Array<() => void> = [];
     const nodes: AudioNode[] = [];
 
-    const slot: InternalSlot = { id, kind: fxKind, bypass, params, inGain, outGain, disposers, nodes };
+    const slot: InternalSlot = {
+      id,
+      kind: fxKind,
+      bypass,
+      params,
+      inGain,
+      outGain,
+      disposers,
+      nodes,
+      rewire: () => undefined
+    };
 
     const wireKind = (): void => {
       nodes.length = 0;
@@ -292,6 +304,7 @@ export function createDynamicTrackFxChain(
       }
     };
 
+    slot.rewire = wireKind;
     wireKind();
 
     return slot;
@@ -377,11 +390,27 @@ export function createDynamicTrackFxChain(
   }
 
   function disconnectStructure(): void {
-    input.disconnect();
-    output.disconnect();
+    try {
+      input.disconnect();
+    } catch {
+      /* already disconnected */
+    }
+    try {
+      output.disconnect();
+    } catch {
+      /* already disconnected */
+    }
     for (const s of slots) {
-      s.inGain.disconnect();
-      s.outGain.disconnect();
+      try {
+        s.inGain.disconnect();
+      } catch {
+        /* already disconnected */
+      }
+      try {
+        s.outGain.disconnect();
+      } catch {
+        /* already disconnected */
+      }
     }
   }
 
@@ -392,13 +421,16 @@ export function createDynamicTrackFxChain(
       return;
     }
 
+    // inGain.disconnect() also severs inGain → processors. Re-wire each slot's
+    // internal graph before stitching the series chain, or Mix Brain insert FX
+    // become a dead end and the track is silent.
     let tail: AudioNode = input;
     for (const slot of slots) {
+      tail.connect(slot.inGain);
       if (slot.bypass) {
-        tail.connect(slot.inGain);
         slot.inGain.connect(slot.outGain);
       } else {
-        tail.connect(slot.inGain);
+        slot.rewire();
       }
       tail = slot.outGain;
     }
