@@ -1,8 +1,119 @@
 {
-  "version": 1,
+  "version": 2,
   "id": "piano_grand_studio",
-  "label": "Salamander Grand Piano V3 (starter subset)",
-  "license": "CC BY 3.0",
-  "attribution": "Alexander Holm — Salamander Grand Piano V3",
-  "samples": []
+  "label": "Salamander Grand Piano V3 + tonejs-instruments (starter subset)",
+  "license": "CC BY 3.0 / MIT",
+  "attribution": "Alexander Holm — Salamander Grand Piano V3; Neil Brosowsky — tonejs-instruments",
+  "samples": [
+    {
+      "file": "A1_v1.wav",
+      "rootMidi": 33,
+      "lovel": 1,
+      "hivel": 42,
+      "trigger": "attack",
+      "bytes": 1402012,
+      "sha256_12": "93e73896645c",
+      "source": "download"
+    },
+    {
+      "file": "A1_v2.wav",
+      "rootMidi": 33,
+      "lovel": 43,
+      "hivel": 84,
+      "trigger": "attack",
+      "bytes": 1402012,
+      "sha256_12": "93e73896645c",
+      "source": "download"
+    },
+    {
+      "file": "A1_v3.wav",
+      "rootMidi": 60,
+      "lovel": 85,
+      "hivel": 127,
+      "trigger": "attack",
+      "bytes": 874960,
+      "sha256_12": "7387c930f47d",
+      "source": "download"
+    },
+    {
+      "file": "A3_v1.wav",
+      "rootMidi": 57,
+      "lovel": 1,
+      "hivel": 42,
+      "trigger": "attack",
+      "bytes": 731404,
+      "sha256_12": "94230b807b18",
+      "source": "download"
+    },
+    {
+      "file": "A3_v2.wav",
+      "rootMidi": 57,
+      "lovel": 43,
+      "hivel": 84,
+      "trigger": "attack",
+      "bytes": 731404,
+      "sha256_12": "94230b807b18",
+      "source": "download"
+    },
+    {
+      "file": "A3_v3.wav",
+      "rootMidi": 72,
+      "lovel": 85,
+      "hivel": 127,
+      "trigger": "attack",
+      "bytes": 645714,
+      "sha256_12": "7fac0ac902e4",
+      "source": "download"
+    },
+    {
+      "file": "A5_v1.wav",
+      "rootMidi": 81,
+      "lovel": 1,
+      "hivel": 42,
+      "trigger": "attack",
+      "bytes": 445510,
+      "sha256_12": "f666a514f00b",
+      "source": "download"
+    },
+    {
+      "file": "A5_v2.wav",
+      "rootMidi": 81,
+      "lovel": 43,
+      "hivel": 84,
+      "trigger": "attack",
+      "bytes": 445510,
+      "sha256_12": "f666a514f00b",
+      "source": "download"
+    },
+    {
+      "file": "A5_v3.wav",
+      "rootMidi": 96,
+      "lovel": 85,
+      "hivel": 127,
+      "trigger": "attack",
+      "bytes": 211440,
+      "sha256_12": "2605a1870565",
+      "source": "download"
+    },
+    {
+      "file": "rel_A2.wav",
+      "rootMidi": 45,
+      "lovel": 1,
+      "hivel": 127,
+      "trigger": "release",
+      "bytes": 15920,
+      "sha256_12": "75f9bb436dba",
+      "source": "character"
+    },
+    {
+      "file": "rel_A4.wav",
+      "rootMidi": 69,
+      "lovel": 1,
+      "hivel": 127,
+      "trigger": "release",
+      "bytes": 15920,
+      "sha256_12": "661964eff903",
+      "source": "character"
+    }
+  ]
 }
