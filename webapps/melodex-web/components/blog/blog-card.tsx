@@ -2,6 +2,7 @@ import Image from "next/image";
 import Link from "next/link";
 
 import type { BlogPostMeta } from "@/lib/blogs/types";
+import { TextLink } from "@/components/landing/store";
 
 const STORY_SHOTS = [
   "/product/arrangement.png",
@@ -23,7 +24,7 @@ export function BlogCard({
 
   if (featured) {
     return (
-      <article className="overflow-hidden rounded-[24px] bg-black ring-1 ring-white/12">
+      <article className="overflow-hidden rounded-[4px] bg-mdx-surface">
         <Link href={`/blog/${post.slug}`} className="block">
           <Image
             src={shot}
@@ -31,45 +32,33 @@ export function BlogCard({
             width={2940}
             height={1809}
             className="h-auto w-full object-cover object-top"
-            sizes="(min-width: 1440px) 1440px, 100vw"
-            priority
+            sizes="(min-width: 1120px) 1120px, 100vw"
+            loading="eager"
+            fetchPriority="high"
           />
         </Link>
-        <div className="px-8 py-10 md:px-12 md:py-12">
-          <p className="text-[14px] font-medium tracking-[-0.14px] text-[#b28735]">
-            {post.category}
-          </p>
+        <div className="px-6 py-8 md:px-8 md:py-10">
+          <p className="text-[13px] text-mdx-muted">{post.category}</p>
           <h2
-            className="mt-3 max-w-3xl font-medium tracking-tight text-white"
-            style={{ fontSize: "clamp(1.75rem, 3vw, 2.5rem)", lineHeight: 1.2 }}
+            className="mdx-display mt-3 max-w-3xl text-mdx-ink"
+            style={{ fontSize: "clamp(1.6rem, 3vw, 2.3rem)" }}
           >
-            <Link href={`/blog/${post.slug}`} className="hover:underline">
-              {post.title}
-            </Link>
+            <Link href={`/blog/${post.slug}`}>{post.title}</Link>
           </h2>
-          {post.subtitle ? (
-            <p className="mt-4 max-w-2xl text-[18px] leading-[1.44] text-white/70">
-              {post.subtitle}
-            </p>
-          ) : (
-            <p className="mt-4 max-w-2xl text-[18px] leading-[1.44] text-white/70">
-              {post.excerpt}
-            </p>
-          )}
-          <p className="mt-6 text-[14px] text-white/50">By {post.author}</p>
-          <Link
-            href={`/blog/${post.slug}`}
-            className="mt-8 inline-flex h-11 items-center rounded-full bg-[#b28735] px-[22px] text-[14px] text-white hover:bg-[#946b24]"
-          >
+          <p className="mt-4 max-w-2xl text-[15px] leading-relaxed text-mdx-muted">
+            {post.subtitle ?? post.excerpt}
+          </p>
+          <p className="mt-5 text-[13px] text-mdx-muted">By {post.author}</p>
+          <TextLink href={`/blog/${post.slug}`} className="mt-6">
             Read
-          </Link>
+          </TextLink>
         </div>
       </article>
     );
   }
 
   return (
-    <article className="flex h-full flex-col overflow-hidden rounded-[24px] bg-white">
+    <article className="flex h-full flex-col overflow-hidden rounded-[4px] bg-mdx-surface">
       <Link href={`/blog/${post.slug}`} className="block overflow-hidden">
         <Image
           src={shot}
@@ -80,26 +69,17 @@ export function BlogCard({
           sizes="(min-width: 1024px) 50vw, 100vw"
         />
       </Link>
-      <div className="flex flex-1 flex-col p-8">
-        <p className="text-[14px] font-medium tracking-[-0.14px] text-[#5d6c7b]">
-          {post.category}
-        </p>
-        <h2 className="mt-3 text-[22px] font-medium tracking-tight text-[#1c2b33] md:text-[28px]">
-          <Link href={`/blog/${post.slug}`} className="hover:underline">
-            {post.title}
-          </Link>
+      <div className="flex flex-1 flex-col p-6">
+        <p className="text-[13px] text-mdx-muted">{post.category}</p>
+        <h2 className="mdx-display mt-3 text-[22px] text-mdx-ink">
+          <Link href={`/blog/${post.slug}`}>{post.title}</Link>
         </h2>
-        <p className="mt-3 line-clamp-3 flex-1 text-[15px] leading-relaxed text-[#5d6c7b]">
+        <p className="mt-3 line-clamp-3 flex-1 text-[14px] leading-relaxed text-mdx-muted">
           {post.excerpt}
         </p>
-        <div className="mt-8 flex items-center justify-between gap-4">
-          <p className="text-[14px] text-[#5d6c7b]">By {post.author}</p>
-          <Link
-            href={`/blog/${post.slug}`}
-            className="text-[14px] font-medium text-[#b28735] hover:underline"
-          >
-            Read
-          </Link>
+        <div className="mt-6 flex items-center justify-between gap-4">
+          <p className="text-[13px] text-mdx-muted">By {post.author}</p>
+          <TextLink href={`/blog/${post.slug}`}>Read</TextLink>
         </div>
       </div>
     </article>
