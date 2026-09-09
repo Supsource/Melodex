@@ -290,7 +290,11 @@ export function triggerVoiceAttack(
   }
 
   const scaledVelocity = (noteEvent.velocity / 127) * voice.velocityScale * trackGain;
-  const velocity = clamp(scaledVelocity, 0.02, 1);
+  let velocity = clamp(scaledVelocity, 0.02, 1);
+  const articulation = noteEvent.articulation;
+  if (articulation === 'accent') velocity = clamp(velocity * 1.18, 0.02, 1);
+  if (articulation === 'ghost') velocity = clamp(velocity * 0.5, 0.02, 0.55);
+  if (articulation === 'staccato') velocity = clamp(velocity * 0.96, 0.02, 1);
 
   if (attackCounter <= 5) {
     console.log('[Voice] attack', {
@@ -321,16 +325,21 @@ export function triggerVoiceAttack(
 export function triggerVoiceRelease(voice: TrackVoice, noteEvent: MidiNoteEvent, time: number): void {
   releaseCounter += 1;
 
+  let releaseTime = time;
+  if (noteEvent.articulation === 'legato') {
+    releaseTime += 0.05;
+  }
+
   const cached = resolvedInstrumentCache.get(voice);
   if (cached) {
-    instrumentManager.noteOff(cached, noteEvent.pitch, time);
+    instrumentManager.noteOff(cached, noteEvent.pitch, releaseTime);
     return;
   }
 
   void ensureVoiceInstrument(voice)
     .then((instrument) => {
       resolvedInstrumentCache.set(voice, instrument);
-      return instrumentManager.noteOff(instrument, noteEvent.pitch, time);
+      return instrumentManager.noteOff(instrument, noteEvent.pitch, releaseTime);
     })
     .catch((error) => {
       console.error(`[Voice] noteOff failed: ${voice.instrumentId} pitch=${noteEvent.pitch}`, error);
