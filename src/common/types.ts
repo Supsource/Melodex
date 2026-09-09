@@ -552,7 +552,7 @@ import type { SidechainRoute } from './sidechain';
  * kept in `common` so the shape is safe to persist inside `MusicProject` without
  * pulling renderer-only imports into shared code).
  */
-export type FxKind = 'reverb' | 'delay' | 'compressor' | 'eq' | 'distortion' | 'chorus';
+export type FxKind = 'reverb' | 'delay' | 'compressor' | 'eq' | 'distortion' | 'chorus' | 'transient';
 
 export interface FxSlotState {
   id: string;
@@ -579,6 +579,12 @@ export interface Track {
   instrumentId?: AudioInstrumentId;
   /** Optional GM program override from composition catalog; passed to the audio engine for program change. */
   gmProgram?: number;
+  /**
+   * Renderer selector. Examples: `sf3:melodex-general-midi`,
+   * `sf3:melodex-orchestra:48`, `sampled:string_ensemble`, `neural:drums:v1`.
+   * Neural renderers keep MIDI as the source of truth and swap playback/export.
+   */
+  rendererId?: string;
   color: string;
   volume: number;
   pan: number;
