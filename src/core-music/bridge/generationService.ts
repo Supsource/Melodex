@@ -1,5 +1,7 @@
 import { generateSongFromIntent, buildMelodyForSection } from '../generator/SongGenerator';
 import { genSongToMusicProject } from './adapter';
+import { polishGeneratedProject } from '../../services/mixBrain/polish';
+import type { MusicProject } from '../../common/types';
 import { buildSongIntent } from '../song-brain/SongBrain';
 import { compileMusicPlanToSongIntent, type MusicPlanCompileInput, type ExistingTrackRef } from './compileMusicPlan';
 import { buildFullSongHarmonicPlan } from '../harmony/HarmonicArchitect';
@@ -213,7 +215,18 @@ export function generateSongFromParams(params: GenerateSongParams) {
   );
 
   const song = generateSongFromIntent(intent);
-  const project = genSongToMusicProject(song, `${params.genre} Song`);
+  const raw = genSongToMusicProject(song, `${params.genre} Song`);
+  const withStyle = {
+    ...raw,
+    metadata: {
+      ...raw.metadata,
+      style: params.genre,
+      mood: params.mood
+    }
+  };
+  const project = polishGeneratedProject(withStyle as unknown as MusicProject, params.genre, {
+    neuralDrums: true
+  });
 
   return {
     project,
