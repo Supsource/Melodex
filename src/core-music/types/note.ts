@@ -5,6 +5,7 @@ export interface GenNote {
   velocity: number;
   channel?: number;
   id?: string;
+  articulation?: import('./performance').ArticulationType;
 }
 
 export interface GenClip {
