@@ -2,7 +2,7 @@ import type {
   SongIntent, PhraseNote, GenSong, GenTrack, GenClip, GenNote,
   SectionHarmonyPlan,
 } from '../types';
-import { buildSongIntent, SongBrain } from '../song-brain/SongBrain';
+import { buildSongIntent } from '../song-brain/SongBrain';
 import { buildSongDNA } from '../song-dna/SongDNAPlanner';
 import { buildFullSongHarmonicPlan } from '../harmony/HarmonicArchitect';
 import { generateSectionPhrases, buildMotifSignature, phrasesToNotes } from '../melody/MelodyArchitect';
@@ -14,9 +14,10 @@ import { generateBassLine } from './BassLine';
 import { generateChordVoicing } from './ChordVoicer';
 import { generateTexturePad } from './TexturePad';
 import { generateTransitionNotes } from '../transitions/TransitionEngine';
-import { buildArrangementPlan, type TrackConfig, getActiveTracksForSection } from '../arrangement/ArrangementEngine';
-import { applySectionHumanization } from '../humanization/Microtiming';
-import { createGenToken, deterministicPick } from '../prng';
+import { buildArrangementPlan, getActiveTracksForSection } from '../arrangement/ArrangementEngine';
+import { applyPerformancePlan } from '../performance/applyPerformancePlan';
+import { ensureCompositionBrains } from '../song-brain/ensureCompositionBrains';
+import { createGenToken } from '../prng';
 
 export interface GenerateOptions {
   tempo: number;
@@ -35,6 +36,7 @@ function notesToGenNotes(notes: PhraseNote[], channel: number, token?: string): 
     velocity: n.velocity,
     channel,
     id: token ? `${token}-note-${i}` : `n-${n.startBeat}-${n.pitch}-${i}`,
+    ...(n.articulation && n.articulation !== 'normal' ? { articulation: n.articulation } : {}),
   }));
 }
 
@@ -163,14 +165,27 @@ function buildDrumsForSection(
   genre: string,
   channel: number,
   token: string,
+  intent?: SongIntent,
 ): GenNote[] {
-  const drumNotes = generateDrumTrack(
-    section.length,
-    section.type,
-    energy,
-    genre,
-    `${token}:drums-${section.id}`,
+  const groovePlan = intent?.rhythmPlan?.sectionGrooves.find(
+    (g) => g.sectionId === section.id || g.sectionType === section.type
   );
+  const drumNotes = groovePlan
+    ? generateDrumTrack(
+        section.length,
+        section.type,
+        energy,
+        genre,
+        `${token}:drums-${section.id}`,
+        groovePlan,
+      )
+    : generateDrumTrack(
+        section.length,
+        section.type,
+        energy,
+        genre,
+        `${token}:drums-${section.id}`,
+      );
   return notesToGenNotes(drumNotes, channel, `${token}:drums-${section.id}`);
 }
 
@@ -275,10 +290,6 @@ export function generateSong(options: GenerateOptions): GenSong {
     durationBars: options.durationBars,
   });
 
-  // Phase 2: SongBrain — Plan Musical Structure from SongDNA (NEVER generates notes)
-  const songBrain = new SongBrain();
-  const structurePlan = songBrain.planStructure(dna);
-
   const intent = buildSongIntent({
     tempo: options.tempo,
     key: options.key,
@@ -288,7 +299,7 @@ export function generateSong(options: GenerateOptions): GenSong {
     durationBars: options.durationBars,
   });
   intent.dna = dna;
-  intent.structurePlan = structurePlan;
+  ensureCompositionBrains(intent);
 
   // Phase 2: Build harmonic architecture
   const harmonicPlans = buildFullSongHarmonicPlan(intent, token);
@@ -315,7 +326,7 @@ export function generateSong(options: GenerateOptions): GenSong {
 
       switch (track.role) {
         case 'rhythm': {
-          notes = buildDrumsForSection(section, energy, intent.genre, track.channel, token);
+          notes = buildDrumsForSection(section, energy, intent.genre, track.channel, token, intent);
           break;
         }
         case 'bass': {
@@ -345,20 +356,16 @@ export function generateSong(options: GenerateOptions): GenSong {
 
       // Phase 6: Apply genre-aware, role-aware humanization
       if (notes.length > 0) {
-        const humanized = applySectionHumanization(
-          notes,
+        const performed = applyPerformancePlan(notes, {
+          genre: intent.genre,
+          role: track.role,
           energy,
-          section.startBar,
-          `${token}:human-${section.id}-${track.id}`,
-          intent.genre,
-          track.role,
-        );
-        notes = notes.map((n, i) => ({
-          ...n,
-          startBeat: humanized[i]?.startBeat ?? n.startBeat,
-          duration: humanized[i]?.duration ?? n.duration,
-          velocity: humanized[i]?.velocity ?? n.velocity,
-        }));
+          seed: `${token}:human-${section.id}-${track.id}`,
+          sectionType: section.type,
+          trackId: track.id,
+          ...(intent.performancePlan ? { plan: intent.performancePlan } : {}),
+        });
+        notes = performed;
       }
 
       sectionClipsMap.set(track.id, notes);
@@ -433,7 +440,7 @@ export function generateSong(options: GenerateOptions): GenSong {
     key: intent.key,
     tracks: tracks.filter(t => t.clips.length > 0),
     totalBars: intent.totalBars,
-    dna: intent.dna,
+    ...(intent.dna ? { dna: intent.dna } : {}),
   };
 }
 
@@ -442,20 +449,7 @@ export function generateSong(options: GenerateOptions): GenSong {
 // ---------------------------------------------------------------------------
 
 export function generateSongFromIntent(intent: SongIntent): GenSong {
-  if (!intent.dna) {
-    intent.dna = buildSongDNA({
-      tempo: intent.tempo,
-      key: intent.key,
-      genre: intent.genre,
-      mood: intent.mood,
-      seed: intent.seed,
-      durationBars: intent.totalBars,
-    });
-  }
-  if (!intent.structurePlan && intent.dna) {
-    const songBrain = new SongBrain();
-    intent.structurePlan = songBrain.planStructure(intent.dna);
-  }
+  ensureCompositionBrains(intent);
   const token = createGenToken(intent.seed.toString());
   const harmonicPlans = buildFullSongHarmonicPlan(intent, token);
   const arrangementPlan = buildArrangementPlan(intent, token);
@@ -476,7 +470,7 @@ export function generateSongFromIntent(intent: SongIntent): GenSong {
 
       switch (track.role) {
         case 'rhythm':
-          notes = buildDrumsForSection(section, energy, intent.genre, track.channel, token);
+          notes = buildDrumsForSection(section, energy, intent.genre, track.channel, token, intent);
           break;
         case 'bass':
           notes = buildBassForSection(section, energy, harmonicPlan, intent, track.channel, token);
@@ -499,18 +493,16 @@ export function generateSongFromIntent(intent: SongIntent): GenSong {
       }
 
       if (notes.length > 0) {
-        const humanized = applySectionHumanization(
-          notes, energy, section.startBar,
-          `${token}:human-${section.id}-${track.id}`,
-          intent.genre,
-          track.role,
-        );
-        notes = notes.map((n, i) => ({
-          ...n,
-          startBeat: humanized[i]?.startBeat ?? n.startBeat,
-          duration: humanized[i]?.duration ?? n.duration,
-          velocity: humanized[i]?.velocity ?? n.velocity,
-        }));
+        const performed = applyPerformancePlan(notes, {
+          genre: intent.genre,
+          role: track.role,
+          energy,
+          seed: `${token}:human-${section.id}-${track.id}`,
+          sectionType: section.type,
+          trackId: track.id,
+          ...(intent.performancePlan ? { plan: intent.performancePlan } : {}),
+        });
+        notes = performed;
       }
 
       sectionClipsMap.set(track.id, notes);
@@ -566,6 +558,6 @@ export function generateSongFromIntent(intent: SongIntent): GenSong {
     key: intent.key,
     tracks: tracks.filter(t => t.clips.length > 0),
     totalBars: intent.totalBars,
-    dna: intent.dna,
+    ...(intent.dna ? { dna: intent.dna } : {}),
   };
 }
