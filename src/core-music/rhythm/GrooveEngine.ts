@@ -1,4 +1,6 @@
 import type { PhraseNote, SectionType } from '../types';
+import type { SectionGroovePlan } from '../types/rhythmPlan';
+import type { ArticulationType } from '../types/performance';
 import { deterministicPick, deterministicUnit, deterministicRange, deterministicInt } from '../prng';
 
 // ---------------------------------------------------------------------------
@@ -515,6 +517,72 @@ export function generateDrumFill(
   return notes;
 }
 
+function notesFromSixteenthGrid(
+  hits: number[],
+  bars: number,
+  pitch: number,
+  duration: number,
+  accents: number[],
+  swing: number,
+  baseVel: number,
+  articulation?: ArticulationType
+): PhraseNote[] {
+  const notes: PhraseNote[] = [];
+  for (let bar = 0; bar < bars; bar++) {
+    for (const hit of hits) {
+      const sixteenth = ((hit % 16) + 16) % 16;
+      let startBeat = bar * 4 + sixteenth * 0.25;
+      if (sixteenth % 2 === 1) startBeat += swing * 0.12;
+      const vel = baseVel * (accents[sixteenth] ?? 0.7);
+      notes.push({
+        pitch,
+        startBeat,
+        duration,
+        velocity: Math.min(1, Math.max(0.08, vel)),
+        ...(articulation ? { articulation } : {})
+      });
+    }
+  }
+  return notes;
+}
+
+function generateDrumTrackFromGroovePlan(
+  bars: number,
+  sectionType: string,
+  energy: number,
+  seed: string,
+  groovePlan: SectionGroovePlan
+): PhraseNote[] {
+  const pattern = groovePlan.drumPattern;
+  const accents = groovePlan.accents.length > 0 ? groovePlan.accents : Array(16).fill(0.75);
+  const swing = groovePlan.swing;
+  const allNotes: PhraseNote[] = [
+    ...notesFromSixteenthGrid(pattern.kickHits, bars, 36, 0.4, accents, swing, 0.78 + energy * 0.18),
+    ...notesFromSixteenthGrid(pattern.snareHits, bars, 38, 0.3, accents, swing, 0.72 + energy * 0.2),
+    ...notesFromSixteenthGrid(pattern.hihatPositions, bars, 42, 0.15, accents, swing, 0.5 + energy * 0.2),
+    ...notesFromSixteenthGrid(pattern.openhatPositions, bars, 46, 0.45, accents, swing, 0.55 + energy * 0.15),
+    ...notesFromSixteenthGrid(pattern.ghostNotePositions, bars, 38, 0.12, accents, swing, 0.22, 'ghost')
+  ];
+
+  if ((sectionType === 'chorus' || sectionType === 'drop') && energy > 0.6) {
+    allNotes.push({ pitch: 49, startBeat: 0, duration: 2, velocity: 0.85 + energy * 0.1 });
+  }
+
+  const lastBar = (bars - 1) * 4;
+  if (bars >= 2 && energy > 0.55 && deterministicUnit(`${seed}:fill`) < 0.4) {
+    for (let s = 10; s < 16; s += 2) {
+      allNotes.push({
+        pitch: 38,
+        startBeat: lastBar + s * 0.25,
+        duration: 0.12,
+        velocity: 0.55 + (s / 16) * 0.3
+      });
+    }
+  }
+
+  return allNotes.sort((a, b) => a.startBeat - b.startBeat);
+}
+
 // ---------------------------------------------------------------------------
 // Main drum track generator
 // ---------------------------------------------------------------------------
@@ -525,7 +593,11 @@ export function generateDrumTrack(
   energy: number,
   genre: string,
   seed: string,
+  groovePlan?: SectionGroovePlan,
 ): PhraseNote[] {
+  if (groovePlan) {
+    return generateDrumTrackFromGroovePlan(bars, sectionType, energy, seed, groovePlan);
+  }
   const groove = selectGroove(genre, `${seed}:groove`);
   const kickProfile = VELOCITY_PROFILES.kick!;
   const snareProfile = VELOCITY_PROFILES.snare!;
