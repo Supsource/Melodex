@@ -18,10 +18,11 @@ import {
 } from '@/services/audioGraph';
 import { supportsOfflineAudioWorklet } from '../audio/engine/audioContext';
 import { clamp, dbToGain } from '@common/audioRender';
-import { createMasterBus } from '@/audio/masterBus';
+import { createMasterBus, applyProjectMasterReference } from '@/audio/masterBus';
 import { buildAuxBusesInContext, connectTrackSendsInContext } from '@/audio/mixerGraph';
 import { createDynamicTrackFxChain } from '@/audio/effectsChain';
 import { defaultAuxBuses } from '@common/mixerSends';
+import { isNeuralDrumTrack, startDrumStemSource } from '../services/neuralRender/drumStem';
 
 const SAMPLE_RATE = 44_100;
 const EXPORT_TAIL_SECONDS = 1.5;
@@ -169,6 +170,7 @@ async function renderOfflineBufferManualFallback(
   // Phase 1 (export parity): fallback synths still hit the same mix path as
   // playback — insert FX, aux sends, then master (limiter / soft-clip).
   const exportMaster = createMasterBus(offlineCtx);
+  applyProjectMasterReference(exportMaster, offlineCtx, project);
   const exportAuxes = buildAuxBusesInContext(
     offlineCtx,
     project.auxBuses ?? defaultAuxBuses(),
@@ -220,6 +222,11 @@ async function renderOfflineBufferManualFallback(
     if (!trackGain) continue;
     const fxIn = (trackGain as unknown as { __fxIn?: AudioNode }).__fxIn;
     const outNode: AudioNode = fxIn ?? trackGain;
+
+    if (isNeuralDrumTrack(track)) {
+      startDrumStemSource(offlineCtx, project, track, outNode, 0, 0);
+      continue;
+    }
 
     for (const clip of track.midiData?.clips ?? []) {
       const t0 = clipStart0(clip);
@@ -382,6 +389,7 @@ async function renderOfflineBuffer(project: MusicProject, tracks: Track[]): Prom
           // the file. Insert-FX chains ride with the voice because they are
           // built inside `createTrackVoice` from `track.insertFx`.
           const exportMaster = createMasterBus(rawContext);
+          applyProjectMasterReference(exportMaster, rawContext, project);
           const exportAuxes = buildAuxBusesInContext(
             rawContext,
             project.auxBuses ?? defaultAuxBuses(),
@@ -411,6 +419,11 @@ async function renderOfflineBuffer(project: MusicProject, tracks: Track[]): Prom
             const voice = voices.get(track.id);
 
             if (!voice) {
+              continue;
+            }
+
+            if (isNeuralDrumTrack(track) && voice.panNode) {
+              startDrumStemSource(rawContext, project, track, voice.panNode, 0, 0);
               continue;
             }
 
