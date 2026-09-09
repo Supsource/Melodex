@@ -108,19 +108,19 @@ export function FAQ({
   items = pricingFaqItems,
 }: FAQProps) {
   return (
-    <div className="w-full bg-[#f2f0e6] py-20 lg:py-28">
-      <div className="mx-auto max-w-[1440px] px-6 md:px-8">
+    <div className="w-full bg-mdx-canvas py-20 lg:py-28">
+      <div className="mx-auto max-w-[1120px] px-5 md:px-6">
         <div className="grid gap-10 lg:grid-cols-2 lg:gap-16">
           <div className="flex flex-col gap-8">
             <div className="flex flex-col gap-4">
-              <p className="text-[14px] font-medium text-[#5d6c7b]">FAQ</p>
+              <p className="mdx-kicker">FAQ</p>
               <h3
-                className="max-w-xl text-left font-medium tracking-tight text-[#1c2b33]"
-                style={{ fontSize: "clamp(2rem, 4vw, 3rem)", lineHeight: 1.2 }}
+                className="mdx-display max-w-xl text-left text-mdx-ink"
+                style={{ fontSize: "clamp(2rem, 4vw, 3rem)" }}
               >
                 {heading} {highlight}
               </h3>
-              <p className="max-w-xl text-left text-[18px] leading-[1.44] text-[#5d6c7b]">
+              <p className="max-w-xl text-left text-[15px] leading-relaxed text-mdx-muted">
                 {description}
               </p>
             </div>
@@ -134,12 +134,12 @@ export function FAQ({
               <AccordionItem
                 key={index}
                 value={`item-${index}`}
-                className="border-[#dee3e9]"
+                className="border-mdx-hairline"
               >
-                <AccordionTrigger className="text-[#1c2b33] hover:text-[#b28735]">
+                <AccordionTrigger className="text-mdx-ink hover:text-mdx-link">
                   {item.question}
                 </AccordionTrigger>
-                <AccordionContent className="text-[#5d6c7b]">
+                <AccordionContent className="text-mdx-muted">
                   {item.answer}
                 </AccordionContent>
               </AccordionItem>
