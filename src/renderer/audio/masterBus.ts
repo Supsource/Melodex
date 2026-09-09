@@ -16,8 +16,10 @@ export interface MasterBus {
   vibeWet: GainNode;
   vibeConvolver: ConvolverNode;
   vibeSum: GainNode;
+  /** True-peak safety clip after vibe (wet+dry can exceed 0 dBFS). */
+  ceiling: WaveShaperNode;
   finalGain: GainNode;
-  /** Parallel tap off the soft clipper for metering (not in series with final gain makeup). */
+  /** Meter tap after the ceiling — what actually hits the DAC / headphones. */
   meterTap: GainNode;
   connectFrom(node: AudioNode): AudioNode;
   dispose(): void;
@@ -26,17 +28,14 @@ export interface MasterBus {
 /** ~5 ms pseudo-lookahead. Sufficient for transient peak catching without audible pre-delay. */
 const LOOKAHEAD_SECONDS = 0.005;
 
-function createSoftClipCurve(samples: number = 256): Float32Array {
+/** Gentle saturation into a hard ceiling so kick transients cannot crack the DAC. */
+function createSoftClipCurve(samples: number = 1024, ceiling = 0.89): Float32Array {
   const curve = new Float32Array(samples);
-  for (let i = 0; i < samples; i++) {
-    const x = (i * 2) / samples - 1;
-    // Very gentle soft clip: linear below 0.8, smooth saturation above
-    if (Math.abs(x) < 0.8) {
-      curve[i] = x;
-    } else {
-      const sign = x > 0 ? 1 : -1;
-      curve[i] = sign * (0.8 + 0.2 * Math.tanh((Math.abs(x) - 0.8) * 5));
-    }
+  const last = Math.max(2, samples) - 1;
+  for (let i = 0; i <= last; i++) {
+    const x = (i * 2) / last - 1;
+    const y = Math.tanh(x * 1.35);
+    curve[i] = Math.max(-ceiling, Math.min(ceiling, y));
   }
   return curve as unknown as Float32Array;
 }
@@ -61,23 +60,25 @@ export function createMasterBus(context?: BaseAudioContext): MasterBus {
   compressor.release.value = 0.15;
 
   const makeupGain = audioContext.createGain();
-  makeupGain.gain.value = 1.8;
+  // Bus compressor already adds density. +5 dB makeup (1.8) slammed the clipper
+  // once insert FX started passing signal and made headphone output crack.
+  makeupGain.gain.value = 1.15;
 
   const softClipper = audioContext.createWaveShaper();
-  softClipper.oversample = '4x';
+  softClipper.oversample = '2x';
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  softClipper.curve = createSoftClipCurve(256) as any;
+  softClipper.curve = createSoftClipCurve(1024, 0.95) as any;
 
   // --- Pseudo-lookahead brickwall limiter stage --------------------------------
   const lookaheadDelay = audioContext.createDelay(0.05);
   lookaheadDelay.delayTime.value = LOOKAHEAD_SECONDS;
 
   const limiter = audioContext.createDynamicsCompressor();
-  limiter.threshold.value = -1;   // ceiling near -1 dBFS
-  limiter.knee.value = 0;         // hard knee: brickwall behavior
-  limiter.ratio.value = 20;       // effectively infinite
-  limiter.attack.value = 0.0005;  // 0.5 ms — the lookahead delay hides this
-  limiter.release.value = 0.05;   // 50 ms release for musical program material
+  limiter.threshold.value = -3;
+  limiter.knee.value = 0;
+  limiter.ratio.value = 20;
+  limiter.attack.value = 0.0005;
+  limiter.release.value = 0.08;
   // -----------------------------------------------------------------------------
 
   const vibeDry = audioContext.createGain();
@@ -88,6 +89,11 @@ export function createMasterBus(context?: BaseAudioContext): MasterBus {
   const vibeSum = audioContext.createGain();
   vibeSum.gain.value = 1;
 
+  const ceiling = audioContext.createWaveShaper();
+  ceiling.oversample = '2x';
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  ceiling.curve = createSoftClipCurve(2048, 0.89) as any;
+
   const finalGain = audioContext.createGain();
   finalGain.gain.value = 1.0;
 
@@ -97,9 +103,6 @@ export function createMasterBus(context?: BaseAudioContext): MasterBus {
   input.connect(compressor);
   compressor.connect(makeupGain);
   makeupGain.connect(softClipper);
-  // Meter tap before the limiter so meters reflect program level, not the ceiling.
-  softClipper.connect(meterTap);
-  // Main path continues through pseudo-lookahead + brickwall.
   softClipper.connect(lookaheadDelay);
   lookaheadDelay.connect(limiter);
   limiter.connect(vibeDry);
@@ -107,7 +110,10 @@ export function createMasterBus(context?: BaseAudioContext): MasterBus {
   vibeConvolver.connect(vibeWet);
   vibeDry.connect(vibeSum);
   vibeWet.connect(vibeSum);
-  vibeSum.connect(finalGain);
+  // Ceiling after vibe: wet+dry + unnormalized IRs can exceed 0 dBFS post-limiter.
+  vibeSum.connect(ceiling);
+  ceiling.connect(finalGain);
+  ceiling.connect(meterTap);
   finalGain.connect(audioContext.destination);
 
   const connectFrom = (node: AudioNode): AudioNode => {
@@ -126,6 +132,7 @@ export function createMasterBus(context?: BaseAudioContext): MasterBus {
     vibeWet.disconnect();
     vibeConvolver.disconnect();
     vibeSum.disconnect();
+    ceiling.disconnect();
     finalGain.disconnect();
     meterTap.disconnect();
   };
@@ -141,6 +148,7 @@ export function createMasterBus(context?: BaseAudioContext): MasterBus {
     vibeWet,
     vibeConvolver,
     vibeSum,
+    ceiling,
     finalGain,
     meterTap,
     connectFrom,
@@ -151,7 +159,8 @@ export function createMasterBus(context?: BaseAudioContext): MasterBus {
 let masterBusInstance: MasterBus | null = null;
 
 export function getMasterBus(context?: AudioContext): MasterBus {
-  if (!masterBusInstance) {
+  if (!masterBusInstance || !masterBusInstance.ceiling) {
+    masterBusInstance?.dispose();
     masterBusInstance = createMasterBus(context);
   }
   return masterBusInstance;
@@ -178,7 +187,7 @@ export function applyMasterVibe(bus: MasterBus, context: BaseAudioContext, vibe:
     if (ir) {
       bus.vibeConvolver.buffer = ir;
       bus.vibeWet.gain.value = amount;
-      bus.vibeDry.gain.value = 1 - amount * 0.35;
+      bus.vibeDry.gain.value = Math.max(0.6, 1 - amount);
       return;
     }
   } catch (err) {
