@@ -304,6 +304,12 @@ describe('parseContextualEditIntent', () => {
       referenceTrack: 'drums',
       relationship: 'follow',
     });
+    expect(parseContextualEditIntent('add bass to the chorus that follows the piano')).toMatchObject({
+      trackType: 'bass',
+      section: 'chorus',
+      referenceTrack: 'piano',
+      relationship: 'follow',
+    });
     expect(looksLikeContextualMusicalEdit('add guitar like the piano')).toBe(true);
     expect(looksLikeContextualMusicalEdit('add strings based on the fx')).toBe(true);
     expect(looksLikeContextualMusicalEdit('add bass following the drums')).toBe(true);
@@ -820,10 +826,10 @@ describe('validateContextualEdit', () => {
 });
 
 describe('routing and interpreter fallback', () => {
-  it('routes the golden prompt to the LLM and keeps simple add guitar local', () => {
+  it('routes filled-project add prompts through the LLM', () => {
     const project = fixtureProject();
     expect(routeUserCommand('add guitar in the intro with matching the strings', project).kind).toBe('delegate_llm');
-    expect(routeUserCommand('add guitar', project).kind).toBe('add_melody_instrument');
+    expect(routeUserCommand('add guitar', project).kind).toBe('delegate_llm');
   });
 
   it('routes the live similar-to-fx prompt to delegate_llm, not the local add shortcut', () => {
@@ -834,9 +840,9 @@ describe('routing and interpreter fallback', () => {
     expect(routeUserCommand('add guitar like the piano', project).kind).toBe('delegate_llm');
     expect(routeUserCommand('add strings based on the fx', project).kind).toBe('delegate_llm');
     expect(routeUserCommand('add bass following the drums', project).kind).toBe('delegate_llm');
-    expect(routeUserCommand('add guitar', project).kind).toBe('add_melody_instrument');
-    expect(routeUserCommand('add strings', project).kind).toBe('add_melody_instrument');
-    expect(routeUserCommand('add piano', project).kind).toBe('add_melody_instrument');
+    expect(routeUserCommand('add guitar', project).kind).toBe('delegate_llm');
+    expect(routeUserCommand('add strings', project).kind).toBe('delegate_llm');
+    expect(routeUserCommand('add piano', project).kind).toBe('delegate_llm');
   });
 
   it('does not parse Follow-ups from wrapped interpreter context as the reference', () => {
@@ -894,6 +900,33 @@ describe('routing and interpreter fallback', () => {
     expect(add?.parameters.referenceTrack).toBe('strings');
     expect(add?.parameters.relationship).toBe('match');
     expect(response.actions.some((action) => action.type === 'create_song')).toBe(false);
+  });
+
+  it('does not replace a structured add_instrument that already has trackType and section', () => {
+    const response = applyContextualIntent(
+      'Add a melodic bassline to the chorus that follows the chord progression. Keep everything else unchanged.',
+      fixtureProject({
+        arrangement: [
+          { id: 'sec-intro', type: 'intro', startBar: 1, length: 4 },
+          { id: 'sec-chorus', type: 'chorus', startBar: 5, length: 4 },
+        ],
+      }),
+      {
+        actions: [{
+          type: 'add_instrument',
+          parameters: { allocation: 'create', trackType: 'bass', section: 'chorus' },
+          reasoning: 'Add bass in chorus',
+        }],
+        explanation: 'Adding bass in the chorus',
+        changes: ['bass'],
+        affectedTracks: ['Bass'],
+        affectedBars: [5],
+        provider: 'anthropic',
+      }
+    );
+    expect(response.actions).toHaveLength(1);
+    expect(response.actions[0]?.parameters.trackType).toBe('bass');
+    expect(response.actions[0]?.parameters.section).toBe('chorus');
   });
 
   it('failed reference resolution leaves the project track count unchanged', () => {
