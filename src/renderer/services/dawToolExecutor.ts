@@ -1,8 +1,6 @@
-import type Anthropic from '@anthropic-ai/sdk';
-
-import { defaultInstrumentForTrackType, instrumentIdFromName } from '@common/audio';
-import type { AddTrackRequest, ArrangementSection, Clip, JsonValue, MusicProject, Track, TrackEffectsConfig, TrackMidiData, TrackType } from '@common/types';
+import type { AddTrackRequest, ArrangementSection, Clip, CopilotApiMessage, JsonValue, MusicProject, Track, TrackEffectsConfig, TrackMidiData, TrackType } from '@common/types';
 import type { MusicStyle } from '@common/types';
+import { defaultInstrumentForTrackType, instrumentIdFromName } from '@common/audio';
 import { getDesktopApi } from '@/lib/ipc';
 import { generateSongStructure } from '../../services/midiGenerator';
 import {
@@ -604,10 +602,10 @@ export async function executeDawTool(
 export function toolResultsForInvocations(
   invocations: Array<{ id: string; name: string; input: Record<string, unknown> }>,
   strings: string[]
-): Anthropic.ToolResultBlockParam[] {
+): CopilotApiMessage[] {
   return invocations.map((inv, i) => ({
-    type: 'tool_result',
-    tool_use_id: inv.id,
+    role: 'tool',
+    tool_call_id: inv.id,
     content: strings[i] ?? '(no result)'
   }));
 }
