@@ -1,0 +1,477 @@
+import {
+  AIROUTER_BACKOFF_MS,
+  AIROUTER_MAX_ATTEMPTS,
+  getAirouterApiKey,
+  getAirouterBaseUrl
+} from './config';
+import {
+  AirouterRequestError,
+  type AirouterChatMessage,
+  type AirouterCompleteRequest,
+  type AirouterCompleteResult,
+  type AirouterLogEntry,
+  type AirouterTool,
+  type AirouterToolCall,
+  type AirouterToolCallDelta
+} from './types';
+
+export type AirouterFetch = (input: string, init: RequestInit) => Promise<Response>;
+
+export interface AirouterClientDeps {
+  fetchImpl?: AirouterFetch;
+  sleep?: (ms: number) => Promise<void>;
+  nowMs?: () => number;
+  log?: (entry: AirouterLogEntry) => void;
+  getKey?: () => string | undefined;
+  getBaseUrl?: () => string;
+}
+
+const TRANSIENT_STATUS = new Set([429, 500, 502, 503, 504]);
+
+function defaultLog(entry: AirouterLogEntry): void {
+  console.log('[AIRouter]', {
+    provider: entry.provider,
+    model: entry.model,
+    ok: entry.ok,
+    status: entry.status,
+    latencyMs: entry.latencyMs,
+    retryCount: entry.retryCount
+  });
+}
+
+function defaultSleep(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+}
+
+function parseRetryAfterMs(header: string | null): number | undefined {
+  if (!header) {
+    return undefined;
+  }
+  const seconds = Number(header);
+  if (Number.isFinite(seconds) && seconds > 0) {
+    return Math.round(seconds * 1000);
+  }
+  return undefined;
+}
+
+function backoffMs(attempt: number, retryAfterMs?: number): number {
+  if (retryAfterMs !== undefined) {
+    return Math.min(Math.max(retryAfterMs, 300), 3000);
+  }
+  return AIROUTER_BACKOFF_MS[Math.min(attempt - 1, AIROUTER_BACKOFF_MS.length - 1)] ?? 800;
+}
+
+function isUnsupportedJsonObject(status: number, message: string): boolean {
+  if (status !== 400) {
+    return false;
+  }
+  const lowered = message.toLowerCase();
+  return (
+    lowered.includes('response_format') ||
+    lowered.includes('json_object') ||
+    lowered.includes('json mode') ||
+    lowered.includes('json_schema')
+  );
+}
+
+function textFromContent(content: unknown): string {
+  if (typeof content === 'string') {
+    return content;
+  }
+  if (Array.isArray(content)) {
+    return content
+      .map((part) => (typeof part === 'string' ? part : (part as { text?: string })?.text ?? ''))
+      .join('\n');
+  }
+  return '';
+}
+
+function parseToolInput(raw: string): Record<string, unknown> {
+  try {
+    const value = JSON.parse(raw || '{}') as unknown;
+    if (value && typeof value === 'object' && !Array.isArray(value)) {
+      return value as Record<string, unknown>;
+    }
+    return {};
+  } catch {
+    return {};
+  }
+}
+
+function toolCallsFromMessage(toolCalls: unknown): AirouterToolCall[] {
+  if (!Array.isArray(toolCalls)) {
+    return [];
+  }
+  const out: AirouterToolCall[] = [];
+  for (const raw of toolCalls) {
+    const item = raw as {
+      id?: string;
+      function?: { name?: string; arguments?: string };
+    };
+    const id = typeof item.id === 'string' ? item.id : '';
+    const name = typeof item.function?.name === 'string' ? item.function.name : '';
+    if (!id || !name) {
+      continue;
+    }
+    out.push({
+      id,
+      name,
+      input: parseToolInput(item.function?.arguments ?? '{}')
+    });
+  }
+  return out;
+}
+
+export function toOpenAiTools(
+  tools: Array<{ name: string; description?: string; input_schema: Record<string, unknown> }>
+): AirouterTool[] {
+  return tools.map((tool) => ({
+    type: 'function',
+    function: {
+      name: tool.name,
+      description: tool.description ?? '',
+      parameters: tool.input_schema
+    }
+  }));
+}
+
+function errorMessageForStatus(status: number, detail: string): string {
+  if (status === 401 || status === 403) {
+    return `AIRouter API key is invalid or disabled. Update AIROUTER_API_KEY in .env.${detail}`;
+  }
+  if (status === 402) {
+    return `AIRouter credits are insufficient.${detail}`;
+  }
+  if (status === 429) {
+    return `AIRouter request failed with 429 (rate limit).${detail}`;
+  }
+  return `AIRouter request failed with ${status}.${detail}`;
+}
+
+interface ChatCompletionsPayload {
+  model?: string;
+  choices?: Array<{
+    finish_reason?: string | null;
+    delta?: {
+      content?: string | null;
+      tool_calls?: Array<{
+        index?: number;
+        id?: string;
+        type?: string;
+        function?: { name?: string; arguments?: string };
+      }>;
+    };
+    message?: {
+      content?: unknown;
+      tool_calls?: unknown;
+    };
+  }>;
+  error?: { message?: string; type?: string };
+}
+
+function resultFromPayload(payload: ChatCompletionsPayload, fallbackModel: string): AirouterCompleteResult {
+  const choice = payload.choices?.[0];
+  const text = textFromContent(choice?.message?.content).trim();
+  return {
+    text,
+    model: payload.model || fallbackModel,
+    finishReason: choice?.finish_reason ?? null,
+    toolCalls: toolCallsFromMessage(choice?.message?.tool_calls)
+  };
+}
+
+async function readErrorDetail(response: Response): Promise<string> {
+  try {
+    const payload = (await response.json()) as ChatCompletionsPayload;
+    const message = payload.error?.message ?? '';
+    return message ? ` — ${message}` : '';
+  } catch {
+    return '';
+  }
+}
+
+async function parseSseStream(
+  response: Response,
+  onTextDelta?: (text: string) => void
+): Promise<AirouterCompleteResult> {
+  if (!response.body) {
+    throw new AirouterRequestError('AIRouter stream returned an empty body.', 502);
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let text = '';
+  let model = '';
+  let finishReason: string | null = null;
+  const toolAcc = new Map<number, { id: string; name: string; arguments: string }>();
+
+  const consumeData = (data: string): void => {
+    if (!data || data === '[DONE]') {
+      return;
+    }
+    let payload: ChatCompletionsPayload;
+    try {
+      payload = JSON.parse(data) as ChatCompletionsPayload;
+    } catch {
+      return;
+    }
+    if (typeof payload.model === 'string' && payload.model.length > 0) {
+      model = payload.model;
+    }
+    const choice = payload.choices?.[0];
+    if (!choice) {
+      return;
+    }
+    if (choice.finish_reason) {
+      finishReason = choice.finish_reason;
+    }
+    const deltaText = choice.delta?.content;
+    if (typeof deltaText === 'string' && deltaText.length > 0) {
+      text += deltaText;
+      onTextDelta?.(deltaText);
+    }
+    for (const call of choice.delta?.tool_calls ?? []) {
+      const index = typeof call.index === 'number' ? call.index : 0;
+      const current = toolAcc.get(index) ?? { id: '', name: '', arguments: '' };
+      if (typeof call.id === 'string' && call.id.length > 0) {
+        current.id = call.id;
+      }
+      if (typeof call.function?.name === 'string' && call.function.name.length > 0) {
+        current.name = call.function.name;
+      }
+      if (typeof call.function?.arguments === 'string') {
+        current.arguments += call.function.arguments;
+      }
+      toolAcc.set(index, current);
+    }
+  };
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) {
+      break;
+    }
+    buffer += decoder.decode(value, { stream: true });
+    const blocks = buffer.split('\n\n');
+    buffer = blocks.pop() ?? '';
+    for (const block of blocks) {
+      for (const line of block.split('\n')) {
+        const trimmed = line.trim();
+        if (trimmed.startsWith('data:')) {
+          const data = trimmed.slice(5).trim();
+          if (data === '[DONE]') {
+            continue;
+          }
+          consumeData(data);
+        }
+      }
+    }
+  }
+
+  if (buffer.trim()) {
+    for (const line of buffer.split('\n')) {
+      const trimmed = line.trim();
+      if (trimmed.startsWith('data:')) {
+        const data = trimmed.slice(5).trim();
+        if (data !== '[DONE]') {
+          consumeData(data);
+        }
+      }
+    }
+  }
+
+  const toolCalls: AirouterToolCall[] = [...toolAcc.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([, call]) => ({
+      id: call.id,
+      name: call.name,
+      input: parseToolInput(call.arguments)
+    }))
+    .filter((call) => call.id && call.name);
+
+  return {
+    text: text.trim(),
+    model,
+    finishReason,
+    toolCalls
+  };
+}
+
+function buildRequestBody(
+  request: AirouterCompleteRequest,
+  useJsonObject: boolean,
+  stream: boolean
+): Record<string, unknown> {
+  const body: Record<string, unknown> = {
+    model: request.model,
+    messages: request.messages,
+    max_tokens: request.maxTokens,
+    stream
+  };
+  if (typeof request.temperature === 'number') {
+    body.temperature = request.temperature;
+  }
+  if (useJsonObject) {
+    body.response_format = { type: 'json_object' };
+  }
+  if (request.tools && request.tools.length > 0) {
+    body.tools = request.tools;
+  }
+  return body;
+}
+
+export function createAirouterClient(deps: AirouterClientDeps = {}) {
+  const fetchImpl: AirouterFetch =
+    deps.fetchImpl ?? ((input, init) => globalThis.fetch(input, init));
+  const sleep = deps.sleep ?? defaultSleep;
+  const nowMs = deps.nowMs ?? (() => Date.now());
+  const log = deps.log ?? defaultLog;
+  const getKey = deps.getKey ?? getAirouterApiKey;
+  const getBaseUrl = deps.getBaseUrl ?? getAirouterBaseUrl;
+
+  async function send(request: AirouterCompleteRequest, stream: boolean): Promise<AirouterCompleteResult> {
+    const apiKey = getKey();
+    if (!apiKey) {
+      throw new AirouterRequestError('AIRouter is not configured. Set AIROUTER_API_KEY in .env.', 401);
+    }
+
+    const started = nowMs();
+    let useJsonObject = Boolean(request.jsonObject) && !(request.tools && request.tools.length > 0);
+    let lastStatus: number | null = null;
+    let lastDetail = '';
+
+    for (let attempt = 1; attempt <= AIROUTER_MAX_ATTEMPTS; attempt += 1) {
+      const response = await fetchImpl(`${getBaseUrl()}/chat/completions`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${apiKey}`
+        },
+        body: JSON.stringify(buildRequestBody(request, useJsonObject, stream))
+      });
+
+      lastStatus = response.status;
+
+      if (response.ok) {
+        const result = stream
+          ? await parseSseStream(response, request.onTextDelta)
+          : resultFromPayload((await response.json()) as ChatCompletionsPayload, request.model);
+        log({
+          provider: request.provider,
+          model: request.model,
+          ok: true,
+          status: response.status,
+          latencyMs: nowMs() - started,
+          retryCount: attempt - 1
+        });
+        return {
+          ...result,
+          model: result.model || request.model
+        };
+      }
+
+      const detail = await readErrorDetail(response);
+      lastDetail = detail;
+
+      if (useJsonObject && isUnsupportedJsonObject(response.status, detail)) {
+        useJsonObject = false;
+        continue;
+      }
+
+      if (response.status === 401 || response.status === 403) {
+        log({
+          provider: request.provider,
+          model: request.model,
+          ok: false,
+          status: response.status,
+          latencyMs: nowMs() - started,
+          retryCount: attempt - 1
+        });
+        throw new AirouterRequestError(errorMessageForStatus(response.status, detail), response.status);
+      }
+
+      if (TRANSIENT_STATUS.has(response.status) && attempt < AIROUTER_MAX_ATTEMPTS) {
+        const retryAfterMs = parseRetryAfterMs(response.headers.get('retry-after'));
+        await sleep(backoffMs(attempt, retryAfterMs));
+        continue;
+      }
+
+      log({
+        provider: request.provider,
+        model: request.model,
+        ok: false,
+        status: response.status,
+        latencyMs: nowMs() - started,
+        retryCount: attempt - 1
+      });
+      throw new AirouterRequestError(errorMessageForStatus(response.status, detail), response.status);
+    }
+
+    log({
+      provider: request.provider,
+      model: request.model,
+      ok: false,
+      status: lastStatus,
+      latencyMs: nowMs() - started,
+      retryCount: AIROUTER_MAX_ATTEMPTS - 1
+    });
+    throw new AirouterRequestError(
+      errorMessageForStatus(lastStatus ?? 500, lastDetail),
+      lastStatus ?? 500
+    );
+  }
+
+  return {
+    complete(request: AirouterCompleteRequest): Promise<AirouterCompleteResult> {
+      return send(request, false);
+    },
+    completeStream(request: AirouterCompleteRequest): Promise<AirouterCompleteResult> {
+      return send(request, true);
+    }
+  };
+}
+
+const defaultClient = createAirouterClient();
+
+export function completeChat(request: AirouterCompleteRequest): Promise<AirouterCompleteResult> {
+  return defaultClient.complete(request);
+}
+
+export function completeChatStream(request: AirouterCompleteRequest): Promise<AirouterCompleteResult> {
+  return defaultClient.completeStream(request);
+}
+
+export function toAirouterMessages(
+  messages: Array<{
+    role: string;
+    content?: unknown;
+    tool_calls?: AirouterToolCallDelta[];
+    tool_call_id?: string;
+  }>
+): AirouterChatMessage[] {
+  const out: AirouterChatMessage[] = [];
+  for (const message of messages) {
+    if (
+      message.role !== 'system' &&
+      message.role !== 'user' &&
+      message.role !== 'assistant' &&
+      message.role !== 'tool'
+    ) {
+      continue;
+    }
+    const content =
+      typeof message.content === 'string' || message.content === null
+        ? message.content
+        : textFromContent(message.content);
+    out.push({
+      role: message.role,
+      content,
+      ...(message.tool_calls && message.tool_calls.length > 0 ? { tool_calls: message.tool_calls } : {}),
+      ...(typeof message.tool_call_id === 'string' ? { tool_call_id: message.tool_call_id } : {})
+    });
+  }
+  return out;
+}
