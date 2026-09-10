@@ -9,11 +9,12 @@ import {
   clamp,
   dbToGain
 } from '@common/audioRender';
-import { getClipLength, getProjectLength } from '@common/project';
-import { attackReleaseBarsInClipWindow, shouldScheduleClip } from '@common/midiSchedule';
+import { getClipLength, getProjectContentEndBar0, getProjectLength } from '@common/project';
+import { attackReleaseBarsInClipWindow } from '@common/midiSchedule';
 import { clipStart0, filterValidNotes } from '@common/midiViewLayout';
 import { getTrackClips } from '@common/tracks';
 import { resolveClipNotes } from '@common/patterns';
+import { buildRenderSchedule } from '@common/renderSchedule';
 import type {
   AudioEngineMode,
   AudioInstrumentId,
@@ -175,7 +176,7 @@ class AudioEngine {
 
   private syncPlayhead(project: MusicProject): void {
     this.clearPlayheadInterval();
-    const endBar = this.clipPreviewEndBars ?? getProjectLength(project);
+    const endBar = this.clipPreviewEndBars ?? getProjectContentEndBar0(project);
 
     const tick = () => {
       if (this.transport.state !== 'started') {
@@ -625,91 +626,85 @@ class AudioEngine {
       const trackGain = this.calculateTrackGain(track, project);
       this.trackGainMap.set(track.id, trackGain);
       this.voices.set(track.id, voice);
+    }
 
-      if (trackGain === 0) {
+    const renderSchedule = buildRenderSchedule(project);
+    for (const event of renderSchedule.notes) {
+      const voice = this.voices.get(event.trackId) ?? voices.get(event.trackId);
+      if (!voice) {
         continue;
       }
-
-      let trackNoteCount = 0;
-      for (const clip of getTrackClips(track)) {
-        if (!shouldScheduleClip(clip)) {
-          continue;
-        }
-        for (const noteEvent of filterValidNotes(resolveClipNotes(clip, project))) {
-          const windowed = attackReleaseBarsInClipWindow(clip, noteEvent, beatsPerBar);
-          if (!windowed) {
-            continue;
-          }
-          const { attackBars, releaseBars } = windowed;
-          if (totalNotesScheduled < 3) {
-            console.log('[Schedule] computed attackBars', {
-              track: track.name,
-              clip: clip.id,
-              notePitch: noteEvent.pitch,
-              noteTime: noteEvent.time,
-              noteStartTick: noteEvent.startTick,
-              noteDurationTicks: noteEvent.durationTicks,
-              clipStartBar: clip.startBar,
-              computedAttackBars: attackBars,
-              computedReleaseBars: releaseBars,
-              transportAttack: barsToTransportTime(attackBars)
-            });
-          }
-          const attackEventId = this.transport.schedule((time) => {
-            try {
-              triggerVoiceAttack(voice, noteEvent, project.bpm, time, trackGain);
-            } catch (err) {
-              console.error('[Schedule] attack failed', err);
-            }
-          }, barsToTransportTime(attackBars));
-
-          const releaseEventId = this.transport.schedule((time) => {
-            try {
-              triggerVoiceRelease(voice, noteEvent, time);
-            } catch (err) {
-              console.error('[Schedule] release failed', err);
-            }
-          }, barsToTransportTime(releaseBars));
-
-          this.scheduledEventIds.push(attackEventId, releaseEventId);
-          totalNotesScheduled++;
-          trackNoteCount++;
-        }
+      const eventTrackGain = this.trackGainMap.get(event.trackId) ?? 1;
+      if (eventTrackGain === 0) {
+        continue;
       }
-      
-      if (trackNoteCount > 0) {
-        trackNoteCounts[track.name] = trackNoteCount;
+      if (totalNotesScheduled < 3) {
+        console.log('[Schedule] computed attackBars', {
+          track: event.trackName,
+          clip: event.clipId,
+          notePitch: event.note.pitch,
+          noteTime: event.note.time,
+          noteStartTick: event.note.startTick,
+          noteDurationTicks: event.note.durationTicks,
+          computedAttackBars: event.attackBars,
+          computedReleaseBars: event.releaseBars,
+          transportAttack: event.transportAttack
+        });
       }
+      const attackEventId = this.transport.schedule((time) => {
+        try {
+          triggerVoiceAttack(voice, event.note, project.bpm, time, eventTrackGain);
+        } catch (err) {
+          console.error('[Schedule] attack failed', err);
+        }
+      }, event.transportAttack);
+
+      const releaseEventId = this.transport.schedule((time) => {
+        try {
+          triggerVoiceRelease(voice, event.note, time);
+        } catch (err) {
+          console.error('[Schedule] release failed', err);
+        }
+      }, event.transportRelease);
+
+      this.scheduledEventIds.push(attackEventId, releaseEventId);
+      totalNotesScheduled++;
+      trackNoteCounts[event.trackName] = (trackNoteCounts[event.trackName] ?? 0) + 1;
+    }
+
+    for (const track of project.tracks) {
       const bassLike =
         track.type === 'bass' ||
         track.type === 'sub_bass' ||
         track.type === 'synth_bass' ||
         /\bbass\b/i.test(track.name);
-      if (bassLike) {
-        const introClips = getTrackClips(track)
-          .filter((c) => c.section === 'intro')
-          .sort((a, b) => a.startBar - b.startBar);
-        const introTiles = introClips.map((c) => {
-          const vals = filterValidNotes(c.notes);
-          let windowed = 0;
-          for (const noteEvent of vals) {
-            if (attackReleaseBarsInClipWindow(c, noteEvent, beatsPerBar)) {
-              windowed += 1;
-            }
-          }
-          return {
-            id: `${c.id.slice(0, 8)}…`,
-            startBar: c.startBar,
-            lengthBars: getClipLength(c),
-            raw: vals.length,
-            windowed
-          };
-        });
-        console.log(
-          `[MidiPipeline] audioEngine:scheduled | "${track.name}" (${track.type}) notes=${trackNoteCount}`,
-          introTiles.length > 0 ? { introTiles } : {}
-        );
+      if (!bassLike) {
+        continue;
       }
+      const trackNoteCount = trackNoteCounts[track.name] ?? 0;
+      const introClips = getTrackClips(track)
+        .filter((c) => c.section === 'intro')
+        .sort((a, b) => a.startBar - b.startBar);
+      const introTiles = introClips.map((c) => {
+        const vals = filterValidNotes(c.notes);
+        let windowed = 0;
+        for (const noteEvent of vals) {
+          if (attackReleaseBarsInClipWindow(c, noteEvent, beatsPerBar)) {
+            windowed += 1;
+          }
+        }
+        return {
+          id: `${c.id.slice(0, 8)}…`,
+          startBar: c.startBar,
+          lengthBars: getClipLength(c),
+          raw: vals.length,
+          windowed
+        };
+      });
+      console.log(
+        `[MidiPipeline] audioEngine:scheduled | "${track.name}" (${track.type}) notes=${trackNoteCount}`,
+        introTiles.length > 0 ? { introTiles } : {}
+      );
     }
 
     this.scheduleMixerModulation(project, voices);
@@ -1225,8 +1220,6 @@ class AudioEngine {
   }
 
   private applyTransportLoopInternal(project: MusicProject): void {
-    const projectEnd = getProjectLength(project);
-
     if (this.loopPlaybackEnabled) {
       this.transport.loop = true;
       this.transport.loopStart = barsToTransportTime(this.loopStartBar);
@@ -1234,7 +1227,7 @@ class AudioEngine {
     } else {
       this.transport.loop = false;
       this.transport.loopStart = barsToTransportTime(0);
-      this.transport.loopEnd = barsToTransportTime(projectEnd);
+      this.transport.loopEnd = barsToTransportTime(getProjectContentEndBar0(project));
     }
   }
 
