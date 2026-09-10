@@ -76,6 +76,18 @@ export function parseRendererId(rendererId?: string): {
   return null;
 }
 
+/**
+ * Live playback is MIDI/SoundFont for neural stems. Sampled/synth palettes cannot
+ * drive a native OfflineAudioContext mix. Keep only explicit SF3 bank selectors.
+ */
+export function soundfontExportRendererId(rendererId?: string): string | undefined {
+  const kind = parseRendererId(rendererId)?.kind;
+  if (!kind || kind === 'neural' || kind === 'sampled' || kind === 'synth') {
+    return undefined;
+  }
+  return rendererId;
+}
+
 const ORCHESTRA_TRACK_TYPES = new Set([
   'strings',
   'violin',
