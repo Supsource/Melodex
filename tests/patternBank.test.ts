@@ -134,7 +134,46 @@ describe('pattern bank', () => {
     const next = detachPatternRef(project, 'track-1', 'clip-1');
     const detached = next.tracks[0]?.midiData?.clips[0];
     expect(detached?.patternRef).toBeUndefined();
+    expect(next.tracks[0]?.clips[0]?.patternRef).toBeUndefined();
     expect(detached?.notes).toHaveLength(1);
     expect(detached?.notes[0]?.pitch).toBe(42);
+    expect(detached?.notes[0]?.id).not.toBe('n1');
+  });
+
+  it('Make Unique without patternRef still clones notes', () => {
+    const shared = [
+      {
+        id: 'n1',
+        pitch: 60,
+        startTick: 0,
+        durationTicks: 120,
+        velocity: 90,
+        channel: 0
+      }
+    ];
+    const clip = makeClip({ id: 'clip-1', notes: shared });
+    const project = makeProject({
+      tracks: [
+        {
+          id: 'track-1',
+          name: 'Guitar',
+          type: 'guitar',
+          clips: [clip],
+          color: '#888',
+          volume: -3,
+          pan: 0,
+          muted: false,
+          solo: false,
+          midiData: { clips: [clip] }
+        } as any
+      ]
+    });
+
+    const next = detachPatternRef(project, 'track-1', 'clip-1');
+    const unique = next.tracks[0]?.midiData?.clips[0];
+    expect(unique?.patternRef).toBeUndefined();
+    expect(unique?.notes).not.toBe(shared);
+    expect(unique?.notes[0]?.id).not.toBe('n1');
+    expect(unique?.notes[0]?.pitch).toBe(60);
   });
 });
