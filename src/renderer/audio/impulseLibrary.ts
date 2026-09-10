@@ -28,6 +28,58 @@ const VIBE_FILES: Record<VibeKind, string> = {
 const loaded = new Map<string, AudioBuffer>();
 const inflight = new Map<string, Promise<AudioBuffer | null>>();
 
+/**
+ * Early-reflection taps as short raised-cosine grains, not held square steps
+ * or one-sample spikes. Either of those in a convolver IR reprints a crack
+ * on every transient (kicks every bar at typical lofi tempos).
+ */
+function decayingEarlyTap(
+  sampleIndex: number,
+  sampleRate: number,
+  channel: number,
+  windowSec: number,
+  spacingSec: number,
+  amplitude: number,
+  opposite: number
+): number {
+  const window = windowSec * sampleRate;
+  if (sampleIndex < 0 || sampleIndex >= window) return 0;
+  const spacing = Math.max(1, Math.round(spacingSec * sampleRate));
+  const tap = Math.floor(sampleIndex / spacing);
+  const phase = sampleIndex - tap * spacing;
+  const grain = Math.max(8, Math.round(sampleRate * 0.0025));
+  if (phase >= grain) return 0;
+  const sign = tap % 2 === (channel & 1) ? 1 : opposite;
+  const tapAmp = amplitude * (1 - (tap * spacing) / window);
+  const hann = 0.5 - 0.5 * Math.cos((2 * Math.PI * phase) / grain);
+  return sign * tapAmp * hann;
+}
+
+/** DC, fade, and a gentle lowpass so loaded/generated IRs cannot click at tap edges. */
+function sanitizeImpulseBuffer(buffer: AudioBuffer): void {
+  const sr = buffer.sampleRate;
+  const fadeIn = Math.max(1, Math.round(sr * 0.001));
+  const fadeOut = Math.max(8, Math.round(sr * 0.006));
+  const coeff = 0.28;
+  for (let ch = 0; ch < buffer.numberOfChannels; ch++) {
+    const data = buffer.getChannelData(ch);
+    let dc = 0;
+    for (let i = 0; i < data.length; i++) dc += data[i] ?? 0;
+    dc /= Math.max(1, data.length);
+    let lp = 0;
+    const last = data.length - 1;
+    for (let i = 0; i < data.length; i++) {
+      const x = (data[i] ?? 0) - dc;
+      lp += coeff * (x - lp);
+      let g = 1;
+      if (i < fadeIn) g *= i / fadeIn;
+      if (last - i < fadeOut) g *= (last - i) / fadeOut;
+      data[i] = lp * g;
+    }
+  }
+  peakNormalizeBuffer(buffer, 0.89);
+}
+
 /** Keep generated / loaded IRs from adding post-limiter peaks on the master or aux bus. */
 function peakNormalizeBuffer(buffer: AudioBuffer, peak = 0.89): void {
   let max = 0;
@@ -88,17 +140,12 @@ export function generateCharacterImpulse(
           : kind === 'plate'
             ? Math.pow(1 - t, 2.1) * (0.55 + 0.45 * Math.exp(-t * 8))
             : Math.pow(1 - t, 1.45);
-      // Early reflections: a few delayed taps in the first 40 ms.
-      let early = 0;
-      if (i < sampleRate * 0.04) {
-        const tap = Math.floor(i / (sampleRate * 0.007));
-        early = ((tap % 2 === ch % 2 ? 1 : -0.7) * (1 - i / (sampleRate * 0.04))) * 0.35;
-      }
+      const early = decayingEarlyTap(i, sampleRate, ch, 0.04, 0.007, 0.35, -0.7);
       const air = kind === 'plate' ? 1.15 : kind === 'hall' ? 0.85 : 1;
       data[i] = (hp * 0.85 + noise * 0.08 + early) * env * air * 2.4;
     }
   }
-  peakNormalizeBuffer(buffer, 0.89);
+  sanitizeImpulseBuffer(buffer);
   return buffer;
 }
 
@@ -121,7 +168,7 @@ async function decodeAssetWav(context: BaseAudioContext, relativePath: string): 
     }
     if (!bytes || bytes.byteLength < 64) return null;
     const decoded = await (context as AudioContext).decodeAudioData(bytes.slice(0));
-    peakNormalizeBuffer(decoded, 0.89);
+    sanitizeImpulseBuffer(decoded);
     return decoded;
   } catch {
     return null;
@@ -186,16 +233,12 @@ export function generateVibeImpulse(context: BaseAudioContext, kind: VibeKind): 
       lp += cutoff * (noise - lp);
       hp = lp - hp * hpLeak;
       const env = Math.pow(1 - t, kind === 'edm' ? 4.2 : kind === 'hiphop' ? 3.6 : kind === 'cinematic' ? 1.8 : 2.4);
-      let early = 0;
-      if (i < sampleRate * 0.018) {
-        const tap = Math.floor(i / (sampleRate * 0.004));
-        early = ((tap % 2 === ch ? 1 : -0.65) * (1 - i / (sampleRate * 0.018))) * 0.45;
-      }
+      const early = decayingEarlyTap(i, sampleRate, ch, 0.018, 0.004, 0.45, -0.65);
       const air = kind === 'pop' ? 1.15 : kind === 'lofi' ? 0.75 : 1;
       data[i] = (hp * 0.9 + early) * env * air * 1.8;
     }
   }
-  peakNormalizeBuffer(buffer, 0.89);
+  sanitizeImpulseBuffer(buffer);
   return buffer;
 }
 
