@@ -326,6 +326,12 @@ class AudioEngine {
     this.neuralBufferSources = [];
   }
 
+  private rescheduleNeuralDrumStems(project: MusicProject, offsetSec: number): void {
+    this.stopNeuralSources();
+    const buffers = this.prepareNeuralDrumBuffers(project);
+    this.scheduleNeuralDrumStems(project, offsetSec, buffers);
+  }
+
   private neuralStemCacheKey(project: MusicProject, track: Track, sampleRate: number): string {
     return `${project.id}:${track.id}:${project.bpm}:${project.updatedAt}:${sampleRate}:${track.rendererId ?? ''}`;
   }
@@ -593,6 +599,7 @@ class AudioEngine {
     this.logTransportStop('scheduleProject:before-reschedule');
     this.transport.stop();
     this.cancelScheduledEvents();
+    this.stopNeuralSources();
     
     if (disposeAndResetVoices) {
       this.disposeVoices();
@@ -967,6 +974,8 @@ class AudioEngine {
         const voices =
           this.voices.size > 0 ? this.voices : await this.buildTrackVoices(this.currentProject);
         await this.scheduleProject(this.currentProject, voices, this.voices.size === 0);
+      } else {
+        this.rescheduleNeuralDrumStems(this.currentProject, this.transport.seconds);
       }
 
       if (this.voices.size === 0 && this.scheduledEventIds.length === 0) {
@@ -1059,6 +1068,7 @@ class AudioEngine {
 
     this.transport.pause();
     console.log('[AudioEngine] Transport paused, new state:', this.transport.state);
+    this.stopNeuralSources();
     console.warn('[AudioEngine] instrumentManager.stopAll(true) from pause');
     void instrumentManager.stopAll(true);
     this.stopTransportWatchdog();
@@ -1073,6 +1083,7 @@ class AudioEngine {
     this.unscheduleMetronome();
     this.logTransportStop('stop');
     this.transport.stop();
+    this.stopNeuralSources();
     console.warn('[AudioEngine] instrumentManager.stopAll(true) from stop');
     void instrumentManager.stopAll(true);
     this.stopTransportWatchdog();
@@ -1119,6 +1130,7 @@ class AudioEngine {
     this.unscheduleMetronome();
     this.logTransportStop('playProposalPreview');
     this.transport.stop();
+    this.stopNeuralSources();
     void instrumentManager.stopAll(true);
     this.proposalPreviewActive = true;
     await this.loadProject(proposed);
@@ -1145,6 +1157,7 @@ class AudioEngine {
     this.unscheduleMetronome();
     this.logTransportStop('haltProposalPlayback');
     this.transport.stop();
+    this.stopNeuralSources();
     void instrumentManager.stopAll(true);
     this.stopTransportWatchdog();
     this.publish({
