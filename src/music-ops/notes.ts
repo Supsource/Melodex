@@ -32,6 +32,10 @@ export function trackNoteSignature(track: Track, range?: BarRange): string {
   return keys.sort().join('|');
 }
 
+export function isBassTrackType(type: string | undefined): boolean {
+  return type === 'bass' || type === 'sub_bass' || type === 'synth_bass';
+}
+
 export function resolvedTrackRole(track: Track): string {
   if (track.role) {
     return track.role;
@@ -39,7 +43,7 @@ export function resolvedTrackRole(track: Track): string {
   if (track.type === 'lead' || track.type === 'synth_lead' || /\b(melody|lead)\b/i.test(track.name)) {
     return 'melody';
   }
-  if (track.type === 'bass' || track.type === 'sub_bass' || track.type === 'synth_bass') {
+  if (isBassTrackType(track.type)) {
     return 'bass';
   }
   if (
