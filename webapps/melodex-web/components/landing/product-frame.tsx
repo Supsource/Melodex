@@ -32,7 +32,7 @@ export function ProductShot({
           "h-auto w-full object-cover object-top",
           imageClassName
         )}
-        sizes="(min-width: 1200px) 1100px, 100vw"
+        sizes="(min-width: 1400px) 1400px, 100vw"
         loading={priority ? "eager" : "lazy"}
         fetchPriority={priority ? "high" : undefined}
       />
@@ -63,10 +63,12 @@ export function ProductStage({
   atmosphere,
   children,
   className,
+  contentClassName,
 }: {
   atmosphere: "mist" | "dusk";
   children: ReactNode;
   className?: string;
+  contentClassName?: string;
 }) {
   const src =
     atmosphere === "dusk"
@@ -85,9 +87,14 @@ export function ProductStage({
         alt=""
         fill
         className="object-cover"
-        sizes="(min-width: 1200px) 1200px, 100vw"
+        sizes="(min-width: 1400px) 1400px, 100vw"
       />
-      <div className="relative z-10 p-4 sm:p-8 md:p-12 lg:p-16">
+      <div
+        className={cn(
+          "relative z-10 p-3 sm:p-4 md:p-5 lg:p-6",
+          contentClassName
+        )}
+      >
         {children}
       </div>
     </div>
