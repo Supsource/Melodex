@@ -999,7 +999,13 @@ export function TimelinePanel({
   ]);
 
   useEffect(() => {
-    const dismissMenu = () => setContextMenu(null);
+    const dismissMenu = (event: MouseEvent) => {
+      const target = event.target;
+      if (target instanceof Element && target.closest('[data-clip-context-menu]')) {
+        return;
+      }
+      setContextMenu(null);
+    };
 
     window.addEventListener('click', dismissMenu);
     return () => {
@@ -1492,8 +1498,10 @@ export function TimelinePanel({
 
       {contextMenu ? (
         <div
+          data-clip-context-menu="true"
           className="fixed z-50 min-w-[180px] rounded-lg border border-white/8 bg-[#111317]/96 p-1 shadow-[0_14px_32px_rgba(0,0,0,0.42)] backdrop-blur"
           style={{ left: contextMenu.x, top: contextMenu.y }}
+          onClick={(event) => event.stopPropagation()}
         >
           {contextMenu.clipId ? (
             <>
