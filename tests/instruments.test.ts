@@ -7,6 +7,8 @@ import {
   getInstrumentsByFamily,
   resolveSf3MelodicProgram
 } from '@common/instruments';
+import { defaultInstrumentForTrackType } from '@common/audio';
+import { getInstrumentDefinition } from '../src/audio/instruments/instrumentRegistry';
 
 describe('GM melodic instrument catalog', () => {
   it('has exactly 128 programs with unique gmProgram 0–127', () => {
@@ -58,5 +60,15 @@ describe('GM drum channel entry', () => {
     expect(GM_DRUM_CHANNEL_ENTRY.sf3PresetNumber).toBe(0);
     expect(GM_DRUM_CHANNEL_ENTRY.minNote).toBeLessThanOrEqual(35);
     expect(GM_DRUM_CHANNEL_ENTRY.maxNote).toBeGreaterThanOrEqual(81);
+  });
+});
+
+describe('FX / pad instruments used on FX tracks', () => {
+  it('maps fx_pad, tapePad, and fx_riser to an audible GM pad, not rain (96)', () => {
+    expect(getInstrumentDefinition('fx_pad')?.programNumber).toBe(89);
+    expect(getInstrumentDefinition('tapePad')?.programNumber).toBe(89);
+    expect(getInstrumentDefinition('fx_riser')?.programNumber).toBe(89);
+    expect(getInstrumentDefinition('fx_pad')?.category).toBe('pads');
+    expect(defaultInstrumentForTrackType('fx')).toBe('fx_pad');
   });
 });
