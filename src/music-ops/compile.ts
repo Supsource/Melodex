@@ -1,9 +1,12 @@
 import { defaultInstrumentForTrackType } from '../common/audio';
 import { defaultTrackDisplayName } from '../common/trackDisplay';
-import type { MusicProject, Track, TrackRole } from '../common/types';
+import { getClipLength, getClipStartBar } from '../common/project';
+import { getTrackClips } from '../common/tracks';
+import type { Clip, MusicProject, Track, TrackRole } from '../common/types';
 import { isCounterMelodyTrack, resolvedTrackRole, tracksMatchingRole } from './notes';
 import { resolveScopeBarRange, resolveScopeTracks, sectionBarRange } from './scope';
 import type {
+  BarRange,
   GeneratePatternChangeSpec,
   MusicalChangeSpec,
   MusicalEditProposal,
@@ -223,6 +226,8 @@ function compileChange(
       return compileAddTrack(change);
     case 'modifySection':
       return compileModifySection(change, project, proposal, scopedTracks, barRange);
+    case 'resizeClip':
+      return compileResizeClip(change, project, barRange);
     default:
       throw new CompileProposalError(`Unknown change kind: ${(change as MusicalChangeSpec).kind}`);
   }
@@ -466,6 +471,64 @@ function resolvePatternReuseTarget(project: MusicProject, change: GeneratePatter
   }
 
   throw new CompileProposalError('generatePattern reuse requires trackId or trackType.');
+}
+
+function resolveResizeHostClip(track: Track, clipId: string | undefined, range?: BarRange): Clip | undefined {
+  const clips = [...getTrackClips(track)].sort((left, right) => getClipStartBar(left) - getClipStartBar(right));
+  if (clips.length === 0) {
+    return undefined;
+  }
+  if (clipId) {
+    const named = clips.find((clip) => clip.id === clipId);
+    if (named) {
+      return named;
+    }
+  }
+  if (!range) {
+    return clips[0];
+  }
+  const overlapping = clips.find((clip) => {
+    const start = getClipStartBar(clip);
+    const end = start + getClipLength(clip);
+    return start < range.endBar && end > range.startBar;
+  });
+  if (overlapping) {
+    return overlapping;
+  }
+  const hint = range.startBar;
+  return clips.reduce((best, clip) => (
+    Math.abs(getClipStartBar(clip) - hint) < Math.abs(getClipStartBar(best) - hint) ? clip : best
+  ));
+}
+
+function compileResizeClip(
+  change: MusicalChangeSpec,
+  project: MusicProject,
+  barRange: ReturnType<typeof resolveScopeBarRange>
+): MusicalMutation[] {
+  const tracks = change.trackId
+    ? project.tracks.filter((track) => track.id === change.trackId)
+    : [];
+  const track = tracks[0] ?? project.tracks.find((entry) => entry.id === change.trackId);
+  if (!track) {
+    throw new CompileProposalError('resizeClip requires trackId.');
+  }
+  const range = change.barRange ?? barRange;
+  const host = resolveResizeHostClip(track, change.clipId, range);
+  if (!host) {
+    throw new CompileProposalError('resizeClip needs a clip on the target track.');
+  }
+  const startBar = range?.startBar ?? getClipStartBar(host);
+  const endBar = range?.endBar ?? (startBar + Math.max(1, getClipLength(host)));
+  if (endBar <= startBar) {
+    throw new CompileProposalError('resizeClip requires a bar range with endBar > startBar.');
+  }
+  return [{
+    type: 'resizeClip',
+    trackId: track.id,
+    clipId: host.id,
+    barRange: { startBar, endBar }
+  }];
 }
 
 function parseFallbackBars(project: MusicProject): { startBar: number; endBar: number } | undefined {
