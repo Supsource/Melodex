@@ -90,6 +90,13 @@ function getGenrePatterns(genre: string, density: 'sparse' | 'medium' | 'dense')
   return genrePatterns[density] ?? genrePatterns.medium ?? [{ positions: [0, 8], durations: [1.5, 1.5], velocities: [0.8, 0.7], useFifth: [false, true] }];
 }
 
+export const BASS_PITCH_MIN = 28;
+export const BASS_PITCH_MAX = 55;
+
+export function clampBassPitch(pitch: number): number {
+  return Math.max(BASS_PITCH_MIN, Math.min(BASS_PITCH_MAX, pitch));
+}
+
 function getChordTone(rootMidi: number, useFifth: boolean, chordNotes: number[], variation: number, seed: string): number {
   if (useFifth) return rootMidi + 7;
 
@@ -102,6 +109,36 @@ function getChordTone(rootMidi: number, useFifth: boolean, chordNotes: number[],
   return rootMidi;
 }
 
+function bassRootMidi(rootMidi: number): number {
+  return rootMidi - 12;
+}
+
+/** Pitches `generateBassLine` may emit in a bar (chord tones, fifth, approach, slide, octave). */
+export function bassLineAllowedPitchesForBar(harmonicPlan: SectionHarmonyPlan, barIndex: number): number[] {
+  const chord = harmonicPlan.progression.chords[barIndex];
+  if (!chord) {
+    return [];
+  }
+  const root = bassRootMidi(chord.rootMidi);
+  const allowed = new Set<number>();
+  allowed.add(clampBassPitch(root));
+  allowed.add(clampBassPitch(root + 7));
+  for (const tone of chord.chordNotes) {
+    allowed.add(clampBassPitch((tone % 12) + Math.floor(root / 12) * 12));
+  }
+  const next = harmonicPlan.progression.chords[barIndex + 1];
+  if (next) {
+    const nextRoot = bassRootMidi(next.rootMidi);
+    allowed.add(clampBassPitch(nextRoot + 1));
+    allowed.add(clampBassPitch(nextRoot - 1));
+  }
+  allowed.add(clampBassPitch(root + 12));
+  for (const delta of [-2, -1, 1, 2]) {
+    allowed.add(clampBassPitch(root + delta));
+  }
+  return [...allowed];
+}
+
 // ---------------------------------------------------------------------------
 // Main bass line generator
 // ---------------------------------------------------------------------------
@@ -110,7 +147,7 @@ export function generateBassLine(
   bars: number,
   sectionEnergy: number,
   harmonicPlan: SectionHarmonyPlan,
-  intent: SongIntent,
+  intent: Pick<SongIntent, 'genre'>,
   seed: string,
 ): PhraseNote[] {
   const notes: PhraseNote[] = [];
@@ -144,7 +181,7 @@ export function generateBassLine(
       const velVariation = deterministicRange(`${seed}:bass-vel-${bar}-${i}`, -0.06, 0.06);
 
       notes.push({
-        pitch: Math.max(28, Math.min(55, pitch)), // Keep in bass range
+        pitch: clampBassPitch(pitch),
         startBeat: beatPos,
         duration: dur,
         velocity: Math.min(1, Math.max(0.1, vel * (0.8 + sectionEnergy * 0.2) + velVariation)),
@@ -158,7 +195,7 @@ export function generateBassLine(
         const nextRoot = nextChord.rootMidi - 12;
         const approachNote = nextRoot + (root > nextRoot ? 1 : -1);
         notes.push({
-          pitch: Math.max(28, Math.min(55, approachNote)),
+          pitch: clampBassPitch(approachNote),
           startBeat: beatOffset + 3.75,
           duration: 0.2,
           velocity: 0.5 + sectionEnergy * 0.15,
@@ -169,7 +206,7 @@ export function generateBassLine(
     // Octave jump for emphasis on strong beats
     if (density === 'dense' && deterministicUnit(`${seed}:octave-${bar}`) < 0.15) {
       notes.push({
-        pitch: Math.min(55, root + 12),
+        pitch: clampBassPitch(root + 12),
         startBeat: beatOffset + deterministicPick(`${seed}:oct-pos-${bar}`, [2, 2.5, 3]),
         duration: 0.3,
         velocity: 0.6 + sectionEnergy * 0.2,
@@ -181,7 +218,7 @@ export function generateBassLine(
       const slideVel = 0.4 + sectionEnergy * 0.15;
       if (deterministicUnit(`${seed}:slide-${bar}`) < 0.3) {
         notes.push({
-          pitch: Math.max(28, root + deterministicPick(`${seed}:slide-int-${bar}`, [-2, -1, 1, 2])),
+          pitch: clampBassPitch(root + deterministicPick(`${seed}:slide-int-${bar}`, [-2, -1, 1, 2])),
           startBeat: beatOffset + 3.5,
           duration: 0.4,
           velocity: slideVel,
