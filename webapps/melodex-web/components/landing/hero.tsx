@@ -36,8 +36,8 @@ export function Hero() {
   );
 
   return (
-    <section ref={root} className="bg-mdx-canvas px-5 pt-24 md:px-8 md:pt-28">
-      <div className="mx-auto max-w-[1180px]">
+    <section ref={root} className="bg-mdx-canvas px-4 pt-24 md:px-6 md:pt-28 lg:px-8">
+      <div className="mx-auto max-w-[1400px]">
         <div className="hero-copy max-w-[740px]">
           <h1
             className="mdx-display text-mdx-ink"
@@ -60,18 +60,22 @@ export function Hero() {
         </div>
 
         <div className="hero-frame mt-12 md:mt-16">
-          <ProductStage atmosphere="mist" className="min-h-[280px] md:min-h-[420px]">
+          <ProductStage
+            atmosphere="mist"
+            className="min-h-[320px] md:min-h-[560px]"
+            contentClassName="p-2 sm:p-3 md:p-4 lg:p-5"
+          >
             <div className="relative">
               <ProductShot
                 src="/product/arrangement.png"
                 alt="Melodex Studio arrangement with copilot"
                 priority
-                className="w-[92%] md:w-[88%]"
+                className="w-full"
               />
               <ProductShot
                 src="/product/piano-roll.png"
                 alt="Piano roll in Melodex Studio"
-                className="absolute bottom-3 right-2 w-[48%] md:bottom-6 md:right-4 md:w-[42%]"
+                className="absolute bottom-1 right-1 w-[58%] sm:bottom-2 sm:right-2 md:w-[52%]"
                 imageClassName="aspect-[16/10] object-cover object-top"
               />
             </div>
