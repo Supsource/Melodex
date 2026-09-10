@@ -9,6 +9,7 @@ import {
 import { Pause, Play } from 'lucide-react';
 import * as Tone from 'tone';
 import type { MidiClip, MidiNoteEvent, Track } from '@common/types';
+import { resolveEditableClipNotes } from '@common/clipEditorNotes';
 import { notePlacementSnapBars, type VerticalZoomPct } from '@/components/timeline/pianoRoll/pianoRollLayout';
 
 import {
@@ -18,15 +19,13 @@ import {
   barsToTick,
   displayMidiVelocity,
   drumEditorRows,
-  filterValidNotes,
   quantizeDurationTicksToGrid,
   quantizeStartTickToGrid,
   tickToX
 } from '@common/midiViewLayout';
 import { getClipLength } from '@common/project';
-import { isMidiNoteAudibleInClip, clipLocalPlayheadBar } from '@common/midiSchedule';
-import { healMidiNoteTimingForClip, midiChannelForTrackType } from '@common/clips';
-import { resolveClipNotes } from '@common/patterns';
+import { clipLocalPlayheadBar } from '@common/midiSchedule';
+import { midiChannelForTrackType } from '@common/clips';
 import { clipWithPreviewNotes, noteMidi, notesForClipPreview } from '@/components/timeline/clipPreviewNotes';
 import { parseTimeSignature, PX_PER_BEAT, gridStepBars, minClipLengthBars } from '@/components/timeline/timelineMath';
 import { resumeNativeAudioContext } from '../../../audio/engine/audioContext';
@@ -50,21 +49,6 @@ function scaleTypeForMidiCopilot(scale: ScaleType): string {
     return 'major';
   }
   return scale;
-}
-
-function clipVisibleNotes(
-  clip: MidiClip,
-  project: ReturnType<typeof useAppStore.getState>['currentProject']
-): MidiNoteEvent[] {
-  return filterValidNotes(
-    resolveClipNotes(clip, project).map((note) => ({
-      ...note,
-      pitch: noteMidi(note),
-      channel: typeof note.channel === 'number' && Number.isFinite(note.channel) ? note.channel : 9
-    }))
-  )
-    .map((n) => healMidiNoteTimingForClip(n, clip))
-    .filter((note) => isMidiNoteAudibleInClip(clip, note));
 }
 
 interface ClipEditorPanelProps {
@@ -127,7 +111,10 @@ const DrumRoll = memo(function DrumRoll({
   const numBars = Math.max(1, Math.ceil(clipLenDrum));
   const gridWDrum = Math.max(2400, widthPx);
   const scrollRefDrum = useRef<HTMLDivElement | null>(null);
-  const drumNotes = useMemo(() => clipVisibleNotes(clip, project), [clip, project]);
+  const drumNotes = useMemo(
+    () => resolveEditableClipNotes(clip, project, beatsPerBar, 9),
+    [beatsPerBar, clip, project]
+  );
   const drumRows = useMemo(
     () => drumEditorRows(drumNotes.map((note) => noteMidi(note))),
     [drumNotes]
@@ -147,10 +134,13 @@ const DrumRoll = memo(function DrumRoll({
   const toggleDrumStep = (pitch: number, barIdx: number, stepIdx: number) => {
     const t = stepStartTick(barIdx, stepIdx);
     const cellIdx = sixteenthIndex(t);
-    const existing = drumNotes.find((n) => n.pitch === pitch && sixteenthIndex(n.startTick) === cellIdx);
+    const existing = drumNotes.find((n) => noteMidi(n) === pitch && sixteenthIndex(n.startTick) === cellIdx);
     if (editorToolDrum === 'erase') {
       if (existing) {
-        void onUpdateNotes(clip.notes.filter((n) => n.id !== existing.id), { historyLabel: 'Drum step' });
+        void onUpdateNotes(
+          drumNotes.filter((n) => n.id !== existing.id),
+          { historyLabel: 'Drum step' }
+        );
       }
       return;
     }
@@ -161,7 +151,10 @@ const DrumRoll = memo(function DrumRoll({
       return;
     }
     if (existing) {
-      void onUpdateNotes(clip.notes.filter((n) => n.id !== existing.id), { historyLabel: 'Drum step' });
+      void onUpdateNotes(
+        drumNotes.filter((n) => n.id !== existing.id),
+        { historyLabel: 'Drum step' }
+      );
     } else {
       const nn: MidiNoteEvent = {
         id: crypto.randomUUID().slice(0, 8),
@@ -171,7 +164,7 @@ const DrumRoll = memo(function DrumRoll({
         velocity: 100,
         channel: 9
       };
-      void onUpdateNotes([...clip.notes, nn], { historyLabel: 'Drum step' });
+      void onUpdateNotes([...drumNotes, nn], { historyLabel: 'Drum step' });
     }
     previewTrackPitch(trackId, pitch, 100, 0.08);
   };
@@ -401,8 +394,11 @@ export const ClipEditorPanel = memo(function ClipEditorPanel({
     });
   }, [clip, currentProject, pendingPreview, previewThisClip]);
   const editorNotes = useMemo(
-    () => (previewThisClip ? proposalNotes : resolveClipNotes(clip, currentProject)),
-    [clip, currentProject, previewThisClip, proposalNotes]
+    () =>
+      previewThisClip
+        ? proposalNotes
+        : resolveEditableClipNotes(clip, currentProject, beatsPerBar),
+    [beatsPerBar, clip, currentProject, previewThisClip, proposalNotes]
   );
   const [ghostNotes, setGhostNotes] = useState<MidiNoteEvent[]>([]);
   const copilotRequestId = useRef(0);
@@ -437,9 +433,7 @@ export const ClipEditorPanel = memo(function ClipEditorPanel({
       return () => undefined;
     }
 
-    const valid = filterValidNotes(resolveClipNotes(clip, currentProject)).map((n) =>
-      healMidiNoteTimingForClip(n, clip)
-    );
+    const valid = resolveEditableClipNotes(clip, currentProject, beatsPerBar);
     if (valid.length < 4 || !hasElectronBridge()) {
       setGhostNotes([]);
       return () => undefined;
@@ -587,7 +581,7 @@ export const ClipEditorPanel = memo(function ClipEditorPanel({
             title="Quantize all notes to the current snap grid (100%). Hold Alt while drawing or dragging notes to skip snap."
             onClick={() => {
               setGhostNotes([]);
-              const quantized = clip.notes.map((note) => ({
+              const quantized = resolveEditableClipNotes(clip, currentProject, beatsPerBar).map((note) => ({
                 ...note,
                 startTick: quantizeStartTickToGrid(note.startTick, snapBars, beatsPerBar),
                 durationTicks: quantizeDurationTicksToGrid(note.durationTicks, snapBars, beatsPerBar)
