@@ -1,0 +1,62 @@
+import type { AiPlannerProvider, AiProviderStatus } from '../../common/types';
+
+export const AIROUTER_DEFAULT_BASE_URL = 'https://api.airouter.in/v1';
+export const PLANNER_MAX_TOKENS = 2048;
+export const INTERPRETER_MAX_TOKENS = 4096;
+export const COPILOT_MAX_TOKENS = 4096;
+export const AIROUTER_MAX_ATTEMPTS = 3;
+export const AIROUTER_BACKOFF_MS = [400, 800] as const;
+
+export const AIROUTER_DEFAULT_MODELS: Record<AiPlannerProvider, string> = {
+  gemini: 'google/gemini-2.5-flash',
+  openai: 'openai/gpt-5.2',
+  anthropic: 'anthropic/claude-sonnet-4'
+};
+
+const MODEL_ENV: Record<AiPlannerProvider, string> = {
+  gemini: 'AIROUTER_GEMINI_MODEL',
+  openai: 'AIROUTER_OPENAI_MODEL',
+  anthropic: 'AIROUTER_ANTHROPIC_MODEL'
+};
+
+export function readAirouterEnv(key: string): string | undefined {
+  const value = process.env[key]?.trim();
+  return value || undefined;
+}
+
+export function getAirouterApiKey(): string | undefined {
+  return readAirouterEnv('AIROUTER_API_KEY') || readAirouterEnv('OPENAI_API_KEY');
+}
+
+export function getAirouterBaseUrl(): string {
+  const configured = readAirouterEnv('AIROUTER_BASE_URL') || readAirouterEnv('OPENAI_BASE_URL');
+  if (configured) {
+    return configured.replace(/\/$/, '');
+  }
+  return AIROUTER_DEFAULT_BASE_URL;
+}
+
+export function isAirouterConfigured(): boolean {
+  return Boolean(getAirouterApiKey());
+}
+
+export function modelForProvider(provider: AiPlannerProvider, override?: string | null): string {
+  const explicit = override?.trim();
+  if (explicit) {
+    return explicit;
+  }
+  const fromEnv = readAirouterEnv(MODEL_ENV[provider]);
+  if (fromEnv) {
+    return fromEnv;
+  }
+  return AIROUTER_DEFAULT_MODELS[provider];
+}
+
+export function airouterProviderStatus(): AiProviderStatus {
+  const configured = isAirouterConfigured();
+  return {
+    gemini: configured,
+    openai: configured,
+    anthropic: configured
+  };
+}
