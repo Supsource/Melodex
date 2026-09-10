@@ -244,10 +244,6 @@ export function routeUserCommand(text: string, project: MusicProject | null): Ro
     return { kind: 'regenerate_bass' };
   }
 
-  if (/\badd\b/.test(t) && !project?.tracks.length) {
-    return { kind: 'delegate_llm' };
-  }
-
   if (looksLikeContextualMusicalEdit(text)) {
     return { kind: 'delegate_llm' };
   }
@@ -257,6 +253,14 @@ export function routeUserCommand(text: string, project: MusicProject | null): Ro
   }
 
   if (shouldUseMusicalEditEngine(t, project)) {
+    return { kind: 'delegate_llm' };
+  }
+
+  if (/\badd\b/.test(t) && project && project.tracks.length > 0) {
+    return { kind: 'delegate_llm' };
+  }
+
+  if (/\badd\b/.test(t) && !project?.tracks.length) {
     return { kind: 'delegate_llm' };
   }
 

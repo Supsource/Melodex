@@ -1234,12 +1234,20 @@ export function applyContextualIntent(prompt: string, currentProject: MusicProje
   if (!intent || currentProject.tracks.length === 0) {
     return response;
   }
+  if (hasStructuredEditAction(response)) {
+    return {
+      ...response,
+      actions: response.actions.filter((action) => action.type !== 'create_song'),
+    };
+  }
   const contextualAction = contextualIntentToAction(intent);
   const existing = response.actions.find((action) => action.type === 'add_instrument');
   if (existing) {
     existing.parameters = {
       ...existing.parameters,
       ...contextualAction.parameters,
+      ...(typeof existing.parameters.trackType === 'string' ? { trackType: existing.parameters.trackType } : {}),
+      ...(typeof existing.parameters.section === 'string' ? { section: existing.parameters.section } : {}),
     };
     return {
       ...response,
@@ -1254,6 +1262,17 @@ export function applyContextualIntent(prompt: string, currentProject: MusicProje
     changes: [`Add ${intent.instrument} in ${intent.section ?? 'section'} matching ${intent.referenceTrack}`],
     explanation: `Adding ${intent.instrument} in the ${intent.section ?? 'target section'} to ${intent.relationship} the ${intent.referenceTrack}.`,
   };
+}
+
+function hasStructuredEditAction(response: AIResponse): boolean {
+  return response.actions.some((action) => {
+    if (action.type !== 'add_instrument' && action.type !== 'adjust_track') {
+      return false;
+    }
+    const trackType = action.parameters.trackType;
+    const section = action.parameters.section;
+    return typeof trackType === 'string' && trackType.length > 0 && typeof section === 'string' && section.length > 0;
+  });
 }
 
 interface MusicPlanStructure {

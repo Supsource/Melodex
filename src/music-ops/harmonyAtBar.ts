@@ -2,7 +2,7 @@ import { getClipStartBar } from '../common/project';
 import { getTrackClips } from '../common/tracks';
 import type { MusicProject } from '../common/types';
 import { parseChordSymbol } from '../core-music/harmony/chordSymbols';
-import type { ChordQuality } from '../core-music/types/chord';
+import type { ChordQuality, ChordStep, SectionHarmonyPlan } from '../core-music/types/chord';
 import { isCounterMelodyTrack, noteAbsStartBar, resolvedTrackRole } from './notes';
 import type { BarRange } from './types';
 
@@ -140,4 +140,68 @@ export function chordTonesAtBar(
     return pcs.map((pc) => midiFromPc(pc, octave));
   }
   return keyTriad(project.key ?? 'C', octave);
+}
+
+const BASS_HARMONY_OCTAVE = 3;
+
+function chordQualityAtBar(project: MusicProject, bar: number, range: BarRange): ChordQuality {
+  const symbols = explicitProgression(project);
+  if (symbols && symbols.length > 0) {
+    const index = (bar - range.startBar) % symbols.length;
+    const symbol = symbols[(index + symbols.length) % symbols.length];
+    const parsed = symbol ? parseChordSymbol(symbol) : null;
+    if (parsed) {
+      return parsed.quality;
+    }
+  }
+  return /min/i.test(project.key ?? '') ? 'min' : 'maj';
+}
+
+function chordSymbolAtBar(project: MusicProject, bar: number, range: BarRange): string {
+  const symbols = explicitProgression(project);
+  if (symbols && symbols.length > 0) {
+    const index = (bar - range.startBar) % symbols.length;
+    return symbols[(index + symbols.length) % symbols.length] ?? '';
+  }
+  return '';
+}
+
+/**
+ * Harmony for BassLine over a bar range, using the same project sources as `chordTonesAtBar`.
+ * `rootMidi` is in the same register HarmonicArchitect uses (octave 3) so BassLine's -12 drop lands in bass range.
+ */
+export function sectionHarmonyPlanForRange(
+  project: MusicProject,
+  range: BarRange,
+  octave = BASS_HARMONY_OCTAVE
+): SectionHarmonyPlan {
+  const bars = Math.max(0, range.endBar - range.startBar);
+  const chords: ChordStep[] = [];
+  for (let i = 0; i < bars; i += 1) {
+    const bar = range.startBar + i;
+    const tones = chordTonesAtBar(project, bar, range, octave);
+    const rootMidi = tones[0] ?? midiFromPc(0, octave);
+    const symbol = chordSymbolAtBar(project, bar, range);
+    chords.push({
+      bar: i,
+      chord: symbol,
+      rootMidi,
+      quality: chordQualityAtBar(project, bar, range),
+      chordNotes: tones,
+      tension: 0.5
+    });
+  }
+  const key = project.key ?? 'C';
+  return {
+    sectionId: `edit-${range.startBar}-${range.endBar}`,
+    progression: {
+      romanNumerals: chords.map((step) => step.chord),
+      chords,
+      key,
+      tonic: (chords[0]?.rootMidi ?? 48) % 12,
+      isMinor: /min/i.test(key)
+    },
+    voicingDensity: 'medium',
+    tensionArc: chords.map(() => 0.5)
+  };
 }

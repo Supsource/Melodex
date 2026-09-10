@@ -12,12 +12,13 @@ import { cloneProject } from './notes';
 import { normalizePlannerChanges } from './normalizePlannerChanges';
 import { ensureFixNoteRewrite } from './ensureFixNoteRewrite';
 import { ensureClipResize } from './ensureClipResize';
-import { currentUserRequestText, inferSectionTypeFromPrompt, unionConstraints, parseBarRangeFromPrompt } from './scope';
+import { currentUserRequestText, inferSectionTypeFromPrompt, unionConstraints, parseBarRangeFromPrompt, sectionBarRange } from './scope';
 import { getClipLength, getClipStartBar } from '../common/project';
 import { getTrackClips } from '../common/tracks';
 import type { MusicProject } from '../common/types';
 import type { AffectedEditRegions, MusicalConstraint, EditPreview, MusicalEditProposal } from './types';
 import { previewStatus, verifyConstraints } from './verify';
+import { validatePatternApply } from './validatePatternApply';
 
 const EMPTY_AFFECTED: AffectedEditRegions = {
   trackIds: [],
@@ -68,14 +69,24 @@ export function mergeProposalConstraints(
   const wantsCounter = promptAsksForCounterMelody(prompt);
   const constraints = mergePlannerConstraints(hard, proposal.constraints ?? [], Boolean(counterBars));
   const parsedBars = parseBarRangeFromPrompt(prompt);
+  const sectionType = inferSectionTypeFromPrompt(prompt, project);
+  const sectionRange = sectionType ? sectionBarRange(project, sectionType) : undefined;
   const changes = proposal.changes
     .filter((change) => change.kind !== 'addCounterMelody' || wantsCounter)
     .map((change) => {
       if (change.kind === 'addCounterMelody' && counterBars && !change.barRange) {
         return { ...change, barRange: counterBars };
       }
-      if (change.kind === 'generatePattern' && !change.barRange && parsedBars) {
-        return { ...change, barRange: parsedBars };
+      if (change.kind === 'generatePattern' && !change.barRange) {
+        if (parsedBars) {
+          return { ...change, barRange: parsedBars };
+        }
+        if (sectionRange) {
+          const namedSection = change.sectionType ?? sectionType;
+          return namedSection
+            ? { ...change, barRange: sectionRange, sectionType: namedSection }
+            : { ...change, barRange: sectionRange };
+        }
       }
       return change;
     });
@@ -223,7 +234,10 @@ export function previewMusicalEdit(
   try {
     const mutations = compileProposal(normalized, isolated);
     const proposedProject = applyMutations(isolated, mutations);
-    const verification = verifyConstraints(isolated, proposedProject, normalized.constraints);
+    const verification = [
+      ...verifyConstraints(isolated, proposedProject, normalized.constraints),
+      ...validatePatternApply(isolated, proposedProject, mutations)
+    ];
     const diff = diffProjects(isolated, proposedProject, mutations);
     const status = previewStatus(verification);
     if (status === 'invalid') {
