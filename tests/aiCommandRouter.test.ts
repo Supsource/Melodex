@@ -89,8 +89,8 @@ describe('routeUserCommand classification', () => {
     { prompt: 'stop', project: filled, expectedKind: 'stop_transport' },
     { prompt: 'play', project: filled, expectedKind: 'start_transport' },
     { prompt: 'regenerate the bass line', project: filled, expectedKind: 'regenerate_bass' },
-    { prompt: 'add a flute melody', project: filled, expectedKind: 'add_melody_instrument' },
-    { prompt: 'add guitar', project: filled, expectedKind: 'add_melody_instrument' },
+    { prompt: 'add a flute melody', project: filled, expectedKind: 'delegate_llm' },
+    { prompt: 'add guitar', project: filled, expectedKind: 'delegate_llm' },
     { prompt: 'Add a piano arpeggio in bars 13–16.', project: filled, expectedKind: 'delegate_llm' },
     { prompt: 'Add an arpeggio to the existing Piano in bars 17–20.', project: filled, expectedKind: 'delegate_llm' },
     { prompt: 'Make the Rhodes more arpeggiated in bars 13–16.', project: filled, expectedKind: 'delegate_llm' },
@@ -113,6 +113,16 @@ describe('routeUserCommand classification', () => {
       const routed = routeUserCommand(c.prompt, c.project);
       expect(routed.kind, c.prompt).toBe(c.expectedKind);
     }
+  });
+
+  it('does not route filled-project musical adds through GM word matching', () => {
+    const prompt = 'Add a melodic bassline to the chorus that follows the chord progression. Keep everything else unchanged.';
+    expect(routeUserCommand(prompt, filled).kind).toBe('delegate_llm');
+    expect(routeUserCommand('Add a walking bassline to the verse', filled).kind).toBe('delegate_llm');
+    expect(routeUserCommand('Add a simple bassline that follows the piano chords', filled).kind).toBe('delegate_llm');
+    expect(routeUserCommand('Replace the chorus bass', filled).kind).toBe('delegate_llm');
+    expect(routeUserCommand('Make the bass more melodic and keep the chords', filled).kind).toBe('delegate_llm');
+    expect(resolveGmProgramFromInstrumentName('melodic bassline to the chorus that follows the chord progression')?.name).toMatch(/melodic tom/i);
   });
 });
 
