@@ -10,13 +10,15 @@ import {
   VERTICAL_ZOOM_PCTS,
   VERTICAL_ZOOM_ROW_PX,
   VISUAL_NOTE_MIN_PX,
+  duplicateNoteStartTick,
   frameNotesScrollTop,
   noteHitGeometry,
   notePlacementSnapBars,
   pitchesFromNotes,
   resizeNoteLeft,
   resizeNoteRight,
-  rowHeightForZoomPct
+  rowHeightForZoomPct,
+  snapMoveStartTick
 } from '../src/renderer/components/timeline/pianoRoll/pianoRollLayout';
 import { gridStepBars } from '../src/renderer/components/timeline/timelineMath';
 
@@ -167,5 +169,37 @@ describe('piano roll UX helpers', () => {
     const midHalfNote = 480;
     expect(quantizeStartTickToGrid(midHalfNote, moveBars, 4)).toBe(960);
     expect(quantizeStartTickToGrid(midHalfNote, placeBars, 4)).toBe(480);
+  });
+
+  it('does not snap moves when the grid is off', () => {
+    const raw = 333;
+    expect(snapMoveStartTick(raw, 0, 4)).toBe(raw);
+    expect(snapMoveStartTick(raw, -1, 4)).toBe(raw);
+    expect(snapMoveStartTick(raw, 0.25, 4, true)).toBe(raw);
+    expect(snapMoveStartTick(raw, 0.25, 4)).not.toBe(raw);
+  });
+
+  it('resizes using the placement grid instead of the coarser move snap', () => {
+    const moveBars = gridStepBars('1/2', 4, 4);
+    const sixteenthBars = gridStepBars('1/16', 4, 4);
+    const placeBars = notePlacementSnapBars(moveBars, sixteenthBars);
+    const placeTicks = placeBars * 4 * MIDI_PPQ;
+    const coarseTicks = moveBars * 4 * MIDI_PPQ;
+    const args = {
+      startTick: 0,
+      durationTicks: 480,
+      deltaTicks: 200,
+      clipLengthTicks: 7680,
+      alt: false
+    };
+    const placed = resizeNoteRight({ ...args, gridTicks: placeTicks });
+    const coarse = resizeNoteRight({ ...args, gridTicks: coarseTicks });
+    expect(placed.durationTicks).toBe(720);
+    expect(coarse.durationTicks).toBe(960);
+  });
+
+  it('clamps duplicate start ticks like paste', () => {
+    expect(duplicateNoteStartTick({ startTick: 0, durationTicks: 240 }, 1919)).toBe(240);
+    expect(duplicateNoteStartTick({ startTick: 1800, durationTicks: 240 }, 1919)).toBe(1919);
   });
 });
