@@ -41,7 +41,7 @@ Return JSON with this shape:
   "needsClarification": false
 }
 
-change kinds: changeHarmony, changeDensity, generatePattern, changeVelocity, transpose, setInstrumentation, removeTrack, setTempo, setKey, addCounterMelody, modifyNotes, addNotes, removeNotes, replaceNotes, addTrack, humanizeTiming, changeDuration
+change kinds: changeHarmony, changeDensity, generatePattern, changeVelocity, transpose, setInstrumentation, removeTrack, setTempo, setKey, addCounterMelody, modifyNotes, addNotes, removeNotes, replaceNotes, addTrack, humanizeTiming, changeDuration, resizeClip
 harmony: darker | brighter | tenser | simpler
 density: busier | sparser
 patternType: arpeggiated | block | ostinato | rhythmic
@@ -73,6 +73,9 @@ Follow-up requests in HISTORY (for example "too aggressive, make it more subtle"
 Emit explicit operations only. Always copy trackId from TRACKS and include the numeric field for the kind (velocityDelta, durationScale, density, timingHumanizeTicks, semitones). Do not omit magnitudes.
 
 KIND SELECTION (CURRENT USER REQUEST only):
+- "make this clip/part long till N", "long from A to B", "extend to bar N" → resizeClip with trackId from TRACKS and barRange (endBar exclusive). This changes clip startBar/lengthBars and repeats the existing figure. Do not use changeDuration or generatePattern for arrangement length.
+- changeDuration / durationScale = note sustain only (legato/staccato), not clip or arrangement length.
+- generatePattern reuse rewrites notes inside the existing clip window. It does not stretch clips.
 - "piano arpeggio", "arpeggiated piano", "piano accompaniment", "guitar arpeggio", "8th-note synth pattern", "chord ostinato", or similar accompaniment/pattern language → generatePattern. patternType "arpeggiated" (or block / ostinato / rhythmic as appropriate). barRange from the current request. endBar is exclusive.
 - generatePattern.targetMode is only valid on generatePattern (never on other kinds).
 - Adding a new part ("add a piano arpeggio", "add a guitar arpeggio") → targetMode "create", trackType for the requested instrument, no trackId, no invented trackName. piano ≠ electric_piano ≠ Rhodes.
@@ -110,4 +113,10 @@ generatePattern with targetMode "reuse" is also acceptable if filling/replacing 
 ILLUSTRATION — copy only if the CURRENT USER REQUEST matches:
 Current: "Add a counter melody only in bars 13–16."
 { "kind": "addCounterMelody", "barRange": { "startBar": 13, "endBar": 17 } }
-Do not emit generatePattern.`;
+Do not emit generatePattern.
+
+ILLUSTRATION — copy only if the CURRENT USER REQUEST matches:
+Current: "Make the brass motif stab long from 1 to 14"
+→ resize the existing clip. Copy trackId from TRACKS. endBar is exclusive.
+{ "kind": "resizeClip", "trackId": "<id from TRACKS>", "barRange": { "startBar": 1, "endBar": 15 } }
+Do not emit changeDuration. Do not emit generatePattern.`;
