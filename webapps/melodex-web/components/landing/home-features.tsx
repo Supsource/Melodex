@@ -121,18 +121,18 @@ export function HomeFeatures() {
             </div>
           </Reveal>
           <Reveal delay={0.06}>
-            <ProductStage atmosphere="mist">
-              <div className="relative pb-10">
+            <ProductStage atmosphere="mist" contentClassName="p-2 sm:p-3 md:p-4">
+              <div className="relative pb-8">
                 <ProductShot
                   src="/product/export.png"
                   alt="Export stems and MIDI from Melodex"
-                  className="w-[90%]"
+                  className="w-full"
                   imageClassName="aspect-[16/11] object-center"
                 />
                 <ProductShot
                   src="/product/projects.png"
                   alt="Projects window"
-                  className="absolute bottom-0 right-0 w-[46%]"
+                  className="absolute bottom-0 right-0 w-[56%]"
                   imageClassName="aspect-[16/11] object-top"
                 />
               </div>
@@ -144,11 +144,11 @@ export function HomeFeatures() {
       <section className="bg-mdx-canvas px-5 py-16 md:px-8 md:py-24">
         <div className="mx-auto grid max-w-[1180px] items-center gap-10 lg:grid-cols-[1.1fr_0.9fr] lg:gap-16">
           <Reveal>
-            <ProductStage atmosphere="dusk">
+            <ProductStage atmosphere="dusk" contentClassName="p-2 sm:p-3 md:p-4">
               <ProductShot
                 src="/product/instrument-picker.png"
                 alt="Instrument picker and piano roll"
-                className="mx-auto w-[86%]"
+                className="w-full"
                 imageClassName="aspect-[16/10] object-top"
               />
             </ProductStage>
