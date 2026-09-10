@@ -1,4 +1,4 @@
-import { barsToSeconds } from '../../common/audioRender';
+import { barsToSeconds, beatsPerBarFromProject } from '../../common/audioRender';
 import { attackReleaseBarsInClipWindow } from '../../common/midiSchedule';
 import { getProjectLength } from '../../common/project';
 import { getTrackClips } from '../../common/tracks';
@@ -162,11 +162,12 @@ export function renderDrumStemPcm(project: MusicProject, track: Track, sampleRat
   const rng = mulberry32(hashString(`${project.id}:${track.id}:${NEURAL_MODEL_VERSION}`));
   const genre = String(project.metadata?.style ?? 'lofi').toLowerCase();
   const vinyl = genre.includes('lofi') || genre.includes('chill') ? 1 : genre.includes('hip') ? 0.45 : 0.12;
+  const beatsPerBar = beatsPerBarFromProject(project);
 
   for (const clip of getTrackClips(track)) {
     if (clip.kind === 'audio' || clip.muted) continue;
     for (const note of resolveClipNotes(clip, project)) {
-      const windowed = attackReleaseBarsInClipWindow(clip, note);
+      const windowed = attackReleaseBarsInClipWindow(clip, note, beatsPerBar);
       if (!windowed) continue;
       const t = barsToSeconds(windowed.attackBars, project.bpm);
       const vel = Math.max(0.15, Math.min(1, (note.velocity ?? 100) / 127));
