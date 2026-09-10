@@ -78,6 +78,10 @@ KIND SELECTION (CURRENT USER REQUEST only):
 - generatePattern reuse rewrites notes inside the existing clip window. It does not stretch clips.
 - "piano arpeggio", "arpeggiated piano", "piano accompaniment", "guitar arpeggio", "8th-note synth pattern", "chord ostinato", or similar accompaniment/pattern language → generatePattern. patternType "arpeggiated" (or block / ostinato / rhythmic as appropriate). barRange from the current request. endBar is exclusive.
 - generatePattern.targetMode is only valid on generatePattern (never on other kinds).
+- Adding a new bass/role layer in a named section → generatePattern, targetMode "create", trackType "bass" (or the requested role's TrackType), patternType "rhythmic" for bass, scope.sectionTypes (or barRange) for that section. The engine writes MIDI from existing project harmony. Do not emit a GM display name. Do not emit addCounterMelody.
+- Rewriting an existing bass (or other) part in a named section → generatePattern targetMode "reuse", copy trackId from TRACKS, include trackType, barRange/section from the request.
+- Follow existing chords/harmony: do not emit notes arrays. harmonySource is the project; the engine derives pitches.
+- "Keep everything else unchanged" → KEEP_MELODY / KEEP_HARMONY / KEEP_RHYTHM / ONLY_CHANGE_SECTION (or ONLY_CHANGE_BARS) as appropriate. Do not rewrite unrelated tracks.
 - Adding a new part ("add a piano arpeggio", "add a guitar arpeggio") → targetMode "create", trackType for the requested instrument, no trackId, no invented trackName. piano ≠ electric_piano ≠ Rhodes.
 - Targeting an existing track ("add an arpeggio to the existing Piano", "make the Piano more active") → targetMode "reuse" plus the trackId copied from TRACKS. Also include trackType. Identify tracks by id and type, not by display/instrument name (Acoustic Grand Piano is still type=piano). Never fuzzy-match names. Never treat piano as electric_piano, Rhodes, or pads. If several TRACKS share the same type and the request does not uniquely identify one, return changes: [].
 - addCounterMelody is only valid when the current request explicitly asks for a counter melody, countermelody, or secondary melody.
@@ -97,6 +101,18 @@ Current: "Add a piano arpeggio"
 → create a new Piano track (even if a Piano track already exists).
 { "kind": "generatePattern", "targetMode": "create", "trackType": "piano", "patternType": "arpeggiated", "barRange": { "startBar": 13, "endBar": 17 } }
 Do not emit trackId. Do not emit addCounterMelody.
+
+ILLUSTRATION — copy only if the CURRENT USER REQUEST matches:
+Current: "Add a bassline to the chorus"
+→ create a bass track in that section. Copy chorus barRange from SECTION OCCUPANCY. Engine follows existing harmony.
+{ "kind": "generatePattern", "targetMode": "create", "trackType": "bass", "patternType": "rhythmic", "barRange": { "startBar": 13, "endBar": 17 } }
+Do not emit a GM instrument name. Do not emit addCounterMelody.
+
+ILLUSTRATION — copy only if the CURRENT USER REQUEST matches:
+Current: "Replace the chorus bass"
+→ reuse the existing bass track. Copy trackId from TRACKS.
+{ "kind": "generatePattern", "targetMode": "reuse", "trackId": "<id from TRACKS>", "trackType": "bass", "patternType": "rhythmic", "barRange": { "startBar": 13, "endBar": 17 } }
+Do not emit targetMode "create".
 
 ILLUSTRATION — copy only if the CURRENT USER REQUEST matches:
 Current: "Add an arpeggio to the existing Piano"
