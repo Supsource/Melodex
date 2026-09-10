@@ -1,4 +1,5 @@
 import { clipHasTimelineNotes } from '@common/midiSchedule';
+import { beatsPerBarFromProject } from '@common/audioRender';
 import { resolveClipNotes } from '@common/patterns';
 import { getTrackClips } from '@common/tracks';
 import type { MidiClip, MusicProject, Track } from '@common/types';
@@ -10,7 +11,7 @@ function clipLabel(clip: MidiClip): string {
 /** Placeholder / rest regions — rest is just empty lane, not a clip. */
 export function isSilentArrangementClip(
   clip: MidiClip,
-  project?: Pick<MusicProject, 'patterns'> | null
+  project?: Pick<MusicProject, 'patterns' | 'timeSignature'> | null
 ): boolean {
   if (clip.kind === 'audio') {
     return false;
@@ -19,7 +20,7 @@ export function isSilentArrangementClip(
   if (/\bsilence\b/.test(label) || clip.pattern.startsWith('empty-')) {
     return true;
   }
-  return !clipHasTimelineNotes(clip, project);
+  return !clipHasTimelineNotes(clip, project, beatsPerBarFromProject(project));
 }
 
 /** Clips shown in the arrangement: musical MIDI/audio only, never empty rest blocks. */
