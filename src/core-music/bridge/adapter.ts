@@ -209,7 +209,7 @@ const TYPE_TO_INSTRUMENT: Partial<Record<string, InstrumentId>> = {
   strings: 'stringEnsemble',
   organ: 'organ',
   pluck: 'pluck_crystal',
-  fx: 'fx_riser',
+  fx: 'fx_pad',
   trumpet: 'trumpet',
   vibes: 'pluck_marimba',
   bell: 'bellLead',

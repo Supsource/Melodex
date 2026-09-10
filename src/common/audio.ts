@@ -35,7 +35,7 @@ const DEFAULT_TRACK_INSTRUMENTS: Partial<Record<TrackType, InstrumentId>> = {
   electric_guitar: 'guitar_electric',
   vocals: 'femaleChoir',
   ambient: 'ambientPad',
-  fx: 'fx_riser',
+  fx: 'fx_pad',
   riser: 'riser',
   impact: 'impactBoom',
   noise: 'fx_noise',

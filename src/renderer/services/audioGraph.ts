@@ -8,6 +8,7 @@ import {
 } from '../../audio/engine/audioContext';
 import { getMasterBus } from '../audio/masterBus';
 import { soundfontEngine } from '../../audio/engine/soundfontEngine';
+import { assignTrackMidiChannels, usesDrumChannel } from '../../audio/engine/midiChannels';
 import type {
   AudioInstrumentId,
   MidiNoteEvent,
@@ -16,9 +17,7 @@ import type {
   TrackType
 } from '@common/types';
 
-const MELODIC_CHANNELS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15] as const;
-/** GM / MIDI channel 10 (1-based) → 0-based index 9; percussion bank must stay on this channel for the soundfont worklet. */
-const GM_DRUM_CHANNEL_ZERO_BASED = 9;
+export { assignTrackMidiChannels, GM_DRUM_CHANNEL_ZERO_BASED, MELODIC_CHANNELS, usesDrumChannel } from '../../audio/engine/midiChannels';
 
 export interface TrackVoice {
   kind: 'soundfont' | 'synthesized' | 'neural';
@@ -46,19 +45,25 @@ export interface TrackVoice {
 let attackCounter = 0;
 let releaseCounter = 0;
 
-function usesDrumChannel(track: Pick<Track, 'type' | 'instrumentId'>): boolean {
-  if (['drums', 'kick', 'snare', 'hihat', 'clap', 'percussion', 'perc'].includes(track.type as string)) {
-    return true;
+export function scaleVoiceNoteVelocity(
+  noteEvent: MidiNoteEvent,
+  velocityScale: number,
+  trackGain = 1
+): number {
+  if (trackGain <= 0) {
+    return 0;
   }
-  const id = (track.instrumentId ?? '').toLowerCase();
-  return (
-    id.includes('drum') ||
-    id.includes('kit') ||
-    id.includes('beat') ||
-    id.includes('dholak') ||
-    id.includes('tabla') ||
-    id.includes('percussion')
-  );
+  const scaledVelocity = (noteEvent.velocity / 127) * velocityScale * trackGain;
+  let velocity = clamp(scaledVelocity, 0.02, 1);
+  const articulation = noteEvent.articulation;
+  if (articulation === 'accent') velocity = clamp(velocity * 1.18, 0.02, 1);
+  if (articulation === 'ghost') velocity = clamp(velocity * 0.5, 0.02, 0.55);
+  if (articulation === 'staccato') velocity = clamp(velocity * 0.96, 0.02, 1);
+  return velocity;
+}
+
+export function voiceReleaseEventTime(noteEvent: MidiNoteEvent, time: number): number {
+  return noteEvent.articulation === 'legato' ? time + 0.05 : time;
 }
 
 function createTrackVoice(
@@ -173,6 +178,10 @@ function ensureVoiceInstrument(voice: TrackVoice, context?: BaseAudioContext) {
   return voice.instrumentPromise;
 }
 
+export function peekResolvedInstrument(voice: TrackVoice) {
+  return resolvedInstrumentCache.get(voice);
+}
+
 export async function prepareVoiceInstrument(voice: TrackVoice, context?: BaseAudioContext): Promise<void> {
   console.log('[AudioGraph] prepareVoiceInstrument:', {
     instrumentId: voice.instrumentId,
@@ -195,6 +204,7 @@ export async function prepareVoiceInstrument(voice: TrackVoice, context?: BaseAu
   }
 
   const inst = await voice.instrumentPromise;
+  resolvedInstrumentCache.set(voice, inst);
   voice.kind = 'kind' in inst && inst.kind === 'synthesized' ? 'synthesized' : 'soundfont';
 
   console.log('[AudioGraph] prepareVoiceInstrument ready:', {
@@ -290,16 +300,10 @@ export function triggerVoiceAttack(
 ): void {
   attackCounter += 1;
 
-  if (trackGain <= 0) {
+  const velocity = scaleVoiceNoteVelocity(noteEvent, voice.velocityScale, trackGain);
+  if (velocity <= 0) {
     return;
   }
-
-  const scaledVelocity = (noteEvent.velocity / 127) * voice.velocityScale * trackGain;
-  let velocity = clamp(scaledVelocity, 0.02, 1);
-  const articulation = noteEvent.articulation;
-  if (articulation === 'accent') velocity = clamp(velocity * 1.18, 0.02, 1);
-  if (articulation === 'ghost') velocity = clamp(velocity * 0.5, 0.02, 0.55);
-  if (articulation === 'staccato') velocity = clamp(velocity * 0.96, 0.02, 1);
 
   if (attackCounter <= 5) {
     console.log('[Voice] attack', {
@@ -330,10 +334,7 @@ export function triggerVoiceAttack(
 export function triggerVoiceRelease(voice: TrackVoice, noteEvent: MidiNoteEvent, time: number): void {
   releaseCounter += 1;
 
-  let releaseTime = time;
-  if (noteEvent.articulation === 'legato') {
-    releaseTime += 0.05;
-  }
+  const releaseTime = voiceReleaseEventTime(noteEvent, time);
 
   const cached = resolvedInstrumentCache.get(voice);
   if (cached) {
@@ -360,15 +361,12 @@ export async function buildVoiceMap(
 ): Promise<Map<string, TrackVoice>> {
   const audioContext = (contextOverride as AudioContext | null) ?? getNativeAudioContext();
   const voices = new Map<string, TrackVoice>();
-  let melodicChannelIndex = 0;
+  const midiChannels = assignTrackMidiChannels(tracks);
 
   const getBpm = () => Math.max(1, project.bpm || 120);
 
-  const trackSummary = tracks.map((track, index) => {
-    const melodicChannel = MELODIC_CHANNELS[index % MELODIC_CHANNELS.length] ?? MELODIC_CHANNELS[0];
-    const channel = usesDrumChannel(track)
-      ? GM_DRUM_CHANNEL_ZERO_BASED
-      : melodicChannel;
+  const trackSummary = tracks.map((track) => {
+    const channel = midiChannels.get(track.id) ?? 0;
     return {
       trackId: track.id,
       name: track.name,
@@ -380,12 +378,8 @@ export async function buildVoiceMap(
   });
   console.info('[AudioGraph] Building voice map:', trackSummary);
 
-  melodicChannelIndex = 0;
   for (const track of tracks) {
-    const channel = usesDrumChannel(track)
-      ? GM_DRUM_CHANNEL_ZERO_BASED
-      : MELODIC_CHANNELS[melodicChannelIndex++ % MELODIC_CHANNELS.length] ?? MELODIC_CHANNELS[0];
-
+    const channel = midiChannels.get(track.id) ?? 0;
     const voice = createTrackVoice(track, channel, audioContext, getBpm);
     connectVoiceInternals(voice);
     voices.set(track.id, voice);

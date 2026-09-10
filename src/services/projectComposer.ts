@@ -1,4 +1,4 @@
-import { defaultInstrumentForTrackType } from '../common/audio';
+import { applyTrackInstrumentSelection, defaultInstrumentForTrackType, isAudioInstrumentId } from '../common/audio';
 import { isInstrumentId } from '../audio/instruments/instrumentRegistry';
 import { defaultDrumKitForGenre } from '../music/instrumentRegistry';
 import { shiftClipNotes, syncClipFields } from '../common/clips';
@@ -1199,7 +1199,7 @@ function supplementOrchestrationFromBlueprint(
   const blueprintTypes = extractTrackTypesFromBlueprint(blueprint);
 
   // Types we explicitly want to add when missing (beyond what the AI requested)
-  const essentialSupplemental: TrackType[] = ['pads', 'sub_bass', 'strings', 'fx'];
+  const essentialSupplemental: TrackType[] = ['pads', 'sub_bass', 'strings'];
 
   const toAdd: OrchestratedTrack[] = [];
 
@@ -1522,7 +1522,9 @@ function ensureTrack(
   }
 
   const nextTrack = createTrackWithName(project, trackType, resolvedName, style);
-  if (instrumentHint && !nextTrack.instrumentId) {
+  if (instrumentHint && isAudioInstrumentId(instrumentHint) && !nextTrack.instrumentId) {
+    Object.assign(nextTrack, applyTrackInstrumentSelection(nextTrack, instrumentHint));
+  } else if (instrumentHint && !nextTrack.instrumentId) {
     nextTrack.instrumentId = instrumentHint as AudioInstrumentId;
   }
   return nextTrack;
@@ -2222,7 +2224,9 @@ export function applyActionsToProject(
             orchestrated.name,
             projectState.style
           );
-          if (orchestrated.instrumentId) {
+          if (orchestrated.instrumentId && isAudioInstrumentId(orchestrated.instrumentId)) {
+            Object.assign(track, applyTrackInstrumentSelection(track, orchestrated.instrumentId));
+          } else if (orchestrated.instrumentId) {
             track.instrumentId = orchestrated.instrumentId as AudioInstrumentId;
           }
           if (typeof orchestrated.gmProgram === 'number') {
@@ -2347,7 +2351,9 @@ export function applyActionsToProject(
           }
           track = existing;
         }
-        if (resolved.instrumentHint && !track.instrumentId) {
+        if (resolved.instrumentHint && isAudioInstrumentId(resolved.instrumentHint) && !track.instrumentId) {
+          Object.assign(track, applyTrackInstrumentSelection(track, resolved.instrumentHint));
+        } else if (resolved.instrumentHint && !track.instrumentId) {
           track.instrumentId = resolved.instrumentHint as AudioInstrumentId;
         }
         const trackState = applyActionToState(stateFromTrack(track, projectState), parameters, track.type);

@@ -18,6 +18,22 @@ export function barsToTransportTime(bars: number): string {
 }
 
 /**
+ * Inverse of `barsToTransportTime` under Tone’s default 4/4 `bars:beats:sixteenths`.
+ * Live playback/export schedule MIDI with those Transport strings, not raw `attackSeconds`.
+ */
+export function transportTimeToSeconds(transport: string, bpm: number): number {
+  const parts = transport.split(':');
+  const bars = Number(parts[0]);
+  const beats = Number(parts[1]);
+  const sixteenths = Number(parts[2]);
+  const quantizedBars =
+    (Number.isFinite(bars) ? bars : 0) +
+    (Number.isFinite(beats) ? beats : 0) / 4 +
+    (Number.isFinite(sixteenths) ? sixteenths : 0) / 16;
+  return barsToSeconds(quantizedBars, bpm);
+}
+
+/**
  * Tone `Transport.position` string for fractional bar offsets with an arbitrary meter.
  * Uses sixteenth subdivisions within each beat (same convention as `barsToTransportTime`).
  */

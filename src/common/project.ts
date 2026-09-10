@@ -184,6 +184,54 @@ export function getProjectLength(project: MusicProject): number {
   return Math.max(...arrangement.map((section) => section.startBar + section.length));
 }
 
+/**
+ * 0-based exclusive end of audible content (playhead value when the timeline is over).
+ *
+ * Uses stored arrangement start/length (not `normalizeArrangement` fabrication) and
+ * clip windows. Notes are ignored here: clip-window clamping is authoritative for
+ * sounding length; last-note time must not shrink the project.
+ *
+ * Do not confuse with `getProjectLength()`, which is 1-based exclusive arrangement end.
+ */
+export function getProjectContentEndBar0(
+  project: Pick<MusicProject, 'arrangement' | 'tracks' | 'durationBars'>
+): number {
+  const ends: number[] = [];
+
+  if (Array.isArray(project.arrangement) && project.arrangement.length > 0) {
+    for (const section of project.arrangement) {
+      if (typeof section?.startBar !== 'number' || typeof section?.length !== 'number') {
+        continue;
+      }
+      if (!Number.isFinite(section.startBar) || !Number.isFinite(section.length)) {
+        continue;
+      }
+      const startBar = Math.max(1, section.startBar);
+      const length = Math.max(1, section.length);
+      ends.push(startBar + length - 1);
+    }
+  }
+
+  for (const track of project.tracks ?? []) {
+    for (const clip of getPrimaryClipsUnmerged(track)) {
+      ends.push(Math.max(0, getClipStartBar(clip) - 1) + getClipLength(clip));
+    }
+  }
+
+  if (ends.length === 0) {
+    return Math.max(1, Math.round(project.durationBars ?? 1));
+  }
+
+  return Math.max(0, ...ends);
+}
+
+/** Bar duration of content from playhead 0 to `getProjectContentEndBar0`. */
+export function getProjectContentDurationBars(
+  project: Pick<MusicProject, 'arrangement' | 'tracks' | 'durationBars'>
+): number {
+  return getProjectContentEndBar0(project);
+}
+
 export function sortArrangement(arrangement: Section[]): Section[] {
   return [...arrangement].sort((left, right) => left.startBar - right.startBar || left.length - right.length);
 }

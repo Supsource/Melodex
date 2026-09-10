@@ -10,10 +10,11 @@ import {
 } from './audioContext';
 import { getMasterBus, createMasterBus } from '../../renderer/audio/masterBus';
 import { DEFAULT_SOUNDBANK_ID, SOUND_BANKS, soundBankById } from './soundBanks';
+import { requireSoundfontInstrumentContext } from './soundfontInstrumentContext';
 
 // @ts-ignore - Virtual module provided by plugin
 import bundledWorkletCode from 'bundled-worklet.js';
-const MIN_SCHEDULE_AHEAD_SECONDS = 0.001;
+export const MIN_SCHEDULE_AHEAD_SECONDS = 0.001;
 const SOUNDFONT_LOAD_TIMEOUT_MS = 15_000;
 const WORKLET_PROCESSOR_NAME = 'melodex-soundfont-processor';
 
@@ -40,6 +41,8 @@ export interface SoundfontEngineInstrument {
   isPercussion: boolean;
   soundBankId?: string;
   bankOffset?: number;
+  /** AudioContext that owns the worklet this instrument was configured on. */
+  context: AnyWorkletCapableContext;
 }
 
 interface PendingRequest {
@@ -283,7 +286,7 @@ function postEvent(runtime: SoundfontRuntime, type: string, payload: Record<stri
   });
 }
 
-async function loadSoundBankBytes(relativePath: string, required: boolean): Promise<ArrayBuffer | null> {
+export async function loadSoundBankBytes(relativePath: string, required: boolean): Promise<ArrayBuffer | null> {
   try {
     if (window.electron?.app.readAssetFile) {
       const file = await window.electron.app.readAssetFile(relativePath);
@@ -327,12 +330,12 @@ function scheduledTime(context: BaseAudioContext, time: number): number {
   return Math.max(context.currentTime + MIN_SCHEDULE_AHEAD_SECONDS, time);
 }
 
-function midiVelocity(value: number): number {
+export function midiVelocity(value: number): number {
   return Math.max(1, Math.min(127, Math.round(value * 127)));
 }
 
-const BANK_SELECT_MSB = 0;
-const BANK_SELECT_LSB = 32;
+export const BANK_SELECT_MSB = 0;
+export const BANK_SELECT_LSB = 32;
 
 function resolveLoadedBank(runtime: SoundfontRuntime, soundBankId?: string) {
   if (soundBankId && runtime.loadedBankIds.has(soundBankId)) {
@@ -357,6 +360,7 @@ function configureSoundfontChannel(
     configured.isPercussion === isPercussion &&
     configured.soundBankId === bank.id
   ) {
+    configured.context = runtime.context;
     return configured;
   }
 
@@ -373,7 +377,8 @@ function configureSoundfontChannel(
     programNumber,
     isPercussion,
     soundBankId: bank.id,
-    bankOffset: bank.bankOffset
+    bankOffset: bank.bankOffset,
+    context: runtime.context
   };
   runtime.configuredChannels.set(channel, instrument);
   console.info('[SoundfontEngine] Instrument configured', {
@@ -568,9 +573,11 @@ class SoundfontEngine {
     return rt.node;
   }
 
-  async getAvailableBankIds(): Promise<string[]> {
+  async getAvailableBankIds(context?: BaseAudioContext): Promise<string[]> {
     try {
-      const runtime = await this.getRuntime();
+      const runtime = await (context && isWorkletCapableNativeContext(context)
+        ? runtimeForContext(context)
+        : this.getRuntime());
       return [...runtime.loadedBankIds];
     } catch {
       return [DEFAULT_SOUNDBANK_ID];
@@ -610,8 +617,7 @@ class SoundfontEngine {
     velocity: number,
     time: number
   ): Promise<void> {
-    const runtime = this.cachedRuntime ?? await this.getRuntime();
-    if (!this.cachedRuntime) this.cachedRuntime = runtime;
+    const runtime = await runtimeForContext(requireSoundfontInstrumentContext(instrument));
 
     const velocityValue = midiVelocity(Math.max(0.05, velocity));
     const eventTime = scheduledTime(runtime.context, time);
@@ -624,15 +630,12 @@ class SoundfontEngine {
     });
   }
 
-  private cachedRuntime: SoundfontRuntime | null = null;
-
   async noteOff(
     instrument: SoundfontEngineInstrument,
     midiNote: number,
     time: number
   ): Promise<void> {
-    const runtime = this.cachedRuntime ?? await this.getRuntime();
-    if (!this.cachedRuntime) this.cachedRuntime = runtime;
+    const runtime = await runtimeForContext(requireSoundfontInstrumentContext(instrument));
 
     postEvent(runtime, 'noteOff', {
       channel: instrument.channel,
@@ -641,22 +644,24 @@ class SoundfontEngine {
     });
   }
 
-  async stopAll(force = true): Promise<void> {
+  async stopAll(force = true, context?: BaseAudioContext): Promise<void> {
     console.warn('[SoundfontEngine] stopAll()', { force });
-    const context = peekNativeAudioContext();
+    const target =
+      context && isWorkletCapableNativeContext(context)
+        ? context
+        : peekNativeAudioContext();
 
-    if (!context) {
+    if (!target) {
       return;
     }
 
-    const runtime = runtimeCache.get(context);
+    const runtime = runtimeCache.get(target);
 
     if (!runtime) {
       return;
     }
 
     const resolved = await runtime;
-    this.cachedRuntime = resolved;
     postEvent(resolved, 'stopAll', {
       force
     });
