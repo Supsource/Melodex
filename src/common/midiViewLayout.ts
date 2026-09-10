@@ -104,21 +104,31 @@ export function clipStart0(clip: Pick<Clip, 'startBar' | 'barStart'>): number {
 }
 
 export function filterValidNotes(notes: (MidiNoteEvent | null | undefined)[]): MidiNoteEvent[] {
-  return notes.filter((n): n is MidiNoteEvent => {
+  const out: MidiNoteEvent[] = [];
+  for (const n of notes) {
     if (n == null) {
-      return false;
+      continue;
     }
-    return (
-      typeof n.startTick === 'number' &&
-      Number.isFinite(n.startTick) &&
-      typeof n.durationTicks === 'number' &&
-      Number.isFinite(n.durationTicks) &&
-      typeof n.pitch === 'number' &&
-      Number.isFinite(n.pitch) &&
-      typeof n.channel === 'number' &&
-      Number.isFinite(n.channel)
-    );
-  });
+    const pitch =
+      typeof n.pitch === 'number' && Number.isFinite(n.pitch)
+        ? n.pitch
+        : typeof n.midi === 'number' && Number.isFinite(n.midi)
+          ? n.midi
+          : Number.NaN;
+    if (
+      typeof n.startTick !== 'number' ||
+      !Number.isFinite(n.startTick) ||
+      typeof n.durationTicks !== 'number' ||
+      !Number.isFinite(n.durationTicks) ||
+      !Number.isFinite(pitch)
+    ) {
+      continue;
+    }
+    const channel =
+      typeof n.channel === 'number' && Number.isFinite(n.channel) ? n.channel : 0;
+    out.push({ ...n, pitch, channel });
+  }
+  return out;
 }
 
 export function noteXInClip(
