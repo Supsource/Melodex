@@ -35,7 +35,7 @@ import { connectTrackSends } from '../audio/mixerGraph';
 import { sampleAutomationLane, ticksToSeconds, volumeUnitToGain, filterUnitToHz } from '../../common/automation';
 import { PPQ } from '@common/types';
 import { getDesktopApi } from '../lib/ipc';
-import { isNeuralDrumTrack, renderDrumStemBuffer, startDrumStemSource } from '../../services/neuralRender/drumStem';
+import { startDrumStemSource } from '../../services/neuralRender/drumStem';
 
 const LIBRARY_PREVIEW_TRACK_ID = '__library_preview__';
 const LIBRARY_PREVIEW_CLIP_ID = 'library-preview';
@@ -51,8 +51,6 @@ class AudioEngine {
   private audioPlayers = new Map<string, Tone.Player>();
 
   private neuralBufferSources: AudioBufferSourceNode[] = [];
-
-  private neuralStemBuffers = new Map<string, AudioBuffer>();
 
   private audioBufferCache = new Map<string, AudioBuffer>();
 
@@ -324,43 +322,6 @@ class AudioEngine {
       }
     }
     this.neuralBufferSources = [];
-  }
-
-  private rescheduleNeuralDrumStems(project: MusicProject, offsetSec: number): void {
-    this.stopNeuralSources();
-    const buffers = this.prepareNeuralDrumBuffers(project);
-    this.scheduleNeuralDrumStems(project, offsetSec, buffers);
-  }
-
-  private neuralStemCacheKey(project: MusicProject, track: Track, sampleRate: number): string {
-    return `${project.id}:${track.id}:${project.bpm}:${project.updatedAt}:${sampleRate}:${track.rendererId ?? ''}`;
-  }
-
-  private prepareNeuralDrumBuffers(project: MusicProject): Map<string, AudioBuffer> {
-    const ctx = getNativeAudioContext();
-    const ready = new Map<string, AudioBuffer>();
-    for (const track of project.tracks) {
-      if (!isNeuralDrumTrack(track) || track.muted) continue;
-      const key = this.neuralStemCacheKey(project, track, ctx.sampleRate);
-      let buffer = this.neuralStemBuffers.get(key);
-      if (!buffer) {
-        const started = performance.now();
-        try {
-          buffer = renderDrumStemBuffer(ctx, project, track);
-          this.neuralStemBuffers.set(key, buffer);
-          console.info('[AudioEngine] neural drum stem pre-rendered', {
-            track: track.name,
-            duration: Number(buffer.duration.toFixed(2)),
-            ms: Math.round(performance.now() - started)
-          });
-        } catch (err) {
-          console.error('[AudioEngine] neural drum stem render failed; falling back to MIDI', track.name, err);
-          continue;
-        }
-      }
-      ready.set(track.id, buffer);
-    }
-    return ready;
   }
 
   private scheduleNeuralDrumStems(
@@ -970,12 +931,12 @@ class AudioEngine {
         return;
       }
 
+      // Paused resume keeps MIDI events already on the transport. Baking a neural
+      // drum stem here stacked it on top of those notes and clipped the master.
       if (this.transport.state !== 'paused') {
         const voices =
           this.voices.size > 0 ? this.voices : await this.buildTrackVoices(this.currentProject);
         await this.scheduleProject(this.currentProject, voices, this.voices.size === 0);
-      } else {
-        this.rescheduleNeuralDrumStems(this.currentProject, this.transport.seconds);
       }
 
       if (this.voices.size === 0 && this.scheduledEventIds.length === 0) {
