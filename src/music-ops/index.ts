@@ -8,9 +8,19 @@ export { buildEditContext, formatEditContextForPlanner } from './context';
 export { mergeProposalConstraints, mergeUiSelectionIntoProposal, previewMusicalEdit } from './pipeline';
 export { fingerprintProject } from './fingerprint';
 export { ensureFixNoteRewrite, isFixLikeRequest } from './ensureFixNoteRewrite';
+export { ensureClipResize, isClipExtendRequest } from './ensureClipResize';
 export { deriveAffectedRegions } from './affected';
 export { buildProposalCardSummary, describeExecutedMutation } from './proposalSummary';
-export { inferSectionTypeFromPrompt, parseBarRangeFromPrompt, unionConstraints, resolveScopeBarRange, currentUserRequestText } from './scope';
+export {
+  inferSectionTypeFromPrompt,
+  parseBarRangeFromPrompt,
+  parseClipExtentFromPrompt,
+  matchTrackFromPrompt,
+  unionConstraints,
+  resolveScopeBarRange,
+  currentUserRequestText
+} from './scope';
+export type { ParsedBarExtent } from './scope';
 export { tracksMatchingRole, trackNoteSignature, resolvedTrackRole, isCounterMelodyTrack } from './notes';
 export { generateDensityEchoes, generateScopedPattern } from './scopedGenerate';
 export { explicitProgression, chordTonesAtBar } from './harmonyAtBar';
