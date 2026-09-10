@@ -20,7 +20,7 @@ export { applySectionHumanization } from './humanization/Microtiming';
 export { applyPerformancePlan, composePerformancePlan } from './performance/applyPerformancePlan';
 export { ensureCompositionBrains, structurePlanFromIntent } from './song-brain/ensureCompositionBrains';
 export { generateSong, generateSongFromIntent, buildMelodyForSection } from './generator/SongGenerator';
-export { generateBassLine } from './generator/BassLine';
+export { generateBassLine, clampBassPitch, bassLineAllowedPitchesForBar, BASS_PITCH_MIN, BASS_PITCH_MAX } from './generator/BassLine';
 export { generateChordVoicing } from './generator/ChordVoicer';
 export { generateTexturePad } from './generator/TexturePad';
 export { applyPatchToIntent, interpretNaturalLanguage } from './patch/PatchEngine';
