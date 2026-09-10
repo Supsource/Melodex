@@ -2,8 +2,8 @@ import { ensureProjectArrangement, getPrimaryClipsUnmerged, normalizeTrackClips 
 import type { Clip, MusicProject, Track } from './types';
 
 /**
- * Clips used for playback and editing: prefer `midiData.clips` when non-empty, else legacy `track.clips`
- * (must match timeline / `getPrimaryClipsUnmerged` or the engine schedules zero notes while blocks still render).
+ * Clips used for playback and editing: `midiData.clips` when that array exists (including empty),
+ * else legacy `track.clips`. Must match timeline / `getPrimaryClipsUnmerged`.
  */
 export function getTrackClips(track: Pick<Track, 'clips' | 'midiData'>): Clip[] {
   return getPrimaryClipsUnmerged(track);
