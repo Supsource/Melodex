@@ -823,7 +823,7 @@ async function ensureProject(): Promise<MusicProject> {
   return newProjectResult.data;
 }
 
-const COPILOT_DISPLAY_MODEL = 'claude-3-5-haiku-latest';
+const COPILOT_DISPLAY_MODEL = 'anthropic/claude-sonnet-4';
 
 function formatCopilotToolLabel(
   tool: { name: string; input: Record<string, unknown> },
@@ -974,7 +974,7 @@ async function tryAnthropicCopilotWithTools(
         copilotActiveToolCards: [...allToolCards]
       });
 
-      copilotAnthropicMessages.push({ role: 'assistant', content: roundResult.data.content });
+      copilotAnthropicMessages.push(roundResult.data.content);
 
       if (stopReason === 'tool_use' && toolUses.length > 0) {
         const ctx = buildDawToolContext();
@@ -1003,7 +1003,7 @@ async function tryAnthropicCopilotWithTools(
           useAppStore.setState({ copilotActiveToolCards: [...allToolCards] });
         }
 
-        copilotAnthropicMessages.push({ role: 'user', content: toolResultsForInvocations(toolUses, strings) });
+        copilotAnthropicMessages.push(...toolResultsForInvocations(toolUses, strings));
         continue;
       }
 

@@ -1,8 +1,7 @@
-import Anthropic from '@anthropic-ai/sdk';
-import { existsSync, readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { z } from 'zod';
 
+import { completeChat } from '../ai/airouter/client';
+import { INTERPRETER_MAX_TOKENS, isAirouterConfigured, modelForProvider } from '../ai/airouter/config';
 import type {
   AIResponse,
   AiPlannerProvider,
@@ -37,13 +36,6 @@ import {
   normalizeInstrumentActionParameters,
   resolveTrackReferenceFromParameters,
 } from '../musicEngine/trackReference';
-
-const GEMINI_MODELS = ['gemini-3.6-flash', 'gemini-3.5-flash-lite'] as const;
-const DEFAULT_OPENAI_MODELS = ['gpt-4o-mini', 'gpt-4o'] as const;
-const EXPERIENTIAL_OPENAI_MODELS = ['gpt-6-astra'] as const;
-const DEFAULT_OPENAI_BASE_URL = 'https://api.openai.com/v1';
-const EXPERIENTIAL_BASE_URL = 'https://api.experientiallabs.ai/v1';
-const ANTHROPIC_MODEL = 'claude-3-5-haiku-latest';
 
 const ACTION_SCHEMA = z.object({
   type: z.enum([
@@ -225,36 +217,6 @@ interface ProviderResult {
   response: AIResponse;
 }
 
-interface ProviderDefinition {
-  available: () => boolean;
-  name: AiPlannerProvider;
-  run: (prompt: string, currentProject: MusicProject) => Promise<ProviderResult>;
-}
-
-class GeminiRequestError extends Error {
-  status: number;
-  retryAfterMs: number | undefined;
-
-  constructor(message: string, status: number, retryAfterMs?: number) {
-    super(message);
-    this.name = 'GeminiRequestError';
-    this.status = status;
-    this.retryAfterMs = retryAfterMs;
-  }
-}
-
-class OpenAIRequestError extends Error {
-  status: number;
-  retryAfterMs: number | undefined;
-
-  constructor(message: string, status: number, retryAfterMs?: number) {
-    super(message);
-    this.name = 'OpenAIRequestError';
-    this.status = status;
-    this.retryAfterMs = retryAfterMs;
-  }
-}
-
 interface InstrumentIntent {
   dominant: boolean;
   instrument: string;
@@ -324,77 +286,6 @@ function detectInstrumentFromPrompt(prompt: string): TrackType | undefined {
   if (/\borgan\b/i.test(prompt)) return 'organ';
   if (/\bpad[ds]?\b/i.test(prompt)) return 'pads';
   return detectTrackType(prompt);
-}
-
-const envCache = new Map<string, string>();
-
-function readEnvFileValue(key: string): string | undefined {
-  if (envCache.size === 0) {
-    const envPath = resolve(process.cwd(), '.env');
-
-    if (existsSync(envPath)) {
-      const content = readFileSync(envPath, 'utf8');
-
-      content.split(/\r?\n/).forEach((line) => {
-        const trimmed = line.trim();
-
-        if (!trimmed || trimmed.startsWith('#')) {
-          return;
-        }
-
-        const separatorIndex = trimmed.indexOf('=');
-
-        if (separatorIndex === -1) {
-          return;
-        }
-
-        const nextKey = trimmed.slice(0, separatorIndex).trim();
-        const nextValue = trimmed
-          .slice(separatorIndex + 1)
-          .trim()
-          .replace(/^['"]|['"]$/g, '');
-
-        envCache.set(nextKey, nextValue);
-      });
-    }
-  }
-
-  return envCache.get(key);
-}
-
-function getApiKey(key: string): string | undefined {
-  return process.env[key] || readEnvFileValue(key);
-}
-
-function getOpenAIApiKey(): string | undefined {
-  return getApiKey('EXPLABS_API_KEY') || getApiKey('OPENAI_API_KEY');
-}
-
-function getOpenAIBaseUrl(): string {
-  const configured = getApiKey('OPENAI_BASE_URL') || getApiKey('EXPLABS_BASE_URL');
-  if (configured?.trim()) {
-    return configured.trim().replace(/\/$/, '');
-  }
-  if (getOpenAIApiKey()?.startsWith('xpl_')) {
-    return EXPERIENTIAL_BASE_URL;
-  }
-  return DEFAULT_OPENAI_BASE_URL;
-}
-
-function isExperientialBaseUrl(baseUrl: string): boolean {
-  return baseUrl.includes('experientiallabs.ai');
-}
-
-function getOpenAIModels(baseUrl: string): string[] {
-  const configured = getApiKey('OPENAI_MODELS') || getApiKey('OPENAI_MODEL');
-  if (configured?.trim()) {
-    return configured.split(',').map((model) => model.trim()).filter(Boolean);
-  }
-  return isExperientialBaseUrl(baseUrl) ? [...EXPERIENTIAL_OPENAI_MODELS] : [...DEFAULT_OPENAI_MODELS];
-}
-
-function openaiChatCompletionsUrl(baseUrl: string): string {
-  return `${baseUrl.replace(/\/$/, '')}/chat/completions`;
 }
 
 export function createHistoryLabelFromPrompt(prompt: string): string {
@@ -1139,417 +1030,69 @@ function normalizeParsedResponse(
   return response;
 }
 
-async function tryAnthropic(prompt: string, currentProject: MusicProject): Promise<ProviderResult> {
-  const apiKey = getApiKey('ANTHROPIC_API_KEY');
-
-  if (!apiKey) {
-    throw new Error('ANTHROPIC_API_KEY is not configured.');
+async function trySelectedProvider(
+  prompt: string,
+  currentProject: MusicProject,
+  provider: AiPlannerProvider,
+  modelOverride?: string | null
+): Promise<ProviderResult> {
+  if (!isAirouterConfigured()) {
+    throw new Error('AIRouter is not configured. Set AIROUTER_API_KEY in .env.');
   }
 
-  const client = new Anthropic({ apiKey });
-  const response = await client.messages.create({
-    model: ANTHROPIC_MODEL,
-    max_tokens: 8192,
-    system: SYSTEM_PROMPT,
-    messages: [{ role: 'user', content: buildPromptContext(prompt, currentProject) }]
+  const model = modelOverride?.trim() || modelForProvider(provider);
+  const result = await completeChat({
+    provider,
+    model,
+    maxTokens: INTERPRETER_MAX_TOKENS,
+    jsonObject: true,
+    messages: [
+      { role: 'system', content: SYSTEM_PROMPT },
+      { role: 'user', content: buildPromptContext(prompt, currentProject) }
+    ]
   });
-
-  const text = response.content
-    .filter((part) => part.type === 'text')
-    .map((part) => part.text)
-    .join('\n');
-
-  const parsed = parseStructuredResponse(text, 'anthropic');
-
+  const text = result.text.trim();
+  if (!text) {
+    throw new Error(`${provider} returned an empty response.`);
+  }
+  const parsed = parseStructuredResponse(text, provider);
   return {
-    response: normalizeParsedResponse(parsed, 'anthropic', ANTHROPIC_MODEL, currentProject)
+    response: normalizeParsedResponse(parsed, provider, result.model || model, currentProject)
   };
 }
-
-async function tryGemini(prompt: string, currentProject: MusicProject): Promise<ProviderResult> {
-  const apiKey = getApiKey('GEMINI_API_KEY');
-
-  if (!apiKey) {
-    throw new Error('GEMINI_API_KEY is not configured.');
-  }
-
-  const sleep = (ms: number): Promise<void> => new Promise((resolveSleep) => setTimeout(resolveSleep, ms));
-  const parseRetryAfterMs = (value: string): number | undefined => {
-    const seconds = Number(value);
-    if (Number.isFinite(seconds) && seconds > 0) {
-      return Math.round(seconds * 1000);
-    }
-    return undefined;
-  };
-  const parseRetryHintFromMessage = (message: string): number | undefined => {
-    const match = message.match(/retry in\s+([\d.]+)s/i);
-    if (!match?.[1]) {
-      return undefined;
-    }
-    const seconds = Number(match[1]);
-    if (!Number.isFinite(seconds) || seconds <= 0) {
-      return undefined;
-    }
-    return Math.round(seconds * 1000);
-  };
-  const isRetryableGeminiError = (error: unknown): error is GeminiRequestError => (
-    error instanceof GeminiRequestError &&
-    [429, 500, 502, 503, 504].includes(error.status)
-  );
-
-  const callGeminiModel = async (model: string): Promise<ProviderResult> => {
-    const response = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({
-          systemInstruction: {
-            parts: [{ text: SYSTEM_PROMPT }]
-          },
-          generationConfig: {
-            maxOutputTokens: 2048,
-            responseMimeType: 'application/json',
-            // Gemini 3.x rejects thinkingBudget (400 INVALID_ARGUMENT). Use
-            // thinkingLevel instead; minimal keeps JSON mode cheap and stable.
-            thinkingConfig: {
-              thinkingLevel: 'minimal'
-            }
-          },
-          contents: [
-            {
-              role: 'user',
-              parts: [{ text: buildPromptContext(prompt, currentProject) }]
-            }
-          ]
-        })
-      }
-    );
-
-    if (!response.ok) {
-      let errorDetail = '';
-      let retryAfterMs: number | undefined;
-      try {
-        const errorBody = await response.json() as { error?: { message?: string; status?: string } };
-        const message = errorBody.error?.message ?? '';
-        errorDetail = message ? ` — ${message}` : '';
-        retryAfterMs = parseRetryHintFromMessage(message);
-        console.error('[AI Interpreter] Gemini error body:', { model, errorBody });
-      } catch {
-        // body was not JSON; ignore
-      }
-
-      const retryAfterHeader = response.headers.get('retry-after');
-      if (retryAfterHeader) {
-        retryAfterMs = parseRetryAfterMs(retryAfterHeader) ?? retryAfterMs;
-      }
-
-      if (response.status === 429) {
-        throw new GeminiRequestError('Gemini request failed with 429 (rate limit or quota exceeded).', 429, retryAfterMs);
-      }
-
-      if (response.status === 400 && errorDetail.toLowerCase().includes('api key')) {
-        throw new GeminiRequestError(`Gemini API key is invalid or expired. Update GEMINI_API_KEY in .env.${errorDetail}`, 400);
-      }
-
-      throw new GeminiRequestError(`Gemini request failed with ${response.status}.${errorDetail}`, response.status, retryAfterMs);
-    }
-
-    const payload = await response.json() as {
-    candidates?: Array<{
-      finishReason?: string;
-      content?: {
-        parts?: Array<{ text?: string }>;
-      };
-    }>;
-    promptFeedback?: {
-      blockReason?: string;
-    };
-    };
-
-    const candidate = payload.candidates?.[0];
-    const text = candidate?.content?.parts?.map((part) => part.text ?? '').join('\n').trim();
-
-    if (payload.promptFeedback?.blockReason) {
-      throw new GeminiRequestError(`Gemini blocked the prompt: ${payload.promptFeedback.blockReason}.`, 400);
-    }
-
-    if (!text) {
-      throw new GeminiRequestError('Gemini returned an empty response.', 502);
-    }
-
-    if (candidate?.finishReason && candidate.finishReason !== 'STOP') {
-      console.error('[AI Interpreter] Gemini returned incomplete candidate', {
-        model,
-        finishReason: candidate.finishReason,
-        preview: text.slice(0, 500)
-      });
-      throw new GeminiRequestError(`Gemini response was incomplete (${candidate.finishReason}).`, 502);
-    }
-
-    const parsed = parseStructuredResponse(text, 'gemini');
-
-    return {
-      response: normalizeParsedResponse(parsed, 'gemini', model, currentProject)
-    };
-  };
-
-  const modelErrors: string[] = [];
-  for (const model of GEMINI_MODELS) {
-    const maxAttempts = 3;
-    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-      try {
-        if (attempt > 1) {
-          console.log(`[AI Interpreter] Gemini retry attempt ${attempt}/${maxAttempts} on ${model}.`);
-        }
-        const result = await callGeminiModel(model);
-        if (model !== GEMINI_MODELS[0]) {
-          console.log(`[AI Interpreter] Served Gemini response from secondary model ${model}.`);
-        }
-        return result;
-      } catch (error) {
-        if (isRetryableGeminiError(error) && attempt < maxAttempts) {
-          const baseDelay = 450 * (2 ** (attempt - 1));
-          const jitter = Math.floor(Math.random() * 250);
-          const retryDelay = Math.min(
-            Math.max(error.retryAfterMs ?? (baseDelay + jitter), 300),
-            3000
-          );
-          console.warn(`[AI Interpreter] Gemini ${model} attempt ${attempt}/${maxAttempts} failed with ${error.status}. Retrying in ${retryDelay}ms.`);
-          await sleep(retryDelay);
-          continue;
-        }
-
-        const errorMessage = error instanceof Error ? error.message : 'Unknown error.';
-        modelErrors.push(`${model}: ${errorMessage}`);
-        if (isRetryableGeminiError(error) && attempt >= maxAttempts) {
-          console.warn(`[AI Interpreter] Gemini ${model} exhausted ${maxAttempts} attempts on ${error.status}. Trying next model in chain.`);
-        }
-        break;
-      }
-    }
-  }
-
-  throw new Error(
-    `Gemini request failed across model chain. ${modelErrors.join(' | ')}`
-  );
-}
-
-async function tryOpenAI(prompt: string, currentProject: MusicProject): Promise<ProviderResult> {
-  const apiKey = getOpenAIApiKey();
-  const baseUrl = getOpenAIBaseUrl();
-  const models = getOpenAIModels(baseUrl);
-
-  if (!apiKey) {
-    throw new Error('OPENAI_API_KEY or EXPLABS_API_KEY is not configured.');
-  }
-
-  if (models.length === 0) {
-    throw new Error('No OpenAI models configured. Set OPENAI_MODEL in .env.');
-  }
-
-  const sleep = (ms: number): Promise<void> => new Promise((resolveSleep) => setTimeout(resolveSleep, ms));
-  const parseRetryAfterMs = (value: string): number | undefined => {
-    const seconds = Number(value);
-    if (Number.isFinite(seconds) && seconds > 0) {
-      return Math.round(seconds * 1000);
-    }
-    return undefined;
-  };
-  const isRetryableOpenAIError = (error: unknown): error is OpenAIRequestError => (
-    error instanceof OpenAIRequestError &&
-    [429, 500, 502, 503, 504].includes(error.status)
-  );
-
-  const callOpenAIModel = async (model: string): Promise<ProviderResult> => {
-    const requestBody: Record<string, unknown> = {
-      model,
-      response_format: { type: 'json_object' },
-      messages: [
-        { role: 'system', content: SYSTEM_PROMPT },
-        { role: 'user', content: buildPromptContext(prompt, currentProject) }
-      ]
-    };
-
-    // GPT-6 Astra on Experiential is a reasoning route and rejects extra
-    // sampling fields such as max_tokens / temperature.
-    if (!isExperientialBaseUrl(baseUrl)) {
-      requestBody.max_tokens = 4096;
-    }
-
-    const response = await fetch(openaiChatCompletionsUrl(baseUrl), {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${apiKey}`
-      },
-      body: JSON.stringify(requestBody)
-    });
-
-    if (!response.ok) {
-      let errorDetail = '';
-      let retryAfterMs: number | undefined;
-      try {
-        const errorBody = await response.json() as { error?: { message?: string; type?: string } };
-        const message = errorBody.error?.message ?? '';
-        errorDetail = message ? ` — ${message}` : '';
-        console.error('[AI Interpreter] OpenAI error body:', { model, errorBody });
-      } catch {
-        // body was not JSON; ignore
-      }
-
-      const retryAfterHeader = response.headers.get('retry-after');
-      if (retryAfterHeader) {
-        retryAfterMs = parseRetryAfterMs(retryAfterHeader);
-      }
-
-      if (response.status === 429) {
-        throw new OpenAIRequestError('OpenAI request failed with 429 (rate limit or quota exceeded).', 429, retryAfterMs);
-      }
-
-      if (response.status === 401) {
-        throw new OpenAIRequestError(`OpenAI API key is invalid or expired. Update OPENAI_API_KEY or EXPLABS_API_KEY in .env.${errorDetail}`, 401);
-      }
-
-      throw new OpenAIRequestError(`OpenAI request failed with ${response.status}.${errorDetail}`, response.status, retryAfterMs);
-    }
-
-    const payload = await response.json() as {
-      choices?: Array<{
-        finish_reason?: string;
-        message?: {
-          content?: string | Array<{ type?: string; text?: string }> | null;
-        };
-      }>;
-    };
-
-    const choice = payload.choices?.[0];
-    const rawContent = choice?.message?.content;
-    const text = (
-      typeof rawContent === 'string'
-        ? rawContent
-        : Array.isArray(rawContent)
-          ? rawContent.map((part) => (typeof part === 'string' ? part : part.text ?? '')).join('\n')
-          : ''
-    ).trim();
-
-    if (!text) {
-      throw new OpenAIRequestError('OpenAI returned an empty response.', 502);
-    }
-
-    if (choice?.finish_reason && choice.finish_reason !== 'stop' && choice.finish_reason !== 'end_turn') {
-      console.error('[AI Interpreter] OpenAI returned incomplete candidate', {
-        model,
-        finishReason: choice.finish_reason,
-        preview: text.slice(0, 500)
-      });
-      throw new OpenAIRequestError(`OpenAI response was incomplete (${choice.finish_reason}).`, 502);
-    }
-
-    const parsed = parseStructuredResponse(text, 'openai');
-
-    return {
-      response: normalizeParsedResponse(parsed, 'openai', model, currentProject)
-    };
-  };
-
-  console.log(`[AI Interpreter] OpenAI endpoint=${baseUrl} models=${models.join(',')}`);
-
-  const modelErrors: string[] = [];
-  for (const model of models) {
-    const maxAttempts = 3;
-    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-      try {
-        if (attempt > 1) {
-          console.log(`[AI Interpreter] OpenAI retry attempt ${attempt}/${maxAttempts} on ${model}.`);
-        }
-        const result = await callOpenAIModel(model);
-        if (model !== models[0]) {
-          console.log(`[AI Interpreter] Served OpenAI response from secondary model ${model}.`);
-        }
-        return result;
-      } catch (error) {
-        if (isRetryableOpenAIError(error) && attempt < maxAttempts) {
-          const baseDelay = 450 * (2 ** (attempt - 1));
-          const jitter = Math.floor(Math.random() * 250);
-          const retryDelay = Math.min(
-            Math.max(error.retryAfterMs ?? (baseDelay + jitter), 300),
-            3000
-          );
-          console.warn(`[AI Interpreter] OpenAI ${model} attempt ${attempt}/${maxAttempts} failed with ${error.status}. Retrying in ${retryDelay}ms.`);
-          await sleep(retryDelay);
-          continue;
-        }
-
-        const errorMessage = error instanceof Error ? error.message : 'Unknown error.';
-        modelErrors.push(`${model}: ${errorMessage}`);
-        if (isRetryableOpenAIError(error) && attempt >= maxAttempts) {
-          console.warn(`[AI Interpreter] OpenAI ${model} exhausted ${maxAttempts} attempts on ${error.status}. Trying next model in chain.`);
-        }
-        break;
-      }
-    }
-  }
-
-  throw new Error(
-    `OpenAI request failed across model chain. ${modelErrors.join(' | ')}`
-  );
-}
-
-const PROVIDERS: ProviderDefinition[] = [
-  {
-    name: 'gemini',
-    available: () => Boolean(getApiKey('GEMINI_API_KEY')),
-    run: tryGemini
-  },
-  {
-    name: 'openai',
-    available: () => Boolean(getOpenAIApiKey()),
-    run: tryOpenAI
-  },
-  {
-    name: 'anthropic',
-    available: () => Boolean(getApiKey('ANTHROPIC_API_KEY')),
-    run: tryAnthropic
-  }
-];
 
 export async function interpretPrompt(
   prompt: string,
   currentProject: MusicProject,
-  followUp?: FollowUpContext
+  followUp?: FollowUpContext,
+  provider: AiPlannerProvider = 'anthropic',
+  model?: string | null
 ): Promise<AIResponse> {
-  const errors: string[] = [];
-  let availableProviderCount = 0;
-
-  for (const provider of PROVIDERS) {
-    if (!provider.available()) {
-      continue;
-    }
-
-    availableProviderCount += 1;
-
-    try {
-      const { response } = await provider.run(prompt, currentProject);
-      return finalizeInterpreterIntent(prompt, currentProject, followUp, response);
-    } catch (error) {
-      errors.push(`${provider.name} failed: ${error instanceof Error ? error.message : 'Unknown error.'}`);
-    }
+  if (!isAirouterConfigured()) {
+    console.warn('[AI Interpreter] No AIRouter API key — using deterministic fallback composition.');
+    return finalizeInterpreterIntent(
+      prompt,
+      currentProject,
+      followUp,
+      buildDeterministicFallback(prompt, currentProject)
+    );
   }
 
-  if (errors.length === 0) {
-    errors.push('No AI API key found. Set GEMINI_API_KEY, OPENAI_API_KEY / EXPLABS_API_KEY, and/or ANTHROPIC_API_KEY in .env.');
+  try {
+    const { response } = await trySelectedProvider(prompt, currentProject, provider, model);
+    return finalizeInterpreterIntent(prompt, currentProject, followUp, response);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Unknown error.';
+    console.warn(
+      `[AI Interpreter] ${provider} failed — using deterministic fallback composition: ${message}`
+    );
+    return finalizeInterpreterIntent(
+      prompt,
+      currentProject,
+      followUp,
+      buildDeterministicFallback(prompt, currentProject)
+    );
   }
-
-  console.warn('[AI Interpreter] All LLM providers failed or no keys — using deterministic fallback composition:', errors.join(' | '));
-  return finalizeInterpreterIntent(
-    prompt,
-    currentProject,
-    followUp,
-    buildDeterministicFallback(prompt, currentProject)
-  );
 }
 
 function cloneAiResponse(response: AIResponse): AIResponse {
@@ -1599,71 +1142,63 @@ function actionsJson(response: AIResponse): string {
 export async function interpretPromptWithTrace(
   prompt: string,
   currentProject: MusicProject,
-  followUp?: FollowUpContext
+  followUp?: FollowUpContext,
+  provider: AiPlannerProvider = 'anthropic',
+  model?: string | null
 ): Promise<InterpretPromptWithTraceResult> {
-  const errors: string[] = [];
-  let availableProviderCount = 0;
-
-  for (const provider of PROVIDERS) {
-    if (!provider.available()) {
-      continue;
-    }
-    availableProviderCount += 1;
-    try {
-      const { response } = await provider.run(prompt, currentProject);
-      if (isDeterministicFallbackResponse(response)) {
-        return { ok: false, invalidReason: 'deterministic_fallback', errors: ['Provider returned deterministic-fallback.'] };
-      }
-
-      const raw = cloneAiResponse(response);
-      const currentRequest = extractCurrentUserRequest(prompt);
-      let afterClarification = cloneAiResponse(raw);
-      let clarificationApplied = false;
-      if (isAmbiguousEditPrompt(currentRequest)) {
-        afterClarification = applyClarificationResponse(afterClarification);
-        clarificationApplied = true;
-      }
-      const afterContextualIntent = applyContextualIntent(currentRequest, currentProject, cloneAiResponse(afterClarification));
-      const afterInstrumentIntent = enforceInstrumentIntent(currentRequest, currentProject, cloneAiResponse(afterContextualIntent));
-      const finalized = followUp
-        ? applyFollowUpIntent(prompt, currentProject, followUp, afterInstrumentIntent)
-        : afterInstrumentIntent;
-      const withoutCreateSong = currentProject.tracks.length > 0 && !isExplicitNewSongPrompt(currentRequest)
-        ? { ...finalized, actions: finalized.actions.filter((action) => action.type !== 'create_song') }
-        : finalized;
-
-      return {
-        ok: true,
-        response: withoutCreateSong,
-        trace: {
-          provider: raw.provider,
-          ...(raw.model !== undefined ? { model: raw.model } : {}),
-          raw,
-          afterContextualIntent,
-          afterInstrumentIntent: cloneAiResponse(afterInstrumentIntent),
-          afterClarification,
-          contextualIntentChanged: actionsJson(afterClarification) !== actionsJson(afterContextualIntent),
-          instrumentIntentChanged: actionsJson(afterContextualIntent) !== actionsJson(afterInstrumentIntent),
-          clarificationApplied,
-        },
-      };
-    } catch (error) {
-      errors.push(`${provider.name} failed: ${error instanceof Error ? error.message : 'Unknown error.'}`);
-    }
-  }
-
-  if (availableProviderCount === 0) {
+  if (!isAirouterConfigured()) {
     return {
       ok: false,
       invalidReason: 'no_api_key',
-      errors: ['No AI API key found.'],
+      errors: ['No AI API key found. Set AIROUTER_API_KEY in .env.'],
     };
   }
-  return {
-    ok: false,
-    invalidReason: 'provider_failed',
-    errors,
-  };
+
+  try {
+    const { response } = await trySelectedProvider(prompt, currentProject, provider, model);
+    if (isDeterministicFallbackResponse(response)) {
+      return { ok: false, invalidReason: 'deterministic_fallback', errors: ['Provider returned deterministic-fallback.'] };
+    }
+
+    const raw = cloneAiResponse(response);
+    const currentRequest = extractCurrentUserRequest(prompt);
+    let afterClarification = cloneAiResponse(raw);
+    let clarificationApplied = false;
+    if (isAmbiguousEditPrompt(currentRequest)) {
+      afterClarification = applyClarificationResponse(afterClarification);
+      clarificationApplied = true;
+    }
+    const afterContextualIntent = applyContextualIntent(currentRequest, currentProject, cloneAiResponse(afterClarification));
+    const afterInstrumentIntent = enforceInstrumentIntent(currentRequest, currentProject, cloneAiResponse(afterContextualIntent));
+    const finalized = followUp
+      ? applyFollowUpIntent(prompt, currentProject, followUp, afterInstrumentIntent)
+      : afterInstrumentIntent;
+    const withoutCreateSong = currentProject.tracks.length > 0 && !isExplicitNewSongPrompt(currentRequest)
+      ? { ...finalized, actions: finalized.actions.filter((action) => action.type !== 'create_song') }
+      : finalized;
+
+    return {
+      ok: true,
+      response: withoutCreateSong,
+      trace: {
+        provider: raw.provider,
+        ...(raw.model !== undefined ? { model: raw.model } : {}),
+        raw,
+        afterContextualIntent,
+        afterInstrumentIntent: cloneAiResponse(afterInstrumentIntent),
+        afterClarification,
+        contextualIntentChanged: actionsJson(afterClarification) !== actionsJson(afterContextualIntent),
+        instrumentIntentChanged: actionsJson(afterContextualIntent) !== actionsJson(afterInstrumentIntent),
+        clarificationApplied,
+      },
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      invalidReason: 'provider_failed',
+      errors: [`${provider} failed: ${error instanceof Error ? error.message : 'Unknown error.'}`],
+    };
+  }
 }
 
 function finalizeInterpreterIntent(

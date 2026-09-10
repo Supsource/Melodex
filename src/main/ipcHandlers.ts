@@ -69,18 +69,14 @@ import {
 } from './services/pluginHostService';
 import * as mm from 'music-metadata';
 import { interpretPrompt } from '../services/aiInterpreter';
+import { airouterProviderStatus, modelForProvider } from '../ai/airouter/config';
 import { planMusicalEdit } from '../ai/planner/registry';
 import { buildPlannerRequest } from '../ai/planner/userPayload';
 import { buildEditContext } from '../music-ops/context';
 import { extractConstraintsFromPrompt } from '../music-ops/constraints';
 import { mergeProposalConstraints } from '../music-ops/pipeline';
 import type { MusicalEditProposal } from '../music-ops/types';
-import {
-  COPILOT_ANTHROPIC_MODEL,
-  extractTextFromContent,
-  extractToolUses,
-  runAnthropicCopilotRound
-} from '../services/aiCopilotAnthropic';
+import { COPILOT_DEFAULT_MODEL, runCopilotRound } from '../services/aiCopilotAirouter';
 import { exportProject as runExportProject } from '../services/exportService';
 import { exportProjectMidi } from '../services/midiExportService';
 import {
@@ -565,7 +561,7 @@ async function handleCopilotRound(
 ): Promise<
   IpcResult<{
     stopReason: string | null;
-    content: unknown[];
+    content: CopilotApiMessage;
     assistantText: string;
     toolUses: Array<{ id: string; name: string; input: Record<string, unknown> }>;
     model: string;
@@ -583,24 +579,24 @@ async function handleCopilotRound(
 
   try {
     const wc = event.sender;
-    const msg = await runAnthropicCopilotRound({
+    const prefs = mergeUserPreferences(getMelodexSettingsStore().get('preferences'));
+    const round = await runCopilotRound({
       project: target,
-      messages: messages as import('@anthropic-ai/sdk').Anthropic.MessageParam[],
+      messages,
+      provider: prefs.plannerProvider,
+      model: prefs.plannerModel,
       onStream: (chunk) => {
         wc.send(IPC_CHANNELS.aiCopilotStream, chunk);
       }
     });
 
-    const assistantText = extractTextFromContent(msg.content);
-    const toolUses = extractToolUses(msg.content);
-
     return ok(
       {
-        stopReason: msg.stop_reason,
-        content: msg.content as unknown[],
-        assistantText,
-        toolUses,
-        model: msg.model ?? COPILOT_ANTHROPIC_MODEL
+        stopReason: round.stopReason,
+        content: round.content,
+        assistantText: round.assistantText,
+        toolUses: round.toolUses,
+        model: round.model || modelForProvider(prefs.plannerProvider, prefs.plannerModel) || COPILOT_DEFAULT_MODEL
       },
       'Copilot round complete.'
     );
@@ -624,7 +620,14 @@ async function handleInterpretPrompt(
   }
 
   try {
-    const response = await interpretPrompt(prompt, targetProject);
+    const prefs = mergeUserPreferences(getMelodexSettingsStore().get('preferences'));
+    const response = await interpretPrompt(
+      prompt,
+      targetProject,
+      undefined,
+      prefs.plannerProvider,
+      prefs.plannerModel
+    );
     const providerNames: Record<typeof response.provider, string> = {
       gemini: 'Gemini',
       openai: 'OpenAI',
@@ -1240,11 +1243,7 @@ export function registerIpcHandlers(browserWindow: BrowserWindow): void {
     return next;
   });
 
-  ipcMain.handle(IPC_CHANNELS.aiProviderStatus, async () => ({
-    gemini: Boolean(process.env.GEMINI_API_KEY?.trim()),
-    openai: Boolean(process.env.OPENAI_API_KEY?.trim() || process.env.EXPLABS_API_KEY?.trim()),
-    anthropic: Boolean(process.env.ANTHROPIC_API_KEY?.trim())
-  }));
+  ipcMain.handle(IPC_CHANNELS.aiProviderStatus, async () => airouterProviderStatus());
 
   ipcMain.handle(IPC_CHANNELS.exportGetRememberedDirectory, async () => {
     const storeRef = getMelodexSettingsStore();

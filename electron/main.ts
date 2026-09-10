@@ -18,6 +18,7 @@ import { fetchEntitlements } from '../src/main/services/entitlementsManager';
 import { createAppMenu } from '../src/main/menu';
 import { attachWindowCloseGuard, registerAppCloseIpc, registerBeforeQuitGuard } from '../src/main/appCloseGuard';
 import { registerExportFileHandler, registerExportFfmpegJobHandler, configureExportService } from '../src/services/exportService';
+import { getAirouterBaseUrl, isAirouterConfigured } from '../src/ai/airouter/config';
 
 const envPath = app.isPackaged
   ? path.join(process.resourcesPath, '.env')
@@ -30,13 +31,11 @@ dotenv.config({ path: envPath });
 app.commandLine.appendSwitch('audio-buffer-size', '512');
 
 console.log('Control API:', runtimeControlApiUrl());
-console.log('Gemini key loaded:', !!process.env.GEMINI_API_KEY);
-console.log('OpenAI/Experiential key loaded:', !!(process.env.EXPLABS_API_KEY || process.env.OPENAI_API_KEY));
-console.log('OpenAI base URL:', process.env.OPENAI_BASE_URL || process.env.EXPLABS_BASE_URL || '(default)');
-console.log('Anthropic key loaded:', !!process.env.ANTHROPIC_API_KEY);
+console.log('AIRouter key loaded:', isAirouterConfigured());
+console.log('AIRouter base URL:', getAirouterBaseUrl());
 
-if (!process.env.GEMINI_API_KEY && !process.env.OPENAI_API_KEY && !process.env.EXPLABS_API_KEY && !process.env.ANTHROPIC_API_KEY) {
-  console.warn('No AI API keys found. Using fallback interpreter.');
+if (!isAirouterConfigured()) {
+  console.warn('No AIRouter API key found. Using fallback interpreter.');
 }
 
 const PRELOAD_PATH = fileURLToPath(new URL('../preload/index.mjs', import.meta.url));

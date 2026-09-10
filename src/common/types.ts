@@ -783,11 +783,20 @@ export type CopilotStreamEvent =
   | { type: 'text_delta'; text: string }
   | { type: 'message_stop'; stopReason: string | null };
 
-/** Serialized Anthropic-compatible chat payloads (tool loops round-trip through IPC). */
-export type CopilotApiMessage = {
-  role: 'user' | 'assistant';
-  content: unknown;
-};
+/** Serialized OpenAI-compatible chat payloads (tool loops round-trip through IPC). */
+export interface CopilotToolCall {
+  id: string;
+  type: 'function';
+  function: {
+    name: string;
+    arguments: string;
+  };
+}
+
+export type CopilotApiMessage =
+  | { role: 'user'; content: string }
+  | { role: 'assistant'; content: string | null; tool_calls?: CopilotToolCall[] }
+  | { role: 'tool'; tool_call_id: string; content: string };
 
 /** Single hit from Brave web search IPC (Brave field `description` mapped to snippet). */
 export interface WebSearchResultItem {
@@ -999,7 +1008,7 @@ export interface DesktopBridge {
     ) => Promise<
       IpcResult<{
         stopReason: string | null;
-        content: unknown[];
+        content: CopilotApiMessage;
         assistantText: string;
         toolUses: Array<{ id: string; name: string; input: Record<string, unknown> }>;
         model: string;

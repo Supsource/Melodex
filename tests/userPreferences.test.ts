@@ -11,12 +11,12 @@ import { SETTINGS_CATEGORIES } from '../src/renderer/components/settings/setting
 import { SHORTCUT_CATALOG } from '../src/renderer/components/settings/shortcutCatalog';
 
 describe('userPreferences', () => {
-  it('defaults autosave to 60s and confirm restore to true', () => {
+  it('defaults planner provider to Claude', () => {
     const merged = mergeUserPreferences(undefined);
     expect(merged.autosaveDelayMs).toBe(60_000);
     expect(merged.confirmAutosaveRestore).toBe(true);
     expect(merged.rememberLastExportLocation).toBe(false);
-    expect(merged.plannerProvider).toBe('gemini');
+    expect(merged.plannerProvider).toBe('anthropic');
   });
 
   it('clamps bpm and ignores lastExportDirectory in patches', () => {

@@ -11,6 +11,7 @@ import type {
   ControlPlaneResult,
   GenerationJobStart,
   AutosaveRecoveryCandidate,
+  CopilotApiMessage,
   CopilotStreamEvent,
   DesktopBridge,
   ElectronBridge,
@@ -537,7 +538,7 @@ const fallbackBridge: DesktopBridge = {
     async copilotRound(): Promise<
       IpcResult<{
         stopReason: string | null;
-        content: unknown[];
+        content: CopilotApiMessage;
         assistantText: string;
         toolUses: Array<{ id: string; name: string; input: Record<string, unknown> }>;
         model: string;
