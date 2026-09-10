@@ -134,6 +134,9 @@ describe('planner system prompt contract', () => {
     expect(PLANNER_SYSTEM_PROMPT).toMatch(/Leftover occupied clips in the named section MUST also get a note rewrite/);
     expect(PLANNER_SYSTEM_PROMPT).toMatch(/generatePattern with targetMode "reuse"/);
     expect(PLANNER_SYSTEM_PROMPT).toMatch(/Do not use changeDensity sparser as the MIDI fix/);
+    expect(PLANNER_SYSTEM_PROMPT).toMatch(/trackType "bass"/);
+    expect(PLANNER_SYSTEM_PROMPT).toMatch(/Add a bassline to the chorus/);
+    expect(PLANNER_SYSTEM_PROMPT).toMatch(/Replace the chorus bass/);
     expect(PLANNER_SYSTEM_PROMPT).not.toMatch(/drums punchier →/);
     expect(PLANNER_SYSTEM_PROMPT).not.toMatch(/vague \(for example "make this better"\)/);
   });
