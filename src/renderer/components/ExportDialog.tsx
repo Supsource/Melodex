@@ -3,6 +3,7 @@ import { Check, CircleAlert, FolderOpen, Loader2 } from 'lucide-react';
 
 import { getAudibleTracks } from '@common/audioRender';
 import { getTrackClips } from '@common/tracks';
+import { resolveClipNotes } from '@common/patterns';
 import type {
   ExportMasterFormat,
   ExportStemFormat,
@@ -29,23 +30,19 @@ function parentFolder(filePath: string): string {
   return i >= 0 ? filePath.slice(0, i) : '';
 }
 
-/** True if the track has MIDI notes or audio clips / stem sources worth exporting. */
-function hasExportableContent(track: Track): boolean {
-  const clips = getTrackClips(track);
-  if (clips.some((c) => (c.notes?.length ?? 0) > 0)) return true;
-  if (clips.some((c) => c.kind === 'audio' && Boolean(c.audioSource))) return true;
-  if (Boolean(track.source) || Boolean(track.stemPath)) return true;
-  return false;
+/** True if the track has MIDI notes the P0 exporter will actually render. */
+function hasExportableContent(track: Track, project: MusicProject): boolean {
+  return getTrackClips(track).some(
+    (clip) => clip.kind !== 'audio' && resolveClipNotes(clip, project).length > 0
+  );
 }
 
 function exportableTracks(project: MusicProject): Track[] {
-  return getAudibleTracks(project).filter(hasExportableContent);
+  return getAudibleTracks(project).filter((track) => hasExportableContent(track, project));
 }
 
 function midiExportableTracks(project: MusicProject): Track[] {
-  return getAudibleTracks(project).filter((track) =>
-    getTrackClips(track).some((c) => c.kind !== 'audio' && (c.notes?.length ?? 0) > 0)
-  );
+  return getAudibleTracks(project).filter((track) => hasExportableContent(track, project));
 }
 
 function mapStemFmt(ui: AudioCodecUi): ExportStemFormat {
