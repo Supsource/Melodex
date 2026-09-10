@@ -573,6 +573,7 @@ class AudioEngine {
     this.transport.position = 0;
     this.applyTransportLoopInternal(project);
 
+    const beatsPerBar = beatsPerBarFromProject(project);
     this.trackGainMap.clear();
     
     let totalNotesScheduled = 0;
@@ -635,7 +636,7 @@ class AudioEngine {
           continue;
         }
         for (const noteEvent of filterValidNotes(resolveClipNotes(clip, project))) {
-          const windowed = attackReleaseBarsInClipWindow(clip, noteEvent);
+          const windowed = attackReleaseBarsInClipWindow(clip, noteEvent, beatsPerBar);
           if (!windowed) {
             continue;
           }
@@ -692,7 +693,7 @@ class AudioEngine {
           const vals = filterValidNotes(c.notes);
           let windowed = 0;
           for (const noteEvent of vals) {
-            if (attackReleaseBarsInClipWindow(c, noteEvent)) {
+            if (attackReleaseBarsInClipWindow(c, noteEvent, beatsPerBar)) {
               windowed += 1;
             }
           }
@@ -1399,10 +1400,11 @@ class AudioEngine {
     const destVoice = voices.get(route.destTrackId);
     if (!source || !destVoice?.sidechainGain) return;
     const hits: { timeSeconds: number }[] = [];
+    const sidechainBeatsPerBar = beatsPerBarFromProject(project);
     for (const clip of getTrackClips(source)) {
       for (const note of filterValidNotes(resolveClipNotes(clip, project))) {
         if (note.pitch > 48) continue;
-        const windowed = attackReleaseBarsInClipWindow(clip, note);
+        const windowed = attackReleaseBarsInClipWindow(clip, note, sidechainBeatsPerBar);
         if (!windowed) continue;
         hits.push({ timeSeconds: barsToSeconds(windowed.attackBars, project.bpm) });
       }
@@ -1553,9 +1555,10 @@ class AudioEngine {
     await wireVoicesToMasterBus(new Map([[track.id, voice]]));
 
     const t0 = clipStart0(clip);
+    const previewBeatsPerBar = beatsPerBarFromProject(project);
     let scheduledAny = false;
     for (const note of filterValidNotes(resolveClipNotes(clip, project))) {
-      const windowed = attackReleaseBarsInClipWindow(clip, note);
+      const windowed = attackReleaseBarsInClipWindow(clip, note, previewBeatsPerBar);
       if (!windowed) {
         continue;
       }
