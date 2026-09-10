@@ -91,6 +91,11 @@ export function trackTypeToPlanRole(trackType: string): InstrumentRole['role'] {
     case 'pluck':
     case 'vocals':
       return 'melody';
+    case 'fx':
+    case 'riser':
+    case 'impact':
+    case 'noise':
+      return 'fx';
     default:
       return 'texture';
   }
@@ -160,7 +165,7 @@ const PLAN_TYPE_PREFERRED_TRACK_TYPES: Record<MusicPlanCompileInput['tracks'][nu
   drums: ['drums', 'kick', 'snare', 'hihat', 'percussion'],
   bass: ['bass', 'sub_bass', 'synth_bass'],
   chords: ['piano', 'electric_piano', 'guitar', 'acoustic_guitar', 'electric_guitar', 'strings', 'organ', 'violin', 'cello'],
-  pads: ['pads', 'ambient', 'ambient_pad', 'synth', 'fx'],
+  pads: ['pads', 'ambient', 'ambient_pad', 'synth'],
   melody: ['lead', 'synth_lead', 'pluck', 'vocals'],
 };
 
