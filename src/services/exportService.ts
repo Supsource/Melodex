@@ -16,6 +16,8 @@ import type {
   MusicProject
 } from '../common/types';
 import { IPC_CHANNELS } from '../common/types';
+import { beatsPerBarFromProject } from '../common/audioRender';
+import { getProjectContentEndBar0 } from '../common/project';
 import {
   assertExportPathsUnderJobDirectory,
   assertPathUnderJobDirectory,
@@ -222,11 +224,9 @@ export async function exportProject(
       // Estimate: stems * (renderDuration * 0.6) + master * renderDuration + overhead. Use 5min min.
       const estimatedRenderSec = (() => {
         try {
-          const bars = project.arrangement?.length
-            ? Math.max(...project.arrangement.map((s) => s.startBar + s.length))
-            : project.durationBars ?? 32;
-          const secPerBar = (60 / Math.max(60, project.bpm ?? 120)) * 4;
-          const dur = bars * secPerBar + 1.5;
+          const bars = getProjectContentEndBar0(project);
+          const bpb = beatsPerBarFromProject(project);
+          const dur = bars * ((bpb * 60) / Math.max(1, project.bpm ?? 120)) + 1.5;
           const stemCount = options.stems ? (options.selectedTrackIds?.length ?? project.tracks?.length ?? 6) : 0;
           const totalAudioSec = (stemCount + (options.master ? 1 : 0)) * dur;
           // Assume offline renders at ~5× realtime (conservative) plus FFmpeg
