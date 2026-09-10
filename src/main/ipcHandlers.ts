@@ -545,7 +545,8 @@ async function handleExportStems(
       master: options?.master ?? true,
       stemFormat: options?.stemFormat ?? 'wav24',
       masterFormat: options?.masterFormat ?? 'wav',
-      ...(options?.selectedTrackIds?.length ? { selectedTrackIds: options.selectedTrackIds } : {})
+      ...(options?.selectedTrackIds?.length ? { selectedTrackIds: options.selectedTrackIds } : {}),
+      ...(options && 'masterTargetLufs' in options ? { masterTargetLufs: options.masterTargetLufs } : {})
     };
 
     const exportResult = await runExportProject(projectToExport, exportOptions, browserWindow);
