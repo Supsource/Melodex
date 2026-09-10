@@ -268,7 +268,7 @@ export function createDynamicTrackFxChain(
           atkComp.threshold.value = -18;
           atkComp.knee.value = 8;
           atkComp.ratio.value = 3;
-          atkComp.attack.value = 0.001;
+          atkComp.attack.value = 0.008;
           atkComp.release.value = 0.06;
           const susComp = context.createDynamicsCompressor();
           susComp.threshold.value = -22;

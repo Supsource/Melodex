@@ -282,6 +282,16 @@ class SampledSynth implements SynthesizedInstrument {
     this.startRegion(region, midi, unitVel, time, this.oneshot ? 0.003 : 0.006);
   }
 
+  stopAll(): void {
+    const now = this.context.currentTime;
+    for (const stack of this.active.values()) {
+      for (const voice of stack) {
+        this.fadeStop(voice, now, 0.02);
+      }
+    }
+    this.active.clear();
+  }
+
   noteOff(midi: number, time: number): void {
     if (this.oneshot) {
       return;

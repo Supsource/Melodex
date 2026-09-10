@@ -41,7 +41,7 @@ export function extractConstraintsFromPrompt(prompt: string, _project: MusicProj
     constraints.push({ type: 'ONLY_CHANGE_BARS', barRange });
   }
 
-  const sectionType = inferSectionTypeFromPrompt(prompt);
+  const sectionType = inferSectionTypeFromPrompt(prompt, _project);
   if (sectionType && /\bonly\b/.test(text) && !barRange && !counterOnly) {
     constraints.push({ type: 'ONLY_CHANGE_SECTION', sectionType });
   }

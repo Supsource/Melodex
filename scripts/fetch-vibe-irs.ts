@@ -57,6 +57,58 @@ function writeWav16Stereo(frames: Float32Array, framesR: Float32Array, sampleRat
   return buf;
 }
 
+function decayingEarlyTap(
+  sampleIndex: number,
+  sampleRate: number,
+  channel: number,
+  windowSec: number,
+  spacingSec: number,
+  amplitude: number,
+  opposite: number
+): number {
+  const window = windowSec * sampleRate;
+  if (sampleIndex < 0 || sampleIndex >= window) return 0;
+  const spacing = Math.max(1, Math.round(spacingSec * sampleRate));
+  const tap = Math.floor(sampleIndex / spacing);
+  const phase = sampleIndex - tap * spacing;
+  const grain = Math.max(8, Math.round(sampleRate * 0.0025));
+  if (phase >= grain) return 0;
+  const sign = tap % 2 === (channel & 1) ? 1 : opposite;
+  const tapAmp = amplitude * (1 - (tap * spacing) / window);
+  const hann = 0.5 - 0.5 * Math.cos((2 * Math.PI * phase) / grain);
+  return sign * tapAmp * hann;
+}
+
+function softenAndNormalize(L: Float32Array, R: Float32Array, sampleRate: number): void {
+  const fadeIn = Math.max(1, Math.round(sampleRate * 0.001));
+  const fadeOut = Math.max(8, Math.round(sampleRate * 0.006));
+  const coeff = 0.28;
+  for (const data of [L, R]) {
+    let dc = 0;
+    for (let i = 0; i < data.length; i++) dc += data[i] ?? 0;
+    dc /= Math.max(1, data.length);
+    let lp = 0;
+    const last = data.length - 1;
+    for (let i = 0; i < data.length; i++) {
+      const x = (data[i] ?? 0) - dc;
+      lp += coeff * (x - lp);
+      let g = 1;
+      if (i < fadeIn) g *= i / fadeIn;
+      if (last - i < fadeOut) g *= (last - i) / fadeOut;
+      data[i] = lp * g;
+    }
+  }
+  let peak = 0;
+  for (const data of [L, R]) {
+    for (let i = 0; i < data.length; i++) peak = Math.max(peak, Math.abs(data[i] ?? 0));
+  }
+  if (peak < 1e-6) return;
+  const gain = 0.89 / peak;
+  for (const data of [L, R]) {
+    for (let i = 0; i < data.length; i++) data[i] = (data[i] ?? 0) * gain;
+  }
+}
+
 function generateVibe(kind: VibeKind, duration: number, seed: number): Buffer {
   const sampleRate = 44100;
   const length = Math.max(64, Math.ceil(duration * sampleRate));
@@ -76,15 +128,12 @@ function generateVibe(kind: VibeKind, duration: number, seed: number): Buffer {
       lp += cutoff * (noise - lp);
       hp = lp - hp * hpLeak;
       const env = Math.pow(1 - t, kind === 'edm' ? 4.2 : kind === 'hiphop' ? 3.6 : kind === 'cinematic' ? 1.8 : 2.4);
-      let early = 0;
-      if (i < sampleRate * 0.018) {
-        const tap = Math.floor(i / (sampleRate * 0.004));
-        early = ((tap % 2 === ch ? 1 : -0.65) * (1 - i / (sampleRate * 0.018))) * 0.45;
-      }
+      const early = decayingEarlyTap(i, sampleRate, ch, 0.018, 0.004, 0.45, -0.65);
       const air = kind === 'pop' ? 1.15 : kind === 'lofi' ? 0.75 : 1;
       data[i] = (hp * 0.9 + early) * env * air * 1.8;
     }
   }
+  softenAndNormalize(L, R, sampleRate);
   return writeWav16Stereo(L, R, sampleRate);
 }
 

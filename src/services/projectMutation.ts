@@ -7,6 +7,7 @@
  */
 
 import { getProjectLength } from '../common/project';
+import { getTrackClips, setTrackClips } from '../common/tracks';
 import type {
   ArrangementSection,
   Clip,
@@ -30,7 +31,7 @@ import {
 // ---------------------------------------------------------------------------
 
 function trackClips(track: Track): Clip[] {
-  return track.midiData?.clips ?? [];
+  return getTrackClips(track);
 }
 
 function sortedClips(clips: Clip[]): Clip[] {
@@ -41,9 +42,7 @@ function replaceTrackClips(project: MusicProject, trackId: string, clips: Clip[]
   return {
     ...project,
     tracks: project.tracks.map((t) =>
-      t.id !== trackId
-        ? t
-        : { ...t, midiData: { ...(t.midiData ?? {}), clips: sortedClips(clips) } }
+      t.id !== trackId ? t : setTrackClips(t, sortedClips(clips))
     ),
   };
 }
@@ -255,13 +254,7 @@ export function deleteClipsInProject(
 
   return {
     ...project,
-    tracks: project.tracks.map((t) => ({
-      ...t,
-      midiData: {
-        ...(t.midiData ?? {}),
-        clips: trackClips(t).filter((c) => !idSet.has(c.id)),
-      },
-    })),
+    tracks: project.tracks.map((t) => setTrackClips(t, trackClips(t).filter((c) => !idSet.has(c.id)))),
   };
 }
 
@@ -273,9 +266,7 @@ export function deleteOneClipInProject(
   return {
     ...project,
     tracks: project.tracks.map((t) =>
-      t.id !== trackId
-        ? t
-        : { ...t, midiData: { ...(t.midiData ?? {}), clips: trackClips(t).filter((c) => c.id !== clipId) } }
+      t.id !== trackId ? t : setTrackClips(t, trackClips(t).filter((c) => c.id !== clipId))
     ),
   };
 }

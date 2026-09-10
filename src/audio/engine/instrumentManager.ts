@@ -370,6 +370,14 @@ class FallbackSynthWrapper implements SynthesizedInstrument {
     this.active.delete(midi);
   }
 
+  stopAll(): void {
+    const now = this.context.currentTime;
+    for (const midi of [...this.active.keys()]) {
+      this.noteOff(midi, now);
+    }
+    this.active.clear();
+  }
+
   dispose(): void {
     for (const [midi] of this.active) {
       this.noteOff(midi, this.context.currentTime);
@@ -639,6 +647,21 @@ class InstrumentManager {
   async stopAll(force = true): Promise<void> {
     console.warn('[InstrumentManager] stopAll()', { force });
     await soundfontEngine.stopAll(force);
+    const now = getNativeAudioContext()?.currentTime ?? 0;
+    for (const voice of this.synthesizedVoices.values()) {
+      const synth = voice.synth;
+      if (typeof synth.stopAll === 'function') {
+        synth.stopAll();
+        continue;
+      }
+      for (let midi = 0; midi < 128; midi += 1) {
+        try {
+          synth.noteOff(midi, now);
+        } catch {
+          /* synth may not track this pitch */
+        }
+      }
+    }
   }
 }
 

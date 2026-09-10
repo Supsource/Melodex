@@ -56,7 +56,8 @@ export type MusicalChangeKind =
   | 'setKey'
   | 'generatePattern'
   | 'humanizeTiming'
-  | 'changeDuration';
+  | 'changeDuration'
+  | 'resizeClip';
 
 export type HarmonyIntent = 'darker' | 'brighter' | 'tenser' | 'simpler';
 export type DensityIntent = 'busier' | 'sparser';
@@ -76,6 +77,7 @@ export interface MusicalChangeFields {
   trackType?: TrackType;
   trackName?: string;
   trackId?: string;
+  clipId?: string;
   tempo?: number;
   key?: string;
   sectionType?: ArrangementSection;
@@ -213,6 +215,12 @@ export type MusicalMutation = AiOpProvenance &
         subdivision: PatternSubdivision;
         octave: number;
         role: PatternRole;
+      }
+    | {
+        type: 'resizeClip';
+        trackId: string;
+        clipId?: string;
+        barRange: BarRange;
       }
   );
 

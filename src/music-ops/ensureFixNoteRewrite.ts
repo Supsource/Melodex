@@ -81,7 +81,7 @@ function resolveFixBarRange(proposal: MusicalEditProposal, project: MusicProject
   if (fromScope) {
     return fromScope;
   }
-  const named = inferSectionTypeFromPrompt(prompt);
+  const named = inferSectionTypeFromPrompt(prompt, project);
   if (named) {
     const section = sectionBarRange(project, named);
     if (section) {

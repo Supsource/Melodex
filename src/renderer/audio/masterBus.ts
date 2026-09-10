@@ -95,7 +95,7 @@ export function createMasterBus(context?: BaseAudioContext): MasterBus {
   limiter.threshold.value = -8;
   limiter.knee.value = 2;
   limiter.ratio.value = 20;
-  limiter.attack.value = 0.001;
+  limiter.attack.value = 0.005;
   limiter.release.value = 0.12;
 
   const vibeDry = audioContext.createGain();
@@ -188,7 +188,7 @@ export function applyMasterHeadroom(bus: MasterBus): void {
   bus.limiter.threshold.value = -8;
   bus.limiter.knee.value = 2;
   bus.limiter.ratio.value = 20;
-  bus.limiter.attack.value = 0.001;
+  bus.limiter.attack.value = 0.005;
   bus.limiter.release.value = 0.12;
   try {
     bus.softClipper.oversample = 'none';

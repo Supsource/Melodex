@@ -50,6 +50,7 @@ const changeFields = {
   trackType: z.string().optional(),
   trackName: z.string().optional(),
   trackId: z.string().optional(),
+  clipId: z.string().optional(),
   tempo: z.number().optional(),
   key: z.string().optional(),
   sectionType: z.string().optional(),
@@ -98,7 +99,8 @@ const otherChangeSchema = z.object({
     'setTempo',
     'setKey',
     'humanizeTiming',
-    'changeDuration'
+    'changeDuration',
+    'resizeClip'
   ]),
   ...changeFields
 });

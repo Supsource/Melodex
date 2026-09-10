@@ -9,6 +9,7 @@ export interface SynthesizedInstrument {
   noteOn: (midi: number, velocity: number, time: number) => void;
   noteOff: (midi: number, time: number) => void;
   dispose: () => void;
+  stopAll?: () => void;
   connectMixerOutput?(dest: AudioNode): void;
 }
 

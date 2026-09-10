@@ -11,6 +11,7 @@ import { fingerprintProject } from './fingerprint';
 import { cloneProject } from './notes';
 import { normalizePlannerChanges } from './normalizePlannerChanges';
 import { ensureFixNoteRewrite } from './ensureFixNoteRewrite';
+import { ensureClipResize } from './ensureClipResize';
 import { currentUserRequestText, inferSectionTypeFromPrompt, unionConstraints, parseBarRangeFromPrompt } from './scope';
 import { getClipLength, getClipStartBar } from '../common/project';
 import { getTrackClips } from '../common/tracks';
@@ -97,7 +98,7 @@ export function mergeUiSelectionIntoProposal(
   }
 ): MusicalEditProposal {
   const text = currentUserRequestText(prompt);
-  const namedSection = inferSectionTypeFromPrompt(prompt);
+  const namedSection = inferSectionTypeFromPrompt(prompt, ui.project);
   const promptHasBars = Boolean(parseBarRangeFromPrompt(prompt));
   const promptHasScope = Boolean(
     namedSection
@@ -192,8 +193,12 @@ export function previewMusicalEdit(
   proposal: MusicalEditProposal,
   requestText?: string
 ): EditPreview {
-  const normalized = ensureFixNoteRewrite(
-    normalizePlannerChanges(proposal),
+  const normalized = ensureClipResize(
+    ensureFixNoteRewrite(
+      normalizePlannerChanges(proposal),
+      project,
+      requestText ?? ''
+    ),
     project,
     requestText ?? ''
   );
