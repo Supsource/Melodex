@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 
 import { formatClockSeconds, musicalBarsToSeconds } from '@common/timeCoordinates';
-import { getProjectLength } from '@common/project';
+import { getProjectContentEndBar0 } from '@common/project';
 import type { MusicProject } from '@common/types';
 import { projectBeatsPerBar } from '@/components/timeline/timelineMath';
 import { GridSizeSelector } from '@/components/timeline/GridSizeSelector';
@@ -172,7 +172,7 @@ export function TransportBar({
   const bpm = project?.bpm ?? 120;
   const elapsedClock = formatClockSeconds(musicalBarsToSeconds(playheadBars, bpm, beatsPerBar));
   const lengthClock = formatClockSeconds(
-    musicalBarsToSeconds(project ? getProjectLength(project) : 0, bpm, beatsPerBar)
+    musicalBarsToSeconds(project ? getProjectContentEndBar0(project) : 0, bpm, beatsPerBar)
   );
   const keyLabel = (project?.key ?? 'C Major').replace(/\s+/g, '').replace(/Major/i, 'maj').replace(/Minor/i, 'min');
 
