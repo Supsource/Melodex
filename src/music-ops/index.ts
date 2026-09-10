@@ -21,9 +21,10 @@ export {
   currentUserRequestText
 } from './scope';
 export type { ParsedBarExtent } from './scope';
-export { tracksMatchingRole, trackNoteSignature, resolvedTrackRole, isCounterMelodyTrack } from './notes';
+export { tracksMatchingRole, trackNoteSignature, resolvedTrackRole, isCounterMelodyTrack, isBassTrackType } from './notes';
 export { generateDensityEchoes, generateScopedPattern } from './scopedGenerate';
-export { explicitProgression, chordTonesAtBar } from './harmonyAtBar';
+export { explicitProgression, chordTonesAtBar, sectionHarmonyPlanForRange } from './harmonyAtBar';
+export { validatePatternApply } from './validatePatternApply';
 export type {
   BarRange,
   MusicalConstraint,
