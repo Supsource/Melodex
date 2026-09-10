@@ -46,6 +46,17 @@ export function extractConstraintsFromPrompt(prompt: string, _project: MusicProj
     constraints.push({ type: 'ONLY_CHANGE_SECTION', sectionType });
   }
 
+  if (/\bkeep\s+everything\s+else\s+unchanged\b/.test(text) && sectionType) {
+    if (!constraints.some((constraint) => constraint.type === 'ONLY_CHANGE_SECTION' || constraint.type === 'ONLY_CHANGE_BARS')) {
+      constraints.push({ type: 'ONLY_CHANGE_SECTION', sectionType });
+    }
+    for (const type of ['KEEP_MELODY', 'KEEP_HARMONY', 'KEEP_RHYTHM'] as const) {
+      if (!constraints.some((constraint) => constraint.type === type)) {
+        constraints.push({ type });
+      }
+    }
+  }
+
   if (constraints.some((constraint) => constraint.type === 'KEEP_MELODY' || constraint.type === 'KEEP_BASS')) {
     if (!constraints.some((constraint) => constraint.type === 'KEEP_TEMPO')) {
       constraints.push({ type: 'KEEP_TEMPO' });
