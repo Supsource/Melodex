@@ -7,7 +7,7 @@ import { hasPlayableContent } from '@common/playback';
 import { getProjectLength } from '@common/project';
 import { getTrackClips } from '@common/tracks';
 import type { ArrangementSection, MidiClip } from '@common/types';
-import { detachPatternRef } from '@common/patterns';
+import { clipIsPatternLinked, detachPatternRef } from '@common/patterns';
 import { secondsToBars } from '@common/timeCoordinates';
 import { TransportBar } from '@/components/layout/TransportBar';
 import { StatusBar } from '@/components/layout/StatusBar';
@@ -726,12 +726,17 @@ export default function App() {
     barStart?: number
   ) => {
     if (action === 'makeUnique') {
+      const track = currentProject?.tracks.find((candidate) => candidate.id === trackId);
+      const clip = track ? getTrackClips(track).find((candidate) => candidate.id === clipId) : undefined;
+      const wasLinked = clipIsPatternLinked(clip);
       const changed = await updateProject(
         (project) => detachPatternRef(project, trackId, clipId),
         { historyLabel: 'Make clip unique', preserveStatusLine: true }
       );
-      if (changed) {
+      if (wasLinked && changed) {
         useToastStore.getState().pushToast('Clip made unique');
+      } else {
+        useToastStore.getState().pushToast('Clip is already unique');
       }
       return;
     }
