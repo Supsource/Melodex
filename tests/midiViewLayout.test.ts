@@ -1,9 +1,13 @@
 import { describe, expect, it } from 'vitest';
 
+import { resolveEditableClipNotes } from '../src/common/clipEditorNotes';
+import { barsToTicks } from '../src/common/clips';
 import {
   drumEditorRows,
   MIDI_PPQ,
   barsToTick,
+  clipStart0,
+  filterValidNotes,
   midiToY,
   pitchToNoteName,
   quantizeDurationTicksToGrid,
@@ -14,6 +18,7 @@ import {
   xToTick,
   yToMidi
 } from '../src/common/midiViewLayout';
+import type { Clip, MidiNoteEvent, MusicProject, Pattern } from '../src/common/types';
 
 describe('midiViewLayout', () => {
   it('pitchToNoteName matches sharp spelling', () => {
@@ -66,5 +71,104 @@ describe('midiViewLayout', () => {
     const px = 200;
     expect(xToTick(tickToX(1920, px, 4), px, 4)).toBeCloseTo(1920, 5);
     expect(xToTick(tickToX(1440, px, 3), px, 3)).toBeCloseTo(1440, 5);
+  });
+
+  it('filterValidNotes keeps midi-only notes and fills a default channel', () => {
+    const kept = filterValidNotes([
+      {
+        id: 'midi-only',
+        midi: 64,
+        startTick: 0,
+        durationTicks: 240,
+        velocity: 80
+      } as MidiNoteEvent
+    ]);
+    expect(kept).toHaveLength(1);
+    expect(kept[0]?.pitch).toBe(64);
+    expect(kept[0]?.channel).toBe(0);
+  });
+
+  it('resolveEditableClipNotes heals ticks and matches the audible count', () => {
+    const clip = {
+      id: 'clip-heal',
+      trackId: 't',
+      startBar: 5,
+      lengthBars: 4,
+      length: 4,
+      section: 'verse',
+      pattern: 'piano',
+      notes: [
+        {
+          id: 'n_abs',
+          pitch: 60,
+          startTick: barsToTicks(4.5),
+          durationTicks: barsToTicks(0.25),
+          time: 4.5,
+          duration: 0.25,
+          velocity: 96,
+          channel: 0
+        }
+      ],
+      updatedAt: ''
+    } as Clip;
+    const resolved = resolveEditableClipNotes(clip, null, 4);
+    expect(resolved).toHaveLength(1);
+    expect(resolved[0]?.startTick).toBe(barsToTicks(0.5));
+  });
+
+  it('resolveEditableClipNotes counts pattern-bank notes when clip.notes is empty', () => {
+    const bankNotes: MidiNoteEvent[] = [
+      {
+        id: 'bn1',
+        pitch: 36,
+        startTick: 0,
+        durationTicks: 120,
+        velocity: 100,
+        channel: 9
+      },
+      {
+        id: 'bn2',
+        pitch: 42,
+        startTick: 240,
+        durationTicks: 120,
+        velocity: 90,
+        channel: 9
+      }
+    ];
+    const pattern: Pattern = {
+      id: 'pat-1',
+      name: 'Hats',
+      trackType: 'drums',
+      lengthBars: 1,
+      notes: bankNotes
+    };
+    const clip = {
+      id: 'clip-pat',
+      trackId: 't',
+      startBar: 1,
+      lengthBars: 1,
+      length: 1,
+      section: 'verse',
+      pattern: 'drums',
+      patternRef: 'pat-1',
+      notes: [],
+      updatedAt: ''
+    } as Clip;
+    const project = { patterns: [pattern] } as Pick<MusicProject, 'patterns'>;
+    expect(clip.notes).toHaveLength(0);
+    const resolved = resolveEditableClipNotes(clip, project, 4);
+    expect(resolved).toHaveLength(2);
+    const quantized = resolved.map((note) => ({
+      ...note,
+      startTick: quantizeStartTickToGrid(note.startTick, 0.25, 4),
+      durationTicks: quantizeDurationTicksToGrid(note.durationTicks, 0.25, 4)
+    }));
+    expect(quantized).toHaveLength(2);
+    expect(quantized[0]?.startTick).toBe(0);
+  });
+
+  it('clipStart0 is 0-based so chord tint matches the bar on the grid', () => {
+    expect(clipStart0({ startBar: 5 })).toBe(4);
+    expect(clipStart0({ startBar: 1 })).toBe(0);
   });
 });

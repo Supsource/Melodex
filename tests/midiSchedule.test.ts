@@ -171,4 +171,28 @@ describe('midiSchedule clip window', () => {
     expect(clipLocalPlayheadBar(clip, 4.5, false, null, 'c1')).toBeNull();
     expect(clipLocalPlayheadBar(clip, 0.25, true, 'c1', 'c1')).toBeCloseTo(0.25, 5);
   });
+
+  it('keeps a 3/4 tick onset inside a 2-bar clip when converting with the project meter', () => {
+    const clip = { startBar: 1, lengthBars: 2 } as const;
+    const startTick = barsToTicks(5 / 3, 480, 3);
+    const note: MidiNoteEvent = {
+      id: 'n34',
+      pitch: 60,
+      startTick,
+      durationTicks: 120,
+      velocity: 96,
+      channel: 0
+    };
+    expect(isMidiNoteAudibleInClip(clip, note, 3)).toBe(true);
+    const windowed = attackReleaseBarsInClipWindow(clip, note, 3);
+    expect(windowed).not.toBeNull();
+    expect(windowed!.attackBars).toBeCloseTo(5 / 3, 8);
+  });
+
+  it('excludes a tick past 2 bars of 3/4 that would still look inside in 4/4', () => {
+    const clip = { startBar: 1, lengthBars: 2 } as const;
+    const note = { startTick: 3000, durationTicks: 120 };
+    expect(isMidiNoteAudibleInClip(clip, note, 3)).toBe(false);
+    expect(isMidiNoteAudibleInClip(clip, note, 4)).toBe(true);
+  });
 });

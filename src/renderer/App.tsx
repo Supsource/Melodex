@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ComponentProps } from 'react';
 import { MessageSquarePlus } from 'lucide-react';
 import { Group, Panel, Separator, useGroupRef } from 'react-resizable-panels';
 
-import { filterValidNotes } from '@common/midiViewLayout';
+import { resolveEditableClipNotes } from '@common/clipEditorNotes';
 import { hasPlayableContent } from '@common/playback';
 import { getProjectLength } from '@common/project';
 import { getTrackClips } from '@common/tracks';
@@ -318,6 +318,14 @@ export default function App() {
     activeClipId && activeClipTrack
       ? getTrackClips(activeClipTrack).find((c) => c.id === activeClipId) ?? null
       : null;
+  const activeClipEditorNotes =
+    currentProject && activeClip
+      ? resolveEditableClipNotes(
+          activeClip,
+          currentProject,
+          parseTimeSignature(currentProject.timeSignature ?? '4/4').beatsPerBar
+        )
+      : [];
 
   const selectEditorTargetTrack = (trackId: string) => {
     if (trackId === activeClipTrackId) {
@@ -1215,10 +1223,10 @@ export default function App() {
                     !currentProject ||
                     isGenerating ||
                     !activeClip ||
-                    filterValidNotes(activeClip.notes).length === 0
+                    activeClipEditorNotes.length === 0
                   }
                   playTitle={
-                    !activeClip || filterValidNotes(activeClip.notes).length === 0
+                    !activeClip || activeClipEditorNotes.length === 0
                       ? 'Add at least one note in this clip to hear it.'
                       : 'Play this clip in isolation (this track’s instrument only)'
                   }
