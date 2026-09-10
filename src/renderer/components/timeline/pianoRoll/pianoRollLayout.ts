@@ -1,4 +1,4 @@
-import { midiToY, PIANO_MIDI_MAX, PIANO_MIDI_MIN } from '@common/midiViewLayout';
+import { midiToY, PIANO_MIDI_MAX, PIANO_MIDI_MIN, quantizeStartTickToGrid } from '@common/midiViewLayout';
 import type { MidiNoteEvent } from '@common/types';
 
 /** Vertical zoom stops: 50% … 200% → row pixels. 100% = 24px. */
@@ -17,6 +17,26 @@ export function notePlacementSnapBars(moveSnapBars: number, sixteenthBars: numbe
   }
   const fine = sixteenthBars > 0 ? sixteenthBars : moveSnapBars;
   return Math.min(moveSnapBars, fine);
+}
+
+/** Move snap matches the arrangement: grid off (`snapBars <= 0`) or Alt leaves the raw tick. */
+export function snapMoveStartTick(
+  rawTick: number,
+  snapBars: number,
+  beatsPerBar: number,
+  alt = false
+): number {
+  if (alt || !(snapBars > 0)) {
+    return rawTick;
+  }
+  return quantizeStartTickToGrid(rawTick, snapBars, beatsPerBar);
+}
+
+export function duplicateNoteStartTick(
+  note: Pick<MidiNoteEvent, 'startTick' | 'durationTicks'>,
+  maxStartTick: number
+): number {
+  return Math.min(maxStartTick, Math.max(0, note.startTick + note.durationTicks));
 }
 
 export type VerticalZoomPct = (typeof VERTICAL_ZOOM_PCTS)[number];
