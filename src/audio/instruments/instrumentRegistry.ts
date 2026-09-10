@@ -53,6 +53,8 @@ const LEGACY_INSTRUMENT_IDS = [
   'fallback_vocals',
   'fallback_fx',
   'fallback_generic',
+  'fx_pad',
+  'fx_riser',
   'vinylKit',
   'dustyDrums',
   'lofiBreakbeat',
@@ -332,6 +334,22 @@ const gmLibraryDefinitions: InstrumentDefinition[] = GM_LIBRARY_INSTRUMENTS.map(
 
 const LEGACY_INSTRUMENT_DEFINITIONS: Partial<Record<LegacyInstrumentId, InstrumentDefinition>> = {
   rhodes: { id: 'rhodes', name: 'Rhodes', type: 'soundfont', category: 'piano', programNumber: 4 },
+  vinylKit: { id: 'vinylKit', name: 'Vinyl Kit', type: 'soundfont', category: 'drums', programNumber: 0, isPercussion: true },
+  dustyDrums: { id: 'dustyDrums', name: 'Dusty Drums', type: 'soundfont', category: 'drums', programNumber: 0, isPercussion: true },
+  lofiBreakbeat: { id: 'lofiBreakbeat', name: 'Lo-Fi Breakbeat', type: 'soundfont', category: 'drums', programNumber: 0, isPercussion: true },
+  warmPad: { id: 'warmPad', name: 'Warm Pad', type: 'soundfont', category: 'pads', programNumber: 89 },
+  analogPad: { id: 'analogPad', name: 'Analog Pad', type: 'soundfont', category: 'pads', programNumber: 88 },
+  tapePad: { id: 'tapePad', name: 'Tape Pad', type: 'soundfont', category: 'pads', programNumber: 89 },
+  fx_pad: { id: 'fx_pad', name: 'FX Pad', type: 'soundfont', category: 'pads', programNumber: 89 },
+  fx_riser: { id: 'fx_riser', name: 'FX Riser', type: 'soundfont', category: 'pads', programNumber: 89 },
+  fallback_fx: { id: 'fallback_fx', name: 'FX Pad', type: 'soundfont', category: 'pads', programNumber: 89 },
+  fallback_pad: { id: 'fallback_pad', name: 'Pad', type: 'soundfont', category: 'pads', programNumber: 88 },
+  vinylNoise: { id: 'vinylNoise', name: 'Vinyl Noise', type: 'soundfont', category: 'ambient', programNumber: 97 },
+  tapeHiss: { id: 'tapeHiss', name: 'Tape Hiss', type: 'soundfont', category: 'ambient', programNumber: 97 },
+  rainAmbience: { id: 'rainAmbience', name: 'Rain Ambience', type: 'soundfont', category: 'ambient', programNumber: 97 },
+  jazzGuitar: { id: 'jazzGuitar', name: 'Jazz Guitar', type: 'soundfont', category: 'guitar', programNumber: 26 },
+  lofiBell: { id: 'lofiBell', name: 'Lo-Fi Bell', type: 'soundfont', category: 'leads', programNumber: 98 },
+  softLead: { id: 'softLead', name: 'Soft Lead', type: 'soundfont', category: 'leads', programNumber: 80 },
   detunedPiano: { id: 'detunedPiano', name: 'Detuned Piano', type: 'soundfont', category: 'piano', programNumber: 1 },
   feltPiano: { id: 'feltPiano', name: 'Felt Piano', type: 'soundfont', category: 'piano', programNumber: 0 },
   grandPiano: { id: 'grandPiano', name: 'Grand Piano', type: 'soundfont', category: 'piano', programNumber: 0 },
@@ -399,7 +417,7 @@ const LEGACY_INSTRUMENT_DEFINITIONS: Partial<Record<LegacyInstrumentId, Instrume
   tanpura: { id: 'tanpura', name: 'Tanpura Drone', type: 'soundfont', category: 'ambient', programNumber: 97 },
   synth_poly: { id: 'synth_poly', name: 'Poly Synth', type: 'soundfont', category: 'synth', programNumber: 80 },
   ambient_space: { id: 'ambient_space', name: 'Space Ambient', type: 'soundfont', category: 'ambient', programNumber: 99 },
-  fx_noise: { id: 'fx_noise', name: 'Noise FX', type: 'soundfont', category: 'fx', programNumber: 126 }
+  fx_noise: { id: 'fx_noise', name: 'Noise FX', type: 'soundfont', category: 'fx', programNumber: 99 }
 };
 
 export const instrumentRegistry: Record<string, InstrumentDefinition> = {
