@@ -1,9 +1,9 @@
 import { defaultInstrumentForTrackType } from '../common/audio';
-import { defaultTrackDisplayName } from '../common/trackDisplay';
+import { defaultTrackDisplayName, isKnownTrackType } from '../common/trackDisplay';
 import { getClipLength, getClipStartBar } from '../common/project';
 import { getTrackClips } from '../common/tracks';
-import type { Clip, MusicProject, Track, TrackRole } from '../common/types';
-import { isCounterMelodyTrack, resolvedTrackRole, tracksMatchingRole } from './notes';
+import type { Clip, MusicProject, Track, TrackRole, TrackType } from '../common/types';
+import { isBassTrackType, isCounterMelodyTrack, resolvedTrackRole, tracksMatchingRole } from './notes';
 import { resolveScopeBarRange, resolveScopeTracks, sectionBarRange } from './scope';
 import type {
   BarRange,
@@ -111,7 +111,12 @@ function compileChange(
     ? (change.barRange ?? onlyBars ?? proposal.scope.barRange ?? chorusRange ?? scopeRange)
     : change.kind === 'changeHarmony'
       ? (chorusRange ?? onlyBars ?? counterRange ?? change.barRange ?? scopeRange)
-      : (change.barRange ?? onlyBars ?? scopeRange);
+      : change.kind === 'generatePattern'
+        ? (change.barRange
+          ?? (change.sectionType ? sectionBarRange(project, change.sectionType) : undefined)
+          ?? onlyBars
+          ?? scopeRange)
+        : (change.barRange ?? onlyBars ?? scopeRange);
 
   switch (change.kind) {
     case 'changeHarmony': {
@@ -332,7 +337,7 @@ function compileAddTrack(change: MusicalChangeSpec): MusicalMutation[] {
     name: change.trackName?.trim() || defaultTrackDisplayName(trackType),
     trackType,
     ...(change.instrumentId ? { instrumentId: change.instrumentId } : {}),
-    role: patternRoleToTrackRole(change.role ?? 'accompaniment')
+    role: patternRoleToTrackRole(change.role ?? 'accompaniment', change.trackType)
   }];
 }
 
@@ -371,10 +376,18 @@ function compileGeneratePattern(
   if (!barRange) {
     throw new CompileProposalError('generatePattern requires a bar range.');
   }
-  const patternType: PatternType = change.patternType ?? 'arpeggiated';
+  const createType = change.trackType;
+  if (createType && !isKnownTrackType(createType)) {
+    throw new CompileProposalError(`generatePattern requires a valid trackType, not ${createType}.`);
+  }
+  const bassHost = isBassTrackType(createType)
+    || (change.targetMode === 'reuse' && isBassTrackType(project.tracks.find((track) => track.id === change.trackId)?.type))
+    || (change.targetMode === 'reuse' && isBassTrackType(createType));
+  const patternType: PatternType = change.patternType
+    ?? (bassHost ? 'rhythmic' : 'arpeggiated');
   const subdivision: PatternSubdivision = change.subdivision
     ?? (change.density === 'busier' ? '16th' : change.density === 'sparser' ? 'quarter' : defaultSubdivision(patternType));
-  const octave = typeof change.octave === 'number' ? change.octave : 4;
+  const octave = typeof change.octave === 'number' ? change.octave : (bassHost ? 3 : 4);
   const role: PatternRole = change.role ?? 'accompaniment';
   const existing = resolvePatternReuseTarget(project, change);
   if (existing) {
@@ -391,6 +404,9 @@ function compileGeneratePattern(
   if (!change.trackType) {
     throw new CompileProposalError('generatePattern create requires trackType.');
   }
+  if (!isKnownTrackType(change.trackType)) {
+    throw new CompileProposalError(`generatePattern create requires a valid trackType, not ${change.trackType}.`);
+  }
   const trackType = change.trackType;
   const name = defaultTrackDisplayName(trackType);
   const trackId = `tr-pat-${trackType}-${barRange.startBar}-${barRange.endBar}`;
@@ -401,7 +417,7 @@ function compileGeneratePattern(
       name,
       trackType,
       instrumentId: defaultInstrumentForTrackType(trackType),
-      role: patternRoleToTrackRole(role)
+      role: patternRoleToTrackRole(role, trackType)
     },
     barRange,
     patternType,
@@ -415,7 +431,10 @@ function defaultSubdivision(patternType: PatternType): PatternSubdivision {
   return patternType === 'block' ? 'quarter' : '8th';
 }
 
-function patternRoleToTrackRole(role: PatternRole): TrackRole {
+function patternRoleToTrackRole(role: PatternRole, trackType?: TrackType): TrackRole {
+  if (isBassTrackType(trackType)) {
+    return 'bass';
+  }
   return role === 'rhythm' ? 'rhythm' : 'harmony';
 }
 
