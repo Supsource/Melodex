@@ -22,7 +22,7 @@ import {
 } from './audioContext';
 import { soundfontEngine, type SoundfontEngineInstrument } from './soundfontEngine';
 import { tryCreateSampledInstrument } from './sampledInstrumentEngine';
-import { inferSoundBankId, parseRendererId } from './soundBanks';
+import { inferSoundBankId, parseRendererId, soundfontExportRendererId } from './soundBanks';
 
 const CATEGORY_PROGRAMS: Record<
   InstrumentCategory,
@@ -41,7 +41,7 @@ const CATEGORY_PROGRAMS: Record<
   leads: { programNumber: 80 },
   plucks: { programNumber: 8 },
   ambient: { programNumber: 88 },
-  fx: { programNumber: 96 },
+  fx: { programNumber: 89 },
   drums: { programNumber: 0, isPercussion: true },
   percussion: { programNumber: 0, isPercussion: true }
 };
@@ -57,6 +57,87 @@ export interface SynthesizedVoice extends ManagedInstrument {
   channel: number;
   programNumber: number;
   isPercussion: boolean;
+  /** True when this voice replaced a failed SoundFont/worklet path. */
+  soundfontFallback?: boolean;
+}
+
+export function isSoundfontFallbackVoice(
+  instrument: ManagedInstrument | SynthesizedVoice
+): boolean {
+  return 'kind' in instrument && instrument.kind === 'synthesized' && Boolean(instrument.soundfontFallback);
+}
+
+export interface SoundfontPatch {
+  programNumber: number;
+  isPercussion: boolean;
+  soundBankId: string;
+  category: InstrumentCategory;
+}
+
+/**
+ * True when a track cannot use the SoundFont export host.
+ * Neural/sampled/synth renderer tags are playback selectors; export is MIDI via GM.
+ */
+export function isExplicitNonSoundfontInstrument(instrumentId: string, rendererId?: string): boolean {
+  const renderer = parseRendererId(rendererId);
+  if (renderer?.kind === 'sampled' || renderer?.kind === 'synth' || renderer?.kind === 'neural') {
+    return false;
+  }
+  const normalizedId = instrumentId.toLowerCase();
+  const isToneFamily = isIndianInstrument(normalizedId) || isElectronicInstrument(normalizedId);
+  if (!isToneFamily) {
+    return false;
+  }
+  // Registry GM patches (Rhodes, 808Bass, warmPad, …) export through the SoundFont host.
+  if (getInstrumentDefinition(instrumentId) ?? getInstrumentDefinition(normalizedId)) {
+    return false;
+  }
+  return true;
+}
+
+function isGmEffectsProgram(program: number): boolean {
+  return (program >= 96 && program <= 103) || (program >= 120 && program <= 127);
+}
+
+function prefersMusicalPadProgram(instrumentId: string, category: InstrumentCategory): boolean {
+  return category === 'pads' || category === 'ambient' || /pad/i.test(instrumentId);
+}
+
+export function resolveSoundfontPatch(
+  instrumentId: string,
+  request?: InstrumentRequest,
+  availableBankIds?: Set<string>
+): SoundfontPatch {
+  const resolved = resolveInstrumentCategory(instrumentId, request?.trackType);
+  const exportRendererId = soundfontExportRendererId(request?.rendererId);
+  const renderer = parseRendererId(exportRendererId);
+  const requestedProgram = request?.gmProgram;
+  const ignoreStaleEffectsProgram =
+    typeof requestedProgram === 'number' &&
+    prefersMusicalPadProgram(instrumentId, resolved.category) &&
+    isGmEffectsProgram(requestedProgram) &&
+    !isGmEffectsProgram(resolved.programNumber);
+  const programNumber =
+    renderer?.kind === 'sf3' && typeof renderer.program === 'number'
+      ? renderer.program
+      : resolved.isPercussion
+        ? GM_DRUM_CHANNEL_ENTRY.gmProgram
+        : resolveSf3MelodicProgram(
+            ignoreStaleEffectsProgram ? resolved.programNumber : (requestedProgram ?? resolved.programNumber)
+          );
+
+  const soundBankId = inferSoundBankId({
+    ...(exportRendererId ? { rendererId: exportRendererId } : {}),
+    ...(request?.trackType ? { trackType: request.trackType } : {}),
+    ...(availableBankIds ? { availableBankIds } : {})
+  });
+
+  return {
+    programNumber,
+    isPercussion: resolved.isPercussion,
+    soundBankId,
+    category: resolved.category
+  };
 }
 
 export interface InstrumentRequest {
@@ -412,7 +493,9 @@ function createFallbackSynth(
     channel,
     programNumber: resolved.programNumber,
     isPercussion,
-    synth
+    synth,
+    context: synthContext as AnyWorkletCapableContext,
+    soundfontFallback: true
   };
 
   console.info(`[InstrumentManager] Fallback synth created`, { instrumentId, category, channel });
@@ -456,6 +539,7 @@ class InstrumentManager {
         channel,
         programNumber: resolved.programNumber,
         isPercussion: resolved.isPercussion,
+        context: context as AnyWorkletCapableContext,
         synth: sampled
       };
       this.synthesizedVoices.set(cacheKey, voice);
@@ -487,7 +571,8 @@ class InstrumentManager {
 
     const normalizedId = instrumentId.toLowerCase();
 
-    if (isIndianInstrument(normalizedId)) {
+    // Native OfflineAudioContext cannot connect Tone nodes (cross-context DOMException).
+    if (!isOffline && isIndianInstrument(normalizedId)) {
       console.info(`[InstrumentManager] Resolving instrument "${instrumentId}" → INDIAN SYNTH (explicit)`, {
         instrumentId,
         normalizedId,
@@ -504,6 +589,7 @@ class InstrumentManager {
           channel,
           programNumber: resolved.programNumber,
           isPercussion: resolved.isPercussion,
+          context: context as AnyWorkletCapableContext,
           synth
         };
         this.synthesizedVoices.set(cacheKey, voice);
@@ -512,7 +598,7 @@ class InstrumentManager {
       }
     }
 
-    if (isElectronicInstrument(normalizedId)) {
+    if (!isOffline && isElectronicInstrument(normalizedId)) {
       console.info(`[InstrumentManager] Resolving instrument "${instrumentId}" → ELECTRONIC SYNTH (explicit)`, {
         instrumentId,
         normalizedId,
@@ -529,6 +615,7 @@ class InstrumentManager {
           channel,
           programNumber: resolved.programNumber,
           isPercussion: resolved.isPercussion,
+          context: context as AnyWorkletCapableContext,
           synth
         };
         this.synthesizedVoices.set(cacheKey, voice);
@@ -537,12 +624,15 @@ class InstrumentManager {
       }
     }
 
-    const soundfontProgramNumber =
-      renderer?.kind === 'sf3' && typeof renderer.program === 'number'
-        ? renderer.program
-        : resolved.isPercussion
-          ? GM_DRUM_CHANNEL_ENTRY.gmProgram
-          : resolveSf3MelodicProgram(request?.gmProgram ?? resolved.programNumber);
+    let availableBanks: Set<string> | undefined;
+    try {
+      availableBanks = new Set(await soundfontEngine.getAvailableBankIds(context));
+    } catch {
+      availableBanks = undefined;
+    }
+    const patch = resolveSoundfontPatch(instrumentId, request, availableBanks);
+    const soundfontProgramNumber = patch.programNumber;
+    const soundBankId = patch.soundBankId;
 
     if (resolved.isPercussion && resolved.programNumber !== GM_DRUM_CHANNEL_ENTRY.gmProgram) {
       if (import.meta.env?.DEV) {
@@ -553,18 +643,6 @@ class InstrumentManager {
         });
       }
     }
-
-    let availableBanks: Set<string> | undefined;
-    try {
-      availableBanks = new Set(await soundfontEngine.getAvailableBankIds());
-    } catch {
-      availableBanks = undefined;
-    }
-    const soundBankId = inferSoundBankId({
-      ...(request?.rendererId ? { rendererId: request.rendererId } : {}),
-      ...(request?.trackType ? { trackType: request.trackType } : {}),
-      ...(availableBanks ? { availableBankIds: availableBanks } : {})
-    });
 
     console.info(`[InstrumentManager] Resolving instrument "${instrumentId}" → SOUNDFONT`, {
       instrumentId,
