@@ -107,7 +107,7 @@ export function createMasterBus(context?: BaseAudioContext): MasterBus {
   vibeSum.gain.value = 1;
 
   const ceiling = audioContext.createWaveShaper();
-  ceiling.oversample = 'none';
+  ceiling.oversample = '2x';
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   // Safety net only — peaks should already be below this after the limiter.
   ceiling.curve = createSoftClipCurve(2048, 0.97) as any;
@@ -175,6 +175,7 @@ export function createMasterBus(context?: BaseAudioContext): MasterBus {
 }
 
 let masterBusInstance: MasterBus | null = null;
+let masterOutputWired = false;
 
 /** Push live (HMR) buses onto the same headroom so peaks stop slamming the clipper. */
 export function applyMasterHeadroom(bus: MasterBus): void {
@@ -194,7 +195,7 @@ export function applyMasterHeadroom(bus: MasterBus): void {
     bus.softClipper.oversample = 'none';
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     bus.softClipper.curve = createLinearGuardCurve(256) as any;
-    bus.ceiling.oversample = 'none';
+    bus.ceiling.oversample = '2x';
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     bus.ceiling.curve = createSoftClipCurve(2048, 0.97) as any;
   } catch {
@@ -206,8 +207,8 @@ export function getMasterBus(context?: AudioContext): MasterBus {
   if (!masterBusInstance || !masterBusInstance.ceiling) {
     masterBusInstance?.dispose();
     masterBusInstance = createMasterBus(context);
+    applyMasterHeadroom(masterBusInstance);
   }
-  applyMasterHeadroom(masterBusInstance);
   return masterBusInstance;
 }
 
@@ -216,6 +217,7 @@ export function disposeMasterBus(): void {
     masterBusInstance.dispose();
     masterBusInstance = null;
   }
+  masterOutputWired = false;
 }
 
 export function applyMasterVibe(bus: MasterBus, context: BaseAudioContext, vibe: VibeIrId, wet: number): void {
@@ -243,14 +245,12 @@ export function applyMasterVibe(bus: MasterBus, context: BaseAudioContext, vibe:
 }
 
 export function ensureMasterOutput(bus: MasterBus = getMasterBus()): void {
-  const ctx = getNativeAudioContext();
-  try {
-    bus.ceiling.disconnect();
-  } catch {
-    /* not connected */
+  // createMasterBus already connects ceiling → destination + meterTap.
+  // Disconnect/reconnect while live clicks the DAC and can double-route.
+  if (masterOutputWired && (!masterBusInstance || masterBusInstance === bus)) {
+    return;
   }
-  bus.ceiling.connect(ctx.destination);
-  bus.ceiling.connect(bus.meterTap);
+  masterOutputWired = true;
 }
 
 export function applyProjectMasterReference(bus: MasterBus, context: BaseAudioContext, project: MusicProject): void {
