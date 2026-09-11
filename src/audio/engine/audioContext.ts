@@ -15,8 +15,8 @@ export interface AudioClockInfo {
   lookAheadMs: number | null;
 }
 
-/** ~21 ms preferred output buffer. Numeric hint beats 'playback' (huge) and 'interactive' (underruns). */
-const ENGINE_LATENCY_HINT_SECONDS = 0.021;
+/** ~50 ms preferred output buffer. Numeric hint beats 'playback' (huge) and 'interactive' (underruns). */
+export const ENGINE_LATENCY_HINT_SECONDS = 0.05;
 /** How far ahead Tone schedules Transport callbacks. 50 ms was too tight once playhead UI is busy. */
 const TONE_LOOKAHEAD_SECONDS = 0.1;
 const TONE_UPDATE_INTERVAL_SECONDS = 0.05;
