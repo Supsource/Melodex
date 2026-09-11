@@ -58,7 +58,11 @@ export function connectTrackSends(voice: TrackVoice, sends: Array<{ busId: strin
   const context = getNativeAudioContext();
   const map = voice.sendGains ?? new Map();
   voice.sendGains = map;
-  for (const [id, gain] of map) {
+  const wanted = new Set((sends ?? []).map((send) => send.busId));
+  for (const [id, gain] of [...map.entries()]) {
+    if (wanted.has(id)) {
+      continue;
+    }
     try {
       gain.disconnect();
     } catch {
@@ -69,8 +73,14 @@ export function connectTrackSends(voice: TrackVoice, sends: Array<{ busId: strin
   for (const send of sends ?? []) {
     const aux = buses.get(send.busId);
     if (!aux) continue;
+    const level = Math.max(0, Math.min(1, send.level));
+    const existing = map.get(send.busId);
+    if (existing) {
+      existing.gain.value = level;
+      continue;
+    }
     const g = context.createGain();
-    g.gain.value = Math.max(0, Math.min(1, send.level));
+    g.gain.value = level;
     voice.voiceGain.connect(g);
     g.connect(aux.input);
     map.set(send.busId, g);
