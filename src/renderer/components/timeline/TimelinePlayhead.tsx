@@ -1,5 +1,6 @@
 import { memo, useEffect, useRef } from 'react';
 
+import { clipLocalPlayheadBar, type TimelineClipPick } from '@common/midiSchedule';
 import type { MusicProject } from '@common/types';
 
 import { audioEngine } from '@/services/audioEngine';
@@ -68,6 +69,67 @@ export const TimelinePlayhead = memo(function TimelinePlayhead({
         boxShadow: '0 0 8px rgba(255,255,255,0.35)',
         borderRadius: 0
       }}
+    />
+  );
+});
+
+/** Clip-local playhead. Moves with transform + RAF; does not setState. */
+export const ClipLocalPlayhead = memo(function ClipLocalPlayhead({
+  clip,
+  clipId,
+  clipLen,
+  pixelsPerBar,
+  isPlaying,
+  clipPreviewClipId
+}: {
+  clip: TimelineClipPick;
+  clipId: string;
+  clipLen: number;
+  pixelsPerBar: number;
+  isPlaying: boolean;
+  clipPreviewClipId: string | null;
+}) {
+  const playheadRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const element = playheadRef.current;
+    if (!element) {
+      return;
+    }
+
+    const apply = (bars: number) => {
+      const local = clipLocalPlayheadBar(clip, bars, isPlaying, clipPreviewClipId, clipId);
+      if (local == null) {
+        element.style.display = 'none';
+        return;
+      }
+      const x = Math.min(Math.max(0, local), clipLen) * pixelsPerBar;
+      element.style.display = 'block';
+      element.style.transform = `translateX(${x}px)`;
+    };
+
+    const live = isPlaying || clipPreviewClipId === clipId;
+    apply(live ? audioEngine.getPlayheadBars() : 0);
+
+    if (!live) {
+      return;
+    }
+
+    let frameId = 0;
+    const tick = () => {
+      apply(audioEngine.getPlayheadBars());
+      frameId = window.requestAnimationFrame(tick);
+    };
+    frameId = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(frameId);
+  }, [clip, clipId, clipLen, clipPreviewClipId, isPlaying, pixelsPerBar]);
+
+  return (
+    <div
+      ref={playheadRef}
+      className="pointer-events-none absolute top-0 bottom-0 z-[6] w-px bg-white/90 will-change-transform"
+      style={{ display: 'none', left: 0 }}
+      aria-hidden
     />
   );
 });
