@@ -1,11 +1,12 @@
 import { barsToTransportTime, beatsPerBarFromProject, getAudibleTracks } from './audioRender';
 import { attackReleaseBarsInClipWindow, shouldScheduleClip } from './midiSchedule';
 import { filterValidNotes } from './midiViewLayout';
+import { isLegacyStemAudioTrack, trackHasAudioClips } from './playback';
 import { resolveClipNotes } from './patterns';
 import { getProjectContentEndBar0 } from './project';
 import { musicalBarsToSeconds } from './timeCoordinates';
 import { getTrackClips } from './tracks';
-import type { MidiNoteEvent, MusicProject, Track } from './types';
+import type { MidiNoteEvent, MusicProject } from './types';
 
 export interface RenderNoteEvent {
   trackId: string;
@@ -27,14 +28,6 @@ export interface RenderSchedule {
   contentEndBar0: number;
   contentDurationSeconds: number;
   notes: RenderNoteEvent[];
-}
-
-function trackHasAudioClips(track: Track): boolean {
-  return getTrackClips(track).some((clip) => clip.kind === 'audio' && Boolean(clip.audioSource));
-}
-
-function isLegacyStemAudioTrack(track: Track): boolean {
-  return Boolean(track.source) && !trackHasAudioClips(track);
 }
 
 /**
