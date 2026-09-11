@@ -29,6 +29,7 @@
     "content:build-midi-core": "vite-node scripts/build-midi-core-pack.ts --out content/midi-core/v1",
     "content:build-midi-core:fixture": "vite-node scripts/build-midi-core-pack.ts --fixture --out tests/fixtures/midi-core",
     "content:upload-midi-core": "vite-node scripts/upload-midi-core-pack.ts",
+    "icons:generate": "vite-node scripts/generate-app-icons.ts",
     "package": "npm run build && electron-builder",
     "package:mac": "npm run build && electron-builder --mac",
     "package:win": "npm run build && electron-builder --win",
@@ -64,7 +65,7 @@
         "to": "sidecars"
       },
       {
-        "from": "assets/images/Logo.png",
+        "from": "assets/app-icon/icon.png",
         "to": "assets/icon.png"
       }
     ],
@@ -74,21 +75,21 @@
     ],
     "mac": {
       "category": "public.app-category.music",
-      "icon": "build/icon.icns",
+      "icon": "assets/app-icon/icon.icns",
       "target": [
         "dmg",
         "zip"
       ]
     },
     "win": {
-      "icon": "build/icon.png",
+      "icon": "assets/app-icon/icon.ico",
       "target": [
         "nsis"
       ]
     },
     "linux": {
       "category": "AudioVideo",
-      "icon": "build/icon.png",
+      "icon": "assets/app-icon/icon.png",
       "target": [
         "AppImage"
       ]
