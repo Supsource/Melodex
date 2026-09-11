@@ -1,10 +1,23 @@
 import { SoundBankLoader, SpessaSynthProcessor } from 'spessasynth_core';
+import {
+  MIDI_CHANNEL_PAIRS,
+  bindScratchSplitTargets,
+  measureOutputFrameLength,
+  mixSplitPairsToStereo,
+  readSoundfontMixerParams,
+  soundfontMixerParameterDescriptors,
+  zeroAvailableOutputChannels
+} from './workletOutputFill.js';
+import { armMidiTimeline, sortMidiTimeline } from './soundfontMidiTimeline.js';
 
 const PROCESSOR_NAME = 'melodex-soundfont-processor';
 const IMMEDIATE_EVENT_EPSILON_SECONDS = 1 / 1024;
-const MIDI_CHANNEL_PAIRS = 16;
 
 class MelodexSoundfontProcessor extends AudioWorkletProcessor {
+  static get parameterDescriptors() {
+    return soundfontMixerParameterDescriptors();
+  }
+
   constructor(options) {
     super();
 
@@ -18,9 +31,18 @@ class MelodexSoundfontProcessor extends AudioWorkletProcessor {
     });
     this.eventOrder = 0;
     this.scheduledEvents = [];
+    /** @type {import('./soundfontMidiTimeline.js').SoundfontMidiTimelineEvent[]} */
+    this.midiTimeline = [];
 
     /** @type {Float32Array[][]} */
     this.splitPairs = [];
+    /** @type {Float32Array[][]} */
+    this.splitOutPairs = [];
+    this.mixGains = new Float32Array(MIDI_CHANNEL_PAIRS);
+    this.mixPans = new Float32Array(MIDI_CHANNEL_PAIRS);
+    this.mixDucks = new Float32Array(MIDI_CHANNEL_PAIRS);
+    this.mixGains.fill(1);
+    this.mixDucks.fill(1);
     /** @type {Float32Array | null} */
     this.fxScratchL = null;
     /** @type {Float32Array | null} */
@@ -54,6 +76,10 @@ class MelodexSoundfontProcessor extends AudioWorkletProcessor {
       this.fxScratchL = new Float32Array(frameLength);
       this.fxScratchR = new Float32Array(frameLength);
     }
+    while (this.splitOutPairs.length < MIDI_CHANNEL_PAIRS) {
+      const index = this.splitOutPairs.length;
+      this.splitOutPairs.push([this.splitPairs[index][0], this.splitPairs[index][1]]);
+    }
   }
 
   postError(phase, error, requestId) {
@@ -77,7 +103,13 @@ class MelodexSoundfontProcessor extends AudioWorkletProcessor {
     });
   }
 
-  scheduleEvent(time, action) {
+  dropPendingNoteEvents() {
+    this.scheduledEvents = this.scheduledEvents.filter(
+      (event) => event.kind !== 'noteOn' && event.kind !== 'noteOff'
+    );
+  }
+
+  scheduleEvent(time, action, kind = 'other') {
     const scheduledTime = typeof time === 'number' && Number.isFinite(time) ? time : currentTime;
 
     if (scheduledTime <= currentTime + IMMEDIATE_EVENT_EPSILON_SECONDS) {
@@ -85,18 +117,60 @@ class MelodexSoundfontProcessor extends AudioWorkletProcessor {
       return;
     }
 
-    this.scheduledEvents.push({
+    const event = {
       action,
       order: this.eventOrder++,
-      time: scheduledTime
-    });
-    this.scheduledEvents.sort((left, right) => {
-      if (left.time === right.time) {
-        return left.order - right.order;
+      time: scheduledTime,
+      kind
+    };
+    const events = this.scheduledEvents;
+    let lo = 0;
+    let hi = events.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      const other = events[mid];
+      if (other.time < event.time || (other.time === event.time && other.order < event.order)) {
+        lo = mid + 1;
+      } else {
+        hi = mid;
       }
+    }
+    events.splice(lo, 0, event);
+  }
 
-      return left.time - right.time;
-    });
+  armLoadedTimeline(transportSeconds, audioTime) {
+    this.dropPendingNoteEvents();
+    this.synth.stopAllChannels(true);
+    const { immediate, delayed } = armMidiTimeline(this.midiTimeline, transportSeconds, audioTime);
+    for (let i = 0; i < immediate.length; i++) {
+      const event = immediate[i];
+      this.synth.noteOn(event.ch, event.midi, event.vel ?? 100);
+    }
+    for (let i = 0; i < delayed.length; i++) {
+      const event = delayed[i];
+      if (event.on) {
+        const velocity = event.vel ?? 100;
+        const channel = event.ch;
+        const midi = event.midi;
+        this.scheduleEvent(
+          event.time,
+          () => {
+            this.synth.noteOn(channel, midi, velocity);
+          },
+          'noteOn'
+        );
+      } else {
+        const channel = event.ch;
+        const midi = event.midi;
+        this.scheduleEvent(
+          event.time,
+          () => {
+            this.synth.noteOff(channel, midi);
+          },
+          'noteOff'
+        );
+      }
+    }
   }
 
   handleMessage(message) {
@@ -139,16 +213,32 @@ class MelodexSoundfontProcessor extends AudioWorkletProcessor {
         case 'noteOn': {
           this.scheduleEvent(message.time, () => {
             this.synth.noteOn(message.channel, message.midiNote, message.velocity);
-          });
+          }, 'noteOn');
           break;
         }
         case 'noteOff': {
           this.scheduleEvent(message.time, () => {
             this.synth.noteOff(message.channel, message.midiNote);
-          });
+          }, 'noteOff');
+          break;
+        }
+        case 'loadSchedule': {
+          const events = Array.isArray(message.events) ? message.events : [];
+          this.midiTimeline = sortMidiTimeline(events);
+          this.dropPendingNoteEvents();
+          break;
+        }
+        case 'transportStart': {
+          const transportSeconds = Number(message.transportSeconds);
+          const audioTime = Number(message.audioTime);
+          this.armLoadedTimeline(
+            Number.isFinite(transportSeconds) ? transportSeconds : 0,
+            Number.isFinite(audioTime) ? audioTime : currentTime
+          );
           break;
         }
         case 'stopAll': {
+          this.dropPendingNoteEvents();
           this.synth.stopAllChannels(Boolean(message.force));
           break;
         }
@@ -162,7 +252,7 @@ class MelodexSoundfontProcessor extends AudioWorkletProcessor {
 
   /**
    * @param {number} blockStartTime
-   * @param {Float32Array[][]} splitOutPairs 16 x [L,R] views into splitPairs
+   * @param {Float32Array[][]} splitOutPairs 16 x [L,R] scratch views
    * @param {Float32Array} fxL
    * @param {Float32Array} fxR
    */
@@ -198,50 +288,33 @@ class MelodexSoundfontProcessor extends AudioWorkletProcessor {
     }
   }
 
-  process(_inputs, outputs) {
-    const first = outputs[0];
-    const l0 = first?.[0];
-
-    if (!l0) {
+  process(_inputs, outputs, parameters) {
+    // Always write available outputs. Returning before a fill leaves connected
+    // AudioWorklet buffers untouched, which is heard as continuous crackle.
+    const frameLength = measureOutputFrameLength(outputs);
+    if (frameLength <= 0) {
       return true;
     }
 
-    const frameLength = l0.length;
     this.ensureBuffers(frameLength);
-
-    const splitOutPairs = [];
-    for (let i = 0; i < MIDI_CHANNEL_PAIRS; i++) {
-      const pair = this.splitPairs[i];
-      const out = outputs[i];
-      if (!out?.[0] || !out?.[1]) {
-        return true;
-      }
-      const subL = pair[0].subarray(0, frameLength);
-      const subR = pair[1].subarray(0, frameLength);
-      subL.fill(0);
-      subR.fill(0);
-      splitOutPairs.push([subL, subR]);
-    }
-
-    if (splitOutPairs.length !== MIDI_CHANNEL_PAIRS) {
-      return true;
-    }
+    bindScratchSplitTargets(this.splitPairs, this.splitOutPairs, frameLength);
 
     const fxL = this.fxScratchL.subarray(0, frameLength);
     const fxR = this.fxScratchR.subarray(0, frameLength);
     fxL.fill(0);
     fxR.fill(0);
 
-    this.renderPendingEvents(currentTime, splitOutPairs, fxL, fxR);
-
-    for (let i = 0; i < MIDI_CHANNEL_PAIRS; i++) {
-      const out = outputs[i];
-      const src = this.splitPairs[i];
-      if (out?.[0] && out?.[1]) {
-        out[0].set(src[0].subarray(0, frameLength));
-        out[1].set(src[1].subarray(0, frameLength));
-      }
-    }
+    this.renderPendingEvents(currentTime, this.splitOutPairs, fxL, fxR);
+    readSoundfontMixerParams(parameters ?? {}, this.mixGains, this.mixPans, this.mixDucks);
+    zeroAvailableOutputChannels(outputs);
+    mixSplitPairsToStereo(
+      outputs[0],
+      this.splitOutPairs,
+      this.mixGains,
+      this.mixPans,
+      this.mixDucks,
+      frameLength
+    );
 
     return true;
   }
