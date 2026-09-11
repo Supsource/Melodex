@@ -3,8 +3,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { getAudioClockInfo, peekNativeAudioContext } from '../../../audio/engine/audioContext';
 import { formatBbt } from '@common/timeCoordinates';
 import { projectBeatsPerBar } from '@/components/timeline/timelineMath';
+import { usePlayheadDomText } from '@/hooks/usePlayheadDomText';
 import { useAppStore } from '@/hooks/useAppStore';
-import { audioEngine } from '@/services/audioEngine';
 
 function readLatencyLabel(ctx: AudioContext): { text: string; title: string } {
   const info = getAudioClockInfo(ctx);
@@ -32,16 +32,12 @@ export function StatusBar() {
   const currentPlayhead = useAppStore((s) => s.audioState.currentPlayhead);
   const isPlaying = useAppStore((s) => s.audioState.isPlaying);
   const engineMode = useAppStore((s) => s.audioState.engineMode);
-  const [livePlayhead, setLivePlayhead] = useState(currentPlayhead);
   const [sampleRateLabel, setSampleRateLabel] = useState('—');
   const [latencyLabel, setLatencyLabel] = useState('—');
   const [latencyTitle, setLatencyTitle] = useState('Engine audio buffer');
 
   const beatsPerBar = useMemo(() => projectBeatsPerBar(currentProject), [currentProject]);
-
-  useEffect(() => {
-    setLivePlayhead(currentPlayhead);
-  }, [currentPlayhead]);
+  const bbtRef = usePlayheadDomText(isPlaying, currentPlayhead, (bars) => formatBbt(bars, beatsPerBar));
 
   useEffect(() => {
     const sync = () => {
@@ -62,20 +58,7 @@ export function StatusBar() {
     return () => window.clearInterval(id);
   }, [engineMode, isPlaying]);
 
-  useEffect(() => {
-    if (!isPlaying) {
-      return;
-    }
-    let frame = 0;
-    const tick = () => {
-      setLivePlayhead(audioEngine.getPlayheadBars());
-      frame = window.requestAnimationFrame(tick);
-    };
-    frame = window.requestAnimationFrame(tick);
-    return () => window.cancelAnimationFrame(frame);
-  }, [isPlaying]);
-
-  const bbt = formatBbt(isPlaying ? livePlayhead : currentPlayhead, beatsPerBar);
+  const bbt = formatBbt(currentPlayhead, beatsPerBar);
 
   return (
     <footer className="flex h-7 shrink-0 items-center justify-between border-t border-white/[0.07] bg-[#101012] px-3 text-[10px] text-muted-foreground">
@@ -84,7 +67,9 @@ export function StatusBar() {
         title="Bar.beat.tick (musical position)"
       >
         <span className="text-[8px] font-medium uppercase tracking-[0.16em] text-white/35">Bars</span>
-        <span className="text-[11px] tracking-wide text-white/80">{bbt}</span>
+        <span ref={bbtRef} className="text-[11px] tracking-wide text-white/80">
+          {bbt}
+        </span>
       </div>
       <div className="flex shrink-0 items-center gap-3 font-mono tabular-nums">
         <span>{sampleRateLabel}</span>
