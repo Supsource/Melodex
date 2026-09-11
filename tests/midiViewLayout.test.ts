@@ -88,6 +88,20 @@ describe('midiViewLayout', () => {
     expect(kept[0]?.channel).toBe(0);
   });
 
+  it('filterValidNotes rewrites colliding note ids', () => {
+    const kept = filterValidNotes(
+      Array.from({ length: 6 }, (_, i) => ({
+        id: '353245:chords-ai',
+        pitch: 60 + i,
+        startTick: i * 480,
+        durationTicks: 240,
+        velocity: 80,
+        channel: 0
+      }))
+    );
+    expect(new Set(kept.map((n) => n.id)).size).toBe(6);
+  });
+
   it('resolveEditableClipNotes heals ticks and matches the audible count', () => {
     const clip = {
       id: 'clip-heal',
