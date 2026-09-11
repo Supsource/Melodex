@@ -276,11 +276,30 @@ function mapStructure(raw: unknown): ProductionPlan['structure'] {
   });
 }
 
-function ideaBarsFromStructure(structure: ProductionPlan['structure']): number {
-  const total = structure.reduce((s, e) => s + e.bars, 0);
-  if (total <= 0) return 8;
-  if (total <= 16) return Math.max(4, total);
-  return 16;
+/** Matches Tansen `MAX_BARS` in training/generation/tes1.py. */
+export const PRODUCTION_PLAN_MAX_BARS = 64;
+
+/**
+ * Production length from MusicPlan structure (and optional duration), never silently capped at 16.
+ * A 68-bar structure becomes 64 so Tansen's bar index stays in range.
+ */
+export function ideaBarsFromStructure(
+  structure: ProductionPlan['structure'],
+  durationMinutes?: number,
+  tempoBpm?: number,
+): number {
+  const structureTotal = structure.reduce((s, e) => s + Math.max(1, e.bars), 0);
+  let total = structureTotal > 0 ? structureTotal : 8;
+  if (
+    typeof durationMinutes === 'number' &&
+    durationMinutes > 0 &&
+    typeof tempoBpm === 'number' &&
+    tempoBpm > 0
+  ) {
+    const fromDuration = Math.max(1, Math.round((durationMinutes * tempoBpm) / 4));
+    total = Math.max(total, fromDuration);
+  }
+  return Math.min(PRODUCTION_PLAN_MAX_BARS, Math.max(1, total));
 }
 
 /**
@@ -360,7 +379,11 @@ export function buildProductionPlanFromCreateSong(
     mood,
     tempoBpm,
     key,
-    bars: ideaBarsFromStructure(structure),
+    bars: ideaBarsFromStructure(
+      structure,
+      typeof musicPlan?.durationMinutes === 'number' ? musicPlan.durationMinutes : undefined,
+      tempoBpm,
+    ),
     energy,
     structure,
     ...(typeof musicPlan?.durationMinutes === 'number'
