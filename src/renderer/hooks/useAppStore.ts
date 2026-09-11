@@ -3,6 +3,7 @@ import { validateActions, isExplicitNewSongPrompt } from '../../musicEngine/acti
 import { resolveTrackReferenceFromParameters } from '../../musicEngine/trackReference';
 
 import { applyTrackInstrumentSelection, defaultInstrumentForTrackType } from '@common/audio';
+import { PLAN_CATALOG, capProjectTracks, trackCapFor } from '@common/planCatalog';
 import { defaultTrackDisplayName } from '@common/trackDisplay';
 import { syncClipFields } from '@common/clips';
 import { hasPlayableContent } from '@common/playback';
@@ -92,6 +93,11 @@ import { buildProposalCardSummary } from '../../music-ops/proposalSummary';
 import type { EditPreview, MusicalEditProposal } from '../../music-ops/types';
 import { haltProposalPlayback, playProposalPreview, stopProposalPreview } from '../services/proposalPlayback';
 import { buildAiPitchFreezeMap } from '../components/timeline/clipPreviewNotes';
+
+function applyEntitlementTrackCap(previous: MusicProject | null, next: MusicProject): MusicProject {
+  const entitlement = useAppStore.getState().entitlement;
+  return capProjectTracks(previous, next, trackCapFor(entitlement?.planId, entitlement?.maxTracks));
+}
 
 function stripTrackMixerFields(track: Track): Omit<Track, 'volume' | 'pan' | 'muted' | 'solo' | 'color'> {
   const { volume: _v, pan: _p, muted: _m, solo: _s, color: _c, ...rest } = track;
@@ -1549,7 +1555,7 @@ async function executePrompt(
           projectFromPfm = follow.project;
         }
 
-        project = projectFromPfm;
+        project = applyEntitlementTrackCap(snapshot, projectFromPfm);
         await useAppStore.getState().setCurrentProject(project);
         projectHistory.execute(
           snapshotCommand(createHistoryLabelFromPrompt(prompt), snapshot, project),
@@ -1585,7 +1591,10 @@ async function executePrompt(
         statusLine: `PFM unavailable (${pfmResult.fallbackReason ?? 'fallback'}) — using rule composer...`
       });
 
-      const createdProject = createProject(validatedCreateSongAction.parameters, project);
+      const createdProject = applyEntitlementTrackCap(
+        project,
+        createProject(validatedCreateSongAction.parameters, project)
+      );
       createdProject.metadata = {
         ...createdProject.metadata,
         generationSource: 'fallback',
@@ -1603,7 +1612,7 @@ async function executePrompt(
       userPrompt: prompt,
       recordHistory: false
     });
-    const nextProject = execution.project;
+    const nextProject = applyEntitlementTrackCap(snapshot, execution.project);
     console.log('[AppStore] executeAIPlan result:');
     console.log('  PROJECT AFTER AI:', nextProject.name);
     console.log('  TRACK COUNT:', nextProject?.tracks?.length ?? 0);
@@ -1655,8 +1664,15 @@ async function executePrompt(
     };
 
     if (isBillableAiRoute(route.kind)) {
-      const kind = route.kind === 'delegate_llm' ? 'create_song' : route.kind;
-      await withServerGenerationJob(kind, runStudioWork);
+      const userMessage = nextMessages[nextMessages.length - 1];
+      await withServerGenerationJob(
+        {
+          prompt,
+          project: snapshot,
+          idempotencyKey: `ai-turn:${userMessage?.id ?? crypto.randomUUID()}`
+        },
+        runStudioWork
+      );
     } else {
       await runStudioWork();
     }
@@ -1757,7 +1773,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     entitled: false,
     status: 'none',
     currentPeriodEnd: null,
-    cancelAtPeriodEnd: false
+    cancelAtPeriodEnd: false,
+    generationLimit: PLAN_CATALOG.free.generationLimit,
+    editLimit: PLAN_CATALOG.free.editLimit,
+    maxTracks: PLAN_CATALOG.free.maxTracks
   },
   async login() {
     if (!hasElectronBridge()) {
@@ -2211,7 +2230,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           failKeep('stale', 'The project changed.');
           return;
         }
-        const proposed = pendingEdit.proposedProject;
+        const proposed = applyEntitlementTrackCap(before, pendingEdit.proposedProject);
         await get().setCurrentProject(proposed);
         projectHistory.execute(
           snapshotCommand(createHistoryLabelFromPrompt(pendingEdit.prompt), before, proposed),
@@ -2277,7 +2296,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         userPrompt: pending.prompt,
         recordHistory: false,
       });
-      const nextProject = execution.project;
+      const nextProject = applyEntitlementTrackCap(snapshot, execution.project);
       await get().setCurrentProject(nextProject);
       projectHistory.execute(
         snapshotCommand(createHistoryLabelFromPrompt(pending.prompt), snapshot, nextProject),
@@ -2503,7 +2522,8 @@ export const useAppStore = create<AppState>((set, get) => ({
 
     const baseProject = normalizeProjectClips(project) ?? project;
     const nextDraft = updater(baseProject);
-    const updatedProject = normalizeProjectClips(nextDraft) ?? nextDraft;
+    const uncapped = normalizeProjectClips(nextDraft) ?? nextDraft;
+    const updatedProject = applyEntitlementTrackCap(baseProject, uncapped);
     const projectChanged = projectsDifferForPersist(baseProject, updatedProject);
 
     if (!projectChanged) {
@@ -2557,7 +2577,15 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
   async addTrack(request = 'other') {
     const config: AddTrackRequest = typeof request === 'string' ? { type: request } : request;
-    const type = config.type ?? 'other';
+    const entitlement = get().entitlement;
+    const maxTracks = trackCapFor(entitlement?.planId, entitlement?.maxTracks);
+    const currentCount = get().currentProject?.tracks.length ?? 0;
+    if (typeof maxTracks === 'number' && currentCount >= maxTracks) {
+      set({
+        statusLine: `This plan includes ${maxTracks} tracks. Upgrade for more.`
+      });
+      return;
+    }
     const nextTrack = createTrack(config);
 
     if (!get().currentProject) {

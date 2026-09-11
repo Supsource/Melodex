@@ -1274,7 +1274,10 @@ export function registerIpcHandlers(browserWindow: BrowserWindow): void {
           entitled: false,
           status: 'none',
           currentPeriodEnd: null,
-          cancelAtPeriodEnd: false
+          cancelAtPeriodEnd: false,
+          generationLimit: 10,
+          editLimit: 30,
+          maxTracks: 8
         } satisfies EntitlementSnapshot);
       }
     }
@@ -1293,15 +1296,19 @@ export function registerIpcHandlers(browserWindow: BrowserWindow): void {
     IPC_CHANNELS.generationBegin,
     async (
       _event,
-      input: { kind?: string; provider?: string; idempotencyKey?: string }
+      input: { prompt?: string; trackTypes?: string[]; provider?: string; idempotencyKey?: string; kind?: string }
     ): Promise<ControlPlaneResult<GenerationJobStart>> => {
-      const kind = typeof input?.kind === 'string' && input.kind.trim().length > 0 ? input.kind.trim() : 'create_song';
+      const prompt = typeof input?.prompt === 'string' ? input.prompt : '';
+      const trackTypes = Array.isArray(input?.trackTypes)
+        ? input.trackTypes.filter((value): value is string => typeof value === 'string')
+        : [];
       const idempotencyKey =
         typeof input?.idempotencyKey === 'string' && input.idempotencyKey.trim().length > 0
           ? input.idempotencyKey.trim()
           : crypto.randomUUID();
       const result = await beginGenerationJob({
-        kind,
+        prompt,
+        trackTypes,
         provider: typeof input?.provider === 'string' ? input.provider : 'local',
         idempotencyKey
       });

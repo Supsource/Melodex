@@ -7,7 +7,7 @@ import { PricingSection } from "@/components/ui/pricing-section";
 export const metadata: Metadata = {
   title: "Pricing — Melodex Studio",
   description:
-    "Hobby, Creator, and Label plans. Pick how much you want to generate, edit, and ship.",
+    "Free, Hobby, Creator, and Label. The studio is free forever. Pay only for AI.",
 };
 
 export default function PricingPage() {

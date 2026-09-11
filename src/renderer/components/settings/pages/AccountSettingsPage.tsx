@@ -1,6 +1,7 @@
 import { LogOut } from 'lucide-react';
 
 import type { EntitlementSnapshot } from '@common/types';
+import { PLAN_CATALOG, formatMeterFraction, usageMeterView } from '@common/planCatalog';
 import { Button } from '@/components/ui/button';
 import { SettingsRow, SettingsSection } from '../SettingsSection';
 
@@ -19,6 +20,8 @@ export function AccountSettingsPage({
   onSignOut,
   onManageBilling
 }: AccountSettingsPageProps) {
+  const meters = usageMeterView(entitlement);
+
   return (
     <>
       <SettingsSection overline="Account" title="Identity">
@@ -42,17 +45,24 @@ export function AccountSettingsPage({
       <div className="mt-8">
         <SettingsSection overline="Plan" title="Subscription">
           <SettingsRow label="Plan">
-            <span className="text-[12px] capitalize text-white/80">{entitlement?.planId ?? 'free'}</span>
+            <span className="text-[12px] capitalize text-white/80">
+              {PLAN_CATALOG[entitlement?.planId ?? 'free']?.label ?? entitlement?.planId ?? 'Free'}
+            </span>
           </SettingsRow>
           <SettingsRow label="Status">
             <span className="text-[12px] text-white/70">{entitlement?.status ?? 'none'}</span>
           </SettingsRow>
-          <SettingsRow label="Entitled">
-            <span className="text-[12px] text-white/70">{entitlement?.entitled ? 'yes' : 'no'}</span>
+          <SettingsRow label="Studio">
+            <span className="text-[12px] text-white/70">Always included</span>
           </SettingsRow>
-          <SettingsRow label="Credits">
+          <SettingsRow label="Generations">
             <span className="text-[12px] text-white/70">
-              {typeof entitlement?.creditsAvailable === 'number' ? entitlement.creditsAvailable : '—'}
+              {formatMeterFraction(meters.generationsRemaining, meters.generationLimit)}
+            </span>
+          </SettingsRow>
+          <SettingsRow label="Edits">
+            <span className="text-[12px] text-white/70">
+              {formatMeterFraction(meters.editsRemaining, meters.editLimit)}
             </span>
           </SettingsRow>
           <SettingsRow label="Period ends">

@@ -1,4 +1,4 @@
-import type { PlanId } from "./plans";
+import { PLAN_CATALOG, type PlanId } from "./plans";
 
 export const BILLING_STATUSES = [
   "none",
@@ -20,6 +20,15 @@ export type EntitlementSnapshot = {
   monthlyCredits?: number;
   creditsAvailable?: number;
   creditsReserved?: number;
+  generationLimit?: number;
+  editLimit?: number;
+  maxTracks?: number | null;
+  generationsUsed?: number;
+  generationsRemaining?: number;
+  generationsReserved?: number;
+  editsUsed?: number;
+  editsRemaining?: number;
+  editsReserved?: number;
 };
 
 export const FREE_ENTITLEMENT: EntitlementSnapshot = {
@@ -28,6 +37,9 @@ export const FREE_ENTITLEMENT: EntitlementSnapshot = {
   status: "none",
   currentPeriodEnd: null,
   cancelAtPeriodEnd: false,
+  generationLimit: PLAN_CATALOG.free.generationLimit,
+  editLimit: PLAN_CATALOG.free.editLimit,
+  maxTracks: PLAN_CATALOG.free.maxTracks,
 };
 
 export type DodoSubscriptionStatus =
@@ -57,9 +69,26 @@ function periodStillOpen(periodEnd: string | null, now: Date): boolean {
   return end > now.getTime();
 }
 
+export function applyCatalogLimits(snapshot: EntitlementSnapshot): EntitlementSnapshot {
+  const plan = PLAN_CATALOG[snapshot.planId] ?? PLAN_CATALOG.free;
+  return {
+    ...snapshot,
+    generationLimit: plan.generationLimit,
+    editLimit: plan.editLimit,
+    maxTracks: plan.maxTracks,
+  };
+}
+
 export function deriveEntitlementSnapshot(
   input: SubscriptionEntitlementInput | null,
   now: Date = new Date()
+): EntitlementSnapshot {
+  return applyCatalogLimits(deriveEntitlementSnapshotUnchecked(input, now));
+}
+
+function deriveEntitlementSnapshotUnchecked(
+  input: SubscriptionEntitlementInput | null,
+  now: Date
 ): EntitlementSnapshot {
   if (!input || !input.planId || input.planId === "free") {
     return { ...FREE_ENTITLEMENT };

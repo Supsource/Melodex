@@ -733,7 +733,10 @@ const fallbackBridge: DesktopBridge = {
         entitled: false,
         status: 'none',
         currentPeriodEnd: null,
-        cancelAtPeriodEnd: false
+        cancelAtPeriodEnd: false,
+        generationLimit: 10,
+        editLimit: 30,
+        maxTracks: 8
       };
     },
     onChanged(_listener: (snapshot: EntitlementSnapshot) => void): () => void {

@@ -8,18 +8,18 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/Supsource/Melodex/backend/internal/billing"
-	"github.com/Supsource/Melodex/backend/internal/credits"
 	"github.com/Supsource/Melodex/backend/internal/domain"
 	"github.com/Supsource/Melodex/backend/internal/generations"
 	"github.com/Supsource/Melodex/backend/internal/store/memory"
+	"github.com/Supsource/Melodex/backend/internal/usage"
 )
 
 func TestGenerationLifecycle(t *testing.T) {
 	db := memory.New()
-	creditSvc := credits.New(db)
+	usageSvc := usage.New(db)
 	products := billing.ProductMap{"pdt_hobby": domain.PlanHobby}
-	bill := billing.New(db, creditSvc, products)
-	svc := generations.New(db, creditSvc, bill, nil)
+	bill := billing.New(db, usageSvc, products)
+	svc := generations.New(db, usageSvc, bill, nil)
 	user := uuid.New()
 	ctx := context.Background()
 	end := time.Now().Add(48 * time.Hour)
@@ -33,14 +33,23 @@ func TestGenerationLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	res, err := svc.Create(ctx, generations.CreateInput{UserID: user, Kind: "create_song", Provider: "local", IdempotencyKey: "idem-1"})
+	res, err := svc.Create(ctx, generations.CreateInput{
+		UserID: user, Provider: "local", IdempotencyKey: "idem-1",
+		Prompt: "Create a chill lo-fi beat at 85 BPM",
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if res.Job.Status != generations.StatusReserved {
 		t.Fatalf("status=%s", res.Job.Status)
 	}
-	again, err := svc.Create(ctx, generations.CreateInput{UserID: user, Provider: "local", IdempotencyKey: "idem-1"})
+	if res.Job.Meter != string(usage.MeterGeneration) {
+		t.Fatalf("meter=%s", res.Job.Meter)
+	}
+	again, err := svc.Create(ctx, generations.CreateInput{
+		UserID: user, Provider: "local", IdempotencyKey: "idem-1",
+		Prompt: "Create a chill lo-fi beat at 85 BPM",
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,14 +66,16 @@ func TestGenerationLifecycle(t *testing.T) {
 	if err := svc.Complete(ctx, user, res.Job.ID); err != nil {
 		t.Fatal(err)
 	}
-	job, _ := svc.Get(ctx, user, res.Job.ID)
-	if job.Status != generations.StatusCompleted {
-		t.Fatalf("%s", job.Status)
-	}
 
-	res2, err := svc.Create(ctx, generations.CreateInput{UserID: user, Provider: "local"})
+	res2, err := svc.Create(ctx, generations.CreateInput{
+		UserID: user, Provider: "local",
+		Prompt: "Make the chorus punchier", TrackTypes: []string{"drums", "bass", "piano"},
+	})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if res2.Job.Meter != string(usage.MeterEdit) {
+		t.Fatalf("expected edit, got %s", res2.Job.Meter)
 	}
 	if err := svc.Fail(ctx, user, res2.Job.ID, "boom"); err != nil {
 		t.Fatal(err)
@@ -72,19 +83,67 @@ func TestGenerationLifecycle(t *testing.T) {
 	if err := svc.Complete(ctx, user, res2.Job.ID); err == nil {
 		t.Fatal("complete after fail")
 	}
-	bal, _ := creditSvc.Balance(ctx, user)
-	if bal.Reserved != 0 {
+	bal, _ := usageSvc.Balance(ctx, user)
+	if bal.GenerationReserved != 0 || bal.EditReserved != 0 {
 		t.Fatalf("reserved leftover %+v", bal)
+	}
+	if bal.GenerationAvailable != 49 {
+		t.Fatalf("generation after one commit %+v", bal)
+	}
+	if bal.EditAvailable != 100 {
+		t.Fatalf("failed edit should not consume %+v", bal)
 	}
 }
 
-func TestNotEntitled(t *testing.T) {
+func TestFreeUserCanCreate(t *testing.T) {
 	db := memory.New()
-	creditSvc := credits.New(db)
-	bill := billing.New(db, creditSvc, nil)
-	svc := generations.New(db, creditSvc, bill, nil)
-	_, err := svc.Create(context.Background(), generations.CreateInput{UserID: uuid.New(), Provider: "local"})
-	if !generations.NotEntitled(err) {
-		t.Fatalf("got %v", err)
+	usageSvc := usage.New(db)
+	bill := billing.New(db, usageSvc, nil)
+	svc := generations.New(db, usageSvc, bill, nil)
+	user := uuid.New()
+	res, err := svc.Create(context.Background(), generations.CreateInput{UserID: user, Provider: "local", Prompt: "Generate a cinematic track"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Job.Meter != string(usage.MeterGeneration) {
+		t.Fatalf("%s", res.Job.Meter)
+	}
+}
+
+func TestClientKindCannotPickMeter(t *testing.T) {
+	db := memory.New()
+	usageSvc := usage.New(db)
+	bill := billing.New(db, usageSvc, nil)
+	svc := generations.New(db, usageSvc, bill, nil)
+	user := uuid.New()
+	res, err := svc.Create(context.Background(), generations.CreateInput{
+		UserID: user, Provider: "local", Kind: "project_edit",
+		Prompt: "Create a chill lo-fi beat at 85 BPM",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Job.Meter != string(usage.MeterGeneration) || res.Job.OperationType != string(usage.OpSongGeneration) {
+		t.Fatalf("client kind leaked %+v", res.Job)
+	}
+}
+
+func TestFailDoesNotWriteUsageEvent(t *testing.T) {
+	db := memory.New()
+	usageSvc := usage.New(db)
+	bill := billing.New(db, usageSvc, nil)
+	svc := generations.New(db, usageSvc, bill, nil)
+	user := uuid.New()
+	ctx := context.Background()
+	res, err := svc.Create(ctx, generations.CreateInput{UserID: user, Provider: "local", Prompt: "Generate a cinematic track"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.Fail(ctx, user, res.Job.ID, "infra"); err != nil {
+		t.Fatal(err)
+	}
+	events, _ := db.ListUsage(ctx, user, 10)
+	if len(events) != 0 {
+		t.Fatalf("fail wrote usage %+v", events)
 	}
 }

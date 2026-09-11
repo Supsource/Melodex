@@ -33,11 +33,17 @@ type SubscriptionRow struct {
 }
 
 type CreditAccount struct {
-	UserID          uuid.UUID
-	Available       int64
-	Reserved        int64
-	LifetimeGranted int64
-	PeriodEnd       *time.Time
+	UserID               uuid.UUID
+	Available            int64
+	Reserved             int64
+	LifetimeGranted      int64
+	PeriodStart          *time.Time
+	PeriodEnd            *time.Time
+	GenerationAvailable  int64
+	GenerationReserved   int64
+	EditAvailable        int64
+	EditReserved         int64
+	PlanIDAtPeriod       string
 }
 
 type CreditTx struct {
@@ -51,6 +57,7 @@ type CreditTx struct {
 	GenerationJobID *uuid.UUID
 	SubscriptionID  *uuid.UUID
 	Reason          string
+	Meter           string
 }
 
 type UsageEvent struct {
@@ -75,6 +82,8 @@ type GenerationJob struct {
 	IdempotencyKey string
 	RequestHash    string
 	ErrorCode      string
+	Meter          string
+	OperationType  string
 	StartedAt      *time.Time
 	FinishedAt     *time.Time
 	CreatedAt      time.Time
@@ -132,4 +141,9 @@ type Store interface {
 	ListProjects(ctx context.Context, owner uuid.UUID) ([]Project, error)
 	UpdateProject(ctx context.Context, p Project) error
 	DeleteProject(ctx context.Context, id uuid.UUID) error
+}
+
+// PeriodSyncer is implemented by the Postgres store and calls sync_ai_usage_period.
+type PeriodSyncer interface {
+	SyncUsagePeriod(ctx context.Context, userID uuid.UUID, planID domain.PlanID, periodStart, periodEnd time.Time, subscriptionID *uuid.UUID, now time.Time) (CreditAccount, error)
 }

@@ -21,11 +21,15 @@ export type ControlRequestResult<T> =
 
 export { parseEntitlementSnapshot, userFacingControlMessage } from './controlPlaneMessages';
 
-function controlFailure(response: Response): ControlRequestResult<never> {
+function controlFailure(response: Response, body: unknown): ControlRequestResult<never> {
   if (response.status === 401 && authorizationHeaderRecord().Authorization) {
     return { ok: false, status: 503, message: userFacingControlMessage(503) };
   }
-  return { ok: false, status: response.status, message: userFacingControlMessage(response.status) };
+  const serverMessage =
+    body && typeof body === 'object' && 'error' in body && typeof (body as { error: unknown }).error === 'string'
+      ? (body as { error: string }).error
+      : undefined;
+  return { ok: false, status: response.status, message: userFacingControlMessage(response.status, serverMessage) };
 }
 
 async function authorizedFetch(path: string, init: RequestInit = {}): Promise<Response> {
@@ -66,7 +70,7 @@ export async function controlGet<T>(path: string): Promise<ControlRequestResult<
     const response = await authorizedFetch(path, { method: 'GET' });
     const body = await readJson(response);
     if (!response.ok) {
-      return controlFailure(response);
+      return controlFailure(response, body);
     }
     return { ok: true, status: response.status, data: body as T };
   } catch {
@@ -94,7 +98,7 @@ export async function controlSend<T>(
     });
     const parsed = await readJson(response);
     if (!response.ok) {
-      return controlFailure(response);
+      return controlFailure(response, parsed);
     }
     return { ok: true, status: response.status, data: parsed as T };
   } catch {
@@ -107,6 +111,25 @@ export async function fetchCreditBalance(): Promise<CreditBalance | null> {
   if (!result.ok) {
     return null;
   }
+  const generationAvailable = result.data?.generationAvailable;
+  const generationReserved = result.data?.generationReserved;
+  const editAvailable = result.data?.editAvailable;
+  const editReserved = result.data?.editReserved;
+  if (
+    typeof generationAvailable === 'number'
+    && typeof generationReserved === 'number'
+    && typeof editAvailable === 'number'
+    && typeof editReserved === 'number'
+  ) {
+    return {
+      available: generationAvailable + editAvailable,
+      reserved: generationReserved + editReserved,
+      generationAvailable,
+      generationReserved,
+      editAvailable,
+      editReserved
+    };
+  }
   const available = result.data?.available;
   const reserved = result.data?.reserved;
   if (typeof available !== 'number' || typeof reserved !== 'number') {
@@ -116,14 +139,19 @@ export async function fetchCreditBalance(): Promise<CreditBalance | null> {
 }
 
 export async function beginGenerationJob(input: {
-  kind: string;
+  prompt: string;
+  trackTypes?: string[];
   provider?: string;
   idempotencyKey: string;
-}): Promise<ControlRequestResult<{ id: string; status: string }>> {
+}): Promise<ControlRequestResult<{ id: string; status: string; meter?: string }>> {
   return controlSend(
     'POST',
     '/v1/generations',
-    { kind: input.kind, provider: input.provider ?? 'local' },
+    {
+      prompt: input.prompt,
+      trackTypes: input.trackTypes ?? [],
+      provider: input.provider ?? 'local'
+    },
     { 'Idempotency-Key': input.idempotencyKey }
   );
 }

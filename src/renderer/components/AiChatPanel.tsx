@@ -2,11 +2,13 @@ import { useEffect, useRef, type ReactNode } from 'react';
 import { Check, ExternalLink, Loader2, Sparkles, X } from 'lucide-react';
 
 import type { AIResponse, ChatMessage, GenerationStage, MusicProject } from '@common/types';
+import { formatMeterFraction, usageMeterView } from '@common/planCatalog';
 import { Button } from '@/components/ui/button';
 import { MusicalAttachmentChip } from '@/components/copilot/MusicalAttachmentChip';
 import { EditProposalCard } from '@/components/EditProposalCard';
 import { CopilotComposer } from '@/components/CopilotComposer';
 import { useAppStore } from '@/hooks/useAppStore';
+import { getDesktopApi, hasElectronBridge } from '@/lib/ipc';
 import { buildProposalCardSummary } from '../../music-ops/proposalSummary';
 import { currentUserRequestText } from '../../music-ops/scope';
 
@@ -105,6 +107,13 @@ export function AiChatPanel({
   const pendingEdit = useAppStore((s) => s.pendingEdit);
   const previewPendingEdit = useAppStore((s) => s.previewPendingEdit);
   const audioState = useAppStore((s) => s.audioState);
+  const entitlement = useAppStore((s) => s.entitlement);
+  const meters = usageMeterView(entitlement);
+  const gensLow = meters.generationsRemaining === 0;
+  const editsLow = meters.editsRemaining === 0;
+  const renewsLabel = meters.periodEnd
+    ? new Date(meters.periodEnd).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+    : null;
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
@@ -368,6 +377,36 @@ export function AiChatPanel({
         <div ref={endRef} />
       </div>
 
+      <div className="shrink-0 border-t border-white/[0.06] px-3 py-1.5">
+        <div className="flex items-center justify-between gap-2 text-[11px] text-white/45">
+          <div className="min-w-0 truncate">
+            <span className={gensLow ? 'text-amber-200/90' : undefined}>
+              Generations {formatMeterFraction(meters.generationsRemaining, meters.generationLimit)}
+            </span>
+            <span className="text-white/20"> · </span>
+            <span className={editsLow ? 'text-amber-200/90' : undefined}>
+              Edits {formatMeterFraction(meters.editsRemaining, meters.editLimit)}
+            </span>
+            {renewsLabel ? (
+              <>
+                <span className="text-white/20"> · </span>
+                <span>Renews {renewsLabel}</span>
+              </>
+            ) : null}
+          </div>
+          {hasElectronBridge() && (meters.planId === 'free' || gensLow || editsLow) ? (
+            <button
+              type="button"
+              className="shrink-0 text-[11px] text-[#b28735] hover:text-[#d4a84a]"
+              onClick={() => {
+                void getDesktopApi().entitlements.manageBilling();
+              }}
+            >
+              Upgrade
+            </button>
+          ) : null}
+        </div>
+      </div>
       <div className="shrink-0 pt-1">
         <CopilotComposer
           draft={draft}

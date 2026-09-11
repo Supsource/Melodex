@@ -2,29 +2,28 @@ package billing
 
 import (
 	"context"
-	"fmt"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 
-	"github.com/Supsource/Melodex/backend/internal/credits"
 	"github.com/Supsource/Melodex/backend/internal/domain"
 	"github.com/Supsource/Melodex/backend/internal/entitlements"
 	"github.com/Supsource/Melodex/backend/internal/store"
+	"github.com/Supsource/Melodex/backend/internal/usage"
 )
 
 type ProductMap map[string]domain.PlanID
 
 type Service struct {
 	db       store.Store
-	credits  *credits.Service
+	usage    *usage.Service
 	products ProductMap
 	now      func() time.Time
 }
 
-func New(db store.Store, creditsSvc *credits.Service, products ProductMap) *Service {
-	return &Service{db: db, credits: creditsSvc, products: products, now: time.Now}
+func New(db store.Store, usageSvc *usage.Service, products ProductMap) *Service {
+	return &Service{db: db, usage: usageSvc, products: products, now: time.Now}
 }
 
 func (s *Service) PlanIDFromProduct(productID string) domain.PlanID {
@@ -71,12 +70,14 @@ func (s *Service) ResolveUserID(ctx context.Context, meta map[string]string, dod
 
 func (s *Service) PersistSubscription(ctx context.Context, userID uuid.UUID, sub DodoSubscription) error {
 	planID := s.PlanIDFromProduct(sub.ProductID)
+	now := s.now()
 	snap := entitlements.Derive(&entitlements.Input{
 		PlanID:                  planID,
 		DodoStatus:              domain.ParseDodoStatus(sub.Status),
 		CancelAtNextBillingDate: sub.CancelAtNextBillingDate,
 		CurrentPeriodEnd:        sub.NextBillingDate,
-	}, s.now())
+	}, now)
+	snap.CurrentPeriodStart = sub.PreviousBillingDate
 
 	return s.db.WithTx(ctx, func(ctx context.Context) error {
 		if err := s.db.EnsureUser(ctx, userID); err != nil {
@@ -101,32 +102,41 @@ func (s *Service) PersistSubscription(ctx context.Context, userID uuid.UUID, sub
 		if err != nil {
 			return err
 		}
-		if err := s.db.ClearEntitling(ctx, userID, rowID); err != nil {
+		if snap.Entitled {
+			if err := s.db.ClearEntitling(ctx, userID, rowID); err != nil {
+				return err
+			}
+			if err := s.db.SetEntitling(ctx, rowID, true); err != nil {
+				return err
+			}
+		} else if err := s.db.SetEntitling(ctx, rowID, false); err != nil {
 			return err
 		}
-		if err := s.db.SetEntitling(ctx, rowID, snap.Entitled); err != nil {
+
+		entitling, err := s.db.EntitlingSubscription(ctx, userID)
+		if err != nil {
 			return err
 		}
 		var subPtr *uuid.UUID
-		if snap.Entitled {
-			subPtr = &rowID
+		if entitling != nil {
+			snap = entitlements.Derive(&entitlements.Input{
+				PlanID:                  entitling.PlanID,
+				DodoStatus:              domain.ParseDodoStatus(entitling.DodoStatus),
+				CancelAtNextBillingDate: entitling.CancelAtNextBilling,
+				CurrentPeriodEnd:        entitling.CurrentPeriodEnd,
+			}, now)
+			snap.CurrentPeriodStart = entitling.CurrentPeriodStart
+			id := entitling.ID
+			subPtr = &id
+		} else {
+			snap = domain.FreeEntitlement()
+			subPtr = nil
 		}
 		if err := s.db.UpsertUserEntitlement(ctx, userID, subPtr, snap); err != nil {
 			return err
 		}
-		if snap.Entitled && snap.CurrentPeriodEnd != nil {
-			plan, err := s.db.GetPlan(ctx, snap.PlanID)
-			if err != nil {
-				return err
-			}
-			if plan.MonthlyCredits > 0 {
-				key := fmt.Sprintf("grant:%s:%s:%s", userID, rowID, snap.CurrentPeriodEnd.UTC().Format(time.RFC3339))
-				if err := s.credits.ApplyGrant(ctx, userID, rowID, int64(plan.MonthlyCredits), key); err != nil {
-					return err
-				}
-			}
-		}
-		return nil
+		in := usage.PeriodInputFromEntitlement(userID, snap, subPtr, now)
+		return s.usage.SyncPeriod(ctx, in)
 	})
 }
 
@@ -136,6 +146,7 @@ func (s *Service) EffectiveEntitlement(ctx context.Context, userID uuid.UUID) (d
 		return domain.Entitlement{}, err
 	}
 	var ent domain.Entitlement
+	var subID *uuid.UUID
 	if row == nil {
 		ent = domain.FreeEntitlement()
 	} else {
@@ -145,17 +156,32 @@ func (s *Service) EffectiveEntitlement(ctx context.Context, userID uuid.UUID) (d
 			CancelAtNextBillingDate: row.CancelAtNextBilling,
 			CurrentPeriodEnd:        row.CurrentPeriodEnd,
 		}, s.now())
-	}
-	if plan, err := s.db.GetPlan(ctx, ent.PlanID); err == nil {
-		ent.MonthlyCredits = plan.MonthlyCredits
-	}
-	if err := s.db.EnsureCreditAccount(ctx, userID); err == nil {
-		if acct, err := s.db.GetCreditAccount(ctx, userID); err == nil {
-			ent.CreditsAvailable = acct.Available
-			ent.CreditsReserved = acct.Reserved
+		ent.CurrentPeriodStart = row.CurrentPeriodStart
+		if ent.Entitled {
+			id := row.ID
+			subID = &id
 		}
 	}
-	return ent, nil
+	if err := s.usage.EnsureCurrentPeriod(ctx, userID, ent, subID); err != nil {
+		return domain.Entitlement{}, err
+	}
+	plan, err := s.db.GetPlan(ctx, ent.PlanID)
+	if err != nil {
+		plan = domain.Plan{ID: ent.PlanID}
+		if lim, ok := domain.Catalog[ent.PlanID]; ok {
+			plan.MonthlyGenerations = lim.Generations
+			plan.MonthlyEdits = lim.Edits
+			plan.MaxTracks = lim.MaxTracks
+		}
+	}
+	if err := s.db.EnsureCreditAccount(ctx, userID); err != nil {
+		return domain.Entitlement{}, err
+	}
+	acct, err := s.db.GetCreditAccount(ctx, userID)
+	if err != nil {
+		return domain.Entitlement{}, err
+	}
+	return usage.FillEntitlement(ent, plan, acct), nil
 }
 
 func (s *Service) Customer(ctx context.Context, userID uuid.UUID) (string, bool, error) {

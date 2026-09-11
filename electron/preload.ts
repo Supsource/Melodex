@@ -365,7 +365,7 @@ const bridge: ElectronBridge = {
     getCredits: () => ipcRenderer.invoke(IPC_CHANNELS.creditsGet) as Promise<CreditBalance>
   },
   controlPlane: {
-    beginGeneration: (input: { kind: string; provider?: string; idempotencyKey: string }) =>
+    beginGeneration: (input: { prompt: string; trackTypes?: string[]; provider?: string; idempotencyKey: string }) =>
       ipcRenderer.invoke(IPC_CHANNELS.generationBegin, input) as Promise<ControlPlaneResult<GenerationJobStart>>,
     completeGeneration: (id: string) =>
       ipcRenderer.invoke(IPC_CHANNELS.generationComplete, id) as Promise<ControlPlaneResult<GenerationJobStart>>,
