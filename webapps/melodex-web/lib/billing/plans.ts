@@ -6,17 +6,33 @@ export const PAID_PLAN_IDS = ["hobby", "creator", "label"] as const;
 
 export type PaidPlanId = (typeof PAID_PLAN_IDS)[number];
 
+export type PlanCatalogEntry = {
+  id: PlanId;
+  label: string;
+  priceUsd: number;
+  generationLimit: number;
+  editLimit: number;
+  maxTracks: number | null;
+};
+
+export const PLAN_CATALOG: Record<PlanId, PlanCatalogEntry> = {
+  free: { id: "free", label: "Free", priceUsd: 0, generationLimit: 10, editLimit: 30, maxTracks: 8 },
+  hobby: { id: "hobby", label: "Hobby", priceUsd: 15, generationLimit: 50, editLimit: 100, maxTracks: 15 },
+  creator: { id: "creator", label: "Creator", priceUsd: 35, generationLimit: 200, editLimit: 500, maxTracks: null },
+  label: { id: "label", label: "Label", priceUsd: 80, generationLimit: 800, editLimit: 1500, maxTracks: null },
+};
+
 export const PLAN_PRICES_USD: Record<PaidPlanId, number> = {
-  hobby: 15,
-  creator: 35,
-  label: 80,
+  hobby: PLAN_CATALOG.hobby.priceUsd,
+  creator: PLAN_CATALOG.creator.priceUsd,
+  label: PLAN_CATALOG.label.priceUsd,
 };
 
 export const PLAN_LABELS: Record<PlanId, string> = {
-  free: "Free",
-  hobby: "Hobby",
-  creator: "Creator",
-  label: "Label",
+  free: PLAN_CATALOG.free.label,
+  hobby: PLAN_CATALOG.hobby.label,
+  creator: PLAN_CATALOG.creator.label,
+  label: PLAN_CATALOG.label.label,
 };
 
 export function isPlanId(value: unknown): value is PlanId {
@@ -59,4 +75,40 @@ export function planIdFromDodoProductId(productId: string): PaidPlanId | null {
     }
   }
   return null;
+}
+
+export function utcMonthBounds(now: Date = new Date()): { start: Date; end: Date } {
+  const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+  const end = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1));
+  return { start, end };
+}
+
+export function formatTrackCap(maxTracks: number | null): string {
+  return maxTracks === null ? "Unlimited tracks" : `${maxTracks} tracks`;
+}
+
+export function trackCapFor(planId: PlanId | undefined, maxTracks?: number | null): number | null {
+  if (typeof maxTracks === "number" || maxTracks === null) {
+    return maxTracks;
+  }
+  return PLAN_CATALOG[planId && isPlanId(planId) ? planId : "free"].maxTracks;
+}
+
+export function formatMeterFraction(remaining: number | null | undefined, limit: number): string {
+  const limitLabel = limit.toLocaleString("en-US");
+  if (typeof remaining !== "number") {
+    return `— / ${limitLabel}`;
+  }
+  return `${remaining.toLocaleString("en-US")} / ${limitLabel}`;
+}
+
+export function planFeatureLines(planId: PlanId): string[] {
+  const plan = PLAN_CATALOG[planId];
+  return [
+    `${plan.generationLimit.toLocaleString("en-US")} generations`,
+    `${plan.editLimit.toLocaleString("en-US")} edits`,
+    "Full DAW forever",
+    "Unlimited projects",
+    formatTrackCap(plan.maxTracks),
+  ];
 }

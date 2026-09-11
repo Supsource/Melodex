@@ -9,7 +9,7 @@ import {
   productPrimaryButtonClass,
 } from "@/components/product";
 import { loadCurrentEntitlement } from "@/lib/billing/load-current";
-import { PLAN_LABELS } from "@/lib/billing/plans";
+import { PLAN_CATALOG, PLAN_LABELS, formatMeterFraction } from "@/lib/billing/plans";
 import { createClient } from "@/lib/supabase/server";
 
 export const metadata: Metadata = {
@@ -81,6 +81,15 @@ export default async function DashboardPage() {
         year: "numeric",
       })
     : "—";
+  const catalog = PLAN_CATALOG[entitlement.planId];
+  const genRemaining = formatMeterFraction(
+    entitlement.generationsRemaining,
+    entitlement.generationLimit ?? catalog.generationLimit
+  );
+  const editRemaining = formatMeterFraction(
+    entitlement.editsRemaining,
+    entitlement.editLimit ?? catalog.editLimit
+  );
 
   return (
     <>
@@ -99,20 +108,17 @@ export default async function DashboardPage() {
         <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
           <div>
             <p className="text-[12px] text-[#8a8a8a]">Studio access</p>
-            <p className="mt-1 text-[15px] font-medium text-[#ededed]">
-              {entitlement.entitled ? "Unlocked" : "Locked"}
-            </p>
+            <p className="mt-1 text-[15px] font-medium text-[#ededed]">Unlocked</p>
             <p className="mt-1 max-w-md text-[12px] text-[#8a8a8a]">
-              {entitlement.entitled
-                ? `Signed in as ${user?.email ?? "your account"}. Use the same login in the desktop app.`
-                : "Subscribe to unlock Melodex Studio. The desktop app checks this account for access."}
+              Melodex Studio is free forever. Signed in as {user?.email ?? "your account"}.
+              Use the same login in the desktop app. You pay only for AI.
             </p>
           </div>
           <Link
             href="/app/pricing"
             className="shrink-0 text-[13px] text-[#b28735] hover:text-[#d4a84a]"
           >
-            {entitlement.entitled ? "Manage plan" : "Choose a plan"}
+            {entitlement.entitled ? "Manage plan" : "Upgrade AI"}
           </Link>
         </div>
       </ProductPanel>
@@ -124,19 +130,19 @@ export default async function DashboardPage() {
           hint={statusLabel(entitlement.status)}
         />
         <ProductStatCard
-          label="Access"
-          value={entitlement.entitled ? "On" : "Off"}
-          hint={entitlement.entitled ? "Desktop app entitled" : "Upgrade required"}
+          label="AI this period"
+          value={genRemaining}
+          hint={`Edits ${editRemaining}`}
         />
         <ProductStatCard
           label="Period ends"
           value={periodEnd}
           hint={
             entitlement.cancelAtPeriodEnd
-              ? "Access continues until this date"
+              ? "Paid access continues until this date"
               : entitlement.entitled
                 ? "Renews automatically"
-                : "No active period"
+                : "UTC calendar month on Free"
           }
         />
       </div>

@@ -11,12 +11,12 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/Supsource/Melodex/backend/internal/billing"
-	"github.com/Supsource/Melodex/backend/internal/credits"
 	"github.com/Supsource/Melodex/backend/internal/dodo"
 	"github.com/Supsource/Melodex/backend/internal/domain"
 	"github.com/Supsource/Melodex/backend/internal/generations"
 	"github.com/Supsource/Melodex/backend/internal/projects"
 	"github.com/Supsource/Melodex/backend/internal/store"
+	"github.com/Supsource/Melodex/backend/internal/usage"
 )
 
 func (s *Server) userUUID(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {
@@ -42,14 +42,20 @@ func rfc3339(t *time.Time) *string {
 }
 
 type entitlementJSON struct {
-	PlanID            domain.PlanID        `json:"planId"`
-	Entitled          bool                 `json:"entitled"`
-	Status            domain.BillingStatus `json:"status"`
-	CurrentPeriodEnd  *string              `json:"currentPeriodEnd"`
-	CancelAtPeriodEnd bool                 `json:"cancelAtPeriodEnd"`
-	MonthlyCredits    int                  `json:"monthlyCredits"`
-	CreditsAvailable  int64                `json:"creditsAvailable"`
-	CreditsReserved   int64                `json:"creditsReserved"`
+	PlanID               domain.PlanID        `json:"planId"`
+	Entitled             bool                 `json:"entitled"`
+	Status               domain.BillingStatus `json:"status"`
+	CurrentPeriodEnd     *string              `json:"currentPeriodEnd"`
+	CancelAtPeriodEnd    bool                 `json:"cancelAtPeriodEnd"`
+	GenerationLimit      int                  `json:"generationLimit"`
+	EditLimit            int                  `json:"editLimit"`
+	MaxTracks            *int                 `json:"maxTracks"`
+	GenerationsUsed      int64                `json:"generationsUsed"`
+	GenerationsRemaining int64                `json:"generationsRemaining"`
+	GenerationsReserved  int64                `json:"generationsReserved"`
+	EditsUsed            int64                `json:"editsUsed"`
+	EditsRemaining       int64                `json:"editsRemaining"`
+	EditsReserved        int64                `json:"editsReserved"`
 }
 
 func (s *Server) handleEntitlements(w http.ResponseWriter, r *http.Request) {
@@ -67,14 +73,20 @@ func (s *Server) handleEntitlements(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, r, http.StatusOK, entitlementJSON{
-		PlanID:            ent.PlanID,
-		Entitled:          ent.Entitled,
-		Status:            ent.Status,
-		CurrentPeriodEnd:  rfc3339(ent.CurrentPeriodEnd),
-		CancelAtPeriodEnd: ent.CancelAtPeriodEnd,
-		MonthlyCredits:    ent.MonthlyCredits,
-		CreditsAvailable:  ent.CreditsAvailable,
-		CreditsReserved:   ent.CreditsReserved,
+		PlanID:               ent.PlanID,
+		Entitled:             ent.Entitled,
+		Status:               ent.Status,
+		CurrentPeriodEnd:     rfc3339(ent.CurrentPeriodEnd),
+		CancelAtPeriodEnd:    ent.CancelAtPeriodEnd,
+		GenerationLimit:      ent.GenerationLimit,
+		EditLimit:            ent.EditLimit,
+		MaxTracks:            ent.MaxTracks,
+		GenerationsUsed:      ent.GenerationsUsed,
+		GenerationsRemaining: ent.GenerationsRemaining,
+		GenerationsReserved:  ent.GenerationsReserved,
+		EditsUsed:            ent.EditsUsed,
+		EditsRemaining:       ent.EditsRemaining,
+		EditsReserved:        ent.EditsReserved,
 	})
 }
 
@@ -83,11 +95,11 @@ func (s *Server) handleCredits(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if s.svc.Credits == nil {
+	if s.svc.Usage == nil {
 		writeError(w, r, http.StatusServiceUnavailable, "not ready")
 		return
 	}
-	bal, err := s.svc.Credits.Balance(r.Context(), id)
+	bal, err := s.svc.Usage.Balance(r.Context(), id)
 	if err != nil {
 		writeError(w, r, http.StatusInternalServerError, "internal server error")
 		return
@@ -269,10 +281,14 @@ func (s *Server) handleCreateGeneration(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	var body struct {
-		Kind        string `json:"kind"`
-		Provider    string `json:"provider"`
-		RequestHash string `json:"requestHash"`
-		ProjectID   string `json:"projectId"`
+		Kind       string   `json:"kind"`
+		Provider   string   `json:"provider"`
+		RequestHash string  `json:"requestHash"`
+		ProjectID  string   `json:"projectId"`
+		Prompt     string   `json:"prompt"`
+		TrackTypes []string `json:"trackTypes"`
+		Meter      string   `json:"meter"`
+		Type       string   `json:"type"`
 	}
 	_ = json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&body)
 	var projectID *uuid.UUID
@@ -291,6 +307,8 @@ func (s *Server) handleCreateGeneration(w http.ResponseWriter, r *http.Request) 
 		RequestHash:    body.RequestHash,
 		ProjectID:      projectID,
 		IdempotencyKey: r.Header.Get("Idempotency-Key"),
+		Prompt:         body.Prompt,
+		TrackTypes:     body.TrackTypes,
 	})
 	if err != nil {
 		s.writeDomainError(w, r, err)
@@ -478,10 +496,17 @@ func (s *Server) writeDomainError(w http.ResponseWriter, r *http.Request, err er
 		writeError(w, r, http.StatusNotFound, "Not found")
 	case errors.Is(err, store.ErrForbidden):
 		writeError(w, r, http.StatusForbidden, "Forbidden")
-	case errors.Is(err, store.ErrInsufficient), credits.IsInsufficient(err):
-		writeError(w, r, http.StatusPaymentRequired, "Insufficient credits")
-	case generations.NotEntitled(err):
-		writeError(w, r, http.StatusForbidden, "Not entitled")
+	case usage.IsInsufficient(err):
+		meter, _ := usage.MeterOf(err)
+		msg := "You've used this month's AI generations. The studio stays fully usable — upgrade for more AI."
+		if meter == usage.MeterEdit {
+			msg = "You've used this month's AI edits. The studio stays fully usable — upgrade for more AI."
+		}
+		writeJSON(w, r, http.StatusPaymentRequired, map[string]string{
+			"error":     msg,
+			"requestId": RequestIDFromContext(r.Context()),
+			"meter":     string(meter),
+		})
 	case errors.Is(err, store.ErrInvalidTransition):
 		writeError(w, r, http.StatusConflict, "Invalid state")
 	default:
@@ -491,12 +516,14 @@ func (s *Server) writeDomainError(w http.ResponseWriter, r *http.Request, err er
 
 func jobJSON(job store.GenerationJob) map[string]any {
 	return map[string]any{
-		"id":         job.ID,
-		"status":     job.Status,
-		"kind":       job.Kind,
-		"provider":   job.Provider,
-		"error":      job.ErrorCode,
-		"createdAt":  job.CreatedAt,
-		"finishedAt": job.FinishedAt,
+		"id":            job.ID,
+		"status":        job.Status,
+		"kind":          job.Kind,
+		"meter":         job.Meter,
+		"operationType": job.OperationType,
+		"provider":      job.Provider,
+		"error":         job.ErrorCode,
+		"createdAt":     job.CreatedAt,
+		"finishedAt":    job.FinishedAt,
 	}
 }

@@ -32,13 +32,26 @@ type Store struct {
 	projects     map[uuid.UUID]store.Project
 }
 
+func catalogPlan(id domain.PlanID) domain.Plan {
+	lim := domain.Catalog[id]
+	return domain.Plan{
+		ID:                 id,
+		Label:              lim.Label,
+		Active:             true,
+		MonthlyCredits:     lim.Generations,
+		MonthlyGenerations: lim.Generations,
+		MonthlyEdits:       lim.Edits,
+		MaxTracks:          lim.MaxTracks,
+	}
+}
+
 func New() *Store {
 	return &Store{
 		plans: map[domain.PlanID]domain.Plan{
-			domain.PlanFree:    {ID: domain.PlanFree, Label: "Free", Active: true, MonthlyCredits: 0},
-			domain.PlanHobby:   {ID: domain.PlanHobby, Label: "Hobby", Active: true, MonthlyCredits: 50},
-			domain.PlanCreator: {ID: domain.PlanCreator, Label: "Creator", Active: true, MonthlyCredits: 250},
-			domain.PlanLabel:   {ID: domain.PlanLabel, Label: "Label", Active: true, MonthlyCredits: 1000},
+			domain.PlanFree:    catalogPlan(domain.PlanFree),
+			domain.PlanHobby:   catalogPlan(domain.PlanHobby),
+			domain.PlanCreator: catalogPlan(domain.PlanCreator),
+			domain.PlanLabel:   catalogPlan(domain.PlanLabel),
 		},
 		customers:    map[uuid.UUID]string{},
 		subs:         map[uuid.UUID]store.SubscriptionRow{},

@@ -2,14 +2,17 @@ import type { EntitlementSnapshot, PlanId } from '../../common/types';
 
 const PLAN_IDS: PlanId[] = ['free', 'hobby', 'creator', 'label'];
 
-export function userFacingControlMessage(status: number): string {
+export function userFacingControlMessage(status: number, serverMessage?: string): string {
+  if ((status === 402 || status === 403) && serverMessage && serverMessage.trim().length > 0) {
+    return serverMessage.trim();
+  }
   switch (status) {
     case 401:
       return 'Your session expired. Sign in again.';
     case 403:
-      return 'This plan does not include billable generation. Upgrade to continue.';
+      return 'Upgrade to continue using AI. The studio stays fully usable.';
     case 402:
-      return 'Not enough credits for this generation.';
+      return 'You’ve used this month’s AI allowance. The studio stays fully usable — upgrade for more AI.';
     case 409:
       return 'This generation is already being processed.';
     default:
@@ -48,6 +51,33 @@ export function parseEntitlementSnapshot(raw: unknown): EntitlementSnapshot | nu
   }
   if (typeof row.creditsReserved === 'number') {
     snapshot.creditsReserved = row.creditsReserved;
+  }
+  if (typeof row.generationLimit === 'number') {
+    snapshot.generationLimit = row.generationLimit;
+  }
+  if (typeof row.editLimit === 'number') {
+    snapshot.editLimit = row.editLimit;
+  }
+  if (typeof row.maxTracks === 'number' || row.maxTracks === null) {
+    snapshot.maxTracks = row.maxTracks as number | null;
+  }
+  if (typeof row.generationsUsed === 'number') {
+    snapshot.generationsUsed = row.generationsUsed;
+  }
+  if (typeof row.generationsRemaining === 'number') {
+    snapshot.generationsRemaining = row.generationsRemaining;
+  }
+  if (typeof row.generationsReserved === 'number') {
+    snapshot.generationsReserved = row.generationsReserved;
+  }
+  if (typeof row.editsUsed === 'number') {
+    snapshot.editsUsed = row.editsUsed;
+  }
+  if (typeof row.editsRemaining === 'number') {
+    snapshot.editsRemaining = row.editsRemaining;
+  }
+  if (typeof row.editsReserved === 'number') {
+    snapshot.editsReserved = row.editsReserved;
   }
   return snapshot;
 }

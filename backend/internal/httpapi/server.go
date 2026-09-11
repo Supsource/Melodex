@@ -12,10 +12,10 @@ import (
 	"github.com/Supsource/Melodex/backend/internal/authn"
 	"github.com/Supsource/Melodex/backend/internal/billing"
 	"github.com/Supsource/Melodex/backend/internal/config"
-	"github.com/Supsource/Melodex/backend/internal/credits"
 	"github.com/Supsource/Melodex/backend/internal/dodo"
 	"github.com/Supsource/Melodex/backend/internal/generations"
 	"github.com/Supsource/Melodex/backend/internal/projects"
+	"github.com/Supsource/Melodex/backend/internal/usage"
 )
 
 const headerRequestID = "X-Request-ID"
@@ -37,7 +37,7 @@ type Pinger interface {
 
 type Services struct {
 	Billing     *billing.Service
-	Credits     *credits.Service
+	Usage       *usage.Service
 	Generations *generations.Service
 	Projects    *projects.Service
 	Dodo        *dodo.Client

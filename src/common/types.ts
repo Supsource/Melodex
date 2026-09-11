@@ -133,11 +133,24 @@ export type EntitlementSnapshot = {
   monthlyCredits?: number;
   creditsAvailable?: number;
   creditsReserved?: number;
+  generationLimit?: number;
+  editLimit?: number;
+  maxTracks?: number | null;
+  generationsUsed?: number;
+  generationsRemaining?: number;
+  generationsReserved?: number;
+  editsUsed?: number;
+  editsRemaining?: number;
+  editsReserved?: number;
 };
 
 export type CreditBalance = {
   available: number;
   reserved: number;
+  generationAvailable?: number;
+  generationReserved?: number;
+  editAvailable?: number;
+  editReserved?: number;
 };
 
 export type ControlPlaneResult<T> =
@@ -1110,7 +1123,8 @@ export interface DesktopBridge {
   };
   controlPlane: {
     beginGeneration: (input: {
-      kind: string;
+      prompt: string;
+      trackTypes?: string[];
       provider?: string;
       idempotencyKey: string;
     }) => Promise<ControlPlaneResult<GenerationJobStart>>;

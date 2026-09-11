@@ -12,8 +12,8 @@ import {
 } from "@/lib/auth/pkce";
 import { deriveEntitlementSnapshot } from "@/lib/billing/entitlements";
 import { nextEntitlingSubscriptionId } from "@/lib/billing/entitling";
-import { metadataUserId } from "@/lib/billing/persist";
-import { isPaidPlanId } from "@/lib/billing/plans";
+import { metadataUserId, buildSyncAiUsagePeriodArgs } from "@/lib/billing/persist";
+import { PLAN_CATALOG, isPaidPlanId, utcMonthBounds } from "@/lib/billing/plans";
 import { decryptUtf8, encryptUtf8 } from "@/lib/crypto/aes-gcm";
 import { bearerFromRequest, controlApiBaseUrl } from "@/lib/control-plane/url";
 
@@ -22,6 +22,58 @@ describe("plan ids", () => {
     expect(isPaidPlanId("hobby")).toBe(true);
     expect(isPaidPlanId("pdt_hobby")).toBe(false);
     expect(isPaidPlanId("melodex_hobby_monthly")).toBe(false);
+  });
+
+  it("matches the product catalog", () => {
+    expect(PLAN_CATALOG.free).toMatchObject({ generationLimit: 10, editLimit: 30, maxTracks: 8, priceUsd: 0 });
+    expect(PLAN_CATALOG.hobby).toMatchObject({ generationLimit: 50, editLimit: 100, maxTracks: 15, priceUsd: 15 });
+    expect(PLAN_CATALOG.creator).toMatchObject({ generationLimit: 200, editLimit: 500, maxTracks: null, priceUsd: 35 });
+    expect(PLAN_CATALOG.label).toMatchObject({ generationLimit: 800, editLimit: 1500, maxTracks: null, priceUsd: 80 });
+  });
+});
+
+describe("sync_ai_usage_period RPC args", () => {
+  const userId = "11111111-1111-1111-1111-111111111111";
+  const subId = "22222222-2222-2222-2222-222222222222";
+  const now = new Date("2026-09-15T12:00:00.000Z");
+
+  it("uses Free UTC calendar month when unpaid", () => {
+    const bounds = utcMonthBounds(now);
+    const args = buildSyncAiUsagePeriodArgs({
+      userId,
+      planId: "free",
+      entitled: false,
+      currentPeriodEnd: null,
+      periodStart: null,
+      subscriptionId: null,
+      now,
+    });
+    expect(args).toMatchObject({
+      p_user_id: userId,
+      p_plan_id: "free",
+      p_period_start: bounds.start.toISOString(),
+      p_period_end: bounds.end.toISOString(),
+      p_subscription_id: null,
+    });
+  });
+
+  it("uses Dodo bounds and subscription id when paid", () => {
+    const args = buildSyncAiUsagePeriodArgs({
+      userId,
+      planId: "hobby",
+      entitled: true,
+      currentPeriodEnd: "2026-10-01T00:00:00.000Z",
+      periodStart: "2026-09-01T00:00:00.000Z",
+      subscriptionId: subId,
+      now,
+    });
+    expect(args).toMatchObject({
+      p_user_id: userId,
+      p_plan_id: "hobby",
+      p_period_start: "2026-09-01T00:00:00.000Z",
+      p_period_end: "2026-10-01T00:00:00.000Z",
+      p_subscription_id: subId,
+    });
   });
 });
 
@@ -43,6 +95,9 @@ describe("entitlement derivation", () => {
     expect(snap.entitled).toBe(true);
     expect(snap.planId).toBe("hobby");
     expect(snap.status).toBe("active");
+    expect(snap.generationLimit).toBe(50);
+    expect(snap.editLimit).toBe(100);
+    expect(snap.maxTracks).toBe(15);
   });
 
   it("keeps entitlement while canceling within period", () => {

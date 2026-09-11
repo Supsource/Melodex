@@ -1,3 +1,4 @@
+import { PLAN_CATALOG } from '../../common/planCatalog';
 import type { EntitlementSnapshot } from '../../common/types';
 import { authorizationHeaderRecord } from './authManager';
 import { controlGet } from './controlPlaneClient';
@@ -8,7 +9,10 @@ const FREE_ENTITLEMENT: EntitlementSnapshot = {
   entitled: false,
   status: 'none',
   currentPeriodEnd: null,
-  cancelAtPeriodEnd: false
+  cancelAtPeriodEnd: false,
+  generationLimit: PLAN_CATALOG.free.generationLimit,
+  editLimit: PLAN_CATALOG.free.editLimit,
+  maxTracks: PLAN_CATALOG.free.maxTracks
 };
 
 let cache: { snapshot: EntitlementSnapshot; fetchedAt: number } | null = null;

@@ -28,6 +28,33 @@ function parseSnapshot(raw: unknown): EntitlementSnapshot | null {
   if (typeof row.creditsReserved === "number") {
     snapshot.creditsReserved = row.creditsReserved;
   }
+  if (typeof row.generationLimit === "number") {
+    snapshot.generationLimit = row.generationLimit;
+  }
+  if (typeof row.editLimit === "number") {
+    snapshot.editLimit = row.editLimit;
+  }
+  if (typeof row.maxTracks === "number" || row.maxTracks === null) {
+    snapshot.maxTracks = row.maxTracks as number | null;
+  }
+  if (typeof row.generationsUsed === "number") {
+    snapshot.generationsUsed = row.generationsUsed;
+  }
+  if (typeof row.generationsRemaining === "number") {
+    snapshot.generationsRemaining = row.generationsRemaining;
+  }
+  if (typeof row.generationsReserved === "number") {
+    snapshot.generationsReserved = row.generationsReserved;
+  }
+  if (typeof row.editsUsed === "number") {
+    snapshot.editsUsed = row.editsUsed;
+  }
+  if (typeof row.editsRemaining === "number") {
+    snapshot.editsRemaining = row.editsRemaining;
+  }
+  if (typeof row.editsReserved === "number") {
+    snapshot.editsReserved = row.editsReserved;
+  }
   return snapshot;
 }
 
