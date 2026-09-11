@@ -17,8 +17,9 @@ import type { MusicProject } from '@common/types';
 import { projectBeatsPerBar } from '@/components/timeline/timelineMath';
 import { GridSizeSelector } from '@/components/timeline/GridSizeSelector';
 import { Button } from '@/components/ui/button';
-import { audioEngine } from '@/services/audioEngine';
+import { usePlayheadDomText } from '@/hooks/usePlayheadDomText';
 import { useAppStore } from '@/hooks/useAppStore';
+import { audioEngine } from '@/services/audioEngine';
 
 const KEY_OPTIONS = [
   'C Major',
@@ -60,6 +61,7 @@ interface TransportBarProps {
 
 function CompactMeter() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const bufRef = useRef<Float32Array<ArrayBuffer> | null>(null);
 
   useEffect(() => {
     let id = 0;
@@ -69,7 +71,11 @@ function CompactMeter() {
       if (c && meters) {
         const ctx = c.getContext('2d');
         if (ctx) {
-          const buf = new Float32Array(meters.l.fftSize);
+          const size = meters.l.fftSize;
+          if (!bufRef.current || bufRef.current.length !== size) {
+            bufRef.current = new Float32Array(size);
+          }
+          const buf = bufRef.current;
           meters.l.getFloatTimeDomainData(buf);
           let s = 0;
           for (let i = 0; i < buf.length; i++) {
@@ -149,28 +155,10 @@ export function TransportBar({
   }, [project?.id, project?.bpm]);
 
   const beatsPerBar = useMemo(() => projectBeatsPerBar(project), [project]);
-  const [livePlayhead, setLivePlayhead] = useState(currentPlayhead);
-
-  useEffect(() => {
-    setLivePlayhead(currentPlayhead);
-  }, [currentPlayhead]);
-
-  useEffect(() => {
-    if (!isPlaying) {
-      return;
-    }
-    let frame = 0;
-    const tick = () => {
-      setLivePlayhead(audioEngine.getPlayheadBars());
-      frame = window.requestAnimationFrame(tick);
-    };
-    frame = window.requestAnimationFrame(tick);
-    return () => window.cancelAnimationFrame(frame);
-  }, [isPlaying]);
-
-  const playheadBars = isPlaying ? livePlayhead : currentPlayhead;
   const bpm = project?.bpm ?? 120;
-  const elapsedClock = formatClockSeconds(musicalBarsToSeconds(playheadBars, bpm, beatsPerBar));
+  const elapsedRef = usePlayheadDomText(isPlaying, currentPlayhead, (bars) =>
+    formatClockSeconds(musicalBarsToSeconds(bars, bpm, beatsPerBar))
+  );
   const lengthClock = formatClockSeconds(
     musicalBarsToSeconds(project ? getProjectContentEndBar0(project) : 0, bpm, beatsPerBar)
   );
@@ -256,7 +244,9 @@ export function TransportBar({
         >
           <span className="text-[8px] font-medium uppercase leading-none tracking-[0.16em] text-white/40">Time</span>
           <div className="font-mono text-[12px] font-light leading-none tabular-nums text-white/88">
-            {elapsedClock}
+            <span ref={elapsedRef}>
+              {formatClockSeconds(musicalBarsToSeconds(currentPlayhead, bpm, beatsPerBar))}
+            </span>
             <span className="text-white/30"> / </span>
             <span className="text-white/55">{lengthClock}</span>
           </div>
