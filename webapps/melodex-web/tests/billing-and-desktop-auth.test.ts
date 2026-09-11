@@ -12,8 +12,9 @@ import {
 } from "@/lib/auth/pkce";
 import { deriveEntitlementSnapshot } from "@/lib/billing/entitlements";
 import { nextEntitlingSubscriptionId } from "@/lib/billing/entitling";
+import { dodoCheckoutFailure, dodoEnvironment, isDodoNotFound } from "@/lib/billing/dodo";
 import { metadataUserId, buildSyncAiUsagePeriodArgs } from "@/lib/billing/persist";
-import { PLAN_CATALOG, isPaidPlanId, utcMonthBounds } from "@/lib/billing/plans";
+import { PLAN_CATALOG, getDodoProductId, isPaidPlanId, utcMonthBounds } from "@/lib/billing/plans";
 import { decryptUtf8, encryptUtf8 } from "@/lib/crypto/aes-gcm";
 import { bearerFromRequest, controlApiBaseUrl } from "@/lib/control-plane/url";
 
@@ -247,3 +248,43 @@ describe("Dodo webhook", () => {
     expect(existsSync(webhook)).toBe(true);
   });
 });
+
+describe("Dodo environment and checkout errors", () => {
+  it("treats live aliases as live_mode", () => {
+    expect(dodoEnvironment("live_mode")).toBe("live_mode");
+    expect(dodoEnvironment("LIVE")).toBe("live_mode");
+    expect(dodoEnvironment(" production ")).toBe("live_mode");
+    expect(dodoEnvironment("test_mode")).toBe("test_mode");
+    expect(dodoEnvironment(undefined)).toBe("test_mode");
+    expect(dodoEnvironment("staging")).toBe("test_mode");
+  });
+
+  it("maps product-missing 422 to an environment mismatch", () => {
+    const err = Object.assign(new Error("422 Product pdt_example does not exist"), { status: 422 });
+    expect(dodoCheckoutFailure(err)).toMatchObject({
+      status: 422,
+      error: expect.stringContaining("live_mode"),
+    });
+    expect(dodoCheckoutFailure(err).error.toLowerCase()).not.toContain("pdt_");
+  });
+
+  it("treats 404 as not found", () => {
+    expect(isDodoNotFound(Object.assign(new Error("not found"), { status: 404 }))).toBe(true);
+    expect(isDodoNotFound(Object.assign(new Error("422 Product missing"), { status: 422 }))).toBe(false);
+  });
+
+  it("throws when a paid product env var is missing", () => {
+    const previous = process.env.DODO_PRODUCT_CREATOR_MONTHLY;
+    delete process.env.DODO_PRODUCT_CREATOR_MONTHLY;
+    try {
+      expect(() => getDodoProductId("creator")).toThrow(/Missing DODO_PRODUCT_CREATOR_MONTHLY/);
+    } finally {
+      if (previous === undefined) {
+        delete process.env.DODO_PRODUCT_CREATOR_MONTHLY;
+      } else {
+        process.env.DODO_PRODUCT_CREATOR_MONTHLY = previous;
+      }
+    }
+  });
+});
+
