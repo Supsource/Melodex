@@ -44,7 +44,8 @@ const DEV_SERVER_URL = process.env.ELECTRON_RENDERER_URL;
 
 const ICON_PATH = app.isPackaged
   ? path.join(process.resourcesPath, 'assets', 'icon.png')
-  : path.join(process.cwd(), 'assets', 'images', 'Logo.png');
+  : path.join(process.cwd(), 'assets', 'app-icon', 'icon.png');
+const DOCK_ICON_PATH = path.join(process.cwd(), 'assets', 'app-icon', 'dock-icon.png');
 
 let mainWindow: BrowserWindow | null = null;
 const pendingMelodexUrls: string[] = [];
@@ -137,8 +138,11 @@ async function bootstrap(): Promise<void> {
 
   await app.whenReady();
 
-  if (process.platform === 'darwin') {
-    app.dock.setIcon(ICON_PATH);
+  if (process.platform === 'darwin' && !app.isPackaged) {
+    const dockIcon = nativeImage.createFromPath(DOCK_ICON_PATH);
+    if (!dockIcon.isEmpty()) {
+      app.dock.setIcon(dockIcon);
+    }
   }
 
   if (process.defaultApp && process.argv.length >= 2) {
