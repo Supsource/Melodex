@@ -59,6 +59,8 @@ import {
   type MarqueeRect
 } from './pianoRollSelection';
 import { previewTrackPitch } from './pianoRollPreview';
+import { ClipLocalPlayhead } from '@/components/timeline/TimelinePlayhead';
+import { audioEngine } from '@/services/audioEngine';
 
 const PIANO_KEY_WIDTH = 56;
 const VELOCITY_LANE_HEIGHT = 72;
@@ -167,6 +169,21 @@ export const PianoRoll = memo(function PianoRoll({
     () => [...workingNotes].sort((a, b) => a.startTick - b.startTick || a.pitch - b.pitch),
     [workingNotes]
   );
+  const duplicateVisibleIds = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const note of visibleNotes) {
+      counts.set(note.id, (counts.get(note.id) ?? 0) + 1);
+    }
+    return [...counts.entries()].filter(([, count]) => count > 1).sort((a, b) => b[1] - a[1]).slice(0, 5);
+  }, [visibleNotes]);
+  useEffect(() => {
+    if (duplicateVisibleIds.length === 0) {
+      return;
+    }
+    // #region agent log
+    fetch('http://127.0.0.1:7703/ingest/d751e2b4-d6c9-448e-b7e0-90c0132ecc42',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'6c2e3b'},body:JSON.stringify({sessionId:'6c2e3b',runId:'post-fix',hypothesisId:'H2',location:'PianoRoll.tsx:visibleNotes',message:'piano roll duplicate note ids',data:{visible:visibleNotes.length,duplicateKinds:duplicateVisibleIds.length,top:duplicateVisibleIds.map(([id,count])=>({id,count}))},timestamp:Date.now()})}).catch(()=>{});
+    // #endregion
+  }, [duplicateVisibleIds, visibleNotes.length]);
   const maxStartTick = Math.max(0, barsToTick(clipLen, beatsPerBar) - 1);
   const clipLengthTicks = Math.max(1, barsToTick(clipLen, beatsPerBar));
   const placeSnapBars = placeSnapBarsProp > 0 ? placeSnapBarsProp : snapBars;
@@ -584,32 +601,38 @@ export const PianoRoll = memo(function PianoRoll({
   const beatPx = pixelsPerBar / Math.max(1, beatsPerBar);
   const subPx = Math.max(1, (placeSnapBars > 0 ? placeSnapBars : 1 / (beatsPerBar * 4)) * pixelsPerBar);
 
-  const audioState = useAppStore((s) => s.audioState);
-  const clipPlayheadLocalBar = clipLocalPlayheadBar(
-    clip,
-    audioState.currentPlayhead,
-    audioState.isPlaying,
-    audioState.clipPreviewClipId ?? null,
-    clip.id
-  );
-  const playheadLeftPx =
-    clipPlayheadLocalBar === null
-      ? null
-      : Math.min(Math.max(0, clipPlayheadLocalBar), clipLen) * pixelsPerBar;
+  const isPlaying = useAppStore((s) => s.audioState.isPlaying);
+  const clipPreviewClipId = useAppStore((s) => s.audioState.clipPreviewClipId ?? null);
 
   useEffect(() => {
-    if (clipPlayheadLocalBar === null || playheadLeftPx === null || !scrollRef.current) {
+    const live = isPlaying || clipPreviewClipId === clip.id;
+    if (!live) {
       return;
     }
-    const el = scrollRef.current;
-    const playheadScrollX = PIANO_KEY_WIDTH + playheadLeftPx;
-    const margin = 96;
-    if (playheadScrollX < el.scrollLeft + margin) {
-      el.scrollLeft = Math.max(0, playheadScrollX - margin);
-    } else if (playheadScrollX > el.scrollLeft + el.clientWidth - margin) {
-      el.scrollLeft = playheadScrollX - el.clientWidth + margin;
-    }
-  }, [clipPlayheadLocalBar, playheadLeftPx]);
+    let frame = 0;
+    const tick = () => {
+      const el = scrollRef.current;
+      const local = clipLocalPlayheadBar(
+        clip,
+        audioEngine.getPlayheadBars(),
+        isPlaying,
+        clipPreviewClipId,
+        clip.id
+      );
+      if (el && local !== null) {
+        const playheadScrollX = PIANO_KEY_WIDTH + Math.min(Math.max(0, local), clipLen) * pixelsPerBar;
+        const margin = 96;
+        if (playheadScrollX < el.scrollLeft + margin) {
+          el.scrollLeft = Math.max(0, playheadScrollX - margin);
+        } else if (playheadScrollX > el.scrollLeft + el.clientWidth - margin) {
+          el.scrollLeft = playheadScrollX - el.clientWidth + margin;
+        }
+      }
+      frame = window.requestAnimationFrame(tick);
+    };
+    frame = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(frame);
+  }, [clip, clip.id, clipLen, clipPreviewClipId, isPlaying, pixelsPerBar]);
 
   const selectedNotes = visibleNotes.filter((note) => selectedNoteIds.includes(note.id));
   const inspectorNote = selectedNotes[0] ?? visibleNotes.find((n) => n.id === hoveredNoteId) ?? null;
@@ -854,13 +877,14 @@ export const PianoRoll = memo(function PianoRoll({
                   />
                 );
               })}
-              {playheadLeftPx !== null ? (
-                <div
-                  className="pointer-events-none absolute top-0 bottom-0 z-[6] w-px bg-white/90"
-                  style={{ left: playheadLeftPx }}
-                  aria-hidden
-                />
-              ) : null}
+              <ClipLocalPlayhead
+                clip={clip}
+                clipId={clip.id}
+                clipLen={clipLen}
+                pixelsPerBar={pixelsPerBar}
+                isPlaying={isPlaying}
+                clipPreviewClipId={clipPreviewClipId}
+              />
               {marquee ? (
                 <div
                   className="pointer-events-none absolute z-[8] border border-sky-400/70 bg-sky-400/15"
@@ -931,7 +955,7 @@ export const PianoRoll = memo(function PianoRoll({
                 const noteH = rowHeight - 2;
                 return (
                   <div
-                    key={note.id}
+                    key={`${note.id}-${note.startTick}-${note.pitch}`}
                     data-piano-note="true"
                     className="absolute"
                     style={{
@@ -1092,7 +1116,7 @@ export const PianoRoll = memo(function PianoRoll({
                 const barH = Math.max(3, (vel / 127) * VELOCITY_BAR_MAX_H);
                 return (
                   <div
-                    key={`vel-${note.id}`}
+                    key={`vel-${note.id}-${note.startTick}-${note.pitch}`}
                     className="absolute cursor-ns-resize rounded-t-[2px] bg-[rgba(99,179,237,0.7)]"
                     style={{
                       left,
