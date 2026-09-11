@@ -43,7 +43,7 @@ import {
   type MusicalPromptAttachment
 } from '@common/musicalContext';
 import { getDesktopApi, hasElectronBridge } from '@/lib/ipc';
-import { isBillableAiRoute, ReportedGenerationError, withServerGenerationJob } from '@/lib/billableGeneration';
+import { ReportedGenerationError, shouldBillAiTurn, withServerGenerationJob } from '@/lib/billableGeneration';
 import { resolveMusicalAttachments } from '@/lib/resolveMusicalAttachments';
 import { useToastStore } from '@/hooks/useToastStore';
 import { audioEngine } from '@/services/audioEngine';
@@ -54,8 +54,7 @@ import {
   mergeUserPreferences,
   type UserPreferences
 } from '@common/userPreferences';
-import { routeUserCommand } from '../../services/aiCommandRouter';
-import { looksLikeContextualMusicalEdit } from '../../services/musicalEditContext';
+import { isExplicitNewSongGenerationPrompt, routeUserCommand, shouldRunEmptyProjectCopilotTools } from '../../services/aiCommandRouter';
 import {
   applyFollowUpIntent,
   assistantFailureContent,
@@ -78,6 +77,11 @@ import {
   userFacingProposalText,
 } from '../../services/conversationalEdit';
 import { tryGenerateSongViaPfm } from '../../services/projectFoundationGeneration';
+import {
+  assertValidCreateSongPlan,
+  GENERATION_NO_MUSIC_ERROR,
+  projectHasGeneratedMusicalContent
+} from '../../services/generationOutput';
 import { summarizeProjectDelta } from '../../services/projectDiffSummary';
 import { projectHistory, snapshotCommand, type ProjectHistoryEntry } from '../../services/projectHistory';
 import { useAudioImportStore } from '@/features/audioImport/useAudioImport';
@@ -97,6 +101,19 @@ import { buildAiPitchFreezeMap } from '../components/timeline/clipPreviewNotes';
 function applyEntitlementTrackCap(previous: MusicProject | null, next: MusicProject): MusicProject {
   const entitlement = useAppStore.getState().entitlement;
   return capProjectTracks(previous, next, trackCapFor(entitlement?.planId, entitlement?.maxTracks));
+}
+
+function isEmptyNewSongGeneration(prompt: string, trackCount: number): boolean {
+  return trackCount === 0 && isExplicitNewSongGenerationPrompt(prompt);
+}
+
+function assertEmptyNewSongOutput(prompt: string, before: MusicProject, after: MusicProject): void {
+  if (!isEmptyNewSongGeneration(prompt, before.tracks.length)) {
+    return;
+  }
+  if (!projectHasGeneratedMusicalContent(before, after)) {
+    throw new Error(GENERATION_NO_MUSIC_ERROR);
+  }
 }
 
 function stripTrackMixerFields(track: Track): Omit<Track, 'volume' | 'pan' | 'muted' | 'solo' | 'color'> {
@@ -1297,9 +1314,11 @@ async function executePrompt(
 
     if (
       route.kind === 'delegate_llm' &&
-      snapshot.tracks.length === 0 &&
-      !looksLikeContextualMusicalEdit(prompt) &&
-      !skipCopilotForResolvedFollowUp
+      shouldRunEmptyProjectCopilotTools(
+        snapshot.tracks.length,
+        prompt,
+        skipCopilotForResolvedFollowUp
+      )
     ) {
       copilotTrace('interpreter path', { path: 'anthropic_tools_empty_project' });
       useTimelineStore.getState().beginAiHighlight();
@@ -1437,6 +1456,7 @@ async function executePrompt(
       allowedBarRange: action.parameters.allowedBarRange,
     })));
     const createSongAction = interpretation.data.actions.find((action) => action.type === 'create_song');
+    const emptyNewSong = isEmptyNewSongGeneration(prompt, snapshot.tracks.length);
 
     console.log('[TRACE:useAppStore] interpretation.data.actions:');
     for (const action of interpretation.data.actions) {
@@ -1448,7 +1468,10 @@ async function executePrompt(
       }
     }
 
-    if (
+    if (emptyNewSong) {
+      assertValidCreateSongPlan(interpretation.data.actions);
+      assertValidCreateSongPlan(validated.actions);
+    } else if (
       isEmptyProject &&
       createSongAction &&
       !validated.actions.find((action) => action.type === 'create_song')
@@ -1512,6 +1535,9 @@ async function executePrompt(
     }
 
     const validatedCreateSongAction = validated.actions.find((action) => action.type === 'create_song');
+    const workingSnapshot = cloneProjectSnapshot(snapshot);
+    let nextProject: MusicProject;
+    let committedViaPfm = false;
 
     if (validatedCreateSongAction) {
       console.log('[TRACE:useAppStore] validatedCreateSongAction.parameters.tracks:', JSON.stringify(validatedCreateSongAction.parameters.tracks));
@@ -1543,7 +1569,6 @@ async function executePrompt(
           statusLine: `PFM ready (score ${pfmResult.validation?.score ?? '—'}/100). Opening timeline...`
         });
 
-        // Apply any non-create_song actions on top of the PFM project
         const followUps = validated.actions.filter((a) => a.type !== 'create_song');
         let projectFromPfm = pfmResult.project;
         if (followUps.length > 0) {
@@ -1555,64 +1580,49 @@ async function executePrompt(
           projectFromPfm = follow.project;
         }
 
-        project = applyEntitlementTrackCap(snapshot, projectFromPfm);
-        await useAppStore.getState().setCurrentProject(project);
-        projectHistory.execute(
-          snapshotCommand(createHistoryLabelFromPrompt(prompt), snapshot, project),
-          snapshot
+        nextProject = applyEntitlementTrackCap(snapshot, projectFromPfm);
+        committedViaPfm = true;
+      } else {
+        console.log(
+          '[ProducerBrain] Falling back to rule composer:',
+          pfmResult.fallbackReason ?? 'unknown'
         );
-        useTimelineStore.getState().endAiHighlight();
-
-        const finalizedResponse = finalizeAIResponse({
-          ...interpretation.data,
-          affectedTracks: uniqueStrings([
-            ...interpretation.data.affectedTracks,
-            ...changedTrackNames(snapshot, project)
-          ])
-        }, project, rejectionNote);
-        const diffLines = summarizeProjectDelta(snapshot, project);
-        pushAssistantMessage(finalizedResponse, diffLines);
-
         useAppStore.setState({
-          isDirty: true,
-          generationStage: 'ready',
-          lastAIResponse: finalizedResponse,
-          statusLine: 'Playback ready. Project Foundation Model arrangement committed.'
+          generationStage: 'applying',
+          statusLine: `PFM unavailable (${pfmResult.fallbackReason ?? 'fallback'}) — using rule composer...`
         });
-        return;
+
+        const createdProject = createProject(
+          validatedCreateSongAction.parameters,
+          workingSnapshot
+        );
+        createdProject.metadata = {
+          ...createdProject.metadata,
+          generationSource: 'fallback',
+        };
+        console.log('[AI Pipeline] createProject called', createdProject);
+        console.log('[AI Pipeline] createProject track count:', createdProject.tracks.length);
+        useAppStore.setState({
+          generationStage: 'generating',
+          statusLine: 'Generating MIDI arrangement...'
+        });
+        const execution = executeAIPlan(createdProject, validated.actions, {
+          historyLabel: createHistoryLabelFromPrompt(prompt),
+          userPrompt: prompt,
+          recordHistory: false
+        });
+        nextProject = applyEntitlementTrackCap(snapshot, execution.project);
       }
-
-      console.log(
-        '[ProducerBrain] Falling back to rule composer:',
-        pfmResult.fallbackReason ?? 'unknown'
-      );
-      useAppStore.setState({
-        generationStage: 'applying',
-        statusLine: `PFM unavailable (${pfmResult.fallbackReason ?? 'fallback'}) — using rule composer...`
-      });
-
-      const createdProject = applyEntitlementTrackCap(
-        project,
-        createProject(validatedCreateSongAction.parameters, project)
-      );
-      createdProject.metadata = {
-        ...createdProject.metadata,
-        generationSource: 'fallback',
-      };
-      console.log('[AI Pipeline] createProject called', createdProject);
-      console.log('[AI Pipeline] createProject track count:', createdProject.tracks.length);
-      await useAppStore.getState().setCurrentProject(createdProject);
-      project = createdProject;
     } else {
       useTimelineStore.getState().beginAiHighlight();
+      const execution = executeAIPlan(project, validated.actions, {
+        historyLabel: createHistoryLabelFromPrompt(prompt),
+        userPrompt: prompt,
+        recordHistory: false
+      });
+      nextProject = applyEntitlementTrackCap(snapshot, execution.project);
     }
 
-    const execution = executeAIPlan(project, validated.actions, {
-      historyLabel: createHistoryLabelFromPrompt(prompt),
-      userPrompt: prompt,
-      recordHistory: false
-    });
-    const nextProject = applyEntitlementTrackCap(snapshot, execution.project);
     console.log('[AppStore] executeAIPlan result:');
     console.log('  PROJECT AFTER AI:', nextProject.name);
     console.log('  TRACK COUNT:', nextProject?.tracks?.length ?? 0);
@@ -1620,26 +1630,21 @@ async function executePrompt(
       console.log(`    - ${track.name} (${track.type})`);
     }
 
-    useAppStore.setState({
-      generationStage: 'generating',
-      statusLine: 'Generating MIDI arrangement...'
-    });
-
-    project = nextProject;
+    assertEmptyNewSongOutput(prompt, snapshot, nextProject);
 
     useAppStore.setState({
       generationStage: 'loading_audio',
       statusLine: 'Loading instruments and audio preview...'
     });
 
-    await useAppStore.getState().setCurrentProject(project);
+    await useAppStore.getState().setCurrentProject(nextProject);
     projectHistory.execute(
-      snapshotCommand(createHistoryLabelFromPrompt(prompt), snapshot, project),
+      snapshotCommand(createHistoryLabelFromPrompt(prompt), snapshot, nextProject),
       snapshot
     );
     useTimelineStore.getState().endAiHighlight();
 
-    const diffLines = summarizeProjectDelta(snapshot, project);
+    const diffLines = summarizeProjectDelta(snapshot, nextProject);
     const plannedBars = planAffectedBars(validated.actions);
     const finalizedResponse = finalizeAIResponse({
       ...interpretation.data,
@@ -1649,21 +1654,23 @@ async function executePrompt(
         : interpretation.data.explanation,
       affectedTracks: uniqueStrings([
         ...interpretation.data.affectedTracks,
-        ...changedTrackNames(snapshot, project)
+        ...changedTrackNames(snapshot, nextProject)
       ]),
       ...(plannedBars && plannedBars.length > 0 ? { affectedBars: plannedBars } : {}),
-    }, project, rejectionNote);
+    }, nextProject, rejectionNote);
     pushAssistantMessage(finalizedResponse, diffLines);
 
     useAppStore.setState({
       isDirty: true,
       generationStage: 'ready',
       lastAIResponse: finalizedResponse,
-      statusLine: 'Playback ready. AI arrangement committed.'
+      statusLine: committedViaPfm
+        ? 'Playback ready. Project Foundation Model arrangement committed.'
+        : 'Playback ready. AI arrangement committed.'
     });
     };
 
-    if (isBillableAiRoute(route.kind)) {
+    if (shouldBillAiTurn(route.kind, snapshot.tracks.length, prompt)) {
       const userMessage = nextMessages[nextMessages.length - 1];
       await withServerGenerationJob(
         {
@@ -2787,7 +2794,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       }
 
       if (get().audioState.isPlaying) {
-        audioEngine.pause();
+        await audioEngine.pause();
         set({ statusLine: 'Playback paused.' });
         return;
       }
@@ -2822,12 +2829,12 @@ export const useAppStore = create<AppState>((set, get) => ({
         return;
       }
       if (get().audioState.isPlaying && audioEngine.isClipPreviewFor(clip.id)) {
-        audioEngine.pause();
+        await audioEngine.pause();
         set({ statusLine: 'Clip preview paused.' });
         return;
       }
       if (get().audioState.isPlaying) {
-        audioEngine.pause();
+        await audioEngine.pause();
       }
       set({ statusLine: 'Preparing clip preview...' });
       await audioEngine.resumeContext();
@@ -2839,8 +2846,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       });
     }
   },
-  stopPlayback() {
-    audioEngine.stop();
+  async stopPlayback() {
+    await audioEngine.stop();
     set({ statusLine: 'Playback stopped.' });
   },
   seekPlayback(bar) {
