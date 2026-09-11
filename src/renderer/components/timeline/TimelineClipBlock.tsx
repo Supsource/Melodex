@@ -60,6 +60,7 @@ function getClipBaseColor(trackColor?: string): string {
 }
 
 const CLIP_PREVIEW_MAX_NOTES = 280;
+let lastClipPreviewDupLog = 0;
 const PREVIEW_W = 1000;
 const PREVIEW_H = 100;
 
@@ -124,6 +125,18 @@ const ClipMidiPreview = memo(function ClipMidiPreview({
   if (subset.length === 0) {
     return null;
   }
+  const idCounts = new Map<string, number>();
+  for (const note of subset) {
+    if (!note.id) continue;
+    idCounts.set(note.id, (idCounts.get(note.id) ?? 0) + 1);
+  }
+  const dupes = [...idCounts.entries()].filter(([, count]) => count > 1);
+  if (dupes.length > 0 && Date.now() - lastClipPreviewDupLog > 1500) {
+    lastClipPreviewDupLog = Date.now();
+    // #region agent log
+    fetch('http://127.0.0.1:7703/ingest/d751e2b4-d6c9-448e-b7e0-90c0132ecc42',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'6c2e3b'},body:JSON.stringify({sessionId:'6c2e3b',runId:'post-fix',hypothesisId:'H2',location:'TimelineClipBlock.tsx:preview',message:'clip preview duplicate note ids',data:{subset:subset.length,duplicateKinds:dupes.length,top:dupes.sort((a,b)=>b[1]-a[1]).slice(0,4).map(([id,count])=>({id,count}))},timestamp:Date.now()})}).catch(()=>{});
+    // #endregion
+  }
 
   const midiVals = subset.map((n) => noteMidi(n));
   const dataMin = Math.min(...midiVals);
@@ -158,7 +171,7 @@ const ClipMidiPreview = memo(function ClipMidiPreview({
 
         return (
           <rect
-            key={note.id || `n-${index}`}
+            key={`${note.id}-${index}-${note.startTick}-${note.pitch}`}
             x={x}
             y={y}
             width={w}
