@@ -528,9 +528,17 @@ export class ElectricPianoSynthesizer implements SynthesizedInstrument {
   private chorus: Tone.Chorus;
 
   constructor() {
-    this.chorus = new Tone.Chorus(2, 0.5, 0.3).start();
-    this.reverb = new Tone.Reverb({ decay: 2, wet: 0.2 });
-    this.masterGain = new Tone.Gain(0.5).connect(this.chorus).connect(this.reverb);
+    this.chorus = new Tone.Chorus({
+      frequency: 1.5,
+      delayTime: 3.5,
+      depth: 0.35,
+      feedback: 0,
+      wet: 0.22
+    }).start();
+    this.reverb = new Tone.Reverb({ decay: 1.4, wet: 0.12 });
+    this.masterGain = new Tone.Gain(0.5);
+    this.masterGain.connect(this.chorus);
+    this.chorus.connect(this.reverb);
   }
 
   private createVoice(midi: number): SynthVoice {
@@ -570,6 +578,18 @@ export class ElectricPianoSynthesizer implements SynthesizedInstrument {
     if (voice && voice.activeNotes.has(midi)) {
       voice.activeNotes.delete(midi);
       voice.synth.triggerRelease(time);
+    }
+  }
+
+  stopAll(): void {
+    const now = Tone.now();
+    for (const voice of this.voices.values()) {
+      try {
+        voice.synth.triggerRelease(now);
+      } catch {
+        /* already released */
+      }
+      voice.activeNotes.clear();
     }
   }
 
