@@ -35,6 +35,8 @@ import { useTimelineStore } from '@/hooks/useTimelineStore';
 import { parseProjectKey, type ScaleType } from '../../../music/harmonicContext';
 import { PianoRoll } from '@/components/timeline/pianoRoll/PianoRoll';
 import { previewTrackPitch } from '@/components/timeline/pianoRoll/pianoRollPreview';
+import { ClipLocalPlayhead } from '@/components/timeline/TimelinePlayhead';
+import { audioEngine } from '@/services/audioEngine';
 
 const DRUM_STEP_LABEL_W = 80;
 const ZOOM_MIN = 0.25;
@@ -169,32 +171,39 @@ const DrumRoll = memo(function DrumRoll({
     previewTrackPitch(trackId, pitch, 100, 0.08);
   };
 
-  const audioStateDrum = useAppStore((s) => s.audioState);
-  const clipPlayheadLocalBarDrum = clipLocalPlayheadBar(
-    clip,
-    audioStateDrum.currentPlayhead,
-    audioStateDrum.isPlaying,
-    audioStateDrum.clipPreviewClipId ?? null,
-    clip.id
-  );
-  const playheadLeftPxDrum =
-    clipPlayheadLocalBarDrum === null
-      ? null
-      : barToX(Math.min(Math.max(0, clipPlayheadLocalBarDrum), clipLenDrum), pixelsPerBar);
+  const isPlayingDrum = useAppStore((s) => s.audioState.isPlaying);
+  const clipPreviewClipIdDrum = useAppStore((s) => s.audioState.clipPreviewClipId ?? null);
 
   useEffect(() => {
-    if (clipPlayheadLocalBarDrum === null || playheadLeftPxDrum === null || !scrollRefDrum.current) {
+    const live = isPlayingDrum || clipPreviewClipIdDrum === clip.id;
+    if (!live) {
       return;
     }
-    const el = scrollRefDrum.current;
-    const margin = 96;
-    const playheadScrollX = DRUM_STEP_LABEL_W + playheadLeftPxDrum;
-    if (playheadScrollX < el.scrollLeft + margin) {
-      el.scrollLeft = Math.max(0, playheadScrollX - margin);
-    } else if (playheadScrollX > el.scrollLeft + el.clientWidth - margin) {
-      el.scrollLeft = playheadScrollX - el.clientWidth + margin;
-    }
-  }, [clipPlayheadLocalBarDrum, playheadLeftPxDrum]);
+    let frame = 0;
+    const tick = () => {
+      const el = scrollRefDrum.current;
+      const local = clipLocalPlayheadBar(
+        clip,
+        audioEngine.getPlayheadBars(),
+        isPlayingDrum,
+        clipPreviewClipIdDrum,
+        clip.id
+      );
+      if (el && local !== null) {
+        const playheadScrollX =
+          DRUM_STEP_LABEL_W + barToX(Math.min(Math.max(0, local), clipLenDrum), pixelsPerBar);
+        const margin = 96;
+        if (playheadScrollX < el.scrollLeft + margin) {
+          el.scrollLeft = Math.max(0, playheadScrollX - margin);
+        } else if (playheadScrollX > el.scrollLeft + el.clientWidth - margin) {
+          el.scrollLeft = playheadScrollX - el.clientWidth + margin;
+        }
+      }
+      frame = window.requestAnimationFrame(tick);
+    };
+    frame = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(frame);
+  }, [clip, clip.id, clipLenDrum, clipPreviewClipIdDrum, isPlayingDrum, pixelsPerBar]);
 
   const totalH = drumRows.length * DRUM_ROW_HEIGHT;
 
@@ -224,13 +233,14 @@ const DrumRoll = memo(function DrumRoll({
           ))}
         </div>
         <div className="relative shrink-0 bg-[#1e2838]" style={{ width: gridWDrum, height: totalH }}>
-          {playheadLeftPxDrum !== null ? (
-            <div
-              className="pointer-events-none absolute bottom-0 top-0 z-[6] w-px bg-white/90"
-              style={{ left: playheadLeftPxDrum }}
-              aria-hidden
-            />
-          ) : null}
+          <ClipLocalPlayhead
+            clip={clip}
+            clipId={clip.id}
+            clipLen={clipLenDrum}
+            pixelsPerBar={pixelsPerBar}
+            isPlaying={isPlayingDrum}
+            clipPreviewClipId={clipPreviewClipIdDrum}
+          />
           <div className="pointer-events-none absolute inset-0 z-[5]">
             {drumNotes.map((note) => {
               const midi = noteMidi(note);
@@ -239,7 +249,7 @@ const DrumRoll = memo(function DrumRoll({
               const width = Math.max(4, tickToX(note.durationTicks, pixelsPerBar, beatsPerBar));
               return (
                 <div
-                  key={note.id}
+                  key={`${note.id}-${note.startTick}-${note.pitch}`}
                   className="absolute rounded-[2px]"
                   style={{
                     left,
