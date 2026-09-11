@@ -155,14 +155,17 @@ interface SampledSynthOptions {
   oneshot: boolean;
   maxVoices: number;
   outputGain: number;
+  /** Test-only: loop sustained (non-oneshot) sources so pause can prove they halt. */
+  loopSustained?: boolean;
 }
 
-class SampledSynth implements SynthesizedInstrument {
+export class SampledSynth implements SynthesizedInstrument {
   private output: GainNode;
   private active = new Map<number, Array<{ source: AudioBufferSourceNode; gain: GainNode }>>();
   private rrCursor = new Map<string, number>();
   private readonly oneshot: boolean;
   private readonly maxVoices: number;
+  private readonly loopSustained: boolean;
 
   constructor(
     private readonly context: BaseAudioContext,
@@ -171,6 +174,7 @@ class SampledSynth implements SynthesizedInstrument {
   ) {
     this.oneshot = options.oneshot;
     this.maxVoices = Math.max(4, options.maxVoices);
+    this.loopSustained = Boolean(options.loopSustained);
     this.output = context.createGain();
     this.output.gain.value = options.outputGain;
   }
@@ -260,6 +264,9 @@ class SampledSynth implements SynthesizedInstrument {
     gain.gain.linearRampToValueAtTime(Math.max(0.02, peak), startAt + Math.max(0.002, attackMs));
     source.connect(gain);
     gain.connect(this.output);
+    if (this.loopSustained && !this.oneshot) {
+      source.loop = true;
+    }
     source.start(startAt);
     const voices = this.active.get(midi) ?? [];
     voices.push({ source, gain });
@@ -282,11 +289,15 @@ class SampledSynth implements SynthesizedInstrument {
     this.startRegion(region, midi, unitVel, time, this.oneshot ? 0.003 : 0.006);
   }
 
+  activeVoiceCount(): number {
+    return this.voiceCount();
+  }
+
   stopAll(): void {
     const now = this.context.currentTime;
     for (const stack of this.active.values()) {
       for (const voice of stack) {
-        this.fadeStop(voice, now, 0.02);
+        this.fadeStop(voice, now, 0.012);
       }
     }
     this.active.clear();
@@ -333,6 +344,26 @@ class SampledSynth implements SynthesizedInstrument {
     this.output.disconnect();
     this.output.connect(dest);
   }
+}
+
+export function createSampledSynthForTests(
+  context: BaseAudioContext,
+  buffer: AudioBuffer,
+  options?: { oneshot?: boolean; loop?: boolean }
+): SampledSynth {
+  const region: LoadedRegion = {
+    buffer,
+    rootMidi: 60,
+    lovel: 0,
+    hivel: 127,
+    trigger: 'attack'
+  };
+  return new SampledSynth(context, [region], {
+    oneshot: Boolean(options?.oneshot),
+    maxVoices: 8,
+    outputGain: 0.85,
+    loopSustained: Boolean(options?.loop)
+  });
 }
 
 export async function tryCreateSampledInstrument(
