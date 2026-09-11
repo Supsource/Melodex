@@ -5,6 +5,7 @@
 
 import { GM_MELODIC_INSTRUMENTS } from '@common/instruments';
 import type { ArrangementSection, MusicProject, TrackType } from '@common/types';
+import { isExplicitNewSongPrompt } from '../musicEngine/actionValidator';
 import { looksLikeContextualMusicalEdit } from './musicalEditContext';
 import { looksLikeModifyExistingAdd } from './editPlan';
 
@@ -134,6 +135,39 @@ function wantsCreateSong(t: string): boolean {
   return (
     /\b(create|make|generate|build|start|compose|sketch)\b/.test(t) &&
     /\b(beat|song|track|project|arrangement|jam|loop)\b/.test(t)
+  );
+}
+
+/**
+ * Intent: the user asked to generate a new musical work (beat/song/music).
+ * Does not match lone nouns like "track"/"project"/"arrangement" or "start the …".
+ * Used to bypass empty-project Copilot tools and to fail-closed billed generation.
+ */
+const NEW_SONG_WORK_RE =
+  /\b(generate|create|compose|produce|make|build|sketch)\s+(?:me\s+)?(?:a|an|some)\s+(?:[\w'-]+(?:\s+[\w'-]+){0,4}\s+)?(beat|song|music)\b/;
+
+export function isExplicitNewSongGenerationPrompt(prompt: string): boolean {
+  const t = prompt.trim().toLowerCase();
+  if (t.length === 0) {
+    return false;
+  }
+  if (NEW_SONG_WORK_RE.test(t)) {
+    return true;
+  }
+  return isExplicitNewSongPrompt(prompt);
+}
+
+/** Empty-project Anthropic tools loop. Explicit new-song generation must not enter it. */
+export function shouldRunEmptyProjectCopilotTools(
+  trackCount: number,
+  prompt: string,
+  skipFollowUp = false
+): boolean {
+  return (
+    trackCount === 0 &&
+    !looksLikeContextualMusicalEdit(prompt) &&
+    !skipFollowUp &&
+    !isExplicitNewSongGenerationPrompt(prompt)
   );
 }
 
