@@ -183,6 +183,7 @@ Follow the existing shadcn-style pattern:
 
 ## Notes
 
+- Dodo live billing on Vercel Production needs `DODO_PAYMENTS_ENVIRONMENT=live_mode`, the Live API key, the Live webhook secret, and live `DODO_PRODUCT_*` ids together. The Live webhook URL is `https://melodexstudio.com/api/webhooks/dodo`. See `.env.example`.
 - This project targets **Next.js 16** with breaking changes from earlier versions. See `AGENTS.md` for guidance when working with Next APIs.
 - Footer links (`/privacy`, `/terms`, `/contact`) are placeholders for future routes.
 - Download buttons are presentational; wire them to release URLs or an API when builds are available.
