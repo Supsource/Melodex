@@ -730,16 +730,24 @@ export function TimelinePanel({
       });
     };
 
+    let lastProgrammaticViewportAt = 0;
+
     const onScroll = () => {
       const nextLeft = element.scrollLeft;
       const prevLeft = lastScrollLeftRef.current;
       lastScrollLeftRef.current = nextLeft;
 
-      if (
-        !programmaticScrollRef.current &&
-        Math.abs(nextLeft - prevLeft) > 1 &&
-        followPlayheadRef.current
-      ) {
+      if (programmaticScrollRef.current) {
+        const now = performance.now();
+        if (now - lastProgrammaticViewportAt < 250) {
+          return;
+        }
+        lastProgrammaticViewportAt = now;
+        publishViewport();
+        return;
+      }
+
+      if (Math.abs(nextLeft - prevLeft) > 1 && followPlayheadRef.current) {
         followPlayheadRef.current = false;
         setFollowPlayhead(false);
       }
