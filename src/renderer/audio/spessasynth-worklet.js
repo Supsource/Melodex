@@ -31,6 +31,7 @@ class MelodexSoundfontProcessor extends AudioWorkletProcessor {
     });
     this.eventOrder = 0;
     this.scheduledEvents = [];
+    this.activeMidiKeys = new Set();
     /** @type {import('./soundfontMidiTimeline.js').SoundfontMidiTimelineEvent[]} */
     this.midiTimeline = [];
 
@@ -109,6 +110,29 @@ class MelodexSoundfontProcessor extends AudioWorkletProcessor {
     );
   }
 
+  midiKey(channel, midi) {
+    return `${channel}:${midi}`;
+  }
+
+  noteOn(channel, midi, velocity) {
+    const key = this.midiKey(channel, midi);
+    if (this.activeMidiKeys.has(key)) {
+      this.synth.noteOff(channel, midi);
+    }
+    this.synth.noteOn(channel, midi, velocity);
+    this.activeMidiKeys.add(key);
+  }
+
+  noteOff(channel, midi) {
+    this.synth.noteOff(channel, midi);
+    this.activeMidiKeys.delete(this.midiKey(channel, midi));
+  }
+
+  stopAll(force) {
+    this.synth.stopAllChannels(Boolean(force));
+    this.activeMidiKeys.clear();
+  }
+
   scheduleEvent(time, action, kind = 'other') {
     const scheduledTime = typeof time === 'number' && Number.isFinite(time) ? time : currentTime;
 
@@ -140,11 +164,11 @@ class MelodexSoundfontProcessor extends AudioWorkletProcessor {
 
   armLoadedTimeline(transportSeconds, audioTime) {
     this.dropPendingNoteEvents();
-    this.synth.stopAllChannels(true);
+    this.stopAll(true);
     const { immediate, delayed } = armMidiTimeline(this.midiTimeline, transportSeconds, audioTime);
     for (let i = 0; i < immediate.length; i++) {
       const event = immediate[i];
-      this.synth.noteOn(event.ch, event.midi, event.vel ?? 100);
+      this.noteOn(event.ch, event.midi, event.vel ?? 100);
     }
     for (let i = 0; i < delayed.length; i++) {
       const event = delayed[i];
@@ -154,9 +178,9 @@ class MelodexSoundfontProcessor extends AudioWorkletProcessor {
         const midi = event.midi;
         this.scheduleEvent(
           event.time,
-          () => {
-            this.synth.noteOn(channel, midi, velocity);
-          },
+            () => {
+              this.noteOn(channel, midi, velocity);
+            },
           'noteOn'
         );
       } else {
@@ -164,9 +188,9 @@ class MelodexSoundfontProcessor extends AudioWorkletProcessor {
         const midi = event.midi;
         this.scheduleEvent(
           event.time,
-          () => {
-            this.synth.noteOff(channel, midi);
-          },
+            () => {
+              this.noteOff(channel, midi);
+            },
           'noteOff'
         );
       }
@@ -212,13 +236,13 @@ class MelodexSoundfontProcessor extends AudioWorkletProcessor {
         }
         case 'noteOn': {
           this.scheduleEvent(message.time, () => {
-            this.synth.noteOn(message.channel, message.midiNote, message.velocity);
+            this.noteOn(message.channel, message.midiNote, message.velocity);
           }, 'noteOn');
           break;
         }
         case 'noteOff': {
           this.scheduleEvent(message.time, () => {
-            this.synth.noteOff(message.channel, message.midiNote);
+            this.noteOff(message.channel, message.midiNote);
           }, 'noteOff');
           break;
         }
@@ -239,7 +263,7 @@ class MelodexSoundfontProcessor extends AudioWorkletProcessor {
         }
         case 'stopAll': {
           this.dropPendingNoteEvents();
-          this.synth.stopAllChannels(Boolean(message.force));
+          this.stopAll(message.force);
           break;
         }
         default:
