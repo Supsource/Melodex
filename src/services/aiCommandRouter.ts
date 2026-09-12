@@ -138,13 +138,17 @@ function wantsCreateSong(t: string): boolean {
   );
 }
 
+export function promptWantsCreateSong(prompt: string): boolean {
+  return wantsCreateSong(normalize(prompt));
+}
+
 /**
  * Intent: the user asked to generate a new musical work (beat/song/music).
+ * Article (a/an/some) is optional so "generate cinematic music beat" matches.
  * Does not match lone nouns like "track"/"project"/"arrangement" or "start the …".
- * Used to bypass empty-project Copilot tools and to fail-closed billed generation.
  */
 const NEW_SONG_WORK_RE =
-  /\b(generate|create|compose|produce|make|build|sketch)\s+(?:me\s+)?(?:a|an|some)\s+(?:[\w'-]+(?:\s+[\w'-]+){0,4}\s+)?(beat|song|music)\b/;
+  /\b(generate|create|compose|produce|make|build|sketch)\s+(?:me\s+)?(?:(?:a|an|some)\s+)?(?:[\w'-]+(?:\s+[\w'-]+){0,4}\s+)?(beat|song|music)\b/;
 
 export function isExplicitNewSongGenerationPrompt(prompt: string): boolean {
   const t = prompt.trim().toLowerCase();
@@ -157,7 +161,24 @@ export function isExplicitNewSongGenerationPrompt(prompt: string): boolean {
   return isExplicitNewSongPrompt(prompt);
 }
 
-/** Empty-project Anthropic tools loop. Explicit new-song generation must not enter it. */
+/** Empty-project create/generate-song intent: skip Copilot tools and fail closed if no MIDI. */
+export function isEmptyProjectCreateSongPrompt(prompt: string): boolean {
+  return promptWantsCreateSong(prompt) || isExplicitNewSongGenerationPrompt(prompt);
+}
+
+/**
+ * True when the empty-project tools loop must not count as handled.
+ * Caller should return false (no Done./metadata-only) and fall through to create_song.
+ */
+export function emptyCreateSongToolsAreUnhandled(
+  prompt: string,
+  trackCountBefore: number,
+  producedMusic: boolean
+): boolean {
+  return trackCountBefore === 0 && isEmptyProjectCreateSongPrompt(prompt) && !producedMusic;
+}
+
+/** Empty-project Anthropic tools loop. Create/generate-song prompts must not enter it. */
 export function shouldRunEmptyProjectCopilotTools(
   trackCount: number,
   prompt: string,
@@ -167,7 +188,7 @@ export function shouldRunEmptyProjectCopilotTools(
     trackCount === 0 &&
     !looksLikeContextualMusicalEdit(prompt) &&
     !skipFollowUp &&
-    !isExplicitNewSongGenerationPrompt(prompt)
+    !isEmptyProjectCreateSongPrompt(prompt)
   );
 }
 
