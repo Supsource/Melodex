@@ -75,6 +75,54 @@ export function shouldScheduleProjectOnPlay(
 let attackCounter = 0;
 let releaseCounter = 0;
 
+function isBassLikeVoice(track: Pick<Track, 'type' | 'name' | 'instrumentId'>): boolean {
+  const voiceKey = `${track.name} ${track.instrumentId ?? ''}`.toLowerCase();
+  return (
+    track.type === 'bass' ||
+    track.type === 'sub_bass' ||
+    track.type === 'synth_bass' ||
+    voiceKey.includes('bass') ||
+    voiceKey.includes('sub') ||
+    voiceKey.includes('808') ||
+    voiceKey.includes('reese')
+  );
+}
+
+function isDeepSubVoice(track: Pick<Track, 'type' | 'name' | 'instrumentId'>): boolean {
+  const voiceKey = `${track.name} ${track.instrumentId ?? ''}`.toLowerCase();
+  const bassNamed = voiceKey.includes('bass');
+  return (
+    track.type === 'sub_bass' ||
+    track.type === 'synth_bass' ||
+    voiceKey.includes('sub') ||
+    voiceKey.includes('808') ||
+    voiceKey.includes('reese') ||
+    voiceKey.includes('distorted') ||
+    voiceKey.includes('saw') ||
+    voiceKey.includes('future') ||
+    (bassNamed && (voiceKey.includes('tape') || voiceKey.includes('lofi') || voiceKey.includes('lo-fi')))
+  );
+}
+
+export function voiceVelocityScaleForTrack(track: Pick<Track, 'type' | 'name' | 'instrumentId'>): number {
+  if (isDeepSubVoice(track)) return 0.68;
+  if (isBassLikeVoice(track)) return 0.78;
+  return 1.0;
+}
+
+export function voiceHeadroomGainForTrack(track: Pick<Track, 'type' | 'name' | 'instrumentId'>): number {
+  if (isDeepSubVoice(track)) return 0.58;
+  if (isBassLikeVoice(track)) return 0.7;
+  return 1.0;
+}
+
+export function trackVoiceLinearGainForTrack(
+  track: Pick<Track, 'type' | 'name' | 'instrumentId' | 'volume'>,
+  maxGain = 1.0
+): number {
+  return clamp(dbToGain(track.volume) * voiceHeadroomGainForTrack(track), 0.05, maxGain);
+}
+
 export function scaleVoiceNoteVelocity(
   noteEvent: MidiNoteEvent,
   velocityScale: number,
@@ -106,7 +154,7 @@ function createTrackVoice(
   panNode.pan.value = clamp(track.pan, -1, 1);
 
   const voiceGain = audioContext.createGain();
-  const trackLinearGain = clamp(dbToGain(track.volume), 0.05, 1.0);
+  const trackLinearGain = trackVoiceLinearGainForTrack(track);
   voiceGain.gain.value = trackLinearGain;
 
   // Phase 1: hydrate persisted insert-FX slots from the project. Legacy projects
@@ -135,7 +183,7 @@ function createTrackVoice(
     trackType: track.type,
     channel,
     pan: clamp(track.pan, -1, 1),
-    velocityScale: 1.0,
+    velocityScale: voiceVelocityScaleForTrack(track),
     ...(typeof track.gmProgram === 'number' ? { gmProgram: track.gmProgram } : {}),
     ...(track.rendererId ? { rendererId: track.rendererId } : {}),
     panNode,
@@ -161,10 +209,6 @@ export function connectVoiceInternals(voice: TrackVoice, options?: { rebuildFx?:
   if (voice.internalsWired && options?.rebuildFx !== true) {
     return;
   }
-  // #region agent log
-  fetch('http://127.0.0.1:7703/ingest/d751e2b4-d6c9-448e-b7e0-90c0132ecc42',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'6c2e3b'},body:JSON.stringify({sessionId:'6c2e3b',runId:'pre-fix',hypothesisId:'H4',location:'audioGraph.ts:connectVoiceInternals',message:'fx rebuild on voice internals',data:{instrumentId:voice.instrumentId,channel:voice.channel,wasWired:Boolean(voice.internalsWired),rebuildFx:options?.rebuildFx === true},timestamp:Date.now()})}).catch(()=>{});
-  // #endregion
-
   // Disconnect external wiring only (panNode outputs, voiceGain outputs, meter outputs).
   // Do NOT disconnect fxChain.input/output directly — that destroys the internal
   // input→[effects]→output passthrough inside the effects chain.
@@ -533,8 +577,5 @@ export async function wireVoicesToDestination(
 }
 
 export async function wireVoicesToMasterBus(voices: Map<string, TrackVoice>): Promise<void> {
-  // #region agent log
-  fetch('http://127.0.0.1:7703/ingest/d751e2b4-d6c9-448e-b7e0-90c0132ecc42',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'6c2e3b'},body:JSON.stringify({sessionId:'6c2e3b',runId:'pre-fix',hypothesisId:'H4',location:'audioGraph.ts:wireVoicesToMasterBus',message:'rewiring voices to master',data:{voiceCount:voices.size,alreadyWired:[...voices.values()].filter((v)=>v.internalsWired).length},timestamp:Date.now()})}).catch(()=>{});
-  // #endregion
   await wireVoicesToDestination(voices, getMasterBus().input);
 }
