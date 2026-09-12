@@ -59,20 +59,31 @@ const PAD_TRACK_TYPES = new Set(['pads', 'ambient', 'ambient_pad', 'synth']);
 
 export function inferStudioGenre(prompt: string, fallback: MusicStyle = 'lofi'): MusicStyle {
   const lowered = prompt.toLowerCase();
-  if (lowered.includes('bollywood') || lowered.includes('desi') || lowered.includes('indian')) return 'bollywood';
-  if (lowered.includes('edm') || lowered.includes('house') || lowered.includes('trance') || lowered.includes('electro')) return 'edm';
-  if (lowered.includes('jazz') || lowered.includes('swing') || lowered.includes('bebop')) return 'jazz';
-  if (lowered.includes('rock') || lowered.includes('metal') || lowered.includes('punk')) return 'rock';
-  if (lowered.includes('ambient') || lowered.includes('drone')) return 'ambient';
-  if (lowered.includes('world') || lowered.includes('folk') || lowered.includes('ethnic')) return 'world';
-  if (lowered.includes('cinematic') || lowered.includes('orchestra') || lowered.includes('score') || lowered.includes('epic')) {
-    return 'cinematic';
-  }
-  if (lowered.includes('hip hop') || lowered.includes('hip-hop') || lowered.includes('hiphop') || lowered.includes('boom bap') || lowered.includes('trap')) {
-    return 'hiphop';
-  }
-  if (lowered.includes('lofi') || lowered.includes('lo-fi') || lowered.includes('chillhop')) return 'lofi';
-  return fallback;
+  const matches: Array<[MusicStyle, boolean]> = [
+    ['bollywood', lowered.includes('bollywood') || lowered.includes('desi') || lowered.includes('indian')],
+    ['lofi', lowered.includes('lofi') || lowered.includes('lo-fi') || lowered.includes('chillhop')],
+    [
+      'hiphop',
+      lowered.includes('hip hop') ||
+        lowered.includes('hip-hop') ||
+        lowered.includes('hiphop') ||
+        lowered.includes('boom bap') ||
+        lowered.includes('trap')
+    ],
+    ['jazz', lowered.includes('jazz') || lowered.includes('swing') || lowered.includes('bebop')],
+    ['edm', lowered.includes('edm') || lowered.includes('house') || lowered.includes('trance') || lowered.includes('electro')],
+    [
+      'cinematic',
+      lowered.includes('cinematic') ||
+        lowered.includes('orchestra') ||
+        lowered.includes('score') ||
+        lowered.includes('epic')
+    ],
+    ['ambient', lowered.includes('ambient') || lowered.includes('drone')],
+    ['world', lowered.includes('world') || lowered.includes('folk') || lowered.includes('ethnic')],
+    ['rock', lowered.includes('rock') || lowered.includes('metal') || lowered.includes('punk')]
+  ];
+  return matches.find(([, hit]) => hit)?.[0] ?? fallback;
 }
 
 export function neededLibraryRolesFromPrompt(prompt: string, genre: MusicStyle): StudioLibraryRole[] {
@@ -81,7 +92,13 @@ export function neededLibraryRolesFromPrompt(prompt: string, genre: MusicStyle):
   const wantsLead = /\b(lead|melody|hook|solo|arp|flute|sax)\b/.test(p);
   const full = /\b(song|full|finished|cinematic|emotional|anthem|polished)\b/.test(p);
   if (wantsLead || (full && genre !== 'lofi' && genre !== 'ambient')) roles.push('lead');
-  if (/\b(guitar|strings|violin|cello)\b/.test(p) || full || genre === 'cinematic' || genre === 'rock') {
+  const wantsSupport =
+    /\b(guitar|strings|violin|cello)\b/.test(p) ||
+    full ||
+    genre === 'cinematic' ||
+    (genre === 'rock' && !/lofi|lo-fi|chillhop/.test(p)) ||
+    (/\brock\b/.test(p) && /lofi|lo-fi|chillhop/.test(p));
+  if (wantsSupport) {
     roles.push('support');
   }
   if (/\b(pad|atmosphere|ambient|texture)\b/.test(p) || genre === 'lofi' || genre === 'ambient') {
@@ -99,6 +116,28 @@ export function libraryRoleForTrackType(type: string): StudioLibraryRole | null 
   if (SUPPORT_TRACK_TYPES.has(t)) return 'support';
   if (PAD_TRACK_TYPES.has(t)) return 'pads';
   return null;
+}
+
+export function preferredMidiCategoryForTrack(type: string): MidiLibraryCategory | null {
+  const t = type.toLowerCase();
+  if (DRUM_TRACK_TYPES.has(t)) return 'Drums';
+  if (BASS_TRACK_TYPES.has(t)) return 'Bass';
+  if (t === 'piano' || t === 'electric_piano') return 'Piano';
+  if (t === 'organ') return 'Chords';
+  if (LEAD_TRACK_TYPES.has(t)) return 'Melodies';
+  if (t === 'guitar' || t === 'acoustic_guitar' || t === 'electric_guitar') return 'Guitar';
+  if (t === 'strings' || t === 'violin' || t === 'cello') return 'Strings';
+  if (PAD_TRACK_TYPES.has(t)) return 'Synth';
+  return null;
+}
+
+export function supportLayerKey(track: { type: string; name?: string }): 'support-guitar' | 'support-strings' {
+  const t = track.type.toLowerCase();
+  const name = (track.name ?? '').toLowerCase();
+  if (t === 'strings' || t === 'violin' || t === 'cello' || /string|violin|cello/.test(name)) {
+    return 'support-strings';
+  }
+  return 'support-guitar';
 }
 
 export function midiCategoriesForRole(role: StudioLibraryRole): readonly MidiLibraryCategory[] {
@@ -262,6 +301,31 @@ export function pickLibraryBundle(
   }
 
   return { clips: picked, instruments, ranked };
+}
+
+/** Unique top clips per role so hydration can assign a different loop to each track. */
+export function selectHydrationClips(
+  clips: readonly MidiContentClipMeta[],
+  query: StudioLibraryQuery,
+  perRole = 4
+): MidiContentClipMeta[] {
+  const used = new Set<string>();
+  const selected: MidiContentClipMeta[] = [];
+  const roles = query.roles.length > 0 ? query.roles : neededLibraryRolesFromPrompt(query.prompt, query.genre);
+  let seedClip: MidiContentClipMeta | undefined;
+  for (const role of roles) {
+    const matches = rankMidiClipsForRole(clips, role, query, seedClip);
+    let taken = 0;
+    for (const entry of matches) {
+      if (used.has(entry.clip.id)) continue;
+      used.add(entry.clip.id);
+      selected.push(entry.clip);
+      taken += 1;
+      if (!seedClip && (role === 'drums' || role === 'chords')) seedClip = entry.clip;
+      if (taken >= perRole) break;
+    }
+  }
+  return selected;
 }
 
 function instrumentRoleHint(entry: LibraryCatalogEntry): StudioLibraryRole[] {
