@@ -45,6 +45,7 @@ import {
   snapMusicalBar,
   TIMELINE_MAX_ZOOM,
   TIMELINE_MIN_ZOOM,
+  timelineContentClientXToBarPosition,
   totalTimelineWidth,
   TRACK_HEADER_WIDTH,
   TRACK_ROW_HEIGHT_PX,
@@ -1282,10 +1283,13 @@ export function TimelinePanel({
                       }
 
                       const bounds = event.currentTarget.getBoundingClientRect();
-                      const rawBar = xToBarPosition(
-                        event.clientX - bounds.left + (scrollRef.current?.scrollLeft ?? 0),
-                        zoomLevel,
-                        beatsPerBar
+                      const rawBar = timelineContentClientXToBarPosition(
+                        {
+                          clientX: event.clientX,
+                          boundsLeft: bounds.left,
+                          zoomLevel,
+                          beatsPerBar
+                        }
                       );
                       const nextBar = currentProject
                         ? Math.max(1, snapPointerBar(rawBar, event.altKey))
