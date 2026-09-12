@@ -7,6 +7,43 @@ import { audioEngine } from '@/services/audioEngine';
 
 import { LANE_INSET_PX, playheadXPx, projectBeatsPerBar } from './timelineMath';
 
+type PlayheadFrameListener = (bars: number) => void;
+
+const playheadFrameListeners = new Set<PlayheadFrameListener>();
+let sharedPlayheadFrameId = 0;
+
+function stopSharedPlayheadClock(): void {
+  if (sharedPlayheadFrameId) {
+    window.cancelAnimationFrame(sharedPlayheadFrameId);
+    sharedPlayheadFrameId = 0;
+  }
+}
+
+function tickSharedPlayheadClock(): void {
+  if (playheadFrameListeners.size === 0) {
+    stopSharedPlayheadClock();
+    return;
+  }
+  const bars = audioEngine.getPlayheadBars();
+  for (const listener of playheadFrameListeners) {
+    listener(bars);
+  }
+  sharedPlayheadFrameId = window.requestAnimationFrame(tickSharedPlayheadClock);
+}
+
+function subscribePlayheadFrames(listener: PlayheadFrameListener): () => void {
+  playheadFrameListeners.add(listener);
+  if (!sharedPlayheadFrameId) {
+    sharedPlayheadFrameId = window.requestAnimationFrame(tickSharedPlayheadClock);
+  }
+  return () => {
+    playheadFrameListeners.delete(listener);
+    if (playheadFrameListeners.size === 0) {
+      stopSharedPlayheadClock();
+    }
+  };
+}
+
 interface TimelinePlayheadProps {
   playheadBars: number;
   project: MusicProject;
@@ -24,40 +61,38 @@ export const TimelinePlayhead = memo(function TimelinePlayhead({
   contentWidthPx
 }: TimelinePlayheadProps) {
   const playheadRef = useRef<HTMLDivElement | null>(null);
-  const beatsPerBar = projectBeatsPerBar(project);
+  const zoomRef = useRef(zoomLevel);
+  const widthRef = useRef(contentWidthPx);
+  const beatsPerBarRef = useRef(projectBeatsPerBar(project));
+  zoomRef.current = zoomLevel;
+  widthRef.current = contentWidthPx;
+  beatsPerBarRef.current = projectBeatsPerBar(project);
 
   useEffect(() => {
     const element = playheadRef.current;
+    if (!element || isPlaying) {
+      return;
+    }
 
-    if (!element) {
+    const raw = playheadXPx(playheadBars, zoomRef.current, beatsPerBarRef.current);
+    const left = LANE_INSET_PX + Math.max(0, Math.min(raw, Math.max(0, widthRef.current - 1)));
+    element.style.transform = `translateX(${left}px)`;
+  }, [isPlaying, playheadBars, zoomLevel, contentWidthPx, project]);
+
+  useEffect(() => {
+    const element = playheadRef.current;
+    if (!element || !isPlaying) {
       return;
     }
 
     const renderPosition = (offsetBars: number) => {
-      const raw = playheadXPx(offsetBars, zoomLevel, beatsPerBar);
-      const left = LANE_INSET_PX + Math.max(0, Math.min(raw, Math.max(0, contentWidthPx - 1)));
+      const raw = playheadXPx(offsetBars, zoomRef.current, beatsPerBarRef.current);
+      const left = LANE_INSET_PX + Math.max(0, Math.min(raw, Math.max(0, widthRef.current - 1)));
       element.style.transform = `translateX(${left}px)`;
     };
 
-    renderPosition(playheadBars);
-
-    if (!isPlaying) {
-      return;
-    }
-
-    let frameId = 0;
-
-    const tick = () => {
-      renderPosition(audioEngine.getPlayheadBars());
-      frameId = window.requestAnimationFrame(tick);
-    };
-
-    frameId = window.requestAnimationFrame(tick);
-
-    return () => {
-      window.cancelAnimationFrame(frameId);
-    };
-  }, [beatsPerBar, contentWidthPx, isPlaying, playheadBars, zoomLevel]);
+    return subscribePlayheadFrames(renderPosition);
+  }, [isPlaying]);
 
   return (
     <div
@@ -109,19 +144,12 @@ export const ClipLocalPlayhead = memo(function ClipLocalPlayhead({
     };
 
     const live = isPlaying || clipPreviewClipId === clipId;
-    apply(live ? audioEngine.getPlayheadBars() : 0);
-
     if (!live) {
+      apply(0);
       return;
     }
 
-    let frameId = 0;
-    const tick = () => {
-      apply(audioEngine.getPlayheadBars());
-      frameId = window.requestAnimationFrame(tick);
-    };
-    frameId = window.requestAnimationFrame(tick);
-    return () => window.cancelAnimationFrame(frameId);
+    return subscribePlayheadFrames(apply);
   }, [clip, clipId, clipLen, clipPreviewClipId, isPlaying, pixelsPerBar]);
 
   return (
