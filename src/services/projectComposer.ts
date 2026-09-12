@@ -7,6 +7,10 @@ import { cleanupProjectTracks, getTrackClips, setTrackClips, syncProjectTracks }
 import type { ArrangementSection, AudioInstrumentId, JsonValue, MusicAction, MusicProject, MusicStyle, Section, Track, TrackMidiData, TrackType } from '../common/types';
 import { applyMidiPatchWithStats, ensureArrangement, generateAddedInstrumentClips, generateMidiPatch, generateProjectMidi } from './midiGenerator';
 import {
+  hydrateProjectFromStudioLibrary,
+  type StudioLibraryHydrationInput
+} from '../musicLibrary/hydrateFromStudioLibrary';
+import {
   contextualEditError,
   resolveEditSectionsFromParameters,
   resolveMusicalEditContext,
@@ -15,8 +19,7 @@ import {
   validateEditScope,
   type ContextualGenerationInput,
 } from './musicalEditContext';
-import {
-  constrainTrackNotesToBarRange,
+import { constrainTrackNotesToBarRange,
   hasRelationalReference,
   noteInBarRange,
   partitionNotesByBarRange,
@@ -113,6 +116,8 @@ export interface ApplyActionsOptions {
   recordHistory?: boolean;
   /** User prompt for logging and instrument selection seed only. */
   userPrompt?: string;
+  /** Resolved MIDI Core clips to place instead of synthesized notes. */
+  studioLibrary?: StudioLibraryHydrationInput;
 }
 
 interface TrackDirective {
@@ -2612,6 +2617,20 @@ export function applyActionsToProject(
         throw contextualEditError(report);
       }
     }
+  }
+
+  if (
+    options.studioLibrary?.clips.length &&
+    (regenerateAll || addInstrumentTargets.length > 0 || shouldGenerateMidi)
+  ) {
+    const hydrateIds = regenerateAll
+      ? undefined
+      : [...targetTrackIds, ...addInstrumentTargets.map((target) => target.trackId)];
+    instrumentProject = hydrateProjectFromStudioLibrary(instrumentProject, options.studioLibrary, {
+      prompt: options.userPrompt ?? '',
+      seed: options.userPrompt ?? generationToken,
+      ...(hydrateIds && hydrateIds.length > 0 ? { trackIds: hydrateIds } : {})
+    });
   }
 
   const editedProject = applyPendingEdits(instrumentProject, pendingEdits, projectState, patchBaselines);
