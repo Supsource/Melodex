@@ -26,7 +26,9 @@ import {
   assertValidCreateSongPlan,
   GENERATION_NO_MUSIC_ERROR,
   GENERATION_NO_PLAN_ERROR,
-  projectHasGeneratedMusicalContent
+  hasValidCreateSongPlan,
+  projectHasGeneratedMusicalContent,
+  shouldRetryEmptyProjectCreateSongPlan
 } from '../src/services/generationOutput';
 import { cloneProjectSnapshot } from '../src/services/chatSession';
 import { getTrackClips } from '../src/common/tracks';
@@ -275,6 +277,37 @@ describe('create_song plan invariant', () => {
 
   it('accepts a schema-valid musicPlan', () => {
     expect(assertValidCreateSongPlan([createSongAction]).type).toBe('create_song');
+  });
+
+  it('treats add_instrument-only empty generate as no song plan', () => {
+    const addInstruments: MusicAction[] = [
+      { type: 'add_instrument', parameters: { allocation: 'create', trackType: 'drums' } },
+      { type: 'add_instrument', parameters: { allocation: 'create', trackType: 'bass' } },
+      { type: 'add_instrument', parameters: { allocation: 'create', trackType: 'piano' } },
+      { type: 'add_instrument', parameters: { allocation: 'create', trackType: 'pads' } }
+    ];
+    expect(hasValidCreateSongPlan(addInstruments)).toBe(false);
+    expect(() => assertValidCreateSongPlan(addInstruments)).toThrow(GENERATION_NO_PLAN_ERROR);
+  });
+});
+
+describe('empty-project create_song contract is genre-agnostic', () => {
+  const addInstruments: MusicAction[] = [
+    { type: 'add_instrument', parameters: { allocation: 'create', trackType: 'drums' } },
+    { type: 'add_instrument', parameters: { allocation: 'create', trackType: 'bass' } }
+  ];
+
+  it('retries the same way for lofi and rock generate prompts', () => {
+    for (const prompt of ['generate a chill lofi beat', 'generate a rock beat']) {
+      expect(isEmptyProjectCreateSongPrompt(prompt), prompt).toBe(true);
+      expect(shouldRetryEmptyProjectCreateSongPlan(prompt, 0, addInstruments), prompt).toBe(true);
+      expect(shouldRetryEmptyProjectCreateSongPlan(prompt, 1, addInstruments), prompt).toBe(false);
+    }
+  });
+
+  it('does not retry when a valid musicPlan is already present', () => {
+    expect(hasValidCreateSongPlan([createSongAction])).toBe(true);
+    expect(shouldRetryEmptyProjectCreateSongPlan('generate a rock beat', 0, [createSongAction])).toBe(false);
   });
 });
 
