@@ -1,4 +1,5 @@
 import { NOTE_TO_SEMITONE, parseProjectKey } from '../music/harmonicContext';
+import { barsToTicks } from './clips';
 import type { MidiContentClipMeta } from './midiContentPack';
 import { getProjectLength } from './project';
 import type { ArrangementSection, MidiClip, MidiNoteEvent, MusicProject, TrackType } from './types';
@@ -47,6 +48,34 @@ export function transposeNotesForProject(
       pitch: Math.max(0, Math.min(127, note.pitch + delta))
     };
   });
+}
+
+export function tileLibraryNotes(
+  notes: MidiNoteEvent[],
+  sourceBars: number,
+  targetBars: number
+): MidiNoteEvent[] {
+  const loopTicks = Math.max(1, barsToTicks(Math.max(1, sourceBars)));
+  const targetTicks = Math.max(1, barsToTicks(Math.max(1, targetBars)));
+  const loopNotes = notes.filter((note) => note.startTick < loopTicks);
+  if (loopNotes.length === 0) {
+    return copyLibraryNotes(notes);
+  }
+  const out: MidiNoteEvent[] = [];
+  for (let offset = 0; offset < targetTicks; offset += loopTicks) {
+    for (const note of loopNotes) {
+      const start = note.startTick + offset;
+      if (start >= targetTicks) continue;
+      const durationTicks = Math.max(1, Math.min(note.durationTicks, targetTicks - start));
+      out.push({
+        ...note,
+        id: `lib${out.length.toString(36)}${Math.abs((start + 1) * (note.pitch + 7)).toString(36)}`.slice(0, 12),
+        startTick: start,
+        durationTicks
+      });
+    }
+  }
+  return out;
 }
 
 export function isDrumLibraryCategory(category: string): boolean {
