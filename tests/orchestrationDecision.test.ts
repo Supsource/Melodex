@@ -436,6 +436,7 @@ describe('orchestrationDecision', () => {
     } as unknown as MusicProject;
     const packed = applyGenreSynthPack(project, 'lofi');
     expect(packed.tracks[0]?.instrumentId).toBe('dustyDrums');
+    expect(packed.tracks[0]?.rendererId).toBe('sampled:kit_lofi');
   });
 
   it('culls visible tracks that have zero MIDI notes', () => {
