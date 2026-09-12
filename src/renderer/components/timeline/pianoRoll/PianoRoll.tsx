@@ -169,21 +169,6 @@ export const PianoRoll = memo(function PianoRoll({
     () => [...workingNotes].sort((a, b) => a.startTick - b.startTick || a.pitch - b.pitch),
     [workingNotes]
   );
-  const duplicateVisibleIds = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const note of visibleNotes) {
-      counts.set(note.id, (counts.get(note.id) ?? 0) + 1);
-    }
-    return [...counts.entries()].filter(([, count]) => count > 1).sort((a, b) => b[1] - a[1]).slice(0, 5);
-  }, [visibleNotes]);
-  useEffect(() => {
-    if (duplicateVisibleIds.length === 0) {
-      return;
-    }
-    // #region agent log
-    fetch('http://127.0.0.1:7703/ingest/d751e2b4-d6c9-448e-b7e0-90c0132ecc42',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'6c2e3b'},body:JSON.stringify({sessionId:'6c2e3b',runId:'post-fix',hypothesisId:'H2',location:'PianoRoll.tsx:visibleNotes',message:'piano roll duplicate note ids',data:{visible:visibleNotes.length,duplicateKinds:duplicateVisibleIds.length,top:duplicateVisibleIds.map(([id,count])=>({id,count}))},timestamp:Date.now()})}).catch(()=>{});
-    // #endregion
-  }, [duplicateVisibleIds, visibleNotes.length]);
   const maxStartTick = Math.max(0, barsToTick(clipLen, beatsPerBar) - 1);
   const clipLengthTicks = Math.max(1, barsToTick(clipLen, beatsPerBar));
   const placeSnapBars = placeSnapBarsProp > 0 ? placeSnapBarsProp : snapBars;
