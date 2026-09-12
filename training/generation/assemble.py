@@ -32,6 +32,7 @@ TRACK_TYPE_SPEC: dict[str, tuple[str, str, str, int]] = {
     "melody": ("role.lead", "Lead", "instrument.synth.lead_square", 0),
     "lead": ("role.lead", "Lead", "instrument.synth.lead_square", 0),
     "fx": ("role.fx", "FX", "instrument.fx.atmosphere", 4),
+    "guitar": ("role.harmony", "Guitar", "guitar_jazz", 7),
 }
 
 # Free-text / studio InstrumentId hints → (display_name, corpus_or_studio_id)
@@ -457,19 +458,22 @@ def _resolve_track_specs(
             t = str(item.get("type") or "other").lower()
             if t in ("other",):
                 continue
-            # Deduplicate by role family
-            key = "lead" if t in ("melody", "lead") else t
-            if key in seen:
+            # Deduplicate by role family (allow guitar as distinct from chords)
+            family = "lead" if t in ("melody", "lead") else t
+            if t in ("pads", "ambient", "ambient_pad", "synth"):
+                family = "texture"
+            if family in seen:
                 continue
-            seen.add(key)
-            base = TRACK_TYPE_SPEC.get(t) or TRACK_TYPE_SPEC.get(key)
+            seen.add(family)
+            spec_type = t if t in TRACK_TYPE_SPEC else ("pads" if family == "texture" else t)
+            base = TRACK_TYPE_SPEC.get(spec_type)
             if not base:
                 continue
             role, name, instrument, channel = base
             hint = item.get("instrumentHint")
             if isinstance(hint, str) and hint.strip():
                 name, instrument = _instrument_from_hint(hint, name, instrument)
-            specs.append((key, role, name, instrument, channel))
+            specs.append((spec_type, role, name, instrument, channel))
         if specs:
             return specs
 
@@ -952,6 +956,28 @@ def assemble_corpus_document(
                     }
                 )
 
+    def _active_in_for(track_type: str) -> list[str] | None:
+        if not production_plan:
+            return None
+        for item in production_plan.get("tracks") or []:
+            if not isinstance(item, dict):
+                continue
+            t = str(item.get("type") or "").lower()
+            if t == track_type or (track_type in ("lead", "melody") and t in ("lead", "melody")):
+                raw = item.get("activeIn")
+                if isinstance(raw, list) and raw:
+                    return [str(x) for x in raw]
+        return None
+
+    def _mask(track_type: str) -> list[bool]:
+        return section_presence_mask(
+            regions,
+            bars=bars,
+            track_type=track_type,
+            energy=request.energy,
+            active_in=_active_in_for(track_type),
+        )
+
     def _build_drums() -> list[dict[str, Any]]:
         raw = drum_groove(
             bars,
@@ -960,17 +986,11 @@ def assemble_corpus_document(
             production_plan=production_plan,
             variant=drum_variant,
         )
-        mask = section_presence_mask(
-            regions, bars=bars, track_type="drums", energy=request.energy
-        )
-        return filter_notes_by_mask(raw, mask)
+        return filter_notes_by_mask(raw, _mask("drums"))
 
     def _build_bass() -> list[dict[str, Any]]:
         if model_bass_notes is not None:
-            mask = section_presence_mask(
-                regions, bars=bars, track_type="bass", energy=request.energy
-            )
-            return filter_notes_by_mask(model_bass_notes, mask)
+            return filter_notes_by_mask(model_bass_notes, _mask("bass"))
         raw = bass_notes_from_chords(
             bars,
             root,
@@ -979,17 +999,11 @@ def assemble_corpus_document(
             production_plan=production_plan,
             model_pitches=pitches or None,
         )
-        mask = section_presence_mask(
-            regions, bars=bars, track_type="bass", energy=request.energy
-        )
-        return filter_notes_by_mask(raw, mask)
+        return filter_notes_by_mask(raw, _mask("bass"))
 
     def _build_chords() -> list[dict[str, Any]]:
         if model_chord_notes is not None:
-            mask = section_presence_mask(
-                regions, bars=bars, track_type="chords", energy=request.energy
-            )
-            return filter_notes_by_mask(model_chord_notes, mask)
+            return filter_notes_by_mask(model_chord_notes, _mask("chords"))
         raw = chord_notes_from_plan(
             bars,
             root,
@@ -998,30 +1012,33 @@ def assemble_corpus_document(
             production_plan=production_plan,
             variant=chord_variant,
         )
-        mask = section_presence_mask(
-            regions, bars=bars, track_type="chords", energy=request.energy
+        return filter_notes_by_mask(raw, _mask("chords"))
+
+    def _build_guitar() -> list[dict[str, Any]]:
+        raw = chord_notes_from_plan(
+            bars,
+            root,
+            minor=minor,
+            energy=request.energy,
+            production_plan=production_plan,
+            variant=chord_variant + 2,
         )
-        return filter_notes_by_mask(raw, mask)
+        return filter_notes_by_mask(raw, _mask("guitar"))
 
     def _build_pads() -> list[dict[str, Any]]:
-        mask = section_presence_mask(
-            regions, bars=bars, track_type="pads", energy=request.energy
-        )
         return pad_notes_sectioned(
-            bars, root, degrees, request.energy, mask, variant=pad_variant
+            bars, root, degrees, request.energy, _mask("pads"), variant=pad_variant, regions=regions
         )
 
     def _build_fx() -> list[dict[str, Any]]:
         raw = _fx_notes(bars, request.energy)
-        mask = section_presence_mask(
-            regions, bars=bars, track_type="fx", energy=request.energy
-        )
-        return filter_notes_by_mask(raw, mask)
+        return filter_notes_by_mask(raw, _mask("fx"))
 
     note_builders = {
         "drums": _build_drums,
         "bass": _build_bass,
         "chords": _build_chords,
+        "guitar": _build_guitar,
         "pads": _build_pads,
         "fx": _build_fx,
     }
@@ -1029,6 +1046,21 @@ def assemble_corpus_document(
     tracks: list[dict[str, Any]] = []
     clips: list[dict[str, Any]] = []
     for order, (track_type, role, name, instrument, channel) in enumerate(track_specs):
+        if track_type in ("melody", "lead"):
+            if model_melody_notes is not None:
+                notes = model_melody_notes
+            else:
+                notes = _lead_notes(bars, pitches, degrees, request.energy)
+                melody_source = "fallback_template"
+                melody_fallback_reason = melody_fallback_reason or "no_melody_notes"
+            notes = filter_notes_by_mask(notes, _mask(track_type))
+        else:
+            builder = note_builders.get(track_type)
+            if builder is None:
+                continue
+            notes = builder()
+        if not notes:
+            continue
         tid = f"trk.{order}"
         tracks.append(
             {
@@ -1039,17 +1071,6 @@ def assemble_corpus_document(
                 "order": order,
             }
         )
-        if track_type in ("melody", "lead"):
-            if model_melody_notes is not None:
-                notes = model_melody_notes
-            else:
-                notes = _lead_notes(bars, pitches, degrees, request.energy)
-                melody_source = "fallback_template"
-                melody_fallback_reason = melody_fallback_reason or "no_melody_notes"
-        else:
-            builder = note_builders.get(track_type)
-            notes = builder() if builder else []
-
         track_clips = _split_notes_into_clips(
             notes,
             track_id=tid,
@@ -1107,7 +1128,11 @@ def assemble_corpus_document(
         if track_type in ("melody", "lead"):
             continue
         mask = section_presence_mask(
-            regions, bars=bars, track_type=track_type, energy=request.energy
+            regions,
+            bars=bars,
+            track_type=track_type,
+            energy=request.energy,
+            active_in=_active_in_for(track_type),
         )
         points = []
         for b, on in enumerate(mask):
