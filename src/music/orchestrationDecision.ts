@@ -306,6 +306,29 @@ function roleCompatibleDefinition(role: OrchestrationRole, definition: Instrumen
   return categoriesForRole(role).includes(definition.category);
 }
 
+const UNMUSICAL_GM_NAME = /gunshot|helicopter|telephone|applause|seashore|bird tweet|breath noise|fret noise|reverse cymbal|timpani|taiko|melodic tom|woodblock|steel drums|orchestra hit/;
+
+const GM_CATEGORY_GENRES: Partial<Record<InstrumentCategory, MusicStyle[]>> = {
+  piano: ['lofi', 'jazz', 'hiphop', 'cinematic', 'rock'],
+  guitar: ['rock', 'lofi', 'jazz', 'world', 'hiphop'],
+  bass: ['hiphop', 'rock', 'jazz', 'edm', 'lofi'],
+  strings: ['cinematic', 'bollywood', 'world', 'jazz', 'lofi'],
+  brass: ['jazz', 'cinematic', 'rock'],
+  leads: ['edm', 'hiphop', 'jazz', 'world', 'bollywood', 'cinematic'],
+  pads: ['lofi', 'ambient', 'edm', 'cinematic'],
+  fx: ['edm', 'cinematic'],
+  percussion: ['world', 'cinematic', 'bollywood'],
+  plucks: ['lofi', 'cinematic', 'world'],
+  synth: ['edm', 'hiphop', 'lofi'],
+  ambient: ['ambient', 'cinematic', 'lofi'],
+};
+
+function isUnmusicalGm(definition: InstrumentDefinition): boolean {
+  if (!definition.id.startsWith('gm-')) return false;
+  if (definition.programNumber >= 119) return true;
+  return UNMUSICAL_GM_NAME.test(definition.name.toLowerCase());
+}
+
 function coherentForGenre(role: OrchestrationRole, genre: MusicStyle, id: string): boolean {
   const definition = getInstrumentDefinition(id);
   const blob = `${id} ${definition?.name ?? ''}`.toLowerCase();
@@ -337,12 +360,12 @@ function coherentForGenre(role: OrchestrationRole, genre: MusicStyle, id: string
       || /piano|rhodes|keys|guitar|synth/i.test(normalizedBlob)
     );
   }
+  if (role === 'padTexture') {
+    return (LOFI_COHERENT.padTexture as readonly string[]).includes(id);
+  }
   if (roleCompatibleDefinition(role, definition)) return true;
   if (role === 'bass') {
     return (LOFI_COHERENT.bass as readonly string[]).includes(id);
-  }
-  if (role === 'padTexture') {
-    return (LOFI_COHERENT.padTexture as readonly string[]).includes(id) || /pad/i.test(id);
   }
   return true;
 }
@@ -385,6 +408,14 @@ function trackTypeForInstrumentRole(instrumentId: string, role: OrchestrationRol
 }
 
 function profileFromDefinition(definition: InstrumentDefinition, role: OrchestrationRole): InstrumentProfile | null {
+  if (isUnmusicalGm(definition)) return null;
+  if (role === 'drums' && definition.id.startsWith('gm-')) return null;
+  if (
+    (role === 'harmonicSupport' || role === 'harmonicFoundation' || role === 'padTexture')
+    && /timpani|taiko|tom|woodblock|steel drums|orchestra hit/.test(definition.name.toLowerCase())
+  ) {
+    return null;
+  }
   if (!roleCompatibleDefinition(role, definition)) return null;
   const category: InstrumentProfile['category'] =
     role === 'drums'
@@ -396,17 +427,18 @@ function profileFromDefinition(definition: InstrumentDefinition, role: Orchestra
           : role === 'transitionalFx' || role === 'earCandy'
             ? 'fx'
             : 'chords';
+  const gmGenres = definition.id.startsWith('gm-') ? GM_CATEGORY_GENRES[definition.category] : undefined;
   return {
     name: definition.name,
     category,
     instrumentId: definition.id as InstrumentProfile['instrumentId'],
     trackType: trackTypeForDefinition(definition, role),
+    ...(gmGenres ? { genres: gmGenres } : {}),
   };
 }
 
 function registryProfilesForRole(role: OrchestrationRole): InstrumentProfile[] {
   return Object.values(instrumentRegistry)
-    .filter((definition) => !definition.id.startsWith('gm-'))
     .map((definition) => profileFromDefinition(definition, role))
     .filter((profile): profile is InstrumentProfile => Boolean(profile));
 }
@@ -447,10 +479,12 @@ function catalogForRole(role: OrchestrationRole, genre: MusicStyle): InstrumentP
   const out: InstrumentProfile[] = [];
   for (const profile of rolePool) {
     if (!playableId(profile.instrumentId)) continue;
+    if ((genre === 'lofi' || genre === 'ambient') && profile.instrumentId.startsWith('gm-')) continue;
     if (!coherentForGenre(role, genre, profile.instrumentId)) continue;
     const name = profile.name.toLowerCase();
     if (role === 'padTexture') {
       const definition = getInstrumentDefinition(profile.instrumentId);
+      if (profile.category === 'fx' && !name.includes('pad')) continue;
       if (
         profile.trackType !== 'pads'
         && profile.trackType !== 'ambient'
@@ -493,6 +527,7 @@ function catalogForRole(role: OrchestrationRole, genre: MusicStyle): InstrumentP
     }
     for (const profile of rolePool) {
       if (!playableId(profile.instrumentId)) continue;
+      if ((genre === 'lofi' || genre === 'ambient') && profile.instrumentId.startsWith('gm-')) continue;
       if (!coherentForGenre(role, genre, profile.instrumentId)) continue;
       if (role === 'padTexture' && (profile.trackType === 'pads' || profile.name.includes('pad'))) {
         out.push(profile);
@@ -513,7 +548,8 @@ function pickWeighted(pool: InstrumentProfile[], seed: string, genre: MusicStyle
 
   const weights = fallback.map((profile) => {
     const g = genreWeight(profile, genre) || 0.5;
-    return g * recentWeight(profile.instrumentId);
+    const gmBias = profile.instrumentId.startsWith('gm-') ? 0.9 : 1;
+    return g * recentWeight(profile.instrumentId) * gmBias;
   });
   const total = weights.reduce((sum, w) => sum + w, 0);
   if (total <= 0) return fallback[0];
