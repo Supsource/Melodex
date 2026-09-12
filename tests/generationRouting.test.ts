@@ -13,6 +13,8 @@ vi.mock('@/lib/ipc', () => ({
 
 import { PROJECT_VERSION, type MusicAction, type MusicProject, type Track } from '../src/common/types';
 import {
+  emptyCreateSongToolsAreUnhandled,
+  isEmptyProjectCreateSongPrompt,
   isExplicitNewSongGenerationPrompt,
   routeUserCommand,
   shouldRunEmptyProjectCopilotTools
@@ -27,6 +29,7 @@ import {
   projectHasGeneratedMusicalContent
 } from '../src/services/generationOutput';
 import { cloneProjectSnapshot } from '../src/services/chatSession';
+import { getTrackClips } from '../src/common/tracks';
 import { projectHistory, snapshotCommand } from '../src/services/projectHistory';
 import { shouldBillAiTurn } from '../src/renderer/lib/billableGeneration';
 import { executeDawTool, type DawToolContext } from '../src/renderer/services/dawToolExecutor';
@@ -126,7 +129,9 @@ describe('isExplicitNewSongGenerationPrompt', () => {
       'produce a beat',
       'make a beat',
       'create a new song',
-      'new beat'
+      'new beat',
+      'generate cinematic music beat',
+      'generate lofi beat'
     ]) {
       expect(isExplicitNewSongGenerationPrompt(prompt), prompt).toBe(true);
     }
@@ -148,6 +153,11 @@ describe('isExplicitNewSongGenerationPrompt', () => {
 describe('empty-project Copilot skip guard', () => {
   it('skips Copilot for generate a lo fi beat on an empty project', () => {
     expect(shouldRunEmptyProjectCopilotTools(0, 'generate a lo fi beat')).toBe(false);
+  });
+
+  it('skips Copilot for article-less generate prompts on an empty project', () => {
+    expect(shouldRunEmptyProjectCopilotTools(0, 'generate cinematic music beat')).toBe(false);
+    expect(shouldRunEmptyProjectCopilotTools(0, 'generate lofi beat')).toBe(false);
   });
 
   it('still uses Copilot for empty-project non-generation prompts', () => {
@@ -271,6 +281,8 @@ describe('create_song plan invariant', () => {
 describe('shouldBillAiTurn', () => {
   it('bills empty-project explicit generation and filled-project billable routes', () => {
     expect(shouldBillAiTurn('delegate_llm', 0, 'generate a lo fi beat')).toBe(true);
+    expect(shouldBillAiTurn('delegate_llm', 0, 'generate cinematic music beat')).toBe(true);
+    expect(shouldBillAiTurn('delegate_llm', 0, 'generate lofi beat')).toBe(true);
     expect(shouldBillAiTurn('delegate_llm', 1, 'add guitar')).toBe(true);
     expect(shouldBillAiTurn('regenerate_bass', 2, 'regenerate the bass')).toBe(true);
   });
@@ -278,6 +290,19 @@ describe('shouldBillAiTurn', () => {
   it('does not bill empty-project metadata-only Copilot prompts', () => {
     expect(shouldBillAiTurn('delegate_llm', 0, 'set the key to D minor')).toBe(false);
     expect(shouldBillAiTurn('set_bpm', 0, 'set BPM to 90')).toBe(false);
+  });
+});
+
+describe('empty create-song Copilot tools fail-closed', () => {
+  it('does not treat article-less generate prompts as handled when no music was produced', () => {
+    for (const prompt of ['generate cinematic music beat', 'generate lofi beat']) {
+      expect(isEmptyProjectCreateSongPrompt(prompt), prompt).toBe(true);
+      expect(emptyCreateSongToolsAreUnhandled(prompt, 0, false), prompt).toBe(true);
+    }
+  });
+
+  it('still allows metadata Copilot on empty projects', () => {
+    expect(emptyCreateSongToolsAreUnhandled('set the key to D minor', 0, false)).toBe(false);
   });
 });
 
@@ -307,7 +332,72 @@ describe('create_song pipeline clone safety', () => {
     });
     expect(live).toEqual(frozen);
     expect(projectHasGeneratedMusicalContent(frozen, result.project)).toBe(true);
-    expect(result.project.tracks.length).toBeGreaterThan(0);
+    expect(result.project.tracks.length).toBeGreaterThanOrEqual(4);
+    for (const trackType of ['drums', 'bass']) {
+      const track = result.project.tracks.find((candidate) => candidate.type === trackType);
+      expect(track, `expected generated ${trackType} track`).toBeTruthy();
+      expect(track ? getTrackClips(track).flatMap((clip) => clip.notes ?? []).length : 0).toBeGreaterThan(0);
+    }
+    const harmonic = result.project.tracks.find((candidate) => (
+      candidate.type === 'piano' || candidate.type === 'synth' || candidate.type === 'guitar'
+    ));
+    const texture = result.project.tracks.find((candidate) => (
+      candidate.type === 'pads' || candidate.type === 'ambient' || /pad|ambient|texture/i.test(`${candidate.name} ${candidate.instrumentId ?? ''}`)
+    ));
+    expect(harmonic, 'expected generated harmonic track').toBeTruthy();
+    expect(texture, 'expected generated texture track').toBeTruthy();
+    expect(harmonic ? getTrackClips(harmonic).flatMap((clip) => clip.notes ?? []).length : 0).toBeGreaterThan(0);
+    expect(texture ? getTrackClips(texture).flatMap((clip) => clip.notes ?? []).length : 0).toBeGreaterThan(0);
+  });
+
+  it('keeps prompt-driven full rock arrangements instead of collapsing them to three tracks', () => {
+    const live = emptyProject();
+    const actions: MusicAction[] = [{
+      type: 'create_song',
+      parameters: {
+        musicPlan: {
+          tempo: 120,
+          key: 'A Minor',
+          genre: 'rock',
+          mood: 'emotional',
+          structure: [
+            { section: 'intro', bars: 4, behavior: 'minimal' },
+            { section: 'verse', bars: 8, behavior: 'groove' },
+            { section: 'chorus', bars: 8, behavior: 'full' },
+            { section: 'bridge', bars: 4, behavior: 'full' },
+            { section: 'chorus', bars: 8, behavior: 'full' },
+            { section: 'outro', bars: 4, behavior: 'minimal' }
+          ],
+          harmony: { progression: ['Am', 'F', 'C', 'G'], rhythmPattern: 'driving', voicingMotion: 'open' },
+          tracks: [
+            { type: 'drums', instrumentHint: 'rockKit', density: 0.72 },
+            { type: 'bass', instrumentHint: 'bass_pick', style: 'driving eighths', sync: 'kick' },
+            { type: 'chords', instrumentHint: 'guitar_electric', voicing: 'wide power chords' }
+          ]
+        }
+      }
+    } as MusicAction];
+
+    validateAndExpandMusicPlansActions(actions, 'generate rock emotional song');
+    const created = createProject(actions[0]!.parameters, cloneProjectSnapshot(live));
+    const result = executeAIPlan(created, actions, {
+      userPrompt: 'generate rock emotional song',
+      recordHistory: false
+    });
+    const nonEmptyTracks = result.project.tracks.filter((track) => (
+      getTrackClips(track).flatMap((clip) => clip.notes ?? []).length > 0
+    ));
+
+    expect(result.project.tracks.length).toBeGreaterThan(8);
+    expect(nonEmptyTracks.length).toBeGreaterThan(8);
+    const fxTracks = result.project.tracks.filter((track) => track.type === 'fx');
+    expect(fxTracks.length).toBeGreaterThan(0);
+    for (const track of fxTracks) {
+      const fxNotes = getTrackClips(track).flatMap((clip) => clip.notes ?? []);
+      expect(fxNotes.length).toBeGreaterThan(0);
+      expect(fxNotes.length).toBeLessThan(20);
+    }
+    expect(result.project.tracks.map((track) => track.name).join(' ')).not.toMatch(/\bGM\s*\d+/i);
   });
 });
 
