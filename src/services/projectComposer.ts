@@ -44,6 +44,11 @@ import { coreStyleFor, createGenerationToken, pickStyleInstruments, type Selecte
 import { applyGmCatalogToTrackPlans } from '../composition/instrumentSelector';
 import { orchestrateTracks, type TrackPlan } from '../music/trackOrchestrator';
 import { selectInstrumentsForSong, getInstrumentIds } from '../music/instrumentSelector';
+import {
+  buildOrchestrationDecision,
+  isTextureFamilyTrack,
+  toExplicitOrchestration,
+} from '../music/orchestrationDecision';
 import type { InstrumentId } from '../audio/instruments/instrumentRegistry';
 import { projectHistory, snapshotCommand } from './projectHistory';
 import { buildGenerationContext, type GenerationContext } from '../musicEngine/generationContext';
@@ -285,7 +290,7 @@ function convertTrackTypeToInstrument(trackType: string, style: MusicStyle, seed
       drums: 'drums',
       bass: 'bass',
       piano: 'chords',
-      pads: 'chords',
+      pads: 'fx',
       guitar: 'chords',
       lead: 'lead',
       strings: 'chords',
@@ -295,7 +300,13 @@ function convertTrackTypeToInstrument(trackType: string, style: MusicStyle, seed
     };
 
     const key = categoryMap[trackType];
-    if (key && ids[key]) {
+    if (trackType === 'pads' && selected.fx) {
+      return {
+        instrument: selected.fx.instrumentId,
+        name: humanizeLabel(selected.fx.instrumentId.replace(/_/g, ' '))
+      };
+    }
+    if (key && ids[key] && trackType !== 'pads') {
       return {
         instrument: ids[key],
         name: humanizeLabel(ids[key].replace(/_/g, ' '))
@@ -747,7 +758,7 @@ function createDefaultTrack(type: TrackType = 'other', style: MusicStyle = 'lofi
       midiData: { clips: [], template: baseTemplate, noteDensity: 0.56, intensity: 0.72, registerHint: 'mid', mood: 'energetic', harmonicStyle: 'standard' }
     },
     synth: {
-      name: style === 'lofi' ? 'Pads' : 'Synth',
+      name: 'Synth',
       type: 'synth',
       color: '#b785ff',
       volume: -7,
@@ -1048,6 +1059,7 @@ function recommendedTrackTypesForStyle(style: MusicStyle): TrackType[] {
 }
 
 interface OrchestratedTrack {
+  role?: string;
   name: string;
   trackType: TrackType;
   instrumentId: string;
@@ -1056,39 +1068,28 @@ interface OrchestratedTrack {
   noteRangeMax?: number;
   isPrimaryMelody?: boolean;
   isSecondaryMelody?: boolean;
+  activeIn?: string[];
 }
 
 export function orchestratedTracksFromMusicPlanDescriptors(
-  descriptors: readonly { type: 'drums' | 'bass' | 'chords' | 'pads' | 'melody' | string }[],
+  descriptors: readonly { type: string; instrumentHint?: string; density?: number }[],
   genre: MusicStyle,
   seed: string
 ): OrchestratedTrack[] {
-  return descriptors.map((descriptor, index) => {
-    const trackType: TrackType =
-      descriptor.type === 'chords'
-        ? 'piano'
-        : descriptor.type === 'melody'
-          ? 'lead'
-          : descriptor.type === 'pads'
-            ? 'pads'
-            : (descriptor.type as TrackType);
-    const selected = convertTrackTypeToInstrument(trackType, genre, `${seed}:${index}`);
-    const name =
-      genre === 'lofi' && trackType === 'piano'
-        ? 'Rhodes'
-        : selected.name;
-    return {
-      name,
-      trackType,
-      instrumentId:
-        genre === 'lofi' && trackType === 'piano'
-          ? selected.instrument.includes('electric') || selected.instrument.includes('rhodes')
-            ? selected.instrument
-            : 'rhodes'
-          : selected.instrument,
-      ...(trackType === 'lead' ? { isPrimaryMelody: true as const } : {})
-    };
-  });
+  const decision = buildOrchestrationDecision(
+    {
+      genre,
+      mood: 'chill',
+      structure: [{ section: 'verse', bars: 8 }, { section: 'chorus', bars: 8 }],
+      tracks: descriptors.map((d) => ({
+        type: d.type,
+        ...(d.instrumentHint ? { instrumentHint: d.instrumentHint } : {}),
+        ...(typeof d.density === 'number' ? { density: d.density } : {}),
+      })),
+    },
+    seed,
+  );
+  return toExplicitOrchestration(decision);
 }
 
 function coerceExplicitOrchestration(value: unknown): OrchestratedTrack[] | undefined {
@@ -1107,14 +1108,25 @@ function coerceExplicitOrchestration(value: unknown): OrchestratedTrack[] | unde
     if (!instrumentId) {
       continue;
     }
+    const role = typeof o.role === 'string' ? o.role : undefined;
+    if (
+      role === 'padTexture'
+      && isTextureFamilyTrack({ trackType, instrumentId, name })
+      && out.some((existing) => existing.role === 'padTexture' && isTextureFamilyTrack(existing))
+    ) {
+      continue;
+    }
     out.push({
+      ...(role ? { role } : {}),
       trackType,
       instrumentId,
       name,
       ...(typeof o.gmProgram === 'number' ? { gmProgram: o.gmProgram } : {}),
       ...(typeof o.noteRangeMin === 'number' ? { noteRangeMin: o.noteRangeMin } : {}),
       ...(typeof o.noteRangeMax === 'number' ? { noteRangeMax: o.noteRangeMax } : {}),
-      ...(o.isPrimaryMelody === true ? { isPrimaryMelody: true as const } : {})
+      ...(o.isPrimaryMelody === true ? { isPrimaryMelody: true as const } : {}),
+      ...(o.isSecondaryMelody === true ? { isSecondaryMelody: true as const } : {}),
+      ...(Array.isArray(o.activeIn) ? { activeIn: o.activeIn.filter((s): s is string => typeof s === 'string') } : {})
     });
   }
   return out.length > 0 ? out : undefined;
@@ -1190,44 +1202,12 @@ function extractTrackTypesFromBlueprint(blueprint: OrchestrationBlueprint): Trac
 
 function supplementOrchestrationFromBlueprint(
   existing: OrchestratedTrack[],
-  blueprint: OrchestrationBlueprint | undefined,
+  _blueprint: OrchestrationBlueprint | undefined,
   instrumentMode: string | undefined
 ): OrchestratedTrack[] {
-  if (!blueprint || instrumentMode === 'exclusive') return existing;
-
-  const existingTypes = new Set(existing.map((t) => t.trackType));
-  const blueprintTypes = extractTrackTypesFromBlueprint(blueprint);
-
-  // Types we explicitly want to add when missing (beyond what the AI requested)
-  const essentialSupplemental: TrackType[] = ['pads', 'sub_bass', 'strings'];
-
-  const toAdd: OrchestratedTrack[] = [];
-
-  for (const bt of blueprintTypes) {
-    if (existingTypes.has(bt) || bt === 'other') continue;
-    if (!essentialSupplemental.includes(bt)) continue;
-    const inst = defaultInstrumentForTrackType(bt);
-    toAdd.push({
-      name: bt.charAt(0).toUpperCase() + bt.slice(1).replace(/_/g, ' '),
-      trackType: bt,
-      instrumentId: inst,
-    });
-    existingTypes.add(bt);
-  }
-
-  // Also add any essential types the AI missed even if not in blueprint
-  for (const et of essentialSupplemental) {
-    if (existingTypes.has(et)) continue;
-    const inst = defaultInstrumentForTrackType(et);
-    toAdd.push({
-      name: et.charAt(0).toUpperCase() + et.slice(1).replace(/_/g, ' '),
-      trackType: et,
-      instrumentId: inst,
-    });
-    existingTypes.add(et);
-  }
-
-  return [...existing, ...toAdd];
+  if (instrumentMode === 'exclusive') return existing;
+  // MusicPlan / orchestrationPlan is authoritative. Do not inject extra bass/strings/pads.
+  return existing;
 }
 
 function createOrchestratedTrackList(config: {
@@ -1633,6 +1613,9 @@ function persistStateIntoTrack(track: Track, state: GenerationState): void {
     ...(typeof prev?.noteRangeMin === 'number' ? { noteRangeMin: prev.noteRangeMin } : {}),
     ...(typeof prev?.noteRangeMax === 'number' ? { noteRangeMax: prev.noteRangeMax } : {}),
     ...(typeof prev?.gmProgram === 'number' && track.gmProgram === undefined ? { gmProgram: prev.gmProgram } : {}),
+    ...(prev?.orchestrationActiveIn && prev.orchestrationActiveIn.length > 0
+      ? { orchestrationActiveIn: [...prev.orchestrationActiveIn] }
+      : {}),
     ...(state.recipe.progression ? { chordProgression: state.recipe.progression } : {}),
     ...(state.recipe.drumPattern ? { drumPattern: state.recipe.drumPattern as JsonValue } : {}),
     ...(state.recipe.velocityProfile ? { velocityProfile: state.recipe.velocityProfile as JsonValue } : {}),
@@ -2178,6 +2161,9 @@ export function applyActionsToProject(
         if (parameters.musicPlan && typeof parameters.musicPlan === 'object') {
           nextProject.metadata.musicPlan = parameters.musicPlan as JsonValue;
         }
+        if (parameters.orchestrationPlan && typeof parameters.orchestrationPlan === 'object') {
+          nextProject.metadata.orchestrationPlan = parameters.orchestrationPlan as JsonValue;
+        }
 
         const musicalIntentParam = parameters.musicalIntent;
         if (
@@ -2212,13 +2198,18 @@ export function applyActionsToProject(
         console.log('[TRACE:applyActionsToProject] Creating', supplementedTracks.length, 'tracks (', orchestratedTracks.length, 'explicit +', supplementedTracks.length - orchestratedTracks.length, 'supplemental)');
         
         nextProject.tracks = [];
-        const createdTypes = new Set<TrackType>();
+        const createdSignatures = new Set<string>();
+        let createdTextureLane = false;
         
         supplementedTracks.forEach((orchestrated) => {
-          if (createdTypes.has(orchestrated.trackType)) return;
-          createdTypes.add(orchestrated.trackType);
+          const signature = `${orchestrated.trackType}:${orchestrated.instrumentId}:${orchestrated.name}`;
+          if (createdSignatures.has(signature)) return;
+          const textureLane = orchestrated.role === 'padTexture' && isTextureFamilyTrack(orchestrated);
+          if (textureLane && createdTextureLane) return;
+          createdSignatures.add(signature);
+          if (textureLane) createdTextureLane = true;
           
-          const track = createTrackWithName(
+          const track = allocateNewInstrumentTrack(
             nextProject,
             orchestrated.trackType,
             orchestrated.name,
@@ -2239,7 +2230,10 @@ export function applyActionsToProject(
             ...(typeof orchestrated.noteRangeMin === 'number' && typeof orchestrated.noteRangeMax === 'number'
               ? { noteRangeMin: orchestrated.noteRangeMin, noteRangeMax: orchestrated.noteRangeMax }
               : {}),
-            ...(typeof orchestrated.gmProgram === 'number' ? { gmProgram: orchestrated.gmProgram } : {})
+            ...(typeof orchestrated.gmProgram === 'number' ? { gmProgram: orchestrated.gmProgram } : {}),
+            ...(orchestrated.activeIn && orchestrated.activeIn.length > 0
+              ? { orchestrationActiveIn: orchestrated.activeIn }
+              : {})
           };
           if (orchestrated.isPrimaryMelody) {
             track.isPrimaryMelody = true;
