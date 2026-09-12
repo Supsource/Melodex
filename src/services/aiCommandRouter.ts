@@ -5,9 +5,18 @@
 
 import { GM_MELODIC_INSTRUMENTS } from '@common/instruments';
 import type { ArrangementSection, MusicProject, TrackType } from '@common/types';
-import { isExplicitNewSongPrompt } from '../musicEngine/actionValidator';
+import {
+  isEmptyProjectCreateSongPrompt,
+  promptWantsCreateSong
+} from './createSongPrompt';
 import { looksLikeContextualMusicalEdit } from './musicalEditContext';
 import { looksLikeModifyExistingAdd } from './editPlan';
+
+export {
+  isEmptyProjectCreateSongPrompt,
+  isExplicitNewSongGenerationPrompt,
+  promptWantsCreateSong
+} from './createSongPrompt';
 
 const BPM_REGEX = /\b(\d{2,3})\s*bpm\b/i;
 const BPM_SET_REGEX = /\b(?:bpm|tempo)\s*(?:to|=|:)?\s*(\d{2,3})\b/i;
@@ -131,41 +140,6 @@ function normalize(text: string): string {
   return text.trim().toLowerCase();
 }
 
-function wantsCreateSong(t: string): boolean {
-  return (
-    /\b(create|make|generate|build|start|compose|sketch)\b/.test(t) &&
-    /\b(beat|song|track|project|arrangement|jam|loop)\b/.test(t)
-  );
-}
-
-export function promptWantsCreateSong(prompt: string): boolean {
-  return wantsCreateSong(normalize(prompt));
-}
-
-/**
- * Intent: the user asked to generate a new musical work (beat/song/music).
- * Article (a/an/some) is optional so "generate cinematic music beat" matches.
- * Does not match lone nouns like "track"/"project"/"arrangement" or "start the …".
- */
-const NEW_SONG_WORK_RE =
-  /\b(generate|create|compose|produce|make|build|sketch)\s+(?:me\s+)?(?:(?:a|an|some)\s+)?(?:[\w'-]+(?:\s+[\w'-]+){0,4}\s+)?(beat|song|music)\b/;
-
-export function isExplicitNewSongGenerationPrompt(prompt: string): boolean {
-  const t = prompt.trim().toLowerCase();
-  if (t.length === 0) {
-    return false;
-  }
-  if (NEW_SONG_WORK_RE.test(t)) {
-    return true;
-  }
-  return isExplicitNewSongPrompt(prompt);
-}
-
-/** Empty-project create/generate-song intent: skip Copilot tools and fail closed if no MIDI. */
-export function isEmptyProjectCreateSongPrompt(prompt: string): boolean {
-  return promptWantsCreateSong(prompt) || isExplicitNewSongGenerationPrompt(prompt);
-}
-
 /**
  * True when the empty-project tools loop must not count as handled.
  * Caller should return false (no Done./metadata-only) and fall through to create_song.
@@ -226,7 +200,7 @@ export function routeUserCommand(text: string, project: MusicProject | null): Ro
     return { kind: 'redo_last' };
   }
 
-  if (wantsCreateSong(t) && (!project || project.tracks.length === 0)) {
+  if (promptWantsCreateSong(t) && (!project || project.tracks.length === 0)) {
     return { kind: 'delegate_llm' };
   }
 
@@ -339,7 +313,7 @@ export function routeUserCommand(text: string, project: MusicProject | null): Ro
     }
   }
 
-  if (wantsCreateSong(t)) {
+  if (promptWantsCreateSong(t)) {
     return { kind: 'delegate_llm' };
   }
 
