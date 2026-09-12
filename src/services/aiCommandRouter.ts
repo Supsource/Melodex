@@ -5,6 +5,7 @@
 
 import { GM_MELODIC_INSTRUMENTS } from '@common/instruments';
 import type { ArrangementSection, MusicProject, TrackType } from '@common/types';
+import { isExplicitNewSongPrompt } from '../musicEngine/actionValidator';
 import { looksLikeContextualMusicalEdit } from './musicalEditContext';
 import { looksLikeModifyExistingAdd } from './editPlan';
 
@@ -134,6 +135,60 @@ function wantsCreateSong(t: string): boolean {
   return (
     /\b(create|make|generate|build|start|compose|sketch)\b/.test(t) &&
     /\b(beat|song|track|project|arrangement|jam|loop)\b/.test(t)
+  );
+}
+
+export function promptWantsCreateSong(prompt: string): boolean {
+  return wantsCreateSong(normalize(prompt));
+}
+
+/**
+ * Intent: the user asked to generate a new musical work (beat/song/music).
+ * Article (a/an/some) is optional so "generate cinematic music beat" matches.
+ * Does not match lone nouns like "track"/"project"/"arrangement" or "start the …".
+ */
+const NEW_SONG_WORK_RE =
+  /\b(generate|create|compose|produce|make|build|sketch)\s+(?:me\s+)?(?:(?:a|an|some)\s+)?(?:[\w'-]+(?:\s+[\w'-]+){0,4}\s+)?(beat|song|music)\b/;
+
+export function isExplicitNewSongGenerationPrompt(prompt: string): boolean {
+  const t = prompt.trim().toLowerCase();
+  if (t.length === 0) {
+    return false;
+  }
+  if (NEW_SONG_WORK_RE.test(t)) {
+    return true;
+  }
+  return isExplicitNewSongPrompt(prompt);
+}
+
+/** Empty-project create/generate-song intent: skip Copilot tools and fail closed if no MIDI. */
+export function isEmptyProjectCreateSongPrompt(prompt: string): boolean {
+  return promptWantsCreateSong(prompt) || isExplicitNewSongGenerationPrompt(prompt);
+}
+
+/**
+ * True when the empty-project tools loop must not count as handled.
+ * Caller should return false (no Done./metadata-only) and fall through to create_song.
+ */
+export function emptyCreateSongToolsAreUnhandled(
+  prompt: string,
+  trackCountBefore: number,
+  producedMusic: boolean
+): boolean {
+  return trackCountBefore === 0 && isEmptyProjectCreateSongPrompt(prompt) && !producedMusic;
+}
+
+/** Empty-project Anthropic tools loop. Create/generate-song prompts must not enter it. */
+export function shouldRunEmptyProjectCopilotTools(
+  trackCount: number,
+  prompt: string,
+  skipFollowUp = false
+): boolean {
+  return (
+    trackCount === 0 &&
+    !looksLikeContextualMusicalEdit(prompt) &&
+    !skipFollowUp &&
+    !isEmptyProjectCreateSongPrompt(prompt)
   );
 }
 

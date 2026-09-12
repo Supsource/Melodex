@@ -243,6 +243,16 @@ function execExplainSelection(ctx: DawToolContext): string {
     : 'Selection IDs did not match visible MIDI clips.';
 }
 
+export const GATED_MUSICAL_DAW_TOOLS = new Set([
+  'generateMIDI',
+  'editClipNotes',
+  'replaceClipNotes',
+  'regenerateRange',
+  'regenerateTrackLayer',
+  'createTrack',
+  'duplicateSection'
+]);
+
 /**
  * Executes one DAW tool and returns text for Claude tool_result.
  */
@@ -251,16 +261,7 @@ export async function executeDawTool(
   input: Record<string, unknown>,
   ctx: DawToolContext
 ): Promise<string> {
-  const gatedMusicalTools = new Set([
-    'generateMIDI',
-    'editClipNotes',
-    'replaceClipNotes',
-    'regenerateRange',
-    'regenerateTrackLayer',
-    'createTrack',
-    'duplicateSection'
-  ]);
-  if (gatedMusicalTools.has(toolName)) {
+  if (GATED_MUSICAL_DAW_TOOLS.has(toolName)) {
     return `Musical edits go through the chat Accept/Reject loop. Tool "${toolName}" is gated.`;
   }
   switch (toolName) {

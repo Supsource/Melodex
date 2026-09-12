@@ -503,6 +503,8 @@ export interface TrackMidiData {
   noteRangeMax?: number;
   /** GM program from catalog; mirrored on `Track.gmProgram` for playback. */
   gmProgram?: number;
+  /** Section kinds this generated track should play in (orchestration decision). */
+  orchestrationActiveIn?: string[];
 }
 
 export interface TrackEffectsConfig {

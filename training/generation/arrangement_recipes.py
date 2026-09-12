@@ -121,16 +121,30 @@ def rhythm_pattern_name(production_plan: dict[str, Any] | None) -> str:
     return "sustain"
 
 
+def _normalize_section_kind(kind: str) -> str:
+    k = str(kind or "verse").lower()
+    if k in ("breakdown", "break"):
+        return "break"
+    if k == "other":
+        return "build"
+    if k == "pre_chorus":
+        return "verse"
+    if k == "drop":
+        return "chorus"
+    return k
+
+
 def section_presence_mask(
     regions: list[dict[str, Any]],
     *,
     bars: int,
     track_type: str,
     energy: float,
+    active_in: list[str] | None = None,
 ) -> list[bool]:
     """
     Per-bar activity: True = play notes this bar.
-    Intro thins drums/pads; verse adds bass; chorus full; outro thins.
+    When active_in is set (orchestration decision), it wins over generic recipes.
     """
     active = [True] * bars
     if not regions:
@@ -149,6 +163,12 @@ def section_presence_mask(
         b1 = max(b0 + 1, (start + length + TICKS_PER_BAR - 1) // TICKS_PER_BAR)
         for b in range(max(0, b0), min(bars, b1)):
             kind_by_bar[b] = kind
+
+    if active_in:
+        allowed = {_normalize_section_kind(x) for x in active_in}
+        for b, kind in enumerate(kind_by_bar):
+            active[b] = _normalize_section_kind(kind) in allowed
+        return active
 
     for b, kind in enumerate(kind_by_bar):
         if kind in ("intro", "build"):
@@ -410,30 +430,47 @@ def pad_notes_sectioned(
     mask: list[bool],
     ppq: int = PPQ,
     variant: int = 0,
+    regions: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     notes: list[dict[str, Any]] = []
     tpb = ppq * 4
-    # One pad event per contiguous active run
+    dens = int(variant) % 3
+    kind_by_bar: list[str] = ["verse"] * bars
+    if regions:
+        for reg in regions:
+            span = reg.get("span") or {}
+            start = int(span.get("startTick") or 0)
+            length = int(span.get("lengthTicks") or 0)
+            kind = str(reg.get("kind") or "verse").lower()
+            b0 = start // tpb
+            b1 = max(b0 + 1, (start + length + tpb - 1) // tpb)
+            for b in range(max(0, b0), min(bars, b1)):
+                kind_by_bar[b] = kind
+
     b = 0
     idx = 0
-    # Density: 0 = full runs, 1 = every other bar chunk, 2 = thinner velocity / shorter
-    dens = int(variant) % 3
     while b < bars:
         if not mask[b]:
             b += 1
             continue
         start_b = b
-        while b < bars and mask[b]:
+        kind = kind_by_bar[b]
+        while b < bars and mask[b] and kind_by_bar[b] == kind:
             b += 1
         if dens == 1 and (start_b % 2 == 1):
             continue
         start = start_b * tpb
         length = (b - start_b) * tpb
-        if dens == 2:
-            length = max(tpb, length // 2)
+        if dens == 2 or kind in ("intro", "outro", "verse"):
+            length = max(tpb, min(length, tpb * (2 if kind == "verse" else 1)))
         pcs = [root, degrees[2], degrees[4]]
-        if dens == 2:
+        if dens == 2 or kind in ("intro", "outro"):
             pcs = pcs[:2]
+        vel = int(35 + 20 * energy)
+        if kind in ("intro", "outro"):
+            vel = max(20, vel - 10)
+        elif kind == "verse":
+            vel = max(22, vel - 4)
         for i, pc in enumerate(pcs):
             notes.append(
                 _note(
@@ -441,7 +478,7 @@ def pad_notes_sectioned(
                     48 + pc,
                     start,
                     length,
-                    int(35 + 20 * energy) - (5 if dens == 2 else 0),
+                    vel,
                     3,
                 )
             )

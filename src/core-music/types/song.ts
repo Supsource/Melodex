@@ -36,6 +36,8 @@ export interface InstrumentRole {
   role: 'melody' | 'harmony' | 'bass' | 'rhythm' | 'texture' | 'fx';
   octave: number;
   densityMultiplier: number;
+  /** Section kinds this track should play in. When set, ArrangementEngine honors it over energy gates. */
+  activeIn?: string[];
 }
 
 export interface MotifIntent {

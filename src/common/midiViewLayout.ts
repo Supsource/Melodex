@@ -1,4 +1,5 @@
 import { getClipStartBar } from './project';
+import { uniquifyNoteIds } from './clips';
 import type { Clip, MidiNoteEvent } from './types';
 
 /** Full MIDI note range for piano roll (128 rows: MIDI 0–127). */
@@ -128,7 +129,7 @@ export function filterValidNotes(notes: (MidiNoteEvent | null | undefined)[]): M
       typeof n.channel === 'number' && Number.isFinite(n.channel) ? n.channel : 0;
     out.push({ ...n, pitch, channel });
   }
-  return out;
+  return uniquifyNoteIds(out);
 }
 
 export function noteXInClip(

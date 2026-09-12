@@ -21,6 +21,8 @@ import { applyCorpusAutomationToTracks } from '../melodex-ai/studio-bridge/apply
 import type { CorpusDocument } from '../melodex-ai/corpus';
 import {
   buildProductionPlanFromCreateSong,
+  ideaBarsFromStructure,
+  PRODUCTION_PLAN_MAX_BARS,
   type ProductionPlan,
   type ProductionPlanPlannerMeta,
 } from '../melodex-ai/production-plan';
@@ -174,7 +176,11 @@ export async function generateFromProductionPlan(
   project = polishGeneratedProject(project, plan.genre, { neuralDrums: true });
 
   const validation = validateGeneratedProject(project, {
-    expectedBars: plan.bars ?? 8,
+    expectedBars: ideaBarsFromStructure(
+      plan.structure,
+      plan.durationMinutes,
+      plan.tempoBpm,
+    ) || plan.bars || PRODUCTION_PLAN_MAX_BARS,
     minTracks: 3,
   });
 

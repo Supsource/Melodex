@@ -18,6 +18,8 @@ import {
 } from '../../src/melodex-ai/knowledge';
 import { createCorpusValidator } from '../../src/melodex-ai/validation';
 import { corpusDocumentToMusicProject } from '../../src/melodex-ai/studio-bridge';
+import { buildRenderSchedule } from '../../src/common/renderSchedule';
+import { isFileAudioSource, isLegacyStemAudioTrack } from '../../src/common/playback';
 
 function ideaDocument(): CorpusDocument {
   const drums = asTrackId('trk.0');
@@ -193,5 +195,10 @@ describe('studio-bridge / corpusDocumentToMusicProject', () => {
     expect(project.tracks.find((t) => t.type === 'piano')?.source).toBe('model_generated');
     expect(project.tracks.find((t) => t.type === 'drums')?.source).toBe('recipe');
     expect(project.tracks.find((t) => t.type === 'pads')?.source).toBe('recipe');
+    for (const track of project.tracks) {
+      expect(isFileAudioSource(track.source), track.name).toBe(false);
+      expect(isLegacyStemAudioTrack(track), track.name).toBe(false);
+    }
+    expect(buildRenderSchedule(project).notes.length).toBeGreaterThan(0);
   });
 });

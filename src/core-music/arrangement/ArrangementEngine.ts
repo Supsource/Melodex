@@ -11,6 +11,7 @@ export interface TrackConfig {
   octave: number;
   densityMultiplier: number;
   activeInSections: string[];
+  explicitActiveIn?: string[];
 }
 
 export interface ArrangementPlan {
@@ -108,10 +109,20 @@ const ACTIVATION_RULES: ActivationRule[] = [
 ];
 
 function isTrackActiveInSection(
-  track: { role: InstrumentRole['role']; densityMultiplier: number },
+  track: { role: InstrumentRole['role']; densityMultiplier: number; explicitActiveIn?: string[] },
   section: SectionIntent,
   seed: string
 ): boolean {
+  if (track.explicitActiveIn && track.explicitActiveIn.length > 0) {
+    const kinds = new Set(track.explicitActiveIn.map((k) => k.toLowerCase()));
+    const type = section.type.toLowerCase();
+    if (kinds.has(type)) return true;
+    if (type === 'pre_chorus' && (kinds.has('verse') || kinds.has('chorus'))) return true;
+    if (type === 'drop' && kinds.has('chorus')) return true;
+    if (type === 'interlude' && kinds.has('bridge')) return true;
+    return false;
+  }
+
   const rule = ACTIVATION_RULES.find(r => r.role === track.role);
   if (!rule) return true; // No rule = always active
 
@@ -151,10 +162,10 @@ function applyProgressiveLayering(
   for (const [role, groupTracks] of roleTrackGroups) {
     if (groupTracks.length <= 1) continue;
 
-    // Secondary instruments enter later than primary
+    // Secondary instruments enter later than primary unless the palette already scheduled them.
     for (let i = 1; i < groupTracks.length; i++) {
       const track = groupTracks[i]!;
-      // Remove from early sections
+      if (track.explicitActiveIn && track.explicitActiveIn.length > 0) continue;
       const cutoff = Math.min(2, Math.floor(sections.length * 0.3));
       for (let s = 0; s < cutoff; s++) {
         const section = sections[s];
@@ -182,6 +193,7 @@ export function buildArrangementPlan(intent: SongIntent, seed: string): Arrangem
     octave: role.octave,
     densityMultiplier: role.densityMultiplier,
     activeInSections: [],
+    ...(role.activeIn && role.activeIn.length > 0 ? { explicitActiveIn: [...role.activeIn] } : {}),
   }));
 
   // Determine activation for each track in each section
@@ -248,6 +260,9 @@ function applyArrangementTimeline(
     if (!arr) continue;
 
     let next = tracks.filter((track) => {
+      if (track.explicitActiveIn && track.explicitActiveIn.length > 0) {
+        return track.activeInSections.includes(section.id);
+      }
       if (arr.mutedInstruments.some((name) => instrumentMatchesTrack(name, track))) return false;
       if (arr.activeInstruments.length === 0) return true;
       return arr.activeInstruments.some((name) => instrumentMatchesTrack(name, track));

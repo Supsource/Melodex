@@ -109,7 +109,7 @@ IMPORTANT — EVERY create_song MUST set parameters.musicPlan (strict JSON valid
     { "type": "chords", optional "voicing" string, optional "instrumentHint" e.g. "rhodes"|"feltPiano"|"grandPiano"|"hiphopKeys"|"organ"|"guitar_jazz" },
     { "type": "pads", optional "instrumentHint" e.g. "warmPad"|"tapePad"|"darkTrapPad"|"sidechainPad"|"atmosPad", optional "density" 0–1 },
     { "type": "melody", optional "presence" string, optional "target" string (e.g. "chord tones"), optional "instrumentHint" e.g. "softLead"|"bellLead"|"saxophone"|"supersawLead" }
-Vary instrumentHint by genre — do NOT always pick rhodes+vinylKit. Lofi pool: vinylKit/dustyDrums, lofiSubBass/warmTapeBass, rhodes/feltPiano, warmPad/tapePad. Hiphop: trapKit/boomBapKit, 808Bass, hiphopKeys, darkTrapPad. EDM: houseKit, sawBass, supersawLead, sidechainPad. Jazz: jazzBrushKit, uprightBass, jazzPiano/saxophone.
+Vary instrumentHint by genre — do NOT always pick rhodes+vinylKit. Lofi pool: vinylKit/dustyDrums/drum_lofi, lofiSubBass/warmTapeBass, rhodes/feltPiano/piano_neo/guitar_muted/guitar_jazz, warmPad/tapePad/analogPad. Hiphop: trapKit/boomBapKit, 808Bass, hiphopKeys, darkTrapPad. EDM: houseKit, sawBass, supersawLead, sidechainPad. Jazz: jazzBrushKit, uprightBass, jazzPiano/saxophone.
 Default lofi / chill beat orchestration: drums, bass, chords, pads — do NOT include melody/lead unless the user asks for a lead, melody, hook, solo, or named melodic instrument.
 For other genres, include melody when the musical intent needs a lead line.
 Include drums, bass, chords, pads, and (when appropriate) melody — be specific (densities, styles, rhythmic intent, instrumentHint).
@@ -966,7 +966,8 @@ function normalizeParsedResponse(
   parsed: z.infer<typeof AI_RESPONSE_SCHEMA>,
   provider: AIResponse['provider'],
   model: string,
-  currentProject: MusicProject
+  currentProject: MusicProject,
+  prompt = ''
 ): AIResponse {
   const actions: MusicAction[] = parsed.actions.map((action) => {
     const rawParameters = {
@@ -1000,7 +1001,7 @@ function normalizeParsedResponse(
     return normalizedAction;
   });
 
-  validateAndExpandMusicPlansActions(actions);
+  validateAndExpandMusicPlansActions(actions, prompt);
 
   const thinkingAction = actions.find(
     (a) => a.type === 'create_song' && typeof a.parameters.thinkingSummary === 'string'
@@ -1057,7 +1058,7 @@ async function trySelectedProvider(
   }
   const parsed = parseStructuredResponse(text, provider);
   return {
-    response: normalizeParsedResponse(parsed, provider, result.model || model, currentProject)
+    response: normalizeParsedResponse(parsed, provider, result.model || model, currentProject, prompt)
   };
 }
 
@@ -1222,7 +1223,9 @@ function finalizeInterpreterIntent(
       actions: afterFollowUp.actions.filter((action) => action.type !== 'create_song'),
     };
   }
-  return afterFollowUp;
+  const finalized = cloneAiResponse(afterFollowUp);
+  validateAndExpandMusicPlansActions(finalized.actions, currentRequest);
+  return finalized;
 }
 
 export function applyContextualIntent(prompt: string, currentProject: MusicProject, response: AIResponse): AIResponse {
@@ -1470,8 +1473,8 @@ function getFallbackArrangementTemplate(genre: string): { sections: FallbackSect
   return { sections: templates[genre] ?? templates.lofi! };
 }
 
-function getFallbackTracks(genre: string): Array<{ type: string; pattern?: string; density?: number; style?: string; voicing?: string; presence?: string; sync?: string; target?: string }> {
-  const trackSets: Record<string, Array<{ type: string; pattern?: string; density?: number; style?: string; voicing?: string; presence?: string; sync?: string; target?: string }>> = {
+function getFallbackTracks(genre: string): Array<{ type: string; pattern?: string; density?: number; style?: string; voicing?: string; presence?: string; sync?: string; target?: string; instrumentHint?: string }> {
+  const trackSets: Record<string, Array<{ type: string; pattern?: string; density?: number; style?: string; voicing?: string; presence?: string; sync?: string; target?: string; instrumentHint?: string }>> = {
     lofi: [
       { type: 'drums', pattern: 'boom-bip pocket', density: 0.55 },
       { type: 'bass', style: 'groovy', sync: 'kick' },
@@ -1495,6 +1498,13 @@ function getFallbackTracks(genre: string): Array<{ type: string; pattern?: strin
       { type: 'bass', style: 'punchy', sync: 'kick' },
       { type: 'chords', voicing: 'folk' },
       { type: 'melody', presence: 'hook in chorus', target: 'chord tones' },
+    ],
+    rock: [
+      { type: 'drums', pattern: 'driving backbeat with chorus fills', density: 0.78, instrumentHint: 'rockKit' },
+      { type: 'bass', style: 'eighth-note emotional rock pulse', sync: 'kick', instrumentHint: 'bass_pick' },
+      { type: 'chords', voicing: 'wide rhythm guitar power-chord bed', instrumentHint: 'guitar_electric' },
+      { type: 'pads', density: 0.42, instrumentHint: 'pad_warm' },
+      { type: 'melody', presence: 'anthemic instrumental hook in chorus', target: 'minor pentatonic chord tones', instrumentHint: 'guitar_chorus' },
     ],
   };
   return trackSets[genre] ?? trackSets.lofi!;

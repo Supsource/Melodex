@@ -78,6 +78,7 @@ describe('routeUserCommand classification', () => {
 
   const cases: Array<{ prompt: string; project: MusicProject | null; expectedKind: string }> = [
     { prompt: 'Create a lo-fi beat', project: minimalProject(), expectedKind: 'delegate_llm' },
+    { prompt: 'generate a lo fi beat', project: minimalProject(), expectedKind: 'delegate_llm' },
     { prompt: 'set BPM to 120', project: filled, expectedKind: 'set_bpm' },
     { prompt: 'make it faster', project: filled, expectedKind: 'nudge_bpm' },
     { prompt: 'slow down', project: filled, expectedKind: 'nudge_bpm' },

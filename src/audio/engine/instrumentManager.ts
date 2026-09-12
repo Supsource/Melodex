@@ -67,6 +67,12 @@ export function isSoundfontFallbackVoice(
   return 'kind' in instrument && instrument.kind === 'synthesized' && Boolean(instrument.soundfontFallback);
 }
 
+function isSynthesizedVoice(
+  instrument: ManagedInstrument | SynthesizedVoice
+): instrument is SynthesizedVoice {
+  return 'kind' in instrument && instrument.kind === 'synthesized';
+}
+
 export interface SoundfontPatch {
   programNumber: number;
   isPercussion: boolean;
@@ -335,7 +341,9 @@ function resolveInstrumentCategory(
   };
 }
 
-class FallbackSynthWrapper implements SynthesizedInstrument {
+const FALLBACK_MAX_TONAL_VOICES = 10;
+
+export class FallbackSynthWrapper implements SynthesizedInstrument {
   private output: GainNode;
   private active = new Map<number, Array<{ oscillator: OscillatorNode; oscillator2?: OscillatorNode; gain: GainNode; filter?: BiquadFilterNode }>>();
 
@@ -346,6 +354,47 @@ class FallbackSynthWrapper implements SynthesizedInstrument {
   ) {
     this.output = context.createGain();
     this.output.gain.value = isPercussion || category === 'drums' || category === 'percussion' ? 1.0 : 0.85;
+  }
+
+  private fadeStopVoice(
+    voice: { oscillator: OscillatorNode; oscillator2?: OscillatorNode; gain: GainNode; filter?: BiquadFilterNode },
+    time: number
+  ): void {
+    const t = Math.max(this.context.currentTime + 0.001, time);
+    try {
+      voice.gain.gain.cancelScheduledValues(t);
+      voice.gain.gain.setValueAtTime(Math.max(0.0001, voice.gain.gain.value), t);
+      voice.gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.012);
+      voice.oscillator.stop(t + 0.03);
+      voice.oscillator2?.stop(t + 0.03);
+    } catch {
+      /* already stopped */
+    }
+  }
+
+  private stealOldestTonalVoices(keep: number, time: number): void {
+    while (this.activeVoiceCount() >= keep) {
+      let victimKey: number | null = null;
+      for (const midi of this.active.keys()) {
+        victimKey = midi;
+        break;
+      }
+      if (victimKey == null) {
+        break;
+      }
+      const stack = this.active.get(victimKey);
+      if (!stack?.length) {
+        this.active.delete(victimKey);
+        continue;
+      }
+      const voice = stack.shift();
+      if (voice) {
+        this.fadeStopVoice(voice, time);
+      }
+      if (!stack.length) {
+        this.active.delete(victimKey);
+      }
+    }
   }
 
   noteOn(midi: number, velocity: number, time: number): void {
@@ -384,6 +433,8 @@ class FallbackSynthWrapper implements SynthesizedInstrument {
       return;
     }
 
+    this.stealOldestTonalVoices(FALLBACK_MAX_TONAL_VOICES, startAt);
+
     const osc = this.context.createOscillator();
     const osc2 = this.context.createOscillator();
     const gain = this.context.createGain();
@@ -393,8 +444,8 @@ class FallbackSynthWrapper implements SynthesizedInstrument {
     const isPiano = this.category === 'piano' || this.category === 'plucks';
     const isPad = this.category === 'pads' || this.category === 'ambient' || this.category === 'strings';
 
-    osc.type = isBass ? 'sawtooth' : isPiano ? 'triangle' : isPad ? 'sine' : 'triangle';
-    osc2.type = isBass ? 'square' : isPad ? 'triangle' : 'sine';
+    osc.type = isBass ? 'triangle' : isPiano ? 'triangle' : isPad ? 'sine' : 'triangle';
+    osc2.type = isBass ? 'sine' : isPad ? 'triangle' : 'sine';
     osc.frequency.setValueAtTime(freq, startAt);
     osc2.frequency.setValueAtTime(freq * 1.002, startAt); // slight detune for warmth
 
@@ -451,10 +502,28 @@ class FallbackSynthWrapper implements SynthesizedInstrument {
     this.active.delete(midi);
   }
 
+  activeVoiceCount(): number {
+    let n = 0;
+    for (const voices of this.active.values()) n += voices.length;
+    return n;
+  }
+
+  /** Immediate halt — used by pause/stop. Pad release envelopes must not keep sounding. */
   stopAll(): void {
     const now = this.context.currentTime;
-    for (const midi of [...this.active.keys()]) {
-      this.noteOff(midi, now);
+    const fade = 0.012;
+    for (const voices of this.active.values()) {
+      for (const voice of voices) {
+        try {
+          voice.gain.gain.cancelScheduledValues(now);
+          voice.gain.gain.setValueAtTime(Math.max(0.0001, voice.gain.gain.value), now);
+          voice.gain.gain.exponentialRampToValueAtTime(0.0001, now + fade);
+          voice.oscillator.stop(now + fade + 0.01);
+          voice.oscillator2?.stop(now + fade + 0.01);
+        } catch {
+          /* already stopped */
+        }
+      }
     }
     this.active.clear();
   }
@@ -677,7 +746,9 @@ class InstrumentManager {
           isPercussion: resolved.isPercussion,
           error: error?.message
         });
-        return createFallbackSynth(resolved.category, channel, resolved.isPercussion, instrumentId, context);
+        const fallback = createFallbackSynth(resolved.category, channel, resolved.isPercussion, instrumentId, context);
+        this.synthesizedVoices.set(cacheKey, fallback);
+        return fallback;
       });
 
     cache.set(cacheKey, nextInstrument);
@@ -722,25 +793,86 @@ class InstrumentManager {
     await soundfontEngine.noteOff(instrument, midiNote, time);
   }
 
-  async stopAll(force = true): Promise<void> {
-    console.warn('[InstrumentManager] stopAll()', { force });
-    await soundfontEngine.stopAll(force);
-    const now = getNativeAudioContext()?.currentTime ?? 0;
+  synthesizedVoiceCount(): number {
+    return this.synthesizedVoices.size;
+  }
+
+  synthesizedActiveNoteCount(): number {
+    let n = 0;
     for (const voice of this.synthesizedVoices.values()) {
-      const synth = voice.synth;
-      if (typeof synth.stopAll === 'function') {
-        synth.stopAll();
-        continue;
+      const synth = voice.synth as { activeVoiceCount?: () => number };
+      if (typeof synth.activeVoiceCount === 'function') {
+        n += synth.activeVoiceCount();
       }
-      for (let midi = 0; midi < 128; midi += 1) {
-        try {
-          synth.noteOff(midi, now);
-        } catch {
-          /* synth may not track this pitch */
+    }
+    return n;
+  }
+
+  private stopSynthesizedVoice(voice: SynthesizedVoice, now: number, seen: Set<SynthesizedInstrument>): void {
+    const synth = voice.synth;
+    if (seen.has(synth)) return;
+    seen.add(synth);
+    if (typeof synth.stopAll === 'function') {
+      synth.stopAll();
+      return;
+    }
+    for (let midi = 0; midi < 128; midi += 1) {
+      try {
+        synth.noteOff(midi, now);
+      } catch {
+        /* synth may not track this pitch */
+      }
+    }
+  }
+
+  async stopAll(force = true): Promise<void> {
+    const before = {
+      synthesizedVoiceCount: this.synthesizedVoiceCount(),
+      synthesizedActiveNotes: this.synthesizedActiveNoteCount(),
+      force
+    };
+    console.warn('[InstrumentManager] stopAll() before', before);
+    await soundfontEngine.stopAll(force);
+    let now = 0;
+    let ctx: BaseAudioContext | null = null;
+    try {
+      ctx = getNativeAudioContext();
+      now = ctx?.currentTime ?? 0;
+    } catch {
+      ctx = null;
+    }
+    const seen = new Set<SynthesizedInstrument>();
+    for (const voice of this.synthesizedVoices.values()) {
+      this.stopSynthesizedVoice(voice, now, seen);
+    }
+    if (ctx) {
+      const cache = loadedInstruments.get(ctx);
+      if (cache) {
+        for (const pending of cache.values()) {
+          try {
+            const inst = await pending;
+            if (isSynthesizedVoice(inst)) {
+              this.stopSynthesizedVoice(inst, now, seen);
+            }
+          } catch {
+            /* instrument failed to resolve */
+          }
         }
       }
     }
+    console.warn('[InstrumentManager] stopAll() after', {
+      synthesizedVoiceCount: this.synthesizedVoiceCount(),
+      synthesizedActiveNotes: this.synthesizedActiveNoteCount()
+    });
   }
 }
 
 export const instrumentManager = new InstrumentManager();
+
+export function createFallbackSynthForTests(
+  context: BaseAudioContext,
+  category: InstrumentCategory = 'pads',
+  isPercussion = false
+): FallbackSynthWrapper {
+  return new FallbackSynthWrapper(context, category, isPercussion);
+}

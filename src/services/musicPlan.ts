@@ -5,7 +5,10 @@
 import { z } from 'zod';
 
 import type { JsonValue, MusicAction, MusicStyle, MusicalIntent, Section } from '../common/types';
-import { orchestratedTracksFromMusicPlanDescriptors } from './projectComposer';
+import {
+  buildOrchestrationDecision,
+  toExplicitOrchestration,
+} from '../music/orchestrationDecision';
 
 const SECTION_IDS = ['intro', 'verse', 'chorus', 'bridge', 'outro', 'build', 'break'] as const;
 const sectionEnum = z.enum(SECTION_IDS);
@@ -32,37 +35,44 @@ const expressiveSchema = z.object({
   dynamicArc: z.enum(['lift_to_chorus', 'flat', 'crescendo']).optional()
 });
 
+const activeInSchema = z.array(sectionEnum).min(1).optional();
+
 const drumTrackSchema = z.object({
   type: z.literal('drums'),
   pattern: z.string().min(1).optional(),
   density: z.number().min(0).max(1).optional(),
-  instrumentHint: z.string().min(1).optional()
+  instrumentHint: z.string().min(1).optional(),
+  activeIn: activeInSchema
 });
 
 const bassTrackSchema = z.object({
   type: z.literal('bass'),
   style: z.string().min(1).optional(),
   sync: z.string().min(1).optional(),
-  instrumentHint: z.string().min(1).optional()
+  instrumentHint: z.string().min(1).optional(),
+  activeIn: activeInSchema
 });
 
 const chordsTrackSchema = z.object({
   type: z.literal('chords'),
   voicing: z.string().min(1).optional(),
-  instrumentHint: z.string().min(1).optional()
+  instrumentHint: z.string().min(1).optional(),
+  activeIn: activeInSchema
 });
 
 const padsTrackSchema = z.object({
   type: z.literal('pads'),
   instrumentHint: z.string().min(1).optional(),
-  density: z.number().min(0).max(1).optional()
+  density: z.number().min(0).max(1).optional(),
+  activeIn: activeInSchema
 });
 
 const melodyTrackSchema = z.object({
   type: z.literal('melody'),
   presence: z.string().min(1).optional(),
   target: z.string().min(1).optional(),
-  instrumentHint: z.string().min(1).optional()
+  instrumentHint: z.string().min(1).optional(),
+  activeIn: activeInSchema
 });
 
 const musicPlanTrackSchema = z.discriminatedUnion('type', [
@@ -87,6 +97,7 @@ export const MUSIC_PLAN_SCHEMA = z.object({
 });
 
 export type MusicPlan = z.infer<typeof MUSIC_PLAN_SCHEMA>;
+type MusicPlanTrack = MusicPlan['tracks'][number];
 
 /** Merges `expressive` + harmony `voicingMotion` into a single metadata payload for the MIDI engine. */
 export function buildMusicalIntentFromPlan(plan: MusicPlan): MusicalIntent | undefined {
@@ -338,10 +349,90 @@ function clampNum(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), max);
 }
 
+function wantsSongLikeProduction(plan: MusicPlan, prompt = ''): boolean {
+  const blob = `${prompt} ${plan.genre} ${plan.mood} ${plan.tracks.map((track) => `${track.type} ${track.instrumentHint ?? ''}`).join(' ')}`.toLowerCase();
+  if (/\b(minimal|simple|basic|sketch|just|only|solo|no melody|without melody|no lead|without lead)\b/.test(blob)) {
+    return false;
+  }
+  if (/\b(song|track|full|great|finished|complete|professional|polished|radio|suno|anthem|emotional|epic|cinematic|rich|lush)\b/.test(blob)) {
+    return true;
+  }
+  const genre = normalizeGenreToken(plan.genre);
+  return genre !== 'lofi' && genre !== 'ambient' && plan.tracks.length <= 3;
+}
+
+function trackOfType(plan: MusicPlan, type: MusicPlanTrack['type']): boolean {
+  return plan.tracks.some((track) => track.type === type);
+}
+
+function defaultPadForGenre(genre: MusicStyle): MusicPlanTrack {
+  if (genre === 'rock') {
+    return { type: 'pads', instrumentHint: 'pad_warm', density: 0.36 };
+  }
+  if (genre === 'cinematic') {
+    return { type: 'pads', instrumentHint: 'atmosPad', density: 0.5 };
+  }
+  if (genre === 'edm') {
+    return { type: 'pads', instrumentHint: 'sidechainPad', density: 0.55 };
+  }
+  return { type: 'pads', instrumentHint: 'warmPad', density: 0.42 };
+}
+
+function defaultMelodyForGenre(genre: MusicStyle, mood: MusicPlan['mood']): MusicPlanTrack {
+  if (genre === 'rock') {
+    return {
+      type: 'melody',
+      presence: mood === 'emotional' ? 'anthemic emotional guitar hook in chorus' : 'instrumental chorus hook',
+      target: 'minor pentatonic chord tones',
+      instrumentHint: 'guitar_chorus',
+    };
+  }
+  if (genre === 'cinematic') {
+    return { type: 'melody', presence: 'soaring instrumental hook in chorus', target: 'chord tones', instrumentHint: 'softLead' };
+  }
+  if (genre === 'edm') {
+    return { type: 'melody', presence: 'chorus synth hook', target: 'chord tones', instrumentHint: 'supersawLead' };
+  }
+  return { type: 'melody', presence: 'memorable instrumental hook in chorus', target: 'chord tones', instrumentHint: 'softLead' };
+}
+
+function enrichSparseSongPlan(plan: MusicPlan, genre: MusicStyle, prompt = ''): MusicPlan {
+  if (!wantsSongLikeProduction(plan, prompt)) {
+    return plan;
+  }
+
+  const tracks = [...plan.tracks];
+  if (!trackOfType({ ...plan, tracks }, 'pads')) {
+    tracks.push(defaultPadForGenre(genre));
+  }
+  if (!trackOfType({ ...plan, tracks }, 'melody')) {
+    tracks.push(defaultMelodyForGenre(genre, plan.mood));
+  }
+
+  const expressive = plan.expressive ?? {};
+  return {
+    ...plan,
+    tracks,
+    harmony: {
+      ...plan.harmony,
+      voicingMotion: plan.harmony.voicingMotion ?? (genre === 'rock' ? 'open' : 'smooth'),
+    },
+    expressive: {
+      ...expressive,
+      melodicContour: expressive.melodicContour ?? 'arch',
+      melodicRole: expressive.melodicRole ?? 'hook',
+      chordToneBias: expressive.chordToneBias ?? 0.76,
+      phraseLengthBars: expressive.phraseLengthBars ?? 4,
+      repetitionVsVariation: expressive.repetitionVsVariation ?? 0.68,
+      dynamicArc: expressive.dynamicArc ?? 'lift_to_chorus',
+    },
+  };
+}
+
 /**
  * Validates `musicPlan` on each create_song action and merges into parameters used downstream.
  */
-export function validateAndExpandMusicPlansActions(actions: MusicAction[]): void {
+export function validateAndExpandMusicPlansActions(actions: MusicAction[], prompt = ''): void {
   for (let index = 0; index < actions.length; index += 1) {
     const prevAction = actions[index];
 
@@ -357,9 +448,10 @@ export function validateAndExpandMusicPlansActions(actions: MusicAction[]): void
       );
     }
 
-    const musicPlan = MUSIC_PLAN_SCHEMA.parse(nestedPlanUnknown);
+    const parsedPlan = MUSIC_PLAN_SCHEMA.parse(nestedPlanUnknown);
 
-    const genre = normalizeGenreToken(musicPlan.genre);
+    const genre = normalizeGenreToken(parsedPlan.genre);
+    const musicPlan = enrichSparseSongPlan(parsedPlan, genre, prompt);
 
     const durationTargetBars =
       musicPlan.durationMinutes !== undefined
@@ -383,8 +475,39 @@ export function validateAndExpandMusicPlansActions(actions: MusicAction[]): void
     const sectionRecipe = buildSectionsRecipe(structure);
     const musicalIntent = buildMusicalIntentFromPlan(expandedPlan);
 
-    const orchestrationSeed = `${genre}:${musicPlan.tempo}:${musicPlan.key}`;
-    const explicitOrchestration = orchestratedTracksFromMusicPlanDescriptors(musicPlan.tracks, genre, orchestrationSeed);
+    const orchestrationSeed =
+      (typeof prevAction.parameters.orchestrationSeed === 'string' && prevAction.parameters.orchestrationSeed)
+      || `${genre}:${musicPlan.tempo}:${musicPlan.key}:${musicPlan.tracks.map((t) => `${t.type}:${t.instrumentHint ?? ''}`).join('|')}:${crypto.randomUUID()}`;
+    const promptHint = [
+      prompt,
+      typeof prevAction.parameters.prompt === 'string' ? prevAction.parameters.prompt : '',
+      typeof prevAction.parameters.thinkingSummary === 'string' ? prevAction.parameters.thinkingSummary : '',
+    ].filter(Boolean).join(' ');
+    const orchestrationPlan = buildOrchestrationDecision(
+      {
+        genre,
+        mood: musicPlan.mood,
+        tempo: musicPlan.tempo,
+        key: musicPlan.key,
+        ...(promptHint ? { prompt: promptHint } : {}),
+        structure: structure.map((entry) => ({
+          section: entry.section,
+          bars: entry.bars,
+          ...(entry.behavior ? { behavior: entry.behavior } : {}),
+        })),
+        tracks: musicPlan.tracks.map((track) => {
+          const mapped: { type: string; instrumentHint?: string; density?: number; activeIn?: string[] } = { type: track.type };
+          if (track.instrumentHint) mapped.instrumentHint = track.instrumentHint;
+          if ('density' in track && typeof track.density === 'number') mapped.density = track.density;
+          if ('activeIn' in track && Array.isArray(track.activeIn) && track.activeIn.length > 0) {
+            mapped.activeIn = [...track.activeIn];
+          }
+          return mapped;
+        }),
+      },
+      orchestrationSeed,
+    );
+    const explicitOrchestration = toExplicitOrchestration(orchestrationPlan);
 
     const nextParams: Record<string, JsonValue> = {
       ...prevAction.parameters,
@@ -400,6 +523,8 @@ export function validateAndExpandMusicPlansActions(actions: MusicAction[]): void
       harmonyRhythmPattern: musicPlan.harmony.rhythmPattern,
       useAiMusicPlan: true,
       thinkingSummary: buildThinkingSummary(expandedPlan),
+      orchestrationSeed,
+      orchestrationPlan: orchestrationPlan as unknown as JsonValue,
       explicitOrchestration: explicitOrchestration as unknown as JsonValue,
       ...(Object.keys(sectionRecipe).length > 0 ? { sections: sectionRecipe as JsonValue } : {}),
       ...(musicalIntent ? { musicalIntent: musicalIntent as unknown as JsonValue } : {})

@@ -11,10 +11,11 @@ if str(ROOT) not in sys.path:
 
 from generation.arrangement_recipes import (
     chord_notes_from_plan,
+    pad_notes_sectioned,
     parse_chord_token,
     section_presence_mask,
 )
-from generation.assemble import assemble_corpus_document
+from generation.assemble import _resolve_track_specs, assemble_corpus_document
 from generation.melody_decode import MelodyNote, encode_melody_event_type_ids
 from generation.structured_request import StructuredGenerationRequest
 from models.project_foundation import ProjectFoundationModel
@@ -115,3 +116,44 @@ def test_sample_pitches_returns_list():
     assert isinstance(pitches, list)
     assert len(pitches) == 4
     assert all(0 <= p <= 127 for p in pitches)
+
+
+def test_pad_notes_are_phrased_per_region():
+    regions = [
+        {"id": "r0", "kind": "intro", "span": {"startTick": 0, "lengthTicks": 480 * 4 * 2}},
+        {"id": "r1", "kind": "verse", "span": {"startTick": 480 * 4 * 2, "lengthTicks": 480 * 4 * 3}},
+        {"id": "r2", "kind": "chorus", "span": {"startTick": 480 * 4 * 5, "lengthTicks": 480 * 4 * 3}},
+    ]
+    mask = [True] * 8
+    notes = pad_notes_sectioned(
+        8,
+        0,
+        [0, 2, 4, 5, 7, 9, 11],
+        0.4,
+        mask,
+        regions=regions,
+    )
+    assert notes
+    starts = {int(n["startTick"]) for n in notes}
+    assert len(starts) >= 3
+    song_ticks = 8 * 480 * 4
+    assert max(int(n["durationTicks"]) for n in notes) < song_ticks
+
+
+def test_resolve_track_specs_keeps_one_texture_family():
+    req = StructuredGenerationRequest(genre="lofi", mood="chill", bars=8, key="A minor", energy=0.4)
+    specs = _resolve_track_specs(
+        req,
+        {
+            "tracks": [
+                {"type": "drums"},
+                {"type": "bass"},
+                {"type": "chords"},
+                {"type": "pads"},
+                {"type": "synth"},
+                {"type": "ambient"},
+            ]
+        },
+    )
+    texture = [spec for spec in specs if spec[0] in ("pads", "synth", "ambient", "ambient_pad")]
+    assert len(texture) == 1

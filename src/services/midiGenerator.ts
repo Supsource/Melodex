@@ -107,6 +107,9 @@ function existingTrackRefs(project: MusicProject): ExistingTrackRef[] {
       : typeof track.midiData?.gmProgram === 'number'
         ? { gmProgram: track.midiData.gmProgram }
         : {}),
+    ...(track.midiData?.orchestrationActiveIn && track.midiData.orchestrationActiveIn.length > 0
+      ? { activeIn: track.midiData.orchestrationActiveIn }
+      : {}),
   }));
 }
 
@@ -160,6 +163,57 @@ function mergeGeneratedClipsIntoProject(
         ...track,
         clips: merged,
         midiData: { ...(track.midiData ?? {}), clips: merged },
+      };
+    }),
+  };
+}
+
+function trackIsAudioLane(track: Track): boolean {
+  if (track.type === 'audio') return true;
+  if (typeof track.stemPath === 'string' && track.stemPath.length > 0) return true;
+  return getTrackClips(track).some((clip) => clip.kind === 'audio' || Boolean(clip.audioSource));
+}
+
+function trackHasPlayableNotes(track: Track): boolean {
+  return getTrackClips(track).some((clip) => (clip.notes?.length ?? 0) > 0);
+}
+
+function isIntentionalTextureLane(track: Track): boolean {
+  if (!track.midiData?.orchestrationActiveIn?.length) return false;
+  return (
+    track.type === 'pads' ||
+    track.type === 'ambient' ||
+    track.type === 'ambient_pad' ||
+    track.type === 'synth' ||
+    /pad|ambient|texture/i.test(`${track.name} ${track.instrumentId ?? ''}`)
+  );
+}
+
+/** Drop composed MIDI shells that received no notes. Keep audio lanes. */
+export function cullEmptyGeneratedTracks(project: MusicProject): MusicProject {
+  const kept = project.tracks.filter((track) => (
+    trackIsAudioLane(track) || trackHasPlayableNotes(track) || isIntentionalTextureLane(track)
+  ));
+  if (kept.length === 0 || kept.length === project.tracks.length) {
+    return project;
+  }
+  return { ...project, tracks: kept };
+}
+
+function preserveExistingMixer(source: MusicProject, next: MusicProject): MusicProject {
+  const prior = new Map(source.tracks.map((track) => [track.id, track]));
+  return {
+    ...next,
+    tracks: next.tracks.map((track) => {
+      const existing = prior.get(track.id);
+      if (!existing) return track;
+      return {
+        ...track,
+        volume: existing.volume,
+        pan: existing.pan,
+        muted: existing.muted,
+        solo: existing.solo,
+        ...(existing.effects ? { effects: existing.effects } : {}),
       };
     }),
   };
@@ -304,8 +358,11 @@ export function generateProjectMidi(
       targetTrackIds,
       options.targetSections
     );
-    return polishGeneratedProject({
-      ...merged,
+    const culled = options.targetSections || options.targetTrackIds
+      ? merged
+      : cullEmptyGeneratedTracks(merged);
+    const polished = polishGeneratedProject({
+      ...culled,
       id: project.id,
       arrangement: project.arrangement,
       durationBars: intent.totalBars,
@@ -319,6 +376,7 @@ export function generateProjectMidi(
           : {}),
       },
     }, style, { neuralDrums: true });
+    return preserveExistingMixer(project, polished);
   }
 
   const storedIntent = getStoredIntent(project);

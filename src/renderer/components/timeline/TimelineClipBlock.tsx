@@ -124,7 +124,6 @@ const ClipMidiPreview = memo(function ClipMidiPreview({
   if (subset.length === 0) {
     return null;
   }
-
   const midiVals = subset.map((n) => noteMidi(n));
   const dataMin = Math.min(...midiVals);
   const dataMax = Math.max(...midiVals);
@@ -158,7 +157,7 @@ const ClipMidiPreview = memo(function ClipMidiPreview({
 
         return (
           <rect
-            key={note.id || `n-${index}`}
+            key={`${note.id}-${index}-${note.startTick}-${note.pitch}`}
             x={x}
             y={y}
             width={w}

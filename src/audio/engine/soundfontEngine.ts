@@ -15,6 +15,8 @@ import { requireSoundfontInstrumentContext } from './soundfontInstrumentContext'
 // @ts-ignore - Virtual module provided by plugin
 import bundledWorkletCode from 'bundled-worklet.js';
 export const MIN_SCHEDULE_AHEAD_SECONDS = 0.001;
+/** Live SpessaSynth worklet mixes MIDI channels internally; Chromium sees one stereo bus. */
+export const LIVE_SOUNDFONT_WORKLET_OUTPUTS = 1;
 const SOUNDFONT_LOAD_TIMEOUT_MS = 15_000;
 const WORKLET_PROCESSOR_NAME = 'melodex-soundfont-processor';
 
@@ -71,6 +73,7 @@ interface SoundfontRuntime {
 }
 
 const runtimeCache = new WeakMap<BaseAudioContext, Promise<SoundfontRuntime>>();
+const resolvedRuntimes = new WeakMap<BaseAudioContext, SoundfontRuntime>();
 const loadedWorkletModules = new WeakSet<AnyWorkletCapableContext>();
 
 function timeoutMessage(operation: string, timeoutMs: number): Error {
@@ -174,8 +177,11 @@ function createWorkletNode(context: BaseAudioContext): AudioWorkletNode {
   try {
     const node = new AudioWorkletNode(context, WORKLET_PROCESSOR_NAME, {
       numberOfInputs: 0,
-      numberOfOutputs: 16,
-      outputChannelCount: [2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2],
+      numberOfOutputs: LIVE_SOUNDFONT_WORKLET_OUTPUTS,
+      outputChannelCount: [2],
+      channelCount: 2,
+      channelCountMode: 'explicit',
+      channelInterpretation: 'speakers',
       processorOptions: {
         enableEffects: false,
         initialTime: context.currentTime
@@ -326,8 +332,45 @@ export async function loadSoundBankBytes(relativePath: string, required: boolean
   }
 }
 
+function peekResolvedRuntime(context: BaseAudioContext): SoundfontRuntime | null {
+  return resolvedRuntimes.get(context) ?? null;
+}
+
 function scheduledTime(context: BaseAudioContext, time: number): number {
   return Math.max(context.currentTime + MIN_SCHEDULE_AHEAD_SECONDS, time);
+}
+
+export interface SoundfontMidiTimelineEvent {
+  t: number;
+  on: 0 | 1;
+  ch: number;
+  midi: number;
+  vel?: number;
+}
+
+function postNoteEvent(
+  runtime: SoundfontRuntime,
+  type: 'noteOn' | 'noteOff',
+  instrument: SoundfontEngineInstrument,
+  midiNote: number,
+  time: number,
+  velocity?: number
+): void {
+  const eventTime = scheduledTime(runtime.context, time);
+  if (type === 'noteOn') {
+    postEvent(runtime, 'noteOn', {
+      channel: instrument.channel,
+      midiNote,
+      time: eventTime,
+      velocity
+    });
+    return;
+  }
+  postEvent(runtime, 'noteOff', {
+    channel: instrument.channel,
+    midiNote,
+    time: eventTime
+  });
 }
 
 export function midiVelocity(value: number): number {
@@ -394,6 +437,7 @@ function configureSoundfontChannel(
 
 export function disposeRuntimeForContext(context: BaseAudioContext): void {
   runtimeCache.delete(context);
+  resolvedRuntimes.delete(context);
   // WeakSet entry remains until GC; WeakSet has no delete for offline path reuse safety
 }
 
@@ -436,11 +480,11 @@ function runtimeForContext(context: AnyWorkletCapableContext): Promise<Soundfont
     if (isOffline) {
       const offlineBus = createMasterBus(context as unknown as AudioContext);
       void offlineBus;
-      console.info('[SoundfontEngine] Offline worklet 16-out; ephemeral master bus created.');
+      console.info('[SoundfontEngine] Offline worklet stereo mix; ephemeral master bus created.');
     } else {
       const masterBus = getMasterBus(context as unknown as AudioContext);
       void masterBus;
-      console.info('[SoundfontEngine] Worklet 16-out; track strips sum into master bus.');
+      console.info('[SoundfontEngine] Worklet stereo mix; MIDI channels summed inside process().');
     }
 
     let resolveReady = () => {};
@@ -497,10 +541,16 @@ function runtimeForContext(context: AnyWorkletCapableContext): Promise<Soundfont
     return runtime;
   })();
 
-  const guardedRuntime = nextRuntime.catch((error) => {
-    runtimeCache.delete(context);
-    throw error;
-  });
+  const guardedRuntime = nextRuntime
+    .then((runtime) => {
+      resolvedRuntimes.set(context, runtime);
+      return runtime;
+    })
+    .catch((error) => {
+      runtimeCache.delete(context);
+      resolvedRuntimes.delete(context);
+      throw error;
+    });
 
   runtimeCache.set(context, guardedRuntime);
   return guardedRuntime;
@@ -611,41 +661,41 @@ class SoundfontEngine {
     }
   }
 
-  async noteOn(
+  noteOn(
     instrument: SoundfontEngineInstrument,
     midiNote: number,
     velocity: number,
     time: number
   ): Promise<void> {
-    const runtime = await runtimeForContext(requireSoundfontInstrumentContext(instrument));
-
+    const context = requireSoundfontInstrumentContext(instrument);
     const velocityValue = midiVelocity(Math.max(0.05, velocity));
-    const eventTime = scheduledTime(runtime.context, time);
-
-    postEvent(runtime, 'noteOn', {
-      channel: instrument.channel,
-      midiNote,
-      time: eventTime,
-      velocity: velocityValue
+    const ready = peekResolvedRuntime(context);
+    if (ready) {
+      postNoteEvent(ready, 'noteOn', instrument, midiNote, time, velocityValue);
+      return Promise.resolve();
+    }
+    return runtimeForContext(context).then((runtime) => {
+      postNoteEvent(runtime, 'noteOn', instrument, midiNote, time, velocityValue);
     });
   }
 
-  async noteOff(
+  noteOff(
     instrument: SoundfontEngineInstrument,
     midiNote: number,
     time: number
   ): Promise<void> {
-    const runtime = await runtimeForContext(requireSoundfontInstrumentContext(instrument));
-
-    postEvent(runtime, 'noteOff', {
-      channel: instrument.channel,
-      midiNote,
-      time: scheduledTime(runtime.context, time)
+    const context = requireSoundfontInstrumentContext(instrument);
+    const ready = peekResolvedRuntime(context);
+    if (ready) {
+      postNoteEvent(ready, 'noteOff', instrument, midiNote, time);
+      return Promise.resolve();
+    }
+    return runtimeForContext(context).then((runtime) => {
+      postNoteEvent(runtime, 'noteOff', instrument, midiNote, time);
     });
   }
 
   async stopAll(force = true, context?: BaseAudioContext): Promise<void> {
-    console.warn('[SoundfontEngine] stopAll()', { force });
     const target =
       context && isWorkletCapableNativeContext(context)
         ? context
@@ -664,6 +714,46 @@ class SoundfontEngine {
     const resolved = await runtime;
     postEvent(resolved, 'stopAll', {
       force
+    });
+  }
+
+  loadMidiSchedule(events: SoundfontMidiTimelineEvent[]): void {
+    const target = peekNativeAudioContext();
+    if (!target) {
+      return;
+    }
+    const ready = peekResolvedRuntime(target);
+    const payload = { events };
+    if (ready) {
+      postEvent(ready, 'loadSchedule', payload);
+      return;
+    }
+    const pending = runtimeCache.get(target);
+    if (!pending) {
+      return;
+    }
+    void pending.then((runtime) => {
+      postEvent(runtime, 'loadSchedule', payload);
+    });
+  }
+
+  syncTransportClock(transportSeconds: number, audioTime: number): void {
+    const target = peekNativeAudioContext();
+    if (!target) {
+      return;
+    }
+    const ready = peekResolvedRuntime(target);
+    const payload = { transportSeconds, audioTime };
+    if (ready) {
+      postEvent(ready, 'transportStart', payload);
+      return;
+    }
+    const pending = runtimeCache.get(target);
+    if (!pending) {
+      return;
+    }
+    void pending.then((runtime) => {
+      postEvent(runtime, 'transportStart', payload);
     });
   }
 }

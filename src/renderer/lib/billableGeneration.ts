@@ -2,8 +2,20 @@ import { getDesktopApi, hasElectronBridge } from './ipc';
 import { projectTrackTypes } from '../../common/aiUsageClassify';
 import { isBillableAiRoute } from '../../common/billableRoutes';
 import type { MusicProject } from '../../common/types';
+import { isExplicitNewSongGenerationPrompt } from '../../services/aiCommandRouter';
 
 export { isBillableAiRoute };
+
+/** Empty-project Copilot/metadata turns must not begin a generation job. */
+export function shouldBillAiTurn(routeKind: string, trackCount: number, prompt: string): boolean {
+  if (!isBillableAiRoute(routeKind)) {
+    return false;
+  }
+  if (trackCount > 0) {
+    return true;
+  }
+  return isExplicitNewSongGenerationPrompt(prompt);
+}
 
 export class ReportedGenerationError extends Error {
   override name = 'ReportedGenerationError';

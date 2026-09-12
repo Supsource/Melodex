@@ -40,10 +40,88 @@ export interface TrackVoice {
   filterNode?: BiquadFilterNode;
   sidechainGain?: GainNode;
   sendGains?: Map<string, GainNode>;
+  /** True after pan/FX/gain internals have been connected once. */
+  internalsWired?: boolean;
+  /** True after this voice is connected from the SoundFont worklet output. */
+  workletConnected?: boolean;
+  /** Live worklet mix gain for this MIDI channel (SoundFont voices only). */
+  sfGainParam?: AudioParam;
+  /** Live worklet mix pan for this MIDI channel (SoundFont voices only). */
+  sfPanParam?: AudioParam;
+  /** Live worklet sidechain duck for this MIDI channel (SoundFont voices only). */
+  sfDuckParam?: AudioParam;
+}
+
+/** Pause-resume (and already-wired voices) must not rebuild FX or reconnect the worklet. */
+export function shouldRewireVoicesOnPlay(transportState: string, voicesAlreadyWired: boolean): boolean {
+  if (transportState === 'paused') {
+    return false;
+  }
+  return !voicesAlreadyWired;
+}
+
+/** Stop→play must not clear/reschedule thousands of Tone events; that glitches the DAC. */
+export function shouldScheduleProjectOnPlay(
+  transportState: string,
+  voiceCount: number,
+  scheduledEventCount: number
+): boolean {
+  if (transportState === 'paused') {
+    return false;
+  }
+  return !(voiceCount > 0 && scheduledEventCount > 0);
 }
 
 let attackCounter = 0;
 let releaseCounter = 0;
+
+function isBassLikeVoice(track: Pick<Track, 'type' | 'name' | 'instrumentId'>): boolean {
+  const voiceKey = `${track.name} ${track.instrumentId ?? ''}`.toLowerCase();
+  return (
+    track.type === 'bass' ||
+    track.type === 'sub_bass' ||
+    track.type === 'synth_bass' ||
+    voiceKey.includes('bass') ||
+    voiceKey.includes('sub') ||
+    voiceKey.includes('808') ||
+    voiceKey.includes('reese')
+  );
+}
+
+function isDeepSubVoice(track: Pick<Track, 'type' | 'name' | 'instrumentId'>): boolean {
+  const voiceKey = `${track.name} ${track.instrumentId ?? ''}`.toLowerCase();
+  const bassNamed = voiceKey.includes('bass');
+  return (
+    track.type === 'sub_bass' ||
+    track.type === 'synth_bass' ||
+    voiceKey.includes('sub') ||
+    voiceKey.includes('808') ||
+    voiceKey.includes('reese') ||
+    voiceKey.includes('distorted') ||
+    voiceKey.includes('saw') ||
+    voiceKey.includes('future') ||
+    (bassNamed && (voiceKey.includes('tape') || voiceKey.includes('lofi') || voiceKey.includes('lo-fi')))
+  );
+}
+
+export function voiceVelocityScaleForTrack(track: Pick<Track, 'type' | 'name' | 'instrumentId'>): number {
+  if (isDeepSubVoice(track)) return 0.68;
+  if (isBassLikeVoice(track)) return 0.78;
+  return 1.0;
+}
+
+export function voiceHeadroomGainForTrack(track: Pick<Track, 'type' | 'name' | 'instrumentId'>): number {
+  if (isDeepSubVoice(track)) return 0.58;
+  if (isBassLikeVoice(track)) return 0.7;
+  return 1.0;
+}
+
+export function trackVoiceLinearGainForTrack(
+  track: Pick<Track, 'type' | 'name' | 'instrumentId' | 'volume'>,
+  maxGain = 1.0
+): number {
+  return clamp(dbToGain(track.volume) * voiceHeadroomGainForTrack(track), 0.05, maxGain);
+}
 
 export function scaleVoiceNoteVelocity(
   noteEvent: MidiNoteEvent,
@@ -76,7 +154,7 @@ function createTrackVoice(
   panNode.pan.value = clamp(track.pan, -1, 1);
 
   const voiceGain = audioContext.createGain();
-  const trackLinearGain = clamp(dbToGain(track.volume), 0.05, 1.0);
+  const trackLinearGain = trackVoiceLinearGainForTrack(track);
   voiceGain.gain.value = trackLinearGain;
 
   // Phase 1: hydrate persisted insert-FX slots from the project. Legacy projects
@@ -105,7 +183,7 @@ function createTrackVoice(
     trackType: track.type,
     channel,
     pan: clamp(track.pan, -1, 1),
-    velocityScale: 1.0,
+    velocityScale: voiceVelocityScaleForTrack(track),
     ...(typeof track.gmProgram === 'number' ? { gmProgram: track.gmProgram } : {}),
     ...(track.rendererId ? { rendererId: track.rendererId } : {}),
     panNode,
@@ -121,11 +199,16 @@ function createTrackVoice(
   };
 }
 
-export function connectVoiceInternals(voice: TrackVoice): void {
+export function connectVoiceInternals(voice: TrackVoice, options?: { rebuildFx?: boolean }): void {
   if (!voice.panNode || !voice.fxChain || !voice.voiceGain || !voice.meterSplitter) {
     return;
   }
 
+  // Already-wired voices (pause-resume, play after schedule) must not rebuild
+  // chorus LFOs or reconnect the live worklet graph.
+  if (voice.internalsWired && options?.rebuildFx !== true) {
+    return;
+  }
   // Disconnect external wiring only (panNode outputs, voiceGain outputs, meter outputs).
   // Do NOT disconnect fxChain.input/output directly — that destroys the internal
   // input→[effects]→output passthrough inside the effects chain.
@@ -155,10 +238,78 @@ export function connectVoiceInternals(voice: TrackVoice): void {
   }
   voice.meterSplitter.connect(voice.meterAnalyserL!, 0);
   voice.meterSplitter.connect(voice.meterAnalyserR!, 1);
+  voice.internalsWired = true;
 }
 
 export function getVoiceOutput(voice: TrackVoice): AudioNode {
   return voice.voiceGain;
+}
+
+/** Per-track duck used as a pause/stop race guard. Never mute the master bus. */
+export const TRACK_VOICE_SILENCE_GAIN = 0.0001;
+
+export function rampTrackVoiceGainsToSilence(
+  voices: Iterable<TrackVoice>,
+  fadeSec = 0.008
+): void {
+  for (const voice of voices) {
+    rampTrackVoiceGain(voice, TRACK_VOICE_SILENCE_GAIN, fadeSec);
+  }
+}
+
+function rampAudioParam(param: AudioParam, target: number, fadeSec: number, now: number): void {
+  const from = Math.max(TRACK_VOICE_SILENCE_GAIN, Number.isFinite(param.value) ? param.value : target);
+  const to = Math.max(TRACK_VOICE_SILENCE_GAIN, target);
+  try {
+    param.cancelScheduledValues(now);
+    param.setValueAtTime(from, now);
+    param.linearRampToValueAtTime(to, now + Math.max(0.001, fadeSec));
+  } catch {
+    param.value = to;
+  }
+}
+
+export function rampTrackVoiceGain(voice: TrackVoice, target: number, fadeSec = 0.01): void {
+  const now = voice.voiceGain.context.currentTime;
+  rampAudioParam(voice.voiceGain.gain, target, fadeSec, now);
+  if (voice.sfGainParam) {
+    rampAudioParam(voice.sfGainParam, target, fadeSec, now);
+  }
+}
+
+export function setTrackVoiceGainAtTime(voice: TrackVoice, value: number, time: number): void {
+  voice.voiceGain.gain.setValueAtTime(value, time);
+  voice.sfGainParam?.setValueAtTime(value, time);
+}
+
+export function setTrackVoicePan(voice: TrackVoice, pan: number): void {
+  if (voice.panNode) {
+    voice.panNode.pan.value = pan;
+  }
+  if (voice.sfPanParam) {
+    voice.sfPanParam.value = pan;
+  }
+}
+
+export function applySidechainDuck(
+  param: AudioParam,
+  time: number,
+  ducked: number,
+  attackSec: number,
+  releaseSec: number
+): void {
+  try {
+    if (typeof param.cancelAndHoldAtTime === 'function') {
+      param.cancelAndHoldAtTime(time);
+    } else {
+      param.cancelScheduledValues(time);
+      param.setValueAtTime(param.value, time);
+    }
+  } catch {
+    param.cancelScheduledValues(time);
+  }
+  param.linearRampToValueAtTime(ducked, time + attackSec);
+  param.setTargetAtTime(1, time + attackSec, releaseSec / 3);
 }
 
 function ensureVoiceInstrument(voice: TrackVoice, context?: BaseAudioContext) {
@@ -183,13 +334,6 @@ export function peekResolvedInstrument(voice: TrackVoice) {
 }
 
 export async function prepareVoiceInstrument(voice: TrackVoice, context?: BaseAudioContext): Promise<void> {
-  console.log('[AudioGraph] prepareVoiceInstrument:', {
-    instrumentId: voice.instrumentId,
-    trackType: voice.trackType,
-    channel: voice.channel,
-    hasExistingPromise: !!voice.instrumentPromise
-  });
-
   if (!voice.instrumentPromise) {
     voice.instrumentPromise = instrumentManager.getInstrument(
       voice.instrumentId,
@@ -207,32 +351,35 @@ export async function prepareVoiceInstrument(voice: TrackVoice, context?: BaseAu
   resolvedInstrumentCache.set(voice, inst);
   voice.kind = 'kind' in inst && inst.kind === 'synthesized' ? 'synthesized' : 'soundfont';
 
-  console.log('[AudioGraph] prepareVoiceInstrument ready:', {
-    instrumentId: voice.instrumentId,
-    kind: voice.kind,
-    hasSynth: 'synth' in inst
-  });
-
   if (voice.kind === 'synthesized' && voice.panNode && 'synth' in inst) {
-    console.log('[AudioGraph] Connecting synth to mixer output');
     inst.synth.connectMixerOutput?.(voice.panNode);
   }
 }
 
-export async function connectVoiceFromWorklet(worklet: AudioWorkletNode, voice: TrackVoice): Promise<void> {
-  if (!voice.panNode) {
+export function bindSoundfontMixerParams(worklet: AudioWorkletNode, voice: TrackVoice): void {
+  if (voice.channel < 0 || voice.channel >= 16) {
     return;
   }
-  try {
-    worklet.disconnect(voice.panNode);
-  } catch {
-    /* noop */
+  const gainParam = worklet.parameters.get(`g${voice.channel}`);
+  const panParam = worklet.parameters.get(`p${voice.channel}`);
+  const duckParam = worklet.parameters.get(`d${voice.channel}`);
+  if (gainParam) {
+    voice.sfGainParam = gainParam;
+    gainParam.value = voice.voiceGain.gain.value;
   }
-
-  if (voice.kind === 'soundfont' && voice.channel >= 0 && voice.channel < 16) {
-    worklet.connect(voice.panNode, voice.channel);
+  if (panParam) {
+    voice.sfPanParam = panParam;
+    panParam.value = voice.panNode?.pan.value ?? voice.pan ?? 0;
   }
+  if (duckParam) {
+    voice.sfDuckParam = duckParam;
+    duckParam.value = voice.sidechainGain?.gain.value ?? 1;
+  }
+}
 
+export async function connectVoiceFromWorklet(worklet: AudioWorkletNode, voice: TrackVoice): Promise<void> {
+  bindSoundfontMixerParams(worklet, voice);
+  voice.workletConnected = true;
   connectVoiceInternals(voice);
 }
 
@@ -246,24 +393,15 @@ export function disposeVoice(voice: TrackVoice): void {
     hasFxChain: Boolean(voice.fxChain),
     hasVoiceGain: Boolean(voice.voiceGain)
   });
-  // Only try to disconnect from worklet if voice was soundfont-based; synthesized voices never wired to worklet.
-  if (voice.kind === 'soundfont' && voice.panNode) {
-    const pNode = voice.panNode;
-    void soundfontEngine
-      .getWorkletNode()
-      .then((node) => {
-        try {
-          node.disconnect(pNode);
-        } catch {
-          /* noop */
-        }
-      })
-      .catch(() => {});
-  }
+  delete voice.sfGainParam;
+  delete voice.sfPanParam;
+  delete voice.sfDuckParam;
 
   if (voice.panNode) {
     voice.panNode.disconnect();
   }
+  voice.workletConnected = false;
+  voice.internalsWired = false;
   if (voice.fxChain) {
     voice.fxChain.dispose();
   }
@@ -303,16 +441,6 @@ export function triggerVoiceAttack(
   const velocity = scaleVoiceNoteVelocity(noteEvent, voice.velocityScale, trackGain);
   if (velocity <= 0) {
     return;
-  }
-
-  if (attackCounter <= 5) {
-    console.log('[Voice] attack', {
-      n: attackCounter,
-      pitch: noteEvent.pitch,
-      vel: velocity.toFixed(3),
-      kind: voice.kind,
-      inst: voice.instrumentId
-    });
   }
 
   const cached = resolvedInstrumentCache.get(voice);
@@ -426,13 +554,23 @@ export async function wireVoicesToDestination(
       ? await soundfontEngine.getWorkletNodeForContext(contextOverride as AnyWorkletCapableContext)
       : await soundfontEngine.getWorkletNode();
 
+  let workletTiedToDest = false;
   for (const voice of voices.values()) {
     if (voice.kind === 'soundfont') {
+      if (!workletTiedToDest) {
+        try {
+          worklet.disconnect();
+        } catch {
+          /* noop */
+        }
+        worklet.connect(dest);
+        workletTiedToDest = true;
+      }
       await connectVoiceFromWorklet(worklet, voice);
-    } else {
-      // Synthesized / neural voices play into panNode; keep insert FX + master wiring.
-      connectVoiceInternals(voice);
+      continue;
     }
+    // Synthesized / neural voices play into panNode; keep insert FX + master wiring.
+    connectVoiceInternals(voice);
     voice.voiceGain.disconnect();
     voice.voiceGain.connect(dest);
   }

@@ -8,11 +8,29 @@ import { defineConfig, type Plugin, type UserConfig } from 'vite';
 const VIRTUAL_WORKLET_ID = '\0bundled-worklet.js';
 
 function audioWorkletPlugin(): Plugin {
-  let bundledCode: string | null = null;
+  let bundledModule: string | null = null;
+  const workletEntry = resolve(__dirname, 'src/renderer/audio/spessasynth-worklet.js');
+  const workletFill = resolve(__dirname, 'src/renderer/audio/workletOutputFill.js');
+  const workletTimeline = resolve(__dirname, 'src/renderer/audio/soundfontMidiTimeline.js');
 
   return {
     name: 'audio-worklet-bundler',
     enforce: 'pre' as const,
+    configureServer(server) {
+      const invalidate = () => {
+        bundledModule = null;
+        const mod = server.moduleGraph.getModuleById(VIRTUAL_WORKLET_ID);
+        if (mod) {
+          void server.reloadModule(mod);
+        }
+      };
+      server.watcher.add([workletEntry, workletFill, workletTimeline]);
+      server.watcher.on('change', (file) => {
+        if (file === workletEntry || file === workletFill || file === workletTimeline) {
+          invalidate();
+        }
+      });
+    },
     resolveId(id: string) {
       if (id === VIRTUAL_WORKLET_ID || id === 'bundled-worklet.js') {
         return VIRTUAL_WORKLET_ID;
@@ -24,8 +42,12 @@ function audioWorkletPlugin(): Plugin {
         return null;
       }
 
-      if (bundledCode) {
-        return bundledCode;
+      this.addWatchFile(workletEntry);
+      this.addWatchFile(workletFill);
+      this.addWatchFile(workletTimeline);
+
+      if (bundledModule) {
+        return bundledModule;
       }
 
       try {
@@ -50,7 +72,7 @@ function audioWorkletPlugin(): Plugin {
         };
 
         const build = await rollup.rollup({
-          input: resolve(__dirname, 'src/renderer/audio/spessasynth-worklet.js'),
+          input: workletEntry,
           external: [],
           plugins: [virtualSpessasynthCore]
         });
@@ -62,12 +84,9 @@ function audioWorkletPlugin(): Plugin {
         await build.close();
 
         const firstOutput = output[0];
-        if ('code' in firstOutput) {
-          bundledCode = firstOutput.code;
-        } else {
-          bundledCode = '';
-        }
-        return `export default ${JSON.stringify(bundledCode)};`;
+        const code = 'code' in firstOutput ? firstOutput.code : '';
+        bundledModule = `export default ${JSON.stringify(code)};`;
+        return bundledModule;
       } catch (error) {
         console.error('[Worklet Plugin] Failed to bundle worklet:', error);
         return null;

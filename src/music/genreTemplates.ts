@@ -11,7 +11,21 @@ export const GENRE_TEMPLATES: Record<string, GenreTemplate> = {
   lofi: {
     bpmRange: [70, 90],
     swing: 0.14,
-    preferredInstruments: ['rhodes', 'soft-bass', 'lofi-kit'],
+    preferredInstruments: [
+      'rhodes',
+      'felt-piano',
+      'neo-piano',
+      'detuned-piano',
+      'lofi-guitar',
+      'jazz-guitar',
+      'soft-bass',
+      'lofi-sub',
+      'round-bass',
+      'lofi-kit',
+      'vinyl-kit',
+      'dusty-kit',
+      'breakbeat-kit',
+    ],
     chordStyle: 'minor'
   },
   hiphop: {

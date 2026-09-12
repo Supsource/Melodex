@@ -152,7 +152,19 @@ export const useTimelineStore = create<TimelineState>((set) => ({
     }
     set({ gridSize });
   },
-  setViewport: (payload) => set((state) => ({ ...state, ...payload })),
+  setViewport: (payload) =>
+    set((state) => {
+      const next = { ...state, ...payload };
+      if (
+        next.scrollX === state.scrollX &&
+        next.scrollY === state.scrollY &&
+        next.viewportWidth === state.viewportWidth &&
+        next.viewportHeight === state.viewportHeight
+      ) {
+        return state;
+      }
+      return next;
+    }),
   openClipEditor: (activeClipId, activeClipTrackId) => set({ activeClipId, activeClipTrackId }),
   closeClipEditor: () => set({ activeClipId: null, activeClipTrackId: null }),
   setEditorHeight: (editorHeight) => set({ editorHeight: Math.max(180, Math.min(520, editorHeight)) }),

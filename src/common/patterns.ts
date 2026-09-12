@@ -1,4 +1,5 @@
 import { getTrackClips, setTrackClips } from './tracks';
+import { uniquifyNoteIds } from './clips';
 import type { Clip, MidiNoteEvent, MusicProject, Pattern } from './types';
 
 /** Resolve the notes that should play for a clip (inline notes or linked pattern bank). */
@@ -9,10 +10,10 @@ export function resolveClipNotes(
   if (clip.patternRef && project?.patterns?.length) {
     const pattern = project.patterns.find((p) => p.id === clip.patternRef);
     if (pattern) {
-      return pattern.notes ?? [];
+      return uniquifyNoteIds(pattern.notes ?? []);
     }
   }
-  return clip.notes ?? [];
+  return uniquifyNoteIds(clip.notes ?? []);
 }
 
 export function findPattern(

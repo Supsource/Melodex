@@ -58,6 +58,9 @@ function remapTrack(
   pack: Partial<Record<TrackType, InstrumentId>> | undefined,
   sampledKit: boolean
 ): Track {
+  if (track.instrumentId && isAudioInstrumentId(track.instrumentId)) {
+    return track;
+  }
   if (DRUM_TYPES.has(track.type) || isDrumFamilyTrack(track)) {
     if (sampledKit) {
       return {

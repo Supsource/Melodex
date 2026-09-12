@@ -5,6 +5,12 @@ import { barsToTicks } from '../src/common/clips';
 import { attackReleaseBarsInClipWindow, shouldScheduleClip } from '../src/common/midiSchedule';
 import { filterValidNotes } from '../src/common/midiViewLayout';
 import { resolveClipNotes } from '../src/common/patterns';
+import {
+  hasPlayableContent,
+  isFileAudioSource,
+  isLegacyStemAudioTrack,
+  trackHasAudioClips
+} from '../src/common/playback';
 import { getProjectContentEndBar0 } from '../src/common/project';
 import { buildRenderSchedule, getProjectContentDurationSeconds } from '../src/common/renderSchedule';
 import { getTrackClips } from '../src/common/tracks';
@@ -72,9 +78,6 @@ function legacyScheduleProjectMidiWindows(project: MusicProject) {
     pitch: number;
   }> = [];
 
-  const trackHasAudioClips = (track: Track) =>
-    getTrackClips(track).some((clip) => clip.kind === 'audio' && Boolean(clip.audioSource));
-  const isLegacyStemAudioTrack = (track: Track) => Boolean(track.source) && !trackHasAudioClips(track);
   const hasSolo = project.tracks.some((t) => t.solo);
 
   for (const track of project.tracks) {
@@ -245,5 +248,43 @@ describe('buildRenderSchedule matches AudioEngine.scheduleProject MIDI', () => {
     const project = makeProject([midiTrack({ id: 't1', clips: [clip] })]);
     expect(buildRenderSchedule(project).contentEndBar0).toBe(8);
     expect(getProjectContentEndBar0(project)).toBe(8);
+  });
+
+  it('still schedules MIDI when Track.source is a PFM provenance token', () => {
+    for (const source of ['recipe', 'model_generated', 'fallback_template', 'absent'] as const) {
+      const project = makeProject([midiTrack({ id: 't1', clips: [clip], source })]);
+      const schedule = buildRenderSchedule(project);
+      expect(isFileAudioSource(source), source).toBe(false);
+      expect(isLegacyStemAudioTrack(project.tracks[0]!), source).toBe(false);
+      expect(schedule.notes.length, source).toBeGreaterThan(0);
+      expect(legacyScheduleProjectMidiWindows(project).length, source).toBe(schedule.notes.length);
+      expect(hasPlayableContent(project), source).toBe(true);
+    }
+  });
+
+  it('skips MIDI for remix-style filesystem stem paths', () => {
+    const project = makeProject([
+      midiTrack({ id: 't-stem', clips: [clip], source: '/tmp/drums.wav', type: 'drums' })
+    ]);
+    expect(isFileAudioSource('/tmp/drums.wav')).toBe(true);
+    expect(isLegacyStemAudioTrack(project.tracks[0]!)).toBe(true);
+    expect(buildRenderSchedule(project).notes).toEqual([]);
+    expect(legacyScheduleProjectMidiWindows(project)).toEqual([]);
+  });
+});
+
+describe('isFileAudioSource', () => {
+  it('allowlists path-like audio identifiers', () => {
+    expect(isFileAudioSource('file:///Users/me/stems/drums.wav')).toBe(true);
+    expect(isFileAudioSource('audio/drums.wav')).toBe(true);
+    expect(isFileAudioSource('C:\\stems\\bass.wav')).toBe(true);
+    expect(isFileAudioSource('kick.mp3')).toBe(true);
+  });
+
+  it('does not treat provenance tokens as files', () => {
+    expect(isFileAudioSource('recipe')).toBe(false);
+    expect(isFileAudioSource('model_generated')).toBe(false);
+    expect(isFileAudioSource('')).toBe(false);
+    expect(isFileAudioSource(undefined)).toBe(false);
   });
 });

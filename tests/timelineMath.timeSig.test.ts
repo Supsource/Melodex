@@ -16,6 +16,7 @@ import {
   pixelsPerBar,
   projectBeatsPerBar,
   snapMusicalBar,
+  timelineContentClientXToBarPosition,
   ticksPerBar,
   totalTimelineWidth,
   xToBar,
@@ -69,6 +70,21 @@ describe('timelineMath time signature', () => {
         }
       }
     }
+  });
+
+  it('maps clicks on scrolled timeline content without double-counting scrollLeft', () => {
+    const zoom = 1;
+    const beatsPerBar = 4;
+    const contentLeftAfterScroll = -320;
+    const clickedBar = 12;
+    const clientX = contentLeftAfterScroll + barToX(clickedBar, zoom, beatsPerBar);
+
+    expect(timelineContentClientXToBarPosition({
+      clientX,
+      boundsLeft: contentLeftAfterScroll,
+      zoomLevel: zoom,
+      beatsPerBar
+    })).toBeCloseTo(clickedBar, 8);
   });
 
   it('spaces 4/4 beats by PX_PER_BEAT at any zoom', () => {

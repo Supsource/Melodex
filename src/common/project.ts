@@ -1,4 +1,4 @@
-import { barsToTicks, midiChannelForTrackType, ticksToBars } from './clips';
+import { barsToTicks, midiChannelForTrackType, ticksToBars, uniquifyNoteIds } from './clips';
 import type {
   ArrangementSection,
   Clip,
@@ -31,7 +31,10 @@ function migrateRawNote(raw: unknown, clipStartBar: number, defaultChannel: numb
     return null;
   }
   const idRaw = raw.id;
-  const id = typeof idRaw === 'string' && idRaw.length > 0 ? idRaw.slice(0, 16) : `nte_${Math.random().toString(36).slice(2, 10)}`;
+  const id =
+    typeof idRaw === 'string' && idRaw.length > 0
+      ? idRaw
+      : `nte_${Math.random().toString(36).slice(2, 10)}`;
   const pitch =
     typeof raw.pitch === 'number' && Number.isFinite(raw.pitch)
       ? Math.round(raw.pitch)
@@ -385,11 +388,13 @@ export function normalizeClip<T extends Clip>(
       : undefined;
 
   const defaultChannel = trackType ? midiChannelForTrackType(trackType as TrackType) : 0;
-  const notes = Array.isArray(clip.notes)
-    ? clip.notes
-        .map((n) => migrateRawNote(n, startBar, defaultChannel))
-        .filter((n): n is MidiNoteEvent => n !== null)
-    : [];
+  const notes = uniquifyNoteIds(
+    Array.isArray(clip.notes)
+      ? clip.notes
+          .map((n) => migrateRawNote(n, startBar, defaultChannel))
+          .filter((n): n is MidiNoteEvent => n !== null)
+      : []
+  );
 
   return {
     ...clip,

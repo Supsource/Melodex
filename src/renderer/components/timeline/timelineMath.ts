@@ -203,6 +203,15 @@ export function xToBarPosition(x: number, zoomLevel: number, beatsPerBar: number
   return x / Math.max(1e-9, pixelsPerBar(zoomLevel, beatsPerBar)) + 1;
 }
 
+export function timelineContentClientXToBarPosition(input: {
+  clientX: number;
+  boundsLeft: number;
+  zoomLevel: number;
+  beatsPerBar: number;
+}): number {
+  return xToBarPosition(input.clientX - input.boundsLeft, input.zoomLevel, input.beatsPerBar);
+}
+
 export function snapBar(rawBar: number, stepBars: number): number {
   if (!Number.isFinite(stepBars) || stepBars <= 0) {
     return rawBar;
