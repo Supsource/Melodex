@@ -1,6 +1,7 @@
 import { resolveClipNotes } from '../common/patterns';
 import { getTrackClips } from '../common/tracks';
 import type { Clip, MidiNoteEvent, MusicAction, MusicProject, Track } from '../common/types';
+import { isEmptyProjectCreateSongPrompt } from './createSongPrompt';
 import { MUSIC_PLAN_SCHEMA } from './musicPlan';
 
 export const GENERATION_NO_PLAN_ERROR =
@@ -72,14 +73,27 @@ export function projectHasGeneratedMusicalContent(
   return afterSig.some((line) => !beforeSet.has(line));
 }
 
-export function assertValidCreateSongPlan(actions: MusicAction[]): MusicAction {
+export function hasValidCreateSongPlan(actions: MusicAction[]): boolean {
   const action = actions.find((entry) => entry.type === 'create_song');
   if (!action) {
-    throw new Error(GENERATION_NO_PLAN_ERROR);
+    return false;
   }
-  const parsed = MUSIC_PLAN_SCHEMA.safeParse(action.parameters.musicPlan);
-  if (!parsed.success) {
+  return MUSIC_PLAN_SCHEMA.safeParse(action.parameters.musicPlan).success;
+}
+
+export function assertValidCreateSongPlan(actions: MusicAction[]): MusicAction {
+  const action = actions.find((entry) => entry.type === 'create_song');
+  if (!action || !hasValidCreateSongPlan(actions)) {
     throw new Error(GENERATION_NO_PLAN_ERROR);
   }
   return action;
+}
+
+/** Empty-project generate/create beat/song with no schema-valid create_song musicPlan. */
+export function shouldRetryEmptyProjectCreateSongPlan(
+  prompt: string,
+  trackCount: number,
+  actions: MusicAction[]
+): boolean {
+  return trackCount === 0 && isEmptyProjectCreateSongPrompt(prompt) && !hasValidCreateSongPlan(actions);
 }
