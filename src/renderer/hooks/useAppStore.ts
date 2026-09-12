@@ -54,7 +54,12 @@ import {
   mergeUserPreferences,
   type UserPreferences
 } from '@common/userPreferences';
-import { isExplicitNewSongGenerationPrompt, routeUserCommand, shouldRunEmptyProjectCopilotTools } from '../../services/aiCommandRouter';
+import {
+  emptyCreateSongToolsAreUnhandled,
+  isEmptyProjectCreateSongPrompt,
+  routeUserCommand,
+  shouldRunEmptyProjectCopilotTools
+} from '../../services/aiCommandRouter';
 import {
   applyFollowUpIntent,
   assistantFailureContent,
@@ -104,7 +109,7 @@ function applyEntitlementTrackCap(previous: MusicProject | null, next: MusicProj
 }
 
 function isEmptyNewSongGeneration(prompt: string, trackCount: number): boolean {
-  return trackCount === 0 && isExplicitNewSongGenerationPrompt(prompt);
+  return trackCount === 0 && isEmptyProjectCreateSongPrompt(prompt);
 }
 
 function assertEmptyNewSongOutput(prompt: string, before: MusicProject, after: MusicProject): void {
@@ -1034,6 +1039,17 @@ async function tryAnthropicCopilotWithTools(
     }
 
     const projectAfter = useAppStore.getState().currentProject ?? snapshot;
+    if (
+      emptyCreateSongToolsAreUnhandled(
+        displayPrompt,
+        snapshot.tracks.length,
+        projectHasGeneratedMusicalContent(snapshot, projectAfter)
+      )
+    ) {
+      copilotAnthropicMessages.splice(userIdx);
+      return false;
+    }
+
     const diffLines = summarizeProjectDelta(snapshot, projectAfter);
 
     projectHistory.execute(
