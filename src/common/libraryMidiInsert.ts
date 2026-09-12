@@ -1,4 +1,4 @@
-import { NOTE_TO_SEMITONE, parseProjectKey } from '../music/harmonicContext';
+import { NOTE_TO_SEMITONE, fitPitchToScale, parseProjectKey } from '../music/harmonicContext';
 import { barsToTicks } from './clips';
 import type { MidiContentClipMeta } from './midiContentPack';
 import { getProjectLength } from './project';
@@ -47,6 +47,75 @@ export function transposeNotesForProject(
       ...note,
       pitch: Math.max(0, Math.min(127, note.pitch + delta))
     };
+  });
+}
+
+export function snapNotesToProjectScale(
+  notes: MidiNoteEvent[],
+  projectKey: string
+): MidiNoteEvent[] {
+  const parsed = parseProjectKey(projectKey);
+  const scaleType = parsed.isMinor ? 'minor' : 'major';
+  return notes.map((note) => {
+    if (note.channel === 9) return note;
+    const pitch = fitPitchToScale(note.pitch, parsed.tonic, scaleType);
+    return pitch === note.pitch ? note : { ...note, pitch };
+  });
+}
+
+export function lockNotesToHarmony(
+  notes: MidiNoteEvent[],
+  harmony: MidiNoteEvent[],
+  ticksPerBar = barsToTicks(1)
+): MidiNoteEvent[] {
+  if (harmony.length === 0 || notes.length === 0) return notes;
+  const pcsByBar = new Map<number, number[]>();
+  const allPcs: number[] = [];
+  for (const note of harmony) {
+    if (note.channel === 9) continue;
+    const bar = Math.floor(Math.max(0, note.startTick) / Math.max(1, ticksPerBar));
+    const pc = ((note.pitch % 12) + 12) % 12;
+    const list = pcsByBar.get(bar) ?? [];
+    if (!list.includes(pc)) list.push(pc);
+    pcsByBar.set(bar, list);
+    if (!allPcs.includes(pc)) allPcs.push(pc);
+  }
+  if (allPcs.length === 0) return notes;
+
+  return notes.map((note) => {
+    if (note.channel === 9) return note;
+    const bar = Math.floor(Math.max(0, note.startTick) / Math.max(1, ticksPerBar));
+    const allowed = pcsByBar.get(bar) ?? pcsByBar.get(bar - 1) ?? allPcs;
+    const currentPc = ((note.pitch % 12) + 12) % 12;
+    if (allowed.includes(currentPc)) return note;
+    let best = note.pitch;
+    let bestDist = Number.POSITIVE_INFINITY;
+    const octave = Math.floor(note.pitch / 12);
+    for (const pc of allowed) {
+      for (const candOctave of [octave, octave - 1, octave + 1]) {
+        const candidate = candOctave * 12 + pc;
+        if (candidate < 0 || candidate > 127) continue;
+        const dist = Math.abs(candidate - note.pitch);
+        if (dist < bestDist) {
+          bestDist = dist;
+          best = candidate;
+        }
+      }
+    }
+    return best === note.pitch ? note : { ...note, pitch: best };
+  });
+}
+
+export function shapeLibraryNotesForSection(
+  notes: MidiNoteEvent[],
+  section: ArrangementSection
+): MidiNoteEvent[] {
+  const velocityScale =
+    section === 'chorus' ? 1 : section === 'verse' || section === 'bridge' || section === 'build' ? 0.9 : 0.74;
+  if (velocityScale === 1) return notes;
+  return notes.map((note) => {
+    const velocity = Math.max(1, Math.min(127, Math.round(note.velocity * velocityScale)));
+    return velocity === note.velocity ? note : { ...note, velocity };
   });
 }
 
