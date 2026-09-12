@@ -1,8 +1,9 @@
-import type { JsonValue, MusicAction, MusicStyle } from '../../../common/types';
+import type { JsonValue, MusicAction } from '../../../common/types';
 import {
-  selectInstrumentsForSong,
-  type SelectedInstruments,
-} from '../../../music/instrumentSelector';
+  buildOrchestrationDecision,
+  parseOrchestrationDecision,
+  toProductionPlanTracks,
+} from '../../../music/orchestrationDecision';
 import { PRODUCTION_PLAN_SCHEMA_VERSION } from '../schema/version';
 import type {
   ProductionPlan,
@@ -12,95 +13,68 @@ import type {
   ProductionPlanTrack,
 } from '../types/plan';
 
-const MUSIC_STYLES: readonly MusicStyle[] = [
-  'lofi',
-  'hiphop',
-  'cinematic',
-  'bollywood',
-  'edm',
-  'jazz',
-  'rock',
-  'ambient',
-  'world',
-];
-
-function genreToMusicStyle(genre: string): MusicStyle {
-  const g = genre.toLowerCase().replace(/[\s_-]+/g, '');
-  if (g.includes('lofi') || g.includes('chillhop')) return 'lofi';
-  if (g.includes('hiphop') || g.includes('trap') || g.includes('boom')) return 'hiphop';
-  if (g.includes('cinema') || g.includes('film') || g.includes('epic')) return 'cinematic';
-  if (g.includes('bollywood') || g.includes('indian')) return 'bollywood';
-  if (g.includes('edm') || g.includes('house') || g.includes('techno') || g.includes('dance')) {
-    return 'edm';
-  }
-  if (g.includes('jazz')) return 'jazz';
-  if (g.includes('rock') || g.includes('metal')) return 'rock';
-  if (g.includes('ambient') || g.includes('drone')) return 'ambient';
-  if (g.includes('world') || g.includes('folk') || g.includes('ethnic')) return 'world';
-  for (const style of MUSIC_STYLES) {
-    if (g.includes(style)) return style;
-  }
-  return 'lofi';
+function mergePlanTrackFields(
+  decided: ReturnType<typeof toProductionPlanTracks>[number],
+  mapped: ProductionPlanTrack[],
+): ProductionPlanTrack {
+  const source =
+    mapped.find((t) => t.type === decided.type)
+    ?? mapped.find((t) => decided.type === 'chords' && t.type === 'chords')
+    ?? mapped.find((t) => decided.type === 'melody' && (t.type === 'melody' || t.type === 'lead'));
+  const density = decided.density ?? source?.density;
+  const track: ProductionPlanTrack = {
+    type: decided.type,
+    instrumentHint: decided.instrumentHint,
+    role: decided.role,
+    activeIn: decided.activeIn,
+  };
+  if (source?.pattern) Object.assign(track, { pattern: source.pattern });
+  if (source?.style) Object.assign(track, { style: source.style });
+  if (source?.sync) Object.assign(track, { sync: source.sync });
+  if (source?.voicing) Object.assign(track, { voicing: source.voicing });
+  if (source?.presence) Object.assign(track, { presence: source.presence });
+  if (source?.target) Object.assign(track, { target: source.target });
+  if (typeof density === 'number') Object.assign(track, { density });
+  return track;
 }
 
-/** Pad-like studio ids for the pads track (genre-aware pool). */
-const PAD_INSTRUMENTS_BY_STYLE: Partial<Record<MusicStyle, string[]>> = {
-  lofi: ['warmPad', 'tapePad', 'analogPad', 'pad_warm'],
-  ambient: ['ambientPad', 'spacePad', 'shimmerPad', 'atmosPad'],
-  hiphop: ['darkTrapPad', 'vintagePad', 'warmPad'],
-  edm: ['sidechainPad', 'airyPad', 'warmPad'],
-  cinematic: ['darkPad', 'evolvingPad', 'atmosPad', 'stringEnsemble'],
-  jazz: ['warmPad', 'analogPad'],
-  rock: ['warmPad', 'analogPad'],
-  bollywood: ['warmPad', 'maleChoir', 'atmosPad'],
-  world: ['warmPad', 'atmosPad'],
-};
-
-function pickPadInstrument(style: MusicStyle, seed: string): string {
-  const pool = PAD_INSTRUMENTS_BY_STYLE[style] ?? ['warmPad', 'tapePad', 'analogPad'];
-  let hash = 2166136261;
-  for (let i = 0; i < seed.length; i += 1) {
-    hash ^= seed.charCodeAt(i);
-    hash = Math.imul(hash, 16777619);
-  }
-  return pool[(hash >>> 0) % pool.length]!;
-}
-
-function applyInstrumentSelection(
-  tracks: ProductionPlanTrack[],
-  genre: string,
+function tracksFromOrchestration(
+  action: MusicAction,
   prompt: string,
+  mapped: ProductionPlanTrack[],
+  genre: string,
+  mood: string,
   seedToken: string,
 ): ProductionPlanTrack[] {
-  const style = genreToMusicStyle(genre);
-  const includeLead = tracks.some((t) => t.type === 'melody' || t.type === 'lead');
-  const selected: SelectedInstruments = selectInstrumentsForSong(
-    style,
-    seedToken || `${prompt}:${genre}`,
-    includeLead,
-    false,
+  const params = action.parameters as Record<string, JsonValue>;
+  const existing = parseOrchestrationDecision(params.orchestrationPlan);
+  const musicPlan = asRecord(params.musicPlan);
+  const structure = mapStructure(musicPlan?.structure);
+  const decision = existing ?? buildOrchestrationDecision(
+    {
+      genre,
+      mood,
+      prompt,
+      structure: structure.map((entry) => ({
+        section: entry.section,
+        bars: entry.bars,
+        ...(entry.behavior ? { behavior: entry.behavior } : {}),
+      })),
+      tracks: mapped.map((track) => ({
+        type: track.type,
+        ...(track.instrumentHint ? { instrumentHint: track.instrumentHint } : {}),
+        ...(typeof track.density === 'number' ? { density: track.density } : {}),
+        ...(track.pattern ? { pattern: track.pattern } : {}),
+        ...(track.style ? { style: track.style } : {}),
+        ...(track.voicing ? { voicing: track.voicing } : {}),
+        ...(track.presence ? { presence: track.presence } : {}),
+        ...(track.target ? { target: track.target } : {}),
+        ...(track.sync ? { sync: track.sync } : {}),
+      })),
+    },
+    seedToken,
   );
-  const padId = pickPadInstrument(style, `${seedToken}:pads`);
-
-  return tracks.map((t) => {
-    if (t.instrumentHint) return t;
-    if (t.type === 'drums') {
-      return { ...t, instrumentHint: selected.drums.instrumentId };
-    }
-    if (t.type === 'bass') {
-      return { ...t, instrumentHint: selected.bass.instrumentId };
-    }
-    if (t.type === 'chords') {
-      return { ...t, instrumentHint: selected.chords.instrumentId };
-    }
-    if (t.type === 'pads') {
-      return { ...t, instrumentHint: padId };
-    }
-    if ((t.type === 'melody' || t.type === 'lead') && selected.lead) {
-      return { ...t, instrumentHint: selected.lead.instrumentId };
-    }
-    return t;
-  });
+  return toProductionPlanTracks(decision).map((track) => mergePlanTrackFields(track, mapped));
 }
 
 const SECTION_KINDS = new Set<string>([
@@ -349,12 +323,15 @@ export function buildProductionPlanFromCreateSong(
   };
 
   const seedToken =
-    (typeof planner?.id === 'string' && planner.id) ||
-    `${prompt.trim()}:${genre}:${Date.now()}`;
-  const tracks = applyInstrumentSelection(
+    (typeof params.orchestrationSeed === 'string' && params.orchestrationSeed)
+    || (typeof planner?.id === 'string' && planner.id)
+    || `${prompt.trim()}:${genre}`;
+  const tracks = tracksFromOrchestration(
+    action,
+    prompt,
     mapTracks(musicPlan?.tracks, genre, prompt, mood),
     genre,
-    prompt,
+    mood,
     seedToken,
   );
   const expressive = musicPlan?.expressive
