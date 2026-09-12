@@ -195,6 +195,59 @@ export const DAW_TOOLS: DawToolDefinition[] = [
     }
   },
   {
+    name: 'searchLibraryMidi',
+    description:
+      'Search the installed MIDI Core pack (drums, bass, chords, melodies, …). Returns clip ids, bpm, key, tags.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'Genre, instrument, or groove keywords' },
+        category: {
+          type: 'string',
+          description: 'Optional MIDI library category, e.g. Drums, Bass, Chords, Melodies, Guitar'
+        }
+      },
+      required: ['query']
+    }
+  },
+  {
+    name: 'insertLibraryMidi',
+    description:
+      'Insert a MIDI Core clip onto a track at a bar. Transposes to the project key. Prefer ids from searchLibraryMidi or STUDIO LIBRARY.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        clipId: { type: 'string' },
+        trackId: { type: 'string' },
+        barStart: { type: 'number', description: '1-based start bar' }
+      },
+      required: ['clipId', 'trackId', 'barStart']
+    }
+  },
+  {
+    name: 'searchLibraryInstruments',
+    description: 'Search the instrument catalog (GM + Melodex presets). Returns instrument ids to pass to setTrackInstrument.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'e.g. muted trumpet, rhodes, 808, santoor' }
+      },
+      required: ['query']
+    }
+  },
+  {
+    name: 'setTrackInstrument',
+    description: 'Change a track to a catalog instrument id or GM/preset name',
+    input_schema: {
+      type: 'object',
+      properties: {
+        trackId: { type: 'string' },
+        instrument: { type: 'string', description: 'Instrument id (gm-004) or name (Electric Piano 1)' }
+      },
+      required: ['trackId', 'instrument']
+    }
+  },
+  {
     name: 'explainSelection',
     description:
       'Explain what the currently selected notes or section is doing musically',
@@ -428,6 +481,8 @@ Use the provided tools to change the project (tracks, tempo, key, MIDI, mix, exp
 Prefer calling tools instead of only describing what you would do.
 
 Musical workflow:
+- The instrument catalog and MIDI Core pack are the studio workspace. Prefer searchLibraryMidi + insertLibraryMidi over inventing notes, and searchLibraryInstruments + setTrackInstrument over generic patches.
+- STUDIO LIBRARY in the user message lists the best matching clips/instruments for this request — use those ids.
 - For full beats or songs: setTempo / setKey if the user specified them, createTrack for drums/bass/chords/melody as needed, then generateMIDI per track for concrete musical material. New generates already apply Mix Brain and neural drum stems.
 - For surgical edits (move/resize/delete clips, transpose notes, adjust mix): use the clip and note tools directly.
 - For re-generating a specific section or track: prefer regenerateTrackLayer or regenerateRange over generateMIDI — it preserves unaffected content.
