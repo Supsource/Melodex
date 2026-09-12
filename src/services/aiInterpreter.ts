@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 import { completeChat } from '../ai/airouter/client';
 import { INTERPRETER_MAX_TOKENS, isAirouterConfigured, modelForProvider } from '../ai/airouter/config';
+import type { AirouterChatMessage } from '../ai/airouter/types';
 import type {
   AIResponse,
   AiPlannerProvider,
@@ -13,6 +14,8 @@ import type {
   TrackType
 } from '../common/types';
 import { isEditingPrompt, isExplicitNewSongPrompt } from '../musicEngine/actionValidator';
+import { isEmptyProjectCreateSongPrompt } from './createSongPrompt';
+import { hasValidCreateSongPlan, shouldRetryEmptyProjectCreateSongPlan } from './generationOutput';
 import { validateAndExpandMusicPlansActions } from './musicPlan';
 import {
   applyFollowUpIntent,
@@ -95,6 +98,12 @@ Music understanding rules:
 - Supported moods: chill, focused, emotional, energetic.
 - The MIDI engine translates your plan mechanically — it must not invent harmony if you omit it.
 
+EMPTY PROJECT (0 tracks) — HARD RULE:
+If the current project has no tracks and the user asked to generate, create, make, build, sketch, compose, or start a beat/song/track/music, you MUST return exactly ONE action of type create_song with parameters.musicPlan filled in. Genre (lofi, rock, cinematic, hiphop, jazz, …) only changes fields inside musicPlan — never the action type.
+Do NOT return add_instrument, adjust_track, or a list of layers to start a new beat. add_instrument is ONLY for a project that already has tracks.
+WRONG: actions: [{ type: "add_instrument", ...drums }, { type: "add_instrument", ...bass }, ...].
+RIGHT: actions: [{ type: "create_song", parameters: { musicPlan: { tempo, key, genre, mood, structure, harmony, tracks } } }].
+
 IMPORTANT — EVERY create_song MUST set parameters.musicPlan (strict JSON validated by the app). Required fields inside musicPlan:
 - tempo (number BPM), key (string, e.g. "A Minor"),
 - genre (string: lofi, hiphop, cinematic, jazz, bollywood, edm, rock, ambient, world — pick one),
@@ -143,8 +152,8 @@ CORRECT sketch (lofi — no lead):
   ]
 } } }
 
-CORRECT sketch (energetic genre with lead — only when intent needs it):
-Same shape, but tracks may include { "type": "melody", "presence": "chorus hook", "target": "chord tones" }.
+CORRECT sketch (energetic / rock with lead — only when intent needs it):
+Same create_song + musicPlan shape. Rock/energetic tracks may include { "type": "melody", "presence": "chorus hook", "target": "chord tones" }. Still exactly one create_song — never add_instrument to start the song.
 
 Follow-up edits: use modify_section, adjust_track, add_instrument etc. Preserve musicPlan-derived harmony unless user asks for new chords.
 Inspect the current project JSON first. It is evidence of what exists — occupancy, roles, note counts, and layers — not a recipe table.
@@ -165,13 +174,12 @@ Contextual edits (do NOT invent MIDI notes or chord lists from the current proje
 
 Action rules:
 - Every instrument-layer action must set allocation "create" or "modify".
-- CREATE a new layer: "add strings", "add another layer of strings", "add a bass line following the piano" → add_instrument allocation create. Do not reuse an existing track of that type.
+- CREATE a new layer when the project already has tracks: "add strings", "add another layer of strings", "add a bass line following the piano" → add_instrument allocation create. Do not reuse an existing track of that type.
 - MODIFY an existing layer: "make the strings warmer", "add more energy to the strings", "add notes to the existing strings", "make the bass follow the piano" → adjust_track allocation modify.
 - Set allowedTrackIds / allowedSectionIds to the entities this action may change. Set protectTrackIds or protectRoles for anything the user forbade (e.g. protectRoles: ["melody"]).
-- Use add_instrument when the user explicitly requests a new instrument/layer.
-- Do not use Ambient, Pads or Lead, until and unless user asked to use it.
-- Use create_song when the prompt asks to create, build, generate, sketch, start, or make a beat/song/track.
-- Use add_instrument when a new instrument/layer/texture is requested.
+- Use create_song when the prompt asks to create, build, generate, sketch, start, or make a beat/song/track — especially when the project has 0 tracks. That is one create_song with musicPlan, never a stack of add_instrument.
+- Use add_instrument ONLY when the current project already has tracks AND the user explicitly requests a new instrument/layer/texture.
+- Do not use Ambient, Pads or Lead, until and unless user asked to use it. Exception: empty-project create_song may include pads in musicPlan.tracks for lofi/chill beats as shown in the sketch.
 - Use add_section when the user wants a new structural block like "add a bridge" or "add a second chorus".
 - Use duplicate_section when the user wants a repeat like "repeat the verse" or "double the intro".
 - Use extend_section when the user wants a section to be longer.
@@ -180,8 +188,8 @@ Action rules:
 - Use adjust_track when changing the character of an existing part, such as punchier drums, warmer chords, deeper bass, or brighter pads.
 - Use change_tempo only when the user explicitly changes BPM or tempo.
 - Use change_key only when the user explicitly changes musical key.
-- Prefer 1-4 actions. Never exceed 6.
-- Parameters should stay compact and concrete. Avoid nested structures unless necessary.
+- Prefer 1-4 actions. Never exceed 6. Empty-project generate/create beat/song is exactly 1 action (create_song).
+- Parameters should stay compact and concrete. Exception: create_song MUST nest parameters.musicPlan. Do not flatten musicPlan.tracks into add_instrument actions.
 - explanation must be a complete sentence and explain the musical outcome in plain language.
 - changes must contain 1-5 short bullet-friendly strings that summarize the audible edits.
 - affectedTracks must list the tracks or instruments that will change.
@@ -209,6 +217,13 @@ Production heuristics:
 - If the current project already has useful context, build on it instead of restarting unless the user clearly asks for a new song.
 - Keep reasoning crisp, user-safe, and production-oriented. Do not emit chain-of-thought.
 - Production heuristics above illustrate parameter shape. They are not mandatory recipes; inspect this project and choose the smallest fitting plan, or none.
+`.trim();
+
+export const EMPTY_PROJECT_CREATE_SONG_RETRY_USER = `
+The current project has 0 tracks. This request MUST be exactly one create_song action with parameters.musicPlan (tempo, key, genre, mood, structure, harmony, tracks).
+Your previous JSON used the wrong shape: add_instrument layers, or create_song without a valid musicPlan.
+Do not emit add_instrument. Put drums/bass/chords/pads/melody in musicPlan.tracks. Genre (lofi, rock, cinematic, …) only changes musicPlan fields, not the action type.
+Return JSON only.
 `.trim();
 
 const SECTION_NAMES: ArrangementSection[] = ['intro', 'verse', 'chorus', 'bridge', 'outro'];
@@ -795,8 +810,21 @@ function enforceInstrumentIntent(prompt: string, currentProject: MusicProject, r
 
 export function buildPromptContext(prompt: string, currentProject: MusicProject): string {
   const instrumentIntent = extractInstrumentIntent(prompt);
+  const emptyProjectCreateSong =
+    currentProject.tracks.length === 0 && isEmptyProjectCreateSongPrompt(prompt);
   return JSON.stringify({
     prompt,
+    ...(emptyProjectCreateSong
+      ? {
+          plannerContract: {
+            requiredAction: 'create_song',
+            required: 'parameters.musicPlan',
+            forbidden: ['add_instrument'],
+            reason:
+              'Project has 0 tracks. Generate/create beat/song must be one create_song with musicPlan. Genre only changes musicPlan fields.'
+          }
+        }
+      : {}),
     promptHints: {
       source: 'prompt_extraction_only',
       instrumentIntent: instrumentIntent.map((intent) => ({
@@ -1001,7 +1029,14 @@ function normalizeParsedResponse(
     return normalizedAction;
   });
 
-  validateAndExpandMusicPlansActions(actions, prompt);
+  const expandPlan = shouldExpandCreateSongMusicPlan(prompt, currentProject, actions);
+
+  if (expandPlan) {
+    validateAndExpandMusicPlansActions(actions, prompt);
+    if (actions.some((action) => action.type === 'create_song')) {
+      console.log('[AI Interpreter] Expanded musicPlans for create_song actions (validated).');
+    }
+  }
 
   const thinkingAction = actions.find(
     (a) => a.type === 'create_song' && typeof a.parameters.thinkingSummary === 'string'
@@ -1010,8 +1045,6 @@ function normalizeParsedResponse(
     thinkingAction?.type === 'create_song' && typeof thinkingAction.parameters.thinkingSummary === 'string'
       ? thinkingAction.parameters.thinkingSummary
       : undefined;
-
-  console.log('[AI Interpreter] Expanded musicPlans for create_song actions (validated).');
 
   const response: AIResponse = {
     actions,
@@ -1031,6 +1064,44 @@ function normalizeParsedResponse(
   return response;
 }
 
+async function completePlannerTurn(
+  provider: AiPlannerProvider,
+  model: string,
+  messages: AirouterChatMessage[]
+): Promise<{ parsed: z.infer<typeof AI_RESPONSE_SCHEMA>; model: string; text: string }> {
+  const result = await completeChat({
+    provider,
+    model,
+    maxTokens: INTERPRETER_MAX_TOKENS,
+    jsonObject: true,
+    messages
+  });
+  const text = result.text.trim();
+  if (!text) {
+    throw new Error(`${provider} returned an empty response.`);
+  }
+  return {
+    parsed: parseStructuredResponse(text, provider),
+    model: result.model || model,
+    text
+  };
+}
+
+function parsedActionsForPlanCheck(parsed: z.infer<typeof AI_RESPONSE_SCHEMA>): MusicAction[] {
+  return parsed.actions as MusicAction[];
+}
+
+function shouldExpandCreateSongMusicPlan(
+  prompt: string,
+  currentProject: MusicProject,
+  actions: MusicAction[]
+): boolean {
+  if (!actions.some((action) => action.type === 'create_song') || hasValidCreateSongPlan(actions)) {
+    return true;
+  }
+  return !(currentProject.tracks.length === 0 && isEmptyProjectCreateSongPrompt(prompt));
+}
+
 async function trySelectedProvider(
   prompt: string,
   currentProject: MusicProject,
@@ -1042,23 +1113,31 @@ async function trySelectedProvider(
   }
 
   const model = modelOverride?.trim() || modelForProvider(provider);
-  const result = await completeChat({
-    provider,
-    model,
-    maxTokens: INTERPRETER_MAX_TOKENS,
-    jsonObject: true,
-    messages: [
-      { role: 'system', content: SYSTEM_PROMPT },
-      { role: 'user', content: buildPromptContext(prompt, currentProject) }
-    ]
-  });
-  const text = result.text.trim();
-  if (!text) {
-    throw new Error(`${provider} returned an empty response.`);
+  const userContext = buildPromptContext(prompt, currentProject);
+  const firstMessages: AirouterChatMessage[] = [
+    { role: 'system', content: SYSTEM_PROMPT },
+    { role: 'user', content: userContext }
+  ];
+  const first = await completePlannerTurn(provider, model, firstMessages);
+  let parsed = first.parsed;
+  let resolvedModel = first.model;
+
+  if (shouldRetryEmptyProjectCreateSongPlan(prompt, currentProject.tracks.length, parsedActionsForPlanCheck(parsed))) {
+    console.log('[AI Interpreter] Empty-project generate missing valid create_song musicPlan — retrying once.');
+    const retry = await completePlannerTurn(provider, model, [
+      ...firstMessages,
+      { role: 'assistant', content: first.text },
+      { role: 'user', content: EMPTY_PROJECT_CREATE_SONG_RETRY_USER }
+    ]);
+    parsed = retry.parsed;
+    resolvedModel = retry.model;
+    if (!hasValidCreateSongPlan(parsedActionsForPlanCheck(parsed))) {
+      console.warn('[AI Interpreter] Retry still missing a valid create_song musicPlan — fail closed.');
+    }
   }
-  const parsed = parseStructuredResponse(text, provider);
+
   return {
-    response: normalizeParsedResponse(parsed, provider, result.model || model, currentProject, prompt)
+    response: normalizeParsedResponse(parsed, provider, resolvedModel, currentProject, prompt)
   };
 }
 
@@ -1224,7 +1303,9 @@ function finalizeInterpreterIntent(
     };
   }
   const finalized = cloneAiResponse(afterFollowUp);
-  validateAndExpandMusicPlansActions(finalized.actions, currentRequest);
+  if (shouldExpandCreateSongMusicPlan(currentRequest, currentProject, finalized.actions)) {
+    validateAndExpandMusicPlansActions(finalized.actions, currentRequest);
+  }
   return finalized;
 }
 
