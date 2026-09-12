@@ -10,6 +10,9 @@ import {
   shouldRewireVoicesOnPlay,
   shouldScheduleProjectOnPlay,
   TRACK_VOICE_SILENCE_GAIN,
+  trackVoiceLinearGainForTrack,
+  voiceHeadroomGainForTrack,
+  voiceVelocityScaleForTrack,
   type TrackVoice
 } from '../src/renderer/services/audioGraph';
 import { PLAYHEAD_STORE_PUBLISH_MS, shouldPublishPlayheadToStore } from '../src/renderer/services/playheadClock';
@@ -148,5 +151,33 @@ describe('playback crackle guards', () => {
 
     rampTrackVoiceGain(voice, 0.72);
     expect(gain.value).toBeCloseTo(0.72);
+  });
+
+  it('applies extra headroom to bass and sub-bass voices before they hit the worklet', () => {
+    expect(voiceHeadroomGainForTrack({ type: 'bass', name: 'Round Bass', instrumentId: 'bass_round' })).toBeLessThan(1);
+    expect(voiceVelocityScaleForTrack({ type: 'bass', name: 'Round Bass', instrumentId: 'bass_round' })).toBeLessThan(1);
+    expect(voiceHeadroomGainForTrack({ type: 'bass', name: 'Lo-Fi Sub Bass', instrumentId: 'lofiSubBass' })).toBeLessThan(
+      voiceHeadroomGainForTrack({ type: 'bass', name: 'Round Bass', instrumentId: 'bass_round' })
+    );
+    expect(voiceHeadroomGainForTrack({ type: 'instrument', name: 'Layer', instrumentId: 'lofiSubBass' })).toBeLessThan(0.7);
+    expect(voiceHeadroomGainForTrack({ type: 'bass', name: 'Warm Tape Bass', instrumentId: 'warmTapeBass' })).toBeLessThan(0.7);
+    expect(voiceHeadroomGainForTrack({ type: 'pads', name: 'Tape Pad', instrumentId: 'tapePad' })).toBe(1);
+    expect(voiceVelocityScaleForTrack({ type: 'piano', name: 'Felt Piano', instrumentId: 'feltPiano' })).toBe(1);
+  });
+
+  it('keeps sub-bass output headroom when mixer sync recomputes linear gain', () => {
+    const gain = trackVoiceLinearGainForTrack({
+      type: 'bass',
+      name: 'Lo-Fi Sub Bass',
+      instrumentId: 'lofiSubBass',
+      volume: 0
+    });
+    expect(gain).toBeCloseTo(0.58);
+    expect(gain).toBeLessThan(trackVoiceLinearGainForTrack({
+      type: 'piano',
+      name: 'Felt Piano',
+      instrumentId: 'feltPiano',
+      volume: 0
+    }));
   });
 });
