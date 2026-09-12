@@ -1,7 +1,7 @@
 import type { AddTrackRequest, ArrangementSection, Clip, CopilotApiMessage, JsonValue, MusicProject, Track, TrackEffectsConfig, TrackMidiData, TrackType } from '@common/types';
 import type { MusicStyle } from '@common/types';
-import { defaultInstrumentForTrackType, instrumentIdFromName } from '@common/audio';
-import { getDesktopApi } from '@/lib/ipc';
+import { applyTrackInstrumentSelection, defaultInstrumentForTrackType, instrumentIdFromName, isAudioInstrumentId } from '@common/audio';
+import { getDesktopApi, hasElectronBridge } from '@/lib/ipc';
 import { generateSongStructure } from '../../services/midiGenerator';
 import {
   moveOneClipInProject,
@@ -21,6 +21,8 @@ import { applyMixToProject, analyzeProjectMix, formatMixAnalysis } from '../../s
 import { polishGeneratedProject } from '../../services/mixBrain/polish';
 import { applyNeuralDrumRenderer } from '../../services/neuralRender/drumStem';
 import { getMasterReference } from '../audio/masterReferences';
+import { insertLibraryMidiClip } from '@common/libraryMidiInsert';
+import { searchLibraryCatalog } from '../../audio/instruments/instrumentBrowser';
 
 export interface DawToolContext {
   getProject: () => MusicProject | null;
@@ -350,6 +352,98 @@ export async function executeDawTool(
     }
     case 'searchWeb':
       return execWebSearch(String(input.query ?? ''));
+    case 'searchLibraryMidi': {
+      if (!hasElectronBridge()) {
+        return 'MIDI library is only available in the desktop app.';
+      }
+      const query = String(input.query ?? '');
+      const category = typeof input.category === 'string' && input.category.trim() ? input.category : null;
+      const rows = await getDesktopApi().content.midi.search(query, category);
+      if (rows.length === 0) {
+        return `No MIDI clips matched "${query}"${category ? ` in ${category}` : ''}.`;
+      }
+      return rows
+        .slice(0, 12)
+        .map((clip, index) => {
+          const bits = [
+            `${index + 1}. ${clip.name}`,
+            `id=${clip.id}`,
+            clip.category,
+            `${clip.bpm}bpm`
+          ];
+          if (clip.key) bits.push(clip.key);
+          if (clip.genre) bits.push(clip.genre);
+          if (clip.tags?.length) bits.push(clip.tags.slice(0, 4).join(','));
+          return bits.join(' · ');
+        })
+        .join('\n');
+    }
+    case 'insertLibraryMidi': {
+      if (!hasElectronBridge()) {
+        return 'MIDI library is only available in the desktop app.';
+      }
+      const clipId = String(input.clipId ?? '');
+      const trackId = String(input.trackId ?? '');
+      const barStart = Math.max(1, Math.round(Number(input.barStart ?? 1)));
+      const detail = await getDesktopApi().content.midi.getClip(clipId);
+      if (!detail) return `Unknown library clip id ${clipId}. Search with searchLibraryMidi first.`;
+      const project = ctx.getProject();
+      if (!project) return 'No project loaded.';
+      if (!project.tracks.some((track) => track.id === trackId)) {
+        return `Unknown trackId ${trackId}.`;
+      }
+      await ctx.updateProject(
+        (p) =>
+          insertLibraryMidiClip(p, {
+            clip: detail.clip,
+            notes: detail.notes,
+            trackId,
+            barStart
+          }),
+        { historyLabel: `Insert ${detail.clip.name}`, statusLine: `Inserted ${detail.clip.name}.` }
+      );
+      const after = ctx.getProject();
+      const inserted = after?.tracks
+        .find((track) => track.id === trackId)
+        ?.midiData?.clips.some((clip) => clip.pattern === detail.clip.id && clip.startBar === barStart);
+      return inserted
+        ? `Inserted "${detail.clip.name}" (${detail.clip.category}) on track ${trackId} at bar ${barStart}.`
+        : `Could not insert "${detail.clip.name}" at bar ${barStart} — that bar may already have a clip.`;
+    }
+    case 'searchLibraryInstruments': {
+      const query = String(input.query ?? '');
+      const rows = searchLibraryCatalog(query).slice(0, 12);
+      if (rows.length === 0) return `No instruments matched "${query}".`;
+      return rows
+        .map(
+          (entry, index) =>
+            `${index + 1}. ${entry.label ?? entry.definition.name} id=${entry.definition.id} (${entry.category})`
+        )
+        .join('\n');
+    }
+    case 'setTrackInstrument': {
+      const trackId = String(input.trackId ?? '');
+      const instrument = String(input.instrument ?? '');
+      const project = ctx.getProject();
+      if (!project) return 'No project loaded.';
+      const track = project.tracks.find((entry) => entry.id === trackId);
+      if (!track) return `Unknown trackId ${trackId}.`;
+      const resolved = isAudioInstrumentId(instrument)
+        ? instrument
+        : instrumentIdFromName(instrument, track.type);
+      if (!resolved) return `Unknown instrument "${instrument}". Search with searchLibraryInstruments.`;
+      await ctx.updateProject(
+        (p) => ({
+          ...p,
+          tracks: p.tracks.map((entry) =>
+            entry.id === trackId ? applyTrackInstrumentSelection(entry, resolved) : entry
+          ),
+          updatedAt: new Date().toISOString()
+        }),
+        { historyLabel: `Instrument ${resolved}`, statusLine: `Set ${track.name} to ${resolved}.` }
+      );
+      return `Set "${track.name}" instrument to ${resolved}.`;
+    }
     case 'explainSelection':
       return execExplainSelection(ctx);
     case 'editClipNotes': {
