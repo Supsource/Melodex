@@ -8,8 +8,10 @@ import {
   catalogSize,
   formatStudioLibraryBlock,
   pickLibraryBundle,
-  queryFromProject
+  queryFromProject,
+  selectHydrationClips
 } from '../../musicLibrary/retrieveStudioLibrary';
+import { polishGeneratedProject } from '../../services/mixBrain/polish';
 
 export interface PreparedStudioLibrary {
   hydration: StudioLibraryHydrationInput;
@@ -50,10 +52,9 @@ export async function prepareStudioLibrary(
     const status = await api.content.midi.status();
     const metas = status.installed ? await api.content.midi.search('', null) : [];
     const bundle = pickLibraryBundle(metas, query);
-    const selected = Object.values(bundle.clips).filter(Boolean);
+    const selected = selectHydrationClips(metas, query, 4);
     const clips: StudioLibraryHydrationInput['clips'] = [];
     for (const meta of selected) {
-      if (!meta) continue;
       const detail = await api.content.midi.getClip(meta.id);
       if (detail && detail.notes.length > 0) {
         clips.push({ clip: detail.clip, notes: detail.notes });
@@ -81,11 +82,19 @@ export function applyPreparedStudioLibrary(
   trackIds?: readonly string[]
 ): MusicProject {
   if (!prepared || prepared.hydration.clips.length === 0) return project;
-  return hydrateProjectFromStudioLibrary(project, prepared.hydration, {
+  const hydrated = hydrateProjectFromStudioLibrary(project, prepared.hydration, {
     prompt,
     seed: prompt,
     ...(trackIds ? { trackIds } : {})
   });
+  if (hydrated === project) return project;
+  const genre =
+    typeof hydrated.metadata?.style === 'string'
+      ? hydrated.metadata.style
+      : typeof project.metadata?.style === 'string'
+        ? project.metadata.style
+        : undefined;
+  return polishGeneratedProject(hydrated, genre);
 }
 
 export async function prepareStudioLibraryForPlan(
