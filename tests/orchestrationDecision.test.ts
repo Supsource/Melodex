@@ -281,7 +281,6 @@ describe('orchestrationDecision', () => {
     validateAndExpandMusicPlansActions(actions, 'generate rock emotional song');
     const decision = actions[0]!.parameters.orchestrationPlan as OrchestrationDecision;
     const roles = decision.tracks.map((track) => track.role);
-    const idsAndNames = decision.tracks.map((track) => `${track.instrumentId} ${track.name}`).join(' ');
 
     expect(decision.tracks.length).toBeGreaterThan(8);
     expect(roles).toContain('padTexture');
@@ -289,7 +288,7 @@ describe('orchestrationDecision', () => {
     expect(roles).toContain('harmonicSupport');
     expect(roles).toContain('transitionalFx');
     expect(roles).toContain('earCandy');
-    expect(idsAndNames).not.toMatch(/\bgm-\d+|GM\s*\d+/i);
+    expect(decision.tracks.every((track) => !/^GM\s*\d+$/i.test(track.name))).toBe(true);
   });
 
   it('keeps full-production arrangements section-shaped instead of all layers playing everywhere', () => {
@@ -802,5 +801,25 @@ describe('orchestrationDecision', () => {
       const guitarSig = guitarNotes.map((n) => `${n.pitch}:${n.startTick}`).join('|');
       expect(guitarSig).not.toBe(pianoSig);
     }
+  });
+
+  it('honors GM instrument hints from the full library catalog', () => {
+    expect(resolveInstrumentHint('Electric Piano 2', 'harmonicFoundation', 'piano', 'hiphop')).toBe('gm-005');
+    expect(resolveInstrumentHint('Muted Trumpet', 'lead', 'lead', 'jazz')).toBe('gm-059');
+
+    const decision = buildOrchestrationDecision(
+      {
+        genre: 'hiphop',
+        mood: 'energetic',
+        structure: STRUCTURE,
+        tracks: [
+          { type: 'drums', instrumentHint: 'trap-kit' },
+          { type: 'bass', instrumentHint: '808Bass' },
+          { type: 'chords', instrumentHint: 'Electric Piano 2' },
+        ],
+      },
+      'gm-hint-hiphop',
+    );
+    expect(decision.tracks.some((track) => track.instrumentId === 'gm-005')).toBe(true);
   });
 });
