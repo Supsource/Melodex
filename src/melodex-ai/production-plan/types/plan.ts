@@ -31,6 +31,8 @@ export interface ProductionPlanTrack {
   readonly presence?: string;
   readonly target?: string;
   readonly instrumentHint?: string;
+  readonly role?: string;
+  readonly activeIn?: readonly ProductionPlanSectionKind[];
 }
 
 export interface ProductionPlanExpressive {
