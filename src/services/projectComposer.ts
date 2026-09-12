@@ -6,6 +6,7 @@ import { arrangementFromUnknown, ensureProjectArrangement, getClipLength } from 
 import { cleanupProjectTracks, getTrackClips, setTrackClips, syncProjectTracks } from '../common/tracks';
 import type { ArrangementSection, AudioInstrumentId, JsonValue, MusicAction, MusicProject, MusicStyle, Section, Track, TrackMidiData, TrackType } from '../common/types';
 import { applyMidiPatchWithStats, ensureArrangement, generateAddedInstrumentClips, generateMidiPatch, generateProjectMidi } from './midiGenerator';
+import { polishGeneratedProject } from './mixBrain/polish';
 import {
   hydrateProjectFromStudioLibrary,
   type StudioLibraryHydrationInput
@@ -2631,6 +2632,7 @@ export function applyActionsToProject(
       seed: options.userPrompt ?? generationToken,
       ...(hydrateIds && hydrateIds.length > 0 ? { trackIds: hydrateIds } : {})
     });
+    instrumentProject = polishGeneratedProject(instrumentProject, projectState.style);
   }
 
   const editedProject = applyPendingEdits(instrumentProject, pendingEdits, projectState, patchBaselines);
