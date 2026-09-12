@@ -696,7 +696,6 @@ class SoundfontEngine {
   }
 
   async stopAll(force = true, context?: BaseAudioContext): Promise<void> {
-    console.warn('[SoundfontEngine] stopAll()', { force });
     const target =
       context && isWorkletCapableNativeContext(context)
         ? context
