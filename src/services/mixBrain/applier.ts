@@ -149,6 +149,10 @@ function fxForTrack(track: Track, analysis: MixAnalysis, genre: string): FxSlotS
       attack: 0.004,
       release: 0.12
     });
+    slots = upsertSlot(slots, `mix:${tid}:drive`, 'distortion', {
+      drive: genre === 'lofi' ? 0.22 : 0.16,
+      tone: 2800
+    });
   }
 
   if (isBassType(track.type)) {
@@ -180,6 +184,22 @@ function fxForTrack(track: Track, analysis: MixAnalysis, genre: string): FxSlotS
       highFreq: 8000
     });
     slots = upsertSlot(slots, `mix:${tid}:chorus`, 'chorus', { rate: 0.22, depth: 0.0025, wet: 0.22 });
+  }
+
+  if (track.type === 'guitar' || track.type === 'acoustic_guitar' || track.type === 'electric_guitar') {
+    slots = upsertSlot(slots, `mix:${tid}:eq`, 'eq', {
+      lowGain: -1.5,
+      lowFreq: 140,
+      midGain: 1.2,
+      midFreq: 1800,
+      midQ: 0.9,
+      highGain: 1,
+      highFreq: 6500
+    });
+    slots = upsertSlot(slots, `mix:${tid}:drive`, 'distortion', {
+      drive: track.type === 'electric_guitar' ? 0.32 : 0.16,
+      tone: 3200
+    });
   }
 
   if (isLeadType(track.type) || track.type === 'piano' || track.type === 'electric_piano') {
