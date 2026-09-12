@@ -242,11 +242,11 @@ export function startDrumStemSource(
 export function applyNeuralDrumRenderer(project: MusicProject): MusicProject {
   return {
     ...project,
-    tracks: project.tracks.map((track) =>
-      isDrumFamilyTrack(track)
-        ? { ...track, rendererId: NEURAL_DRUMS_RENDERER }
-        : track
-    ),
+    tracks: project.tracks.map((track) => {
+      if (!isDrumFamilyTrack(track)) return track;
+      if ((track.rendererId ?? '').startsWith('sampled:')) return track;
+      return { ...track, rendererId: NEURAL_DRUMS_RENDERER };
+    }),
     metadata: {
       ...project.metadata,
       neuralDrums: true,
