@@ -196,15 +196,18 @@ function buildBassForSection(
   intent: SongIntent,
   channel: number,
   token: string,
+  trackId: string,
+  trackType: string,
 ): GenNote[] {
   const bassNotes = generateBassLine(
     section.length,
     energy,
     harmonicPlan,
     intent,
-    `${token}:bass-${section.id}`,
+    `${token}:bass-${section.id}-${trackId}`,
+    trackType === 'sub_bass' ? { pitchShift: -12 } : undefined,
   );
-  return notesToGenNotes(bassNotes, channel, `${token}:bass-${section.id}`);
+  return notesToGenNotes(bassNotes, channel, `${token}:bass-${section.id}-${trackId}`);
 }
 
 function buildChordsForSection(
@@ -215,16 +218,22 @@ function buildChordsForSection(
   octave: number,
   channel: number,
   token: string,
+  trackId: string,
+  trackType: string,
 ): GenNote[] {
+  const support = trackType === 'guitar' || trackType === 'acoustic_guitar' || trackType === 'electric_guitar' || octave >= 4;
   const chordNotes = generateChordVoicing(
     section.length,
     energy,
     harmonicPlan,
     intent,
     octave,
-    `${token}:chords-${section.id}`,
+    `${token}:chords-${section.id}-${trackId}`,
+    support
+      ? { voicingStyle: 'arpeggio', registerCenter: 72, toneCount: 3, velocityScale: 0.78 }
+      : undefined,
   );
-  return notesToGenNotes(chordNotes, channel, `${token}:chords-${section.id}`);
+  return notesToGenNotes(chordNotes, channel, `${token}:chords-${section.id}-${trackId}`);
 }
 
 function buildTextureForSection(
@@ -234,15 +243,56 @@ function buildTextureForSection(
   intent: SongIntent,
   channel: number,
   token: string,
+  trackId: string,
 ): GenNote[] {
   const padNotes = generateTexturePad(
     section.length,
     energy,
     harmonicPlan,
     intent,
-    `${token}:pad-${section.id}`,
+    `${token}:pad-${section.id}-${trackId}`,
+    section.type,
   );
-  return notesToGenNotes(padNotes, channel, `${token}:pad-${section.id}`);
+  return notesToGenNotes(padNotes, channel, `${token}:pad-${section.id}-${trackId}`);
+}
+
+function buildFxForSection(
+  section: SongIntent['sections'][number],
+  harmonicPlan: SectionHarmonyPlan,
+  channel: number,
+  token: string,
+  trackId: string,
+  densityMultiplier: number,
+): GenNote[] {
+  const root = harmonicPlan.progression.chords[0]?.rootMidi ?? 48;
+  const low = Math.max(24, Math.min(48, root - 12));
+  const high = Math.max(72, Math.min(96, root + 36));
+  const energy = Math.max(0, Math.min(1, section.energy));
+  const density = Math.max(0.25, Math.min(1.25, densityMultiplier || 1));
+  const notes: PhraseNote[] = [];
+
+  if (section.type === 'intro') {
+    notes.push({ pitch: high - 7, startBeat: 0, duration: Math.min(2, section.length * 2), velocity: 0.34 + energy * 0.18, articulation: 'legato' });
+  }
+  if (section.type === 'build' || section.type === 'pre_chorus') {
+    const start = Math.max(0, section.length * 4 - 4);
+    notes.push({ pitch: high - 12, startBeat: start, duration: 3.5, velocity: 0.42 + energy * 0.22, articulation: 'legato' });
+    notes.push({ pitch: high - 5, startBeat: start + 2, duration: 1.75, velocity: 0.36 + energy * 0.18 });
+  }
+  if (section.type === 'chorus' || section.type === 'drop' || section.dominantRole === 'climax' || section.dominantRole === 'release') {
+    notes.push({ pitch: low, startBeat: 0, duration: 0.5, velocity: 0.58 + energy * 0.28, articulation: 'staccato' });
+    if (section.length >= 8 && density > 0.5) {
+      notes.push({ pitch: high, startBeat: section.length * 2, duration: 0.25, velocity: 0.34 + energy * 0.16, articulation: 'staccato' });
+    }
+  }
+  if (section.type === 'bridge' || section.type === 'break') {
+    notes.push({ pitch: high - 19, startBeat: 0, duration: 1, velocity: 0.32 + energy * 0.2 });
+  }
+  if (section.type === 'outro') {
+    notes.push({ pitch: low - 5, startBeat: Math.max(0, section.length * 4 - 2), duration: 1.5, velocity: 0.34 + energy * 0.18, articulation: 'legato' });
+  }
+
+  return notesToGenNotes(notes, channel, `${token}:fx-${section.id}-${trackId}`);
 }
 
 // ---------------------------------------------------------------------------
@@ -330,11 +380,11 @@ export function generateSong(options: GenerateOptions): GenSong {
           break;
         }
         case 'bass': {
-          notes = buildBassForSection(section, energy, harmonicPlan, intent, track.channel, token);
+          notes = buildBassForSection(section, energy, harmonicPlan, intent, track.channel, token, track.id, track.type);
           break;
         }
         case 'harmony': {
-          notes = buildChordsForSection(section, energy, harmonicPlan, intent, track.octave, track.channel, token);
+          notes = buildChordsForSection(section, energy, harmonicPlan, intent, track.octave, track.channel, token, track.id, track.type);
           break;
         }
         case 'melody': {
@@ -342,14 +392,11 @@ export function generateSong(options: GenerateOptions): GenSong {
           break;
         }
         case 'texture': {
-          notes = buildTextureForSection(section, energy, harmonicPlan, intent, track.channel, token);
+          notes = buildTextureForSection(section, energy, harmonicPlan, intent, track.channel, token, track.id);
           break;
         }
         case 'fx': {
-          // FX plays sparse melodic content in climactic sections
-          if (section.dominantRole === 'climax' || section.dominantRole === 'release') {
-            notes = buildMelodyForSection(section, intent, track.channel, token, track.octave + 1, 0.3, harmonicPlan);
-          }
+          notes = buildFxForSection(section, harmonicPlan, track.channel, token, track.id, track.densityMultiplier);
           break;
         }
       }
@@ -473,21 +520,19 @@ export function generateSongFromIntent(intent: SongIntent): GenSong {
           notes = buildDrumsForSection(section, energy, intent.genre, track.channel, token, intent);
           break;
         case 'bass':
-          notes = buildBassForSection(section, energy, harmonicPlan, intent, track.channel, token);
+          notes = buildBassForSection(section, energy, harmonicPlan, intent, track.channel, token, track.id, track.type);
           break;
         case 'harmony':
-          notes = buildChordsForSection(section, energy, harmonicPlan, intent, track.octave, track.channel, token);
+          notes = buildChordsForSection(section, energy, harmonicPlan, intent, track.octave, track.channel, token, track.id, track.type);
           break;
         case 'melody':
           notes = buildMelodyForSection(section, intent, track.channel, token, track.octave, track.densityMultiplier, harmonicPlan);
           break;
         case 'texture':
-          notes = buildTextureForSection(section, energy, harmonicPlan, intent, track.channel, token);
+          notes = buildTextureForSection(section, energy, harmonicPlan, intent, track.channel, token, track.id);
           break;
         case 'fx': {
-          if (section.dominantRole === 'climax' || section.dominantRole === 'release') {
-            notes = buildMelodyForSection(section, intent, track.channel, token, track.octave + 1, 0.3, harmonicPlan);
-          }
+          notes = buildFxForSection(section, harmonicPlan, track.channel, token, track.id, track.densityMultiplier);
           break;
         }
       }
