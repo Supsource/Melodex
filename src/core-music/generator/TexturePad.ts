@@ -28,28 +28,36 @@ export function generateTexturePad(
   harmonicPlan: SectionHarmonyPlan,
   intent: SongIntent,
   seed: string,
+  sectionType?: string,
 ): PhraseNote[] {
   const notes: PhraseNote[] = [];
-  if (sectionEnergy < 0.15) return notes;
+  const kind = (sectionType ?? '').toLowerCase();
+  const energyScale = kind === 'intro' || kind === 'outro' ? 0.52 : kind === 'verse' ? 0.78 : 1;
+  const energy = sectionEnergy * energyScale;
+  if (energy < 0.15) return notes;
 
   const styles = GENRE_TEXTURE_STYLES[intent.genre] ?? ['drone', 'swell'];
-  const style = deterministicPick(`${seed}:texture-style`, styles);
+  const restrained = kind === 'intro' || kind === 'outro' || kind === 'verse';
+  const pool = restrained
+    ? styles.filter((style) => style === 'drone' || style === 'ambient_wash' || style === 'evolving')
+    : styles;
+  const style = deterministicPick(`${seed}:texture-style`, pool.length > 0 ? pool : styles);
 
   switch (style) {
     case 'drone':
-      return generateDrone(bars, sectionEnergy, harmonicPlan, seed);
+      return generateDrone(bars, energy, harmonicPlan, seed);
     case 'swell':
-      return generateSwell(bars, sectionEnergy, harmonicPlan, seed);
+      return generateSwell(bars, energy, harmonicPlan, seed);
     case 'evolving':
-      return generateEvolving(bars, sectionEnergy, harmonicPlan, seed);
+      return generateEvolving(bars, energy, harmonicPlan, seed);
     case 'rhythmic_pad':
-      return generateRhythmicPad(bars, sectionEnergy, harmonicPlan, seed);
+      return generateRhythmicPad(bars, energy, harmonicPlan, seed);
     case 'shimmer':
-      return generateShimmer(bars, sectionEnergy, harmonicPlan, seed);
+      return generateShimmer(bars, energy, harmonicPlan, seed);
     case 'ambient_wash':
-      return generateAmbientWash(bars, sectionEnergy, harmonicPlan, seed);
+      return generateAmbientWash(bars, energy, harmonicPlan, seed);
     default:
-      return generateDrone(bars, sectionEnergy, harmonicPlan, seed);
+      return generateDrone(bars, energy, harmonicPlan, seed);
   }
 }
 
