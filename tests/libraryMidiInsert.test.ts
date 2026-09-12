@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { insertLibraryMidiClip, trackTypeForMidiLibraryCategory, transposeNotesForProject } from '../src/common/libraryMidiInsert';
+import { insertLibraryMidiClip, lockNotesToHarmony, snapNotesToProjectScale, trackTypeForMidiLibraryCategory, transposeNotesForProject } from '../src/common/libraryMidiInsert';
 import type { MidiNoteEvent, MusicProject, Track } from '../src/common/types';
 import { PROJECT_VERSION } from '../src/common/types';
 
@@ -80,5 +80,30 @@ describe('libraryMidiInsert', () => {
       barStart: 9
     });
     expect(next.tracks[0]?.midiData?.clips.some((c) => c.pattern === 'drum-1')).toBe(true);
+  });
+});
+
+describe('library harmonic lock', () => {
+  it('snaps out-of-key notes onto the project scale', () => {
+    const notes: MidiNoteEvent[] = [
+      { id: 'a', pitch: 61, startTick: 0, durationTicks: 480, velocity: 100, channel: 0 }
+    ];
+    const snapped = snapNotesToProjectScale(notes, 'C Minor');
+    expect(snapped[0]?.pitch).not.toBe(61);
+    expect([60, 62, 63]).toContain(snapped[0]?.pitch);
+  });
+
+  it('moves bass notes onto chord pitch classes in the same bar', () => {
+    const bass: MidiNoteEvent[] = [
+      { id: 'b', pitch: 41, startTick: 0, durationTicks: 480, velocity: 100, channel: 0 }
+    ];
+    const chords: MidiNoteEvent[] = [
+      { id: 'c', pitch: 60, startTick: 0, durationTicks: 1920, velocity: 80, channel: 0 },
+      { id: 'c2', pitch: 64, startTick: 0, durationTicks: 1920, velocity: 80, channel: 0 },
+      { id: 'c3', pitch: 67, startTick: 0, durationTicks: 1920, velocity: 80, channel: 0 }
+    ];
+    const locked = lockNotesToHarmony(bass, chords, 1920);
+    expect([0, 4, 7]).toContain((locked[0]?.pitch ?? 0) % 12);
+    expect(locked[0]?.pitch).not.toBe(41);
   });
 });
