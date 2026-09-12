@@ -19,6 +19,12 @@ import { resolveClipNotes } from '@common/patterns';
 import { isFileAudioSource, isLegacyStemAudioTrack, trackHasAudioClips } from '@common/playback';
 import { buildRenderSchedule } from '@common/renderSchedule';
 import { shouldPublishPlayheadToStore } from './playheadClock';
+import {
+  barsFromTransportSeconds,
+  captureTransportClockAnchor,
+  transportSecondsFromAnchor,
+  type TransportClockAnchor,
+} from './transportClockAnchor';
 import type {
   AudioEngineMode,
   AudioInstrumentId,
@@ -32,11 +38,11 @@ import { PROJECT_VERSION } from '@common/types';
 import { isInstrumentId } from '../../audio/instruments/instrumentRegistry';
 import { getMasterBus, applyProjectMasterReference, ensureMasterOutput } from '../audio/masterBus';
 import type { DynamicTrackFxChain } from '../audio/effectsChain';
-import { getAudioClockInfo, getNativeAudioContext, getToneTransport, resumeNativeAudioContext, peekNativeAudioContext } from '../../audio/engine/audioContext';
+import { getNativeAudioContext, getToneTransport, resumeNativeAudioContext, peekNativeAudioContext } from '../../audio/engine/audioContext';
 import { instrumentManager } from '../../audio/engine/instrumentManager';
 import { midiVelocity, soundfontEngine, type SoundfontMidiTimelineEvent } from '../../audio/engine/soundfontEngine';
 import { transportPositionToBars } from '@common/timeCoordinates';
-import { applySidechainDuck, buildVoiceMap, disposeVoice, peekResolvedInstrument, prepareVoiceInstrument, rampTrackVoiceGain, rampTrackVoiceGainsToSilence, scaleVoiceNoteVelocity, setTrackVoiceGainAtTime, setTrackVoicePan, shouldRewireVoicesOnPlay, shouldScheduleProjectOnPlay, TRACK_VOICE_SILENCE_GAIN, triggerVoiceAttack, triggerVoiceRelease, voiceReleaseEventTime, wireVoicesToMasterBus, type TrackVoice } from './audioGraph';
+import { applySidechainDuck, buildVoiceMap, disposeVoice, peekResolvedInstrument, prepareVoiceInstrument, rampTrackVoiceGain, rampTrackVoiceGainsToSilence, scaleVoiceNoteVelocity, setTrackVoiceGainAtTime, setTrackVoicePan, shouldRewireVoicesOnPlay, shouldScheduleProjectOnPlay, TRACK_VOICE_SILENCE_GAIN, trackVoiceLinearGainForTrack, triggerVoiceAttack, triggerVoiceRelease, voiceReleaseEventTime, voiceVelocityScaleForTrack, wireVoicesToMasterBus, type TrackVoice } from './audioGraph';
 import { connectTrackSends } from '../audio/mixerGraph';
 import { sampleAutomationLane, ticksToSeconds, volumeUnitToGain, filterUnitToHz } from '../../common/automation';
 import { PPQ } from '@common/types';
@@ -109,6 +115,8 @@ class AudioEngine {
 
   private playheadRafId: number | null = null;
   private playheadPublishAt = 0;
+
+  private lastClockAnchor: TransportClockAnchor | null = null;
 
   private state: AudioPlaybackState = {
     isReady: false,
@@ -233,7 +241,7 @@ class AudioEngine {
         return;
       }
 
-      const currentTimeSeconds = this.transport.seconds;
+      const currentTimeSeconds = this.playheadClockSeconds();
       const currentPlayhead = this.readPlayheadBars();
 
       if (currentPlayhead >= endBar) {
@@ -706,15 +714,6 @@ class AudioEngine {
     await Promise.all([...this.voices.values()].map((voice) => prepareVoiceInstrument(voice)));
 
     const renderSchedule = buildRenderSchedule(project);
-    const overlapHits = new Map<string, number>();
-    for (const event of renderSchedule.notes) {
-      const key = `${event.trackId}:${event.note.pitch}:${event.transportAttack}`;
-      overlapHits.set(key, (overlapHits.get(key) ?? 0) + 1);
-    }
-    const overlappingHits = [...overlapHits.values()].filter((count) => count > 1);
-    // #region agent log
-    fetch('http://127.0.0.1:7703/ingest/d751e2b4-d6c9-448e-b7e0-90c0132ecc42',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'6c2e3b'},body:JSON.stringify({sessionId:'6c2e3b',runId:'post-fix',hypothesisId:'H1',location:'audioEngine.ts:scheduleProject',message:'scheduled note overlap',data:{totalNotes:renderSchedule.notes.length,uniqueHits:overlapHits.size,overlappingHitKinds:overlappingHits.length,overlappingHitMax:overlappingHits.length ? Math.max(...overlappingHits) : 1,tracks:project.tracks.length},timestamp:Date.now()})}).catch(()=>{});
-    // #endregion
     const soundfontEvents: SoundfontMidiTimelineEvent[] = [];
     for (const event of renderSchedule.notes) {
       const voice = this.voices.get(event.trackId) ?? voices.get(event.trackId);
@@ -920,11 +919,11 @@ class AudioEngine {
       });
 
       this.initialized = true;
-      this.transport.on('start', (time) => {
-        this.syncSoundfontTransportClock(time);
+      this.transport.on('start', () => {
+        this.captureAndSyncTransportClock();
       });
-      this.transport.on('loop', (time) => {
-        this.syncSoundfontTransportClock(time);
+      this.transport.on('loop', () => {
+        this.captureAndSyncTransportClock();
       });
       this.publish({
         ...this.clearErrorState(),
@@ -1056,25 +1055,6 @@ class AudioEngine {
       }
 
       const voicesAlreadyWired = this.voices.size > 0 && this.voiceGraphWired;
-      const skipRewire = !shouldRewireVoicesOnPlay(this.transport.state, voicesAlreadyWired);
-      const clock = getAudioClockInfo();
-      const noteIdCounts = new Map<string, number>();
-      for (const track of this.currentProject.tracks) {
-        for (const clip of getTrackClips(track)) {
-          for (const note of clip.notes ?? []) {
-            noteIdCounts.set(note.id, (noteIdCounts.get(note.id) ?? 0) + 1);
-          }
-        }
-      }
-      const duplicateIds = [...noteIdCounts.entries()]
-        .filter(([, count]) => count > 1)
-        .sort((a, b) => b[1] - a[1])
-        .slice(0, 6)
-        .map(([id, count]) => ({ id, count }));
-      const duplicateNoteObjects = duplicateIds.reduce((sum, row) => sum + row.count, 0);
-      // #region agent log
-      fetch('http://127.0.0.1:7703/ingest/d751e2b4-d6c9-448e-b7e0-90c0132ecc42',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'6c2e3b'},body:JSON.stringify({sessionId:'6c2e3b',runId:'post-fix',hypothesisId:'H1-H3-H4',location:'audioEngine.ts:play',message:'play() clock, rewire, duplicate note ids',data:{transportState:this.transport.state,skipRewire,voicesAlreadyWired,voiceGraphWired:this.voiceGraphWired,voices:this.voices.size,scheduledEventIds:this.scheduledEventIds.length,engineMs:clock?.engineMs ?? null,deviceMs:clock?.deviceMs ?? null,lookAheadMs:clock?.lookAheadMs ?? null,sampleRate:clock?.sampleRate ?? null,duplicateIdKinds:duplicateIds.length,duplicateNoteObjects,topDuplicateIds:duplicateIds},timestamp:Date.now()})}).catch(()=>{});
-      // #endregion
       if (shouldRewireVoicesOnPlay(this.transport.state, voicesAlreadyWired)) {
         this.publish({
           ...this.clearErrorState(),
@@ -1171,11 +1151,14 @@ class AudioEngine {
     this.stopResolvedSynthesizedVoices();
     this.stopTransportWatchdog();
     this.logVoiceLifecycle('pause:after-stopAll');
+    const pausedBars = this.readPlayheadBars();
+    const pausedSeconds = this.playheadClockSeconds();
+    this.lastClockAnchor = null;
     this.publish({
       ...this.state,
       isPlaying: false,
-      currentPlayhead: this.readPlayheadBars(),
-      currentTimeSeconds: this.transport.seconds
+      currentPlayhead: pausedBars,
+      currentTimeSeconds: pausedSeconds
     });
   }
 
@@ -1211,6 +1194,7 @@ class AudioEngine {
       this.disposeVoices();
       void this.loadProject(this.currentProject);
     }
+    this.lastClockAnchor = null;
     this.publish({
       ...this.state,
       isPlaying: false,
@@ -1431,15 +1415,20 @@ class AudioEngine {
     const maxBar = getProjectLength(project);
     const targetBar = clamp(bar, 0, Math.max(0, maxBar));
     const bpb = beatsPerBarFromProject(project);
+    const wasPlaying = this.transport.state === 'started';
+    if (wasPlaying) {
+      this.stopResolvedSynthesizedVoices();
+    }
     this.transport.position = barsToTransportTimeWithMeter(targetBar, bpb);
     const seconds = barsToSeconds(targetBar, project.bpm);
+    this.transport.seconds = seconds;
     this.publish({
       ...this.state,
       currentPlayhead: targetBar,
       currentTimeSeconds: seconds
     });
-    if (this.transport.state === 'started') {
-      this.syncSoundfontTransportClock();
+    if (wasPlaying) {
+      this.captureAndSyncTransportClock();
       this.syncPlayhead(project);
     }
   }
@@ -1470,11 +1459,10 @@ class AudioEngine {
         continue;
       }
       const routeGain = this.calculateTrackGain(track, project);
-      const linear = clamp(dbToGain(track.volume), 0.05, 1.0);
+      const linear = trackVoiceLinearGainForTrack(track);
       const target = this.playbackSilenced ? TRACK_VOICE_SILENCE_GAIN : routeGain * linear;
       rampTrackVoiceGain(voice, target);
-      // velocityScale stays at 1.0 — volume is handled by the gain node
-      voice.velocityScale = 1.0;
+      voice.velocityScale = voiceVelocityScaleForTrack(track);
       setTrackVoicePan(voice, clamp(track.pan, -1, 1));
       connectTrackSends(voice, track.sends);
     }
@@ -1508,11 +1496,22 @@ class AudioEngine {
     return this.transport.seconds;
   }
 
-  private syncSoundfontTransportClock(audioTime?: number): void {
+  private captureAndSyncTransportClock(): void {
+    const audioTime = getNativeAudioContext().currentTime;
+    const transportSeconds = this.transport.seconds;
+    this.lastClockAnchor = captureTransportClockAnchor(transportSeconds, audioTime);
     soundfontEngine.syncTransportClock(
-      this.transport.seconds,
-      audioTime ?? this.transport.now()
+      this.lastClockAnchor.transportSeconds,
+      this.lastClockAnchor.audioTime
     );
+  }
+
+  private playheadClockSeconds(): number {
+    const context = peekNativeAudioContext();
+    if (this.lastClockAnchor && context) {
+      return transportSecondsFromAnchor(this.lastClockAnchor, context.currentTime);
+    }
+    return this.transport.seconds;
   }
 
   private scheduleMixerModulation(project: MusicProject, voices: Map<string, TrackVoice>): void {
@@ -1528,7 +1527,7 @@ class AudioEngine {
         const id = this.transport.schedule((time) => {
           if (lane.target === 'volume') {
             const track = project.tracks.find((t) => t.id === lane.trackId);
-            const base = track ? this.calculateTrackGain(track, project) * clamp(dbToGain(track.volume), 0.05, 2) : 1;
+            const base = track ? this.calculateTrackGain(track, project) * trackVoiceLinearGainForTrack(track, 2) : 1;
             setTrackVoiceGainAtTime(voice, base * volumeUnitToGain(point.value) / volumeUnitToGain(0.75), time);
           } else if (lane.target === 'filterCutoff' && voice.filterNode) {
             voice.filterNode.frequency.setValueAtTime(filterUnitToHz(point.value), time);
@@ -1578,13 +1577,16 @@ class AudioEngine {
   private readPlayheadBars(): number {
     const project = this.currentProject;
     const bpb = project ? beatsPerBarFromProject(project) : 4;
+    const bpm = project?.bpm ?? this.transport.bpm.value;
+    if (this.lastClockAnchor) {
+      return barsFromTransportSeconds(this.playheadClockSeconds(), bpm, bpb);
+    }
     const ppq = this.transport.PPQ;
     const ticks = this.transport.ticks;
     if (Number.isFinite(ppq) && ppq > 0 && Number.isFinite(ticks)) {
       return Math.max(0, ticks / (ppq * bpb));
     }
-    const bpm = project?.bpm ?? this.transport.bpm.value;
-    return Math.max(0, this.transport.seconds * Math.max(bpm, 1) / (bpb * 60));
+    return barsFromTransportSeconds(this.transport.seconds, bpm, bpb);
   }
 
   getPlayheadBars(): number {
@@ -1616,6 +1618,7 @@ class AudioEngine {
     void instrumentManager.stopAll(true);
     this.clearPlayheadInterval();
     this.stopTransportWatchdog();
+    this.lastClockAnchor = null;
 
     this.publish({
       isReady: false,
