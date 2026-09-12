@@ -6,6 +6,7 @@ import { generateSongFromParams, generateTrackRange, regenerateFromIntent, gener
 import { genSongToMusicProject } from '../src/core-music/bridge/adapter';
 import { buildFullSongHarmonicPlan } from '../src/core-music/harmony/HarmonicArchitect';
 import { generateSectionPhrases, buildMotifSignature, phrasesToNotes } from '../src/core-music/melody/MelodyArchitect';
+import { generateBassLine } from '../src/core-music/generator/BassLine';
 import { generateMidiPatch, applyMidiPatchWithStats, generateAddedInstrumentClips } from '../src/services/midiGenerator';
 import type { MidiNoteEvent, MusicProject, Track } from '../src/common/types';
 import { getTrackClips } from '../src/common/tracks';
@@ -87,6 +88,24 @@ describe('SongGenerator', () => {
     expect(bass).toBeDefined();
     const allNotes = bass!.clips.flatMap(c => c.notes);
     expect(allNotes.length).toBeGreaterThan(0);
+  });
+
+  it('keeps generated bass monophonic with safer deep-sub velocities', () => {
+    const intent = buildSongIntent({ tempo: 85, key: 'A Minor', genre: 'lofi', mood: 'chill', seed: 501 });
+    const plan = buildFullSongHarmonicPlan(intent, 'bass-crackle-guard')[0]!;
+    const notes = generateBassLine(8, 0.92, plan, { genre: 'lofi' }, 'bass-crackle-guard', { pitchShift: -12 });
+
+    expect(notes.length).toBeGreaterThan(0);
+    for (let i = 1; i < notes.length; i += 1) {
+      const prev = notes[i - 1]!;
+      const cur = notes[i]!;
+      expect(prev.startBeat + prev.duration).toBeLessThanOrEqual(cur.startBeat + 1e-6);
+    }
+    for (const note of notes) {
+      if (note.pitch <= 32) {
+        expect(note.velocity).toBeLessThanOrEqual(0.72);
+      }
+    }
   });
 
   it('respects genre-specific instrument roles', () => {
