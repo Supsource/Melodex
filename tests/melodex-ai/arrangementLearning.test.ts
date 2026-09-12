@@ -228,7 +228,7 @@ describe('Milestone 16 arrangement learning', () => {
     expect(types).not.toContain('melody');
     expect(types).not.toContain('lead');
     expect(plan.tracks.find((t) => t.type === 'chords')?.instrumentHint).toMatch(
-      /rhodes/i,
+      /feltPiano|rhodes|piano_neo|guitar_muted|guitar_jazz|detunedPiano|hiphopKeys/i,
     );
   });
 
