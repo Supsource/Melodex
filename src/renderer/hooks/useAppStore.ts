@@ -45,6 +45,7 @@ import {
 import { getDesktopApi, hasElectronBridge } from '@/lib/ipc';
 import { ReportedGenerationError, shouldBillAiTurn, withServerGenerationJob } from '@/lib/billableGeneration';
 import { resolveMusicalAttachments } from '@/lib/resolveMusicalAttachments';
+import { applyPreparedStudioLibrary, prepareStudioLibrary, prepareStudioLibraryForPlan } from '@/lib/prepareStudioLibrary';
 import { useToastStore } from '@/hooks/useToastStore';
 import { audioEngine } from '@/services/audioEngine';
 import { requestMidiAccess, setMidiInputDevice } from '@/services/midiInput';
@@ -893,6 +894,14 @@ function formatCopilotToolLabel(
       const q = String(tool.input.query ?? '');
       return `${tool.name}: "${q.length > 48 ? `${q.slice(0, 48)}…` : q}"`;
     }
+    case 'searchLibraryMidi':
+      return `search MIDI library: "${String(tool.input.query ?? '')}"`;
+    case 'insertLibraryMidi':
+      return `insert MIDI clip on "${trName(String(tool.input.trackId ?? ''))}"`;
+    case 'searchLibraryInstruments':
+      return `search instruments: "${String(tool.input.query ?? '')}"`;
+    case 'setTrackInstrument':
+      return `set instrument on "${trName(String(tool.input.trackId ?? ''))}"`;
     case 'explainSelection':
       return tool.name;
     default:
@@ -1190,6 +1199,19 @@ async function executePrompt(
     }
     snapshotForUndo = cloneProjectSnapshot(snapshot);
     let project = snapshot;
+
+    let preparedLibrary: Awaited<ReturnType<typeof prepareStudioLibrary>> | undefined;
+    try {
+      preparedLibrary = await prepareStudioLibrary(prompt, snapshot);
+      if (preparedLibrary.promptBlock) {
+        augmentedPromptForLlm = `${augmentedPromptForLlm}\n\n${preparedLibrary.promptBlock}`;
+      }
+    } catch {
+      preparedLibrary = undefined;
+    }
+    const studioLibraryOption = preparedLibrary?.hydration.clips.length
+      ? { studioLibrary: preparedLibrary.hydration }
+      : {};
 
     const followUp = buildFollowUpContext(nextMessages, prompt);
     const resolvedFollowUpTrack = resolveFollowUpTrackName(
@@ -1557,6 +1579,18 @@ async function executePrompt(
 
     if (validatedCreateSongAction) {
       console.log('[TRACE:useAppStore] validatedCreateSongAction.parameters.tracks:', JSON.stringify(validatedCreateSongAction.parameters.tracks));
+      try {
+        preparedLibrary = await prepareStudioLibraryForPlan(
+          prompt,
+          snapshot,
+          validatedCreateSongAction.parameters
+        );
+      } catch {
+        /* keep the prompt-time library ranking */
+      }
+      const studioLibraryForSong = preparedLibrary?.hydration.clips.length
+        ? { studioLibrary: preparedLibrary.hydration }
+        : studioLibraryOption;
       useTimelineStore.getState().beginAiHighlight();
       useAppStore.setState({
         generationStage: 'generating',
@@ -1586,12 +1620,13 @@ async function executePrompt(
         });
 
         const followUps = validated.actions.filter((a) => a.type !== 'create_song');
-        let projectFromPfm = pfmResult.project;
+        let projectFromPfm = applyPreparedStudioLibrary(pfmResult.project, preparedLibrary, prompt);
         if (followUps.length > 0) {
           const follow = executeAIPlan(projectFromPfm, followUps, {
             historyLabel: createHistoryLabelFromPrompt(prompt),
             userPrompt: prompt,
-            recordHistory: false
+            recordHistory: false,
+            ...studioLibraryForSong
           });
           projectFromPfm = follow.project;
         }
@@ -1625,7 +1660,8 @@ async function executePrompt(
         const execution = executeAIPlan(createdProject, validated.actions, {
           historyLabel: createHistoryLabelFromPrompt(prompt),
           userPrompt: prompt,
-          recordHistory: false
+          recordHistory: false,
+          ...studioLibraryForSong
         });
         nextProject = applyEntitlementTrackCap(snapshot, execution.project);
       }
@@ -1634,7 +1670,8 @@ async function executePrompt(
       const execution = executeAIPlan(project, validated.actions, {
         historyLabel: createHistoryLabelFromPrompt(prompt),
         userPrompt: prompt,
-        recordHistory: false
+        recordHistory: false,
+        ...studioLibraryOption
       });
       nextProject = applyEntitlementTrackCap(snapshot, execution.project);
     }
@@ -2314,10 +2351,20 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ isGenerating: true, generationStage: 'applying', statusLine: 'Applying proposed edit...' });
     const snapshotForUndo = cloneProjectSnapshot(snapshot);
     try {
+      let studioLibraryOption = {};
+      try {
+        const prepared = await prepareStudioLibrary(pending.prompt, snapshot);
+        if (prepared.hydration.clips.length > 0) {
+          studioLibraryOption = { studioLibrary: prepared.hydration };
+        }
+      } catch {
+        studioLibraryOption = {};
+      }
       const execution = executeAIPlan(snapshot, pending.actions, {
         historyLabel: createHistoryLabelFromPrompt(pending.prompt),
         userPrompt: pending.prompt,
         recordHistory: false,
+        ...studioLibraryOption
       });
       const nextProject = applyEntitlementTrackCap(snapshot, execution.project);
       await get().setCurrentProject(nextProject);
