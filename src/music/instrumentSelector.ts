@@ -59,11 +59,13 @@ const INSTRUMENT_LIBRARY: InstrumentProfile[] = [
   { name: 'jazz-kit', category: 'drums', instrumentId: 'jazzBrushKit', trackType: 'drums', genres: ['jazz'] },
   { name: 'rock-kit', category: 'drums', instrumentId: 'rockKit', trackType: 'drums', genres: ['rock'] },
   { name: 'dusty-kit', category: 'drums', instrumentId: 'dustyDrums', trackType: 'drums', genres: ['lofi', 'ambient'] },
+  { name: 'breakbeat-kit', category: 'drums', instrumentId: 'lofiBreakbeat', trackType: 'drums', genres: ['lofi', 'hiphop'] },
 
   // BASS
   { name: 'sub-bass', category: 'bass', instrumentId: 'bass_sub', trackType: 'bass', genres: ['hiphop', 'edm'] },
   { name: 'electric-bass', category: 'bass', instrumentId: 'bass_finger', trackType: 'bass', genres: ['rock', 'jazz'] },
   { name: 'soft-bass', category: 'bass', instrumentId: 'warmTapeBass', trackType: 'bass', genres: ['lofi'] },
+  { name: 'round-bass', category: 'bass', instrumentId: 'bass_round', trackType: 'bass', genres: ['lofi', 'jazz', 'rock'] },
   { name: '808-bass', category: 'bass', instrumentId: '808Bass', trackType: 'sub_bass', genres: ['hiphop', 'edm'] },
   { name: 'upright-bass', category: 'bass', instrumentId: 'uprightBass', trackType: 'bass', genres: ['jazz', 'cinematic', 'world', 'bollywood'] },
   { name: 'synth-bass', category: 'bass', instrumentId: 'sawBass', trackType: 'synth_bass', genres: ['edm', 'hiphop'] },
@@ -72,9 +74,10 @@ const INSTRUMENT_LIBRARY: InstrumentProfile[] = [
 
   // CHORDS
   { name: 'piano', category: 'chords', instrumentId: 'grandPiano', trackType: 'piano', genres: ['jazz', 'cinematic', 'rock', 'bollywood'] },
-  { name: 'electric-piano', category: 'chords', instrumentId: 'rhodes', trackType: 'piano', genres: ['lofi', 'hiphop'] },
   { name: 'rhodes', category: 'chords', instrumentId: 'rhodes', trackType: 'piano', genres: ['lofi', 'jazz', 'hiphop'] },
-  { name: 'synth-pad', category: 'chords', instrumentId: 'warmPad', trackType: 'pads', genres: ['ambient', 'cinematic', 'edm'] },
+  { name: 'synth-pad', category: 'chords', instrumentId: 'warmPad', trackType: 'pads', genres: ['lofi', 'ambient', 'cinematic', 'edm'] },
+  { name: 'tape-pad', category: 'chords', instrumentId: 'tapePad', trackType: 'pads', genres: ['lofi', 'ambient'] },
+  { name: 'analog-pad', category: 'chords', instrumentId: 'analogPad', trackType: 'pads', genres: ['lofi', 'ambient', 'edm'] },
   { name: 'guitar', category: 'chords', instrumentId: 'guitar_acoustic', trackType: 'guitar', genres: ['world', 'bollywood'] },
   { name: 'lofi-guitar', category: 'chords', instrumentId: 'guitar_muted', trackType: 'guitar', genres: ['lofi'] },
   { name: 'jazz-guitar', category: 'chords', instrumentId: 'guitar_jazz', trackType: 'guitar', genres: ['jazz', 'lofi'] },
@@ -82,6 +85,8 @@ const INSTRUMENT_LIBRARY: InstrumentProfile[] = [
   { name: 'harmonium', category: 'chords', instrumentId: 'harmonium', trackType: 'piano', genres: ['bollywood', 'world'] },
   { name: 'felt-piano', category: 'chords', instrumentId: 'feltPiano', trackType: 'piano', genres: ['lofi', 'ambient'] },
   { name: 'neo-piano', category: 'chords', instrumentId: 'piano_neo', trackType: 'piano', genres: ['hiphop', 'lofi'] },
+  { name: 'detuned-piano', category: 'chords', instrumentId: 'detunedPiano', trackType: 'piano', genres: ['lofi', 'hiphop'] },
+  { name: 'hiphop-keys', category: 'chords', instrumentId: 'hiphopKeys', trackType: 'piano', genres: ['hiphop', 'lofi'] },
   { name: 'analog-synth', category: 'chords', instrumentId: 'synth_analog', trackType: 'synth', genres: ['edm', 'hiphop'] },
   { name: 'glass-pad', category: 'chords', instrumentId: 'pad_glass', trackType: 'pads', genres: ['ambient', 'cinematic'] },
   { name: 'dark-pad', category: 'chords', instrumentId: 'darkPad', trackType: 'pads', genres: ['cinematic', 'ambient'] },
