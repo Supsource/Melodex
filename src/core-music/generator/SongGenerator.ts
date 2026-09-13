@@ -16,9 +16,11 @@ import { generateTexturePad } from './TexturePad';
 import { generateTransitionNotes } from '../transitions/TransitionEngine';
 import { buildArrangementPlan, getActiveTracksForSection } from '../arrangement/ArrangementEngine';
 import { applyPerformancePlan } from '../performance/applyPerformancePlan';
+import { applyProductionElementsToSong } from '../production-brain/applyProductionPlan';
 import { ensureCompositionBrains } from '../song-brain/ensureCompositionBrains';
 import { LAUNCH_GENERATION_BASELINE } from '../../services/launchGenerationBaseline';
 import { createGenToken } from '../prng';
+import { prefersSustainedHarmony } from '../taste/genreFamily';
 
 export interface GenerateOptions {
   tempo: number;
@@ -27,6 +29,62 @@ export interface GenerateOptions {
   mood: string;
   seed?: number | undefined;
   durationBars?: number | undefined;
+}
+
+function humanizeRoleNotes(
+  notes: GenNote[],
+  track: { id: string; role: string },
+  section: SongIntent['sections'][number],
+  intent: SongIntent,
+  token: string,
+): GenNote[] {
+  if (notes.length === 0) return notes;
+  const grooveRole = track.role === 'rhythm' || track.role === 'bass';
+  if (!grooveRole && LAUNCH_GENERATION_BASELINE) return notes;
+  return applyPerformancePlan(notes, {
+    genre: intent.genre,
+    role: track.role,
+    energy: section.energy,
+    seed: `${token}:human-${section.id}-${track.id}`,
+    sectionType: section.type,
+    trackId: track.id,
+    ...(intent.performancePlan ? { plan: intent.performancePlan } : {}),
+  });
+}
+
+function assembleSong(
+  intent: SongIntent,
+  token: string,
+  tracks: GenTrack[],
+  transitionNotes: Map<string, GenNote[]>,
+): GenSong {
+  for (const transition of intent.transitions) {
+    const transNotes = transitionNotes.get(transition.id);
+    if (!transNotes || transNotes.length === 0) continue;
+    const drumsTrack = tracks.find(t => t.type === 'drums');
+    if (!drumsTrack) continue;
+    const toSection = intent.sections.find(s => s.id === transition.toSection);
+    if (!toSection) continue;
+    const { startBar, length } = transitionClipBounds(transNotes, toSection.startBar - 1);
+    drumsTrack.clips.push({
+      trackId: drumsTrack.id,
+      sectionId: `trans-${transition.id}`,
+      startBar,
+      length,
+      notes: transNotes,
+      type: 'midi',
+    });
+  }
+
+  const song: GenSong = {
+    id: `song-${token}`,
+    tempo: intent.tempo,
+    key: intent.key,
+    tracks: tracks.filter(t => t.clips.length > 0),
+    totalBars: intent.totalBars,
+    ...(intent.dna ? { dna: intent.dna } : {}),
+  };
+  return applyProductionElementsToSong(song, intent, token);
 }
 
 function notesToGenNotes(notes: PhraseNote[], channel: number, token?: string): GenNote[] {
@@ -222,7 +280,8 @@ function buildChordsForSection(
   trackId: string,
   trackType: string,
 ): GenNote[] {
-  const support = trackType === 'guitar' || trackType === 'acoustic_guitar' || trackType === 'electric_guitar' || octave >= 4;
+  const chill = prefersSustainedHarmony(intent.genre, intent.mood);
+  const support = !chill && (trackType === 'guitar' || trackType === 'acoustic_guitar' || trackType === 'electric_guitar' || octave >= 4);
   const chordNotes = generateChordVoicing(
     section.length,
     energy,
@@ -230,9 +289,15 @@ function buildChordsForSection(
     intent,
     octave,
     `${token}:chords-${section.id}-${trackId}`,
-    support
-      ? { voicingStyle: 'arpeggio', registerCenter: 72, toneCount: 3, velocityScale: 0.78 }
-      : undefined,
+    chill
+      ? {
+        voicingStyle: 'sustained',
+        toneCount: 4,
+        velocityScale: section.type === 'chorus' || section.type === 'drop' ? 0.7 : 0.55,
+      }
+      : support
+        ? { voicingStyle: 'arpeggio', registerCenter: 72, toneCount: 3, velocityScale: 0.78 }
+        : undefined,
   );
   return notesToGenNotes(chordNotes, channel, `${token}:chords-${section.id}-${trackId}`);
 }
@@ -402,19 +467,7 @@ export function generateSong(options: GenerateOptions): GenSong {
         }
       }
 
-      // Phase 6: Apply genre-aware, role-aware humanization
-      if (notes.length > 0 && !LAUNCH_GENERATION_BASELINE) {
-        const performed = applyPerformancePlan(notes, {
-          genre: intent.genre,
-          role: track.role,
-          energy,
-          seed: `${token}:human-${section.id}-${track.id}`,
-          sectionType: section.type,
-          trackId: track.id,
-          ...(intent.performancePlan ? { plan: intent.performancePlan } : {}),
-        });
-        notes = performed;
-      }
+      notes = humanizeRoleNotes(notes, track, section, intent, token);
 
       sectionClipsMap.set(track.id, notes);
     }
@@ -461,35 +514,7 @@ export function generateSong(options: GenerateOptions): GenSong {
     };
   });
 
-  // Phase 8: Place transitions on appropriate tracks
-  for (const transition of intent.transitions) {
-    const transNotes = transitionNotes.get(transition.id);
-    if (!transNotes || transNotes.length === 0) continue;
-    const drumsTrack = tracks.find(t => t.type === 'drums');
-    if (!drumsTrack) continue;
-
-    const toSection = intent.sections.find(s => s.id === transition.toSection);
-    if (!toSection) continue;
-
-    const { startBar, length } = transitionClipBounds(transNotes, toSection.startBar - 1);
-    drumsTrack.clips.push({
-      trackId: drumsTrack.id,
-      sectionId: `trans-${transition.id}`,
-      startBar,
-      length,
-      notes: transNotes,
-      type: 'midi',
-    });
-  }
-
-  return {
-    id: `song-${token}`,
-    tempo: intent.tempo,
-    key: intent.key,
-    tracks: tracks.filter(t => t.clips.length > 0),
-    totalBars: intent.totalBars,
-    ...(intent.dna ? { dna: intent.dna } : {}),
-  };
+  return assembleSong(intent, token, tracks, transitionNotes);
 }
 
 // ---------------------------------------------------------------------------
@@ -538,18 +563,7 @@ export function generateSongFromIntent(intent: SongIntent): GenSong {
         }
       }
 
-      if (notes.length > 0 && !LAUNCH_GENERATION_BASELINE) {
-        const performed = applyPerformancePlan(notes, {
-          genre: intent.genre,
-          role: track.role,
-          energy,
-          seed: `${token}:human-${section.id}-${track.id}`,
-          sectionType: section.type,
-          trackId: track.id,
-          ...(intent.performancePlan ? { plan: intent.performancePlan } : {}),
-        });
-        notes = performed;
-      }
+      notes = humanizeRoleNotes(notes, track, section, intent, token);
 
       sectionClipsMap.set(track.id, notes);
     }
@@ -580,30 +594,5 @@ export function generateSongFromIntent(intent: SongIntent): GenSong {
     return { id: track.id, name: track.name, type: track.type, gmProgram: track.gmProgram, channel: track.channel, clips };
   });
 
-  for (const transition of intent.transitions) {
-    const transNotes = transitionNotes.get(transition.id);
-    if (!transNotes || transNotes.length === 0) continue;
-    const drumsTrack = tracks.find(t => t.type === 'drums');
-    if (!drumsTrack) continue;
-    const toSection = intent.sections.find(s => s.id === transition.toSection);
-    if (!toSection) continue;
-    const { startBar, length } = transitionClipBounds(transNotes, toSection.startBar - 1);
-    drumsTrack.clips.push({
-      trackId: drumsTrack.id,
-      sectionId: `trans-${transition.id}`,
-      startBar,
-      length,
-      notes: transNotes,
-      type: 'midi',
-    });
-  }
-
-  return {
-    id: `song-${intent.seed}`,
-    tempo: intent.tempo,
-    key: intent.key,
-    tracks: tracks.filter(t => t.clips.length > 0),
-    totalBars: intent.totalBars,
-    ...(intent.dna ? { dna: intent.dna } : {}),
-  };
+  return assembleSong(intent, token, tracks, transitionNotes);
 }
