@@ -1,5 +1,6 @@
 import type { SongIntent, InstrumentRole, SectionIntent } from '../types';
 import { deterministicPick, deterministicUnit, deterministicInt } from '../prng';
+import { LAUNCH_GENERATION_BASELINE } from '../../services/launchGenerationBaseline';
 
 export interface TrackConfig {
   id: string;
@@ -196,6 +197,23 @@ export function buildArrangementPlan(intent: SongIntent, seed: string): Arrangem
     ...(role.activeIn && role.activeIn.length > 0 ? { explicitActiveIn: [...role.activeIn] } : {}),
   }));
 
+  if (LAUNCH_GENERATION_BASELINE) {
+    const sectionTrackMap: Record<string, TrackConfig[]> = {};
+    for (const section of intent.sections) {
+      for (const track of tracks) {
+        if (track.explicitActiveIn && track.explicitActiveIn.length > 0) {
+          if (isTrackActiveInSection(track, section, `${seed}:act-${track.id}`)) {
+            track.activeInSections.push(section.id);
+          }
+        } else {
+          track.activeInSections.push(section.id);
+        }
+      }
+      sectionTrackMap[section.id] = tracks.filter((track) => track.activeInSections.includes(section.id));
+    }
+    return { tracks, sectionTrackMap };
+  }
+
   // Determine activation for each track in each section
   for (const section of intent.sections) {
     for (const track of tracks) {
@@ -227,7 +245,9 @@ export function buildArrangementPlan(intent: SongIntent, seed: string): Arrangem
     }
   }
 
-  applyArrangementTimeline(tracks, sectionTrackMap, intent);
+  if (!LAUNCH_GENERATION_BASELINE) {
+    applyArrangementTimeline(tracks, sectionTrackMap, intent);
+  }
 
   return { tracks, sectionTrackMap };
 }

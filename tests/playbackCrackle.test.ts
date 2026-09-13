@@ -106,8 +106,8 @@ describe('playback crackle guards', () => {
     expect(ENGINE_LATENCY_HINT_SECONDS).toBeCloseTo(0.05);
   });
 
-  it('collapses the live SoundFont worklet to one stereo output', () => {
-    expect(LIVE_SOUNDFONT_WORKLET_OUTPUTS).toBe(1);
+  it('keeps one stereo output per live SoundFont MIDI channel', () => {
+    expect(LIVE_SOUNDFONT_WORKLET_OUTPUTS).toBe(16);
   });
 
   it('2x-oversamples the master ceiling and keeps the linear guard as pass-through', () => {

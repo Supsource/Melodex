@@ -23,6 +23,7 @@ import {
 import { soundfontEngine, type SoundfontEngineInstrument } from './soundfontEngine';
 import { tryCreateSampledInstrument } from './sampledInstrumentEngine';
 import { inferSoundBankId, parseRendererId, soundfontExportRendererId } from './soundBanks';
+import { LAUNCH_GENERATION_BASELINE } from '../../services/launchGenerationBaseline';
 
 const CATEGORY_PROGRAMS: Record<
   InstrumentCategory,
@@ -595,7 +596,7 @@ class InstrumentManager {
     const renderer = parseRendererId(request?.rendererId);
     const sampledPalette = renderer?.kind === 'sampled' ? renderer.paletteId : undefined;
     const sampled =
-      renderer?.kind === 'sf3'
+      LAUNCH_GENERATION_BASELINE || renderer?.kind === 'sf3'
         ? null
         : sampledPalette
           ? await tryCreateSampledInstrument(instrumentId, context, sampledPalette)
@@ -641,7 +642,7 @@ class InstrumentManager {
     const normalizedId = instrumentId.toLowerCase();
 
     // Native OfflineAudioContext cannot connect Tone nodes (cross-context DOMException).
-    if (!isOffline && isIndianInstrument(normalizedId)) {
+    if (!LAUNCH_GENERATION_BASELINE && !isOffline && isIndianInstrument(normalizedId)) {
       console.info(`[InstrumentManager] Resolving instrument "${instrumentId}" → INDIAN SYNTH (explicit)`, {
         instrumentId,
         normalizedId,
@@ -667,7 +668,12 @@ class InstrumentManager {
       }
     }
 
-    if (!isOffline && isElectronicInstrument(normalizedId)) {
+    if (
+      !LAUNCH_GENERATION_BASELINE
+      && !isOffline
+      && isElectronicInstrument(normalizedId)
+      && isExplicitNonSoundfontInstrument(instrumentId, request?.rendererId)
+    ) {
       console.info(`[InstrumentManager] Resolving instrument "${instrumentId}" → ELECTRONIC SYNTH (explicit)`, {
         instrumentId,
         normalizedId,

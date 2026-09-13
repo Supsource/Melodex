@@ -378,6 +378,17 @@ export function bindSoundfontMixerParams(worklet: AudioWorkletNode, voice: Track
 }
 
 export async function connectVoiceFromWorklet(worklet: AudioWorkletNode, voice: TrackVoice): Promise<void> {
+  if (!voice.panNode) {
+    return;
+  }
+  try {
+    worklet.disconnect(voice.panNode);
+  } catch {
+    /* noop */
+  }
+  if (voice.kind === 'soundfont' && voice.channel >= 0 && voice.channel < 16) {
+    worklet.connect(voice.panNode, voice.channel);
+  }
   bindSoundfontMixerParams(worklet, voice);
   voice.workletConnected = true;
   connectVoiceInternals(voice);
@@ -516,6 +527,12 @@ export async function buildVoiceMap(
   return voices;
 }
 
+/** Mix every voice through voiceGain into dest. SoundFont worklet outs stop at panNode. */
+function connectVoiceGainToDestination(voice: TrackVoice, dest: AudioNode): void {
+  voice.voiceGain.disconnect();
+  voice.voiceGain.connect(dest);
+}
+
 export async function wireVoicesToDestination(
   voices: Map<string, TrackVoice>,
   dest: AudioNode,
@@ -533,8 +550,7 @@ export async function wireVoicesToDestination(
     console.info('[AudioGraph] Offline context without AudioWorklet — skipping worklet wiring, using fallback synths');
     for (const voice of voices.values()) {
       connectVoiceInternals(voice);
-      voice.voiceGain.disconnect();
-      voice.voiceGain.connect(dest);
+      connectVoiceGainToDestination(voice, dest);
     }
     return;
   }
@@ -542,8 +558,7 @@ export async function wireVoicesToDestination(
   if (!needsWorklet) {
     for (const voice of voices.values()) {
       connectVoiceInternals(voice);
-      voice.voiceGain.disconnect();
-      voice.voiceGain.connect(dest);
+      connectVoiceGainToDestination(voice, dest);
     }
     return;
   }
@@ -554,25 +569,17 @@ export async function wireVoicesToDestination(
       ? await soundfontEngine.getWorkletNodeForContext(contextOverride as AnyWorkletCapableContext)
       : await soundfontEngine.getWorkletNode();
 
-  let workletTiedToDest = false;
   for (const voice of voices.values()) {
     if (voice.kind === 'soundfont') {
-      if (!workletTiedToDest) {
-        try {
-          worklet.disconnect();
-        } catch {
-          /* noop */
-        }
-        worklet.connect(dest);
-        workletTiedToDest = true;
-      }
       await connectVoiceFromWorklet(worklet, voice);
+      // Worklet channel → pan → FX → voiceGain. The last hop into the master
+      // bus was missing, so GM/SoundFont songs scheduled notes with no DAC path.
+      connectVoiceGainToDestination(voice, dest);
       continue;
     }
     // Synthesized / neural voices play into panNode; keep insert FX + master wiring.
     connectVoiceInternals(voice);
-    voice.voiceGain.disconnect();
-    voice.voiceGain.connect(dest);
+    connectVoiceGainToDestination(voice, dest);
   }
 }
 

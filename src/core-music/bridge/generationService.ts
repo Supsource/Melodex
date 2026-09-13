@@ -1,6 +1,7 @@
 import { generateSongFromIntent, buildMelodyForSection } from '../generator/SongGenerator';
 import { genSongToMusicProject } from './adapter';
 import { polishGeneratedProject } from '../../services/mixBrain/polish';
+import { LAUNCH_GENERATION_BASELINE } from '../../services/launchGenerationBaseline';
 import type { MusicProject } from '../../common/types';
 import { buildSongIntent } from '../song-brain/SongBrain';
 import { compileMusicPlanToSongIntent, type MusicPlanCompileInput, type ExistingTrackRef } from './compileMusicPlan';
@@ -162,16 +163,17 @@ export function generateClipsForProjectTrack(params: GenerateClipsForProjectTrac
     return [];
   }
 
-  const humanized = applyPerformancePlan(notes, {
-    genre: params.intent.genre,
-    role,
-    energy: generationSection.energy,
-    seed: `${token}:human-${generationSection.id}-${params.track.id}`,
-    sectionType: generationSection.type,
-    trackId: params.track.id,
-    ...(params.intent.performancePlan ? { plan: params.intent.performancePlan } : {}),
-  });
-  notes = humanized;
+  if (!LAUNCH_GENERATION_BASELINE) {
+    notes = applyPerformancePlan(notes, {
+      genre: params.intent.genre,
+      role,
+      energy: generationSection.energy,
+      seed: `${token}:human-${generationSection.id}-${params.track.id}`,
+      sectionType: generationSection.type,
+      trackId: params.track.id,
+      ...(params.intent.performancePlan ? { plan: params.intent.performancePlan } : {}),
+    });
+  }
 
   const offsetNotes = notes.map((note) => ({
     ...note,
@@ -243,9 +245,11 @@ export function generateSongFromParams(params: GenerateSongParams) {
       mood: params.mood
     }
   };
-  const project = polishGeneratedProject(withStyle as unknown as MusicProject, params.genre, {
-    neuralDrums: true
-  });
+  const project = LAUNCH_GENERATION_BASELINE
+    ? (withStyle as unknown as MusicProject)
+    : polishGeneratedProject(withStyle as unknown as MusicProject, params.genre, {
+      neuralDrums: true
+    });
 
   return {
     project,
@@ -295,7 +299,7 @@ export function generateTrackRange(params: GenerateTrackRangeParams): GenClip[] 
 
     let notes = generateNotesForRole(track.role, section, intent, harmonicPlan, track, token);
 
-    if (notes.length > 0) {
+    if (notes.length > 0 && !LAUNCH_GENERATION_BASELINE) {
       notes = applyPerformancePlan(notes, {
         genre: intent.genre,
         role: track.role,

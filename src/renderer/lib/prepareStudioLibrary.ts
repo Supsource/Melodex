@@ -12,6 +12,7 @@ import {
   selectHydrationClips
 } from '../../musicLibrary/retrieveStudioLibrary';
 import { polishGeneratedProject } from '../../services/mixBrain/polish';
+import { LAUNCH_GENERATION_BASELINE } from '../../services/launchGenerationBaseline';
 
 export interface PreparedStudioLibrary {
   hydration: StudioLibraryHydrationInput;
@@ -81,6 +82,7 @@ export function applyPreparedStudioLibrary(
   prompt: string,
   trackIds?: readonly string[]
 ): MusicProject {
+  if (LAUNCH_GENERATION_BASELINE) return project;
   if (!prepared || prepared.hydration.clips.length === 0) return project;
   const hydrated = hydrateProjectFromStudioLibrary(project, prepared.hydration, {
     prompt,
@@ -88,6 +90,7 @@ export function applyPreparedStudioLibrary(
     ...(trackIds ? { trackIds } : {})
   });
   if (hydrated === project) return project;
+  if (LAUNCH_GENERATION_BASELINE) return hydrated;
   const genre =
     typeof hydrated.metadata?.style === 'string'
       ? hydrated.metadata.style

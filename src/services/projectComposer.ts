@@ -8,6 +8,11 @@ import type { ArrangementSection, AudioInstrumentId, JsonValue, MusicAction, Mus
 import { applyMidiPatchWithStats, ensureArrangement, generateAddedInstrumentClips, generateMidiPatch, generateProjectMidi } from './midiGenerator';
 import { polishGeneratedProject } from './mixBrain/polish';
 import {
+  LAUNCH_GENERATION_BASELINE,
+  launchTrackRole,
+  remapLaunchOrchestrationTrack,
+} from './launchGenerationBaseline';
+import {
   hydrateProjectFromStudioLibrary,
   type StudioLibraryHydrationInput
 } from '../musicLibrary/hydrateFromStudioLibrary';
@@ -981,6 +986,47 @@ function nextUniqueTrackName(project: MusicProject, baseName: string): string {
     suffix += 1;
   }
   return `${trimmed} ${suffix}`;
+}
+
+function ensureLaunchCoreTracks(
+  project: MusicProject,
+  projectState: GenerationState,
+  targetTrackIds: Set<string>
+): void {
+  const add = (type: TrackType, name: string, instrumentId: string, role: Track['role'], extra?: Partial<Track>) => {
+    const track = allocateNewInstrumentTrack(project, type, name, projectState.style);
+    if (isAudioInstrumentId(instrumentId)) {
+      Object.assign(track, applyTrackInstrumentSelection(track, instrumentId));
+    }
+    if (role) track.role = role;
+    if (extra) Object.assign(track, extra);
+    targetTrackIds.add(track.id);
+    persistStateIntoTrack(track, stateFromTrack(track, projectState));
+  };
+
+  if (!project.tracks.some((track) => track.type === 'drums' || track.role === 'drums' || track.role === 'rhythm')) {
+    add('drums', 'Drums', 'dustyDrums', 'drums');
+  }
+  if (!project.tracks.some((track) => track.type === 'bass' || track.type === 'synth_bass' || track.role === 'bass')) {
+    add('bass', 'Bass', 'warmTapeBass', 'bass');
+  }
+  if (!project.tracks.some((track) => (
+    track.role === 'harmony'
+    || track.type === 'piano'
+    || track.type === 'electric_piano'
+    || track.type === 'organ'
+    || track.type === 'guitar'
+  ))) {
+    add('piano', 'Chords', 'rhodes', 'harmony');
+  }
+  if (!project.tracks.some((track) => (
+    track.role === 'lead'
+    ||     track.role === 'melody'
+    || track.type === 'lead'
+    || track.isPrimaryMelody
+  ))) {
+    add('lead', 'Melody', 'lofiBell', 'lead', { isPrimaryMelody: true });
+  }
 }
 
 /** Contextual add only: always a new layer. Never call ensureTrack / createTrackWithName. */
@@ -2085,8 +2131,12 @@ export function applyActionsToProject(
   let projectState = stateFromProject(nextProject);
   const beforeDrumTrack = findTrack(project, 'drums');
   const beforeDrumNoteCount = noteCountForTrack(beforeDrumTrack);
+  const liveActions =
+    LAUNCH_GENERATION_BASELINE && actions.some((action) => action.type === 'create_song')
+      ? actions.filter((action) => action.type !== 'add_instrument')
+      : actions;
 
-  for (const action of actions) {
+  for (const action of liveActions) {
     const parameters = action.parameters as Record<string, unknown>;
 
     switch (action.type) {
@@ -2207,7 +2257,8 @@ export function applyActionsToProject(
         const createdSignatures = new Set<string>();
         let createdTextureLane = false;
         
-        supplementedTracks.forEach((orchestrated) => {
+        supplementedTracks.forEach((rawOrchestrated) => {
+          const orchestrated = remapLaunchOrchestrationTrack(rawOrchestrated);
           const signature = `${orchestrated.trackType}:${orchestrated.instrumentId}:${orchestrated.name}`;
           if (createdSignatures.has(signature)) return;
           const textureLane = orchestrated.role === 'padTexture' && isTextureFamilyTrack(orchestrated);
@@ -2229,6 +2280,10 @@ export function applyActionsToProject(
           if (typeof orchestrated.gmProgram === 'number') {
             track.gmProgram = orchestrated.gmProgram;
           }
+          const mappedRole = launchTrackRole(orchestrated.role);
+          if (mappedRole) {
+            track.role = mappedRole;
+          }
           const priorClips = track.midiData?.clips ?? [];
           track.midiData = {
             ...(track.midiData ?? { clips: [] }),
@@ -2237,7 +2292,7 @@ export function applyActionsToProject(
               ? { noteRangeMin: orchestrated.noteRangeMin, noteRangeMax: orchestrated.noteRangeMax }
               : {}),
             ...(typeof orchestrated.gmProgram === 'number' ? { gmProgram: orchestrated.gmProgram } : {}),
-            ...(orchestrated.activeIn && orchestrated.activeIn.length > 0
+            ...(!LAUNCH_GENERATION_BASELINE && orchestrated.activeIn && orchestrated.activeIn.length > 0
               ? { orchestrationActiveIn: orchestrated.activeIn }
               : {})
           };
@@ -2251,6 +2306,10 @@ export function applyActionsToProject(
           targetTrackIds.add(track.id);
           persistStateIntoTrack(track, stateFromTrack(track, projectState));
         });
+
+        if (LAUNCH_GENERATION_BASELINE) {
+          ensureLaunchCoreTracks(nextProject, projectState, targetTrackIds);
+        }
         
         break;
       }
@@ -2621,6 +2680,7 @@ export function applyActionsToProject(
   }
 
   if (
+    !LAUNCH_GENERATION_BASELINE &&
     options.studioLibrary?.clips.length &&
     (regenerateAll || addInstrumentTargets.length > 0 || shouldGenerateMidi)
   ) {

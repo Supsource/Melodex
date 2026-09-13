@@ -17,6 +17,7 @@ import { generateTransitionNotes } from '../transitions/TransitionEngine';
 import { buildArrangementPlan, getActiveTracksForSection } from '../arrangement/ArrangementEngine';
 import { applyPerformancePlan } from '../performance/applyPerformancePlan';
 import { ensureCompositionBrains } from '../song-brain/ensureCompositionBrains';
+import { LAUNCH_GENERATION_BASELINE } from '../../services/launchGenerationBaseline';
 import { createGenToken } from '../prng';
 
 export interface GenerateOptions {
@@ -402,7 +403,7 @@ export function generateSong(options: GenerateOptions): GenSong {
       }
 
       // Phase 6: Apply genre-aware, role-aware humanization
-      if (notes.length > 0) {
+      if (notes.length > 0 && !LAUNCH_GENERATION_BASELINE) {
         const performed = applyPerformancePlan(notes, {
           genre: intent.genre,
           role: track.role,
@@ -537,7 +538,7 @@ export function generateSongFromIntent(intent: SongIntent): GenSong {
         }
       }
 
-      if (notes.length > 0) {
+      if (notes.length > 0 && !LAUNCH_GENERATION_BASELINE) {
         const performed = applyPerformancePlan(notes, {
           genre: intent.genre,
           role: track.role,

@@ -16,12 +16,26 @@ import {
 } from '../core-music/bridge/generationService';
 import type { MusicPlanCompileInput, ExistingTrackRef } from '../core-music/bridge/compileMusicPlan';
 import { polishGeneratedProject } from './mixBrain/polish';
+import { finalizeLaunchGeneration, LAUNCH_GENERATION_BASELINE } from './launchGenerationBaseline';
 import type { ContextualGenerationInput } from './musicalEditContext';
 import { buildSongIntent } from '../core-music/song-brain/SongBrain';
 import type { SongIntent, GenNote } from '../core-music/types';
 import { parseMusicalIntentFromUnknown } from './musicPlan';
 import { deterministicInt } from '../core-music/prng';
 import { getTrackClips, setTrackClips } from '../common/tracks';
+
+function finishGeneratedProject(project: MusicProject, style: string): MusicProject {
+  if (LAUNCH_GENERATION_BASELINE) {
+    return finalizeLaunchGeneration({
+      ...project,
+      metadata: {
+        ...project.metadata,
+        generationSource: project.metadata?.generationSource ?? 'core-music',
+      },
+    });
+  }
+  return polishGeneratedProject(project, style, { neuralDrums: true });
+}
 
 export interface GenerateMidiOptions {
   seed?: number | undefined;
@@ -319,14 +333,14 @@ export function generateAddedInstrumentClips(
   }
 
   const updatedTrack = setTrackClips(track, nextClips.sort((left, right) => left.startBar - right.startBar));
-  return polishGeneratedProject({
+  return finishGeneratedProject({
     ...project,
     metadata: {
       ...(project.metadata ?? {}),
       coreMusicIntent: intent as unknown as JsonValue,
     },
     tracks: project.tracks.map((candidate) => (candidate.id === updatedTrack.id ? updatedTrack : candidate)),
-  }, resolveStyle(project), { neuralDrums: true });
+  }, resolveStyle(project));
 }
 
 export function generateProjectMidi(
@@ -361,7 +375,7 @@ export function generateProjectMidi(
     const culled = options.targetSections || options.targetTrackIds
       ? merged
       : cullEmptyGeneratedTracks(merged);
-    const polished = polishGeneratedProject({
+    const polished = finishGeneratedProject({
       ...culled,
       id: project.id,
       arrangement: project.arrangement,
@@ -375,7 +389,7 @@ export function generateProjectMidi(
           ? { harmonyFallbackReason: intent.harmonyFallbackReason }
           : {}),
       },
-    }, style, { neuralDrums: true });
+    }, style);
     return preserveExistingMixer(project, polished);
   }
 
@@ -385,13 +399,12 @@ export function generateProjectMidi(
     if (options.targetTrackIds) regenParams.targetTrackIds = options.targetTrackIds;
     if (options.targetSections) regenParams.targetSectionIds = options.targetSections;
     const { project: genResult } = regenerateFromIntent(regenParams);
-    return polishGeneratedProject(
+    return finishGeneratedProject(
       mergeGeneratedClipsIntoProject(
         project, genResult as unknown as MusicProject,
         options.targetTrackIds, options.targetSections
       ),
       style,
-      { neuralDrums: true }
     );
   }
 
@@ -414,15 +427,14 @@ export function generateProjectMidi(
     },
   } as unknown as MusicProject;
 
-  if (!hasTargets) return polishGeneratedProject(fullResult, style, { neuralDrums: true });
+  if (!hasTargets) return finishGeneratedProject(fullResult, style);
 
-  return polishGeneratedProject(
+  return finishGeneratedProject(
     mergeGeneratedClipsIntoProject(
       project, fullResult,
       options.targetTrackIds, options.targetSections
     ),
-    style,
-    { neuralDrums: true }
+    style
   );
 }
 
@@ -457,15 +469,14 @@ export function generateSongStructure(
     },
   } as unknown as MusicProject;
 
-  if (!hasTargets) return polishGeneratedProject(fullResult, style, { neuralDrums: true });
+  if (!hasTargets) return finishGeneratedProject(fullResult, style);
 
-  return polishGeneratedProject(
+  return finishGeneratedProject(
     mergeGeneratedClipsIntoProject(
       project, fullResult,
       options.targetTrackIds, options.targetSections
     ),
-    style,
-    { neuralDrums: true }
+    style
   );
 }
 
