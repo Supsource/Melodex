@@ -97,13 +97,35 @@ import { projectThumbnailToUint8Array } from '@/lib/projectThumbnail';
 import { useTimelineStore } from '@/hooks/useTimelineStore';
 import { executeDawTool, toolResultsForInvocations } from '@/services/dawToolExecutor';
 import type { DawToolContext } from '@/services/dawToolExecutor';
-import { parseMusicalEditProposal } from '../../music-ops/schema';
+import { safeParseMusicalEditProposal } from '../../music-ops/schema';
 import { mergeProposalConstraints, mergeUiSelectionIntoProposal, previewMusicalEdit, hasMeasuredMusicalChange } from '../../music-ops/pipeline';
 import { fingerprintProject, shouldMarkProposalStale } from '../../music-ops/fingerprint';
 import { buildProposalCardSummary } from '../../music-ops/proposalSummary';
 import type { EditPreview, MusicalEditProposal } from '../../music-ops/types';
 import { haltProposalPlayback, playProposalPreview, stopProposalPreview } from '../services/proposalPlayback';
 import { buildAiPitchFreezeMap } from '../components/timeline/clipPreviewNotes';
+
+const FALLBACK_ATTACHED_CLIP_PROPOSAL: MusicalEditProposal = {
+  explanation: 'Apply the attached musical clip to the named track.',
+  intent: 'replace clip',
+  scope: {},
+  constraints: [],
+  changes: []
+};
+
+function proposalFromPlanResult(data: unknown): MusicalEditProposal {
+  const parsed = safeParseMusicalEditProposal(data);
+  if (parsed.success && parsed.data) {
+    return parsed.data;
+  }
+  if (data && typeof data === 'object' && 'proposal' in data) {
+    const nested = safeParseMusicalEditProposal((data as { proposal: unknown }).proposal);
+    if (nested.success && nested.data) {
+      return nested.data;
+    }
+  }
+  return { ...FALLBACK_ATTACHED_CLIP_PROPOSAL };
+}
 
 function applyEntitlementTrackCap(previous: MusicProject | null, next: MusicProject): MusicProject {
   const entitlement = useAppStore.getState().entitlement;
@@ -1409,7 +1431,7 @@ async function executePrompt(
         mergeProposalConstraints(
           prompt,
           latestProject,
-          parseMusicalEditProposal(planResult.data)
+          proposalFromPlanResult(planResult.data)
         ),
         {
           project: latestProject,
