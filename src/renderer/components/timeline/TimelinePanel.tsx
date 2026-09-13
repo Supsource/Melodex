@@ -1,12 +1,10 @@
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Grid2X2, Pause, Play, Zap } from 'lucide-react';
+import { Grid2X2, Pause, Play } from 'lucide-react';
 import { MelodexLogo } from '@/components/ui/MelodexLogo';
 import { audioEngine } from '@/services/audioEngine';
 
-import { buildTimelineSuggestions } from '@common/timelineSuggestions';
 import { getProjectLength, normalizeArrangement } from '@common/project';
 import { getTimelineRoleBucket, sortTracksForTimeline } from '@common/timelineRoles';
-import { validateArrangementClips } from '@common/timelineValidation';
 import { shouldDisplayTrack } from '@common/tracks';
 import type { AddTrackRequest, MidiClip, MusicProject, Track, TrackType } from '@common/types';
 import { evaluateTrackCompatibility, parseMusicalDragPayload } from '@common/musicalContext';
@@ -26,7 +24,7 @@ import { TimelineGrid } from './TimelineGrid';
 import { TimelinePlayhead } from './TimelinePlayhead';
 import { TrackHeadersLayer } from './TrackHeadersLayer';
 import { ZoomController } from './ZoomController';
-import { GridSizeSelector } from './GridSizeSelector';
+import { ArrangementToolbar } from './ArrangementToolbar';
 import { visibleTrackClips } from './visibleTrackClips';
 import {
   BEATS_PER_BAR,
@@ -93,6 +91,7 @@ interface TimelinePanelProps {
   ) => void;
   onSeek: (bar: number) => void;
   onSplitClip: (trackId: string, clipId: string, splitBar?: number) => Promise<void>;
+  onSplitSelectedAtPlayhead?: (() => Promise<void>) | undefined;
   onStartFromPrompt: () => void;
   onDropMidiClip?: (patternId: string, trackId: string | null, barStart: number) => Promise<void>;
   onDropSample?: (
@@ -194,6 +193,7 @@ export function TimelinePanel({
   onSelectClip,
   onSeek,
   onSplitClip,
+  onSplitSelectedAtPlayhead,
   onStartFromPrompt,
   onDropMidiClip,
   onDropSample,
@@ -216,7 +216,6 @@ export function TimelinePanel({
   const [lastTrackCount, setLastTrackCount] = useState(0);
   const knownClipIdsRef = useRef<Set<string>>(new Set());
   const clipScrollProjectIdRef = useRef<string | null>(null);
-  const [hintsOpen, setHintsOpen] = useState(false);
   const [marquee, setMarquee] = useState<{
     startX: number;
     startY: number;
@@ -520,14 +519,6 @@ export function TimelinePanel({
     ]
   );
 
-  const timelineIssues = useMemo(
-    () => (currentProject ? validateArrangementClips(currentProject) : []),
-    [currentProject]
-  );
-  const arrangementSuggestions = useMemo(
-    () => (currentProject ? buildTimelineSuggestions(currentProject, timelineIssues) : []),
-    [currentProject, timelineIssues]
-  );
   const totalClipCount = useMemo(
     () => tracks.reduce((count, track) => count + trackClips(currentProject, track).length, 0),
     [tracks, currentProject]
@@ -1022,32 +1013,23 @@ export function TimelinePanel({
     };
   }, []);
 
-  useEffect(() => {
-    if (!hintsOpen) {
-      return;
-    }
-    const close = () => setHintsOpen(false);
-    const timer = window.setTimeout(() => {
-      window.addEventListener('click', close);
-    }, 0);
-    return () => {
-      window.clearTimeout(timer);
-      window.removeEventListener('click', close);
-    };
-  }, [hintsOpen]);
-
   return (
     <div data-timeline-panel="true" className="flex h-full min-h-0 flex-col bg-[var(--timeline-arrangement-bg,#121418)]">
       <div className="studio-panel-header justify-between px-3">
-        <div className="min-w-0">
-          <div className="flex min-w-0 flex-nowrap items-center gap-2 text-[10px] uppercase tracking-[0.28em] text-muted-foreground">
-            <Grid2X2 className="size-3 text-foreground/45" />
-            Arrangement
-            <div className="mx-1 h-3 w-px bg-white/8" />
-            <GridSizeSelector />
+        <div className="min-w-0 flex-1 overflow-x-auto scrollbar-none">
+          <div className="flex min-w-0 flex-nowrap items-center gap-2">
+            <div className="flex shrink-0 items-center gap-1.5 text-[10px] uppercase tracking-[0.28em] text-muted-foreground">
+              <Grid2X2 className="size-3 text-foreground/45" />
+              Arrangement
+            </div>
+            <div className="mx-0.5 h-3 w-px shrink-0 bg-white/8" />
+            <ArrangementToolbar
+              onRequestClipAction={onRequestClipAction}
+              onSplitSelectedAtPlayhead={onSplitSelectedAtPlayhead}
+            />
             {toolsRow ? (
               <>
-                <div className="mx-1 h-3 w-px bg-white/8" />
+                <div className="mx-0.5 h-3 w-px shrink-0 bg-white/8" />
                 {toolsRow}
               </>
             ) : null}
@@ -1059,47 +1041,7 @@ export function TimelinePanel({
           ) : null}
         </div>
 
-        <div className="relative flex items-center gap-2">
-          <div className="relative">
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              className={`size-7 rounded-none p-0 ${arrangementSuggestions.length > 0 ? 'text-amber-200/90 hover:text-amber-100' : 'text-muted-foreground'}`}
-              title="Arrangement ideas"
-              aria-expanded={hintsOpen}
-              onClick={(e) => {
-                e.stopPropagation();
-                setHintsOpen((open) => !open);
-              }}
-            >
-              <Zap className="size-4" />
-            </Button>
-            {hintsOpen ? (
-              <div
-                className="absolute right-0 top-full z-50 mt-1 w-[min(100vw-2rem,20rem)] rounded-lg border border-white/10 bg-[#1a1d22]/98 p-3 text-left shadow-xl backdrop-blur-md"
-                onClick={(e) => e.stopPropagation()}
-              >
-                <div className="text-[10px] font-semibold uppercase tracking-[0.2em] text-muted-foreground">
-                  Suggestions
-                </div>
-                {arrangementSuggestions.length === 0 ? (
-                  <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
-                    Nothing to flag — your arrangement looks balanced from here.
-                  </p>
-                ) : (
-                  <ul className="mt-2 space-y-2 text-xs leading-relaxed text-foreground/90">
-                    {arrangementSuggestions.map((line) => (
-                      <li key={line} className="flex gap-2">
-                        <span className="mt-1.5 size-1 shrink-0 rounded-full bg-amber-400/80" aria-hidden />
-                        <span>{line}</span>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            ) : null}
-          </div>
+        <div className="relative ml-2 flex shrink-0 items-center gap-2">
           <ZoomController
             onZoomIn={() => applyZoom(nearestZoomPreset(zoomLevel, 1))}
             onZoomOut={() => applyZoom(nearestZoomPreset(zoomLevel, -1))}
@@ -1250,6 +1192,11 @@ export function TimelinePanel({
               <div
                 ref={scrollRef}
                 className="timeline-grid h-full overflow-auto"
+                onPointerDown={(event) => {
+                  if (event.target === event.currentTarget) {
+                    onSelectClip(null);
+                  }
+                }}
                 onWheel={(event) => {
                   if (event.ctrlKey || event.metaKey) {
                     event.preventDefault();
