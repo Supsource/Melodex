@@ -405,7 +405,7 @@ function enrichSparseSongPlan(plan: MusicPlan, genre: MusicStyle, prompt = ''): 
   if (!trackOfType({ ...plan, tracks }, 'pads')) {
     tracks.push(defaultPadForGenre(genre));
   }
-  if (!trackOfType({ ...plan, tracks }, 'melody')) {
+  if (!trackOfType({ ...plan, tracks }, 'melody') && genre !== 'lofi' && genre !== 'ambient' && plan.mood !== 'chill') {
     tracks.push(defaultMelodyForGenre(genre, plan.mood));
   }
 
