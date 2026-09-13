@@ -63,10 +63,6 @@
       {
         "from": "src/sidecars",
         "to": "sidecars"
-      },
-      {
-        "from": "assets/app-icon/icon.png",
-        "to": "assets/icon.png"
       }
     ],
     "files": [
