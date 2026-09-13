@@ -3,6 +3,7 @@ import { defaultKickSidechain } from '../../common/sidechain';
 import { isDrumFamilyTrack } from '../neuralRender/drumStem';
 import { DEFAULT_AUX_REVERB_ID, defaultAuxBuses } from '../../common/mixerSends';
 import { getMasterReference } from '../../renderer/audio/masterReferences';
+import { isElectronicAdjacentGenre, prefersKickBassSidechain } from '../../core-music/taste/genreFamily';
 
 export interface MixFinding {
   code: string;
@@ -114,22 +115,27 @@ function upsertSlot(slots: FxSlotState[], id: string, kind: FxKind, params: Reco
 
 function volumeForRole(track: Track, genre: string): number {
   const type = track.type;
-  if (isDrumTrack(track)) return genre === 'edm' ? -2 : -4;
+  const lofi = genre === 'lofi' || genre === 'ambient';
+  if (isDrumTrack(track)) return genre === 'edm' ? -6 : lofi ? -11 : -8;
   if (type === 'sub_bass') return -5;
-  if (isBassType(type)) return -5;
-  if (isPadType(type) || type === 'strings') return -8;
-  if (isLeadType(type)) return -6;
+  if (isBassType(type)) return lofi ? -4 : -5;
+  if (isPadType(type) || type === 'strings') return lofi ? -8 : -9;
+  if (isLeadType(type)) return lofi ? -12 : -7;
   if (type === 'fx' || type === 'riser' || type === 'noise') return -12;
-  if (type === 'piano' || type === 'electric_piano') return -7;
+  if (type === 'piano' || type === 'electric_piano') return lofi ? -9 : -7;
   if (type === 'guitar' || type === 'acoustic_guitar' || type === 'electric_guitar') return -7;
   return -6;
 }
 
 function sendLevelForRole(track: Track, genre: string): number {
   const type = track.type;
-  if (isDrumTrack(track)) return genre === 'lofi' ? 0.12 : 0.06;
-  if (isPadType(type) || type === 'strings') return genre === 'cinematic' ? 0.28 : 0.18;
-  if (isLeadType(type)) return 0.1;
+  const electronic = isElectronicAdjacentGenre(genre);
+  if (isDrumTrack(track)) return genre === 'lofi' ? 0.1 : 0.05;
+  if (isPadType(type) || type === 'strings') {
+    if (genre === 'cinematic') return 0.28;
+    return electronic ? 0.35 : 0.18;
+  }
+  if (isLeadType(type)) return 0.08;
   if (isBassType(type)) return 0.02;
   return 0.08;
 }
@@ -162,8 +168,8 @@ function fxForTrack(track: Track, analysis: MixAnalysis, genre: string): FxSlotS
       midGain: analysis.kickTrackId ? -2.5 : -0.5,
       midFreq: 220,
       midQ: 1.1,
-      highGain: -1.5,
-      highFreq: 5000
+      highGain: -6,
+      highFreq: 3500
     });
     slots = upsertSlot(slots, `mix:${tid}:comp`, 'compressor', {
       threshold: -20,
@@ -214,6 +220,14 @@ function fxForTrack(track: Track, analysis: MixAnalysis, genre: string): FxSlotS
     });
   }
 
+  if (isLeadType(track.type)) {
+    slots = upsertSlot(slots, `mix:${tid}:delay`, 'delay', {
+      timeBeats: 0.375,
+      feedback: 0.22,
+      wet: 0.22
+    });
+  }
+
   return slots;
 }
 
@@ -245,14 +259,14 @@ export function applyMixToProject(project: MusicProject, options: ApplyMixOption
     const otherSends = (track.sends ?? []).filter((s) => s.busId !== DEFAULT_AUX_REVERB_ID);
     return {
       ...track,
-      volume,
+      volume: Math.min(-2, volume),
       insertFx: fxForTrack(track, analysis, genre),
       sends: [...otherSends, reverbSend]
     };
   });
 
   let sidechain = project.sidechain ?? null;
-  if (analysis.kickTrackId && analysis.bassTrackId) {
+  if (analysis.kickTrackId && analysis.bassTrackId && prefersKickBassSidechain(genre)) {
     const route = defaultKickSidechain(analysis.kickTrackId, analysis.bassTrackId);
     if (intent === 'punchier' || intent === 'bigger_drums') {
       route.depth = 0.7;
