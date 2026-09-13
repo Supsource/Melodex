@@ -21,6 +21,7 @@ import { buildRenderSchedule } from '@common/renderSchedule';
 import { shouldPublishPlayheadToStore } from './playheadClock';
 import {
   barsFromTransportSeconds,
+  captureLiveSeekAnchor,
   captureTransportClockAnchor,
   transportSecondsFromAnchor,
   type TransportClockAnchor,
@@ -117,6 +118,9 @@ class AudioEngine {
   private playheadPublishAt = 0;
 
   private lastClockAnchor: TransportClockAnchor | null = null;
+
+  /** Blocks the Transport `start` listener while seek pause/start so it cannot recapture a stale getter. */
+  private ignoreTransportClockCapture = false;
 
   private state: AudioPlaybackState = {
     isReady: false,
@@ -1414,23 +1418,53 @@ class AudioEngine {
     const project = this.currentProject;
     const maxBar = getProjectLength(project);
     const targetBar = clamp(bar, 0, Math.max(0, maxBar));
-    const bpb = beatsPerBarFromProject(project);
-    const wasPlaying = this.transport.state === 'started';
-    if (wasPlaying) {
-      this.stopResolvedSynthesizedVoices();
-    }
-    this.transport.position = barsToTransportTimeWithMeter(targetBar, bpb);
     const seconds = barsToSeconds(targetBar, project.bpm);
-    this.transport.seconds = seconds;
+    const wasPlaying = this.transport.state === 'started';
+
+    if (!wasPlaying) {
+      const bpb = beatsPerBarFromProject(project);
+      this.transport.position = barsToTransportTimeWithMeter(targetBar, bpb);
+      this.transport.seconds = seconds;
+      this.publish({
+        ...this.state,
+        currentPlayhead: targetBar,
+        currentTimeSeconds: seconds
+      });
+      return;
+    }
+
+    this.stopResolvedSynthesizedVoices();
+    for (const player of this.audioPlayers.values()) {
+      try {
+        player.stop();
+      } catch {
+        /* already stopped */
+      }
+    }
+    this.stopNeuralSources();
+
+    const audioTime = getNativeAudioContext().currentTime;
+    this.ignoreTransportClockCapture = true;
+    try {
+      this.transport.pause(audioTime);
+      this.transport.seconds = seconds;
+      this.transport.start(audioTime);
+    } finally {
+      this.ignoreTransportClockCapture = false;
+    }
+
+    this.lastClockAnchor = captureLiveSeekAnchor(seconds, audioTime);
+    soundfontEngine.syncTransportClock(
+      this.lastClockAnchor.transportSeconds,
+      this.lastClockAnchor.audioTime
+    );
     this.publish({
       ...this.state,
       currentPlayhead: targetBar,
-      currentTimeSeconds: seconds
+      currentTimeSeconds: seconds,
+      isPlaying: true
     });
-    if (wasPlaying) {
-      this.captureAndSyncTransportClock();
-      this.syncPlayhead(project);
-    }
+    this.syncPlayhead(project);
   }
 
   /**
@@ -1497,6 +1531,9 @@ class AudioEngine {
   }
 
   private captureAndSyncTransportClock(): void {
+    if (this.ignoreTransportClockCapture) {
+      return;
+    }
     const audioTime = getNativeAudioContext().currentTime;
     const transportSeconds = this.transport.seconds;
     this.lastClockAnchor = captureTransportClockAnchor(transportSeconds, audioTime);

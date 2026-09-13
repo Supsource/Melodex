@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { armMidiTimeline } from '../src/renderer/audio/soundfontMidiTimeline.js';
 import {
   barsFromTransportSeconds,
+  captureLiveSeekAnchor,
   captureTransportClockAnchor,
   transportSecondsFromAnchor,
 } from '../src/renderer/services/transportClockAnchor';
@@ -58,6 +59,35 @@ describe('transportClockAnchor', () => {
     armReplace(11, 200);
     expect(pending).toHaveLength(1);
     expect(pending[0]).toEqual({ time: 201, midi: 60 });
+  });
+
+  it('jumps playhead and SoundFont to the clicked seconds immediately', () => {
+    const clickedSeconds = 8;
+    const audioTime = 40;
+    const anchor = captureLiveSeekAnchor(clickedSeconds, audioTime);
+    expect(transportSecondsFromAnchor(anchor, audioTime)).toBe(8);
+    expect(transportSecondsFromAnchor(anchor, audioTime + 1)).toBe(9);
+
+    const { delayed } = armMidiTimeline(
+      [{ t: 8, on: 1, ch: 0, midi: 60, vel: 100 }],
+      anchor.transportSeconds,
+      anchor.audioTime,
+    );
+    expect(delayed).toHaveLength(1);
+    expect(delayed[0]?.time).toBe(40);
+  });
+
+  it('seek-while-playing uses the click seconds, not Tone.Transport.seconds', () => {
+    const seekStart = engineSource.indexOf('seek(bar: number): void {');
+    const seekEnd = engineSource.indexOf('\n  async rescheduleNotesKeepVoices');
+    expect(seekStart).toBeGreaterThan(-1);
+    expect(seekEnd).toBeGreaterThan(seekStart);
+    const seek = engineSource.slice(seekStart, seekEnd);
+    expect(seek).toContain('captureLiveSeekAnchor(seconds, audioTime)');
+    expect(seek).toContain('this.transport.pause(audioTime)');
+    expect(seek).toContain('this.transport.start(audioTime)');
+    expect(seek).not.toMatch(/captureAndSyncTransportClock\(\)/);
+    expect(seek).not.toMatch(/this\.transport\.seconds(?!\s*=)/);
   });
 
   it('does not re-arm MIDI inside setBPM', () => {
