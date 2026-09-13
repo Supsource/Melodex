@@ -2,6 +2,7 @@ import type { MusicProject } from '../../common/types';
 import { applyMixToProject } from './applier';
 import { applyGenreSynthPack } from './genreInstruments';
 import { applyNeuralDrumRenderer } from '../neuralRender/drumStem';
+import { applyGenerationQualityGate } from './qualityGate';
 
 export function polishGeneratedProject(
   project: MusicProject,
@@ -13,6 +14,13 @@ export function polishGeneratedProject(
     (typeof project.metadata?.style === 'string' ? project.metadata.style : 'lofi');
   const packed = applyGenreSynthPack(project, g);
   const mixed = applyMixToProject(packed, { genre: g });
-  if (options.neuralDrums === false) return mixed;
-  return applyNeuralDrumRenderer(mixed);
+  const gated = applyGenerationQualityGate(mixed);
+  const result = options.neuralDrums === false ? gated : applyNeuralDrumRenderer(gated);
+  return {
+    ...result,
+    metadata: {
+      ...result.metadata,
+      polishApplied: true,
+    },
+  };
 }

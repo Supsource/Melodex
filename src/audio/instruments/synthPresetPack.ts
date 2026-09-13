@@ -272,13 +272,13 @@ export const SYNTH_PATCHES: Record<string, SynthPatch> = {
     voice: 'poly',
     oscillator: 'sine8',
     filterType: 'lowpass',
-    filterFreq: 1800,
-    filterQ: 0.7,
-    attack: 0.012,
-    decay: 0.45,
-    sustain: 0.35,
-    release: 0.5,
-    gain: 0.48
+    filterFreq: 1400,
+    filterQ: 0.55,
+    attack: 0.018,
+    decay: 0.42,
+    sustain: 0.28,
+    release: 0.45,
+    gain: 0.32
   },
   warmTapePad: {
     id: 'warmTapePad',
@@ -321,6 +321,34 @@ export const SYNTH_PATCHES: Record<string, SynthPatch> = {
     sustain: 0.55,
     release: 0.28,
     gain: 0.44
+  },
+  audialPad: {
+    id: 'audialPad',
+    name: 'Audial Pad',
+    voice: 'poly',
+    oscillator: 'fatsawtooth',
+    filterType: 'lowpass',
+    filterFreq: 1100,
+    filterQ: 0.4,
+    attack: 0.28,
+    decay: 0.32,
+    sustain: 0.86,
+    release: 1.35,
+    gain: 0.36
+  },
+  audialBass: {
+    id: 'audialBass',
+    name: 'Audial Bass',
+    voice: 'mono',
+    oscillator: 'sine',
+    filterType: 'lowpass',
+    filterFreq: 280,
+    filterQ: 0.7,
+    attack: 0.01,
+    decay: 0.16,
+    sustain: 0.88,
+    release: 0.24,
+    gain: 0.46
   }
 };
 
@@ -353,7 +381,20 @@ const ALIASES: Record<string, string> = {
   supersawpad: 'supersawPad',
   poplead: 'popLead',
   synthlead: 'popLead',
-  hoover: 'hooverLead'
+  hoover: 'hooverLead',
+  audialpad: 'audialPad',
+  audialbass: 'audialBass',
+  warmpad: 'audialPad',
+  tapepad: 'audialPad',
+  analogpad: 'audialPad',
+  padwarm: 'audialPad',
+  pad_warm: 'audialPad',
+  lofisubbass: 'audialBass',
+  warmtapebass: 'analogBass',
+  atmospad: 'audialPad',
+  vintagepad: 'audialPad',
+  lofibell: 'bellLead',
+  softlead: 'popLead'
 };
 
 function normalizeId(id: string): string {
@@ -380,6 +421,7 @@ export class PresetSynth implements PresetSynthInstrument {
   private voices = new Map<number, { synth: Tone.PolySynth | Tone.MonoSynth; gain: Tone.Gain; activeNotes: Set<number> }>();
   private masterGain: Tone.Gain;
   private filter: Tone.Filter;
+  private chorus: Tone.Chorus | undefined;
   private patch: SynthPatch;
 
   constructor(patch: SynthPatch) {
@@ -390,6 +432,16 @@ export class PresetSynth implements PresetSynthInstrument {
       Q: patch.filterQ
     });
     this.masterGain = new Tone.Gain(patch.gain).connect(this.filter);
+    const lushPad = patch.voice === 'poly' && patch.attack >= 0.2 && patch.filterFreq <= 1600;
+    if (lushPad) {
+      this.chorus = new Tone.Chorus({
+        frequency: 0.22,
+        delayTime: 3.2,
+        depth: 0.35,
+        wet: 0.3
+      }).start();
+      this.filter.connect(this.chorus);
+    }
   }
 
   private createVoice(): { synth: Tone.PolySynth | Tone.MonoSynth; gain: Tone.Gain; activeNotes: Set<number> } {
@@ -451,7 +503,7 @@ export class PresetSynth implements PresetSynthInstrument {
   }
 
   connectMixerOutput(dest: AudioNode): void {
-    bridgeSynthOutput(this.filter, dest);
+    bridgeSynthOutput(this.chorus ?? this.filter, dest);
   }
 
   dispose(): void {
@@ -462,6 +514,7 @@ export class PresetSynth implements PresetSynthInstrument {
     this.voices.clear();
     this.masterGain.dispose();
     this.filter.dispose();
+    this.chorus?.dispose();
   }
 }
 

@@ -9,6 +9,7 @@ export { ArrangementBrain, generateArrangementTimeline } from './arrangement-bra
 export { MotifEngine, generateMotifStructurePlan } from './motif-engine/MotifEngine';
 export { PerformanceBrain, humanizePerformance } from './performance-brain/PerformanceBrain';
 export { ProductionBrain, generateProductionPlan } from './production-brain/ProductionBrain';
+export { applyProductionElementsToSong, applyProductionAutomationToProject } from './production-brain/applyProductionPlan';
 export { GenerationConductor, runGenerationPipeline } from './conductor/GenerationConductor';
 export { buildFullSongHarmonicPlan, buildProgressionForSection, voiceChord, getChordAtBar, getSectionTensionAtBar } from './harmony/HarmonicArchitect';
 export { buildMotifSignature, generateSectionMotif, generateSectionPhrases, phrasesToNotes } from './melody/MelodyArchitect';
@@ -18,6 +19,7 @@ export { buildArrangementPlan, getActiveTracksForSection } from './arrangement/A
 export { generateTransitionNotes } from './transitions/TransitionEngine';
 export { applySectionHumanization } from './humanization/Microtiming';
 export { applyPerformancePlan, composePerformancePlan } from './performance/applyPerformancePlan';
+export { isElectronicAdjacentGenre, isChillElectronicGenre, prefersSustainedHarmony } from './taste/genreFamily';
 export { ensureCompositionBrains, structurePlanFromIntent } from './song-brain/ensureCompositionBrains';
 export { generateSong, generateSongFromIntent, buildMelodyForSection } from './generator/SongGenerator';
 export { generateBassLine, clampBassPitch, bassLineAllowedPitchesForBar, BASS_PITCH_MIN, BASS_PITCH_MAX } from './generator/BassLine';

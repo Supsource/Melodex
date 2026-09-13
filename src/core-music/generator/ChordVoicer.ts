@@ -1,5 +1,6 @@
 import type { SongIntent, SectionHarmonyPlan, PhraseNote } from '../types';
 import { deterministicUnit, deterministicRange, deterministicPick, deterministicInt } from '../prng';
+import { prefersSustainedHarmony } from '../taste/genreFamily';
 
 // ---------------------------------------------------------------------------
 // Chord voicing styles — musical variety in harmonic presentation
@@ -88,7 +89,10 @@ const GENRE_VOICING_STYLES: Record<string, Record<string, VoicingStyle[]>> = {
   },
 };
 
-function selectVoicingStyle(genre: string, sectionType: string, seed: string): VoicingStyle {
+function selectVoicingStyle(genre: string, sectionType: string, seed: string, mood?: string): VoicingStyle {
+  if (prefersSustainedHarmony(genre, mood) && sectionType !== 'drop') {
+    return 'sustained';
+  }
   const genreStyles = GENRE_VOICING_STYLES[genre] ?? GENRE_VOICING_STYLES.lofi!;
   const sectionStyles = genreStyles[sectionType] ?? genreStyles.verse ?? ['block'];
   return deterministicPick(`${seed}:voicing-style`, sectionStyles);
@@ -376,14 +380,13 @@ export function generateChordVoicing(
   options?: ChordVoicingOptions,
 ): PhraseNote[] {
   const notes: PhraseNote[] = [];
+  if (options?.matchGesture && options.matchGesture.events.length > 0) {
+    return generateMatchGestureVoicing(bars, Math.max(sectionEnergy, 0.2), harmonicPlan, octave, seed, options);
+  }
   if (sectionEnergy < 0.15) return notes;
 
-  if (options?.matchGesture && options.matchGesture.events.length > 0) {
-    return generateMatchGestureVoicing(bars, sectionEnergy, harmonicPlan, octave, seed, options);
-  }
-
   const sectionType = intent.sections.find(s => s.id === harmonicPlan.sectionId)?.type ?? 'verse';
-  const voicingStyle = options?.voicingStyle ?? selectVoicingStyle(intent.genre, sectionType, `${seed}:style`);
+  const voicingStyle = options?.voicingStyle ?? selectVoicingStyle(intent.genre, sectionType, `${seed}:style`, intent.mood);
   const velocityScale = options?.velocityScale ?? 1;
 
   let prevPitches: number[] | null = null;

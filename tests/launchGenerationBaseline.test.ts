@@ -77,7 +77,7 @@ describe('launch generation baseline', () => {
     expect(response.actions.map((action) => action.type)).toEqual(['create_song']);
   });
 
-  it('remaps shaker drums and synth-as-chords onto GM/SoundFont roles', () => {
+  it('remaps shaker drums onto a kit and keeps synth chords as synths', () => {
     const drums = remapLaunchOrchestrationTrack({
       role: 'drums',
       name: 'Shaker Percussion',
@@ -93,8 +93,8 @@ describe('launch generation baseline', () => {
       trackType: 'synth',
       instrumentId: 'synth_analog',
     });
-    expect(chords.trackType).toBe('piano');
-    expect(chords.instrumentId).toBe('rhodes');
+    expect(chords.trackType).toBe('synth');
+    expect(chords.instrumentId).toBe('synth_analog');
   });
 
   it('does not call Tansen for production create_song', async () => {
@@ -166,11 +166,11 @@ describe('launch generation baseline', () => {
     expect(arrangementBars).toBeGreaterThanOrEqual(TOTAL_BARS);
     expect(project.metadata.generationSource).toBe('core-music');
     expect(project.metadata.launchBaseline).toBe(true);
-    expect(project.metadata.polishApplied).toBe(false);
-    expect(project.metadata.performanceBrainApplied).toBe(false);
+    expect(project.metadata.polishApplied).toBe(true);
+    expect(project.metadata.performanceBrainApplied).toBe(true);
     expect(project.metadata.arrangementTimelineApplied).toBe(false);
     expect(project.tracks.some((track) => track.muted)).toBe(false);
-    expect(project.tracks.some((track) => (track.rendererId ?? '').startsWith('sampled:'))).toBe(false);
+    expect(project.tracks.some((track) => (track.rendererId ?? '').startsWith('sampled:'))).toBe(true);
 
     const drums = project.tracks.find((track) => track.type === 'drums' || track.role === 'drums');
     const bass = project.tracks.find((track) => track.type === 'bass' || track.role === 'bass');

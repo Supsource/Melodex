@@ -448,8 +448,11 @@ export function generateHihatPattern(bars: number, energy: number, genre: string
   const patterns = GENRE_HIHAT_PATTERNS[genre] ?? GENRE_HIHAT_PATTERNS.lofi!;
   const hits: { startBeat: number; velocity: number; voice: DrumVoice }[] = [];
 
-  // Higher energy = denser hi-hat pattern
-  const patternIdx = energy > 0.7 ? 0 : Math.min(patterns.length - 1, deterministicInt(`${seed}:hat-idx`, 0, patterns.length - 1));
+  // Chill kits stay on the sparse pattern even when chorus energy is high.
+  const chillHats = genre === 'lofi' || genre === 'ambient';
+  const patternIdx = chillHats
+    ? Math.min(patterns.length - 1, 1)
+    : energy > 0.7 ? 0 : Math.min(patterns.length - 1, deterministicInt(`${seed}:hat-idx`, 0, patterns.length - 1));
   const pattern = patterns[patternIdx] ?? patterns[0]!;
 
   for (let bar = 0; bar < bars; bar++) {

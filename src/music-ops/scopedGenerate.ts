@@ -80,6 +80,15 @@ export function bassGenreFromProject(project: MusicProject): string {
   return typeof style === 'string' && style.length > 0 ? style : 'lofi';
 }
 
+export function bassMoodFromProject(project: MusicProject): string {
+  const mood = project.metadata?.mood;
+  return typeof mood === 'string' && mood.length > 0 ? mood : 'chill';
+}
+
+export function bassIntentFromProject(project: MusicProject): { genre: string; mood: string } {
+  return { genre: bassGenreFromProject(project), mood: bassMoodFromProject(project) };
+}
+
 export function phraseNotesToClipEvents(
   phrases: Array<{ pitch: number; startBeat: number; duration: number; velocity: number }>,
   clipStartBar: number,
@@ -121,7 +130,7 @@ function generateBassGroove(
     bars,
     bassEnergyForMutation(mutation),
     harmonicPlan,
-    { genre: bassGenreFromProject(project) },
+    bassIntentFromProject(project),
     bassPatternSeed(project.id, mutation.trackId, mutation.barRange)
   );
   return phraseNotesToClipEvents(phrases, clipStartBar, mutation.barRange.startBar, beats, ticksPerBeat);

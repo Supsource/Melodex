@@ -25,16 +25,22 @@ import { deterministicInt } from '../core-music/prng';
 import { getTrackClips, setTrackClips } from '../common/tracks';
 
 function finishGeneratedProject(project: MusicProject, style: string): MusicProject {
+  const polished = polishGeneratedProject(project, style, {
+    neuralDrums: !LAUNCH_GENERATION_BASELINE,
+  });
+  const stamped = {
+    ...polished,
+    metadata: {
+      ...polished.metadata,
+      generationSource: polished.metadata?.generationSource ?? 'core-music',
+      polishApplied: true,
+      performanceBrainApplied: true,
+    },
+  };
   if (LAUNCH_GENERATION_BASELINE) {
-    return finalizeLaunchGeneration({
-      ...project,
-      metadata: {
-        ...project.metadata,
-        generationSource: project.metadata?.generationSource ?? 'core-music',
-      },
-    });
+    return finalizeLaunchGeneration(stamped);
   }
-  return polishGeneratedProject(project, style, { neuralDrums: true });
+  return stamped;
 }
 
 export interface GenerateMidiOptions {
@@ -221,9 +227,13 @@ function preserveExistingMixer(source: MusicProject, next: MusicProject): MusicP
     tracks: next.tracks.map((track) => {
       const existing = prior.get(track.id);
       if (!existing) return track;
+      const hasUserMix =
+        (existing.insertFx?.length ?? 0) > 0
+        || (existing.sends?.length ?? 0) > 0
+        || Boolean(existing.effects);
       return {
         ...track,
-        volume: existing.volume,
+        volume: hasUserMix ? existing.volume : track.volume,
         pan: existing.pan,
         muted: existing.muted,
         solo: existing.solo,

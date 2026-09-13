@@ -52,9 +52,9 @@ export function stampLaunchGenerationMetadata(project: MusicProject): MusicProje
       ...project.metadata,
       generationSource: project.metadata?.generationSource ?? 'core-music',
       launchBaseline: true,
-      polishApplied: false,
-      performanceBrainApplied: false,
-      arrangementTimelineApplied: false,
+      polishApplied: project.metadata?.polishApplied === true,
+      performanceBrainApplied: project.metadata?.performanceBrainApplied === true,
+      arrangementTimelineApplied: project.metadata?.arrangementTimelineApplied === true,
     },
   };
 }
@@ -62,7 +62,7 @@ export function stampLaunchGenerationMetadata(project: MusicProject): MusicProje
 export function finalizeLaunchGeneration(project: MusicProject): MusicProject {
   if (!LAUNCH_GENERATION_BASELINE) return project;
   const next = stampLaunchGenerationMetadata(
-    dropEmptyLaunchTracks(unmuteGeneratedTracks(stripSampledRendererIds(project))),
+    dropEmptyLaunchTracks(unmuteGeneratedTracks(project)),
   );
   logLaunchProject('generated', next);
   return next;
@@ -99,7 +99,7 @@ export interface LaunchOrchestrationTrack {
   activeIn?: string[];
 }
 
-/** Coerce orchestration onto GM/SoundFont roles that core-music can actually fill. */
+/** Coerce orchestration onto roles the generator can fill. Keep synth pads as synths. */
 export function remapLaunchOrchestrationTrack<T extends LaunchOrchestrationTrack>(track: T): T {
   if (!LAUNCH_GENERATION_BASELINE) return track;
   const blob = `${track.instrumentId} ${track.name}`.toLowerCase();
@@ -117,21 +117,6 @@ export function remapLaunchOrchestrationTrack<T extends LaunchOrchestrationTrack
     };
   }
 
-  if (
-    next.role === 'harmonicFoundation'
-    && next.trackType !== 'piano'
-    && next.trackType !== 'electric_piano'
-    && next.trackType !== 'organ'
-    && next.trackType !== 'guitar'
-  ) {
-    next = {
-      ...next,
-      trackType: 'piano',
-      instrumentId: 'rhodes',
-      name: /synth|pad|analog|cloud/i.test(next.name) ? 'Chords' : next.name,
-    };
-  }
-
   if (next.trackType === 'electric_piano') {
     next = { ...next, trackType: 'piano', instrumentId: next.instrumentId || 'rhodes' };
   }
@@ -139,9 +124,8 @@ export function remapLaunchOrchestrationTrack<T extends LaunchOrchestrationTrack
   if (next.role === 'lead' || next.role === 'melody') {
     next = {
       ...next,
-      trackType: 'lead',
+      trackType: next.trackType === 'drums' || next.trackType === 'percussion' ? 'lead' : next.trackType,
       isPrimaryMelody: true,
-      instrumentId: next.instrumentId && !/shaker|drum|bass/i.test(next.instrumentId) ? next.instrumentId : 'lofiBell',
     };
   }
 

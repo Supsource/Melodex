@@ -1020,11 +1020,27 @@ function ensureLaunchCoreTracks(
     add('piano', 'Chords', 'rhodes', 'harmony');
   }
   if (!project.tracks.some((track) => (
-    track.role === 'lead'
-    ||     track.role === 'melody'
-    || track.type === 'lead'
-    || track.isPrimaryMelody
+    track.role === 'texture'
+    || track.type === 'pads'
+    || track.type === 'ambient'
+    || track.type === 'ambient_pad'
   ))) {
+    add('pads', 'Warm Pad', 'warmPad', 'texture');
+  }
+  const plan = project.metadata?.musicPlan;
+  const planTracks = plan && typeof plan === 'object' && Array.isArray((plan as { tracks?: unknown }).tracks)
+    ? (plan as { tracks: Array<{ type?: string }> }).tracks
+    : [];
+  const planWantsMelody = planTracks.some((track) => track.type === 'melody' || track.type === 'lead');
+  if (
+    planWantsMelody
+    && !project.tracks.some((track) => (
+      track.role === 'lead'
+      || track.role === 'melody'
+      || track.type === 'lead'
+      || track.isPrimaryMelody
+    ))
+  ) {
     add('lead', 'Melody', 'lofiBell', 'lead', { isPrimaryMelody: true });
   }
 }

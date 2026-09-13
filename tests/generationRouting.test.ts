@@ -133,7 +133,10 @@ describe('isExplicitNewSongGenerationPrompt', () => {
       'create a new song',
       'new beat',
       'generate cinematic music beat',
-      'generate lofi beat'
+      'generate lofi beat',
+      'generate a rock melody',
+      'generate a guitar lead',
+      'generate rock'
     ]) {
       expect(isExplicitNewSongGenerationPrompt(prompt), prompt).toBe(true);
     }
@@ -160,6 +163,12 @@ describe('empty-project Copilot skip guard', () => {
   it('skips Copilot for article-less generate prompts on an empty project', () => {
     expect(shouldRunEmptyProjectCopilotTools(0, 'generate cinematic music beat')).toBe(false);
     expect(shouldRunEmptyProjectCopilotTools(0, 'generate lofi beat')).toBe(false);
+  });
+
+  it('skips Copilot for generate a rock melody on an empty project', () => {
+    expect(isEmptyProjectCreateSongPrompt('generate a rock melody')).toBe(true);
+    expect(shouldRunEmptyProjectCopilotTools(0, 'generate a rock melody')).toBe(false);
+    expect(emptyCreateSongToolsAreUnhandled('generate a rock melody', 0, false)).toBe(true);
   });
 
   it('still uses Copilot for empty-project non-generation prompts', () => {
@@ -298,7 +307,11 @@ describe('empty-project create_song contract is genre-agnostic', () => {
   ];
 
   it('retries the same way for lofi and rock generate prompts', () => {
-    for (const prompt of ['generate a chill lofi beat', 'generate a rock beat']) {
+    for (const prompt of [
+      'generate a chill lofi beat',
+      'generate a rock beat',
+      'generate a rock melody'
+    ]) {
       expect(isEmptyProjectCreateSongPrompt(prompt), prompt).toBe(true);
       expect(shouldRetryEmptyProjectCreateSongPlan(prompt, 0, addInstruments), prompt).toBe(true);
       expect(shouldRetryEmptyProjectCreateSongPlan(prompt, 1, addInstruments), prompt).toBe(false);

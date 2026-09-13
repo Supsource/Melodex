@@ -8,3 +8,4 @@ export {
 } from './applier';
 export { applyGenreSynthPack } from './genreInstruments';
 export { polishGeneratedProject } from './polish';
+export { applyGenerationQualityGate } from './qualityGate';

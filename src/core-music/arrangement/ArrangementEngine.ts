@@ -54,10 +54,8 @@ const ACTIVATION_RULES: ActivationRule[] = [
   },
   {
     role: 'bass',
-    activeSections: ['verse', 'pre_chorus', 'chorus', 'drop', 'build', 'bridge'],
+    activeSections: ['intro', 'verse', 'pre_chorus', 'chorus', 'drop', 'build', 'bridge', 'outro'],
     conditionalSections: [
-      { type: 'intro', minEnergy: 0.25 },
-      { type: 'outro', minEnergy: 0.2 },
       { type: 'break', minEnergy: 0.3 },
       { type: 'interlude', minEnergy: 0.25 },
     ],
@@ -65,9 +63,8 @@ const ACTIVATION_RULES: ActivationRule[] = [
   },
   {
     role: 'harmony',
-    activeSections: ['verse', 'pre_chorus', 'chorus', 'bridge', 'drop', 'interlude', 'outro'],
+    activeSections: ['intro', 'verse', 'pre_chorus', 'chorus', 'bridge', 'drop', 'interlude', 'outro'],
     conditionalSections: [
-      { type: 'intro', minEnergy: 0.15 },
       { type: 'build', minEnergy: 0.4 },
       { type: 'break', minEnergy: 0.2 },
     ],
@@ -197,24 +194,8 @@ export function buildArrangementPlan(intent: SongIntent, seed: string): Arrangem
     ...(role.activeIn && role.activeIn.length > 0 ? { explicitActiveIn: [...role.activeIn] } : {}),
   }));
 
-  if (LAUNCH_GENERATION_BASELINE) {
-    const sectionTrackMap: Record<string, TrackConfig[]> = {};
-    for (const section of intent.sections) {
-      for (const track of tracks) {
-        if (track.explicitActiveIn && track.explicitActiveIn.length > 0) {
-          if (isTrackActiveInSection(track, section, `${seed}:act-${track.id}`)) {
-            track.activeInSections.push(section.id);
-          }
-        } else {
-          track.activeInSections.push(section.id);
-        }
-      }
-      sectionTrackMap[section.id] = tracks.filter((track) => track.activeInSections.includes(section.id));
-    }
-    return { tracks, sectionTrackMap };
-  }
-
-  // Determine activation for each track in each section
+  // Light Audial-style arc even under launch baseline: intro bed, chorus lift,
+  // breakdown subtraction. Full arrangementTimeline stays opt-in.
   for (const section of intent.sections) {
     for (const track of tracks) {
       if (isTrackActiveInSection(track, section, `${seed}:act-${track.id}`)) {
@@ -223,21 +204,17 @@ export function buildArrangementPlan(intent: SongIntent, seed: string): Arrangem
     }
   }
 
-  // Apply progressive layering rules
   applyProgressiveLayering(tracks, intent.sections, seed);
 
-  // Build section -> track map
   const sectionTrackMap: Record<string, TrackConfig[]> = {};
   for (const section of intent.sections) {
-    sectionTrackMap[section.id] = tracks.filter(t => t.activeInSections.includes(section.id));
+    sectionTrackMap[section.id] = tracks.filter((t) => t.activeInSections.includes(section.id));
   }
 
-  // Ensure minimum instrumentation: at least one track in every section
   for (const section of intent.sections) {
     const activeTracks = sectionTrackMap[section.id] ?? [];
     if (activeTracks.length === 0) {
-      // Activate texture as minimum
-      const textureTrack = tracks.find(t => t.role === 'texture');
+      const textureTrack = tracks.find((t) => t.role === 'texture') ?? tracks.find((t) => t.role === 'harmony');
       if (textureTrack) {
         textureTrack.activeInSections.push(section.id);
         sectionTrackMap[section.id] = [textureTrack];
