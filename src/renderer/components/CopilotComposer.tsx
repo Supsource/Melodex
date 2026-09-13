@@ -1,36 +1,16 @@
-import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
-import { ArrowUp, ChevronDown } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { ArrowUp } from 'lucide-react';
 
 import { parseMusicalDragPayload, promptAttachmentFromDrag } from '@common/musicalContext';
 import { MusicalAttachmentChip } from '@/components/copilot/MusicalAttachmentChip';
 import { useAppStore } from '@/hooks/useAppStore';
 import { useMusicalDragStore } from '@/hooks/useMusicalDragStore';
 
-type ComposerMode = 'agent' | 'ask';
-type ComposerSpeed = 'auto' | 'fast' | 'medium';
-
-const MODE_STORAGE_KEY = 'melodex-studio.copilot.composer-mode.v1';
-const SPEED_STORAGE_KEY = 'melodex-studio.copilot.composer-speed.v1';
 const HEIGHT_STORAGE_KEY = 'melodex-studio.copilot.composer-height.v1';
 const HEIGHT_MIN = 72;
 const HEIGHT_MAX = 320;
 const HEIGHT_DEFAULT = 96;
 const PLACEHOLDER = 'Plan, produce @ for context';
-
-function readStored<T extends string>(key: string, fallback: T, allowed: readonly T[]): T {
-  if (typeof window === 'undefined') {
-    return fallback;
-  }
-  try {
-    const raw = window.localStorage.getItem(key);
-    if (raw && (allowed as readonly string[]).includes(raw)) {
-      return raw as T;
-    }
-  } catch {
-    /* ignore */
-  }
-  return fallback;
-}
 
 function persist(key: string, value: string): void {
   try {
@@ -76,22 +56,10 @@ export function CopilotComposer({
   const heightDragRef = useRef<{ startY: number; startHeight: number } | null>(null);
   const [focused, setFocused] = useState(false);
   const [composerHeight, setComposerHeight] = useState(readComposerHeight);
-  const [modeOpen, setModeOpen] = useState(false);
-  const [speedOpen, setSpeedOpen] = useState(false);
-  const [plannerOpen, setPlannerOpen] = useState(false);
-  const [mode, setMode] = useState<ComposerMode>(() =>
-    readStored(MODE_STORAGE_KEY, 'agent', ['agent', 'ask'] as const)
-  );
-  const [speed, setSpeed] = useState<ComposerSpeed>(() =>
-    readStored(SPEED_STORAGE_KEY, 'medium', ['auto', 'fast', 'medium'] as const)
-  );
   const [dropActive, setDropActive] = useState(false);
   const musicalAttachments = useAppStore((s) => s.musicalAttachments);
   const addMusicalAttachment = useAppStore((s) => s.addMusicalAttachment);
   const removeMusicalAttachment = useAppStore((s) => s.removeMusicalAttachment);
-  const plannerStatus = useAppStore((s) => s.plannerStatus);
-  const plannerProvider = useAppStore((s) => s.userPreferences.plannerProvider);
-  const patchUserPreferences = useAppStore((s) => s.patchUserPreferences);
   const dragPayload = useMusicalDragStore((s) => s.payload);
 
   const canSend = draft.trim().length > 0 && !isBusy;
@@ -107,16 +75,6 @@ export function CopilotComposer({
     const next = Math.min(composerHeight - 48, Math.max(fieldMin, el.scrollHeight));
     el.style.height = `${next}px`;
   }, [draft, composerHeight]);
-
-  useEffect(() => {
-    const close = () => {
-      setModeOpen(false);
-      setSpeedOpen(false);
-      setPlannerOpen(false);
-    };
-    window.addEventListener('click', close);
-    return () => window.removeEventListener('click', close);
-  }, []);
 
   return (
     <div className="px-3 pb-3 pt-0">
@@ -222,79 +180,7 @@ export function CopilotComposer({
           style={{ minHeight: Math.max(32, composerHeight - 52) }}
         />
 
-        <div className="mt-1.5 flex h-7 items-center justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-0.5">
-            <ComposerMenu
-              open={modeOpen}
-              leading={
-                mode === 'agent' ? (
-                  <span className="mr-0.5 size-2 rounded-none bg-white/70" />
-                ) : null
-              }
-              label={mode === 'agent' ? 'Agent' : 'Ask'}
-              onToggle={(e) => {
-                e.stopPropagation();
-                setModeOpen((v) => !v);
-                setSpeedOpen(false);
-              }}
-              items={[
-                { id: 'agent', label: 'Agent' },
-                { id: 'ask', label: 'Ask' }
-              ]}
-              selected={mode}
-              onSelect={(id) => {
-                const next = id as ComposerMode;
-                setMode(next);
-                persist(MODE_STORAGE_KEY, next);
-                setModeOpen(false);
-              }}
-            />
-            <ComposerMenu
-              open={speedOpen}
-              label={speed === 'auto' ? 'Auto' : speed === 'fast' ? 'Fast' : 'Medium'}
-              onToggle={(e) => {
-                e.stopPropagation();
-                setSpeedOpen((v) => !v);
-                setModeOpen(false);
-                setPlannerOpen(false);
-              }}
-              items={[
-                { id: 'auto', label: 'Auto' },
-                { id: 'fast', label: 'Fast' },
-                { id: 'medium', label: 'Medium' }
-              ]}
-              selected={speed}
-              onSelect={(id) => {
-                const next = id as ComposerSpeed;
-                setSpeed(next);
-                persist(SPEED_STORAGE_KEY, next);
-                setSpeedOpen(false);
-              }}
-            />
-            <ComposerMenu
-              open={plannerOpen}
-              label={plannerProvider === 'gemini' ? 'Gemini' : plannerProvider === 'openai' ? 'GPT' : 'Claude'}
-              onToggle={(e) => {
-                e.stopPropagation();
-                setPlannerOpen((v) => !v);
-                setModeOpen(false);
-                setSpeedOpen(false);
-              }}
-              items={[
-                { id: 'gemini', label: plannerStatus.gemini ? 'Gemini' : 'Gemini (no key)', disabled: !plannerStatus.gemini },
-                { id: 'openai', label: plannerStatus.openai ? 'GPT' : 'GPT (no key)', disabled: !plannerStatus.openai },
-                { id: 'anthropic', label: plannerStatus.anthropic ? 'Claude' : 'Claude (no key)', disabled: !plannerStatus.anthropic }
-              ]}
-              selected={plannerProvider}
-              onSelect={(id) => {
-                void patchUserPreferences({
-                  plannerProvider: id as 'gemini' | 'openai' | 'anthropic'
-                });
-                setPlannerOpen(false);
-              }}
-            />
-          </div>
-
+        <div className="mt-1.5 flex h-7 items-center justify-end">
           <button
             type="button"
             disabled={!canSend}
@@ -308,64 +194,6 @@ export function CopilotComposer({
           </button>
         </div>
       </div>
-    </div>
-  );
-}
-
-function ComposerMenu({
-  open,
-  label,
-  leading,
-  items,
-  selected,
-  onToggle,
-  onSelect
-}: {
-  open: boolean;
-  label: string;
-  leading?: ReactNode;
-  items: Array<{ id: string; label: string; disabled?: boolean }>;
-  selected: string;
-  onToggle: (e: MouseEvent) => void;
-  onSelect: (id: string) => void;
-}) {
-  return (
-    <div className="relative">
-      <button
-        type="button"
-        onClick={onToggle}
-        className="flex h-7 items-center gap-0.5 rounded-none px-2 text-[12px] text-white/70 hover:bg-white/[0.06]"
-      >
-        {leading}
-        {label}
-        <ChevronDown className="size-3 opacity-60" />
-      </button>
-      {open ? (
-        <div
-          className="absolute bottom-8 left-0 z-20 min-w-[108px] rounded-none border border-white/10 bg-[#161618] py-1"
-          onClick={(e) => e.stopPropagation()}
-        >
-          {items.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              className={`flex w-full px-3 py-1.5 text-left text-[12px] ${
-                item.disabled
-                  ? 'cursor-not-allowed text-white/30'
-                  : selected === item.id
-                    ? 'text-white'
-                    : 'text-white/65 hover:bg-white/[0.06] hover:text-white/90'
-              }`}
-              disabled={item.disabled}
-              onClick={() => {
-                if (!item.disabled) onSelect(item.id);
-              }}
-            >
-              {item.label}
-            </button>
-          ))}
-        </div>
-      ) : null}
     </div>
   );
 }
