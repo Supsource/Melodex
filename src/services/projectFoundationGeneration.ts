@@ -35,6 +35,10 @@ import type {
   BuildProducerBrainReportInput,
   ProducerBrainReport,
 } from '../melodex-ai/producer-brain-report';
+import {
+  LAUNCH_BASELINE_SKIP_TANSEN,
+  LAUNCH_GENERATION_BASELINE,
+} from './launchGenerationBaseline';
 
 export type ProjectFoundationIpcFn = (
   request: ProjectFoundationGenerateRequest,
@@ -77,9 +81,23 @@ export async function generateFromProductionPlan(
   options: {
     checkpoint?: string | null;
     generate?: ProjectFoundationIpcFn;
+    /** Test-only: run Tansen/PFM even while the launch baseline skips it. */
+    allowTansen?: boolean;
   } = {},
 ): Promise<GenerateFromProductionPlanResult> {
   logProducerBrain(['Loading Producer Brain...']);
+
+  if (LAUNCH_GENERATION_BASELINE && options.allowTansen !== true) {
+    logProducerBrain([
+      'Launch baseline: skipping Tansen (16-bar idea cannot satisfy full-song coverage). Using core-music.',
+    ]);
+    return {
+      source: 'fallback',
+      project: null,
+      productionPlan: plan,
+      fallbackReason: LAUNCH_BASELINE_SKIP_TANSEN,
+    };
+  }
 
   const generate = options.generate;
   if (!generate) {
@@ -173,7 +191,9 @@ export async function generateFromProductionPlan(
     noAudio: true,
     noLyrics: true,
   };
-  project = polishGeneratedProject(project, plan.genre, { neuralDrums: true });
+  if (!LAUNCH_GENERATION_BASELINE) {
+    project = polishGeneratedProject(project, plan.genre, { neuralDrums: true });
+  }
 
   const validation = validateGeneratedProject(project, {
     expectedBars: ideaBarsFromStructure(
@@ -321,6 +341,7 @@ export async function tryGenerateSongViaPfm(
     planner?: ProductionPlanPlannerMeta;
     generate?: ProjectFoundationIpcFn;
     checkpoint?: string | null;
+    allowTansen?: boolean;
   } = {},
 ): Promise<GenerateFromProductionPlanResult> {
   const plan = buildProductionPlanFromCreateSong(
@@ -331,5 +352,6 @@ export async function tryGenerateSongViaPfm(
   return generateFromProductionPlan(plan, {
     ...(options.checkpoint !== undefined ? { checkpoint: options.checkpoint } : {}),
     ...(options.generate ? { generate: options.generate } : {}),
+    ...(options.allowTansen !== undefined ? { allowTansen: options.allowTansen } : {}),
   });
 }
