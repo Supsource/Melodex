@@ -12,6 +12,8 @@ import { cloneProject } from './notes';
 import { normalizePlannerChanges } from './normalizePlannerChanges';
 import { ensureFixNoteRewrite } from './ensureFixNoteRewrite';
 import { ensureClipResize } from './ensureClipResize';
+import { ensureAttachedClipReplace, ensureDrumKitSwap } from './ensureTrackReplace';
+import type { ResolvedMusicalAttachment } from '../common/musicalContext';
 import { currentUserRequestText, inferSectionTypeFromPrompt, unionConstraints, parseBarRangeFromPrompt, sectionBarRange } from './scope';
 import { getClipLength, getClipStartBar } from '../common/project';
 import { getTrackClips } from '../common/tracks';
@@ -202,13 +204,23 @@ export function hasMeasuredMusicalChange(
 export function previewMusicalEdit(
   project: MusicProject,
   proposal: MusicalEditProposal,
-  requestText?: string
+  requestText?: string,
+  attachments?: readonly ResolvedMusicalAttachment[]
 ): EditPreview {
-  const normalized = ensureClipResize(
-    ensureFixNoteRewrite(
-      normalizePlannerChanges(proposal),
+  const normalized = ensureDrumKitSwap(
+    ensureAttachedClipReplace(
+      ensureClipResize(
+        ensureFixNoteRewrite(
+          normalizePlannerChanges(proposal),
+          project,
+          requestText ?? ''
+        ),
+        project,
+        requestText ?? ''
+      ),
       project,
-      requestText ?? ''
+      requestText ?? '',
+      attachments ?? []
     ),
     project,
     requestText ?? ''
