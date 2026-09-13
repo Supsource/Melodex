@@ -1,3 +1,4 @@
+import { isChillElectronicGenre } from '../taste/genreFamily';
 import type { SongDNA } from '../types/songDNA';
 import type { SongStructurePlan, PlannedSection } from '../types/structurePlan';
 import type { HookSet } from '../types/hook';
@@ -85,6 +86,7 @@ export class RhythmBrain {
   ): SectionGroovePlan {
     const energyNorm = sec.energyTarget / 100;
     const type = sec.type;
+    const chill = isChillElectronicGenre(genre);
 
     let drumPattern: DrumPatternDNA;
     let syncopation = 0.4;
@@ -97,32 +99,52 @@ export class RhythmBrain {
         snareHits: [4, 12],
         hihatPositions: [0, 4, 8, 12],
         openhatPositions: [14],
-        ghostNotePositions: [3, 7],
+        ghostNotePositions: chill ? [7] : [3, 7],
       };
       syncopation = 0.35;
       evolution = 'Verse groove: Laid-back sparse 8th-note hi-hats with syncopated kick foundation';
     } else if (type === 'pre_chorus' || type === 'build') {
-      drumPattern = {
-        kickHits: [0, 4, 8, 12],
-        snareHits: [4, 12],
-        hihatPositions: [0, 2, 4, 6, 8, 10, 12, 14],
-        openhatPositions: [6, 14],
-        ghostNotePositions: [3, 7, 11, 15],
-      };
-      syncopation = 0.55;
-      evolution = 'Pre-Chorus / Build groove: Accelerated 16th-note hi-hats building tension toward chorus';
-      subdivision = '16th';
+      drumPattern = chill
+        ? {
+          kickHits: [0, 6, 10],
+          snareHits: [4, 12],
+          hihatPositions: [0, 4, 8, 12],
+          openhatPositions: [14],
+          ghostNotePositions: [7],
+        }
+        : {
+          kickHits: [0, 4, 8, 12],
+          snareHits: [4, 12],
+          hihatPositions: [0, 2, 4, 6, 8, 10, 12, 14],
+          openhatPositions: [6, 14],
+          ghostNotePositions: [3, 7, 11, 15],
+        };
+      syncopation = chill ? 0.4 : 0.55;
+      evolution = chill
+        ? 'Pre-Chorus groove: Keep the bed, lift velocity — do not flood 16th hats'
+        : 'Pre-Chorus / Build groove: Accelerated 16th-note hi-hats building tension toward chorus';
+      if (!chill) subdivision = '16th';
     } else if (type === 'chorus' || type === 'drop') {
-      drumPattern = {
-        kickHits: [0, 4, 8, 12, 14],
-        snareHits: [4, 12],
-        hihatPositions: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
-        openhatPositions: [2, 6, 10, 14],
-        ghostNotePositions: [3, 7, 11, 15],
-      };
-      syncopation = 0.75;
-      evolution = 'Chorus / Drop groove: Driving full-energy 16th-note groove with open hi-hat accents';
-      subdivision = '16th';
+      drumPattern = chill
+        ? {
+          kickHits: [0, 6, 10],
+          snareHits: [4, 12],
+          hihatPositions: [0, 4, 8, 12],
+          openhatPositions: [14],
+          ghostNotePositions: [7],
+        }
+        : {
+          kickHits: [0, 4, 8, 12, 14],
+          snareHits: [4, 12],
+          hihatPositions: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
+          openhatPositions: [2, 6, 10, 14],
+          ghostNotePositions: [3, 7, 11, 15],
+        };
+      syncopation = chill ? 0.42 : 0.75;
+      evolution = chill
+        ? 'Chorus groove: Same kick/snare grid, slightly fuller hats — supporting, not dominating'
+        : 'Chorus / Drop groove: Driving full-energy 16th-note groove with open hi-hat accents';
+      if (!chill) subdivision = '16th';
     } else if (type === 'bridge' || type === 'break') {
       drumPattern = {
         kickHits: [0, 10],
