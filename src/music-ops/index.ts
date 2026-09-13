@@ -9,6 +9,12 @@ export { mergeProposalConstraints, mergeUiSelectionIntoProposal, previewMusicalE
 export { fingerprintProject } from './fingerprint';
 export { ensureFixNoteRewrite, isFixLikeRequest } from './ensureFixNoteRewrite';
 export { ensureClipResize, isClipExtendRequest } from './ensureClipResize';
+export {
+  ensureAttachedClipReplace,
+  ensureDrumKitSwap,
+  promptWantsAttachedClipReplace,
+  promptWantsDrumKitSwap
+} from './ensureTrackReplace';
 export { deriveAffectedRegions } from './affected';
 export { buildProposalCardSummary, describeExecutedMutation } from './proposalSummary';
 export {

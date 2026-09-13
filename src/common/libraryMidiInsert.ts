@@ -210,18 +210,48 @@ export function insertLibraryMidiClip(project: MusicProject, input: InsertLibrar
   }
 
   const clips = [...(targetTrack.midiData?.clips ?? [])].sort((left, right) => left.startBar - right.startBar);
-  const overlaps = clips.some(
-    (clip) => input.barStart >= clip.startBar && input.barStart < clip.startBar + clip.lengthBars
-  );
-  if (overlaps) {
-    return project;
-  }
-
-  const clipLength = libraryClipLengthAtBar(project, input.trackId, input.barStart, input.clip.bars);
   const isDrums =
     isDrumLibraryCategory(input.clip.category) ||
     targetTrack.type === 'drums' ||
     targetTrack.type === 'percussion';
+
+  const overlapping = clips.filter(
+    (clip) => input.barStart >= clip.startBar && input.barStart < clip.startBar + clip.lengthBars
+  );
+  if (overlapping.length > 0) {
+    const nextClips = clips.map((clip) => {
+      if (!overlapping.some((row) => row.id === clip.id)) {
+        return clip;
+      }
+      return {
+        ...clip,
+        pattern: input.clip.id,
+        name: input.clip.name,
+        notes: tileLibraryNotes(
+          transposeNotesForProject(input.notes, input.clip.key, project.key, isDrums),
+          Math.max(1, input.clip.bars),
+          Math.max(1, clip.lengthBars)
+        ),
+        updatedAt: new Date().toISOString()
+      };
+    });
+    return {
+      ...project,
+      tracks: project.tracks.map((track) =>
+        track.id !== input.trackId
+          ? track
+          : {
+              ...track,
+              midiData: {
+                ...(track.midiData ?? { clips: [], template: 'lofi' }),
+                clips: nextClips
+              }
+            }
+      )
+    };
+  }
+
+  const clipLength = libraryClipLengthAtBar(project, input.trackId, input.barStart, input.clip.bars);
 
   const newClip: MidiClip = {
     id: crypto.randomUUID(),

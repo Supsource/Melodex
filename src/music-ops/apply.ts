@@ -1,3 +1,4 @@
+import { applyTrackInstrumentSelection, isAudioInstrumentId } from '../common/audio';
 import { getClipLength, getClipStartBar } from '../common/project';
 import { getTrackClips, setTrackClips } from '../common/tracks';
 import { resolveClipNotes } from '../common/patterns';
@@ -234,8 +235,14 @@ function applyOne(project: MusicProject, mutation: MusicalMutation): MusicProjec
           if (track.id !== mutation.trackId) {
             return track;
           }
-          const next: Track = { ...track };
           const instrumentId = mutation.instrumentId;
+          if (typeof instrumentId === 'string' && isAudioInstrumentId(instrumentId)) {
+            const selected = applyTrackInstrumentSelection(track, instrumentId);
+            return typeof mutation.gmProgram === 'number'
+              ? { ...selected, gmProgram: mutation.gmProgram }
+              : selected;
+          }
+          const next: Track = { ...track };
           if (typeof instrumentId === 'string' && instrumentId.length > 0) {
             next.instrumentId = instrumentId as NonNullable<Track['instrumentId']>;
           }
