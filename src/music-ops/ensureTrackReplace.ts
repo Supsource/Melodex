@@ -36,16 +36,28 @@ function attachmentLooksLikeDrums(item: ResolvedMusicalAttachment | undefined): 
   if (!item) {
     return false;
   }
+  if (attachmentLooksLikeGuitar(item)) {
+    return false;
+  }
   if (/\b(drum|beat|kit|groove|break|percussion)\b/i.test(item.name)) {
     return true;
   }
   if (item.notes.length === 0) {
     return false;
   }
-  const drumish = item.notes.filter(
-    (note) => note.channel === 9 || (note.pitch >= 35 && note.pitch <= 59)
-  ).length;
-  return drumish / item.notes.length >= 0.7;
+  const drumChannel = item.notes.filter((note) => note.channel === 9).length;
+  return drumChannel / item.notes.length >= 0.7;
+}
+
+function attachmentLooksLikeGuitar(item: ResolvedMusicalAttachment | undefined): boolean {
+  if (!item) {
+    return false;
+  }
+  return /\b(guitar|gallop|strum|fingerpick|acoustic gallop)\b/i.test(item.name);
+}
+
+function isGuitarishTrack(track: Track): boolean {
+  return /guitar/i.test(track.type) || /guitar/i.test(track.name);
 }
 
 function resolveReplaceTrack(
@@ -54,17 +66,14 @@ function resolveReplaceTrack(
   attachment?: ResolvedMusicalAttachment
 ): Track | undefined {
   const named = matchTrackFromPrompt(project, prompt);
-  if (attachmentLooksLikeDrums(attachment)) {
-    if (named && (isDrumishTrackType(named.type) || resolvedTrackRole(named) === 'drums')) {
-      return named;
-    }
-    return tracksMatchingRole(project, 'drums')[0];
-  }
   if (named) {
     return named;
   }
-  if (/\b(drums?|kits?|beat)\b/i.test(currentUserRequestText(prompt))) {
+  if (attachmentLooksLikeDrums(attachment) || /\b(drums?|kits?|beat)\b/i.test(currentUserRequestText(prompt))) {
     return tracksMatchingRole(project, 'drums')[0];
+  }
+  if (attachmentLooksLikeGuitar(attachment)) {
+    return project.tracks.find((track) => isGuitarishTrack(track));
   }
   return undefined;
 }
@@ -104,28 +113,54 @@ function notesForRange(
   return tiled.map((note) => (isDrums ? { ...note, channel } : note));
 }
 
-function isConflictingReplaceChange(change: MusicalChangeSpec, trackId: string): boolean {
+function isConflictingReplaceChange(change: MusicalChangeSpec, track: Track): boolean {
+  const trackId = track.id;
   if (change.kind === 'removeTrack' && change.trackId === trackId) {
     return true;
   }
-  if (change.kind === 'addTrack' && (change.trackType === 'drums' || change.trackId === trackId)) {
+  if (change.kind === 'addTrack' && (change.trackType === track.type || change.trackId === trackId)) {
     return true;
   }
   if (change.kind === 'generatePattern') {
     if (change.trackId === trackId) {
       return true;
     }
-    if (change.targetMode === 'create' && (change.trackType === 'drums' || change.role === 'rhythm')) {
-      return true;
+    if (change.targetMode === 'create') {
+      if (change.trackType === track.type) {
+        return true;
+      }
+      if (isDrumishTrackType(track.type) && (change.trackType === 'drums' || change.role === 'rhythm')) {
+        return true;
+      }
+      if (isGuitarishTrack(track) && change.trackType && /guitar/i.test(change.trackType)) {
+        return true;
+      }
     }
   }
-  if (
-    (change.kind === 'replaceNotes' || change.kind === 'addNotes' || change.kind === 'removeNotes')
-    && change.trackId === trackId
-  ) {
+  if (change.kind === 'replaceNotes' || change.kind === 'addNotes' || change.kind === 'removeNotes') {
     return true;
   }
   return false;
+}
+
+function keepConstraintsForReplacedTrack(track: Track): MusicalEditProposal['constraints'] {
+  const role = resolvedTrackRole(track).toLowerCase();
+  const constraints: MusicalEditProposal['constraints'] = [
+    { type: 'KEEP_TEMPO' },
+    { type: 'KEEP_KEY' },
+    { type: 'KEEP_STRUCTURE' },
+    { type: 'ONLY_CHANGE_TRACK', trackId: track.id }
+  ];
+  if (role !== 'melody' && role !== 'lead') {
+    constraints.push({ type: 'KEEP_MELODY' });
+  }
+  if (role !== 'bass') {
+    constraints.push({ type: 'KEEP_BASS' });
+  }
+  if (role !== 'harmony' && role !== 'chords' && role !== 'accompaniment' && !isGuitarishTrack(track)) {
+    constraints.push({ type: 'KEEP_HARMONY' });
+  }
+  return constraints;
 }
 
 function committedProposal(
@@ -144,15 +179,7 @@ function committedProposal(
       trackIds: [track.id],
       roles: [resolvedTrackRole(track)]
     },
-    constraints: [
-      { type: 'KEEP_MELODY' },
-      { type: 'KEEP_BASS' },
-      { type: 'KEEP_HARMONY' },
-      { type: 'KEEP_TEMPO' },
-      { type: 'KEEP_KEY' },
-      { type: 'KEEP_STRUCTURE' },
-      { type: 'ONLY_CHANGE_TRACK', trackId: track.id }
-    ],
+    constraints: keepConstraintsForReplacedTrack(track),
     changes
   };
 }
@@ -205,7 +232,7 @@ export function ensureAttachedClipReplace(
     });
   }
 
-  const kept = proposal.changes.filter((change) => !isConflictingReplaceChange(change, track.id));
+  const kept = proposal.changes.filter((change) => !isConflictingReplaceChange(change, track));
   return committedProposal(
     proposal,
     track,
@@ -234,7 +261,7 @@ export function ensureDrumKitSwap(
   if (track.instrumentId === instrumentId && !track.rendererId?.startsWith('sampled:')) {
     return proposal;
   }
-  const kept = proposal.changes.filter((change) => !isConflictingReplaceChange(change, track.id));
+  const kept = proposal.changes.filter((change) => !isConflictingReplaceChange(change, track));
   return committedProposal(
     proposal,
     track,
