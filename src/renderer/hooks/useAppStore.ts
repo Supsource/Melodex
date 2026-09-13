@@ -9,7 +9,7 @@ import { syncClipFields } from '@common/clips';
 import { hasPlayableContent } from '@common/playback';
 import { getPrimaryClipsUnmerged, getProjectLength, normalizeClip } from '@common/project';
 import { TRACK_COLORS } from '@common/trackColors';
-import { cleanupProjectTracks, getTrackClips, syncProjectTracks } from '@common/tracks';
+import { cleanupProjectTracks, getTrackClips, shouldDisplayTrack, syncProjectTracks } from '@common/tracks';
 import type {
   AddTrackRequest,
   AIResponse,
@@ -358,6 +358,7 @@ interface AppState {
   selectOneClip: (clipId: string | null, trackId?: string | null) => void;
   toggleClipInSelection: (clipId: string) => void;
   clearClipSelection: () => void;
+  selectAllClips: () => void;
   applyMarqueeClipSelection: (clipIds: string[], additive: boolean) => void;
   getWaveformForTrack: (trackId: string) => number[] | undefined;
   copilotStreamText: string | null;
@@ -3015,6 +3016,22 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
   clearClipSelection() {
     set({ selectedClipIds: new Set() });
+  },
+  selectAllClips() {
+    const project = get().currentProject;
+    if (!project) {
+      return;
+    }
+    const ids: string[] = [];
+    for (const track of project.tracks) {
+      if (!shouldDisplayTrack(track)) {
+        continue;
+      }
+      for (const clip of getTrackClips(track)) {
+        ids.push(clip.id);
+      }
+    }
+    set({ selectedClipIds: new Set(ids) });
   },
   applyMarqueeClipSelection(clipIds, additive) {
     set((s) => {
