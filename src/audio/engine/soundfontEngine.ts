@@ -15,8 +15,8 @@ import { requireSoundfontInstrumentContext } from './soundfontInstrumentContext'
 // @ts-ignore - Virtual module provided by plugin
 import bundledWorkletCode from 'bundled-worklet.js';
 export const MIN_SCHEDULE_AHEAD_SECONDS = 0.001;
-/** Live SpessaSynth worklet mixes MIDI channels internally; Chromium sees one stereo bus. */
-export const LIVE_SOUNDFONT_WORKLET_OUTPUTS = 1;
+/** Live SpessaSynth worklet exposes one stereo output per MIDI channel. */
+export const LIVE_SOUNDFONT_WORKLET_OUTPUTS = 16;
 const SOUNDFONT_LOAD_TIMEOUT_MS = 15_000;
 const WORKLET_PROCESSOR_NAME = 'melodex-soundfont-processor';
 
@@ -178,10 +178,7 @@ function createWorkletNode(context: BaseAudioContext): AudioWorkletNode {
     const node = new AudioWorkletNode(context, WORKLET_PROCESSOR_NAME, {
       numberOfInputs: 0,
       numberOfOutputs: LIVE_SOUNDFONT_WORKLET_OUTPUTS,
-      outputChannelCount: [2],
-      channelCount: 2,
-      channelCountMode: 'explicit',
-      channelInterpretation: 'speakers',
+      outputChannelCount: [2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2],
       processorOptions: {
         enableEffects: false,
         initialTime: context.currentTime
@@ -480,11 +477,11 @@ function runtimeForContext(context: AnyWorkletCapableContext): Promise<Soundfont
     if (isOffline) {
       const offlineBus = createMasterBus(context as unknown as AudioContext);
       void offlineBus;
-      console.info('[SoundfontEngine] Offline worklet stereo mix; ephemeral master bus created.');
+      console.info('[SoundfontEngine] Offline worklet 16-out; ephemeral master bus created.');
     } else {
       const masterBus = getMasterBus(context as unknown as AudioContext);
       void masterBus;
-      console.info('[SoundfontEngine] Worklet stereo mix; MIDI channels summed inside process().');
+      console.info('[SoundfontEngine] Worklet 16-out; track strips sum into master bus.');
     }
 
     let resolveReady = () => {};
