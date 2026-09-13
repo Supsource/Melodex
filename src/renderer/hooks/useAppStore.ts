@@ -83,6 +83,7 @@ import {
   userFacingProposalText,
 } from '../../services/conversationalEdit';
 import { tryGenerateSongViaPfm } from '../../services/projectFoundationGeneration';
+import { LAUNCH_BASELINE_SKIP_TANSEN, logLaunchProject } from '../../services/launchGenerationBaseline';
 import {
   assertValidCreateSongPlan,
   GENERATION_NO_MUSIC_ERROR,
@@ -1634,13 +1635,17 @@ async function executePrompt(
         nextProject = applyEntitlementTrackCap(snapshot, projectFromPfm);
         committedViaPfm = true;
       } else {
+        const skippedTansen = pfmResult.fallbackReason === LAUNCH_BASELINE_SKIP_TANSEN;
         console.log(
-          '[ProducerBrain] Falling back to rule composer:',
-          pfmResult.fallbackReason ?? 'unknown'
+          skippedTansen
+            ? '[LaunchBaseline] Using core-music full-song generator'
+            : `[ProducerBrain] Falling back to rule composer: ${pfmResult.fallbackReason ?? 'unknown'}`
         );
         useAppStore.setState({
           generationStage: 'applying',
-          statusLine: `PFM unavailable (${pfmResult.fallbackReason ?? 'fallback'}) — using rule composer...`
+          statusLine: skippedTansen
+            ? 'Generating MIDI arrangement...'
+            : `PFM unavailable (${pfmResult.fallbackReason ?? 'fallback'}) — using rule composer...`
         });
 
         const createdProject = createProject(
@@ -1649,7 +1654,8 @@ async function executePrompt(
         );
         createdProject.metadata = {
           ...createdProject.metadata,
-          generationSource: 'fallback',
+          generationSource: 'core-music',
+          launchBaseline: true,
         };
         console.log('[AI Pipeline] createProject called', createdProject);
         console.log('[AI Pipeline] createProject track count:', createdProject.tracks.length);
@@ -1682,6 +1688,7 @@ async function executePrompt(
     for (const track of (nextProject?.tracks ?? [])) {
       console.log(`    - ${track.name} (${track.type})`);
     }
+    logLaunchProject('create_song_committed', nextProject, { committedViaPfm });
 
     assertEmptyNewSongOutput(prompt, snapshot, nextProject);
 
