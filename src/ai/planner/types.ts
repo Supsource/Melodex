@@ -74,7 +74,7 @@ Emit explicit operations only. Always copy trackId from TRACKS and include the n
 
 KIND SELECTION (CURRENT USER REQUEST only):
 - "make this clip/part long till N", "long from A to B", "extend to bar N" → resizeClip with trackId from TRACKS and barRange (endBar exclusive). This changes clip startBar/lengthBars and repeats the existing figure. Do not use changeDuration or generatePattern for arrangement length.
-- ATTACHED library MIDI + "use this instead of …" / "replace dusty drums with this" → replaceNotes on the EXISTING matching track (copy trackId from TRACKS). Include the attached notes. Never removeTrack. Never generatePattern create. The engine tiles the clip across that track's existing clips.
+- ATTACHED library MIDI + "use this instead of …" / "replace dusty drums with this" → replaceNotes on the EXISTING matching track (copy trackId from TRACKS). Do not emit a notes array. Never removeTrack. Never generatePattern create. The engine tiles the attached clip across that track's existing clips.
 - "change dusty/lofi drums to normal/acoustic/rock drums" → setInstrumentation on the existing drums trackId. Do not scope to the playhead bar if that section has no drum clips. Do not removeTrack.
 - changeDuration / durationScale = note sustain only (legato/staccato), not clip or arrangement length.
 - generatePattern reuse rewrites notes inside the existing clip window. It does not stretch clips.
@@ -92,7 +92,7 @@ KIND SELECTION (CURRENT USER REQUEST only):
 - The CURRENT USER REQUEST is the only source of requested changes. HISTORY is context only and is already applied.
 - Do not target lead/melody tracks with generatePattern unless the current request asks to rewrite the melody.
 - If the requested edit cannot be represented by the available change kinds, return changes: [] with needsClarification true and an explanation that asks what to change. Do not invent another mutation.
-- Only emit notes arrays for addNotes and replaceNotes. The engine derives pitches for generatePattern / changeHarmony / changeDensity.
+- Only emit notes arrays for addNotes and replaceNotes when you authored those notes. For attached library MIDI, omit notes; the engine copies the attachment.
 
 HARD CONSTRAINTS in the project context come from the current request only. Do not copy KEEP_* or ONLY_CHANGE_BARS from illustrations or HISTORY.
 Do not put ONLY_CHANGE_BARS on the whole proposal when the user also asks to edit a section (for example darker chorus) and only wants a counter melody limited to those bars. Put that limit on the addCounterMelody change as "barRange".
