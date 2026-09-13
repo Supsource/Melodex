@@ -10,6 +10,7 @@ import { interpretNaturalLanguage, applyPatchToIntent } from '../patch/PatchEngi
 import { buildArrangementPlan, getActiveTracksForSection } from '../arrangement/ArrangementEngine';
 import { createGenToken } from '../prng';
 import { applyPerformancePlan } from '../performance/applyPerformancePlan';
+import { applyProductionAutomationToProject } from '../production-brain/applyProductionPlan';
 import { ensureCompositionBrains } from '../song-brain/ensureCompositionBrains';
 import { generateDrumTrack } from '../rhythm/GrooveEngine';
 import { generateBassLine } from '../generator/BassLine';
@@ -20,6 +21,10 @@ import { generateTexturePad } from '../generator/TexturePad';
 import type { SongIntent, GenNote, GenClip, GenSong, SectionHarmonyPlan } from '../types';
 import type { SectionIntent, InstrumentRole } from '../types/song';
 import { PPQ, type TrackType } from '../../common/types';
+
+function shouldHumanizeRole(role: string): boolean {
+  return role === 'rhythm' || role === 'bass' || !LAUNCH_GENERATION_BASELINE;
+}
 
 export type GenerationRole = InstrumentRole['role'];
 
@@ -163,7 +168,7 @@ export function generateClipsForProjectTrack(params: GenerateClipsForProjectTrac
     return [];
   }
 
-  if (!LAUNCH_GENERATION_BASELINE) {
+  if (shouldHumanizeRole(role)) {
     notes = applyPerformancePlan(notes, {
       genre: params.intent.genre,
       role,
@@ -237,10 +242,11 @@ export function generateSongFromParams(params: GenerateSongParams) {
 
   const song = generateSongFromIntent(intent);
   const raw = genSongToMusicProject(song, `${params.genre} Song`);
+  const withProduction = applyProductionAutomationToProject(raw as unknown as MusicProject, intent);
   const withStyle = {
-    ...raw,
+    ...withProduction,
     metadata: {
-      ...raw.metadata,
+      ...withProduction.metadata,
       style: params.genre,
       mood: params.mood
     }
@@ -299,7 +305,7 @@ export function generateTrackRange(params: GenerateTrackRangeParams): GenClip[] 
 
     let notes = generateNotesForRole(track.role, section, intent, harmonicPlan, track, token);
 
-    if (notes.length > 0 && !LAUNCH_GENERATION_BASELINE) {
+    if (notes.length > 0 && shouldHumanizeRole(track.role)) {
       notes = applyPerformancePlan(notes, {
         genre: intent.genre,
         role: track.role,
@@ -378,7 +384,13 @@ function generateNotesForRole(
         track.channel, `${token}:bass-${section.id}-${track.id}`
       );
     case 'harmony': {
-      const support = track.type === 'guitar' || track.type === 'acoustic_guitar' || track.type === 'electric_guitar' || track.octave >= 4;
+      const matchGesture = Boolean(voicingOptions?.matchGesture?.events.length);
+      const support = !matchGesture && (
+        track.type === 'guitar'
+        || track.type === 'acoustic_guitar'
+        || track.type === 'electric_guitar'
+        || track.octave >= 4
+      );
       return notesToGenNotes(
         generateChordVoicing(
           section.length,
@@ -629,7 +641,10 @@ function isCopyOfReference(notes: GenNote[], ctx: ContextualGenerationInput): bo
 export function regenerateFromIntent(params: RegenerateFromIntentParams) {
   const { intent, targetTrackIds, targetSectionIds } = params;
   const fullSong = generateSongFromIntent(intent);
-  const fullProject = genSongToMusicProject(fullSong, 'Edited Song');
+  const fullProject = applyProductionAutomationToProject(
+    genSongToMusicProject(fullSong, 'Edited Song') as unknown as MusicProject,
+    intent
+  );
 
   if (!targetTrackIds && !targetSectionIds) {
     return { project: fullProject, intent, song: fullSong };
@@ -649,7 +664,10 @@ export function regenerateFromIntent(params: RegenerateFromIntentParams) {
   });
 
   const filteredSong: GenSong = { ...fullSong, tracks: filteredTracks.filter((t) => t.clips.length > 0) };
-  const filteredProject = genSongToMusicProject(filteredSong, 'Edited Song');
+  const filteredProject = applyProductionAutomationToProject(
+    genSongToMusicProject(filteredSong, 'Edited Song') as unknown as MusicProject,
+    intent
+  );
   return { project: filteredProject, intent, song: filteredSong };
 }
 
@@ -673,7 +691,10 @@ export function applyEdits(intent: object, patches: unknown[]) {
   }
 
   const song = generateSongFromIntent(currentIntent);
-  const project = genSongToMusicProject(song, 'Edited Song');
+  const project = applyProductionAutomationToProject(
+    genSongToMusicProject(song, 'Edited Song') as unknown as MusicProject,
+    currentIntent
+  );
 
   return {
     project,
