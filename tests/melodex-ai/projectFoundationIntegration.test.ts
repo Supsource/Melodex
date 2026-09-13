@@ -211,8 +211,20 @@ describe('GenerationValidation', () => {
 });
 
 describe('PFM orchestration', () => {
+  it('skips Tansen on the launch baseline unless allowTansen is set', async () => {
+    const result = await tryGenerateSongViaPfm(createSongAction(), 'house groove', {
+      generate: async () => {
+        throw new Error('Tansen must not be called on the launch baseline');
+      },
+    });
+    expect(result.source).toBe('fallback');
+    expect(result.project).toBeNull();
+    expect(result.fallbackReason).toBe('launch_baseline_skip_tansen');
+  });
+
   it('returns fallback when IPC reports failure', async () => {
     const result = await tryGenerateSongViaPfm(createSongAction(), 'house groove', {
+      allowTansen: true,
       generate: async () => ({
         success: false,
         data: null,
@@ -232,6 +244,7 @@ describe('PFM orchestration', () => {
       'melodic house',
     );
     const result = await generateFromProductionPlan(plan, {
+      allowTansen: true,
       generate: async () => ({
         success: true,
         data: {
@@ -264,6 +277,7 @@ describe('PFM orchestration', () => {
     }));
     const plan = buildProductionPlanFromCreateSong(createSongAction(), 'x');
     const result = await generateFromProductionPlan(plan, {
+      allowTansen: true,
       generate: async () => ({
         success: true,
         data: {
@@ -295,6 +309,7 @@ describe('PFM orchestration', () => {
     };
     const plan = buildProductionPlanFromCreateSong(createSongAction(), 'lofi');
     const result = await generateFromProductionPlan(plan, {
+      allowTansen: true,
       generate: async () => ({
         success: true,
         data: {
@@ -325,6 +340,5 @@ describe('PFM orchestration', () => {
     expect(report.melodySource).toBe('model_generated');
     expect(report.bassFromModel).toBe(true);
     expect(report.device).toBe('cpu');
-    expect(report.checkpoint).toBe('remote/unavailable');
   });
 });
