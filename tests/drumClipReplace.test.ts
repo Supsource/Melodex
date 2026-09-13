@@ -177,6 +177,149 @@ describe('drum kit and library clip replace', () => {
   });
 });
 
+function guitarTrack(): Track {
+  return {
+    id: 't-gtr',
+    name: 'Jazz Guitar',
+    type: 'guitar',
+    role: 'harmony',
+    color: '#ca8a04',
+    volume: -6,
+    pan: 0,
+    muted: false,
+    solo: false,
+    instrumentId: 'guitar_jazz',
+    clips: [],
+    midiData: {
+      clips: [
+        {
+          id: 'clip-gtr-verse',
+          trackId: 't-gtr',
+          section: 'verse',
+          startBar: 10,
+          lengthBars: 8,
+          length: 8,
+          pattern: 'jazz',
+          notes: [note('gtr-old', 64, 0, 0)],
+          updatedAt: '2020-01-01T00:00:00.000Z'
+        }
+      ]
+    }
+  };
+}
+
+function rhodesTrack(): Track {
+  return {
+    id: 't-rhodes',
+    name: 'Rhodes',
+    type: 'electric_piano',
+    role: 'harmony',
+    color: '#eab308',
+    volume: -6,
+    pan: 0,
+    muted: false,
+    solo: false,
+    clips: [],
+    midiData: {
+      clips: [
+        {
+          id: 'clip-rhodes',
+          trackId: 't-rhodes',
+          section: 'verse',
+          startBar: 10,
+          lengthBars: 8,
+          length: 8,
+          pattern: 'rhodes',
+          notes: [note('rhodes-old', 60, 0, 0)],
+          updatedAt: '2020-01-01T00:00:00.000Z'
+        }
+      ]
+    }
+  };
+}
+
+function guitarProject(): MusicProject {
+  return {
+    ...project(),
+    id: 'p-gtr-replace',
+    tracks: [drumsTrack(), bassTrack(), guitarTrack(), rhodesTrack()]
+  };
+}
+
+const acousticGallop: ResolvedMusicalAttachment = {
+  kind: 'midi_clip',
+  source: 'library',
+  id: 'ambient-acoustic-gallop',
+  name: 'Ambient Acoustic Gallop',
+  bars: 2,
+  notes: [
+    note('g-e', 40, 0, 0),
+    note('g-b', 47, 240, 0),
+    note('g-e2', 52, 480, 0)
+  ]
+};
+
+describe('guitar library clip replace', () => {
+  it('tiles an attached guitar clip onto Jazz Guitar even if planner notes are omitted', () => {
+    const preview = previewMusicalEdit(
+      guitarProject(),
+      {
+        explanation: 'Swap jazz guitar',
+        intent: 'replace guitar',
+        scope: {},
+        constraints: [],
+        changes: [
+          {
+            kind: 'replaceNotes',
+            trackId: 't-gtr'
+          },
+          {
+            kind: 'generatePattern',
+            targetMode: 'create',
+            trackType: 'guitar',
+            patternType: 'arpeggiated',
+            barRange: { startBar: 10, endBar: 18 }
+          }
+        ]
+      },
+      'use this instead of jazz guitar',
+      [acousticGallop]
+    );
+    expect(preview.status).toBe('preview');
+    expect(preview.proposedProject.tracks.filter((track) => /guitar/i.test(track.type))).toHaveLength(1);
+    const guitar = preview.proposedProject.tracks.find((track) => track.id === 't-gtr')!;
+    const verse = getTrackClips(guitar).find((clip) => clip.startBar === 10);
+    const pitches = new Set((verse?.notes ?? []).map((row) => row.pitch));
+    expect(pitches.has(40)).toBe(true);
+    expect(pitches.has(47)).toBe(true);
+    expect((verse?.notes ?? []).some((row) => row.pitch === 64)).toBe(false);
+    const bass = preview.proposedProject.tracks.find((track) => track.id === 't-bass');
+    expect(getTrackClips(bass!).flatMap((clip) => clip.notes).map((row) => row.pitch)).toEqual([40]);
+    const rhodes = preview.proposedProject.tracks.find((track) => track.id === 't-rhodes');
+    expect(getTrackClips(rhodes!).flatMap((clip) => clip.notes).map((row) => row.pitch)).toEqual([60]);
+  });
+
+  it('tiles from the attachment when the planner returns no usable changes', () => {
+    const preview = previewMusicalEdit(
+      guitarProject(),
+      {
+        explanation: 'Apply the attached musical clip to the named track.',
+        intent: 'replace clip',
+        scope: {},
+        constraints: [],
+        changes: []
+      },
+      'use this instead of jazz guitar',
+      [acousticGallop]
+    );
+    expect(preview.status).toBe('preview');
+    const guitar = preview.proposedProject.tracks.find((track) => track.id === 't-gtr')!;
+    const verse = getTrackClips(guitar).find((clip) => clip.startBar === 10);
+    expect((verse?.notes ?? []).map((row) => row.pitch)).toEqual(expect.arrayContaining([40, 47, 52]));
+    expect((verse?.notes ?? []).some((row) => row.pitch === 64)).toBe(false);
+  });
+});
+
 describe('applyTrackInstrumentSelection drum renderer', () => {
   it('clears sampled:kit_lofi when switching to acoustic drums', () => {
     const next = applyTrackInstrumentSelection(drumsTrack(), 'drum_acoustic');

@@ -177,5 +177,6 @@ describe('identity-first timeline resolve', () => {
     expect(block).toContain('trackId=track-a');
     expect(block).not.toContain('clipId=clip-b');
     expect(block).toContain('Do not match this object by display name');
+    expect(block).not.toMatch(/notes=\[/);
   });
 });

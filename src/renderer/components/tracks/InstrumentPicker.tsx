@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
+import { createPortal } from 'react-dom';
 import { ChevronDown, Plus } from 'lucide-react';
 
 import type { AddTrackRequest } from '@common/types';
@@ -14,20 +15,89 @@ interface InstrumentPickerProps {
   triggerLabel?: string;
 }
 
+const MENU_WIDTH = 320;
+const MENU_HEADER_HEIGHT = 76;
+
+function positionMenu(rect: DOMRect, preferUp: boolean): { style: CSSProperties; listMaxHeight: number } {
+  const left = Math.max(8, Math.min(rect.left, window.innerWidth - MENU_WIDTH - 8));
+  const spaceAbove = rect.top - 16;
+  const spaceBelow = window.innerHeight - rect.bottom - 16;
+  const openUp = preferUp ? spaceAbove >= 180 || spaceAbove > spaceBelow : spaceBelow < 180 && spaceAbove > spaceBelow;
+  const available = openUp ? spaceAbove : spaceBelow;
+  const maxHeight = Math.min(440, Math.max(180, available));
+  const listMaxHeight = Math.max(120, maxHeight - MENU_HEADER_HEIGHT);
+  const style: CSSProperties = openUp
+    ? {
+        position: 'fixed',
+        left,
+        bottom: window.innerHeight - rect.top + 8,
+        width: MENU_WIDTH,
+        maxHeight,
+        zIndex: 80
+      }
+    : {
+        position: 'fixed',
+        left,
+        top: rect.bottom + 8,
+        width: MENU_WIDTH,
+        maxHeight,
+        zIndex: 80
+      };
+  return { style, listMaxHeight };
+}
+
 export function InstrumentPicker({ className, onSelect, mode = 'add', triggerLabel }: InstrumentPickerProps) {
   const [isOpen, setIsOpen] = useState(false);
-  const rootRef = useRef<HTMLDivElement | null>(null);
+  const [menuLayout, setMenuLayout] = useState<{ style: CSSProperties; listMaxHeight: number } | null>(null);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+
+  const updateMenuPosition = () => {
+    const trigger = triggerRef.current;
+    if (!trigger) {
+      return;
+    }
+    setMenuLayout(positionMenu(trigger.getBoundingClientRect(), mode === 'add'));
+  };
+
+  useLayoutEffect(() => {
+    if (!isOpen) {
+      setMenuLayout(null);
+      return;
+    }
+    updateMenuPosition();
+    const onReposition = () => updateMenuPosition();
+    window.addEventListener('resize', onReposition);
+    window.addEventListener('scroll', onReposition, true);
+    return () => {
+      window.removeEventListener('resize', onReposition);
+      window.removeEventListener('scroll', onReposition, true);
+    };
+  }, [isOpen, mode]);
 
   useEffect(() => {
+    if (!isOpen) {
+      return;
+    }
     const handlePointerDown = (event: PointerEvent) => {
-      if (!rootRef.current?.contains(event.target as Node)) {
+      const target = event.target as Node;
+      if (triggerRef.current?.contains(target) || menuRef.current?.contains(target)) {
+        return;
+      }
+      setIsOpen(false);
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
         setIsOpen(false);
       }
     };
-
     window.addEventListener('pointerdown', handlePointerDown);
-    return () => window.removeEventListener('pointerdown', handlePointerDown);
-  }, []);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', handlePointerDown);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isOpen]);
 
   const handleCatalogSelect = (entry: LibraryCatalogEntry) => {
     onSelect({
@@ -39,8 +109,9 @@ export function InstrumentPicker({ className, onSelect, mode = 'add', triggerLab
   };
 
   return (
-    <div ref={rootRef} className={`relative ${className ?? ''}`}>
+    <div className={`relative ${className ?? ''}`}>
       <Button
+        ref={triggerRef}
         size="sm"
         variant={triggerLabel ? 'ghost' : 'secondary'}
         className={
@@ -64,29 +135,32 @@ export function InstrumentPicker({ className, onSelect, mode = 'add', triggerLab
         )}
       </Button>
 
-      {isOpen ? (
-        <div
-          className={`absolute z-40 w-[320px] max-w-[min(320px,calc(100vw-2rem))] overflow-hidden rounded-xl border border-white/10 bg-[#111418]/96 shadow-[0_18px_48px_rgba(0,0,0,0.45)] backdrop-blur ${
-            mode === 'replace' ? 'left-auto right-0 top-full mt-1' : 'bottom-full left-0 mb-2'
-          }`}
-          onClick={(event) => event.stopPropagation()}
-        >
-          <div className="border-b border-white/8 px-4 py-3">
-            <div className="text-[10px] uppercase tracking-[0.22em] text-muted-foreground">
-              {mode === 'add' ? 'Instrument List' : 'Replace Instrument'}
-            </div>
-            <div className="mt-1 text-sm text-foreground/88">
-              {mode === 'add'
-                ? 'Choose an instrument to create a new timeline track.'
-                : 'Choose an instrument for this track.'}
-            </div>
-          </div>
+      {isOpen && menuLayout && typeof document !== 'undefined'
+        ? createPortal(
+            <div
+              ref={menuRef}
+              className="overflow-hidden rounded-xl border border-white/10 bg-[#111418] shadow-[0_18px_48px_rgba(0,0,0,0.45)]"
+              style={menuLayout.style}
+              onClick={(event) => event.stopPropagation()}
+            >
+              <div className="border-b border-white/8 px-4 py-3">
+                <div className="text-[10px] uppercase tracking-[0.22em] text-muted-foreground">
+                  {mode === 'add' ? 'Instrument List' : 'Replace Instrument'}
+                </div>
+                <div className="mt-1 text-sm text-foreground/88">
+                  {mode === 'add'
+                    ? 'Choose an instrument to create a new timeline track.'
+                    : 'Choose an instrument for this track.'}
+                </div>
+              </div>
 
-          <div className="max-h-[420px] overflow-auto p-2">
-            <InstrumentBrowserList onSelect={handleCatalogSelect} />
-          </div>
-        </div>
-      ) : null}
+              <div className="overflow-auto p-2" style={{ maxHeight: menuLayout.listMaxHeight }}>
+                <InstrumentBrowserList onSelect={handleCatalogSelect} defaultExpandAll />
+              </div>
+            </div>,
+            document.body
+          )
+        : null}
     </div>
   );
 }

@@ -65,10 +65,13 @@ export function AccountSettingsPage({
               {formatMeterFraction(meters.editsRemaining, meters.editLimit)}
             </span>
           </SettingsRow>
-          <SettingsRow label="Period ends">
+          <SettingsRow label="Renews">
             <span className="text-[12px] text-white/70">
-              {entitlement?.currentPeriodEnd
-                ? new Date(entitlement.currentPeriodEnd).toLocaleDateString()
+              {meters.periodEnd
+                ? new Date(meters.periodEnd).toLocaleDateString(undefined, {
+                    month: 'short',
+                    day: 'numeric'
+                  })
                 : '—'}
             </span>
           </SettingsRow>

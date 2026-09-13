@@ -35,7 +35,7 @@ import { useAppStore } from '@/hooks/useAppStore';
 import { useTimelineStore } from '@/hooks/useTimelineStore';
 import { useToastStore } from '@/hooks/useToastStore';
 import { audioEngine } from '@/services/audioEngine';
-import { shouldHandleArrangementClipShortcuts } from '@/lib/arrangementShortcuts';
+import { shouldHandleArrangementClipShortcuts, clearArrangementSelection } from '@/lib/arrangementShortcuts';
 import {
   applyTakeToTrack,
   beginMidiCapture,
@@ -215,6 +215,8 @@ export default function App() {
   const activeClipId = useTimelineStore((state) => state.activeClipId);
   const activeClipTrackId = useTimelineStore((state) => state.activeClipTrackId);
   const openClipEditor = useTimelineStore((state) => state.openClipEditor);
+  const editorDockOpen = useTimelineStore((state) => state.editorDockOpen);
+  const selectAllClips = useAppStore((state) => state.selectAllClips);
   const setClipboard = useTimelineStore((state) => state.setClipboard);
   const lastAIResponse = useAppStore((state) => state.lastAIResponse);
   const [isCopilotOpen, setIsCopilotOpen] = useState(readCopilotVisibility);
@@ -250,6 +252,17 @@ export default function App() {
       playbackLoop?.endBar ?? 2
     );
   }, [playbackLoop, currentProject?.id]);
+
+  useEffect(() => {
+    if (!editorDockOpen) {
+      setEditorFocused(false);
+      return;
+    }
+    const id = window.requestAnimationFrame(() => {
+      studioSplitRef.current?.setLayout({ arrangement: 58, editor: 42 });
+    });
+    return () => window.cancelAnimationFrame(id);
+  }, [editorDockOpen]);
 
   const setCopilotOpen = (nextValue: boolean) => {
     setIsCopilotOpen(nextValue);
@@ -869,6 +882,19 @@ export default function App() {
     }
   };
 
+  const hideEditorDock = () => {
+    setEditorFocused(false);
+    useTimelineStore.getState().setEditorDockOpen(false);
+    if (useAppStore.getState().audioState.clipPreviewClipId) {
+      void stopPlayback();
+    }
+  };
+
+  const deselectArrangement = () => {
+    setEditorFocused(false);
+    clearArrangementSelection();
+  };
+
   useEffect(() => {
     void initializeApp();
   }, [initializeApp]);
@@ -936,6 +962,17 @@ export default function App() {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'y' && !isEditingTarget) {
         event.preventDefault();
         void redo();
+        return;
+      }
+
+      if (
+        (event.metaKey || event.ctrlKey) &&
+        event.key.toLowerCase() === 'a' &&
+        !isEditingTarget &&
+        shouldHandleArrangementClipShortcuts(event)
+      ) {
+        event.preventDefault();
+        selectAllClips();
         return;
       }
 
@@ -1013,6 +1050,7 @@ export default function App() {
     handleDeleteSelectedClips,
     handleSplitSelectedAtPlayhead,
     redo,
+    selectAllClips,
     selectedClipIds,
     toggleMixer,
     togglePlayback,
@@ -1149,7 +1187,7 @@ export default function App() {
               id="studio-split"
               groupRef={studioSplitRef}
             >
-              <Panel id="arrangement" defaultSize={58} minSize={12} className="min-h-0">
+              <Panel id="arrangement" defaultSize={editorDockOpen ? 58 : 100} minSize={12} className="min-h-0">
                 <ConnectedTimelinePanel
                   hideTrackHeaders
                   compactChrome
@@ -1183,7 +1221,12 @@ export default function App() {
                   onResizeClip={handleResizeClip}
                   onSelectClip={(clipId, trackId, ev) => {
                     if (clipId === null) {
-                      clearClipSelection();
+                      deselectArrangement();
+                      return;
+                    }
+                    const affected = useTimelineStore.getState().aiAffectedClipIds;
+                    if (affected.length > 0 && !affected.includes(clipId)) {
+                      deselectArrangement();
                       return;
                     }
                     if (ev?.shiftKey) {
@@ -1197,12 +1240,15 @@ export default function App() {
                   }}
                   onSeek={seekPlayback}
                   onSplitClip={handleSplitClip}
+                  onSplitSelectedAtPlayhead={handleSplitSelectedAtPlayhead}
                   onStartFromPrompt={() => {
                     setCopilotOpen(true);
                     setStatusLine('Describe the project you want to generate in the prompt panel.');
                   }}
                 />
               </Panel>
+              {editorDockOpen ? (
+                <>
               <Separator className="group flex h-px items-center justify-center bg-white/10 hover:bg-white/25 data-[resize-handle-active]:bg-white/35">
                 <div className="h-px w-full bg-inherit" />
               </Separator>
@@ -1231,6 +1277,7 @@ export default function App() {
                       : 'Play this clip in isolation (this track’s instrument only)'
                   }
                   editorFocused={editorFocused}
+                  onClose={hideEditorDock}
                   onToggleEditorFocus={() => {
                     const handle = studioSplitRef.current;
                     if (!handle) {
@@ -1253,6 +1300,8 @@ export default function App() {
                   updateProject={updateProject}
                 />
               </Panel>
+                </>
+              ) : null}
             </Group>
           </div>
 
