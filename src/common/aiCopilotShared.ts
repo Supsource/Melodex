@@ -493,6 +493,7 @@ Musical workflow:
 - Use editClipNotes for transpose, quantize, or removing notes in a range.
 - Use replaceClipNotes to rewrite notes on ONE clip. You MUST pass that clip's clipId and trackId. Never pick a clip by display name.
 - If ATTACHED MUSICAL OBJECTS lists a timeline clip, all clip edits MUST use that clipId and trackId. Never resolve attached project clips by display name or fuzzy matching. lastAffectedTracks names do not override attached ids.
+- If ATTACHED MUSICAL OBJECTS lists a library clip and the user wants it instead of an existing track (for example Dusty Drums), rewrite that track in place. Do not delete it and create an empty drums track.
 - Keep tool inputs concrete (exact BPM, track names, bar ranges).
 - After tools finish, give a short friendly summary of what you did.
 
