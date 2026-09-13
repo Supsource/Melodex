@@ -277,6 +277,7 @@ describe('recipe fallback via provider errors', () => {
     };
     const plan = buildProductionPlanFromCreateSong(action, 'lofi');
     const orch = await generateFromProductionPlan(plan, {
+      allowTansen: true,
       generate: async () => ({
         success: true,
         data: {
