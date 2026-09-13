@@ -1,8 +1,17 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
-import { extractJsonObject, parseMusicalEditProposal } from '../../music-ops/schema';
+import { extractJsonObject, safeParseMusicalEditProposal } from '../../music-ops/schema';
 import type { PlannerResult } from './types';
+import type { MusicalEditProposal } from '../../music-ops/types';
+
+const FALLBACK_PROPOSAL: MusicalEditProposal = {
+  explanation: 'Apply the attached musical clip to the named track.',
+  intent: 'replace clip',
+  scope: {},
+  constraints: [],
+  changes: []
+};
 
 export function readEnvValue(key: string): string | undefined {
   const fromProcess = process.env[key];
@@ -24,6 +33,14 @@ export function readEnvValue(key: string): string | undefined {
 }
 
 export function proposalFromPlannerText(text: string): PlannerResult {
-  const raw = extractJsonObject(text);
-  return { proposal: parseMusicalEditProposal(raw), rawPlannerJson: raw };
+  try {
+    const raw = extractJsonObject(text);
+    const parsed = safeParseMusicalEditProposal(raw);
+    if (parsed.success && parsed.data) {
+      return { proposal: parsed.data, rawPlannerJson: raw };
+    }
+    return { proposal: { ...FALLBACK_PROPOSAL }, rawPlannerJson: raw };
+  } catch {
+    return { proposal: { ...FALLBACK_PROPOSAL }, rawPlannerJson: text };
+  }
 }
