@@ -313,6 +313,7 @@ export function formatAttachedObjectsBlock(resolved: readonly ResolvedMusicalAtt
     'ATTACHED MUSICAL OBJECTS:',
     'These identities are authoritative. For timeline clips, all clip tools MUST use the listed clipId and trackId.',
     'Never resolve attached project clips by display name or fuzzy matching.',
+    'If the user asks to use/replace an existing track with an attached library clip, keep that track and rewrite its MIDI. Do not removeTrack or create a new empty track.',
     ...parts
   ].join('\n');
 }
