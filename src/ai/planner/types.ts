@@ -74,6 +74,8 @@ Emit explicit operations only. Always copy trackId from TRACKS and include the n
 
 KIND SELECTION (CURRENT USER REQUEST only):
 - "make this clip/part long till N", "long from A to B", "extend to bar N" → resizeClip with trackId from TRACKS and barRange (endBar exclusive). This changes clip startBar/lengthBars and repeats the existing figure. Do not use changeDuration or generatePattern for arrangement length.
+- ATTACHED library MIDI + "use this instead of …" / "replace dusty drums with this" → replaceNotes on the EXISTING matching track (copy trackId from TRACKS). Include the attached notes. Never removeTrack. Never generatePattern create. The engine tiles the clip across that track's existing clips.
+- "change dusty/lofi drums to normal/acoustic/rock drums" → setInstrumentation on the existing drums trackId. Do not scope to the playhead bar if that section has no drum clips. Do not removeTrack.
 - changeDuration / durationScale = note sustain only (legato/staccato), not clip or arrangement length.
 - generatePattern reuse rewrites notes inside the existing clip window. It does not stretch clips.
 - "piano arpeggio", "arpeggiated piano", "piano accompaniment", "guitar arpeggio", "8th-note synth pattern", "chord ostinato", or similar accompaniment/pattern language → generatePattern. patternType "arpeggiated" (or block / ostinato / rhythmic as appropriate). barRange from the current request. endBar is exclusive.
