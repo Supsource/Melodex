@@ -7,7 +7,7 @@ import { sectionHarmonyPlanForRange } from './harmonyAtBar';
 import { isBassTrackType, noteInBarRange, trackNoteSignature } from './notes';
 import {
   bassEnergyForMutation,
-  bassGenreFromProject,
+  bassIntentFromProject,
   bassPatternSeed,
   phraseNotesToClipEvents
 } from './scopedGenerate';
@@ -157,7 +157,7 @@ function verifyBassMutation(
       Math.max(0, genRange.endBar - genRange.startBar),
       bassEnergyForMutation(mutation),
       harmonicPlan,
-      { genre: bassGenreFromProject(before) },
+      bassIntentFromProject(before),
       bassPatternSeed(before.id, mutation.trackId, genRange)
     ),
     host.startBar,
