@@ -157,7 +157,7 @@ afterEach(() => {
 
 describe('empty-project generate planner contract', () => {
   it('stamps plannerContract on empty generate prompts for any genre', () => {
-    for (const prompt of ['generate a chill lofi beat', 'generate a rock beat']) {
+    for (const prompt of ['generate a chill lofi beat', 'generate a rock beat', 'generate a rock melody']) {
       const context = JSON.parse(buildPromptContext(prompt, emptyProject())) as {
         plannerContract?: { requiredAction?: string; forbidden?: string[] };
       };
