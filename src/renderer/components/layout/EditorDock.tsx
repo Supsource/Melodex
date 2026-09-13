@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Eraser, Maximize2, Minimize2, MousePointer2, Pencil, Scissors } from 'lucide-react';
+import { Eraser, Maximize2, Minimize2, MousePointer2, Pencil, Scissors, X } from 'lucide-react';
 
 import { getTrackClips, shouldDisplayTrack } from '@common/tracks';
 import type { AudioPlaybackState, MidiClip, MusicProject, Track } from '@common/types';
@@ -36,6 +36,7 @@ interface EditorDockProps {
   isPreviewPlaying: boolean;
   editorFocused: boolean;
   onToggleEditorFocus: () => void;
+  onClose: () => void;
   updateProject: (
     updater: (project: MusicProject) => MusicProject,
     options?: { historyLabel?: string; preserveStatusLine?: boolean; statusLine?: string }
@@ -55,6 +56,7 @@ export function EditorDock({
   isPreviewPlaying,
   editorFocused,
   onToggleEditorFocus,
+  onClose,
   updateProject
 }: EditorDockProps) {
   const [tab, setTab] = useState<EditorTab>('piano');
@@ -112,6 +114,15 @@ export function EditorDock({
               {label}
             </button>
           ))}
+          <button
+            type="button"
+            className="ml-auto flex size-7 shrink-0 items-center justify-center rounded-none text-white/45 hover:bg-white/[0.06] hover:text-white/90"
+            title="Hide piano roll"
+            aria-label="Hide piano roll"
+            onClick={onClose}
+          >
+            <X className="size-3.5" />
+          </button>
         </div>
         <div className="flex h-8 items-center gap-1.5 overflow-x-auto border-t border-[var(--panel-divider)] px-2 scrollbar-none">
           {(
@@ -231,9 +242,7 @@ export function EditorDock({
             clip={activeClip}
             embedded
             isPreviewPlaying={isPreviewPlaying}
-            onClose={() => {
-              /* docked — stay open */
-            }}
+            onClose={onClose}
             onPlayClipPreview={onPlayClipPreview}
             playDisabled={playDisabled}
             playTitle={playTitle}
