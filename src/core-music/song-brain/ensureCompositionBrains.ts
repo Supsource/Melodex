@@ -6,6 +6,7 @@ import { HookBrain } from '../hook-brain/HookBrain';
 import { RhythmBrain } from '../rhythm-brain/RhythmBrain';
 import { ArrangementBrain } from '../arrangement-brain/ArrangementBrain';
 import { MotifEngine } from '../motif-engine/MotifEngine';
+import { ProductionBrain } from '../production-brain/ProductionBrain';
 import { composePerformancePlan } from '../performance/applyPerformancePlan';
 
 function densityLevel(density: number): DynamicLevel {
@@ -129,6 +130,10 @@ export function ensureCompositionBrains(intent: SongIntent): SongIntent {
 
   if (!intent.performancePlan) {
     intent.performancePlan = composePerformancePlan(intent);
+  }
+
+  if (!intent.productionPlan && intent.structurePlan) {
+    intent.productionPlan = new ProductionBrain().generateProductionPlan(intent.structurePlan, intent.dna);
   }
 
   return intent;
