@@ -1,5 +1,6 @@
 import type { SongIntent, SectionHarmonyPlan, PhraseNote } from '../types';
 import { deterministicUnit, deterministicRange, deterministicPick, deterministicInt } from '../prng';
+import { isChillElectronicGenre } from '../taste/genreFamily';
 
 // ---------------------------------------------------------------------------
 // Bass pattern types — genre-aware rhythmic templates
@@ -183,7 +184,7 @@ export function generateBassLine(
   bars: number,
   sectionEnergy: number,
   harmonicPlan: SectionHarmonyPlan,
-  intent: Pick<SongIntent, 'genre'>,
+  intent: Pick<SongIntent, 'genre'> & { mood?: string },
   seed: string,
   options?: { pitchShift?: number },
 ): PhraseNote[] {
@@ -191,7 +192,10 @@ export function generateBassLine(
   if (sectionEnergy < 0.12) return notes;
 
   const genre = intent.genre;
-  const density = getDensityLevel(sectionEnergy);
+  const chill = isChillElectronicGenre(genre, intent.mood);
+  const density = chill
+    ? (sectionEnergy < 0.6 ? 'sparse' : 'medium')
+    : getDensityLevel(sectionEnergy);
   const patterns = getGenrePatterns(genre, density);
   const pitchShift = options?.pitchShift ?? 0;
 
@@ -228,7 +232,7 @@ export function generateBassLine(
     }
 
     // Chromatic approach notes to next bar's root (walking bass feel)
-    if (density !== 'sparse' && bar < bars - 1 && deterministicUnit(`${seed}:approach-${bar}`) < sectionEnergy * 0.35) {
+    if (!chill && density !== 'sparse' && bar < bars - 1 && deterministicUnit(`${seed}:approach-${bar}`) < sectionEnergy * 0.35) {
       const nextChord = harmonicPlan.progression.chords[bar + 1];
       if (nextChord) {
         const nextRoot = nextChord.rootMidi - 12;
@@ -244,7 +248,7 @@ export function generateBassLine(
     }
 
     // Octave jump for emphasis on strong beats
-    if (density === 'dense' && deterministicUnit(`${seed}:octave-${bar}`) < 0.15) {
+    if (!chill && density === 'dense' && deterministicUnit(`${seed}:octave-${bar}`) < 0.15) {
       const safePitch = clampBassPitch(root + 12);
       notes.push({
         pitch: safePitch,
@@ -255,7 +259,7 @@ export function generateBassLine(
     }
 
     // Slide/glide before chord change
-    if (bar > 0 && bar % 4 === 3 && sectionEnergy > 0.5) {
+    if (!chill && bar > 0 && bar % 4 === 3 && sectionEnergy > 0.5) {
       const slideVel = 0.4 + sectionEnergy * 0.15;
       if (deterministicUnit(`${seed}:slide-${bar}`) < 0.3) {
         const safePitch = clampBassPitch(root + deterministicPick(`${seed}:slide-int-${bar}`, [-2, -1, 1, 2]));
