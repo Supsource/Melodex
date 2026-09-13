@@ -296,16 +296,7 @@ export function formatAttachedObjectsBlock(resolved: readonly ResolvedMusicalAtt
       `[${index + 1}] kind=midi_clip source=${item.source} ${idLine}`,
       `name=${JSON.stringify(item.name)} bars=${item.bars} noteCount=${item.notes.length}`,
       `Use clipId/trackId (or libraryId) above. Do not match this object by display name.`,
-      `notes=${JSON.stringify(
-        item.notes.map((note) => ({
-          id: note.id,
-          pitch: note.pitch,
-          startTick: note.startTick,
-          durationTicks: note.durationTicks,
-          velocity: note.velocity,
-          channel: note.channel
-        }))
-      )}`
+      'Do not copy notes into the proposal JSON. The engine tiles this clip onto the named existing track.'
     ].join('\n');
   });
 
@@ -314,6 +305,7 @@ export function formatAttachedObjectsBlock(resolved: readonly ResolvedMusicalAtt
     'These identities are authoritative. For timeline clips, all clip tools MUST use the listed clipId and trackId.',
     'Never resolve attached project clips by display name or fuzzy matching.',
     'If the user asks to use/replace an existing track with an attached library clip, keep that track and rewrite its MIDI. Do not removeTrack or create a new empty track.',
+    'Never emit a notes array for attached library clips.',
     ...parts
   ].join('\n');
 }
