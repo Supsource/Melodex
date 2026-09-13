@@ -10,6 +10,17 @@ export function captureTransportClockAnchor(
   return { transportSeconds, audioTime };
 }
 
+/**
+ * Click-to-seek while Transport is running. Tone.Transport.seconds stays at the old
+ * position until lookAhead, so pass the clicked seconds and AudioContext.currentTime.
+ */
+export function captureLiveSeekAnchor(
+  clickedTransportSeconds: number,
+  audioContextCurrentTime: number,
+): TransportClockAnchor {
+  return captureTransportClockAnchor(clickedTransportSeconds, audioContextCurrentTime);
+}
+
 export function transportSecondsFromAnchor(
   anchor: TransportClockAnchor,
   currentAudioTime: number,
