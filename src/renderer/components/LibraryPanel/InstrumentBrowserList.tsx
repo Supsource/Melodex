@@ -12,9 +12,15 @@ interface InstrumentBrowserListProps {
   onSelect: (entry: LibraryCatalogEntry) => void;
   /** When true, matching categories start expanded. Empty query keeps them collapsed. */
   collapseWhenIdle?: boolean;
+  /** Expand every category when the list first mounts. */
+  defaultExpandAll?: boolean;
 }
 
-export function InstrumentBrowserList({ onSelect, collapseWhenIdle = true }: InstrumentBrowserListProps) {
+export function InstrumentBrowserList({
+  onSelect,
+  collapseWhenIdle = true,
+  defaultExpandAll = false
+}: InstrumentBrowserListProps) {
   const [query, setQuery] = useState('');
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
 
@@ -25,10 +31,28 @@ export function InstrumentBrowserList({ onSelect, collapseWhenIdle = true }: Ins
     if (searching) {
       return true;
     }
+    if (defaultExpandAll && expanded.size === 0) {
+      return true;
+    }
     if (!collapseWhenIdle) {
       return expanded.has(category);
     }
     return expanded.has(category);
+  };
+
+  const toggleCategory = (category: string) => {
+    setExpanded((current) => {
+      const next =
+        defaultExpandAll && current.size === 0
+          ? new Set(groups.map((group) => group.category))
+          : new Set(current);
+      if (next.has(category)) {
+        next.delete(category);
+      } else {
+        next.add(category);
+      }
+      return next;
+    });
   };
 
   return (
@@ -52,17 +76,7 @@ export function InstrumentBrowserList({ onSelect, collapseWhenIdle = true }: Ins
             <button
               type="button"
               className="flex w-full items-center justify-between px-2 py-1 text-[9px] font-medium uppercase tracking-wider text-muted-foreground/50"
-              onClick={() => {
-                setExpanded((current) => {
-                  const next = new Set(current);
-                  if (next.has(group.category)) {
-                    next.delete(group.category);
-                  } else {
-                    next.add(group.category);
-                  }
-                  return next;
-                });
-              }}
+              onClick={() => toggleCategory(group.category)}
             >
               <span>
                 {group.category}
