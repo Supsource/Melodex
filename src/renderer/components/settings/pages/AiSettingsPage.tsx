@@ -11,13 +11,17 @@ const AGG_OPTIONS: { value: MidiCopilotAggressiveness; label: string }[] = [
 export function AiSettingsPage() {
   const midiCopilotSettings = useAppStore((s) => s.midiCopilotSettings);
   const setMidiCopilotSettings = useAppStore((s) => s.setMidiCopilotSettings);
+  const prefs = useAppStore((s) => s.userPreferences);
+  const plannerStatus = useAppStore((s) => s.plannerStatus);
+  const patchUserPreferences = useAppStore((s) => s.patchUserPreferences);
 
   return (
-    <SettingsSection
-      overline="AI"
-      title="MIDI Copilot"
-      description="Ghost suggestions in the piano roll after four notes on a melodic clip. Tab inserts them."
-    >
+    <>
+      <SettingsSection
+        overline="AI"
+        title="MIDI Copilot"
+        description="Ghost suggestions in the piano roll after four notes on a melodic clip. Tab inserts them."
+      >
       <SettingsRow label="Enable" hint="Applies immediately">
         <label className="flex h-7 items-center gap-2 text-[12px] text-white/80">
           <input
@@ -47,6 +51,36 @@ export function AiSettingsPage() {
           ))}
         </select>
       </SettingsRow>
-    </SettingsSection>
+      </SettingsSection>
+      <div className="mt-8">
+        <SettingsSection
+          overline="AI"
+          title="Planner"
+          description="The model used for Copilot prompts. Change this here instead of in the prompt bar."
+        >
+        <SettingsRow label="Provider" hint="Applies immediately">
+          <select
+            className={settingsControlClass}
+            value={prefs.plannerProvider}
+            onChange={(event) => {
+              void patchUserPreferences({
+                plannerProvider: event.target.value as 'gemini' | 'openai' | 'anthropic'
+              });
+            }}
+          >
+            <option value="anthropic" disabled={!plannerStatus.anthropic}>
+              {plannerStatus.anthropic ? 'Claude' : 'Claude (no key)'}
+            </option>
+            <option value="openai" disabled={!plannerStatus.openai}>
+              {plannerStatus.openai ? 'GPT' : 'GPT (no key)'}
+            </option>
+            <option value="gemini" disabled={!plannerStatus.gemini}>
+              {plannerStatus.gemini ? 'Gemini' : 'Gemini (no key)'}
+            </option>
+          </select>
+        </SettingsRow>
+        </SettingsSection>
+      </div>
+    </>
   );
 }
