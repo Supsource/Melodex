@@ -139,6 +139,41 @@ function normalizeStyle(value: JsonValue | undefined): MusicStyle | undefined {
   return 'lofi';
 }
 
+function durationBarsFromCreateSongParams(
+  params: Record<string, JsonValue>,
+  existingProject?: MusicProject
+): number {
+  if (typeof params.lengthBars === 'number' && Number.isFinite(params.lengthBars)) {
+    return Math.max(8, Math.round(params.lengthBars));
+  }
+  const musicPlan = params.musicPlan;
+  if (musicPlan && typeof musicPlan === 'object' && !Array.isArray(musicPlan)) {
+    const plan = musicPlan as Record<string, JsonValue>;
+    if (Array.isArray(plan.structure)) {
+      const structureBars = plan.structure.reduce((sum: number, entry: unknown) => {
+        if (entry && typeof entry === 'object' && !Array.isArray(entry)) {
+          const bars = (entry as { bars?: unknown }).bars;
+          if (typeof bars === 'number' && Number.isFinite(bars)) {
+            return sum + Math.max(1, Math.round(bars));
+          }
+        }
+        return sum;
+      }, 0);
+      if (structureBars > 0) return Math.max(8, structureBars);
+    }
+    const tempo =
+      typeof plan.tempo === 'number'
+        ? plan.tempo
+        : typeof params.bpm === 'number'
+          ? params.bpm
+          : 0;
+    if (typeof plan.durationMinutes === 'number' && tempo > 0) {
+      return Math.max(8, Math.round((plan.durationMinutes * tempo) / 4));
+    }
+  }
+  return existingProject?.durationBars ?? DEFAULT_DURATION_BARS;
+}
+
 export function createProject(
   params: Record<string, JsonValue>,
   existingProject?: MusicProject
@@ -161,10 +196,7 @@ export function createProject(
     typeof params.timeSignature === 'string' && params.timeSignature.trim().length > 0
       ? params.timeSignature
       : existingProject?.timeSignature ?? DEFAULT_TIME_SIGNATURE;
-  const durationBars =
-    typeof params.lengthBars === 'number'
-      ? Math.max(8, Math.round(params.lengthBars))
-      : existingProject?.durationBars ?? DEFAULT_DURATION_BARS;
+  const durationBars = durationBarsFromCreateSongParams(params, existingProject);
 
   return {
     version: existingProject?.version ?? PROJECT_VERSION,
