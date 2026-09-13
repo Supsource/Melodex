@@ -1,12 +1,7 @@
 import { SoundBankLoader, SpessaSynthProcessor } from 'spessasynth_core';
 import {
   MIDI_CHANNEL_PAIRS,
-  bindScratchSplitTargets,
-  measureOutputFrameLength,
-  mixSplitPairsToStereo,
-  readSoundfontMixerParams,
-  soundfontMixerParameterDescriptors,
-  zeroAvailableOutputChannels
+  soundfontMixerParameterDescriptors
 } from './workletOutputFill.js';
 import { armMidiTimeline, sortMidiTimeline } from './soundfontMidiTimeline.js';
 
@@ -276,7 +271,7 @@ class MelodexSoundfontProcessor extends AudioWorkletProcessor {
 
   /**
    * @param {number} blockStartTime
-   * @param {Float32Array[][]} splitOutPairs 16 x [L,R] scratch views
+   * @param {Float32Array[][]} splitOutPairs 16 x [L,R] views into splitPairs
    * @param {Float32Array} fxL
    * @param {Float32Array} fxR
    */
@@ -312,33 +307,47 @@ class MelodexSoundfontProcessor extends AudioWorkletProcessor {
     }
   }
 
-  process(_inputs, outputs, parameters) {
-    // Always write available outputs. Returning before a fill leaves connected
-    // AudioWorklet buffers untouched, which is heard as continuous crackle.
-    const frameLength = measureOutputFrameLength(outputs);
-    if (frameLength <= 0) {
+  process(_inputs, outputs) {
+    const first = outputs[0];
+    const left = first?.[0];
+    if (!left && !outputs.some((output) => output?.[0] || output?.[1])) {
       return true;
     }
 
+    const frameLength = left?.length ?? outputs.find((output) => output?.[0] || output?.[1])?.[0]?.length ?? 0;
+    if (frameLength <= 0) {
+      return true;
+    }
     this.ensureBuffers(frameLength);
-    bindScratchSplitTargets(this.splitPairs, this.splitOutPairs, frameLength);
+
+    const splitOutPairs = [];
+    for (let i = 0; i < MIDI_CHANNEL_PAIRS; i++) {
+      const pair = this.splitPairs[i];
+      const out = outputs[i];
+      const subL = pair[0].subarray(0, frameLength);
+      const subR = pair[1].subarray(0, frameLength);
+      subL.fill(0);
+      subR.fill(0);
+      splitOutPairs.push([subL, subR]);
+    }
 
     const fxL = this.fxScratchL.subarray(0, frameLength);
     const fxR = this.fxScratchR.subarray(0, frameLength);
     fxL.fill(0);
     fxR.fill(0);
 
-    this.renderPendingEvents(currentTime, this.splitOutPairs, fxL, fxR);
-    readSoundfontMixerParams(parameters ?? {}, this.mixGains, this.mixPans, this.mixDucks);
-    zeroAvailableOutputChannels(outputs);
-    mixSplitPairsToStereo(
-      outputs[0],
-      this.splitOutPairs,
-      this.mixGains,
-      this.mixPans,
-      this.mixDucks,
-      frameLength
-    );
+    this.renderPendingEvents(currentTime, splitOutPairs, fxL, fxR);
+
+    for (let i = 0; i < MIDI_CHANNEL_PAIRS; i++) {
+      const out = outputs[i];
+      const src = splitOutPairs[i];
+      if (out?.[0]) {
+        out[0].set(src[0].subarray(0, Math.min(frameLength, out[0].length)));
+      }
+      if (out?.[1]) {
+        out[1].set(src[1].subarray(0, Math.min(frameLength, out[1].length)));
+      }
+    }
 
     return true;
   }
