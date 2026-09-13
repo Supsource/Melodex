@@ -24,6 +24,7 @@ export function fingerprintProject(project: MusicProject): string {
         type: track.type,
         instrumentId: track.instrumentId ?? null,
         gmProgram: track.gmProgram ?? null,
+        rendererId: track.rendererId ?? null,
         clips: getTrackClips(track)
           .map((clip) => ({
             id: clip.id,
