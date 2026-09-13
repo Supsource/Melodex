@@ -75,7 +75,7 @@ describe('SongGenerator', () => {
   });
 
   it('generates melody with notes', () => {
-    const song = generateSong({ tempo: 100, key: 'C Major', genre: 'lofi', mood: 'chill', seed: 3 });
+    const song = generateSong({ tempo: 100, key: 'C Major', genre: 'jazz', mood: 'focused', seed: 3 });
     const melody = song.tracks.find(t => t.type === 'melody');
     expect(melody).toBeDefined();
     const allNotes = melody!.clips.flatMap(c => c.notes);
