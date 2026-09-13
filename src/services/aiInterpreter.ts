@@ -319,6 +319,12 @@ function overlapsClaimedRange(start: number, end: number, claimed: Array<{ start
   return claimed.some((range) => !(end <= range.start || start >= range.end));
 }
 
+export function userFacingPromptForInstrumentIntent(prompt: string): string {
+  const current = extractCurrentUserRequest(prompt);
+  const cut = current.search(/\n(?:STUDIO LIBRARY|HISTORY \(already applied)\b/i);
+  return (cut >= 0 ? current.slice(0, cut) : current).trim();
+}
+
 function inferInstrumentStyle(prompt: string, instrument: string, role: InstrumentIntent['role']): string {
   const lowered = prompt.toLowerCase();
 
@@ -667,8 +673,10 @@ function instrumentRecipeParameters(intent: InstrumentIntent): Record<string, Js
   };
 }
 
-function enforceInstrumentIntent(prompt: string, currentProject: MusicProject, response: AIResponse): AIResponse {
-  const { instruments: instrumentIntent, instrumentMode, allowedInstruments } = extractInstrumentExclusivity(prompt);
+export function enforceInstrumentIntent(prompt: string, currentProject: MusicProject, response: AIResponse): AIResponse {
+  const { instruments: instrumentIntent, instrumentMode, allowedInstruments } = extractInstrumentExclusivity(
+    userFacingPromptForInstrumentIntent(prompt)
+  );
   const genre = detectGenre(prompt);
 
   console.log('[InstrumentInterpreter] enforceInstrumentIntent START');
@@ -763,7 +771,7 @@ function enforceInstrumentIntent(prompt: string, currentProject: MusicProject, r
     });
   }
 
-  if (instrumentIntent.length > 0) {
+  if (instrumentIntent.length > 0 && !createSongAction) {
     instrumentIntent.forEach((intent) => {
       if (instrumentExists(currentProject, intent) || actions.some((action) => actionAddsInstrument(action, intent))) {
         return;
