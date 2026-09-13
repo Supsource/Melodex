@@ -123,10 +123,10 @@ function chordNotesAtBeat(harmonicPlan: SectionHarmonyPlan | undefined, beatInSe
 // ---------------------------------------------------------------------------
 
 function shouldInsertRest(phraseIndex: number, beatInPhrase: number, totalBeats: number, energy: number, seed: string): boolean {
-  if (energy > 0.85) return false; // High energy sections rarely rest
+  if (energy > 0.7) return false;
   const isEndOfPhrase = beatInPhrase > totalBeats * 0.75;
-  if (isEndOfPhrase && deterministicUnit(`${seed}:rest-end`) < 0.4) return true;
-  if (deterministicUnit(`${seed}:rest-mid`) < 0.15 * (1 - energy)) return true;
+  if (isEndOfPhrase && deterministicUnit(`${seed}:rest-end`) < 0.22) return true;
+  if (deterministicUnit(`${seed}:rest-mid`) < 0.08 * (1 - energy)) return true;
   return false;
 }
 
@@ -152,9 +152,9 @@ function buildMusicalPhrase(
 
   // Select rhythmic template based on energy
   const rhythmPool = energy > 0.7
-    ? RHYTHMIC_PHRASES.filter((_, i) => i < 6 || i > 7) // avoid sparse patterns
+    ? RHYTHMIC_PHRASES.filter((_, i) => i < 6 || i > 7)
     : energy < 0.4
-      ? RHYTHMIC_PHRASES.filter((_, i) => i >= 6) // use sparse patterns
+      ? RHYTHMIC_PHRASES.filter((_, i) => i !== 6)
       : RHYTHMIC_PHRASES;
 
   const rhythmTemplate = deterministicPick(`${seed}:rhythm`, rhythmPool.length > 0 ? rhythmPool : RHYTHMIC_PHRASES);
@@ -434,7 +434,7 @@ export function generateSectionPhrases(
         );
 
     // Add phrase breathing: sometimes skip a phrase slot for musical space
-    if (effectiveDensity < 0.7 && phraseIndex > 0 && deterministicUnit(`${seed}:skip-${phraseIndex}`) < (1 - effectiveDensity) * 0.4) {
+    if (effectiveDensity < 0.45 && phraseIndex > 0 && deterministicUnit(`${seed}:skip-${phraseIndex}`) < (1 - effectiveDensity) * 0.2) {
       currentBeat += phraseBeats;
       phraseIndex++;
       continue;
