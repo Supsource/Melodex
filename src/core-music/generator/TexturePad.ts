@@ -1,5 +1,6 @@
 import type { SongIntent, SectionHarmonyPlan, PhraseNote } from '../types';
 import { deterministicUnit, deterministicRange, deterministicPick, deterministicInt } from '../prng';
+import { prefersSustainedHarmony } from '../taste/genreFamily';
 
 // ---------------------------------------------------------------------------
 // Texture styles — evolving atmospheric layers
@@ -32,12 +33,19 @@ export function generateTexturePad(
 ): PhraseNote[] {
   const notes: PhraseNote[] = [];
   const kind = (sectionType ?? '').toLowerCase();
-  const energyScale = kind === 'intro' || kind === 'outro' ? 0.52 : kind === 'verse' ? 0.78 : 1;
-  const energy = sectionEnergy * energyScale;
+  const chill = prefersSustainedHarmony(intent.genre, intent.mood);
+  const energyScale = chill
+    ? (kind === 'intro' || kind === 'outro' ? 0.72 : kind === 'verse' ? 0.88 : 1)
+    : (kind === 'intro' || kind === 'outro' ? 0.52 : kind === 'verse' ? 0.78 : 1);
+  const energy = Math.max(chill ? 0.32 : 0, sectionEnergy * energyScale);
   if (energy < 0.15) return notes;
 
+  if (chill) {
+    return generateStackedBed(bars, energy, harmonicPlan, kind === 'chorus' || kind === 'drop' ? 1 : 2);
+  }
+
   const styles = GENRE_TEXTURE_STYLES[intent.genre] ?? ['drone', 'swell'];
-  const restrained = kind === 'intro' || kind === 'outro' || kind === 'verse';
+  const restrained = kind === 'intro' || kind === 'outro' || kind === 'verse' || prefersSustainedHarmony(intent.genre, intent.mood);
   const pool = restrained
     ? styles.filter((style) => style === 'drone' || style === 'ambient_wash' || style === 'evolving')
     : styles;
@@ -65,38 +73,56 @@ export function generateTexturePad(
 // Drone — sustained notes that change with chord
 // ---------------------------------------------------------------------------
 
-function generateDrone(bars: number, energy: number, plan: SectionHarmonyPlan, seed: string): PhraseNote[] {
+function generateStackedBed(
+  bars: number,
+  energy: number,
+  plan: SectionHarmonyPlan,
+  holdBars: number
+): PhraseNote[] {
   const notes: PhraseNote[] = [];
-  const chordChangeInterval = energy < 0.4 ? 4 : 2;
+  const interval = Math.max(1, holdBars);
+  for (let bar = 0; bar < bars; bar += interval) {
+    const chord = plan.progression.chords[bar];
+    if (!chord) continue;
+    const duration = Math.min(interval * 4 - 0.12, bars * 4 - bar * 4 - 0.12);
+    const tones = chord.chordNotes.slice(0, 4).map((n) => n + 12);
+    if (tones.length < 3) {
+      tones.push(chord.rootMidi + 12, chord.rootMidi + 19, chord.rootMidi + 24);
+    }
+    for (let i = 0; i < Math.min(4, tones.length); i++) {
+      const pitch = tones[i]!;
+      notes.push({
+        pitch,
+        startBeat: bar * 4,
+        duration,
+        velocity: 0.34 + energy * 0.2 - i * 0.03,
+      });
+    }
+  }
+  return notes;
+}
+
+function generateDrone(bars: number, energy: number, plan: SectionHarmonyPlan, _seed: string): PhraseNote[] {
+  const notes: PhraseNote[] = [];
+  const chordChangeInterval = energy < 0.55 ? 4 : 2;
 
   for (let bar = 0; bar < bars; bar += chordChangeInterval) {
     const chord = plan.progression.chords[bar];
     if (!chord) continue;
 
-    const root = chord.rootMidi + 12; // Pad register
-    const fifth = root + 7;
     const duration = Math.min(chordChangeInterval * 4 - 0.2, bars * 4 - bar * 4 - 0.2);
+    const tones = chord.chordNotes.slice(0, 3).map((n) => n + 12);
+    if (tones.length === 0) {
+      tones.push(chord.rootMidi + 12, chord.rootMidi + 19);
+    }
 
-    notes.push({
-      pitch: root,
-      startBeat: bar * 4,
-      duration,
-      velocity: 0.3 + energy * 0.2,
-    });
-    notes.push({
-      pitch: fifth,
-      startBeat: bar * 4,
-      duration,
-      velocity: 0.25 + energy * 0.15,
-    });
-
-    if (energy > 0.5) {
-      const third = chord.chordNotes[1] ?? root + 4;
+    for (let i = 0; i < tones.length; i++) {
+      const pitch = tones[i]!;
       notes.push({
-        pitch: third + 12,
+        pitch,
         startBeat: bar * 4,
         duration,
-        velocity: 0.22 + energy * 0.12,
+        velocity: 0.28 + energy * 0.16 - i * 0.03,
       });
     }
   }
