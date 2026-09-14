@@ -13,6 +13,7 @@ interface PluginBrowserPanelProps {
 export function PluginBrowserPanel({ onClose, onInsertPlugin, targetTrackId }: PluginBrowserPanelProps) {
   const [plugins, setPlugins] = useState<ScannedPlugin[]>([]);
   const [scanning, setScanning] = useState(false);
+  const [scanError, setScanError] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<string | null>(null);
 
@@ -44,6 +45,12 @@ export function PluginBrowserPanel({ onClose, onInsertPlugin, targetTrackId }: P
     setScanning(true);
     try {
       const result = await getDesktopApi().plugins.scan();
+      if (!result.success) {
+        setScanError(result.message ?? result.error ?? 'Plugin scan failed.');
+        setPlugins([]);
+        return;
+      }
+      setScanError(null);
       setPlugins(result.data ?? []);
     } finally {
       setScanning(false);
@@ -113,9 +120,11 @@ export function PluginBrowserPanel({ onClose, onInsertPlugin, targetTrackId }: P
           <div className="flex flex-col items-center justify-center gap-2 p-8 text-center">
             <Plug className="size-8 text-white/15" />
             <p className="text-xs text-white/30">
-              {plugins.length === 0
-                ? 'No plugins scanned yet. Click the refresh icon to scan your system.'
-                : 'No plugins match your search.'}
+              {scanError
+                ? scanError
+                : plugins.length === 0
+                  ? 'No plugins scanned yet. Click the refresh icon to scan your system.'
+                  : 'No plugins match your search.'}
             </p>
             <p className="text-[10px] text-white/20">
               VST3 and Audio Unit plugins on macOS are supported.
