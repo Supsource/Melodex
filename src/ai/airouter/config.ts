@@ -7,6 +7,29 @@ export const COPILOT_MAX_TOKENS = 4096;
 export const AIROUTER_MAX_ATTEMPTS = 3;
 export const AIROUTER_BACKOFF_MS = [400, 800] as const;
 
+export type AirouterRuntimeFetch = (input: string, init?: RequestInit) => Promise<Response>;
+
+export interface AirouterRuntimeTransport {
+  getKey: () => string | undefined;
+  getBaseUrl: () => string;
+  isConfigured?: () => boolean;
+  fetchImpl?: AirouterRuntimeFetch;
+}
+
+let runtimeTransport: AirouterRuntimeTransport | null = null;
+
+export function configureAirouterRuntime(transport: AirouterRuntimeTransport | null): void {
+  runtimeTransport = transport;
+}
+
+export function isAirouterRuntimeActive(): boolean {
+  return runtimeTransport !== null;
+}
+
+export function getAirouterFetch(): AirouterRuntimeFetch | undefined {
+  return runtimeTransport?.fetchImpl;
+}
+
 export const AIROUTER_DEFAULT_MODELS: Record<AiPlannerProvider, string> = {
   gemini: 'google/gemini-2.5-flash',
   openai: 'openai/gpt-5.2',
@@ -25,10 +48,16 @@ export function readAirouterEnv(key: string): string | undefined {
 }
 
 export function getAirouterApiKey(): string | undefined {
+  if (runtimeTransport) {
+    return runtimeTransport.getKey();
+  }
   return readAirouterEnv('AIROUTER_API_KEY') || readAirouterEnv('OPENAI_API_KEY');
 }
 
 export function getAirouterBaseUrl(): string {
+  if (runtimeTransport) {
+    return runtimeTransport.getBaseUrl().replace(/\/$/, '');
+  }
   const configured = readAirouterEnv('AIROUTER_BASE_URL') || readAirouterEnv('OPENAI_BASE_URL');
   if (configured) {
     return configured.replace(/\/$/, '');
@@ -37,7 +66,17 @@ export function getAirouterBaseUrl(): string {
 }
 
 export function isAirouterConfigured(): boolean {
+  if (runtimeTransport?.isConfigured) {
+    return runtimeTransport.isConfigured();
+  }
   return Boolean(getAirouterApiKey());
+}
+
+export function airouterNotConfiguredMessage(): string {
+  if (runtimeTransport) {
+    return 'Sign in to use Cloud AI.';
+  }
+  return 'AIRouter is not configured. Set AIROUTER_API_KEY in .env.';
 }
 
 export function modelForProvider(provider: AiPlannerProvider, override?: string | null): string {
