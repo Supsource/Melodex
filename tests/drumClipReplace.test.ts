@@ -5,6 +5,9 @@ import { insertLibraryMidiClip } from '../src/common/libraryMidiInsert';
 import type { ResolvedMusicalAttachment } from '../src/common/musicalContext';
 import { PROJECT_VERSION, type MidiNoteEvent, type MusicProject, type Track } from '../src/common/types';
 import { getTrackClips } from '../src/common/tracks';
+import { createMidiNotesFromPattern, getPatternById } from '../src/music/midiPatterns';
+import { compileProposal, CompileProposalError } from '../src/music-ops/compile';
+import { ensureAttachedClipReplace, ensureDrumKitSwap } from '../src/music-ops/ensureTrackReplace';
 import { previewMusicalEdit } from '../src/music-ops/pipeline';
 import type { MusicalEditProposal } from '../src/music-ops/types';
 
@@ -317,6 +320,213 @@ describe('guitar library clip replace', () => {
     const verse = getTrackClips(guitar).find((clip) => clip.startBar === 10);
     expect((verse?.notes ?? []).map((row) => row.pitch)).toEqual(expect.arrayContaining([40, 47, 52]));
     expect((verse?.notes ?? []).some((row) => row.pitch === 64)).toBe(false);
+  });
+});
+
+function trapKitTrack(overrides: Partial<Track> = {}): Track {
+  return {
+    id: 't-trap',
+    name: 'Trap Kit',
+    type: 'drums',
+    role: 'drums',
+    color: '#f97316',
+    volume: -6,
+    pan: 0,
+    muted: false,
+    solo: false,
+    instrumentId: 'trapKit',
+    clips: [],
+    midiData: { clips: [] },
+    ...overrides
+  };
+}
+
+function darkTrapPadTrack(): Track {
+  return {
+    id: 't-pad',
+    name: 'Dark Trap Pad',
+    type: 'synth',
+    role: 'harmony',
+    color: '#a855f7',
+    volume: -8,
+    pan: 0,
+    muted: false,
+    solo: false,
+    instrumentId: 'darkTrapPad',
+    clips: [],
+    midiData: {
+      clips: [
+        {
+          id: 'clip-pad',
+          trackId: 't-pad',
+          section: 'intro',
+          startBar: 1,
+          lengthBars: 9,
+          length: 9,
+          pattern: 'pad',
+          notes: [note('pad-old', 60, 0, 0)],
+          updatedAt: '2020-01-01T00:00:00.000Z'
+        }
+      ]
+    }
+  };
+}
+
+function trapKitProject(trap: Track = trapKitTrack()): MusicProject {
+  return {
+    ...project(),
+    id: 'p-trap-replace',
+    tracks: [trap, darkTrapPadTrack(), bassTrack()]
+  };
+}
+
+function breakbeatAttachment(): ResolvedMusicalAttachment {
+  const pattern = getPatternById('drum-breakbeat');
+  if (!pattern) {
+    throw new Error('Missing drum-breakbeat pattern');
+  }
+  return {
+    kind: 'midi_clip',
+    source: 'library',
+    id: pattern.id,
+    name: pattern.name,
+    bars: pattern.durationBars,
+    notes: createMidiNotesFromPattern(pattern, 1, 9)
+  };
+}
+
+const incompleteTrapReplace: MusicalEditProposal = {
+  explanation: 'Use the attached clip instead of Trap Kit',
+  intent: 'replace trap kit',
+  scope: {},
+  constraints: [],
+  changes: [
+    {
+      kind: 'replaceNotes',
+      trackId: 't-trap'
+    }
+  ]
+};
+
+describe('attached Breakbeat replaceNotes hydration', () => {
+  it('applies Breakbeat notes when planner omit notes and the user says use this instead of trap kit', () => {
+    const attachment = breakbeatAttachment();
+    const expectedPitches = [...new Set(attachment.notes.map((row) => row.pitch))];
+    expect(expectedPitches.length).toBeGreaterThan(0);
+
+    const preview = previewMusicalEdit(
+      trapKitProject(),
+      incompleteTrapReplace,
+      'use this instead of trap kit',
+      [attachment]
+    );
+
+    expect(preview.status).toBe('preview');
+    expect(preview.compileError).toBeUndefined();
+    expect(preview.proposedProject.tracks.some((track) => track.id === 't-trap')).toBe(true);
+
+    const trap = preview.proposedProject.tracks.find((track) => track.id === 't-trap')!;
+    const pitches = new Set(getTrackClips(trap).flatMap((clip) => clip.notes).map((row) => row.pitch));
+    for (const pitch of expectedPitches) {
+      expect(pitches.has(pitch)).toBe(true);
+    }
+
+    const pad = preview.proposedProject.tracks.find((track) => track.id === 't-pad');
+    expect(getTrackClips(pad!).flatMap((clip) => clip.notes).map((row) => row.pitch)).toEqual([60]);
+    const bass = preview.proposedProject.tracks.find((track) => track.id === 't-bass');
+    expect(getTrackClips(bass!).flatMap((clip) => clip.notes).map((row) => row.pitch)).toEqual([40]);
+  });
+
+  it('still fails compile when replaceNotes has no notes and no attachment', () => {
+    const song = trapKitProject();
+    expect(() => compileProposal(incompleteTrapReplace, song)).toThrow(CompileProposalError);
+    expect(() => compileProposal(incompleteTrapReplace, song)).toThrow(/replaceNotes requires notes/);
+
+    const preview = previewMusicalEdit(song, incompleteTrapReplace, 'use this instead of trap kit');
+    expect(preview.status).toBe('invalid');
+    expect(preview.compileError).toBe('replaceNotes requires notes.');
+  });
+
+  it('does not overwrite a valid replaceNotes that already contains notes', () => {
+    const authored: MidiNoteEvent[] = [
+      note('authored-1', 101, 0),
+      note('authored-2', 103, 480)
+    ];
+    const proposal: MusicalEditProposal = {
+      ...incompleteTrapReplace,
+      changes: [
+        {
+          kind: 'replaceNotes',
+          trackId: 't-trap',
+          barRange: { startBar: 1, endBar: 10 },
+          notes: authored
+        }
+      ]
+    };
+    const song = trapKitProject();
+    const attachment = breakbeatAttachment();
+    const hydrated = ensureAttachedClipReplace(
+      proposal,
+      song,
+      'use this instead of trap kit',
+      [attachment]
+    );
+    expect(hydrated.changes).toHaveLength(1);
+    expect(hydrated.changes[0]?.kind).toBe('replaceNotes');
+    expect(hydrated.changes[0]?.notes?.map((row) => row.pitch)).toEqual([101, 103]);
+
+    const preview = previewMusicalEdit(song, proposal, 'use this instead of trap kit', [attachment]);
+    expect(preview.status).toBe('preview');
+    const trap = preview.proposedProject.tracks.find((track) => track.id === 't-trap')!;
+    const pitches = getTrackClips(trap).flatMap((clip) => clip.notes).map((row) => row.pitch);
+    expect(pitches).toEqual(expect.arrayContaining([101, 103]));
+    expect(pitches.some((pitch) => pitch === 38)).toBe(false);
+  });
+
+  it('does not let drum kit swap destroy a hydrated attached-clip replacement', () => {
+    const attachment = breakbeatAttachment();
+    const expectedPitches = [...new Set(attachment.notes.map((row) => row.pitch))];
+    const song = trapKitProject(trapKitTrack({
+      instrumentId: 'dustyDrums',
+      rendererId: 'sampled:kit_lofi'
+    }));
+    const prompt = 'use this instead of trap kit';
+    const hydrated = ensureAttachedClipReplace(incompleteTrapReplace, song, prompt, [attachment]);
+    expect(hydrated.changes.some((change) => (
+      change.kind === 'replaceNotes' && (change.notes?.length ?? 0) > 0
+    ))).toBe(true);
+
+    const afterKitSwap = ensureDrumKitSwap(hydrated, song, prompt);
+    expect(afterKitSwap.changes.some((change) => (
+      change.kind === 'replaceNotes' && (change.notes?.length ?? 0) > 0
+    ))).toBe(true);
+    expect(afterKitSwap.changes.some((change) => change.kind === 'setInstrumentation')).toBe(false);
+
+    const preview = previewMusicalEdit(song, incompleteTrapReplace, prompt, [attachment]);
+    expect(preview.status).toBe('preview');
+    const trap = preview.proposedProject.tracks.find((track) => track.id === 't-trap')!;
+    const pitches = new Set(getTrackClips(trap).flatMap((clip) => clip.notes).map((row) => row.pitch));
+    for (const pitch of expectedPitches) {
+      expect(pitches.has(pitch)).toBe(true);
+    }
+  });
+
+  it('does not hydrate from an attachment with empty notes', () => {
+    const preview = previewMusicalEdit(
+      trapKitProject(),
+      incompleteTrapReplace,
+      'use this instead of trap kit',
+      [{
+        kind: 'midi_clip',
+        source: 'library',
+        id: 'drum-breakbeat',
+        name: 'Breakbeat',
+        bars: 2,
+        notes: []
+      }]
+    );
+    expect(preview.status).toBe('invalid');
+    expect(preview.compileError).toBe('replaceNotes requires notes.');
   });
 });
 
