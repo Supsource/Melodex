@@ -1,19 +1,36 @@
 "use client";
 
-import { ArrowDown } from "lucide-react";
-import { useRef } from "react";
+import { useRef, useState } from "react";
 
+import { DownloadCtas } from "@/components/landing/download-ctas";
 import { gsap, registerGsap, useGSAP } from "@/components/landing/gsap";
 import {
   ProductShot,
   ProductStage,
 } from "@/components/landing/product-frame";
-import { StoreGhost, StorePill } from "@/components/landing/store";
+import { ProductWindow } from "@/components/landing/product-window";
+import { StoreGhost } from "@/components/landing/store";
 
 registerGsap();
 
+const tabs = [
+  {
+    id: "studio",
+    label: "Melodex Studio",
+    actionHref: "/download",
+    actionLabel: "Get Melodex",
+  },
+  {
+    id: "copilot",
+    label: "Copilot",
+    actionHref: "/product#copilot",
+    actionLabel: "See Copilot",
+  },
+];
+
 export function Hero() {
   const root = useRef<HTMLElement>(null);
+  const [surface, setSurface] = useState("studio");
 
   useGSAP(
     () => {
@@ -36,51 +53,68 @@ export function Hero() {
   );
 
   return (
-    <section ref={root} className="bg-mdx-canvas px-4 pt-24 md:px-6 md:pt-28 lg:px-8">
-      <div className="mx-auto max-w-[1400px]">
-        <div className="hero-copy max-w-[740px]">
-          <h1
-            className="mdx-display text-mdx-ink"
-            style={{
-              fontSize: "clamp(2.5rem, 6.2vw, 4.5rem)",
-              letterSpacing: "-0.038em",
-            }}
-          >
-            Melodex is your studio for turning ideas into music you can edit.
-          </h1>
-          <div className="mt-8 flex flex-wrap items-center gap-3">
-            <StorePill href="/download" className="h-11 gap-1.5 px-5 text-[15px]">
-              Download
-              <ArrowDown className="size-3.5" aria-hidden />
-            </StorePill>
-            <StoreGhost href="/product" className="h-11 px-5 text-[15px]">
-              See how it works →
-            </StoreGhost>
-          </div>
+    <section
+      ref={root}
+      className="bg-mdx-canvas px-5 pt-28 md:px-8 md:pt-36"
+    >
+      <div className="hero-copy mx-auto max-w-[1180px]">
+        <h1
+          className="max-w-[18ch] font-serif text-mdx-ink"
+          style={{
+            fontSize: "clamp(2.8rem, 7vw, 5.4rem)",
+            lineHeight: 1.02,
+            letterSpacing: "-0.045em",
+          }}
+        >
+          Melodex is your studio for turning ideas into music you can edit.
+        </h1>
+        <div className="mt-8">
+          <DownloadCtas
+            secondaryHref="/product"
+            secondaryLabel="Get started →"
+            tertiary={
+              <StoreGhost href="/app" className="h-11 px-5 text-[15px]">
+                Open workspace →
+              </StoreGhost>
+            }
+          />
         </div>
+      </div>
 
-        <div className="hero-frame mt-12 md:mt-16">
-          <ProductStage
-            atmosphere="mist"
-            className="min-h-[320px] md:min-h-[560px]"
-            contentClassName="p-2 sm:p-3 md:p-4 lg:p-5"
-          >
-            <div className="relative">
+      <div className="hero-frame mx-auto mt-12 max-w-[1400px] md:mt-16">
+        <ProductStage
+          atmosphere="mist"
+          priority
+          className="min-h-[320px] md:min-h-[620px]"
+          contentClassName="p-2 sm:p-3 md:p-4 lg:p-5"
+        >
+          <ProductWindow tabs={tabs} active={surface} onChange={setSurface}>
+            {surface === "studio" ? (
+              <div className="relative bg-black">
+                <ProductShot
+                  src="/product/arrangement.png"
+                  alt="Melodex Studio arrangement with copilot"
+                  priority
+                  className="rounded-none shadow-none ring-0"
+                  imageClassName="aspect-[16/9] object-top"
+                />
+                <ProductShot
+                  src="/product/piano-roll.png"
+                  alt="Piano roll in Melodex Studio"
+                  className="absolute bottom-2 right-2 w-[54%] shadow-mdx-hero sm:bottom-3 sm:right-3 md:w-[46%]"
+                  imageClassName="aspect-[16/10] object-top"
+                />
+              </div>
+            ) : (
               <ProductShot
-                src="/product/arrangement.png"
-                alt="Melodex Studio arrangement with copilot"
-                priority
-                className="w-full"
+                src="/product/copilot.png"
+                alt="Copilot writing into a Melodex session"
+                className="rounded-none shadow-none ring-0"
+                imageClassName="aspect-[16/9] object-top"
               />
-              <ProductShot
-                src="/product/piano-roll.png"
-                alt="Piano roll in Melodex Studio"
-                className="absolute bottom-1 right-1 w-[58%] sm:bottom-2 sm:right-2 md:w-[52%]"
-                imageClassName="aspect-[16/10] object-cover object-top"
-              />
-            </div>
-          </ProductStage>
-        </div>
+            )}
+          </ProductWindow>
+        </ProductStage>
       </div>
     </section>
   );
