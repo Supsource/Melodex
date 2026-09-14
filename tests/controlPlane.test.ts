@@ -47,6 +47,18 @@ describe('control-plane URLs', () => {
     ).toBe('https://staging-api.example.test');
   });
 
+  it('packaged + localhost website → production website', () => {
+    expect(
+      melodexWebBaseUrl({ MELODEX_WEB_URL: 'http://localhost:3000' }, { packaged: true })
+    ).toBe('https://www.melodexstudio.com');
+    expect(
+      melodexWebBaseUrl(
+        { MELODEX_LOGIN_PAGE_URL: 'http://127.0.0.1:3000/login' },
+        { packaged: true }
+      )
+    ).toBe('https://www.melodexstudio.com');
+  });
+
   it('splits website and control API', () => {
     expect(
       melodexWebBaseUrl({
