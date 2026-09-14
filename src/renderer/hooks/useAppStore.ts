@@ -35,6 +35,7 @@ import type {
   TrackType,
   AiProviderStatus
 } from '@common/types';
+import { desktopCloudLlmEnabled } from '@common/desktopRelease';
 import { buildPromptWithWebResults, parseAtWebDirective } from '@common/webSearchTrigger';
 import {
   addMusicalAttachment as mergeMusicalAttachment,
@@ -964,6 +965,10 @@ async function tryAnthropicCopilotWithTools(
   nextMessages: ChatMessage[],
   copilotFirstUserTurn: string = displayPrompt
 ): Promise<boolean> {
+  const release = useAppStore.getState().appInfo;
+  if (!desktopCloudLlmEnabled(release)) {
+    return false;
+  }
   const api = getDesktopApi();
   if (!hasElectronBridge() || typeof api.ai.copilotRound !== 'function') {
     return false;
@@ -1404,7 +1409,11 @@ async function executePrompt(
       tracks: liveProject.tracks.map((track) => ({ id: track.id, name: track.name, type: track.type })),
     });
 
-    if (liveProject.tracks.length > 0 && !isExplicitNewSongPrompt(prompt)) {
+    if (
+      desktopCloudLlmEnabled(useAppStore.getState().appInfo) &&
+      liveProject.tracks.length > 0 &&
+      !isExplicitNewSongPrompt(prompt)
+    ) {
       const prefs = useAppStore.getState().userPreferences;
       const timeline = useTimelineStore.getState();
       const liveState = useAppStore.getState();
@@ -1854,7 +1863,16 @@ export const useAppStore = create<AppState>((set, get) => ({
   automationLaneTrackId: null,
   setArmedTrackId: (trackId) => set({ armedTrackId: trackId }),
   setRecording: (value) => set({ isRecording: value }),
-  setPluginPanelTrackId: (trackId) => set({ pluginPanelTrackId: trackId }),
+  setPluginPanelTrackId: (trackId) => {
+    if (trackId && (get().appInfo?.packaged === true || get().appInfo?.plugins === false)) {
+      set({
+        pluginPanelTrackId: null,
+        statusLine: 'VST/AU plugin hosting is not included in this desktop build.'
+      });
+      return;
+    }
+    set({ pluginPanelTrackId: trackId });
+  },
   setAutomationLaneTrackId: (trackId) => set({ automationLaneTrackId: trackId }),
   user: null,
   isAuthenticated: false,
@@ -2012,6 +2030,10 @@ export const useAppStore = create<AppState>((set, get) => ({
           isAuthenticated: session.isAuthenticated,
           user: session.user ?? null
         });
+        void getDesktopApi()
+          .ai.getProviderStatus()
+          .then((plannerStatus) => set({ plannerStatus }))
+          .catch(() => undefined);
       });
     } else if (!hasElectronBridge()) {
       set({ isAuthenticated: true, user: null });
@@ -2192,6 +2214,10 @@ export const useAppStore = create<AppState>((set, get) => ({
 
     try {
       if (action === 'audio:import') {
+        if (get().appInfo?.audioRemix === false || get().appInfo?.packaged === true) {
+          set({ statusLine: 'Audio remix analysis is not included in this desktop build.' });
+          return false;
+        }
         const importResult = await useAudioImportStore.getState().importAudio();
 
         if (importResult) {
