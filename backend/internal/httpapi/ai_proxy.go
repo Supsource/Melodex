@@ -2,9 +2,11 @@ package httpapi
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
@@ -15,9 +17,20 @@ import (
 )
 
 const (
-	aiChatBodyLimit = 8 << 20
-	aiRouterUserAgent = "Melodex-Control-Plane/1.0 (+https://www.melodexstudio.com)"
+	aiChatBodyLimit        = 8 << 20
+	aiRouterUserAgent      = "Melodex-Control-Plane/1.0 (+https://www.melodexstudio.com)"
+	aiRouterErrorPeekLimit = 4 << 10
+	aiRouterLogFieldLimit  = 180
 )
+
+// Production AIRouter first-byte latency can exceed 45s on real planner/Copilot
+// requests. 60s caused proxy-synthesized 502s (ai_proxy_upstream).
+var aiRouterResponseHeaderTimeout = 180 * time.Second
+
+type aiChatMeta struct {
+	Model  string `json:"model"`
+	Stream bool   `json:"stream"`
+}
 
 func (s *Server) handleAIChatCompletions(w http.ResponseWriter, r *http.Request) {
 	if _, ok := UserFromContext(r.Context()); !ok {
@@ -52,6 +65,15 @@ func (s *Server) handleAIChatCompletions(w http.ResponseWriter, r *http.Request)
 		return io.NopCloser(bytes.NewReader(body)), nil
 	}
 
+	meta := parseAIChatMeta(body)
+	requestID := RequestIDFromContext(r.Context())
+	s.log.Info("ai_proxy_forward",
+		"request_id", requestID,
+		"body_bytes", len(body),
+		"model", meta.Model,
+		"stream", meta.Stream,
+	)
+
 	proxy := &httputil.ReverseProxy{
 		FlushInterval: 100 * time.Millisecond,
 		Director: func(req *http.Request) {
@@ -68,22 +90,152 @@ func (s *Server) handleAIChatCompletions(w http.ResponseWriter, r *http.Request)
 			req.Header.Set("Authorization", "Bearer "+s.cfg.AIRouterAPIKey)
 			req.Header.Set("User-Agent", aiRouterUserAgent)
 		},
-		ErrorHandler: func(rw http.ResponseWriter, req *http.Request, _ error) {
-			s.log.Error("ai_proxy_upstream", "request_id", RequestIDFromContext(req.Context()))
-			writeError(rw, req, http.StatusBadGateway, "upstream unavailable")
+		ErrorHandler: func(rw http.ResponseWriter, req *http.Request, err error) {
+			s.log.Error("ai_proxy_upstream",
+				"request_id", RequestIDFromContext(req.Context()),
+				"body_bytes", len(body),
+				"model", meta.Model,
+				"stream", meta.Stream,
+				"err_class", classifyProxyErr(err),
+				"err", safeErrString(err),
+			)
+			writeProxyError(rw, req, http.StatusBadGateway, "upstream unavailable", "proxy")
 		},
 		ModifyResponse: func(res *http.Response) error {
 			res.Header.Del("Set-Cookie")
+			if res.StatusCode >= 400 {
+				errType, errMsg := peekJSONError(res)
+				s.log.Error("ai_proxy_upstream_status",
+					"request_id", requestID,
+					"body_bytes", len(body),
+					"model", meta.Model,
+					"stream", meta.Stream,
+					"upstream_status", res.StatusCode,
+					"content_type", res.Header.Get("Content-Type"),
+					"content_length", res.ContentLength,
+					"error_type", errType,
+					"error_message", errMsg,
+				)
+			}
 			return nil
 		},
 		Transport: &http.Transport{
 			Proxy:                 nil,
-			ResponseHeaderTimeout: 60 * time.Second,
+			ResponseHeaderTimeout: aiRouterResponseHeaderTimeout,
 			IdleConnTimeout:       90 * time.Second,
 			TLSHandshakeTimeout:   10 * time.Second,
 		},
 	}
 	proxy.ServeHTTP(w, r)
+}
+
+func parseAIChatMeta(body []byte) aiChatMeta {
+	var meta aiChatMeta
+	_ = json.Unmarshal(body, &meta)
+	meta.Model = clipLogField(meta.Model)
+	return meta
+}
+
+func writeProxyError(w http.ResponseWriter, r *http.Request, status int, message, errType string) {
+	writeJSON(w, r, status, map[string]any{
+		"error": map[string]string{
+			"message": message,
+			"type":    errType,
+		},
+		"requestId": RequestIDFromContext(r.Context()),
+	})
+}
+
+func classifyProxyErr(err error) string {
+	if err == nil {
+		return "unknown"
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return "timeout"
+	}
+	msg := strings.ToLower(err.Error())
+	switch {
+	case strings.Contains(msg, "timeout awaiting response headers"):
+		return "timeout"
+	case strings.Contains(msg, "http2"):
+		return "http2"
+	case strings.Contains(msg, "eof"):
+		return "eof"
+	case strings.Contains(msg, "connection refused"), strings.Contains(msg, "dial "):
+		return "dial"
+	default:
+		return "other"
+	}
+}
+
+func safeErrString(err error) string {
+	if err == nil {
+		return ""
+	}
+	s := err.Error()
+	lower := strings.ToLower(s)
+	if strings.Contains(lower, "bearer ") || strings.Contains(s, "sk-") || strings.Contains(lower, "authorization") {
+		return classifyProxyErr(err)
+	}
+	return clipLogField(s)
+}
+
+func peekJSONError(res *http.Response) (errType, errMsg string) {
+	if res == nil || res.Body == nil {
+		return "", ""
+	}
+	ctype := res.Header.Get("Content-Type")
+	if !strings.Contains(ctype, "json") {
+		return "", ""
+	}
+	if res.ContentLength > aiRouterErrorPeekLimit {
+		return "", ""
+	}
+	raw, err := io.ReadAll(io.LimitReader(res.Body, aiRouterErrorPeekLimit))
+	_ = res.Body.Close()
+	res.Body = io.NopCloser(bytes.NewReader(raw))
+	if err != nil {
+		return "", ""
+	}
+	var payload struct {
+		Error json.RawMessage `json:"error"`
+	}
+	if json.Unmarshal(raw, &payload) != nil || len(payload.Error) == 0 {
+		return "", ""
+	}
+	var asString string
+	if json.Unmarshal(payload.Error, &asString) == nil {
+		return "", clipLogField(redactSecrets(asString))
+	}
+	var asObj struct {
+		Message string `json:"message"`
+		Type    string `json:"type"`
+		Code    string `json:"code"`
+	}
+	if json.Unmarshal(payload.Error, &asObj) != nil {
+		return "", ""
+	}
+	typ := asObj.Type
+	if typ == "" {
+		typ = asObj.Code
+	}
+	return clipLogField(redactSecrets(typ)), clipLogField(redactSecrets(asObj.Message))
+}
+
+func redactSecrets(s string) string {
+	if strings.Contains(strings.ToLower(s), "bearer ") || strings.Contains(s, "sk-") {
+		return "[redacted]"
+	}
+	return s
+}
+
+func clipLogField(s string) string {
+	s = strings.TrimSpace(s)
+	if len(s) > aiRouterLogFieldLimit {
+		return s[:aiRouterLogFieldLimit]
+	}
+	return s
 }
 
 func parseAIRouterBaseURL(raw string) (*url.URL, error) {
