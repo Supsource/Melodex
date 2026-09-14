@@ -319,7 +319,14 @@ const fallbackBridge: DesktopBridge = {
       return {
         name: 'Melodex Studio',
         version: 'dev',
-        platform: 'darwin'
+        platform: 'darwin',
+        packaged: false,
+        copilotLlm: false,
+        plugins: false,
+        audioRemix: false,
+        ffmpegExport: false,
+        midiCopilot: false,
+        exportCodecs: ['wav24']
       };
     },
     async readAssetFile(_relativePath: string): Promise<Uint8Array> {
