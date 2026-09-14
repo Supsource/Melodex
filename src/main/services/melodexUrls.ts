@@ -24,27 +24,52 @@ export type ControlApiUrlOptions = {
   packaged: boolean;
 };
 
-function isLoopbackApiUrl(raw: string): boolean {
+export type WebBaseUrlOptions = {
+  packaged?: boolean;
+};
+
+function isLoopbackHost(raw: string): boolean {
   try {
-    const host = new URL(raw).hostname.toLowerCase();
+    const value = raw.includes('://') ? raw : `https://${raw}`;
+    const host = new URL(value).hostname.toLowerCase();
     return host === 'localhost' || host === '127.0.0.1' || host === '::1';
   } catch {
     return false;
   }
 }
 
+function pickWebsiteOrigin(
+  raw: string | undefined,
+  packaged: boolean
+): string | null {
+  const trimmed = raw?.trim();
+  if (!trimmed) {
+    return null;
+  }
+  const origin = canonicalWebsiteOrigin(trimmed);
+  if (packaged && isLoopbackHost(origin)) {
+    return null;
+  }
+  return origin;
+}
+
 /** Website origin: PKCE exchange/refresh, MIDI packs, billing pages. */
 export function melodexWebBaseUrl(
-  env: Record<string, string | undefined> = process.env
+  env: Record<string, string | undefined> = process.env,
+  options: WebBaseUrlOptions = {}
 ): string {
-  const explicit = env.MELODEX_WEB_URL?.trim();
-  if (explicit) {
-    return canonicalWebsiteOrigin(explicit);
+  const packaged = options.packaged === true;
+  const fromWeb = pickWebsiteOrigin(env.MELODEX_WEB_URL, packaged);
+  if (fromWeb) {
+    return fromWeb;
   }
   const login = env.MELODEX_LOGIN_PAGE_URL?.trim();
   if (login) {
     try {
-      return canonicalWebsiteOrigin(new URL(login).origin);
+      const fromLogin = pickWebsiteOrigin(new URL(login).origin, packaged);
+      if (fromLogin) {
+        return fromLogin;
+      }
     } catch {
       /* fall through */
     }
@@ -63,7 +88,7 @@ export function melodexControlApiUrl(
   const explicit = env.MELODEX_API_URL?.trim();
   if (explicit) {
     const stripped = stripSlash(explicit);
-    if (!options.packaged || !isLoopbackApiUrl(stripped)) {
+    if (!options.packaged || !isLoopbackHost(stripped)) {
       return stripped;
     }
   }
