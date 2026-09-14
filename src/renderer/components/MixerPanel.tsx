@@ -154,6 +154,7 @@ function ChannelStrip({
   metering: { analyserL?: AnalyserNode; analyserR?: AnalyserNode };
 }) {
   const updateTrack = useAppStore((s) => s.updateTrack);
+  const pluginsAvailable = useAppStore((s) => s.appInfo?.plugins === true && s.appInfo?.packaged !== true);
   const [nameEdit, setNameEdit] = useState(false);
   const [fxOpen, setFxOpen] = useState(false);
   const nameRef = useRef<HTMLInputElement>(null);
@@ -246,7 +247,9 @@ function ChannelStrip({
       </div>
       <button
         type="button"
-        className="rounded border border-white/10 bg-black/20 px-2 py-0.5 text-[9px] text-foreground/70 hover:bg-white/[0.06]"
+        className="rounded border border-white/10 bg-black/20 px-2 py-0.5 text-[9px] text-foreground/70 hover:bg-white/[0.06] disabled:cursor-not-allowed disabled:opacity-40"
+        disabled={!pluginsAvailable}
+        title={pluginsAvailable ? 'Insert plugin' : 'VST/AU plugin hosting is not included in this desktop build.'}
         onClick={() => useAppStore.getState().setPluginPanelTrackId(track.id)}
       >
         Plug
