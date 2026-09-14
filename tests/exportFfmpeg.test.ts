@@ -3,7 +3,8 @@ import { describe, expect, it } from 'vitest';
 import {
   assertExportPathsUnderJobDirectory,
   assertPathUnderJobDirectory,
-  collectPathLikeArgs
+  collectPathLikeArgs,
+  resolveUnpackagedFfmpegBinary
 } from '../src/services/exportFfmpeg';
 import { parseLoudnormInputIntegrated } from '../src/common/exportLufs';
 describe('collectPathLikeArgs', () => {
@@ -34,6 +35,12 @@ describe('path sandboxing', () => {
       )
     ).toThrow(/escapes/i);
     expect(() => assertPathUnderJobDirectory('/tmp/secret.wav', '/Volumes/x/out')).toThrow(/escapes/i);
+  });
+});
+
+describe('resolveUnpackagedFfmpegBinary', () => {
+  it('does not throw when ffmpeg-static is present or missing', () => {
+    expect(() => resolveUnpackagedFfmpegBinary()).not.toThrow();
   });
 });
 
