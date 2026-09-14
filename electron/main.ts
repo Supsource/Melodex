@@ -139,7 +139,7 @@ function createMainWindow(): BrowserWindow {
     return { action: 'deny' };
   });
 
-  if (DEV_SERVER_URL) {
+  if (!app.isPackaged && DEV_SERVER_URL) {
     void window.loadURL(DEV_SERVER_URL);
   } else {
     void window.loadFile(RENDERER_INDEX_PATH);
