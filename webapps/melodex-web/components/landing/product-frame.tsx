@@ -64,11 +64,13 @@ export function ProductStage({
   children,
   className,
   contentClassName,
+  priority,
 }: {
   atmosphere: "mist" | "dusk";
   children: ReactNode;
   className?: string;
   contentClassName?: string;
+  priority?: boolean;
 }) {
   const src =
     atmosphere === "dusk"
@@ -88,6 +90,7 @@ export function ProductStage({
         fill
         className="object-cover"
         sizes="(min-width: 1400px) 1400px, 100vw"
+        priority={priority}
       />
       <div
         className={cn(
