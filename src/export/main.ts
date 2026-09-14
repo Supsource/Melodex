@@ -9,7 +9,8 @@ import {
 } from '@common/exportLufs';
 import { buildRenderSchedule, getProjectContentDurationSeconds } from '@common/renderSchedule';
 import { getTrackClips } from '@common/tracks';
-import type { ExportProjectResult, ExportRendererRequest, ExportRunFffmpegRequest, MusicProject, Track } from '@common/types';
+import { PACKAGED_EXPORT_WAV_ONLY } from '@common/desktopRelease';
+import type { ExportProjectOptions, ExportProjectResult, ExportRendererRequest, ExportRunFffmpegRequest, MusicProject, Track } from '@common/types';
 import { hasPlayableContent } from '@common/playback';
 import {
   buildVoiceMap,
@@ -37,6 +38,10 @@ import { createMasterBus, applyProjectMasterReference } from '@/audio/masterBus'
 import { buildAuxBusesInContext, connectTrackSendsInContext } from '@/audio/mixerGraph';
 import { createDynamicTrackFxChain } from '@/audio/effectsChain';
 import { defaultAuxBuses } from '@common/mixerSends';
+
+function exportCanUseFfmpeg(options: ExportProjectOptions): boolean {
+  return options.ffmpegAvailable === true;
+}
 
 const SAMPLE_RATE = EXPORT_SOUNDFONT_SAMPLE_RATE;
 const EXPORT_TAIL_SECONDS = 1.5;
@@ -621,6 +626,9 @@ async function runExport(request: ExportRendererRequest): Promise<ExportProjectR
             }
           });
         } else {
+          if (!exportCanUseFfmpeg(options)) {
+            throw new Error(PACKAGED_EXPORT_WAV_ONLY);
+          }
           const rawName = `${base}-render-${jobId.slice(0, 8)}.wav`;
           const rawPath = await writeBinary(jobId, rawName, encodeWav24(stemBuffer));
           const outExt = fmt === 'mp3' ? 'mp3' : 'flac';
@@ -705,43 +713,64 @@ async function runExport(request: ExportRendererRequest): Promise<ExportProjectR
     const fmt = options.masterFormat ?? 'wav';
     const masterBase = exportStemFileBase(project.name, 'mix');
 
-    const rawMixName = `mix-render-${jobId.slice(0, 8)}.wav`;
-    const rawMixPath = await writeBinary(jobId, rawMixName, wavBytes);
+    if (!exportCanUseFfmpeg(options)) {
+      exporterBridge.sendProgress({
+        jobId,
+        progress: {
+          phase: 'writing_files',
+          message: 'Writing stereo mix (WAV 24-bit)…',
+          progress: 0.82
+        }
+      });
+      const mixPath = await writeBinary(jobId, `${masterBase}.wav`, wavBytes);
+      files.push(mixPath);
+      exporterBridge.sendProgress({
+        jobId,
+        progress: {
+          phase: 'writing_files',
+          message: 'Wrote stereo mix (WAV)',
+          progress: 0.96
+        }
+      });
+    } else {
+      const rawMixName = `mix-render-${jobId.slice(0, 8)}.wav`;
+      const rawMixPath = await writeBinary(jobId, rawMixName, wavBytes);
 
-    exporterBridge.sendProgress({
-      jobId,
-      progress: {
-        phase: 'normalizing',
-        message: 'Normalizing stereo mix…',
-        progress: 0.82
+      exporterBridge.sendProgress({
+        jobId,
+        progress: {
+          phase: 'normalizing',
+          message: 'Normalizing stereo mix…',
+          progress: 0.82
+        }
+      });
+
+      const outExt = fmt === 'mp3' ? 'mp3' : fmt === 'flac' ? 'flac' : 'wav';
+      const suggestedOut = `${masterBase}.${outExt}`;
+      const outPathMix = siblingExportPath(rawMixPath, suggestedOut);
+
+      const codec: 'mp3' | 'wav24' | 'flac' = fmt === 'mp3' ? 'mp3' : fmt === 'flac' ? 'flac' : 'wav24';
+      const targetLufs = resolveMasterTargetLufs(options.masterTargetLufs);
+      const argv = loudnormStereoMixArgs(rawMixPath, outPathMix, codec, targetLufs);
+      const run = await runJobFfmpeg(jobId, argv, [rawMixPath]);
+
+      masterMeasuredLufs = parseLoudnormInputIntegrated(run.stderr);
+
+      if (run.exitCode !== 0) {
+        throw new Error(run.stderr.trim().slice(-400) || `FFmpeg failed (${run.exitCode}).`);
       }
-    });
 
-    const outExt = fmt === 'mp3' ? 'mp3' : fmt === 'flac' ? 'flac' : 'wav';
-    const suggestedOut = `${masterBase}.${outExt}`;
-    const outPathMix = siblingExportPath(rawMixPath, suggestedOut);
+      files.push(outPathMix);
 
-    const codec: 'mp3' | 'wav24' | 'flac' = fmt === 'mp3' ? 'mp3' : fmt === 'flac' ? 'flac' : 'wav24';
-    const targetLufs = resolveMasterTargetLufs(options.masterTargetLufs);
-    const argv = loudnormStereoMixArgs(rawMixPath, outPathMix, codec, targetLufs);
-    const run = await runJobFfmpeg(jobId, argv, [rawMixPath]);
-
-    masterMeasuredLufs = parseLoudnormInputIntegrated(run.stderr);
-
-    if (run.exitCode !== 0) {
-      throw new Error(run.stderr.trim().slice(-400) || `FFmpeg failed (${run.exitCode}).`);
+      exporterBridge.sendProgress({
+        jobId,
+        progress: {
+          phase: 'writing_files',
+          message: `Wrote stereo mix (${outExt.toUpperCase()})`,
+          progress: 0.96
+        }
+      });
     }
-
-    files.push(outPathMix);
-
-    exporterBridge.sendProgress({
-      jobId,
-      progress: {
-        phase: 'writing_files',
-        message: `Wrote stereo mix (${outExt.toUpperCase()})`,
-        progress: 0.96
-      }
-    });
   }
 
   return {
