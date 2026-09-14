@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -194,8 +195,103 @@ func TestAIChatCompletionsUpstreamDown(t *testing.T) {
 	if rec.Code != http.StatusBadGateway {
 		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
 	}
+	assertProxyErrorJSON(t, rec.Body.Bytes(), "upstream unavailable")
 	if strings.Contains(strings.ToLower(rec.Body.String()), "sk-server") {
 		t.Fatal("server key leaked in upstream error")
+	}
+}
+
+func TestAIChatCompletionsUpstreamHeaderTimeout(t *testing.T) {
+	prev := aiRouterResponseHeaderTimeout
+	aiRouterResponseHeaderTimeout = 80 * time.Millisecond
+	t.Cleanup(func() { aiRouterResponseHeaderTimeout = prev })
+
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(400 * time.Millisecond)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"chatcmpl-late","choices":[{"message":{"role":"assistant","content":"late"}}]}`))
+	}))
+	t.Cleanup(upstream.Close)
+
+	cfg := testCfg()
+	cfg.AIRouterURL = upstream.URL + "/v1"
+	cfg.AIRouterAPIKey = "sk-server-secret"
+	h := NewHandler(cfg, stubVerifier{user: authn.User{ID: "user-1"}}, stubPing{}, silentLog())
+	req := httptest.NewRequest(http.MethodPost, "/v1/ai/chat/completions", strings.NewReader(
+		`{"model":"anthropic/claude-sonnet-4","stream":false,"max_tokens":2048}`,
+	))
+	req.Header.Set("Authorization", "Bearer client-jwt")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadGateway {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	assertProxyErrorJSON(t, rec.Body.Bytes(), "upstream unavailable")
+	if strings.Contains(rec.Body.String(), "sk-server-secret") || strings.Contains(rec.Body.String(), "client-jwt") {
+		t.Fatalf("secret leaked: %s", rec.Body.String())
+	}
+}
+
+func TestAIChatCompletionsForwardsUpstream502(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadGateway)
+		_, _ = w.Write([]byte(`{"error":{"message":"provider down","type":"upstream"}}`))
+	}))
+	t.Cleanup(upstream.Close)
+
+	cfg := testCfg()
+	cfg.AIRouterURL = upstream.URL + "/v1"
+	cfg.AIRouterAPIKey = "sk-server-secret"
+	h := NewHandler(cfg, stubVerifier{user: authn.User{ID: "user-1"}}, stubPing{}, silentLog())
+	req := httptest.NewRequest(http.MethodPost, "/v1/ai/chat/completions", strings.NewReader(`{"model":"anthropic/claude-sonnet-4","stream":false}`))
+	req.Header.Set("Authorization", "Bearer client-jwt")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadGateway {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "provider down") {
+		t.Fatalf("expected forwarded upstream body, got %s", rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), "upstream unavailable") {
+		t.Fatal("proxy rewrote an upstream 502")
+	}
+	if strings.Contains(rec.Body.String(), "sk-server-secret") {
+		t.Fatal("server key leaked")
+	}
+}
+
+func TestClassifyProxyErrTimeout(t *testing.T) {
+	if got := classifyProxyErr(errors.New("net/http: timeout awaiting response headers")); got != "timeout" {
+		t.Fatalf("class=%s", got)
+	}
+}
+
+func TestSafeErrStringRedactsSecrets(t *testing.T) {
+	got := safeErrString(errors.New("Authorization: Bearer sk-server-secret failed"))
+	if strings.Contains(got, "sk-server-secret") || strings.Contains(strings.ToLower(got), "bearer ") {
+		t.Fatalf("leaked: %q", got)
+	}
+}
+
+func assertProxyErrorJSON(t *testing.T, raw []byte, message string) {
+	t.Helper()
+	var payload struct {
+		Error struct {
+			Message string `json:"message"`
+			Type    string `json:"type"`
+		} `json:"error"`
+		RequestID string `json:"requestId"`
+	}
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		t.Fatalf("json: %v body=%s", err, raw)
+	}
+	if payload.Error.Message != message {
+		t.Fatalf("error.message=%q", payload.Error.Message)
+	}
+	if payload.Error.Type != "proxy" {
+		t.Fatalf("error.type=%q", payload.Error.Type)
 	}
 }
 
