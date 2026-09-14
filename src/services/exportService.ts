@@ -3,7 +3,7 @@ import { mkdir, unlink, writeFile } from 'node:fs/promises';
 import { basename, extname, join, parse } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { BrowserWindow, ipcMain } from 'electron';
+import { BrowserWindow, app, ipcMain } from 'electron';
 
 import type {
   ExportJobProgress,
@@ -18,9 +18,11 @@ import type {
 import { IPC_CHANNELS } from '../common/types';
 import { beatsPerBarFromProject } from '../common/audioRender';
 import { getProjectContentEndBar0 } from '../common/project';
+import { coerceExportOptionsForCapabilities } from '../common/desktopRelease';
 import {
   assertExportPathsUnderJobDirectory,
   assertPathUnderJobDirectory,
+  resolveUnpackagedFfmpegBinary,
   runFfmpegArgv
 } from './exportFfmpeg';
 
@@ -146,6 +148,10 @@ export function registerExportFfmpegJobHandler(): void {
         assertPathUnderJobDirectory(p, job.directory);
       }
 
+      if (app.isPackaged || !resolveUnpackagedFfmpegBinary()) {
+        throw new Error('FFmpeg is not available in this build.');
+      }
+
       const result = await runFfmpegArgv(request.argv);
 
       if (result.exitCode === 0 && cleanup.length > 0) {
@@ -170,9 +176,13 @@ export async function exportProject(
   }
 
   const jobId = randomUUID();
+  const optionsForRenderer = coerceExportOptionsForCapabilities(
+    options,
+    !app.isPackaged && Boolean(resolveUnpackagedFfmpegBinary())
+  );
   const exportWindow = createExportWindow();
   activeJobs.set(jobId, {
-    directory: options.directory ?? '',
+    directory: optionsForRenderer.directory ?? '',
     usedNames: new Set<string>()
   });
 
@@ -227,8 +237,10 @@ export async function exportProject(
           const bars = getProjectContentEndBar0(project);
           const bpb = beatsPerBarFromProject(project);
           const dur = bars * ((bpb * 60) / Math.max(1, project.bpm ?? 120)) + 1.5;
-          const stemCount = options.stems ? (options.selectedTrackIds?.length ?? project.tracks?.length ?? 6) : 0;
-          const totalAudioSec = (stemCount + (options.master ? 1 : 0)) * dur;
+          const stemCount = optionsForRenderer.stems
+            ? (optionsForRenderer.selectedTrackIds?.length ?? project.tracks?.length ?? 6)
+            : 0;
+          const totalAudioSec = (stemCount + (optionsForRenderer.master ? 1 : 0)) * dur;
           // Assume offline renders at ~5× realtime (conservative) plus FFmpeg
           return Math.ceil(totalAudioSec / 5) + 30;
         } catch {
@@ -298,7 +310,7 @@ export async function exportProject(
       exportWindow.webContents.send(IPC_CHANNELS.exportRendererStart, {
         jobId,
         project,
-        options
+        options: optionsForRenderer
       });
     });
   } finally {
