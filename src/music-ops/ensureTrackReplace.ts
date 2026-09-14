@@ -5,7 +5,12 @@ import { getClipLength, getClipStartBar } from '../common/project';
 import { getTrackClips } from '../common/tracks';
 import type { MidiNoteEvent, MusicProject, Track } from '../common/types';
 import { resolvedTrackRole, tracksMatchingRole } from './notes';
-import { currentUserRequestText, matchTrackFromPrompt } from './scope';
+import {
+  currentUserRequestText,
+  inferSectionTypeFromPrompt,
+  matchTrackFromPrompt,
+  sectionBarRange
+} from './scope';
 import type { BarRange, MusicalChangeSpec, MusicalEditProposal } from './types';
 
 const REPLACE_CLIP_REQUEST =
@@ -99,18 +104,143 @@ function clipRanges(track: Track, project: MusicProject): BarRange[] {
   return [{ startBar: 1, endBar: Math.max(2, (project.durationBars ?? 8) + 1) }];
 }
 
+function usableMidiNotes(notes: MidiNoteEvent[] | undefined): MidiNoteEvent[] {
+  if (!notes || notes.length === 0) {
+    return [];
+  }
+  return notes.filter((note) => (
+    Number.isFinite(note.pitch)
+    && note.pitch >= 0
+    && note.pitch <= 127
+    && Number.isFinite(note.startTick)
+    && note.startTick >= 0
+    && Number.isFinite(note.durationTicks)
+    && note.durationTicks >= 1
+  ));
+}
+
+function changeHasUsableNotes(change: MusicalChangeSpec): boolean {
+  return usableMidiNotes(change.notes).length > 0;
+}
+
+function attachmentWithUsableNotes(
+  attachments: readonly ResolvedMusicalAttachment[]
+): ResolvedMusicalAttachment | undefined {
+  return attachments.find((item) => usableMidiNotes(item.notes).length > 0);
+}
+
+function proposalHasFilledReplaceNotes(proposal: MusicalEditProposal): boolean {
+  return proposal.changes.some((change) => change.kind === 'replaceNotes' && changeHasUsableNotes(change));
+}
+
 function notesForRange(
   attachment: ResolvedMusicalAttachment,
   track: Track,
   range: BarRange,
   projectKey: string
 ): MidiNoteEvent[] {
+  const source = usableMidiNotes(attachment.notes);
+  if (source.length === 0) {
+    return [];
+  }
   const isDrums = isDrumishTrackType(track.type);
   const lengthBars = Math.max(1, range.endBar - range.startBar);
-  const transposed = transposeNotesForProject(attachment.notes, undefined, projectKey, isDrums);
+  const transposed = transposeNotesForProject(source, undefined, projectKey, isDrums);
   const tiled = tileLibraryNotes(transposed, Math.max(1, attachment.bars), lengthBars);
   const channel = midiChannelForTrackType(track.type);
   return tiled.map((note) => (isDrums ? { ...note, channel } : note));
+}
+
+function resolveTrackForIncompleteReplace(
+  project: MusicProject,
+  prompt: string,
+  change: MusicalChangeSpec,
+  attachment: ResolvedMusicalAttachment
+): Track | undefined {
+  if (typeof change.trackId === 'string' && change.trackId.trim().length > 0) {
+    return project.tracks.find((track) => track.id === change.trackId);
+  }
+  return resolveReplaceTrack(project, prompt, attachment);
+}
+
+function rangeForReplaceChange(
+  change: MusicalChangeSpec,
+  project: MusicProject,
+  prompt: string,
+  track: Track
+): BarRange | undefined {
+  if (change.barRange && change.barRange.endBar > change.barRange.startBar) {
+    return change.barRange;
+  }
+  const namedSection = inferSectionTypeFromPrompt(prompt, project);
+  if (namedSection) {
+    const section = sectionBarRange(project, namedSection);
+    if (section && section.endBar > section.startBar) {
+      return section;
+    }
+  }
+  return clipRanges(track, project)[0];
+}
+
+function hydrateIncompleteReplaceNotes(
+  proposal: MusicalEditProposal,
+  project: MusicProject,
+  prompt: string,
+  attachment: ResolvedMusicalAttachment
+): MusicalEditProposal {
+  const incomplete = proposal.changes.filter(
+    (change) => change.kind === 'replaceNotes' && !changeHasUsableNotes(change)
+  );
+  if (incomplete.length === 0) {
+    return proposal;
+  }
+
+  const next = [...proposal.changes];
+  const hydratedTracks: Track[] = [];
+  for (let index = 0; index < next.length; index += 1) {
+    const change = next[index]!;
+    if (change.kind !== 'replaceNotes' || changeHasUsableNotes(change)) {
+      continue;
+    }
+    const track = resolveTrackForIncompleteReplace(project, prompt, change, attachment);
+    if (!track) {
+      continue;
+    }
+    const range = rangeForReplaceChange(change, project, prompt, track);
+    if (!range) {
+      continue;
+    }
+    const notes = notesForRange(attachment, track, range, project.key);
+    if (notes.length === 0) {
+      continue;
+    }
+    next[index] = {
+      ...change,
+      kind: 'replaceNotes',
+      trackId: track.id,
+      barRange: change.barRange ?? range,
+      notes
+    };
+    if (!hydratedTracks.some((entry) => entry.id === track.id)) {
+      hydratedTracks.push(track);
+    }
+  }
+
+  if (hydratedTracks.length === 0) {
+    return proposal;
+  }
+
+  const { clarificationQuestion: _question, ...rest } = proposal;
+  return {
+    ...rest,
+    needsClarification: false,
+    changes: next.filter((change) => {
+      if (change.kind === 'replaceNotes' && changeHasUsableNotes(change)) {
+        return true;
+      }
+      return !hydratedTracks.some((track) => isConflictingReplaceChange(change, track));
+    })
+  };
 }
 
 function isConflictingReplaceChange(change: MusicalChangeSpec, track: Track): boolean {
@@ -194,13 +324,29 @@ export function ensureAttachedClipReplace(
   prompt: string,
   attachments: readonly ResolvedMusicalAttachment[] = []
 ): MusicalEditProposal {
-  if (!promptWantsAttachedClipReplace(prompt) || attachments.length === 0) {
+  const attachment = attachmentWithUsableNotes(attachments);
+  if (!attachment) {
     return proposal;
   }
-  const attachment = attachments.find((item) => item.notes.length > 0) ?? attachments[0];
-  if (!attachment || attachment.notes.length === 0) {
+
+  const hydrated = hydrateIncompleteReplaceNotes(proposal, project, prompt, attachment);
+  if (hydrated !== proposal) {
+    return hydrated;
+  }
+
+  if (proposalHasFilledReplaceNotes(proposal) || !promptWantsAttachedClipReplace(prompt)) {
     return proposal;
   }
+  if (
+    proposal.changes.some((change) => (
+      change.kind === 'replaceNotes'
+      && typeof change.trackId === 'string'
+      && change.trackId.trim().length > 0
+    ))
+  ) {
+    return proposal;
+  }
+
   const track = resolveReplaceTrack(project, prompt, attachment);
   if (!track) {
     return proposal;
@@ -247,6 +393,9 @@ export function ensureDrumKitSwap(
   project: MusicProject,
   prompt: string
 ): MusicalEditProposal {
+  if (proposalHasFilledReplaceNotes(proposal)) {
+    return proposal;
+  }
   if (!promptWantsDrumKitSwap(prompt)) {
     return proposal;
   }
