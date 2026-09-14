@@ -1,6 +1,7 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 import { Check, ExternalLink, Loader2, Sparkles, X } from 'lucide-react';
 
+import { PACKAGED_CLOUD_AI_SIGN_IN } from '@common/desktopRelease';
 import type { AIResponse, ChatMessage, GenerationStage, MusicProject } from '@common/types';
 import { Button } from '@/components/ui/button';
 import { MusicalAttachmentChip } from '@/components/copilot/MusicalAttachmentChip';
@@ -105,6 +106,8 @@ export function AiChatPanel({
   const pendingEdit = useAppStore((s) => s.pendingEdit);
   const previewPendingEdit = useAppStore((s) => s.previewPendingEdit);
   const audioState = useAppStore((s) => s.audioState);
+  const packagedDesktop = useAppStore((s) => s.appInfo?.packaged === true);
+  const isAuthenticated = useAppStore((s) => s.isAuthenticated);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
@@ -133,6 +136,12 @@ export function AiChatPanel({
         <div className="h-0.5 w-full overflow-hidden bg-white/[0.06]">
           <div className="h-full w-full animate-pulse bg-white/35" />
         </div>
+      ) : null}
+
+      {packagedDesktop && !isAuthenticated ? (
+        <p className="border-b border-white/[0.06] px-4 py-2 text-[11px] leading-relaxed text-white/50">
+          {PACKAGED_CLOUD_AI_SIGN_IN}
+        </p>
       ) : null}
 
       <div ref={scrollRef} className="min-h-0 flex-1 space-y-6 overflow-y-auto px-4 py-5">
