@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 import { completeChat } from '../ai/airouter/client';
-import { INTERPRETER_MAX_TOKENS, isAirouterConfigured, modelForProvider } from '../ai/airouter/config';
+import { INTERPRETER_MAX_TOKENS, airouterNotConfiguredMessage, isAirouterConfigured, modelForProvider } from '../ai/airouter/config';
 import type { AirouterChatMessage } from '../ai/airouter/types';
 import type {
   AIResponse,
@@ -1122,7 +1122,7 @@ async function trySelectedProvider(
   modelOverride?: string | null
 ): Promise<ProviderResult> {
   if (!isAirouterConfigured()) {
-    throw new Error('AIRouter is not configured. Set AIROUTER_API_KEY in .env.');
+    throw new Error(airouterNotConfiguredMessage());
   }
 
   const model = modelOverride?.trim() || modelForProvider(provider);
@@ -1159,9 +1159,14 @@ export async function interpretPrompt(
   currentProject: MusicProject,
   followUp?: FollowUpContext,
   provider: AiPlannerProvider = 'anthropic',
-  model?: string | null
+  model?: string | null,
+  options?: { requireCloud?: boolean }
 ): Promise<AIResponse> {
+  const requireCloud = options?.requireCloud === true;
   if (!isAirouterConfigured()) {
+    if (requireCloud) {
+      throw new Error(airouterNotConfiguredMessage());
+    }
     console.warn('[AI Interpreter] No AIRouter API key — using deterministic fallback composition.');
     return finalizeInterpreterIntent(
       prompt,
@@ -1175,6 +1180,9 @@ export async function interpretPrompt(
     const { response } = await trySelectedProvider(prompt, currentProject, provider, model);
     return finalizeInterpreterIntent(prompt, currentProject, followUp, response);
   } catch (error) {
+    if (requireCloud) {
+      throw error;
+    }
     const message = error instanceof Error ? error.message : 'Unknown error.';
     console.warn(
       `[AI Interpreter] ${provider} failed — using deterministic fallback composition: ${message}`

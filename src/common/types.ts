@@ -307,6 +307,7 @@ export interface MidiCopilotPredictPayload {
   bpm: number;
   ppq: number;
   /** How many ghost notes to suggest (maps from aggressiveness in the renderer). */
+  noteCount?: number;
   clipLengthTicks?: number;
 }
 
@@ -873,6 +874,13 @@ export interface AppInfo {
   name: string;
   version: string;
   platform: NodeJS.Platform;
+  packaged: boolean;
+  copilotLlm: boolean;
+  plugins: boolean;
+  audioRemix: boolean;
+  ffmpegExport: boolean;
+  midiCopilot: boolean;
+  exportCodecs: Array<'wav24' | 'mp3' | 'flac'>;
 }
 
 export type ExportMasterFormat = 'wav' | 'mp3' | 'flac';
@@ -897,6 +905,8 @@ export interface ExportProjectOptions {
   selectedTrackIds?: string[];
   /** Integrated loudness target for the stereo mix; `null` skips loudnorm. Default −14. */
   masterTargetLufs?: number | null;
+  /** When false, the export renderer writes JS WAV and must not call FFmpeg. */
+  ffmpegAvailable?: boolean;
 }
 
 export interface ExportProjectResult {

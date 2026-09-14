@@ -19,6 +19,7 @@ import { cn } from '@/lib/utils';
 type ExportModeUi = 'stems' | 'stereo_mix' | 'both' | 'midi';
 type AudioCodecUi = 'wav24' | 'mp3' | 'flac';
 type LoudnessTargetUi = 'streaming' | 'club' | 'off';
+const WAV_ONLY_CODECS: AudioCodecUi[] = ['wav24'];
 
 const LOUDNESS_TARGET_LUFS: Record<LoudnessTargetUi, number | null> = {
   streaming: -14,
@@ -171,12 +172,23 @@ export function ExportDialog({ project, onClose }: ExportDialogProps) {
   const setStatusLineGlobal = useAppStore((s) => s.setStatusLine);
   const exportDefaults = useAppStore((s) => s.userPreferences.exportDefaults);
   const rememberLastExportLocation = useAppStore((s) => s.userPreferences.rememberLastExportLocation);
+  const exportCodecs = useAppStore((s) => s.appInfo?.exportCodecs);
+  const ffmpegExport = useAppStore((s) => s.appInfo?.ffmpegExport === true);
 
   const projectParent = project.filePath ? parentFolder(project.filePath) : '';
   const [outputDir, setOutputDir] = useState<string>(projectParent);
-  const [codec, setCodec] = useState<AudioCodecUi>(exportDefaults.codec);
+  const allowedCodecs = exportCodecs ?? WAV_ONLY_CODECS;
+  const codecOptions = useMemo(
+    () => CODEC_OPTIONS.filter((option) => allowedCodecs.includes(option.value)),
+    [allowedCodecs]
+  );
+  const [codec, setCodec] = useState<AudioCodecUi>(
+    codecOptions.some((option) => option.value === exportDefaults.codec) ? exportDefaults.codec : 'wav24'
+  );
   const [exportMode, setExportMode] = useState<ExportModeUi>(exportDefaults.mode);
-  const [loudnessTarget, setLoudnessTarget] = useState<LoudnessTargetUi>(exportDefaults.loudnessTarget);
+  const [loudnessTarget, setLoudnessTarget] = useState<LoudnessTargetUi>(
+    ffmpegExport ? exportDefaults.loudnessTarget : 'off'
+  );
   const [selected, setSelected] = useState<Record<string, boolean>>({});
   const [phase, setPhase] = useState<'idle' | 'running' | 'done' | 'error'>('idle');
   const [errorHint, setErrorHint] = useState<string | null>(null);
@@ -212,6 +224,15 @@ export function ExportDialog({ project, onClose }: ExportDialogProps) {
   useEffect(() => {
     setSelected(Object.fromEntries(visibleTracks.map((t) => [t.id, true])));
   }, [visibleTracks]);
+
+  useEffect(() => {
+    if (!allowedCodecs.includes(codec)) {
+      setCodec('wav24');
+    }
+    if (!ffmpegExport && loudnessTarget !== 'off') {
+      setLoudnessTarget('off');
+    }
+  }, [allowedCodecs, codec, ffmpegExport, loudnessTarget]);
 
   useEffect(() => {
     if (!rememberLastExportLocation || !hasElectronBridge()) {
@@ -504,9 +525,15 @@ export function ExportDialog({ project, onClose }: ExportDialogProps) {
                     <span className="text-[10px] font-semibold uppercase tracking-[0.16em] text-white/40">
                       Format
                     </span>
-                    <Segmented value={codec} options={CODEC_OPTIONS} onChange={setCodec} />
+                    <Segmented value={codec} options={codecOptions} onChange={setCodec} />
+                    {!ffmpegExport ? (
+                      <p className="text-[11px] leading-relaxed text-white/40">
+                        This desktop build exports 24-bit WAV only. MP3, FLAC, and loudness normalization
+                        are not included.
+                      </p>
+                    ) : null}
                   </section>
-                  {masterOn ? (
+                  {masterOn && ffmpegExport ? (
                     <section className="flex flex-col gap-2">
                       <span className="text-[10px] font-semibold uppercase tracking-[0.16em] text-white/40">
                         Mix loudness

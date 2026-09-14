@@ -19,23 +19,26 @@ import { createAppMenu } from '../src/main/menu';
 import { attachWindowCloseGuard, registerAppCloseIpc, registerBeforeQuitGuard } from '../src/main/appCloseGuard';
 import { registerExportFileHandler, registerExportFfmpegJobHandler, configureExportService } from '../src/services/exportService';
 import { getAirouterBaseUrl, isAirouterConfigured } from '../src/ai/airouter/config';
+import { installPackagedAirouterTransport } from '../src/main/services/airouterTransport';
 
-const envPath = app.isPackaged
-  ? path.join(process.resourcesPath, '.env')
-  : path.join(process.cwd(), '.env');
-
-dotenv.config({ path: envPath });
+if (!app.isPackaged) {
+  dotenv.config({ path: path.join(process.cwd(), '.env') });
+}
+installPackagedAirouterTransport();
 
 // Chromium audio callback size. 512 frames @ 48 kHz ≈ 10.7 ms — tight DAW default.
 // Must be set before app.whenReady().
 app.commandLine.appendSwitch('audio-buffer-size', '512');
 
 console.log('Control API:', runtimeControlApiUrl());
-console.log('AIRouter key loaded:', isAirouterConfigured());
-console.log('AIRouter base URL:', getAirouterBaseUrl());
-
-if (!isAirouterConfigured()) {
-  console.warn('No AIRouter API key found. Using fallback interpreter.');
+if (app.isPackaged) {
+  console.log('Cloud AI: production control-plane proxy');
+} else {
+  console.log('AIRouter key loaded:', isAirouterConfigured());
+  console.log('AIRouter base URL:', getAirouterBaseUrl());
+  if (!isAirouterConfigured()) {
+    console.warn('No AIRouter API key found. Using fallback interpreter.');
+  }
 }
 
 const PRELOAD_PATH = fileURLToPath(new URL('../preload/index.mjs', import.meta.url));

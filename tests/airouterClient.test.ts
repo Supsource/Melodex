@@ -9,6 +9,7 @@ import {
   AIROUTER_DEFAULT_BASE_URL,
   AIROUTER_DEFAULT_MODELS,
   AIROUTER_MAX_ATTEMPTS,
+  configureAirouterRuntime,
   getAirouterBaseUrl,
   modelForProvider
 } from '../src/ai/airouter/config';
@@ -69,6 +70,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  configureAirouterRuntime(null);
   for (const key of ENV_KEYS) {
     const value = originalEnv[key];
     if (value === undefined) {

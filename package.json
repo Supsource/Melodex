@@ -1,7 +1,7 @@
 {
   "name": "melodex-studio",
   "productName": "Melodex Studio",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "AI-native desktop workstation for music production and arrangement.",
   "private": true,
   "type": "module",
@@ -53,34 +53,73 @@
     ],
     "extraResources": [
       {
-        "from": ".env",
-        "to": ".env"
+        "from": "assets/soundfonts/MuseScore_General.sf3",
+        "to": "assets/soundfonts/MuseScore_General.sf3"
       },
       {
-        "from": "assets",
-        "to": "assets"
+        "from": "assets/samples",
+        "to": "assets/samples"
       },
       {
-        "from": "src/sidecars",
-        "to": "sidecars"
+        "from": "assets/impulses",
+        "to": "assets/impulses"
+      },
+      {
+        "from": "assets/synth-presets",
+        "to": "assets/synth-presets"
+      },
+      {
+        "from": "assets/app-icon/icon.icns",
+        "to": "assets/app-icon/icon.icns"
+      },
+      {
+        "from": "assets/app-icon/icon.ico",
+        "to": "assets/app-icon/icon.ico"
+      },
+      {
+        "from": "assets/app-icon/icon.png",
+        "to": "assets/app-icon/icon.png"
+      },
+      {
+        "from": "assets/app-icon/dock-icon.png",
+        "to": "assets/app-icon/dock-icon.png"
       }
     ],
     "files": [
       "dist/**/*",
-      "package.json"
+      "package.json",
+      "!dist/sidecars/**",
+      "!**/node_modules/ffmpeg-static/**",
+      "!**/node_modules/@ffmpeg/**"
     ],
     "mac": {
       "category": "public.app-category.music",
       "icon": "assets/app-icon/icon.icns",
+      "identity": null,
       "target": [
-        "dmg",
-        "zip"
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "arm64"
+          ]
+        }
       ]
     },
     "win": {
       "icon": "assets/app-icon/icon.ico",
       "target": [
-        "nsis"
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
       ]
     },
     "linux": {

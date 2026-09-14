@@ -48,6 +48,8 @@ Do not commit `.env`, tokens, or secrets.
 | `DODO_RETURN_BASE_URL` | no | Default `http://localhost:3000` |
 | `MELODEX_TANSEN_API_URL` | remote gen | Server only |
 | `MELODEX_TANSEN_API_KEY` | remote gen | Server only; never ship to Electron |
+| `AIROUTER_API_KEY` | packaged Cloud AI | Server only; never ship to Electron or the installer |
+| `AIROUTER_BASE_URL` | no | Default `https://api.airouter.in/v1` |
 | `MELODEX_AUTO_MIGRATE` | no | `1` to apply SQL on boot |
 
 Never set `SUPABASE_SERVICE_ROLE_KEY` on this service.
@@ -71,6 +73,7 @@ Webhook (Dodo signature): `POST /v1/webhooks/dodo`
 JWT: `GET /v1/me`, `/v1/me/entitlements`, `/v1/me/credits`, `/v1/me/usage`  
 Billing: `POST /v1/billing/checkout`, `POST /v1/billing/portal`  
 Jobs: `POST /v1/generations`, `GET /v1/generations/{id}`, `POST .../complete`, `POST .../fail`  
+Cloud AI proxy: `POST /v1/ai/chat/completions` (JWT required; server holds `AIROUTER_API_KEY`; OpenAI-compatible + SSE)  
 Projects (metadata only): `/v1/projects`
 
 Identity is JWT `sub`. Clients cannot set plan, usage limits, or subscription status.
@@ -87,6 +90,8 @@ Free is a UTC calendar month (10 generations / 30 edits, no rollover). Paid peri
 - Free: `usage_period:{userId}:free:cal:{YYYY-MM}`
 
 `POST /v1/generations` classifies the prompt + track types on the server, then reserves one unit. Desktop still runs local generation, then `complete` (commit + usage event) or `fail` (release, no usage event). Client `kind` / meter fields are ignored.
+
+Packaged Electron sends Copilot/planner/interpreter chat to `POST /v1/ai/chat/completions` with the same Supabase access token. This API injects `AIROUTER_API_KEY` and forwards to AIRouter. The proxy does **not** reserve credits; reuse `/v1/generations`. Production must set `AIROUTER_API_KEY` on the Go host (dashboard secret). Never put that key in Electron, `.env` extraResources, or the installer.
 
 ## Dodo webhook cutover (production)
 

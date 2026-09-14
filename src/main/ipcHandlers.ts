@@ -1,5 +1,4 @@
 import { app, BrowserWindow, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron';
-import { spawn } from 'node:child_process';
 import Store from 'electron-store';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -18,7 +17,6 @@ import {
   type IpcResult,
   type MissingAssetRef,
   type MidiCopilotPredictPayload,
-  type MidiCopilotPredictResult,
   type MidiCopilotSettings,
   type ProjectFoundationGenerateRequest,
   type ProjectFoundationGenerateResult,
@@ -36,7 +34,7 @@ import {
   type PluginSlot
 } from '../common/types';
 import { createTansenProvider } from '../services/tansen/createTansenProvider';
-import type { TansenProvider } from '../services/tansen/TansenProvider';
+import { emptyTansenMetrics, type TansenProvider } from '../services/tansen/TansenProvider';
 import { beginDesktopLogin, clearToken, getPublicSession, melodexApiBaseUrl } from './services/authManager';
 import {
   beginGenerationJob,
@@ -69,7 +67,7 @@ import {
 } from './services/pluginHostService';
 import * as mm from 'music-metadata';
 import { interpretPrompt } from '../services/aiInterpreter';
-import { airouterProviderStatus, modelForProvider } from '../ai/airouter/config';
+import { airouterProviderStatus, isAirouterConfigured, modelForProvider } from '../ai/airouter/config';
 import { planMusicalEdit } from '../ai/planner/registry';
 import { buildPlannerRequest } from '../ai/planner/userPayload';
 import { buildEditContext } from '../music-ops/context';
@@ -78,6 +76,16 @@ import { mergeProposalConstraints } from '../music-ops/pipeline';
 import type { MusicalEditProposal } from '../music-ops/types';
 import { COPILOT_DEFAULT_MODEL, runCopilotRound } from '../services/aiCopilotAirouter';
 import { exportProject as runExportProject } from '../services/exportService';
+import { resolveUnpackagedFfmpegBinary } from '../services/exportFfmpeg';
+import {
+  coerceExportOptionsForCapabilities,
+  desktopReleaseFeatures,
+  PACKAGED_CLOUD_AI_SIGN_IN,
+  PACKAGED_PLUGINS_UNAVAILABLE,
+  PACKAGED_REMIX_UNAVAILABLE,
+  PACKAGED_TANSEN_UNAVAILABLE
+} from '../common/desktopRelease';
+import { runMidiCopilotPredictTs } from './services/midiCopilotPredict';
 import { exportProjectMidi } from '../services/midiExportService';
 import {
   addRecentProject,
@@ -226,29 +234,17 @@ async function handleWebSearch(rawQuery: string): Promise<WebSearchResponse> {
   }
 }
 
-function resolveMidiCopilotPredictScript(): string {
-  const mainDir = dirname(fileURLToPath(import.meta.url));
-  const sibling = join(mainDir, '..', 'sidecars', 'midiCopilot', 'predict.py');
-  if (existsSync(sibling)) {
-    return sibling;
-  }
-  const devSrc = join(process.cwd(), 'src', 'sidecars', 'midiCopilot', 'predict.py');
-  if (existsSync(devSrc)) {
-    return devSrc;
-  }
-  if (process.resourcesPath) {
-    const packaged = join(process.resourcesPath, 'sidecars', 'midiCopilot', 'predict.py');
-    if (existsSync(packaged)) {
-      return packaged;
-    }
-  }
-  return sibling;
+function packagedReleaseFeatures() {
+  return desktopReleaseFeatures({
+    packaged: app.isPackaged,
+    ffmpegAvailable: !app.isPackaged && Boolean(resolveUnpackagedFfmpegBinary())
+  });
 }
 
 /** @deprecated Use resolvePfmCheckpointPath from producerBrainResolve — re-export for callers. */
 export { resolvePfmCheckpointPath } from '../services/producerBrainResolve';
 
-/** Created on first generate, after electron/main.ts dotenv.config() (dev cwd/.env or packaged resources/.env). */
+/** Created on first generate, after electron/main.ts dotenv.config() (unpackaged cwd/.env). */
 let tansenProvider: TansenProvider | null = null;
 
 function getTansenProvider(): TansenProvider {
@@ -261,6 +257,13 @@ function getTansenProvider(): TansenProvider {
 function runProjectFoundationGenerate(
   request: ProjectFoundationGenerateRequest
 ): Promise<ProjectFoundationGenerateResult> {
+  if (app.isPackaged) {
+    return Promise.resolve({
+      ok: false,
+      error: PACKAGED_TANSEN_UNAVAILABLE,
+      metrics: emptyTansenMetrics()
+    });
+  }
   return getTansenProvider().generate(request);
 }
 
@@ -535,15 +538,18 @@ async function handleExportStems(
 
     // Per-track progress is emitted from `src/export/main.ts` and relayed by `exportService`
     // on `export:progress` and `export:stem-track-progress`.
-    const exportOptions: ExportProjectOptions = {
-      directory,
-      stems: options?.stems ?? true,
-      master: options?.master ?? true,
-      stemFormat: options?.stemFormat ?? 'wav24',
-      masterFormat: options?.masterFormat ?? 'wav',
-      ...(options?.selectedTrackIds?.length ? { selectedTrackIds: options.selectedTrackIds } : {}),
-      ...(options && 'masterTargetLufs' in options ? { masterTargetLufs: options.masterTargetLufs } : {})
-    };
+    const exportOptions: ExportProjectOptions = coerceExportOptionsForCapabilities(
+      {
+        directory,
+        stems: options?.stems ?? true,
+        master: options?.master ?? true,
+        stemFormat: options?.stemFormat ?? 'wav24',
+        masterFormat: options?.masterFormat ?? 'wav',
+        ...(options?.selectedTrackIds?.length ? { selectedTrackIds: options.selectedTrackIds } : {}),
+        ...(options && 'masterTargetLufs' in options ? { masterTargetLufs: options.masterTargetLufs } : {})
+      },
+      packagedReleaseFeatures().ffmpegExport
+    );
 
     const exportResult = await runExportProject(projectToExport, exportOptions, browserWindow);
     rememberExportDirectoryIfEnabled(directory);
@@ -575,6 +581,10 @@ async function handleCopilotRound(
 
   if (!Array.isArray(messages)) {
     return failure(null, new Error('invalid messages'), 'Copilot messages missing.');
+  }
+
+  if (app.isPackaged && !isAirouterConfigured()) {
+    return failure(null, new Error('auth_required'), PACKAGED_CLOUD_AI_SIGN_IN);
   }
 
   try {
@@ -626,7 +636,8 @@ async function handleInterpretPrompt(
       targetProject,
       undefined,
       prefs.plannerProvider,
-      prefs.plannerModel
+      prefs.plannerModel,
+      { requireCloud: app.isPackaged }
     );
     const providerNames: Record<typeof response.provider, string> = {
       gemini: 'Gemini',
@@ -655,6 +666,10 @@ async function handlePlanMusicalEdit(input: {
   playbackLoop?: { startBar: number; endBar: number } | null;
   playheadBar?: number;
 }): Promise<IpcResult<(MusicalEditProposal & { rawPlannerJson?: unknown }) | null>> {
+  if (app.isPackaged && !isAirouterConfigured()) {
+    return failure(null, new Error('auth_required'), PACKAGED_CLOUD_AI_SIGN_IN);
+  }
+
   try {
     const hard = extractConstraintsFromPrompt(input.prompt, input.project);
     const context = buildEditContext(input.project, {
@@ -912,54 +927,13 @@ async function handleRestoreAutosave(projectPath: string): Promise<IpcResult<Mus
   }
 }
 
-function runMidiCopilotPredict(payload: MidiCopilotPredictPayload): Promise<MidiCopilotPredictResult> {
-  return new Promise((resolve) => {
-    const scriptPath = resolveMidiCopilotPredictScript();
-    if (!existsSync(scriptPath)) {
-      console.error('[midiCopilot] Missing predict script:', scriptPath);
-      resolve({ suggestions: [] });
-      return;
-    }
-    const py = process.platform === 'win32' ? 'python' : 'python3';
-    const proc = spawn(py, [scriptPath]);
-    let out = '';
-    let errChunk = '';
-
-    proc.stdout.on('data', (chunk: Buffer) => {
-      out += chunk.toString();
-    });
-
-    proc.stderr.on('data', (chunk: Buffer) => {
-      errChunk += chunk.toString();
-    });
-
-    proc.on('error', (err) => {
-      console.warn('[midiCopilot] spawn error:', err);
-      resolve({ suggestions: [] });
-    });
-
-    try {
-      proc.stdin.write(JSON.stringify(payload));
-      proc.stdin.end();
-    } catch (e) {
-      console.warn('[midiCopilot] stdin error:', e);
-      resolve({ suggestions: [] });
-    }
-
-    proc.on('close', (code) => {
-      if (errChunk.trim()) {
-        console.warn('[midiCopilot] stderr:', errChunk.trim().slice(0, 500));
-      }
-      if (code !== 0) {
-        console.warn('[midiCopilot] exit code:', code);
-      }
-      try {
-        resolve(JSON.parse(out) as MidiCopilotPredictResult);
-      } catch {
-        resolve({ suggestions: [] });
-      }
-    });
-  });
+function runMidiCopilotPredict(payload: MidiCopilotPredictPayload) {
+  try {
+    return runMidiCopilotPredictTs(payload);
+  } catch (error) {
+    console.warn('[midiCopilot] predict error:', error);
+    return { suggestions: [] };
+  }
 }
 
 export function registerIpcHandlers(browserWindow: BrowserWindow): void {
@@ -1019,11 +993,15 @@ export function registerIpcHandlers(browserWindow: BrowserWindow): void {
   ipcMain.removeHandler(IPC_CHANNELS.contentMidiSearch);
   ipcMain.removeHandler(IPC_CHANNELS.contentMidiGetClip);
 
-  ipcMain.handle(IPC_CHANNELS.appGetInfo, async () => ({
-    name: app.getName(),
-    version: app.getVersion(),
-    platform: process.platform
-  }));
+  ipcMain.handle(IPC_CHANNELS.appGetInfo, async () => {
+    const features = packagedReleaseFeatures();
+    return {
+      name: app.getName(),
+      version: app.getVersion(),
+      platform: process.platform,
+      ...features
+    };
+  });
 
   ipcMain.handle(IPC_CHANNELS.dialogOpenDirectory, async (event, defaultPath: unknown) => {
     const parent = BrowserWindow.fromWebContents(event.sender) ?? browserWindow;
@@ -1144,6 +1122,14 @@ export function registerIpcHandlers(browserWindow: BrowserWindow): void {
   ipcMain.handle(IPC_CHANNELS.audioImportFile, async () => handleAudioImport(browserWindow));
   ipcMain.handle(IPC_CHANNELS.audioStartRemixAnalysis, async (_event, result: AudioImportResult) => {
     console.log(`[${Date.now()}] [IPC] startRemixAnalysis called with:`, result.filePath);
+    if (app.isPackaged) {
+      browserWindow.webContents.send(IPC_CHANNELS.audioRemixProgress, {
+        stage: 'project_build',
+        message: PACKAGED_REMIX_UNAVAILABLE,
+        progress: 0
+      });
+      return null;
+    }
     try {
       const project = await runRemixPipeline(result, browserWindow);
       console.log(`[${Date.now()}] [IPC] runRemixPipeline returned project with tracks:`, { tracks: project?.tracks?.length ?? 0, id: project?.id });
@@ -1243,7 +1229,9 @@ export function registerIpcHandlers(browserWindow: BrowserWindow): void {
     return next;
   });
 
-  ipcMain.handle(IPC_CHANNELS.aiProviderStatus, async () => airouterProviderStatus());
+  ipcMain.handle(IPC_CHANNELS.aiProviderStatus, async () => {
+    return airouterProviderStatus();
+  });
 
   ipcMain.handle(IPC_CHANNELS.exportGetRememberedDirectory, async () => {
     const storeRef = getMelodexSettingsStore();
@@ -1449,6 +1437,9 @@ export function registerIpcHandlers(browserWindow: BrowserWindow): void {
   });
 
   ipcMain.handle(IPC_CHANNELS.pluginScan, async () => {
+    if (app.isPackaged) {
+      return failure([], new Error('plugins_unavailable'), PACKAGED_PLUGINS_UNAVAILABLE);
+    }
     try {
       const plugins = await scanPlugins();
       return ok(plugins, `Found ${plugins.length} plugins`);
@@ -1458,6 +1449,13 @@ export function registerIpcHandlers(browserWindow: BrowserWindow): void {
   });
 
   ipcMain.handle(IPC_CHANNELS.pluginLoad, async (_event, trackId: string, slot: PluginSlot) => {
+    if (app.isPackaged) {
+      return failure(
+        { success: false, error: PACKAGED_PLUGINS_UNAVAILABLE, slot } satisfies PluginLoadResult,
+        new Error('plugins_unavailable'),
+        PACKAGED_PLUGINS_UNAVAILABLE
+      );
+    }
     try {
       const result = await loadPlugin(trackId, slot);
       return ok(result, result.success ? 'Plugin loaded' : result.error ?? 'Plugin load failed');

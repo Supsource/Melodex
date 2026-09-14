@@ -1,3 +1,4 @@
+import { desktopCloudLlmEnabled } from '@common/desktopRelease';
 import { useAppStore } from '@/hooks/useAppStore';
 import type { MidiCopilotAggressiveness } from '@common/types';
 import { SettingsRow, SettingsSection, settingsControlClass } from '../SettingsSection';
@@ -14,6 +15,9 @@ export function AiSettingsPage() {
   const prefs = useAppStore((s) => s.userPreferences);
   const plannerStatus = useAppStore((s) => s.plannerStatus);
   const patchUserPreferences = useAppStore((s) => s.patchUserPreferences);
+  const packagedDesktop = useAppStore((s) => s.appInfo?.packaged === true);
+  const copilotLlm = useAppStore((s) => desktopCloudLlmEnabled(s.appInfo));
+  const isAuthenticated = useAppStore((s) => s.isAuthenticated);
 
   return (
     <>
@@ -56,8 +60,13 @@ export function AiSettingsPage() {
         <SettingsSection
           overline="AI"
           title="Planner"
-          description="The model used for Copilot prompts. Change this here instead of in the prompt bar."
+          description={
+            packagedDesktop && !isAuthenticated
+              ? 'Sign in to use Cloud AI planners. The selected model is used for Copilot prompts.'
+              : 'The model used for Copilot prompts. Change this here instead of in the prompt bar.'
+          }
         >
+        {copilotLlm ? (
         <SettingsRow label="Provider" hint="Applies immediately">
           <select
             className={settingsControlClass}
@@ -79,6 +88,7 @@ export function AiSettingsPage() {
             </option>
           </select>
         </SettingsRow>
+        ) : null}
         </SettingsSection>
       </div>
     </>

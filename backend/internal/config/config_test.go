@@ -32,6 +32,8 @@ func TestLoadDefaultsAndIssuer(t *testing.T) {
 	t.Setenv("HTTP_ADDR", "")
 	t.Setenv("CORS_ORIGINS", "")
 	t.Setenv("SUPABASE_JWT_SECRET", "")
+	t.Setenv("AIROUTER_BASE_URL", "")
+	t.Setenv("AIROUTER_API_KEY", "")
 
 	cfg, err := config.Load()
 	if err != nil {
@@ -49,8 +51,32 @@ func TestLoadDefaultsAndIssuer(t *testing.T) {
 	if cfg.Audience != "authenticated" {
 		t.Fatalf("Audience=%q", cfg.Audience)
 	}
+	if cfg.AIRouterURL != config.DefaultAIRouterURL {
+		t.Fatalf("AIRouterURL=%q", cfg.AIRouterURL)
+	}
+	if cfg.AIRouterAPIKey != "" {
+		t.Fatalf("AIRouterAPIKey should default empty")
+	}
 	if len(cfg.CORSOrigins) != 1 || cfg.CORSOrigins[0] != "http://localhost:3000" {
 		t.Fatalf("CORSOrigins=%v", cfg.CORSOrigins)
+	}
+}
+
+func TestLoadAIRouterFromEnv(t *testing.T) {
+	t.Setenv("SUPABASE_URL", "https://example.supabase.co")
+	t.Setenv("DATABASE_URL", "postgres://localhost/melodex")
+	t.Setenv("AIROUTER_API_KEY", " sk-server-only ")
+	t.Setenv("AIROUTER_BASE_URL", "https://api.airouter.in/v1/")
+
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.AIRouterAPIKey != "sk-server-only" {
+		t.Fatalf("AIRouterAPIKey=%q", cfg.AIRouterAPIKey)
+	}
+	if cfg.AIRouterURL != "https://api.airouter.in/v1" {
+		t.Fatalf("AIRouterURL=%q", cfg.AIRouterURL)
 	}
 }
 

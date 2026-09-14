@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { airouterProviderStatus, AIROUTER_MAX_ATTEMPTS, modelForProvider } from '../src/ai/airouter/config';
+import { airouterProviderStatus, AIROUTER_MAX_ATTEMPTS, configureAirouterRuntime, modelForProvider } from '../src/ai/airouter/config';
 import { DEFAULT_USER_PREFERENCES } from '../src/common/userPreferences';
 import { PROJECT_VERSION, type MusicProject } from '../src/common/types';
 import { interpretPrompt, isDeterministicFallbackResponse } from '../src/services/aiInterpreter';
@@ -39,6 +39,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+  configureAirouterRuntime(null);
   for (const key of ENV_KEYS) {
     const value = originalEnv[key];
     if (value === undefined) {
