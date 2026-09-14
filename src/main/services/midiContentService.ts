@@ -9,6 +9,7 @@ import {
 } from 'node:fs/promises';
 import { dirname, join, resolve, sep } from 'node:path';
 
+import { app } from 'electron';
 import JSZip from 'jszip';
 
 import {
@@ -125,7 +126,10 @@ function fetchImpl(runtime: MidiContentRuntime): typeof fetch {
 }
 
 function apiBase(runtime: MidiContentRuntime): string {
-  return (runtime.apiBaseUrl ?? melodexWebBaseUrl()).replace(/\/+$/, '');
+  return (runtime.apiBaseUrl ?? melodexWebBaseUrl(process.env, { packaged: app.isPackaged })).replace(
+    /\/+$/,
+    ''
+  );
 }
 
 async function readJsonFile(path: string): Promise<unknown | null> {
