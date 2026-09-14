@@ -93,10 +93,18 @@
       "!**/node_modules/ffmpeg-static/**",
       "!**/node_modules/@ffmpeg/**"
     ],
+    "asarUnpack": [
+      "**/*.node"
+    ],
+    "afterPack": "scripts/afterPack.cjs",
+    "afterSign": "scripts/afterMacSign.cjs",
     "mac": {
       "category": "public.app-category.music",
       "icon": "assets/app-icon/icon.icns",
-      "identity": null,
+      "hardenedRuntime": true,
+      "gatekeeperAssess": false,
+      "entitlements": "build/entitlements.mac.plist",
+      "entitlementsInherit": "build/entitlements.mac.plist",
       "target": [
         {
           "target": "dmg",
@@ -120,8 +128,19 @@
           "arch": [
             "x64"
           ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "x64"
+          ]
         }
       ]
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": false
     },
     "linux": {
       "category": "AudioVideo",
