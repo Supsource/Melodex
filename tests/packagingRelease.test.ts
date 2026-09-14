@@ -13,7 +13,16 @@ interface PackageJson {
   build?: {
     extraResources?: Array<{ from?: string; to?: string }>;
     files?: string[];
-    mac?: { target?: BuilderTarget[] | string[]; identity?: string | null };
+    afterPack?: string;
+    afterSign?: string;
+    asarUnpack?: string[];
+    mac?: {
+      target?: BuilderTarget[] | string[];
+      identity?: string | null;
+      hardenedRuntime?: boolean;
+      entitlements?: string;
+      entitlementsInherit?: string;
+    };
     win?: { target?: BuilderTarget[] | string[] };
   };
 }
@@ -58,18 +67,27 @@ describe('v1.0.2 packaging release config', () => {
     expect(ffmpegSrc).toContain("requireFfmpegStatic('ffmpeg-static')");
   });
 
-  it('targets macOS Apple Silicon DMG+ZIP and Windows x64 NSIS only', () => {
+  it('targets macOS Apple Silicon DMG+ZIP and Windows x64 NSIS+ZIP', () => {
     const mac = asTargets(pkg.build?.mac?.target);
     expect(mac.map((entry) => entry.target).sort()).toEqual(['dmg', 'zip']);
     expect(mac.every((entry) => JSON.stringify(entry.arch) === JSON.stringify(['arm64']))).toBe(true);
 
     const win = asTargets(pkg.build?.win?.target);
-    expect(win.map((entry) => entry.target)).toEqual(['nsis']);
-    expect(win[0]?.arch).toEqual(['x64']);
+    expect(win.map((entry) => entry.target).sort()).toEqual(['nsis', 'zip']);
+    expect(win.every((entry) => JSON.stringify(entry.arch) === JSON.stringify(['x64']))).toBe(true);
   });
 
-  it('skips code signing until certificates exist', () => {
-    expect(pkg.build?.mac?.identity ?? null).toBeNull();
+  it('does not skip macOS bundle signing', () => {
+    expect(pkg.build?.mac?.identity).not.toBe(null);
+    expect(pkg.build?.mac?.hardenedRuntime).toBe(true);
+    expect(pkg.build?.mac?.entitlements).toBe('build/entitlements.mac.plist');
+    expect(pkg.build?.mac?.entitlementsInherit).toBe('build/entitlements.mac.plist');
+    expect(pkg.build?.afterSign).toBe('scripts/afterMacSign.cjs');
+    expect(pkg.build?.afterPack).toBe('scripts/afterPack.cjs');
+    expect(pkg.build?.asarUnpack).toEqual(['**/*.node']);
+    expect(existsSync(join(root, 'build/entitlements.mac.plist'))).toBe(true);
+    expect(existsSync(join(root, 'scripts/afterMacSign.cjs'))).toBe(true);
+    expect(existsSync(join(root, 'scripts/afterPack.cjs'))).toBe(true);
   });
 
   it('routes packaged Cloud AI through the authenticated Go proxy', () => {
@@ -90,6 +108,8 @@ describe('v1.0.2 packaging release config', () => {
     const extraEnv = readFileSync(join(root, 'electron/main.ts'), 'utf8');
     expect(extraEnv).toContain('installPackagedAirouterTransport');
     expect(extraEnv).toMatch(/if \(!app\.isPackaged\) \{[\s\S]*dotenv\.config/);
+    expect(extraEnv).toContain('if (!app.isPackaged && DEV_SERVER_URL)');
+    expect(extraEnv).toContain('window.loadFile(RENDERER_INDEX_PATH)');
     expect(extraEnv).not.toMatch(/AIROUTER_API_KEY/);
 
     const proxy = readFileSync(join(root, 'backend/internal/httpapi/ai_proxy.go'), 'utf8');
