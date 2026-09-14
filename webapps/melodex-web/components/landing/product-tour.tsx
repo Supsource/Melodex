@@ -1,172 +1,605 @@
-import { PageHero } from "@/components/landing/page-hero";
-import { ProductShot } from "@/components/landing/product-frame";
-import { StoreGhost, StorePill } from "@/components/landing/store";
-import { cn } from "@/lib/utils";
+import type { ReactNode } from "react";
+import Link from "next/link";
 
-function Copy({
-  kicker,
+import { CopilotDemo } from "@/components/landing/copilot-demo";
+import {
+  ComposerBar,
+  DebugListen,
+  LibrarySearch,
+  ParallelPasses,
+  PlanQuestions,
+  SessionCheckpoints,
+  WorkspaceBoard,
+} from "@/components/landing/product-demos";
+import { ProductHero } from "@/components/landing/product-hero";
+import {
+  ProductShot,
+  ProductStage,
+} from "@/components/landing/product-frame";
+import { Reveal } from "@/components/landing/reveal";
+import { StoreGhost, StorePill, TextLink } from "@/components/landing/store";
+import type { ChangelogEntry } from "@/components/ui/changelog-1";
+import type { BlogPostMeta } from "@/lib/blogs/types";
+
+function SectionIntro({
   title,
-  body,
+  subtitle,
 }: {
-  kicker?: string;
   title: string;
-  body: string;
+  subtitle: string;
 }) {
   return (
-    <div className="max-w-md">
-      {kicker ? <p className="mdx-kicker">{kicker}</p> : null}
-      <h2
-        className={cn(
-          "mdx-display text-mdx-ink",
-          kicker && "mt-3"
-        )}
-        style={{ fontSize: "clamp(1.7rem, 3.2vw, 2.4rem)", lineHeight: 1.2 }}
-      >
-        {title}
-      </h2>
-      <p className="mt-3 text-[15px] leading-relaxed text-mdx-muted">{body}</p>
+    <div className="mx-auto max-w-[1180px] px-5 pt-24 md:px-8 md:pt-32">
+      <Reveal>
+        <h2
+          className="max-w-[18ch] font-serif text-mdx-ink"
+          style={{
+            fontSize: "clamp(2.4rem, 5.4vw, 4.25rem)",
+            lineHeight: 1.05,
+            letterSpacing: "-0.04em",
+          }}
+        >
+          {title}
+        </h2>
+        <p className="mt-4 max-w-lg text-[16px] leading-relaxed text-mdx-muted md:text-[17px]">
+          {subtitle}
+        </p>
+      </Reveal>
     </div>
   );
 }
 
-export function ProductTour() {
+function FeatureCopy({
+  title,
+  body,
+  href,
+  linkLabel,
+}: {
+  title: string;
+  body: string;
+  href: string;
+  linkLabel: string;
+}) {
+  return (
+    <div className="max-w-[380px]">
+      <h3
+        className="font-serif text-mdx-ink"
+        style={{
+          fontSize: "clamp(1.7rem, 2.8vw, 2.15rem)",
+          lineHeight: 1.15,
+          letterSpacing: "-0.03em",
+        }}
+      >
+        {title}
+      </h3>
+      <p className="mt-3 text-[15px] leading-relaxed text-mdx-muted">{body}</p>
+      <TextLink href={href} className="mt-5">
+        {linkLabel}
+      </TextLink>
+    </div>
+  );
+}
+
+function FeatureRow({
+  id,
+  copy,
+  visual,
+}: {
+  id?: string;
+  copy: ReactNode;
+  visual: ReactNode;
+}) {
+  return (
+    <section id={id} className="scroll-mt-28 px-5 py-14 md:px-8 md:py-20">
+      <div className="mx-auto grid max-w-[1180px] items-center gap-10 lg:grid-cols-[minmax(280px,0.42fr)_minmax(0,1fr)] lg:gap-16">
+        <Reveal>{copy}</Reveal>
+        <Reveal delay={0.05}>{visual}</Reveal>
+      </div>
+    </section>
+  );
+}
+
+function DemoStage({
+  atmosphere = "mist",
+  children,
+}: {
+  atmosphere?: "mist" | "dusk";
+  children: ReactNode;
+}) {
+  return (
+    <ProductStage
+      atmosphere={atmosphere}
+      className="min-h-[280px]"
+      contentClassName="p-2 sm:p-3 md:p-4"
+    >
+      {children}
+    </ProductStage>
+  );
+}
+
+const quotes = [
+  {
+    text: "It was night and day from bouncing one MP3 after another. I finally had tracks I could mute, swap, and finish.",
+    name: "Independent producer",
+    role: "Early session",
+  },
+  {
+    text: "The piano roll is still the piano roll. The difference is I don't start from a blank playlist every time.",
+    name: "Beatmaker",
+    role: "Bedroom studio",
+  },
+  {
+    text: "I can hand stems to a mixer the same afternoon. If it doesn't leave the studio, it isn't a song yet.",
+    name: "Film composer",
+    role: "Cue work",
+  },
+  {
+    text: "Copilot writes into the session. I keep the kick, rewrite the hook, and export MIDI like I always did.",
+    name: "Songwriter",
+    role: "Band demos",
+  },
+  {
+    text: "Hobby was enough to see if the music was mine. Creator is what I use when I actually ship.",
+    name: "Artist",
+    role: "Releases",
+  },
+  {
+    text: "The useful part isn't that it can write a loop. It's that I can keep talking to the same project.",
+    name: "Sound designer",
+    role: "Trailers",
+  },
+];
+
+export function ProductTour({
+  changelog = [],
+  posts = [],
+}: {
+  changelog?: ChangelogEntry[];
+  posts?: BlogPostMeta[];
+}) {
   return (
     <article className="bg-mdx-canvas">
-      <PageHero
-        title="Start with words. Finish with music."
-        description="Describe what you want to hear. Get a real session back with tracks and notes you can change. Export stems or MIDI when it sounds like you."
-        actions={
-          <>
-            <StorePill href="/download">Download</StorePill>
-            <StoreGhost href="/pricing">Pricing</StoreGhost>
-          </>
+      <ProductHero />
+
+      <SectionIntro
+        title="Everywhere you work"
+        subtitle="One studio across every surface."
+      />
+
+      <FeatureRow
+        copy={
+          <FeatureCopy
+            title="Desktop"
+            body="Manual to agentic production, in one familiar studio."
+            href="/download"
+            linkLabel="Download"
+          />
+        }
+        visual={
+          <DemoStage>
+            <div className="relative">
+              <ProductShot
+                src="/product/arrangement.png"
+                alt="Melodex desktop studio"
+                imageClassName="aspect-[16/10] object-top"
+              />
+              <div className="pointer-events-none absolute inset-x-4 bottom-4 hidden md:block lg:inset-x-8">
+                <ComposerBar />
+              </div>
+            </div>
+          </DemoStage>
         }
       />
 
-      <section className="px-5 pb-16 md:px-6 md:pb-24">
-        <div className="mx-auto max-w-[1120px]">
-          <ProductShot
-            src="/product/arrangement.png"
-            alt="Melodex arrangement with copilot after generating a lo-fi beat"
-            priority
-            className="shadow-mdx-hero"
+      <FeatureRow
+        id="copilot"
+        copy={
+          <FeatureCopy
+            title="Copilot"
+            body="Run an agent in the session. Type what you want and it writes into tracks you can still edit."
+            href="/download"
+            linkLabel="Try Copilot"
           />
-        </div>
-      </section>
+        }
+        visual={
+          <DemoStage atmosphere="dusk">
+            <CopilotDemo />
+          </DemoStage>
+        }
+      />
 
-      <section className="px-5 py-16 md:px-6 md:py-24">
-        <div className="mx-auto grid max-w-[1120px] items-center gap-10 lg:grid-cols-2 lg:gap-16">
-          <Copy
-            kicker="Projects"
-            title="Skip the blank stare."
-            body="Every project shows tempo, key, and length before you open it. Start fresh when you want to build by hand, or pick up where you left off."
+      <FeatureRow
+        copy={
+          <FeatureCopy
+            title="Export"
+            body="Finish here, or take stems and MIDI into Ableton, Logic, FL Studio, and the rest."
+            href="/download"
+            linkLabel="See export"
           />
-          <ProductShot
-            src="/product/projects.png"
-            alt="Projects window"
-          />
-        </div>
-      </section>
-
-      <section className="px-5 py-16 md:px-6 md:py-24">
-        <div className="mx-auto max-w-[1120px]">
-          <Copy
-            kicker="Empty session"
-            title="Empty doesn't mean stuck."
-            body="Hit play, tap a tempo, or type what you want and let Copilot lay down a first draft. Piano roll, score, and step sequencer show up when you pick a clip."
-          />
-          <ProductShot
-            src="/product/empty-studio.png"
-            alt="Empty Melodex session"
-            className="mt-10"
-          />
-        </div>
-      </section>
-
-      <section className="px-5 py-16 md:px-6 md:py-24">
-        <div className="mx-auto grid max-w-[1120px] items-center gap-10 lg:grid-cols-2 lg:gap-16">
-          <ProductShot
-            src="/product/copilot.png"
-            alt="Copilot writing into the session"
-          />
-          <Copy
-            kicker="Copilot"
-            title="Say it like you'd tell a friend."
-            body="Type “chill lo-fi beat” and you get tracks, not a chat reply. When it's done you see what changed, so you can keep it, mute the Rhodes, or fix the kick yourself."
-          />
-        </div>
-      </section>
-
-      <section className="px-5 py-16 md:px-6 md:py-24">
-        <div className="mx-auto max-w-[1120px]">
-          <Copy
-            kicker="Arrangement"
-            title="It's still your session after AI touches it."
-            body="Drums, bass, keys, strings, laid out intro to outro. Mute, solo, and balance things like normal. Don't like the kit? Search the picker and swap it."
-          />
-          <div className="mt-10 grid gap-4 md:grid-cols-2">
+        }
+        visual={
+          <DemoStage>
             <ProductShot
-              src="/product/instrument-picker.png"
-              alt="Instrument picker"
+              src="/product/export.png"
+              alt="Export stems and MIDI from Melodex"
+              imageClassName="aspect-[16/10] object-center"
             />
+          </DemoStage>
+        }
+      />
+
+      <FeatureRow
+        copy={
+          <FeatureCopy
+            title="Web workspace"
+            body="Open projects from the browser. Start a session on your phone’s idea, finish it on the desktop."
+            href="/app"
+            linkLabel="Open in browser"
+          />
+        }
+        visual={
+          <DemoStage atmosphere="dusk">
+            <WorkspaceBoard />
+          </DemoStage>
+        }
+      />
+
+      <SectionIntro
+        title="Understands your project, no matter the size"
+        subtitle="Melodex learns the session before it writes a single note."
+      />
+
+      <FeatureRow
+        copy={
+          <FeatureCopy
+            title="Tansen and Copilot"
+            body="Generation and edits can run as parallel passes, each using the model that fits the part."
+            href="/blog/tansen"
+            linkLabel="Learn more"
+          />
+        }
+        visual={
+          <DemoStage>
+            <ParallelPasses />
+          </DemoStage>
+        }
+      />
+
+      <FeatureRow
+        copy={
+          <FeatureCopy
+            title="Studio preferences"
+            body="Teach Melodex your defaults — key, tempo feel, how loud the kick sits — and it keeps them."
+            href="/product"
+            linkLabel="Learn more"
+          />
+        }
+        visual={
+          <DemoStage atmosphere="dusk">
+            <ProductShot
+              src="/product/settings.png"
+              alt="Melodex studio settings"
+              imageClassName="aspect-[16/10] object-top"
+            />
+          </DemoStage>
+        }
+      />
+
+      <FeatureRow
+        copy={
+          <FeatureCopy
+            title="Fast library search"
+            body="Instruments and MIDI tagged by part, length, and tempo. Find a Rhodes in milliseconds, then drop it on the timeline."
+            href="/product"
+            linkLabel="Learn more"
+          />
+        }
+        visual={
+          <DemoStage>
+            <LibrarySearch />
+          </DemoStage>
+        }
+      />
+
+      <SectionIntro
+        title="Spans the full production lifecycle"
+        subtitle="Melodex supports every phase from first sentence to bounce."
+      />
+
+      <FeatureRow
+        copy={
+          <FeatureCopy
+            title="Plan"
+            body="For bigger ideas, Copilot asks a couple of questions, builds a plan, then writes in the background."
+            href="/download"
+            linkLabel="Learn more"
+          />
+        }
+        visual={
+          <DemoStage>
+            <PlanQuestions />
+          </DemoStage>
+        }
+      />
+
+      <FeatureRow
+        copy={
+          <FeatureCopy
+            title="Edit"
+            body="Select a clip and rewrite, resize, or move it. Piano roll, arrangement, and mixer stay the source of truth."
+            href="/download"
+            linkLabel="Learn more"
+          />
+        }
+        visual={
+          <DemoStage atmosphere="dusk">
             <ProductShot
               src="/product/piano-roll.png"
-              alt="Piano roll"
+              alt="Piano roll editing in Melodex"
+              imageClassName="aspect-[16/10] object-top"
             />
-          </div>
-        </div>
-      </section>
+          </DemoStage>
+        }
+      />
 
-      <section className="px-5 py-16 md:px-6 md:py-24">
-        <div className="mx-auto max-w-[1120px]">
-          <Copy
-            kicker="Library"
-            title="Sounds and MIDI worth keeping."
-            body="Instruments and clips tagged by part, length, and tempo so you can actually find them. Drag one to the timeline, or drop it on Copilot."
+      <FeatureRow
+        copy={
+          <FeatureCopy
+            title="Listen"
+            body="Mute, solo, and swap until the problem is obvious. Copilot can instrument the session and point at the clash."
+            href="/download"
+            linkLabel="Learn more"
           />
-          <div className="mt-10 grid gap-4 md:grid-cols-2">
+        }
+        visual={
+          <DemoStage>
+            <DebugListen />
+          </DemoStage>
+        }
+      />
+
+      <SectionIntro
+        title="Equipped to do real production"
+        subtitle="Melodex edits tracks, runs exports, searches the library, and more."
+      />
+
+      <FeatureRow
+        copy={
+          <FeatureCopy
+            title="Arrangement"
+            body="Drums, bass, keys, strings — intro to outro. Mute, solo, and balance like a normal DAW."
+            href="/download"
+            linkLabel="Learn more"
+          />
+        }
+        visual={
+          <DemoStage>
+            <ProductShot
+              src="/product/empty-studio.png"
+              alt="Empty Melodex session ready to write"
+              imageClassName="aspect-[16/10] object-top"
+            />
+          </DemoStage>
+        }
+      />
+
+      <FeatureRow
+        copy={
+          <FeatureCopy
+            title="Add context"
+            body="Point Copilot at a clip, a MIDI loop, or a reference. It writes against what you highlighted."
+            href="/download"
+            linkLabel="Learn more"
+          />
+        }
+        visual={
+          <DemoStage atmosphere="dusk">
+            <ProductShot
+              src="/product/copilot.png"
+              alt="Copilot with session context"
+              imageClassName="aspect-[16/10] object-top"
+            />
+          </DemoStage>
+        }
+      />
+
+      <FeatureRow
+        copy={
+          <FeatureCopy
+            title="Checkpoints"
+            body="See how the session evolved, and roll back to a previous draft anytime."
+            href="/download"
+            linkLabel="Learn more"
+          />
+        }
+        visual={
+          <DemoStage>
+            <SessionCheckpoints />
+          </DemoStage>
+        }
+      />
+
+      <SectionIntro
+        title="Extend with sounds and knowledge"
+        subtitle="Give Melodex your library, then add more instruments, clips, and templates."
+      />
+
+      <FeatureRow
+        copy={
+          <FeatureCopy
+            title="Instruments"
+            body="Browse and load the palette. Swap a kit or a Rhodes without rebuilding the song."
+            href="/download"
+            linkLabel="Learn more"
+          />
+        }
+        visual={
+          <DemoStage>
             <ProductShot
               src="/product/library-instruments.png"
               alt="Instrument library"
+              imageClassName="aspect-[16/10] object-top"
             />
+          </DemoStage>
+        }
+      />
+
+      <FeatureRow
+        copy={
+          <FeatureCopy
+            title="MIDI clips"
+            body="Drop a phrase onto the timeline, or onto Copilot, and keep going from there."
+            href="/download"
+            linkLabel="Learn more"
+          />
+        }
+        visual={
+          <DemoStage atmosphere="dusk">
             <ProductShot
               src="/product/library-midi.png"
               alt="MIDI clip library"
+              imageClassName="aspect-[16/10] object-top"
             />
+          </DemoStage>
+        }
+      />
+
+      <FeatureRow
+        copy={
+          <FeatureCopy
+            title="Templates"
+            body="Start from a session that already knows the shape — then let Copilot fill the parts."
+            href="/download"
+            linkLabel="Learn more"
+          />
+        }
+        visual={
+          <DemoStage>
+            <ProductShot
+              src="/product/projects.png"
+              alt="Melodex projects and templates"
+              imageClassName="aspect-[16/10] object-top"
+            />
+          </DemoStage>
+        }
+      />
+
+      <section className="px-5 py-24 md:px-8 md:py-32">
+        <div className="mx-auto max-w-[1180px]">
+          <Reveal>
+            <h2
+              className="text-center font-serif text-mdx-ink"
+              style={{
+                fontSize: "clamp(2.2rem, 5vw, 3.6rem)",
+                letterSpacing: "-0.04em",
+              }}
+            >
+              Trusted by people who finish songs
+            </h2>
+          </Reveal>
+          <div className="mt-14 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {quotes.map((quote, index) => (
+              <Reveal key={quote.name} delay={index * 0.03}>
+                <figure className="flex h-full flex-col rounded-[4px] bg-mdx-surface p-5">
+                  <blockquote className="text-[14px] leading-relaxed text-mdx-ink">
+                    “{quote.text}”
+                  </blockquote>
+                  <figcaption className="mt-6 text-[12px] text-mdx-muted">
+                    <span className="block text-mdx-ink">{quote.name}</span>
+                    {quote.role}
+                  </figcaption>
+                </figure>
+              </Reveal>
+            ))}
           </div>
         </div>
       </section>
 
-      <section className="px-5 py-16 md:px-6 md:py-24">
-        <div className="mx-auto grid max-w-[1120px] items-center gap-10 lg:grid-cols-2 lg:gap-16">
-          <Copy
-            kicker="Export"
-            title="Take it with you. No lock-in."
-            body="Bounce a 24-bit WAV to share, print stems to mix somewhere else, or grab MIDI with one file per track and open it in Ableton, Logic, or FL."
-          />
-          <ProductShot
-            src="/product/export.png"
-            alt="Export dialog"
-          />
+      <section className="px-5 pb-8 md:px-8">
+        <div className="mx-auto grid max-w-[1180px] gap-16 lg:grid-cols-2 lg:gap-24">
+          <Reveal>
+            <h2
+              className="font-serif text-mdx-ink"
+              style={{ fontSize: "clamp(1.8rem, 3vw, 2.4rem)" }}
+            >
+              Recent highlights
+            </h2>
+            <ul className="mt-8 divide-y divide-mdx-hairline border-y border-mdx-hairline">
+              {posts.slice(0, 3).map((post) => (
+                <li key={post.slug}>
+                  <Link
+                    href={`/blog/${post.slug}`}
+                    className="flex flex-col gap-1 py-4 transition-opacity hover:opacity-70"
+                  >
+                    <span className="text-[15px] text-mdx-ink">{post.title}</span>
+                    <span className="text-[13px] text-mdx-muted">
+                      {post.excerpt}
+                    </span>
+                    <span className="text-[12px] text-mdx-muted">
+                      {post.category}
+                    </span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+            <TextLink href="/blog" className="mt-5">
+              View more posts
+            </TextLink>
+          </Reveal>
+
+          <Reveal delay={0.05}>
+            <h2
+              className="font-serif text-mdx-ink"
+              style={{ fontSize: "clamp(1.8rem, 3vw, 2.4rem)" }}
+            >
+              Changelog
+            </h2>
+            <ul className="mt-8 divide-y divide-mdx-hairline border-y border-mdx-hairline">
+              {changelog.slice(0, 4).map((entry) => (
+                <li key={`${entry.version}-${entry.title}`}>
+                  <Link
+                    href="/changelogs"
+                    className="flex items-baseline justify-between gap-6 py-3.5 text-[14px] transition-opacity hover:opacity-70"
+                  >
+                    <span className="shrink-0 text-mdx-muted">
+                      {entry.date || entry.version}
+                    </span>
+                    <span className="flex-1 text-right text-mdx-ink">
+                      {entry.title}
+                    </span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+            <TextLink href="/changelogs" className="mt-5">
+              See what&apos;s new in Melodex
+            </TextLink>
+          </Reveal>
         </div>
       </section>
 
-      <section className="px-5 py-20 md:px-6 md:py-28">
-        <div className="mx-auto max-w-[1120px]">
-          <h2
-            className="mdx-display max-w-2xl text-mdx-ink"
-            style={{ fontSize: "clamp(2rem, 4.5vw, 3.2rem)" }}
-          >
-            Download Melodex Studio
-          </h2>
-          <p className="mt-4 max-w-md text-[15px] leading-relaxed text-mdx-muted">
-            Mac and Windows. Finish in Melodex, or take the stems to the DAW you
-            already live in.
-          </p>
-          <div className="mt-7 flex flex-wrap items-center gap-3">
-            <StorePill href="/download">Download</StorePill>
-            <StoreGhost href="/pricing">Pricing</StoreGhost>
-          </div>
+      <section className="px-5 py-24 md:px-8 md:py-32">
+        <div className="mx-auto max-w-[1180px]">
+          <Reveal>
+            <h2
+              className="font-serif text-mdx-ink"
+              style={{
+                fontSize: "clamp(2.8rem, 7vw, 5rem)",
+                letterSpacing: "-0.045em",
+                lineHeight: 1,
+              }}
+            >
+              Try Melodex now.
+            </h2>
+            <div className="mt-8 flex flex-wrap items-center gap-3">
+              <StorePill href="/download" className="h-11 px-5 text-[15px]">
+                Download
+              </StorePill>
+              <StoreGhost href="/pricing" className="h-11 px-5 text-[15px]">
+                See pricing →
+              </StoreGhost>
+            </div>
+          </Reveal>
         </div>
       </section>
     </article>
