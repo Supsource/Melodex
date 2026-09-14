@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useEffect, useState } from "react";
 import { Apple } from "@aliimam/logos";
 
@@ -9,6 +8,7 @@ import { StorePill, TextLink } from "@/components/landing/store";
 import { Button } from "@/components/ui/button";
 import {
   detectDownloadOs,
+  formatDesktopBytes,
   type DesktopRelease,
   type DownloadOsHint,
 } from "@/lib/desktop-release";
@@ -30,10 +30,10 @@ function WindowsIcon({ size = 40 }: { size?: number }) {
   );
 }
 
-const goldButtonClass =
-  "mx-auto h-12 w-full max-w-sm rounded-full bg-[#b28735] text-white hover:bg-[#946b24]";
+const primaryButtonClass =
+  "mx-auto h-9 w-full max-w-sm rounded-full bg-mdx-ink text-mdx-canvas hover:opacity-80";
 const outlineButtonClass =
-  "mx-auto h-12 w-full max-w-sm rounded-full border-[rgba(10,19,23,0.12)] text-[#1c2b33]";
+  "mx-auto h-9 w-full max-w-sm rounded-full border-mdx-hairline text-mdx-ink";
 
 function Download2({ release }: { release: DesktopRelease }) {
   const [os, setOs] = useState<DownloadOsHint | null>(null);
@@ -46,37 +46,31 @@ function Download2({ release }: { release: DesktopRelease }) {
   }, []);
 
   return (
-    <section className="bg-white pt-28 pb-24 sm:pt-32 sm:pb-32">
-      <div className="mx-auto w-full max-w-[1440px] px-6 md:px-8">
-        <h2
-          className="mb-3 w-full text-center font-medium tracking-tight text-[#1c2b33]"
-          style={{ fontSize: "clamp(2rem, 4.5vw, 3rem)", lineHeight: 1.16 }}
-        >
-          Compose anywhere
-        </h2>
-        <p className="mb-10 w-full text-center text-[16px] text-[#5d6c7b]">
-          Melodex Studio {release.version}
-        </p>
-        <div className="mx-auto grid w-full max-w-4xl items-stretch gap-6 md:grid-cols-2">
+    <section className="bg-mdx-canvas pb-24">
+      <PageHero
+        title="Download Melodex"
+        description={`Melodex Studio ${release.version}. Compose on macOS and Windows. Finish here, or take the stems to the DAW you already live in.`}
+      />
+
+      <div className="mx-auto w-full max-w-[1120px] px-5 md:px-6">
+        <div className="grid w-full items-stretch gap-3 md:grid-cols-2">
           <div
             className={cn(
-              "flex flex-col rounded-[24px] bg-[#f1f4f7] p-10",
-              os === "mac" && "ring-2 ring-[#b28735]"
+              "flex flex-col rounded-[4px] bg-mdx-surface p-8",
+              os === "mac" && "ring-1 ring-mdx-ink"
             )}
           >
-            <Apple size={50} />
-            <h2 className="mt-10 w-full text-4xl font-medium tracking-tight text-[#1c2b33]">
-              macOS
-            </h2>
-            <div className="mt-10 space-y-2">
-              <Button asChild className={goldButtonClass}>
+            <Apple size={40} />
+            <h2 className="mdx-display mt-8 text-[32px] text-mdx-ink">macOS</h2>
+            <div className="mt-8 space-y-2">
+              <Button asChild className={primaryButtonClass}>
                 <a href={dmg.url} download={dmg.downloadFilename}>
-                  Apple Silicon (.dmg)
+                  Apple Silicon (.dmg) · {formatDesktopBytes(dmg.byteSize)}
                 </a>
               </Button>
               <Button asChild variant="outline" className={outlineButtonClass}>
                 <a href={zip.url} download={zip.downloadFilename}>
-                  Apple Silicon (.zip)
+                  Apple Silicon (.zip) · {formatDesktopBytes(zip.byteSize)}
                 </a>
               </Button>
               <Button
@@ -106,18 +100,18 @@ function Download2({ release }: { release: DesktopRelease }) {
 
           <div
             className={cn(
-              "flex flex-col rounded-[24px] bg-[#f1f4f7] p-10",
-              os === "win" && "ring-2 ring-[#b28735]"
+              "flex flex-col rounded-[4px] bg-mdx-surface p-8",
+              os === "win" && "ring-1 ring-mdx-ink"
             )}
           >
-            <WindowsIcon size={50} />
-            <h2 className="mt-10 w-full text-4xl font-medium tracking-tight text-[#1c2b33]">
+            <WindowsIcon size={40} />
+            <h2 className="mdx-display mt-8 text-[32px] text-mdx-ink">
               Windows
             </h2>
-            <div className="mt-10 space-y-2">
-              <Button asChild className={goldButtonClass}>
+            <div className="mt-8 space-y-2">
+              <Button asChild className={primaryButtonClass}>
                 <a href={win.url} download={win.downloadFilename}>
-                  Windows x64
+                  Windows x64 · {formatDesktopBytes(win.byteSize)}
                 </a>
               </Button>
             </div>
@@ -138,11 +132,11 @@ function Download2({ release }: { release: DesktopRelease }) {
             </div>
           </div>
         </div>
-        <p className="mt-6 w-full text-center text-[14px] text-[#5d6c7b]">
+        <p className="mt-8 w-full text-[13px] text-mdx-muted">
           Melodex Studio is available for macOS Apple Silicon and Windows 10/11
           x64.
         </p>
-        <p className="my-6 w-full text-center text-[14px] text-[#5d6c7b]">
+        <p className="my-4 w-full text-[13px] text-mdx-muted">
           Need a previous version of Melodex Studio?{" "}
           <TextLink href="/changelogs">View all releases</TextLink>
         </p>
