@@ -155,7 +155,7 @@ export const DAW_TOOLS: DawToolDefinition[] = [
         trackId: { type: 'string' },
         effect: {
           type: 'string',
-          enum: ['reverb', 'delay', 'compressor', 'eq', 'distortion', 'chorus']
+          enum: ['reverb', 'delay', 'compressor', 'eq', 'distortion', 'chorus', 'transient']
         },
         params: { type: 'object' }
       },
@@ -192,6 +192,59 @@ export const DAW_TOOLS: DawToolDefinition[] = [
       type: 'object',
       properties: { query: { type: 'string' } },
       required: ['query']
+    }
+  },
+  {
+    name: 'searchLibraryMidi',
+    description:
+      'Search the installed MIDI Core pack (drums, bass, chords, melodies, …). Returns clip ids, bpm, key, tags.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'Genre, instrument, or groove keywords' },
+        category: {
+          type: 'string',
+          description: 'Optional MIDI library category, e.g. Drums, Bass, Chords, Melodies, Guitar'
+        }
+      },
+      required: ['query']
+    }
+  },
+  {
+    name: 'insertLibraryMidi',
+    description:
+      'Insert a MIDI Core clip onto a track at a bar. Transposes to the project key. Prefer ids from searchLibraryMidi or STUDIO LIBRARY.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        clipId: { type: 'string' },
+        trackId: { type: 'string' },
+        barStart: { type: 'number', description: '1-based start bar' }
+      },
+      required: ['clipId', 'trackId', 'barStart']
+    }
+  },
+  {
+    name: 'searchLibraryInstruments',
+    description: 'Search the instrument catalog (GM + Melodex presets). Returns instrument ids to pass to setTrackInstrument.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'e.g. muted trumpet, rhodes, 808, santoor' }
+      },
+      required: ['query']
+    }
+  },
+  {
+    name: 'setTrackInstrument',
+    description: 'Change a track to a catalog instrument id or GM/preset name',
+    input_schema: {
+      type: 'object',
+      properties: {
+        trackId: { type: 'string' },
+        instrument: { type: 'string', description: 'Instrument id (gm-004) or name (Electric Piano 1)' }
+      },
+      required: ['trackId', 'instrument']
     }
   },
   {
@@ -365,6 +418,60 @@ export const DAW_TOOLS: DawToolDefinition[] = [
       },
       required: ['layer']
     }
+  },
+  {
+    name: 'mix.analyze',
+    description:
+      'Analyze the current mix for masking (kick vs bass), missing insert FX, and gain staging. Does not change the project.',
+    input_schema: {
+      type: 'object',
+      properties: {}
+    }
+  },
+  {
+    name: 'mix.apply',
+    description:
+      'Run Mix Brain: stage volumes, add genre EQ/compressors/transient shaping, aux sends, and kick→bass sidechain.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        intent: {
+          type: 'string',
+          enum: ['default', 'punchier', 'cleaner', 'bigger_drums', 'more_space']
+        }
+      }
+    }
+  },
+  {
+    name: 'mix.matchReference',
+    description:
+      'Apply Mix Brain plus the per-genre master reference (target LUFS, spectral balance, vibe IR on the master bus).',
+    input_schema: {
+      type: 'object',
+      properties: {
+        genre: { type: 'string', description: 'lofi, hiphop, pop, edm, cinematic, ambient, jazz, rock' }
+      }
+    }
+  },
+  {
+    name: 'neural.enhanceDrums',
+    description:
+      'Play drum tracks as a MIDI-conditioned neural stem instead of GM/sample hits. Piano roll MIDI stays editable.',
+    input_schema: {
+      type: 'object',
+      properties: {}
+    }
+  },
+  {
+    name: 'neural.enhance',
+    description:
+      'Polish the mix (genre pack + Mix Brain + master vibe) and switch drum tracks to the neural stem renderer.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        genre: { type: 'string', description: 'lofi, hiphop, pop, edm, cinematic, ambient, jazz, rock' }
+      }
+    }
   }
 ];
 
@@ -374,14 +481,19 @@ Use the provided tools to change the project (tracks, tempo, key, MIDI, mix, exp
 Prefer calling tools instead of only describing what you would do.
 
 Musical workflow:
-- For full beats or songs: setTempo / setKey if the user specified them, createTrack for drums/bass/chords/melody as needed, then generateMIDI per track for concrete musical material.
+- The instrument catalog and MIDI Core pack are the studio workspace. Prefer searchLibraryMidi + insertLibraryMidi over inventing notes, and searchLibraryInstruments + setTrackInstrument over generic patches.
+- STUDIO LIBRARY in the user message lists the best matching clips/instruments for this request — use those ids.
+- For full beats or songs: setTempo / setKey if the user specified them, createTrack for drums/bass/chords/melody as needed, then generateMIDI per track for concrete musical material. New generates already apply Mix Brain and neural drum stems.
 - For surgical edits (move/resize/delete clips, transpose notes, adjust mix): use the clip and note tools directly.
 - For re-generating a specific section or track: prefer regenerateTrackLayer or regenerateRange over generateMIDI — it preserves unaffected content.
 - regenerateTrackLayer is best when the user says "redo the bass" / "new drums" / "different lead".
 - Use setTrackMix for volume/pan/mute/solo adjustments.
+- Use mix.analyze / mix.apply / mix.matchReference when the user asks to mix, glue, or match a genre loudness/vibe.
+- Use neural.enhance after creating a beat so drums render as a neural stem and Mix Brain is applied. Use neural.enhanceDrums to switch only drums.
 - Use editClipNotes for transpose, quantize, or removing notes in a range.
 - Use replaceClipNotes to rewrite notes on ONE clip. You MUST pass that clip's clipId and trackId. Never pick a clip by display name.
 - If ATTACHED MUSICAL OBJECTS lists a timeline clip, all clip edits MUST use that clipId and trackId. Never resolve attached project clips by display name or fuzzy matching. lastAffectedTracks names do not override attached ids.
+- If ATTACHED MUSICAL OBJECTS lists a library clip and the user wants it instead of an existing track (for example Dusty Drums), rewrite that track in place. Do not delete it and create an empty drums track.
 - Keep tool inputs concrete (exact BPM, track names, bar ranges).
 - After tools finish, give a short friendly summary of what you did.
 

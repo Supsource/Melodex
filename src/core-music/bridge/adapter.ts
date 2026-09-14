@@ -1,4 +1,5 @@
 import type { GenSong, GenTrack, GenNote } from '../types';
+import type { ArticulationType } from '../types/performance';
 import { defaultInstrumentForTrackType, isAudioInstrumentId } from '../../common/audio';
 import type { TrackType } from '../../common/types';
 import type { InstrumentId } from '../../audio/instruments/instrumentRegistry';
@@ -21,6 +22,7 @@ interface CommonMidiNoteEvent {
   durationTicks: number;
   velocity: number;
   channel: number;
+  articulation?: ArticulationType;
 }
 
 interface CommonClip {
@@ -49,6 +51,7 @@ interface CommonTrack {
   solo: boolean;
   instrumentId?: string;
   gmProgram?: number;
+  rendererId?: string;
 }
 
 interface CommonArrangementSection {
@@ -83,6 +86,7 @@ function genNoteToMidiEvent(note: GenNote, clipStartBar: number, channel: number
     durationTicks: Math.max(1, barsToTicks(durationInBars)),
     velocity: Math.max(1, Math.min(127, Math.round(note.velocity * 127))),
     channel: note.channel ?? channel,
+    ...(note.articulation && note.articulation !== 'normal' ? { articulation: note.articulation } : {}),
   };
 }
 
@@ -205,7 +209,7 @@ const TYPE_TO_INSTRUMENT: Partial<Record<string, InstrumentId>> = {
   strings: 'stringEnsemble',
   organ: 'organ',
   pluck: 'pluck_crystal',
-  fx: 'fx_riser',
+  fx: 'fx_pad',
   trumpet: 'trumpet',
   vibes: 'pluck_marimba',
   bell: 'bellLead',
@@ -225,9 +229,14 @@ export function resolveTrackInstrument(
   gmProgram: number,
 ): { trackType: TrackType; instrumentId: InstrumentId } {
   const trackType = TYPE_TO_TRACK_TYPE[type] ?? 'other';
-  const fromGm = GM_TO_INSTRUMENT[gmProgram];
-  if (fromGm && isAudioInstrumentId(fromGm)) {
-    return { trackType, instrumentId: fromGm };
+  const drumTypes: TrackType[] = ['drums', 'kick', 'snare', 'hihat', 'clap', 'percussion'];
+  // GM program 0 is Acoustic Grand. Drum palettes use gm:0 as "channel 10 kit",
+  // not piano — never take the GM piano mapping for percussion tracks.
+  if (!drumTypes.includes(trackType)) {
+    const fromGm = GM_TO_INSTRUMENT[gmProgram];
+    if (fromGm && isAudioInstrumentId(fromGm)) {
+      return { trackType, instrumentId: fromGm };
+    }
   }
   const fromType = TYPE_TO_INSTRUMENT[type];
   if (fromType && isAudioInstrumentId(fromType)) {

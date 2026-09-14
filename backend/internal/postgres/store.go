@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -17,8 +18,11 @@ func (s *Store) GetPlan(ctx context.Context, id domain.PlanID) (domain.Plan, err
 	var p domain.Plan
 	var dodo string
 	err := s.exec(ctx).QueryRow(ctx, `
-		SELECT id, label, active, COALESCE(dodo_product_id, ''), monthly_credits
-		FROM plans WHERE id = $1`, string(id)).Scan(&p.ID, &p.Label, &p.Active, &dodo, &p.MonthlyCredits)
+		SELECT id, label, active, COALESCE(dodo_product_id, ''), monthly_credits,
+			COALESCE(monthly_generations, 0), COALESCE(monthly_edits, 0), max_tracks
+		FROM plans WHERE id = $1`, string(id)).Scan(
+		&p.ID, &p.Label, &p.Active, &dodo, &p.MonthlyCredits,
+		&p.MonthlyGenerations, &p.MonthlyEdits, &p.MaxTracks)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.Plan{}, store.ErrNotFound
 	}
@@ -163,25 +167,34 @@ func (s *Store) LockCreditAccount(ctx context.Context, userID uuid.UUID) (store.
 	}
 	var acct store.CreditAccount
 	err := s.exec(ctx).QueryRow(ctx, `
-		SELECT user_id, available, reserved, lifetime_granted, period_end
+		SELECT user_id, available, reserved, lifetime_granted, period_start, period_end,
+			generation_available, generation_reserved, edit_available, edit_reserved, COALESCE(plan_id_at_period, '')
 		FROM credit_accounts WHERE user_id = $1 FOR UPDATE`, userID).Scan(
-		&acct.UserID, &acct.Available, &acct.Reserved, &acct.LifetimeGranted, &acct.PeriodEnd)
+		&acct.UserID, &acct.Available, &acct.Reserved, &acct.LifetimeGranted, &acct.PeriodStart, &acct.PeriodEnd,
+		&acct.GenerationAvailable, &acct.GenerationReserved, &acct.EditAvailable, &acct.EditReserved, &acct.PlanIDAtPeriod)
 	return acct, err
 }
 
 func (s *Store) UpdateCreditAccount(ctx context.Context, acct store.CreditAccount) error {
 	_, err := s.exec(ctx).Exec(ctx, `
-		UPDATE credit_accounts SET available=$2, reserved=$3, lifetime_granted=$4, period_end=$5, updated_at=now()
-		WHERE user_id=$1`, acct.UserID, acct.Available, acct.Reserved, acct.LifetimeGranted, acct.PeriodEnd)
+		UPDATE credit_accounts SET
+			available=$2, reserved=$3, lifetime_granted=$4, period_start=$5, period_end=$6,
+			generation_available=$7, generation_reserved=$8, edit_available=$9, edit_reserved=$10,
+			plan_id_at_period=NULLIF($11,''), updated_at=now()
+		WHERE user_id=$1`,
+		acct.UserID, acct.Available, acct.Reserved, acct.LifetimeGranted, acct.PeriodStart, acct.PeriodEnd,
+		acct.GenerationAvailable, acct.GenerationReserved, acct.EditAvailable, acct.EditReserved, acct.PlanIDAtPeriod)
 	return err
 }
 
 func (s *Store) GetCreditAccount(ctx context.Context, userID uuid.UUID) (store.CreditAccount, error) {
 	var acct store.CreditAccount
 	err := s.exec(ctx).QueryRow(ctx, `
-		SELECT user_id, available, reserved, lifetime_granted, period_end
+		SELECT user_id, available, reserved, lifetime_granted, period_start, period_end,
+			generation_available, generation_reserved, edit_available, edit_reserved, COALESCE(plan_id_at_period, '')
 		FROM credit_accounts WHERE user_id = $1`, userID).Scan(
-		&acct.UserID, &acct.Available, &acct.Reserved, &acct.LifetimeGranted, &acct.PeriodEnd)
+		&acct.UserID, &acct.Available, &acct.Reserved, &acct.LifetimeGranted, &acct.PeriodStart, &acct.PeriodEnd,
+		&acct.GenerationAvailable, &acct.GenerationReserved, &acct.EditAvailable, &acct.EditReserved, &acct.PlanIDAtPeriod)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return store.CreditAccount{UserID: userID}, nil
 	}
@@ -194,10 +207,10 @@ func (s *Store) InsertCreditTx(ctx context.Context, tx store.CreditTx) error {
 	}
 	_, err := s.exec(ctx).Exec(ctx, `
 		INSERT INTO credit_transactions
-			(id, user_id, type, amount, available_delta, reserved_delta, idempotency_key, generation_job_id, subscription_id, reason)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+			(id, user_id, type, amount, available_delta, reserved_delta, idempotency_key, generation_job_id, subscription_id, reason, meter)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
 		tx.ID, tx.UserID, tx.Type, tx.Amount, tx.AvailableDelta, tx.ReservedDelta, tx.IdempotencyKey,
-		tx.GenerationJobID, tx.SubscriptionID, tx.Reason)
+		tx.GenerationJobID, tx.SubscriptionID, tx.Reason, nullIfEmpty(tx.Meter))
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
@@ -210,10 +223,10 @@ func (s *Store) InsertCreditTx(ctx context.Context, tx store.CreditTx) error {
 func (s *Store) CreditTxByIdempotency(ctx context.Context, key string) (*store.CreditTx, error) {
 	var tx store.CreditTx
 	err := s.exec(ctx).QueryRow(ctx, `
-		SELECT id, user_id, type, amount, available_delta, reserved_delta, idempotency_key, generation_job_id, subscription_id, COALESCE(reason,'')
+		SELECT id, user_id, type, amount, available_delta, reserved_delta, idempotency_key, generation_job_id, subscription_id, COALESCE(reason,''), COALESCE(meter,'')
 		FROM credit_transactions WHERE idempotency_key = $1`, key).Scan(
 		&tx.ID, &tx.UserID, &tx.Type, &tx.Amount, &tx.AvailableDelta, &tx.ReservedDelta, &tx.IdempotencyKey,
-		&tx.GenerationJobID, &tx.SubscriptionID, &tx.Reason)
+		&tx.GenerationJobID, &tx.SubscriptionID, &tx.Reason, &tx.Meter)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -267,10 +280,11 @@ func (s *Store) InsertGeneration(ctx context.Context, job store.GenerationJob) e
 	}
 	_, err := s.exec(ctx).Exec(ctx, `
 		INSERT INTO generation_jobs
-			(id, user_id, project_id, kind, status, provider, credit_cost, idempotency_key, request_hash, error_code, started_at, finished_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,NULLIF($8,''),$9,$10,$11,$12)`,
+			(id, user_id, project_id, kind, status, provider, credit_cost, idempotency_key, request_hash, error_code, started_at, finished_at, meter, operation_type)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,NULLIF($8,''),$9,$10,$11,$12,NULLIF($13,''),NULLIF($14,''))`,
 		job.ID, job.UserID, job.ProjectID, job.Kind, job.Status, job.Provider, job.CreditCost,
-		job.IdempotencyKey, nullIfEmpty(job.RequestHash), nullIfEmpty(job.ErrorCode), job.StartedAt, job.FinishedAt)
+		job.IdempotencyKey, nullIfEmpty(job.RequestHash), nullIfEmpty(job.ErrorCode), job.StartedAt, job.FinishedAt,
+		job.Meter, job.OperationType)
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
@@ -285,10 +299,12 @@ func (s *Store) GetGeneration(ctx context.Context, id uuid.UUID) (store.Generati
 	var idem, req, errCode *string
 	err := s.exec(ctx).QueryRow(ctx, `
 		SELECT id, user_id, project_id, kind, status, provider, credit_cost,
-			idempotency_key, request_hash, error_code, started_at, finished_at, created_at, updated_at
+			idempotency_key, request_hash, error_code, started_at, finished_at, created_at, updated_at,
+			COALESCE(meter,''), COALESCE(operation_type,'')
 		FROM generation_jobs WHERE id = $1`, id).Scan(
 		&job.ID, &job.UserID, &job.ProjectID, &job.Kind, &job.Status, &job.Provider, &job.CreditCost,
-		&idem, &req, &errCode, &job.StartedAt, &job.FinishedAt, &job.CreatedAt, &job.UpdatedAt)
+		&idem, &req, &errCode, &job.StartedAt, &job.FinishedAt, &job.CreatedAt, &job.UpdatedAt,
+		&job.Meter, &job.OperationType)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return store.GenerationJob{}, store.ErrNotFound
 	}
@@ -402,6 +418,23 @@ func (s *Store) DeleteProject(ctx context.Context, id uuid.UUID) error {
 		return store.ErrNotFound
 	}
 	return nil
+}
+
+func (s *Store) SyncUsagePeriod(ctx context.Context, userID uuid.UUID, planID domain.PlanID, periodStart, periodEnd time.Time, subscriptionID *uuid.UUID, now time.Time) (store.CreditAccount, error) {
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	var acct store.CreditAccount
+	err := s.exec(ctx).QueryRow(ctx, `
+		SELECT user_id, available, reserved, lifetime_granted, period_start, period_end,
+			generation_available, generation_reserved, edit_available, edit_reserved, COALESCE(plan_id_at_period, '')
+		FROM sync_ai_usage_period($1,$2,$3,$4,$5,$6)`,
+		userID, string(planID), periodStart, periodEnd, subscriptionID, now,
+	).Scan(
+		&acct.UserID, &acct.Available, &acct.Reserved, &acct.LifetimeGranted, &acct.PeriodStart, &acct.PeriodEnd,
+		&acct.GenerationAvailable, &acct.GenerationReserved, &acct.EditAvailable, &acct.EditReserved, &acct.PlanIDAtPeriod,
+	)
+	return acct, err
 }
 
 func nullIfEmpty(s string) any {

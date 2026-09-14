@@ -1,27 +1,50 @@
-import * as Tone from 'tone';
-
 import { defaultInstrumentForTrackType } from '@common/audio';
-import { barsToSeconds, barsToTransportTime, exportStemFileBase, getAudibleTracks } from '@common/audioRender';
-import { ticksToBars } from '@common/clips';
-import { getProjectLength } from '@common/project';
-import { clipStart0 } from '@common/midiViewLayout';
+import { clamp, dbToGain, exportStemFileBase, getAudibleTracks, transportTimeToSeconds } from '@common/audioRender';
 import { resolveClipNotes } from '@common/patterns';
-import { parseLoudnormInputIntegrated } from '@common/exportLufs';
-import type { ExportProjectResult, ExportRendererRequest, ExportRunFffmpegRequest, MusicProject, Track } from '@common/types';
+import {
+  DEFAULT_MASTER_TARGET_LUFS,
+  loudnormStereoMixArgs,
+  parseLoudnormInputIntegrated,
+  resolveMasterTargetLufs
+} from '@common/exportLufs';
+import { buildRenderSchedule, getProjectContentDurationSeconds } from '@common/renderSchedule';
+import { getTrackClips } from '@common/tracks';
+import { PACKAGED_EXPORT_WAV_ONLY } from '@common/desktopRelease';
+import type { ExportProjectOptions, ExportProjectResult, ExportRendererRequest, ExportRunFffmpegRequest, MusicProject, Track } from '@common/types';
 import { hasPlayableContent } from '@common/playback';
 import {
   buildVoiceMap,
-  prepareVoiceInstrument,
+  scaleVoiceNoteVelocity,
   triggerVoiceAttack,
   triggerVoiceRelease,
-  wireVoicesToDestination
+  voiceReleaseEventTime
 } from '@/services/audioGraph';
-import { supportsOfflineAudioWorklet } from '../audio/engine/audioContext';
-import { clamp, dbToGain } from '@common/audioRender';
+import { resolveSoundfontPatch } from '../audio/engine/instrumentManager';
+import {
+  loadSoundBankBytes,
+  midiVelocity,
+  MIN_SCHEDULE_AHEAD_SECONDS
+} from '../audio/engine/soundfontEngine';
+import { soundfontExportRendererId } from '../audio/engine/soundBanks';
+import {
+  bankOffsetForId,
+  EXPORT_SOUNDFONT_SAMPLE_RATE,
+  isExportSynthFallbackAllowed,
+  formatExportErrorDetail,
+  renderSoundfontChannelBuffers,
+  soundfontExportError
+} from '../audio/engine/soundfontOfflineRender';
+import { createMasterBus, applyProjectMasterReference } from '@/audio/masterBus';
+import { buildAuxBusesInContext, connectTrackSendsInContext } from '@/audio/mixerGraph';
+import { createDynamicTrackFxChain } from '@/audio/effectsChain';
+import { defaultAuxBuses } from '@common/mixerSends';
 
-const SAMPLE_RATE = 44_100;
+function exportCanUseFfmpeg(options: ExportProjectOptions): boolean {
+  return options.ffmpegAvailable === true;
+}
+
+const SAMPLE_RATE = EXPORT_SOUNDFONT_SAMPLE_RATE;
 const EXPORT_TAIL_SECONDS = 1.5;
-const DEFAULT_MASTER_TARGET_LUFS = -14;
 
 function requireExporterBridge() {
   const bridge = window.electron?.exporter;
@@ -106,7 +129,9 @@ function activeTracksForExport(project: MusicProject): Track[] {
 
 function tracksWithMidi(tracks: Track[], project: MusicProject): Track[] {
   return tracks.filter((track) =>
-    (track.midiData?.clips ?? []).some((clip) => resolveClipNotes(clip, project).length > 0)
+    getTrackClips(track).some(
+      (clip) => clip.kind !== 'audio' && resolveClipNotes(clip, project).length > 0
+    )
   );
 }
 
@@ -117,22 +142,24 @@ function siblingExportPath(absPath: string, fileName: string): string {
   return `${dir}${sep}${fileName}`;
 }
 
-function renderOfflineWithTimeout(
-  callback: () => Promise<void> | void,
-  duration: number,
-  channels: number,
-  sampleRate: number,
+function startOfflineRendering(
+  offlineCtx: OfflineAudioContext,
   timeoutMs: number
-): Promise<InstanceType<typeof Tone.Buffer>> {
+): Promise<AudioBuffer> {
   return new Promise((resolve, reject) => {
     const timeoutId = window.setTimeout(() => {
-      reject(new Error(`Offline render timed out after ${timeoutMs}ms (duration=${duration.toFixed(2)}s)`));
+      reject(
+        new Error(
+          `OfflineAudioContext.startRendering timed out after ${timeoutMs}ms (frames=${offlineCtx.length})`
+        )
+      );
     }, timeoutMs);
 
-    Tone.Offline(callback as never, duration, channels, sampleRate)
-      .then((result) => {
+    offlineCtx
+      .startRendering()
+      .then((buffer) => {
         window.clearTimeout(timeoutId);
-        resolve(result as InstanceType<typeof Tone.Buffer>);
+        resolve(buffer);
       })
       .catch((error) => {
         window.clearTimeout(timeoutId);
@@ -145,7 +172,7 @@ async function renderOfflineBufferManualFallback(
   project: MusicProject,
   tracks: Track[]
 ): Promise<AudioBuffer> {
-  const renderDuration = barsToSeconds(getProjectLength(project), project.bpm) + EXPORT_TAIL_SECONDS;
+  const renderDuration = getProjectContentDurationSeconds(project) + EXPORT_TAIL_SECONDS;
   const frameCount = Math.ceil(renderDuration * SAMPLE_RATE);
   // Timeout must scale with duration – 83s project with 3677162 frames needs ~30-60s to render offline on modest CPU.
   // Previously fixed 20s was too short and caused "Manual OfflineAudioContext.startRendering timed out after 20000ms (frames=3677162)"
@@ -162,115 +189,128 @@ async function renderOfflineBufferManualFallback(
     length: offlineCtx.length
   });
 
-  // Use a minimal synth that guarantees same-context nodes: one gain per track
-  // directly connected to destination, plus simple oscillators per note.
-  // This bypasses buildVoiceMap / instrumentManager / Tone entirely.
+  // Phase 1 (export parity): fallback synths still hit the same mix path as
+  // playback — insert FX, aux sends, then master (limiter / soft-clip).
+  const exportMaster = createMasterBus(offlineCtx);
+  applyProjectMasterReference(exportMaster, offlineCtx, project);
+  const exportAuxes = buildAuxBusesInContext(
+    offlineCtx,
+    project.auxBuses ?? defaultAuxBuses(),
+    exportMaster.input
+  );
+
   const trackGains = new Map<string, GainNode>();
   for (const track of tracks) {
     const gain = offlineCtx.createGain();
     const linear = clamp(dbToGain(track.volume), 0.05, 2.0);
     gain.gain.value = linear;
-    // Simple pan via StereoPanner if available and offline supports it
-    let node: AudioNode = gain;
+
+    const fxChain = createDynamicTrackFxChain(
+      offlineCtx as unknown as AudioContext,
+      () => project.bpm,
+      track.insertFx
+    );
+
     try {
       const panner = offlineCtx.createStereoPanner();
       panner.pan.value = clamp(track.pan, -1, 1);
-      gain.connect(panner);
-      panner.connect(offlineCtx.destination);
-      node = gain;
-      trackGains.set(track.id, gain);
-      // Keep panner reference for debugging
-      (gain as unknown as { __panner?: StereoPannerNode }).__panner = panner;
+      panner.connect(fxChain.input);
+      fxChain.output.connect(gain);
+      gain.connect(exportMaster.input);
+      (gain as unknown as { __fxIn?: AudioNode }).__fxIn = panner;
     } catch {
-      gain.connect(offlineCtx.destination);
-      trackGains.set(track.id, gain);
+      fxChain.output.connect(gain);
+      gain.connect(exportMaster.input);
+      (gain as unknown as { __fxIn?: AudioNode }).__fxIn = fxChain.input;
     }
+
+    trackGains.set(track.id, gain);
+    connectTrackSendsInContext(
+      offlineCtx,
+      { voiceGain: gain, sendGains: new Map<string, GainNode>() } as never,
+      track.sends,
+      exportAuxes
+    );
   }
-  console.info('[Export] manual track gains created', { count: trackGains.size });
+  console.info('[Export] manual track gains created', { count: trackGains.size, auxCount: exportAuxes.size });
 
   let scheduledNotes = 0;
   const isDrumTrack = (track: Track) =>
     ['drums', 'kick', 'snare', 'hihat', 'clap', 'percussion', 'perc'].includes(track.type as string) ||
     (track.instrumentId ?? '').toLowerCase().includes('drum');
 
-  for (const track of tracks) {
-    const trackGain = trackGains.get(track.id);
-    if (!trackGain) continue;
-    const panner = (trackGain as unknown as { __panner?: StereoPannerNode }).__panner;
-    const outNode: AudioNode = panner ?? trackGain;
+  const debugSchedule = buildRenderSchedule(project);
+  const debugTrackIds = new Set(tracks.map((track) => track.id));
+  for (const event of debugSchedule.notes) {
+    if (!debugTrackIds.has(event.trackId)) continue;
+    const track = tracks.find((row) => row.id === event.trackId);
+    const trackGain = trackGains.get(event.trackId);
+    if (!track || !trackGain) continue;
+    const fxIn = (trackGain as unknown as { __fxIn?: AudioNode }).__fxIn;
+    const outNode: AudioNode = fxIn ?? trackGain;
+    const attackSec = event.attackSeconds;
+    const releaseSec = event.releaseSeconds;
+    const note = event.note;
+    const freq = 440 * Math.pow(2, (note.pitch - 69) / 12);
+    const vel = Math.max(0.02, Math.min(1, note.velocity / 127));
+    const isDrum = isDrumTrack(track);
+    const midi = note.pitch;
 
-    for (const clip of track.midiData?.clips ?? []) {
-      const t0 = clipStart0(clip);
-      for (const note of resolveClipNotes(clip, project)) {
-        const attackBars = t0 + ticksToBars(note.startTick);
-        const releaseBars = attackBars + ticksToBars(note.durationTicks);
-        const attackSec = barsToSeconds(attackBars, project.bpm);
-        const releaseSec = barsToSeconds(releaseBars, project.bpm);
-        const durSec = Math.max(0.05, releaseSec - attackSec);
-        const freq = 440 * Math.pow(2, (note.pitch - 69) / 12);
-        const vel = Math.max(0.02, Math.min(1, note.velocity / 127));
-        const isDrum = isDrumTrack(track);
-        const midi = note.pitch;
-
-        // Create per-note nodes in offlineCtx – all same context
-        if (isDrum) {
-          const osc = offlineCtx.createOscillator();
-          const gain = offlineCtx.createGain();
-          const filter = offlineCtx.createBiquadFilter();
-          const isKick = midi <= 37;
-          const isSnare = midi === 38 || midi === 40;
-          const isHat = midi === 42 || midi === 44 || midi === 46;
-          osc.type = isHat ? 'square' : 'sine';
-          const startFreq = isKick ? 120 : isSnare ? 180 : Math.max(300, freq);
-          osc.frequency.setValueAtTime(startFreq, attackSec);
-          const endFreq = isKick ? 48 : isSnare ? 110 : Math.max(180, freq * 0.6);
-          osc.frequency.exponentialRampToValueAtTime(endFreq, attackSec + 0.12);
-          filter.type = isHat ? 'highpass' : 'lowpass';
-          filter.frequency.value = isHat ? 7000 : isSnare ? 1800 : 900;
-          gain.gain.setValueAtTime(0.0001, attackSec);
-          gain.gain.exponentialRampToValueAtTime(Math.max(0.02, vel), attackSec + 0.004);
-          gain.gain.exponentialRampToValueAtTime(0.0001, attackSec + (isHat ? 0.07 : isKick ? 0.28 : 0.16));
-          osc.connect(filter);
-          filter.connect(gain);
-          gain.connect(outNode);
-          osc.start(attackSec);
-          osc.stop(attackSec + 0.35);
-        } else {
-          const osc = offlineCtx.createOscillator();
-          const osc2 = offlineCtx.createOscillator();
-          const gain = offlineCtx.createGain();
-          const filter = offlineCtx.createBiquadFilter();
-          // Simple category-based timbre
-          const isBass = track.type === 'bass' || track.type === 'sub_bass';
-          const isPad = track.type === 'pads' || track.type === 'strings' || track.type === 'ambient_pad';
-          osc.type = isBass ? 'sawtooth' : isPad ? 'sine' : 'triangle';
-          osc2.type = isBass ? 'square' : isPad ? 'triangle' : 'sine';
-          osc.frequency.setValueAtTime(freq, attackSec);
-          osc2.frequency.setValueAtTime(freq * 1.002, attackSec);
-          filter.type = 'lowpass';
-          const filterFreq = isBass ? 1200 : isPad ? 2800 : 3600;
-          filter.frequency.setValueAtTime(filterFreq * (0.5 + vel * 0.5), attackSec);
-          filter.frequency.exponentialRampToValueAtTime(filterFreq * 0.4, attackSec + (isPad ? 2.0 : 0.5));
-          const attackTime = isPad ? 0.15 : isBass ? 0.01 : 0.02;
-          const decayTime = isPad ? 0.5 : 0.15;
-          const sustainLevel = isPad ? vel * 0.6 : vel * 0.45;
-          gain.gain.setValueAtTime(0.0001, attackSec);
-          gain.gain.linearRampToValueAtTime(Math.max(0.02, vel * 0.7), attackSec + attackTime);
-          gain.gain.exponentialRampToValueAtTime(Math.max(0.005, sustainLevel), attackSec + attackTime + decayTime);
-          gain.gain.exponentialRampToValueAtTime(0.0001, releaseSec + (isPad ? 0.8 : 0.15));
-          osc.connect(filter);
-          osc2.connect(filter);
-          filter.connect(gain);
-          gain.connect(outNode);
-          osc.start(attackSec);
-          osc2.start(attackSec);
-          const stopAt = releaseSec + (isPad ? 0.8 : 0.15) + 0.05;
-          osc.stop(stopAt);
-          osc2.stop(stopAt);
-        }
-        scheduledNotes += 1;
-      }
+    if (isDrum) {
+      const osc = offlineCtx.createOscillator();
+      const gain = offlineCtx.createGain();
+      const filter = offlineCtx.createBiquadFilter();
+      const isKick = midi <= 37;
+      const isSnare = midi === 38 || midi === 40;
+      const isHat = midi === 42 || midi === 44 || midi === 46;
+      osc.type = isHat ? 'square' : 'sine';
+      const startFreq = isKick ? 120 : isSnare ? 180 : Math.max(300, freq);
+      osc.frequency.setValueAtTime(startFreq, attackSec);
+      const endFreq = isKick ? 48 : isSnare ? 110 : Math.max(180, freq * 0.6);
+      osc.frequency.exponentialRampToValueAtTime(endFreq, attackSec + 0.12);
+      filter.type = isHat ? 'highpass' : 'lowpass';
+      filter.frequency.value = isHat ? 7000 : isSnare ? 1800 : 900;
+      gain.gain.setValueAtTime(0.0001, attackSec);
+      gain.gain.exponentialRampToValueAtTime(Math.max(0.02, vel), attackSec + 0.004);
+      gain.gain.exponentialRampToValueAtTime(0.0001, attackSec + (isHat ? 0.07 : isKick ? 0.28 : 0.16));
+      osc.connect(filter);
+      filter.connect(gain);
+      gain.connect(outNode);
+      osc.start(attackSec);
+      osc.stop(attackSec + 0.35);
+    } else {
+      const osc = offlineCtx.createOscillator();
+      const osc2 = offlineCtx.createOscillator();
+      const gain = offlineCtx.createGain();
+      const filter = offlineCtx.createBiquadFilter();
+      const isBass = track.type === 'bass' || track.type === 'sub_bass';
+      const isPad = track.type === 'pads' || track.type === 'strings' || track.type === 'ambient_pad';
+      osc.type = isBass ? 'sawtooth' : isPad ? 'sine' : 'triangle';
+      osc2.type = isBass ? 'square' : isPad ? 'triangle' : 'sine';
+      osc.frequency.setValueAtTime(freq, attackSec);
+      osc2.frequency.setValueAtTime(freq * 1.002, attackSec);
+      filter.type = 'lowpass';
+      const filterFreq = isBass ? 1200 : isPad ? 2800 : 3600;
+      filter.frequency.setValueAtTime(filterFreq * (0.5 + vel * 0.5), attackSec);
+      filter.frequency.exponentialRampToValueAtTime(filterFreq * 0.4, attackSec + (isPad ? 2.0 : 0.5));
+      const attackTime = isPad ? 0.15 : isBass ? 0.01 : 0.02;
+      const decayTime = isPad ? 0.5 : 0.15;
+      const sustainLevel = isPad ? vel * 0.6 : vel * 0.45;
+      gain.gain.setValueAtTime(0.0001, attackSec);
+      gain.gain.linearRampToValueAtTime(Math.max(0.02, vel * 0.7), attackSec + attackTime);
+      gain.gain.exponentialRampToValueAtTime(Math.max(0.005, sustainLevel), attackSec + attackTime + decayTime);
+      gain.gain.exponentialRampToValueAtTime(0.0001, releaseSec + (isPad ? 0.8 : 0.15));
+      osc.connect(filter);
+      osc2.connect(filter);
+      filter.connect(gain);
+      gain.connect(outNode);
+      osc.start(attackSec);
+      osc2.start(attackSec);
+      const stopAt = releaseSec + (isPad ? 0.8 : 0.15) + 0.05;
+      osc.stop(stopAt);
+      osc2.stop(stopAt);
     }
+    scheduledNotes += 1;
   }
   console.info('[Export] manual scheduled notes', { scheduledNotes });
 
@@ -298,155 +338,178 @@ async function renderOfflineBufferManualFallback(
 }
 
 async function renderOfflineBuffer(project: MusicProject, tracks: Track[]): Promise<AudioBuffer> {
-  const renderDuration = barsToSeconds(getProjectLength(project), project.bpm) + EXPORT_TAIL_SECONDS;
+  const renderDuration = getProjectContentDurationSeconds(project) + EXPORT_TAIL_SECONDS;
+  const frameCount = Math.ceil(renderDuration * SAMPLE_RATE);
+  const mixTimeoutMs = Math.max(60_000, Math.ceil(renderDuration * 2000) + 20_000);
+
   console.info('[Export] renderOfflineBuffer start', {
     trackCount: tracks.length,
     trackNames: tracks.map((t) => t.name),
     bpm: project.bpm,
     renderDuration,
-    projectLengthBars: getProjectLength(project)
+    frameCount,
+    contentEndBar0: buildRenderSchedule(project).contentEndBar0
   });
 
-  // Check offline worklet support once per render; if not supported, skip worklet entirely.
-  const offlineWorkletSupported = supportsOfflineAudioWorklet();
-  console.info('[Export] offline worklet support', { offlineWorkletSupported });
-  if (!offlineWorkletSupported) {
-    console.warn('[Export] OfflineAudioWorklet not supported in this environment — will use fallback synths');
-  }
-
-  const OFFLINE_TIMEOUT_MS = Math.max(45_000, Math.ceil(renderDuration * 1500) + 20_000);
-
-  const tryRender = async (useSoundfont: boolean): Promise<AudioBuffer> => {
-    console.info('[Export] tryRender start', { useSoundfont, renderDuration });
-    const globalScope = window as unknown as { __MELODEX_USE_SOUNDFONT?: boolean };
-    const previousFlag = globalScope.__MELODEX_USE_SOUNDFONT;
-    if (useSoundfont) {
-      delete globalScope.__MELODEX_USE_SOUNDFONT;
-    } else {
-      globalScope.__MELODEX_USE_SOUNDFONT = false;
-    }
-
-    try {
-      const rendered = await renderOfflineWithTimeout(
-        async () => {
-          console.info('[Export] Tone.Offline callback start', { useSoundfont });
-          const rawContext = Tone.getContext().rawContext as unknown as BaseAudioContext;
-          const destination = (rawContext as unknown as { destination: AudioNode }).destination;
-          const transport = Tone.getTransport();
-          console.info('[Export] rawContext', {
-            type: rawContext.constructor.name,
-            sampleRate: (rawContext as unknown as { sampleRate: number }).sampleRate,
-            // @ts-ignore
-            state: (rawContext as unknown as { state: string }).state,
-            currentTime: rawContext.currentTime
-          });
-
-          // Build voices in the offline context so all nodes share the same context.
-          console.info('[Export] building voice map');
-          const voices = await buildVoiceMap(project, tracks, destination, true, rawContext);
-          console.info('[Export] voice map built', { voiceCount: voices.size });
-
-          console.info('[Export] preparing instruments');
-          await Promise.all([...voices.values()].map((voice) => prepareVoiceInstrument(voice, rawContext)));
-          console.info('[Export] instruments prepared', {
-            kinds: [...voices.values()].map((v) => `${v.trackType}:${v.kind}`)
-          });
-
-          console.info('[Export] wiring voices');
-          await wireVoicesToDestination(voices, destination, rawContext);
-          console.info('[Export] voices wired');
-
-          transport.cancel();
-          transport.position = 0;
-          transport.bpm.value = project.bpm;
-          console.info('[Export] transport reset', { bpm: project.bpm });
-
-          let scheduledNotes = 0;
-          for (const track of tracks) {
-            const voice = voices.get(track.id);
-
-            if (!voice) {
-              continue;
-            }
-
-            for (const clip of track.midiData?.clips ?? []) {
-              const t0 = clipStart0(clip);
-              for (const noteEvent of resolveClipNotes(clip, project)) {
-                const attackBars = t0 + ticksToBars(noteEvent.startTick);
-                const releaseBars = attackBars + ticksToBars(noteEvent.durationTicks);
-                transport.schedule((time) => {
-                  triggerVoiceAttack(voice, noteEvent, project.bpm, time);
-                }, barsToTransportTime(attackBars));
-
-                transport.schedule((time) => {
-                  triggerVoiceRelease(voice, noteEvent, time);
-                }, barsToTransportTime(releaseBars));
-                scheduledNotes += 1;
-              }
-            }
-          }
-          console.info('[Export] scheduled notes', { scheduledNotes });
-
-          transport.start(0);
-          console.info('[Export] transport started');
-        },
-        renderDuration,
-        2,
-        SAMPLE_RATE,
-        OFFLINE_TIMEOUT_MS
-      );
-
-      console.info('[Export] Tone.Offline completed', { useSoundfont });
-      const audioBuffer = rendered.get();
-      console.info('[Export] audioBuffer', {
-        hasBuffer: !!audioBuffer,
-        length: audioBuffer?.length,
-        duration: audioBuffer?.duration,
-        numberOfChannels: audioBuffer?.numberOfChannels
-      });
-      if (!audioBuffer) {
-        throw new Error('Offline renderer returned an empty audio buffer.');
-      }
-      console.info('[Export] tryRender success', { useSoundfont });
-      return audioBuffer;
-    } catch (error) {
-      console.error('[Export] tryRender failed', { useSoundfont, error });
-      throw error;
-    } finally {
-      if (previousFlag === undefined) {
-        delete globalScope.__MELODEX_USE_SOUNDFONT;
-      } else {
-        globalScope.__MELODEX_USE_SOUNDFONT = previousFlag;
-      }
-    }
-  };
-
-  // If offline worklet is not supported, go straight to manual fallback (no Tone.Offline)
-  if (!offlineWorkletSupported) {
-    console.warn('[Export] Skipping soundfont attempt (unsupported), using manual fallback');
+  if (isExportSynthFallbackAllowed()) {
+    console.warn('[Export] Debug synth fallback enabled via __MELODEX_EXPORT_ALLOW_SYNTH_FALLBACK');
     return await renderOfflineBufferManualFallback(project, tracks);
   }
 
-  const firstAttemptUseSoundfont = true;
   try {
-    return await tryRender(firstAttemptUseSoundfont);
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    console.error('[Export] first attempt (soundfont/Tone) failed', { message });
-    const isWorkletFailure =
-      /AudioWorklet|worklet|Initializing AudioWorklet|audio worklet|Could not create the audio worklet|Offline render timed out/i.test(
-        message
-      );
+    const offlineCtx = new OfflineAudioContext(2, frameCount, SAMPLE_RATE);
+    console.info('[Export] native OfflineAudioContext created', {
+      sampleRate: offlineCtx.sampleRate,
+      length: offlineCtx.length
+    });
 
-    if (isWorkletFailure) {
-      console.warn('[Export] Soundfont path failed, retrying with manual fallback synths (direct OfflineAudioContext)', {
-        error: message
-      });
-      // Retry with manual fallback which bypasses Tone entirely and uses pure WebAudio
-      return await renderOfflineBufferManualFallback(project, tracks);
+    const voices = await buildVoiceMap(project, tracks, offlineCtx.destination, true, offlineCtx);
+    const exportMaster = createMasterBus(offlineCtx);
+    applyProjectMasterReference(exportMaster, offlineCtx, project);
+    const exportAuxes = buildAuxBusesInContext(
+      offlineCtx,
+      project.auxBuses ?? defaultAuxBuses(),
+      exportMaster.input
+    );
+
+    const soundfontTracks: Track[] = [];
+    const schedule = buildRenderSchedule(project);
+    const trackIds = new Set(tracks.map((track) => track.id));
+
+    for (const track of tracks) {
+      const voice = voices.get(track.id);
+      if (!voice) {
+        continue;
+      }
+      // MIDI tracks always render through the SoundFont host. neural:/sampled:/synth:
+      // tags are live playback selectors; live neural drums currently play MIDI, and
+      // Tone/sample nodes cannot connect onto native OfflineAudioContext.
+      soundfontTracks.push(track);
+
+      voice.voiceGain.disconnect();
+      voice.voiceGain.connect(exportMaster.input);
+      connectTrackSendsInContext(offlineCtx, voice, track.sends, exportAuxes);
     }
 
-    throw error;
+    if (soundfontTracks.length > 0) {
+      const channelConfigs = [];
+      const configuredChannels = new Set<number>();
+      for (const track of soundfontTracks) {
+        const voice = voices.get(track.id);
+        if (!voice) {
+          continue;
+        }
+        const exportRendererId = soundfontExportRendererId(voice.rendererId ?? track.rendererId);
+        const patch = resolveSoundfontPatch(voice.instrumentId, {
+          channel: voice.channel,
+          trackType: voice.trackType,
+          ...(typeof voice.gmProgram === 'number' ? { gmProgram: voice.gmProgram } : {}),
+          ...(exportRendererId ? { rendererId: exportRendererId } : {})
+        });
+        channelConfigs.push({
+          channel: voice.channel,
+          programNumber: patch.programNumber,
+          isPercussion: patch.isPercussion,
+          bankOffset: bankOffsetForId(patch.soundBankId)
+        });
+        configuredChannels.add(voice.channel);
+      }
+
+      const notes = [];
+      for (const event of schedule.notes) {
+        if (!trackIds.has(event.trackId)) {
+          continue;
+        }
+        const voice = voices.get(event.trackId);
+        if (!voice || !soundfontTracks.some((track) => track.id === event.trackId)) {
+          continue;
+        }
+        const linear = scaleVoiceNoteVelocity(event.note, voice.velocityScale, 1);
+        if (linear <= 0) {
+          continue;
+        }
+        notes.push({
+          channel: voice.channel,
+          midiNote: event.note.pitch,
+          velocity: midiVelocity(Math.max(0.05, linear)),
+          attackSeconds: Math.max(
+            MIN_SCHEDULE_AHEAD_SECONDS,
+            transportTimeToSeconds(event.transportAttack, project.bpm)
+          ),
+          releaseSeconds: Math.max(
+            MIN_SCHEDULE_AHEAD_SECONDS,
+            voiceReleaseEventTime(
+              event.note,
+              transportTimeToSeconds(event.transportRelease, project.bpm)
+            )
+          )
+        });
+      }
+
+      console.info('[Export] rendering SoundFont host', {
+        soundfontTracks: soundfontTracks.length,
+        channels: configuredChannels.size,
+        notes: notes.length
+      });
+
+      const channelBuffers = await renderSoundfontChannelBuffers({
+        totalFrames: frameCount,
+        sampleRate: SAMPLE_RATE,
+        channels: channelConfigs,
+        notes,
+        loadBankBytes: loadSoundBankBytes
+      });
+
+      for (const track of soundfontTracks) {
+        const voice = voices.get(track.id);
+        if (!voice?.panNode) {
+          throw soundfontExportError(`track "${track.name}" is missing mixer pan node.`);
+        }
+        const pair = channelBuffers[voice.channel];
+        if (!pair?.[0] || !pair[1]) {
+          throw soundfontExportError(`missing stereo buffer for MIDI channel ${voice.channel}.`);
+        }
+        const audioBuffer = offlineCtx.createBuffer(2, frameCount, SAMPLE_RATE);
+        audioBuffer.getChannelData(0).set(pair[0]);
+        audioBuffer.getChannelData(1).set(pair[1]);
+        const source = offlineCtx.createBufferSource();
+        source.buffer = audioBuffer;
+        source.connect(voice.panNode);
+        source.start(0);
+      }
+    }
+
+    for (const event of schedule.notes) {
+      if (!trackIds.has(event.trackId)) {
+        continue;
+      }
+      const voice = voices.get(event.trackId);
+      if (!voice || voice.kind !== 'synthesized') {
+        continue;
+      }
+      const attack = Math.max(
+        MIN_SCHEDULE_AHEAD_SECONDS,
+        transportTimeToSeconds(event.transportAttack, project.bpm)
+      );
+      const release = Math.max(
+        MIN_SCHEDULE_AHEAD_SECONDS,
+        transportTimeToSeconds(event.transportRelease, project.bpm)
+      );
+      triggerVoiceAttack(voice, event.note, project.bpm, attack);
+      triggerVoiceRelease(voice, event.note, release);
+    }
+
+    const renderedBuffer = await startOfflineRendering(offlineCtx, mixTimeoutMs);
+    console.info('[Export] native startRendering done', {
+      length: renderedBuffer.length,
+      duration: renderedBuffer.duration
+    });
+    return renderedBuffer;
+  } catch (error) {
+    if (error instanceof Error && error.message.startsWith('Export cannot reproduce playback instruments:')) {
+      throw error;
+    }
+    throw soundfontExportError(formatExportErrorDetail(error));
   }
 }
 
@@ -464,29 +527,6 @@ async function runJobFfmpeg(jobId: string, argv: string[], unlinkAfter?: string[
     request.unlinkAfterSuccess = unlinkAfter;
   }
   return exporterBridge.runFfmpegJob(request);
-}
-
-/** Stereo mix normalization (EBU-style target). Pass `null` to skip loudnorm and remux/encode only. */
-function loudnormStereoMixArgs(
-  inputPath: string,
-  outputPath: string,
-  codec: 'mp3' | 'wav24' | 'flac',
-  targetLufs: number | null
-): string[] {
-  const base =
-    targetLufs == null
-      ? ['-y', '-i', inputPath, '-ar', '44100']
-      : ['-y', '-i', inputPath, '-af', `loudnorm=I=${targetLufs}:LRA=11:TP=-1`, '-ar', '44100'];
-
-  if (codec === 'mp3') {
-    return [...base, '-c:a', 'libmp3lame', '-b:a', '320k', outputPath];
-  }
-
-  if (codec === 'flac') {
-    return [...base, '-c:a', 'flac', outputPath];
-  }
-
-  return [...base, '-c:a', 'pcm_s24le', outputPath];
 }
 
 async function runExport(request: ExportRendererRequest): Promise<ExportProjectResult> {
@@ -586,6 +626,9 @@ async function runExport(request: ExportRendererRequest): Promise<ExportProjectR
             }
           });
         } else {
+          if (!exportCanUseFfmpeg(options)) {
+            throw new Error(PACKAGED_EXPORT_WAV_ONLY);
+          }
           const rawName = `${base}-render-${jobId.slice(0, 8)}.wav`;
           const rawPath = await writeBinary(jobId, rawName, encodeWav24(stemBuffer));
           const outExt = fmt === 'mp3' ? 'mp3' : 'flac';
@@ -670,44 +713,64 @@ async function runExport(request: ExportRendererRequest): Promise<ExportProjectR
     const fmt = options.masterFormat ?? 'wav';
     const masterBase = exportStemFileBase(project.name, 'mix');
 
-    const rawMixName = `mix-render-${jobId.slice(0, 8)}.wav`;
-    const rawMixPath = await writeBinary(jobId, rawMixName, wavBytes);
+    if (!exportCanUseFfmpeg(options)) {
+      exporterBridge.sendProgress({
+        jobId,
+        progress: {
+          phase: 'writing_files',
+          message: 'Writing stereo mix (WAV 24-bit)…',
+          progress: 0.82
+        }
+      });
+      const mixPath = await writeBinary(jobId, `${masterBase}.wav`, wavBytes);
+      files.push(mixPath);
+      exporterBridge.sendProgress({
+        jobId,
+        progress: {
+          phase: 'writing_files',
+          message: 'Wrote stereo mix (WAV)',
+          progress: 0.96
+        }
+      });
+    } else {
+      const rawMixName = `mix-render-${jobId.slice(0, 8)}.wav`;
+      const rawMixPath = await writeBinary(jobId, rawMixName, wavBytes);
 
-    exporterBridge.sendProgress({
-      jobId,
-      progress: {
-        phase: 'normalizing',
-        message: 'Normalizing stereo mix…',
-        progress: 0.82
+      exporterBridge.sendProgress({
+        jobId,
+        progress: {
+          phase: 'normalizing',
+          message: 'Normalizing stereo mix…',
+          progress: 0.82
+        }
+      });
+
+      const outExt = fmt === 'mp3' ? 'mp3' : fmt === 'flac' ? 'flac' : 'wav';
+      const suggestedOut = `${masterBase}.${outExt}`;
+      const outPathMix = siblingExportPath(rawMixPath, suggestedOut);
+
+      const codec: 'mp3' | 'wav24' | 'flac' = fmt === 'mp3' ? 'mp3' : fmt === 'flac' ? 'flac' : 'wav24';
+      const targetLufs = resolveMasterTargetLufs(options.masterTargetLufs);
+      const argv = loudnormStereoMixArgs(rawMixPath, outPathMix, codec, targetLufs);
+      const run = await runJobFfmpeg(jobId, argv, [rawMixPath]);
+
+      masterMeasuredLufs = parseLoudnormInputIntegrated(run.stderr);
+
+      if (run.exitCode !== 0) {
+        throw new Error(run.stderr.trim().slice(-400) || `FFmpeg failed (${run.exitCode}).`);
       }
-    });
 
-    const outExt = fmt === 'mp3' ? 'mp3' : fmt === 'flac' ? 'flac' : 'wav';
-    const suggestedOut = `${masterBase}.${outExt}`;
-    const outPathMix = siblingExportPath(rawMixPath, suggestedOut);
+      files.push(outPathMix);
 
-    const codec: 'mp3' | 'wav24' | 'flac' = fmt === 'mp3' ? 'mp3' : fmt === 'flac' ? 'flac' : 'wav24';
-    const targetLufs =
-      options.masterTargetLufs === undefined ? DEFAULT_MASTER_TARGET_LUFS : options.masterTargetLufs;
-    const argv = loudnormStereoMixArgs(rawMixPath, outPathMix, codec, targetLufs);
-    const run = await runJobFfmpeg(jobId, argv, [rawMixPath]);
-
-    masterMeasuredLufs = parseLoudnormInputIntegrated(run.stderr);
-
-    if (run.exitCode !== 0) {
-      throw new Error(run.stderr.trim().slice(-400) || `FFmpeg failed (${run.exitCode}).`);
+      exporterBridge.sendProgress({
+        jobId,
+        progress: {
+          phase: 'writing_files',
+          message: `Wrote stereo mix (${outExt.toUpperCase()})`,
+          progress: 0.96
+        }
+      });
     }
-
-    files.push(outPathMix);
-
-    exporterBridge.sendProgress({
-      jobId,
-      progress: {
-        phase: 'writing_files',
-        message: `Wrote stereo mix (${outExt.toUpperCase()})`,
-        progress: 0.96
-      }
-    });
   }
 
   return {

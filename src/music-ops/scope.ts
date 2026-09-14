@@ -62,8 +62,25 @@ export function currentUserRequestText(prompt: string): string {
   return (index >= 0 ? prompt.slice(index + marker.length) : prompt).trim();
 }
 
-export function inferSectionTypeFromPrompt(prompt: string): ArrangementSection | undefined {
-  const t = currentUserRequestText(prompt).toLowerCase();
+function stripMatchedTrackNames(text: string, project: MusicProject): string {
+  let next = ` ${text} `;
+  const names = project.tracks
+    .map((track) => track.name.trim().toLowerCase())
+    .filter((name) => name.length >= 3)
+    .sort((left, right) => right.length - left.length);
+  for (const name of names) {
+    if (next.includes(name)) {
+      next = next.split(name).join(' ');
+    }
+  }
+  return next.replace(/\s+/g, ' ').trim();
+}
+
+export function inferSectionTypeFromPrompt(prompt: string, project?: MusicProject): ArrangementSection | undefined {
+  let t = currentUserRequestText(prompt).toLowerCase();
+  if (project) {
+    t = stripMatchedTrackNames(t, project);
+  }
   if (/\bintro\b/.test(t)) return 'intro';
   if (/\bverse\b/.test(t)) return 'verse';
   if (/\bchorus\b|\bhook\b|\bdrop\b/.test(t)) return 'chorus';
@@ -74,19 +91,85 @@ export function inferSectionTypeFromPrompt(prompt: string): ArrangementSection |
   return undefined;
 }
 
-export function parseBarRangeFromPrompt(prompt: string): BarRange | undefined {
+/** Inclusive end becomes exclusive `endBar`. Omitted `startBar` means keep the host clip start. */
+export interface ParsedBarExtent {
+  startBar?: number;
+  endBar: number;
+}
+
+export function parseClipExtentFromPrompt(prompt: string): ParsedBarExtent | undefined {
   const text = currentUserRequestText(prompt).toLowerCase();
-  const matches = [...text.matchAll(/\bbars?\s+(\d+)\s*\W+\s*(\d+)\b/gi)];
-  const match = matches[matches.length - 1];
-  if (!match) {
+
+  const barsMatches = [...text.matchAll(/\bbars?\s+(\d+)\s*\W+\s*(\d+)\b/gi)];
+  const bars = barsMatches[barsMatches.length - 1];
+  if (bars) {
+    const startBar = Number(bars[1]);
+    const lastInclusive = Number(bars[2]);
+    if (startBar >= 1 && lastInclusive >= startBar) {
+      return { startBar, endBar: lastInclusive + 1 };
+    }
+  }
+
+  const fromToMatches = [...text.matchAll(/\bfrom\s+(?:bar\s+)?(\d+)\s+(?:to|till|until|through)\s+(?:bar\s+)?(\d+)\b/gi)];
+  const fromTo = fromToMatches[fromToMatches.length - 1];
+  if (fromTo) {
+    const startBar = Number(fromTo[1]);
+    const lastInclusive = Number(fromTo[2]);
+    if (startBar >= 1 && lastInclusive >= startBar) {
+      return { startBar, endBar: lastInclusive + 1 };
+    }
+  }
+
+  const tillMatches = [
+    ...text.matchAll(/\b(?:till|until|through)\s+(?:bar\s+)?(\d+)\b/gi),
+    ...text.matchAll(/\bto\s+bar\s+(\d+)\b/gi)
+  ];
+  const till = tillMatches[tillMatches.length - 1];
+  if (till) {
+    const lastInclusive = Number(till[1]);
+    if (lastInclusive >= 1) {
+      return { endBar: lastInclusive + 1 };
+    }
+  }
+
+  return undefined;
+}
+
+export function parseBarRangeFromPrompt(prompt: string): BarRange | undefined {
+  const extent = parseClipExtentFromPrompt(prompt);
+  if (!extent) {
     return undefined;
   }
-  const startBar = Number(match[1]);
-  const lastInclusive = Number(match[2]);
-  if (startBar >= 1 && lastInclusive >= startBar) {
-    return { startBar, endBar: lastInclusive + 1 };
+  return { startBar: extent.startBar ?? 1, endBar: extent.endBar };
+}
+
+export function matchTrackFromPrompt(project: MusicProject, prompt: string): Track | undefined {
+  const text = currentUserRequestText(prompt).toLowerCase();
+  if (!text) {
+    return undefined;
   }
-  return undefined;
+  const scored = project.tracks.map((track) => {
+    const name = track.name.trim().toLowerCase();
+    let score = 0;
+    if (name && text.includes(name)) {
+      score = 100;
+    } else {
+      const tokens = name.split(/\s+/).filter((token) => token.length > 2);
+      const hits = tokens.filter((token) => text.includes(token)).length;
+      if (tokens.length > 0 && hits === tokens.length) {
+        score = 80;
+      } else if (hits >= 2) {
+        score = 50;
+      }
+    }
+    const typeLabel = track.type.replace(/_/g, ' ');
+    if (typeLabel.length > 2 && text.includes(typeLabel)) {
+      score += 5;
+    }
+    return { track, score };
+  }).filter((entry) => entry.score >= 50)
+    .sort((left, right) => right.score - left.score);
+  return scored[0]?.track;
 }
 
 export function unionConstraints(base: MusicalConstraint[], extra: MusicalConstraint[]): MusicalConstraint[] {

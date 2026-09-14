@@ -1,4 +1,5 @@
 import * as Tone from 'tone';
+import { createPresetInstrument, isSynthPresetInstrument } from './synthPresetPack';
 
 function bridgeSynthOutput(tail: Tone.ToneAudioNode, dest: AudioNode): void {
   tail.disconnect();
@@ -9,6 +10,7 @@ export interface SynthesizedInstrument {
   noteOn: (midi: number, velocity: number, time: number) => void;
   noteOff: (midi: number, time: number) => void;
   dispose: () => void;
+  stopAll?: () => void;
   connectMixerOutput?(dest: AudioNode): void;
 }
 
@@ -30,7 +32,7 @@ export class SubBass808Synthesizer implements SynthesizedInstrument {
       ratio: 12,
       attack: 0.003,
       release: 0.25
-    }).toDestination();
+    });
     
     this.masterGain = new Tone.Gain(0.85).connect(this.compressor);
   }
@@ -77,7 +79,7 @@ export class SubBass808Synthesizer implements SynthesizedInstrument {
   noteOn(midi: number, velocity: number, time: number): void {
     const voice = this.getVoice(midi);
     const freq = Tone.Frequency(midi, 'midi').toFrequency();
-    voice.synth.triggerAttackRelease(freq, '2n', time, velocity * 0.9);
+    voice.synth.triggerAttack(freq, time, velocity * 0.9);
     voice.activeNotes.add(midi);
   }
 
@@ -110,7 +112,7 @@ export class SynthLeadSynthesizer implements SynthesizedInstrument {
   private masterGain: Tone.Gain;
 
   constructor() {
-    this.masterGain = new Tone.Gain(0.5).toDestination();
+    this.masterGain = new Tone.Gain(0.5);
   }
 
   private createVoice(midi: number): SynthVoice {
@@ -147,7 +149,7 @@ export class SynthLeadSynthesizer implements SynthesizedInstrument {
   noteOn(midi: number, velocity: number, time: number): void {
     const voice = this.getVoice(midi);
     const freq = Tone.Frequency(midi, 'midi').toFrequency();
-    voice.synth.triggerAttackRelease(freq, '8n', time, velocity * 0.7);
+    voice.synth.triggerAttack(freq, time, velocity * 0.7);
     voice.activeNotes.add(midi);
   }
 
@@ -180,7 +182,7 @@ export class SupersawLeadSynthesizer implements SynthesizedInstrument {
   private reverb: Tone.Reverb;
 
   constructor() {
-    this.reverb = new Tone.Reverb({ decay: 2, wet: 0.3 }).toDestination();
+    this.reverb = new Tone.Reverb({ decay: 2, wet: 0.3 });
     this.masterGain = new Tone.Gain(0.45).connect(this.reverb);
   }
 
@@ -212,7 +214,7 @@ export class SupersawLeadSynthesizer implements SynthesizedInstrument {
   noteOn(midi: number, velocity: number, time: number): void {
     const voice = this.getVoice(midi);
     const freq = Tone.Frequency(midi, 'midi').toFrequency();
-    voice.synth.triggerAttackRelease(freq, '4n', time, velocity * 0.65);
+    voice.synth.triggerAttack(freq, time, velocity * 0.65);
     voice.activeNotes.add(midi);
   }
 
@@ -247,7 +249,7 @@ export class SynthPadSynthesizer implements SynthesizedInstrument {
 
   constructor() {
     this.chorus = new Tone.Chorus(4, 2.5, 0.5).start();
-    this.reverb = new Tone.Reverb({ decay: 4, wet: 0.4 }).toDestination();
+    this.reverb = new Tone.Reverb({ decay: 4, wet: 0.4 });
     this.masterGain = new Tone.Gain(0.4).connect(this.chorus).connect(this.reverb);
   }
 
@@ -279,7 +281,7 @@ export class SynthPadSynthesizer implements SynthesizedInstrument {
   noteOn(midi: number, velocity: number, time: number): void {
     const voice = this.getVoice(midi);
     const freq = Tone.Frequency(midi, 'midi').toFrequency();
-    voice.synth.triggerAttackRelease(freq, '2n', time, velocity * 0.5);
+    voice.synth.triggerAttack(freq, time, velocity * 0.5);
     voice.activeNotes.add(midi);
   }
 
@@ -312,7 +314,7 @@ export class PluckySynthesizer implements SynthesizedInstrument {
   private masterGain: Tone.Gain;
 
   constructor() {
-    this.masterGain = new Tone.Gain(0.55).toDestination();
+    this.masterGain = new Tone.Gain(0.55);
   }
 
   private createVoice(midi: number): SynthVoice {
@@ -343,7 +345,7 @@ export class PluckySynthesizer implements SynthesizedInstrument {
   noteOn(midi: number, velocity: number, time: number): void {
     const voice = this.getVoice(midi);
     const freq = Tone.Frequency(midi, 'midi').toFrequency();
-    voice.synth.triggerAttackRelease(freq, '16n', time, velocity * 0.8);
+    voice.synth.triggerAttack(freq, time, velocity * 0.8);
     voice.activeNotes.add(midi);
   }
 
@@ -374,7 +376,7 @@ export class WarmPadSynthesizer implements SynthesizedInstrument {
   private reverb: Tone.Reverb;
 
   constructor() {
-    this.reverb = new Tone.Reverb({ decay: 3, wet: 0.35 }).toDestination();
+    this.reverb = new Tone.Reverb({ decay: 3, wet: 0.35 });
     this.masterGain = new Tone.Gain(0.45).connect(this.reverb);
   }
 
@@ -406,7 +408,7 @@ export class WarmPadSynthesizer implements SynthesizedInstrument {
   noteOn(midi: number, velocity: number, time: number): void {
     const voice = this.getVoice(midi);
     const freq = Tone.Frequency(midi, 'midi').toFrequency();
-    voice.synth.triggerAttackRelease(freq, '2n', time, velocity * 0.45);
+    voice.synth.triggerAttack(freq, time, velocity * 0.45);
     voice.activeNotes.add(midi);
   }
 
@@ -444,7 +446,7 @@ export class FutureBassSynthesizer implements SynthesizedInstrument {
       ratio: 4,
       attack: 0.005,
       release: 0.1
-    }).toDestination();
+    });
     
     this.masterGain = new Tone.Gain(0.7).connect(this.compressor);
   }
@@ -491,7 +493,7 @@ export class FutureBassSynthesizer implements SynthesizedInstrument {
   noteOn(midi: number, velocity: number, time: number): void {
     const voice = this.getVoice(midi);
     const freq = Tone.Frequency(midi, 'midi').toFrequency();
-    voice.synth.triggerAttackRelease(freq, '4n', time, velocity * 0.75);
+    voice.synth.triggerAttack(freq, time, velocity * 0.75);
     voice.activeNotes.add(midi);
   }
 
@@ -526,9 +528,17 @@ export class ElectricPianoSynthesizer implements SynthesizedInstrument {
   private chorus: Tone.Chorus;
 
   constructor() {
-    this.chorus = new Tone.Chorus(2, 0.5, 0.3).start();
-    this.reverb = new Tone.Reverb({ decay: 2, wet: 0.2 });
-    this.masterGain = new Tone.Gain(0.5).connect(this.chorus).connect(this.reverb).toDestination();
+    this.chorus = new Tone.Chorus({
+      frequency: 1.5,
+      delayTime: 3.5,
+      depth: 0.35,
+      feedback: 0,
+      wet: 0.22
+    }).start();
+    this.reverb = new Tone.Reverb({ decay: 1.4, wet: 0.12 });
+    this.masterGain = new Tone.Gain(0.5);
+    this.masterGain.connect(this.chorus);
+    this.chorus.connect(this.reverb);
   }
 
   private createVoice(midi: number): SynthVoice {
@@ -537,10 +547,10 @@ export class ElectricPianoSynthesizer implements SynthesizedInstrument {
     const synth = new Tone.Synth({
       oscillator: { type: 'triangle' },
       envelope: {
-        attack: 0.001,
+        attack: 0.012,
         decay: 0.3,
         sustain: 0.4,
-        release: 0.5
+        release: 0.45
       }
     }).connect(gain);
 
@@ -559,7 +569,7 @@ export class ElectricPianoSynthesizer implements SynthesizedInstrument {
   noteOn(midi: number, velocity: number, time: number): void {
     const voice = this.getVoice(midi);
     const freq = Tone.Frequency(midi, 'midi').toFrequency();
-    voice.synth.triggerAttackRelease(freq, '4n', time, velocity * 0.7);
+    voice.synth.triggerAttack(freq, time, velocity * 0.7);
     voice.activeNotes.add(midi);
   }
 
@@ -568,6 +578,18 @@ export class ElectricPianoSynthesizer implements SynthesizedInstrument {
     if (voice && voice.activeNotes.has(midi)) {
       voice.activeNotes.delete(midi);
       voice.synth.triggerRelease(time);
+    }
+  }
+
+  stopAll(): void {
+    const now = Tone.now();
+    for (const voice of this.voices.values()) {
+      try {
+        voice.synth.triggerRelease(now);
+      } catch {
+        /* already released */
+      }
+      voice.activeNotes.clear();
     }
   }
 
@@ -588,6 +610,11 @@ export class ElectricPianoSynthesizer implements SynthesizedInstrument {
 }
 
 export function createElectronicInstrument(instrumentId: string): SynthesizedInstrument | null {
+  const fromPack = createPresetInstrument(instrumentId);
+  if (fromPack) {
+    return fromPack;
+  }
+
   const normalized = instrumentId.toLowerCase().replace(/[-_]/g, '');
   
   if (normalized.includes('808') || normalized.includes('subbass') || normalized.includes('sub_bass')) {
@@ -630,12 +657,20 @@ export function createElectronicInstrument(instrumentId: string): SynthesizedIns
 }
 
 export function isElectronicInstrument(instrumentId: string): boolean {
+  if (isSynthPresetInstrument(instrumentId)) {
+    return true;
+  }
   const electronicInstruments = new Set([
-    '808', 'subbass', 'synthlead', 'supersaw', 'superSaw',
+    '808', '808bass', 'subbass', 'synthlead', 'supersaw', 'supersawlead',
     'synthpad', 'sidechainpad', 'warmpad', 'pluck', 'plucky', 'bell',
     'futurebass', 'sawbass', 'rhodes', 'electricpiano', 'ambientpad',
-    'atmosPad', 'darkpad', 'trplead', 'lead', 'pads', 'supersawlead'
+    'atmosPad', 'atmospad', 'darkpad', 'traplead', 'lead', 'pads'
   ]);
   const normalized = instrumentId.toLowerCase().replace(/[-_]/g, '');
-  return electronicInstruments.has(normalized);
+  return electronicInstruments.has(normalized) ||
+    normalized.includes('808') ||
+    normalized.includes('supersaw') ||
+    normalized.includes('synthlead') ||
+    normalized.includes('reese') ||
+    normalized.includes('festivallead');
 }

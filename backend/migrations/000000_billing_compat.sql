@@ -1,6 +1,8 @@
 -- Compatibility layer so local Postgres can apply control-plane migrations.
 -- On Supabase these tables already exist from 20260901_billing.sql.
 
+CREATE EXTENSION IF NOT EXISTS pgcrypto;
+
 CREATE SCHEMA IF NOT EXISTS auth;
 CREATE TABLE IF NOT EXISTS auth.users (id UUID PRIMARY KEY);
 

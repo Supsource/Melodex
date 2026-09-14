@@ -1,0 +1,69 @@
+{
+  "version": 2,
+  "id": "guitar_acoustic",
+  "label": "Acoustic guitar (tonejs-instruments)",
+  "license": "MIT",
+  "attribution": "Neil Brosowsky — tonejs-instruments",
+  "samples": [
+    {
+      "file": "guitar-acoustic_E2.wav",
+      "rootMidi": 40,
+      "lovel": 1,
+      "hivel": 127,
+      "trigger": "attack",
+      "bytes": 952298,
+      "sha256_12": "d70b35c73662",
+      "source": "download"
+    },
+    {
+      "file": "guitar-acoustic_A2.wav",
+      "rootMidi": 45,
+      "lovel": 1,
+      "hivel": 127,
+      "trigger": "attack",
+      "bytes": 1012904,
+      "sha256_12": "238be979be0b",
+      "source": "download"
+    },
+    {
+      "file": "guitar-acoustic_D3.wav",
+      "rootMidi": 50,
+      "lovel": 1,
+      "hivel": 127,
+      "trigger": "attack",
+      "bytes": 1128632,
+      "sha256_12": "f3c23c80e9a9",
+      "source": "download"
+    },
+    {
+      "file": "guitar-acoustic_G3.wav",
+      "rootMidi": 55,
+      "lovel": 1,
+      "hivel": 127,
+      "trigger": "attack",
+      "bytes": 501532,
+      "sha256_12": "6985d899c1e3",
+      "source": "download"
+    },
+    {
+      "file": "guitar-acoustic_B3.wav",
+      "rootMidi": 59,
+      "lovel": 1,
+      "hivel": 127,
+      "trigger": "attack",
+      "bytes": 438154,
+      "sha256_12": "686d3c419c91",
+      "source": "download"
+    },
+    {
+      "file": "guitar-acoustic_E4.wav",
+      "rootMidi": 64,
+      "lovel": 1,
+      "hivel": 127,
+      "trigger": "attack",
+      "bytes": 397706,
+      "sha256_12": "e1f30df5a140",
+      "source": "download"
+    }
+  ]
+}

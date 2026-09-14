@@ -1,10 +1,18 @@
 "use client";
 
+import Link from "next/link";
+import { useEffect, useState } from "react";
 import { Apple } from "@aliimam/logos";
 
 import { PageHero } from "@/components/landing/page-hero";
 import { StorePill, TextLink } from "@/components/landing/store";
 import { Button } from "@/components/ui/button";
+import {
+  detectDownloadOs,
+  type DesktopRelease,
+  type DownloadOsHint,
+} from "@/lib/desktop-release";
+import { cn } from "@/lib/utils";
 
 function WindowsIcon({ size = 40 }: { size?: number }) {
   return (
@@ -22,30 +30,59 @@ function WindowsIcon({ size = 40 }: { size?: number }) {
   );
 }
 
-const Download2 = () => {
-  return (
-    <section className="bg-mdx-canvas pb-24">
-      <PageHero
-        title="Download Melodex"
-        description="Compose on macOS and Windows. Finish in Melodex, or take the stems to the DAW you already live in."
-      />
+const goldButtonClass =
+  "mx-auto h-12 w-full max-w-sm rounded-full bg-[#b28735] text-white hover:bg-[#946b24]";
+const outlineButtonClass =
+  "mx-auto h-12 w-full max-w-sm rounded-full border-[rgba(10,19,23,0.12)] text-[#1c2b33]";
 
-      <div className="mx-auto w-full max-w-[1120px] px-5 md:px-6">
-        <div className="grid w-full items-stretch gap-3 md:grid-cols-2">
-          <div className="flex flex-col rounded-[4px] bg-mdx-surface p-8">
-            <Apple size={40} />
-            <h2 className="mdx-display mt-8 text-[32px] text-mdx-ink">macOS</h2>
-            <div className="mt-8 space-y-2">
-              <Button
-                disabled
-                className="mx-auto h-9 w-full max-w-sm rounded-full bg-mdx-ink text-mdx-canvas disabled:opacity-50"
-              >
-                Apple Silicon — coming soon
+function Download2({ release }: { release: DesktopRelease }) {
+  const [os, setOs] = useState<DownloadOsHint | null>(null);
+  const dmg = release.artifacts.macArm64Dmg;
+  const zip = release.artifacts.macArm64Zip;
+  const win = release.artifacts.winX64Nsis;
+
+  useEffect(() => {
+    setOs(detectDownloadOs(navigator.userAgent, navigator.platform));
+  }, []);
+
+  return (
+    <section className="bg-white pt-28 pb-24 sm:pt-32 sm:pb-32">
+      <div className="mx-auto w-full max-w-[1440px] px-6 md:px-8">
+        <h2
+          className="mb-3 w-full text-center font-medium tracking-tight text-[#1c2b33]"
+          style={{ fontSize: "clamp(2rem, 4.5vw, 3rem)", lineHeight: 1.16 }}
+        >
+          Compose anywhere
+        </h2>
+        <p className="mb-10 w-full text-center text-[16px] text-[#5d6c7b]">
+          Melodex Studio {release.version}
+        </p>
+        <div className="mx-auto grid w-full max-w-4xl items-stretch gap-6 md:grid-cols-2">
+          <div
+            className={cn(
+              "flex flex-col rounded-[24px] bg-[#f1f4f7] p-10",
+              os === "mac" && "ring-2 ring-[#b28735]"
+            )}
+          >
+            <Apple size={50} />
+            <h2 className="mt-10 w-full text-4xl font-medium tracking-tight text-[#1c2b33]">
+              macOS
+            </h2>
+            <div className="mt-10 space-y-2">
+              <Button asChild className={goldButtonClass}>
+                <a href={dmg.url} download={dmg.downloadFilename}>
+                  Apple Silicon (.dmg)
+                </a>
+              </Button>
+              <Button asChild variant="outline" className={outlineButtonClass}>
+                <a href={zip.url} download={zip.downloadFilename}>
+                  Apple Silicon (.zip)
+                </a>
               </Button>
               <Button
                 disabled
                 variant="outline"
-                className="mx-auto h-9 w-full max-w-sm rounded-full border-mdx-hairline text-mdx-ink disabled:opacity-50"
+                className={`${outlineButtonClass} disabled:opacity-50`}
               >
                 Intel — coming soon
               </Button>
@@ -67,17 +104,21 @@ const Download2 = () => {
             </div>
           </div>
 
-          <div className="flex flex-col rounded-[4px] bg-mdx-surface p-8">
-            <WindowsIcon size={40} />
-            <h2 className="mdx-display mt-8 text-[32px] text-mdx-ink">
+          <div
+            className={cn(
+              "flex flex-col rounded-[24px] bg-[#f1f4f7] p-10",
+              os === "win" && "ring-2 ring-[#b28735]"
+            )}
+          >
+            <WindowsIcon size={50} />
+            <h2 className="mt-10 w-full text-4xl font-medium tracking-tight text-[#1c2b33]">
               Windows
             </h2>
-            <div className="mt-8 space-y-2">
-              <Button
-                disabled
-                className="mx-auto h-9 w-full max-w-sm rounded-full bg-mdx-ink text-mdx-canvas disabled:opacity-50"
-              >
-                x64 — coming soon
+            <div className="mt-10 space-y-2">
+              <Button asChild className={goldButtonClass}>
+                <a href={win.url} download={win.downloadFilename}>
+                  Windows x64
+                </a>
               </Button>
             </div>
             <div className="mt-auto pt-10">
@@ -97,7 +138,11 @@ const Download2 = () => {
             </div>
           </div>
         </div>
-        <p className="my-8 w-full text-[13px] text-mdx-muted">
+        <p className="mt-6 w-full text-center text-[14px] text-[#5d6c7b]">
+          Melodex Studio is available for macOS Apple Silicon and Windows 10/11
+          x64.
+        </p>
+        <p className="my-6 w-full text-center text-[14px] text-[#5d6c7b]">
           Need a previous version of Melodex Studio?{" "}
           <TextLink href="/changelogs">View all releases</TextLink>
         </p>
@@ -114,6 +159,6 @@ const Download2 = () => {
       </div>
     </section>
   );
-};
+}
 
 export { Download2 };

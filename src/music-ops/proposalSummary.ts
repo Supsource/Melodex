@@ -62,6 +62,8 @@ export function describeExecutedMutation(mutation: MusicalMutation): string | nu
       return 'Tempo change';
     case 'setKey':
       return 'Key change';
+    case 'resizeClip':
+      return `Clip length bars ${mutation.barRange.startBar}–${mutation.barRange.endBar - 1}`;
     default:
       return null;
   }

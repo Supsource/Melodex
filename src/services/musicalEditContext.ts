@@ -177,7 +177,7 @@ const SECTION_NAMES: ArrangementSection[] = [
 
 /** Relational language that means “use another part as musical context”. */
 const CONTEXTUAL_RELATION_RE =
-  /\b(matching|match|similarly|similar(?:\s+to)?|like|following|follow|complementing|complement|based\s+on|inspired\s+by)\b/i;
+  /\b(matching|match|similarly|similar(?:\s+to)?|like|follows?|following|complementing|complement|based\s+on|inspired\s+by)\b/i;
 
 export function looksLikeContextualMusicalEdit(prompt: string): boolean {
   const t = prompt.trim().toLowerCase();
@@ -226,7 +226,7 @@ export function parseContextualEditIntent(prompt: string): MusicalEditIntent | n
 
 function extractSectionAfterIn(text: string): ArrangementSection | undefined {
   const sectionAlt = SECTION_NAMES.join('|');
-  const match = text.match(new RegExp(`\\bin\\s+(?:the\\s+)?(${sectionAlt})\\b`, 'i'));
+  const match = text.match(new RegExp(`\\b(?:in|to|for)\\s+(?:the\\s+)?(${sectionAlt})\\b`, 'i'));
   return match?.[1] ? normalizeSectionType(match[1]) : undefined;
 }
 
@@ -261,13 +261,14 @@ function extractAddedInstrumentPhrase(prompt: string, relationToken: string): st
   const escaped = relationToken.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const sectionAlt = SECTION_NAMES.join('|');
   const pattern = new RegExp(
-    `\\badd\\s+(?:an?\\s+|the\\s+)?(.+?)(?:\\s+in\\s+(?:the\\s+)?(?:${sectionAlt}))?(?:\\s+with)?(?:\\s+${escaped})`,
+    `\\badd\\s+(?:an?\\s+|the\\s+)?(.+?)(?:\\s+(?:in|to|for)\\s+(?:the\\s+)?(?:${sectionAlt}))?(?:\\s+that)?(?:\\s+with)?(?:\\s+${escaped})`,
     'i'
   );
   const match = prompt.match(pattern);
   const phrase = match?.[1]
     ?.replace(/[.,;:]+$/g, '')
-    .replace(new RegExp(`\\s+in\\s+(?:the\\s+)?(?:${sectionAlt})\\s*$`, 'i'), '')
+    .replace(new RegExp(`\\s+(?:in|to|for)\\s+(?:the\\s+)?(?:${sectionAlt})\\s*$`, 'i'), '')
+    .replace(/\s+that\s*$/i, '')
     .replace(/^\s*(?:a|an|the)\s+/i, '')
     .trim();
   return phrase && phrase.length > 0 ? phrase : '';

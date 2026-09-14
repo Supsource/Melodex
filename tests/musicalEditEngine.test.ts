@@ -1275,6 +1275,7 @@ describe('music-ops engine boundary', () => {
       expect(text).not.toMatch(/@anthropic-ai\/sdk/);
       expect(text).not.toMatch(/generativelanguage\.googleapis/);
       expect(text).not.toMatch(/openai\.com/);
+      expect(text).not.toMatch(/airouter\.in/);
       expect(text).not.toMatch(/ai\/planner\/providers/);
       expect(text).not.toMatch(/applyActionsToProject/);
       expect(text).not.toMatch(/projectComposer/);

@@ -8,12 +8,29 @@ export { buildEditContext, formatEditContextForPlanner } from './context';
 export { mergeProposalConstraints, mergeUiSelectionIntoProposal, previewMusicalEdit } from './pipeline';
 export { fingerprintProject } from './fingerprint';
 export { ensureFixNoteRewrite, isFixLikeRequest } from './ensureFixNoteRewrite';
+export { ensureClipResize, isClipExtendRequest } from './ensureClipResize';
+export {
+  ensureAttachedClipReplace,
+  ensureDrumKitSwap,
+  promptWantsAttachedClipReplace,
+  promptWantsDrumKitSwap
+} from './ensureTrackReplace';
 export { deriveAffectedRegions } from './affected';
 export { buildProposalCardSummary, describeExecutedMutation } from './proposalSummary';
-export { inferSectionTypeFromPrompt, parseBarRangeFromPrompt, unionConstraints, resolveScopeBarRange, currentUserRequestText } from './scope';
-export { tracksMatchingRole, trackNoteSignature, resolvedTrackRole, isCounterMelodyTrack } from './notes';
+export {
+  inferSectionTypeFromPrompt,
+  parseBarRangeFromPrompt,
+  parseClipExtentFromPrompt,
+  matchTrackFromPrompt,
+  unionConstraints,
+  resolveScopeBarRange,
+  currentUserRequestText
+} from './scope';
+export type { ParsedBarExtent } from './scope';
+export { tracksMatchingRole, trackNoteSignature, resolvedTrackRole, isCounterMelodyTrack, isBassTrackType } from './notes';
 export { generateDensityEchoes, generateScopedPattern } from './scopedGenerate';
-export { explicitProgression, chordTonesAtBar } from './harmonyAtBar';
+export { explicitProgression, chordTonesAtBar, sectionHarmonyPlanForRange } from './harmonyAtBar';
+export { validatePatternApply } from './validatePatternApply';
 export type {
   BarRange,
   MusicalConstraint,

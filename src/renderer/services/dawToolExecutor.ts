@@ -1,9 +1,7 @@
-import type Anthropic from '@anthropic-ai/sdk';
-
-import { defaultInstrumentForTrackType, instrumentIdFromName } from '@common/audio';
-import type { AddTrackRequest, ArrangementSection, Clip, JsonValue, MusicProject, Track, TrackEffectsConfig, TrackMidiData, TrackType } from '@common/types';
+import type { AddTrackRequest, ArrangementSection, Clip, CopilotApiMessage, JsonValue, MusicProject, Track, TrackEffectsConfig, TrackMidiData, TrackType } from '@common/types';
 import type { MusicStyle } from '@common/types';
-import { getDesktopApi } from '@/lib/ipc';
+import { applyTrackInstrumentSelection, defaultInstrumentForTrackType, instrumentIdFromName, isAudioInstrumentId } from '@common/audio';
+import { getDesktopApi, hasElectronBridge } from '@/lib/ipc';
 import { generateSongStructure } from '../../services/midiGenerator';
 import {
   moveOneClipInProject,
@@ -19,6 +17,12 @@ import {
   setTrackEffectsInProject
 } from '../../services/projectMutation';
 import { replaceClipNotesInProject } from '../../common/replaceClipNotes';
+import { applyMixToProject, analyzeProjectMix, formatMixAnalysis } from '../../services/mixBrain/applier';
+import { polishGeneratedProject } from '../../services/mixBrain/polish';
+import { applyNeuralDrumRenderer } from '../../services/neuralRender/drumStem';
+import { getMasterReference } from '../audio/masterReferences';
+import { insertLibraryMidiClip } from '@common/libraryMidiInsert';
+import { searchLibraryCatalog } from '../../audio/instruments/instrumentBrowser';
 
 export interface DawToolContext {
   getProject: () => MusicProject | null;
@@ -241,6 +245,16 @@ function execExplainSelection(ctx: DawToolContext): string {
     : 'Selection IDs did not match visible MIDI clips.';
 }
 
+export const GATED_MUSICAL_DAW_TOOLS = new Set([
+  'generateMIDI',
+  'editClipNotes',
+  'replaceClipNotes',
+  'regenerateRange',
+  'regenerateTrackLayer',
+  'createTrack',
+  'duplicateSection'
+]);
+
 /**
  * Executes one DAW tool and returns text for Claude tool_result.
  */
@@ -249,16 +263,7 @@ export async function executeDawTool(
   input: Record<string, unknown>,
   ctx: DawToolContext
 ): Promise<string> {
-  const gatedMusicalTools = new Set([
-    'generateMIDI',
-    'editClipNotes',
-    'replaceClipNotes',
-    'regenerateRange',
-    'regenerateTrackLayer',
-    'createTrack',
-    'duplicateSection'
-  ]);
-  if (gatedMusicalTools.has(toolName)) {
+  if (GATED_MUSICAL_DAW_TOOLS.has(toolName)) {
     return `Musical edits go through the chat Accept/Reject loop. Tool "${toolName}" is gated.`;
   }
   switch (toolName) {
@@ -347,6 +352,98 @@ export async function executeDawTool(
     }
     case 'searchWeb':
       return execWebSearch(String(input.query ?? ''));
+    case 'searchLibraryMidi': {
+      if (!hasElectronBridge()) {
+        return 'MIDI library is only available in the desktop app.';
+      }
+      const query = String(input.query ?? '');
+      const category = typeof input.category === 'string' && input.category.trim() ? input.category : null;
+      const rows = await getDesktopApi().content.midi.search(query, category);
+      if (rows.length === 0) {
+        return `No MIDI clips matched "${query}"${category ? ` in ${category}` : ''}.`;
+      }
+      return rows
+        .slice(0, 12)
+        .map((clip, index) => {
+          const bits = [
+            `${index + 1}. ${clip.name}`,
+            `id=${clip.id}`,
+            clip.category,
+            `${clip.bpm}bpm`
+          ];
+          if (clip.key) bits.push(clip.key);
+          if (clip.genre) bits.push(clip.genre);
+          if (clip.tags?.length) bits.push(clip.tags.slice(0, 4).join(','));
+          return bits.join(' · ');
+        })
+        .join('\n');
+    }
+    case 'insertLibraryMidi': {
+      if (!hasElectronBridge()) {
+        return 'MIDI library is only available in the desktop app.';
+      }
+      const clipId = String(input.clipId ?? '');
+      const trackId = String(input.trackId ?? '');
+      const barStart = Math.max(1, Math.round(Number(input.barStart ?? 1)));
+      const detail = await getDesktopApi().content.midi.getClip(clipId);
+      if (!detail) return `Unknown library clip id ${clipId}. Search with searchLibraryMidi first.`;
+      const project = ctx.getProject();
+      if (!project) return 'No project loaded.';
+      if (!project.tracks.some((track) => track.id === trackId)) {
+        return `Unknown trackId ${trackId}.`;
+      }
+      await ctx.updateProject(
+        (p) =>
+          insertLibraryMidiClip(p, {
+            clip: detail.clip,
+            notes: detail.notes,
+            trackId,
+            barStart
+          }),
+        { historyLabel: `Insert ${detail.clip.name}`, statusLine: `Inserted ${detail.clip.name}.` }
+      );
+      const after = ctx.getProject();
+      const inserted = after?.tracks
+        .find((track) => track.id === trackId)
+        ?.midiData?.clips.some((clip) => clip.pattern === detail.clip.id && clip.startBar === barStart);
+      return inserted
+        ? `Inserted "${detail.clip.name}" (${detail.clip.category}) on track ${trackId} at bar ${barStart}.`
+        : `Could not insert "${detail.clip.name}" at bar ${barStart} — that bar may already have a clip.`;
+    }
+    case 'searchLibraryInstruments': {
+      const query = String(input.query ?? '');
+      const rows = searchLibraryCatalog(query).slice(0, 12);
+      if (rows.length === 0) return `No instruments matched "${query}".`;
+      return rows
+        .map(
+          (entry, index) =>
+            `${index + 1}. ${entry.label ?? entry.definition.name} id=${entry.definition.id} (${entry.category})`
+        )
+        .join('\n');
+    }
+    case 'setTrackInstrument': {
+      const trackId = String(input.trackId ?? '');
+      const instrument = String(input.instrument ?? '');
+      const project = ctx.getProject();
+      if (!project) return 'No project loaded.';
+      const track = project.tracks.find((entry) => entry.id === trackId);
+      if (!track) return `Unknown trackId ${trackId}.`;
+      const resolved = isAudioInstrumentId(instrument)
+        ? instrument
+        : instrumentIdFromName(instrument, track.type);
+      if (!resolved) return `Unknown instrument "${instrument}". Search with searchLibraryInstruments.`;
+      await ctx.updateProject(
+        (p) => ({
+          ...p,
+          tracks: p.tracks.map((entry) =>
+            entry.id === trackId ? applyTrackInstrumentSelection(entry, resolved) : entry
+          ),
+          updatedAt: new Date().toISOString()
+        }),
+        { historyLabel: `Instrument ${resolved}`, statusLine: `Set ${track.name} to ${resolved}.` }
+      );
+      return `Set "${track.name}" instrument to ${resolved}.`;
+    }
     case 'explainSelection':
       return execExplainSelection(ctx);
     case 'editClipNotes': {
@@ -527,6 +624,71 @@ export async function executeDawTool(
       });
       return `Regenerated layer "${layer}" on ${trackIds.length} track(s). Other tracks preserved.`;
     }
+    case 'mix.analyze': {
+      const project = ctx.getProject();
+      if (!project) return 'No project loaded.';
+      const genre = typeof input.genre === 'string' ? input.genre : styleFromProject(project);
+      return formatMixAnalysis(analyzeProjectMix(project, genre));
+    }
+    case 'mix.apply': {
+      const intentRaw = typeof input.intent === 'string' ? input.intent : 'default';
+      const intent =
+        intentRaw === 'punchier' ||
+        intentRaw === 'cleaner' ||
+        intentRaw === 'bigger_drums' ||
+        intentRaw === 'more_space'
+          ? intentRaw
+          : 'default';
+      const project = ctx.getProject();
+      if (!project) return 'No project loaded.';
+      await ctx.updateProject(
+        (p) => applyMixToProject(p, { genre: styleFromProject(p), intent }),
+        { historyLabel: 'Mix Brain', statusLine: 'Mix Brain applied.' }
+      );
+      return `Mix Brain applied (${intent}) on ${project.tracks.length} track(s).`;
+    }
+    case 'mix.matchReference': {
+      const project = ctx.getProject();
+      if (!project) return 'No project loaded.';
+      const genre = typeof input.genre === 'string' ? input.genre : styleFromProject(project);
+      const ref = getMasterReference(genre);
+      await ctx.updateProject(
+        (p) => {
+          const mixed = applyMixToProject(p, { genre });
+          return {
+            ...mixed,
+            metadata: {
+              ...mixed.metadata,
+              style: genre,
+              masterReference: ref.id,
+              vibeWet: ref.vibeWet,
+              targetLufs: ref.targetLufs
+            }
+          };
+        },
+        { historyLabel: 'Match reference', statusLine: `Matched ${ref.label} reference.` }
+      );
+      return `Matched ${ref.label}: Mix Brain + master vibe IR (${ref.vibeIr}, wet ${Math.round(ref.vibeWet * 100)}%), target ${ref.targetLufs} LUFS.`;
+    }
+    case 'neural.enhanceDrums': {
+      const project = ctx.getProject();
+      if (!project) return 'No project loaded.';
+      await ctx.updateProject((p) => applyNeuralDrumRenderer(p), {
+        historyLabel: 'Neural drums',
+        statusLine: 'Neural drum stem renderer on.'
+      });
+      return `Neural drum renderer enabled on drum/kit tracks. MIDI stays in the piano roll; playback uses the stem.`;
+    }
+    case 'neural.enhance': {
+      const project = ctx.getProject();
+      if (!project) return 'No project loaded.';
+      const genre = typeof input.genre === 'string' ? input.genre : styleFromProject(project);
+      await ctx.updateProject(
+        (p) => polishGeneratedProject(p, genre, { neuralDrums: true }),
+        { historyLabel: 'Neural enhance', statusLine: 'Mix Brain + neural drums applied.' }
+      );
+      return `Enhanced ${project.tracks.length} track(s): genre pack, Mix Brain, and neural drum stems (${genre}).`;
+    }
     default:
       return `Unknown tool: ${toolName}`;
   }
@@ -535,10 +697,10 @@ export async function executeDawTool(
 export function toolResultsForInvocations(
   invocations: Array<{ id: string; name: string; input: Record<string, unknown> }>,
   strings: string[]
-): Anthropic.ToolResultBlockParam[] {
+): CopilotApiMessage[] {
   return invocations.map((inv, i) => ({
-    type: 'tool_result',
-    tool_use_id: inv.id,
+    role: 'tool',
+    tool_call_id: inv.id,
     content: strings[i] ?? '(no result)'
   }));
 }

@@ -42,3 +42,7 @@ const DEFAULT_TRACK_DISPLAY_NAMES: Record<TrackType, string> = {
 export function defaultTrackDisplayName(type: TrackType): string {
   return DEFAULT_TRACK_DISPLAY_NAMES[type];
 }
+
+export function isKnownTrackType(value: string | undefined): value is TrackType {
+  return typeof value === 'string' && Object.prototype.hasOwnProperty.call(DEFAULT_TRACK_DISPLAY_NAMES, value);
+}

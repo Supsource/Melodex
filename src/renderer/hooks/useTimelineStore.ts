@@ -97,13 +97,17 @@ interface TimelineState {
   aiGhostLayers: TimelineGhostLayer[];
   activeGenerationBranchId: string;
   editorTool: EditorTool;
+  editorDockOpen: boolean;
   setClipboard: (clipboard: TimelineClipboard | null) => void;
   setEditorTool: (editorTool: EditorTool) => void;
+  setEditorDockOpen: (open: boolean) => void;
   setZoomLevel: (zoomLevel: number) => void;
   setGridSize: (gridSize: GridSize) => void;
   setViewport: (payload: { scrollX?: number; scrollY?: number; viewportWidth?: number; viewportHeight?: number }) => void;
   openClipEditor: (clipId: string, trackId: string) => void;
   closeClipEditor: () => void;
+  /** Clear track/clip editor focus so arrangement playback is not clip-scoped. */
+  clearArrangementFocus: () => void;
   setEditorHeight: (height: number) => void;
   setPlaybackLoop: (loop: PlaybackLoopRegion | null) => void;
   beginAiHighlight: () => void;
@@ -141,8 +145,10 @@ export const useTimelineStore = create<TimelineState>((set) => ({
   aiGhostLayers: [],
   activeGenerationBranchId: 'main',
   editorTool: 'select',
+  editorDockOpen: false,
   setClipboard: (clipboard) => set({ clipboard }),
   setEditorTool: (editorTool) => set({ editorTool }),
+  setEditorDockOpen: (editorDockOpen) => set({ editorDockOpen }),
   setZoomLevel: (zoomLevel) => set({ zoomLevel }),
   setGridSize: (gridSize) => {
     try {
@@ -152,9 +158,40 @@ export const useTimelineStore = create<TimelineState>((set) => ({
     }
     set({ gridSize });
   },
-  setViewport: (payload) => set((state) => ({ ...state, ...payload })),
-  openClipEditor: (activeClipId, activeClipTrackId) => set({ activeClipId, activeClipTrackId }),
-  closeClipEditor: () => set({ activeClipId: null, activeClipTrackId: null }),
+  setViewport: (payload) =>
+    set((state) => {
+      const next = { ...state, ...payload };
+      if (
+        next.scrollX === state.scrollX &&
+        next.scrollY === state.scrollY &&
+        next.viewportWidth === state.viewportWidth &&
+        next.viewportHeight === state.viewportHeight
+      ) {
+        return state;
+      }
+      return next;
+    }),
+  openClipEditor: (activeClipId, activeClipTrackId) =>
+    set({
+      activeClipId,
+      activeClipTrackId,
+      selectedTrackId: activeClipTrackId,
+      editorDockOpen: true
+    }),
+  closeClipEditor: () => set({ activeClipId: null, activeClipTrackId: null, editorDockOpen: false }),
+  clearArrangementFocus: () =>
+    set({
+      selectedTrackId: null,
+      activeClipId: null,
+      activeClipTrackId: null,
+      editorDockOpen: false,
+      focusedSectionId: null,
+      aiHighlightCutoffIso: null,
+      lastAiEditAt: null,
+      aiAffectedClipIds: [],
+      aiPitchFreezeByClipId: {},
+      aiGhostLayers: []
+    }),
   setEditorHeight: (editorHeight) => set({ editorHeight: Math.max(180, Math.min(520, editorHeight)) }),
   setPlaybackLoop: (playbackLoop) => set({ playbackLoop }),
   beginAiHighlight: () =>

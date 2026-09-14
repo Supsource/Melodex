@@ -133,11 +133,24 @@ export type EntitlementSnapshot = {
   monthlyCredits?: number;
   creditsAvailable?: number;
   creditsReserved?: number;
+  generationLimit?: number;
+  editLimit?: number;
+  maxTracks?: number | null;
+  generationsUsed?: number;
+  generationsRemaining?: number;
+  generationsReserved?: number;
+  editsUsed?: number;
+  editsRemaining?: number;
+  editsReserved?: number;
 };
 
 export type CreditBalance = {
   available: number;
   reserved: number;
+  generationAvailable?: number;
+  generationReserved?: number;
+  editAvailable?: number;
+  editReserved?: number;
 };
 
 export type ControlPlaneResult<T> =
@@ -294,6 +307,7 @@ export interface MidiCopilotPredictPayload {
   bpm: number;
   ppq: number;
   /** How many ghost notes to suggest (maps from aggressiveness in the renderer). */
+  noteCount?: number;
   clipLengthTicks?: number;
 }
 
@@ -356,6 +370,8 @@ export interface MidiNoteEvent {
   durationTicks: number;
   velocity: number; // 1–127
   channel: number; // 0-indexed; 9 = drums
+  /** Performance articulation (Phase 2). Absent on legacy notes → treated as normal. */
+  articulation?: 'legato' | 'staccato' | 'tenuto' | 'accent' | 'ghost' | 'normal';
   /** Temporary migration compatibility for legacy fields (`midi`, `time`, `duration`). */
   [legacyField: string]: any;
 }
@@ -370,6 +386,7 @@ export interface MidiGenNote {
   time: number;
   duration: number;
   velocity: number;
+  articulation?: MidiNoteEvent['articulation'];
 }
 
 /** Per-pass memory for section-to-section variation (MidiGenerator post-pass). */
@@ -487,6 +504,8 @@ export interface TrackMidiData {
   noteRangeMax?: number;
   /** GM program from catalog; mirrored on `Track.gmProgram` for playback. */
   gmProgram?: number;
+  /** Section kinds this generated track should play in (orchestration decision). */
+  orchestrationActiveIn?: string[];
 }
 
 export interface TrackEffectsConfig {
@@ -544,6 +563,20 @@ import type { AutomationLane } from './automation';
 import type { AuxBus, TrackSend } from './mixerSends';
 import type { SidechainRoute } from './sidechain';
 
+/**
+ * Serializable per-track insert-FX slot state (mirror of the renderer's `FxSlotState`
+ * kept in `common` so the shape is safe to persist inside `MusicProject` without
+ * pulling renderer-only imports into shared code).
+ */
+export type FxKind = 'reverb' | 'delay' | 'compressor' | 'eq' | 'distortion' | 'chorus' | 'transient';
+
+export interface FxSlotState {
+  id: string;
+  kind: FxKind;
+  bypass: boolean;
+  params: Record<string, number>;
+}
+
 export type { AutomationLane, AutomationPoint, StudioAutomationTarget } from './automation';
 export type { AuxBus, TrackSend } from './mixerSends';
 export type { SidechainRoute } from './sidechain';
@@ -562,6 +595,12 @@ export interface Track {
   instrumentId?: AudioInstrumentId;
   /** Optional GM program override from composition catalog; passed to the audio engine for program change. */
   gmProgram?: number;
+  /**
+   * Renderer selector. Examples: `sf3:melodex-general-midi`,
+   * `sf3:melodex-orchestra:48`, `sampled:string_ensemble`, `neural:drums:v1`.
+   * Neural renderers keep MIDI as the source of truth and swap playback/export.
+   */
+  rendererId?: string;
   color: string;
   volume: number;
   pan: number;
@@ -576,6 +615,11 @@ export interface Track {
   effects?: TrackEffectsConfig;
   pluginChain?: PluginSlot[];
   sends?: TrackSend[];
+  /**
+   * Persisted per-track insert FX chain (Phase 1: mixer persistence).
+   * Absent on legacy projects → treated as empty (no insert FX).
+   */
+  insertFx?: FxSlotState[];
   recordArmed?: boolean;
 }
 
@@ -755,11 +799,20 @@ export type CopilotStreamEvent =
   | { type: 'text_delta'; text: string }
   | { type: 'message_stop'; stopReason: string | null };
 
-/** Serialized Anthropic-compatible chat payloads (tool loops round-trip through IPC). */
-export type CopilotApiMessage = {
-  role: 'user' | 'assistant';
-  content: unknown;
-};
+/** Serialized OpenAI-compatible chat payloads (tool loops round-trip through IPC). */
+export interface CopilotToolCall {
+  id: string;
+  type: 'function';
+  function: {
+    name: string;
+    arguments: string;
+  };
+}
+
+export type CopilotApiMessage =
+  | { role: 'user'; content: string }
+  | { role: 'assistant'; content: string | null; tool_calls?: CopilotToolCall[] }
+  | { role: 'tool'; tool_call_id: string; content: string };
 
 /** Single hit from Brave web search IPC (Brave field `description` mapped to snippet). */
 export interface WebSearchResultItem {
@@ -821,6 +874,13 @@ export interface AppInfo {
   name: string;
   version: string;
   platform: NodeJS.Platform;
+  packaged: boolean;
+  copilotLlm: boolean;
+  plugins: boolean;
+  audioRemix: boolean;
+  ffmpegExport: boolean;
+  midiCopilot: boolean;
+  exportCodecs: Array<'wav24' | 'mp3' | 'flac'>;
 }
 
 export type ExportMasterFormat = 'wav' | 'mp3' | 'flac';
@@ -845,6 +905,8 @@ export interface ExportProjectOptions {
   selectedTrackIds?: string[];
   /** Integrated loudness target for the stereo mix; `null` skips loudnorm. Default −14. */
   masterTargetLufs?: number | null;
+  /** When false, the export renderer writes JS WAV and must not call FFmpeg. */
+  ffmpegAvailable?: boolean;
 }
 
 export interface ExportProjectResult {
@@ -971,7 +1033,7 @@ export interface DesktopBridge {
     ) => Promise<
       IpcResult<{
         stopReason: string | null;
-        content: unknown[];
+        content: CopilotApiMessage;
         assistantText: string;
         toolUses: Array<{ id: string; name: string; input: Record<string, unknown> }>;
         model: string;
@@ -1073,7 +1135,8 @@ export interface DesktopBridge {
   };
   controlPlane: {
     beginGeneration: (input: {
-      kind: string;
+      prompt: string;
+      trackTypes?: string[];
       provider?: string;
       idempotencyKey: string;
     }) => Promise<ControlPlaneResult<GenerationJobStart>>;

@@ -1,3 +1,5 @@
+import { getTrackClips, setTrackClips } from './tracks';
+import { uniquifyNoteIds } from './clips';
 import type { Clip, MidiNoteEvent, MusicProject, Pattern } from './types';
 
 /** Resolve the notes that should play for a clip (inline notes or linked pattern bank). */
@@ -8,10 +10,10 @@ export function resolveClipNotes(
   if (clip.patternRef && project?.patterns?.length) {
     const pattern = project.patterns.find((p) => p.id === clip.patternRef);
     if (pattern) {
-      return pattern.notes ?? [];
+      return uniquifyNoteIds(pattern.notes ?? []);
     }
   }
-  return clip.notes ?? [];
+  return uniquifyNoteIds(clip.notes ?? []);
 }
 
 export function findPattern(
@@ -43,7 +45,20 @@ export function duplicatePattern(project: MusicProject, patternId: string): Musi
   return upsertPattern(project, copy);
 }
 
-/** Detach a linked clip into an inline-notes clip (Make Unique). */
+function cloneNotesUnique(notes: MidiNoteEvent[]): MidiNoteEvent[] {
+  return notes.map((note) => ({
+    ...note,
+    id: crypto.randomUUID().slice(0, 16)
+  }));
+}
+
+export function clipIsPatternLinked(
+  clip: Pick<Clip, 'patternRef'> | undefined
+): boolean {
+  return Boolean(clip?.patternRef);
+}
+
+/** Detach a linked clip into inline notes and clone notes so aliases cannot stay in lockstep. */
 export function detachPatternRef(
   project: MusicProject,
   trackId: string,
@@ -53,20 +68,16 @@ export function detachPatternRef(
     ...project,
     tracks: project.tracks.map((track) => {
       if (track.id !== trackId) return track;
-      const clips = (track.midiData?.clips ?? track.clips ?? []).map((clip) => {
-        if (clip.id !== clipId || !clip.patternRef) return clip;
-        const notes = resolveClipNotes(clip, project);
+      const clips = getTrackClips(track).map((clip) => {
+        if (clip.id !== clipId) return clip;
         const { patternRef: _removed, ...rest } = clip;
-        return { ...rest, notes, pattern: clip.pattern || 'unique' };
+        return {
+          ...rest,
+          notes: cloneNotesUnique(resolveClipNotes(clip, project)),
+          pattern: clip.pattern || 'unique'
+        };
       });
-      return {
-        ...track,
-        clips,
-        midiData: {
-          ...(track.midiData ?? { clips: [] }),
-          clips
-        }
-      };
+      return setTrackClips(track, clips);
     })
   };
 }

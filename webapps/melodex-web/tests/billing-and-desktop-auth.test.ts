@@ -12,8 +12,9 @@ import {
 } from "@/lib/auth/pkce";
 import { deriveEntitlementSnapshot } from "@/lib/billing/entitlements";
 import { nextEntitlingSubscriptionId } from "@/lib/billing/entitling";
-import { metadataUserId } from "@/lib/billing/persist";
-import { isPaidPlanId } from "@/lib/billing/plans";
+import { dodoCheckoutFailure, dodoEnvironment, isDodoNotFound } from "@/lib/billing/dodo";
+import { metadataUserId, buildSyncAiUsagePeriodArgs } from "@/lib/billing/persist";
+import { PLAN_CATALOG, getDodoProductId, isPaidPlanId, utcMonthBounds } from "@/lib/billing/plans";
 import { decryptUtf8, encryptUtf8 } from "@/lib/crypto/aes-gcm";
 import { bearerFromRequest, controlApiBaseUrl } from "@/lib/control-plane/url";
 
@@ -22,6 +23,58 @@ describe("plan ids", () => {
     expect(isPaidPlanId("hobby")).toBe(true);
     expect(isPaidPlanId("pdt_hobby")).toBe(false);
     expect(isPaidPlanId("melodex_hobby_monthly")).toBe(false);
+  });
+
+  it("matches the product catalog", () => {
+    expect(PLAN_CATALOG.free).toMatchObject({ generationLimit: 10, editLimit: 30, maxTracks: 8, priceUsd: 0 });
+    expect(PLAN_CATALOG.hobby).toMatchObject({ generationLimit: 50, editLimit: 100, maxTracks: 15, priceUsd: 15 });
+    expect(PLAN_CATALOG.creator).toMatchObject({ generationLimit: 200, editLimit: 500, maxTracks: null, priceUsd: 35 });
+    expect(PLAN_CATALOG.label).toMatchObject({ generationLimit: 800, editLimit: 1500, maxTracks: null, priceUsd: 80 });
+  });
+});
+
+describe("sync_ai_usage_period RPC args", () => {
+  const userId = "11111111-1111-1111-1111-111111111111";
+  const subId = "22222222-2222-2222-2222-222222222222";
+  const now = new Date("2026-09-15T12:00:00.000Z");
+
+  it("uses Free UTC calendar month when unpaid", () => {
+    const bounds = utcMonthBounds(now);
+    const args = buildSyncAiUsagePeriodArgs({
+      userId,
+      planId: "free",
+      entitled: false,
+      currentPeriodEnd: null,
+      periodStart: null,
+      subscriptionId: null,
+      now,
+    });
+    expect(args).toMatchObject({
+      p_user_id: userId,
+      p_plan_id: "free",
+      p_period_start: bounds.start.toISOString(),
+      p_period_end: bounds.end.toISOString(),
+      p_subscription_id: null,
+    });
+  });
+
+  it("uses Dodo bounds and subscription id when paid", () => {
+    const args = buildSyncAiUsagePeriodArgs({
+      userId,
+      planId: "hobby",
+      entitled: true,
+      currentPeriodEnd: "2026-10-01T00:00:00.000Z",
+      periodStart: "2026-09-01T00:00:00.000Z",
+      subscriptionId: subId,
+      now,
+    });
+    expect(args).toMatchObject({
+      p_user_id: userId,
+      p_plan_id: "hobby",
+      p_period_start: "2026-09-01T00:00:00.000Z",
+      p_period_end: "2026-10-01T00:00:00.000Z",
+      p_subscription_id: subId,
+    });
   });
 });
 
@@ -43,6 +96,9 @@ describe("entitlement derivation", () => {
     expect(snap.entitled).toBe(true);
     expect(snap.planId).toBe("hobby");
     expect(snap.status).toBe("active");
+    expect(snap.generationLimit).toBe(50);
+    expect(snap.editLimit).toBe(100);
+    expect(snap.maxTracks).toBe(15);
   });
 
   it("keeps entitlement while canceling within period", () => {
@@ -192,3 +248,43 @@ describe("Dodo webhook", () => {
     expect(existsSync(webhook)).toBe(true);
   });
 });
+
+describe("Dodo environment and checkout errors", () => {
+  it("treats live aliases as live_mode", () => {
+    expect(dodoEnvironment("live_mode")).toBe("live_mode");
+    expect(dodoEnvironment("LIVE")).toBe("live_mode");
+    expect(dodoEnvironment(" production ")).toBe("live_mode");
+    expect(dodoEnvironment("test_mode")).toBe("test_mode");
+    expect(dodoEnvironment(undefined)).toBe("test_mode");
+    expect(dodoEnvironment("staging")).toBe("test_mode");
+  });
+
+  it("maps product-missing 422 to an environment mismatch", () => {
+    const err = Object.assign(new Error("422 Product pdt_example does not exist"), { status: 422 });
+    expect(dodoCheckoutFailure(err)).toMatchObject({
+      status: 422,
+      error: expect.stringContaining("live_mode"),
+    });
+    expect(dodoCheckoutFailure(err).error.toLowerCase()).not.toContain("pdt_");
+  });
+
+  it("treats 404 as not found", () => {
+    expect(isDodoNotFound(Object.assign(new Error("not found"), { status: 404 }))).toBe(true);
+    expect(isDodoNotFound(Object.assign(new Error("422 Product missing"), { status: 422 }))).toBe(false);
+  });
+
+  it("throws when a paid product env var is missing", () => {
+    const previous = process.env.DODO_PRODUCT_CREATOR_MONTHLY;
+    delete process.env.DODO_PRODUCT_CREATOR_MONTHLY;
+    try {
+      expect(() => getDodoProductId("creator")).toThrow(/Missing DODO_PRODUCT_CREATOR_MONTHLY/);
+    } finally {
+      if (previous === undefined) {
+        delete process.env.DODO_PRODUCT_CREATOR_MONTHLY;
+      } else {
+        process.env.DODO_PRODUCT_CREATOR_MONTHLY = previous;
+      }
+    }
+  });
+});
+

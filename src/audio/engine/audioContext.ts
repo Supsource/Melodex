@@ -6,6 +6,22 @@ export type WorkletCapableContext = AudioContext & {
   audioWorklet: AudioWorklet;
 };
 
+export interface AudioClockInfo {
+  sampleRate: number;
+  /** AudioContext.baseLatency — engine callback / buffer. */
+  engineMs: number | null;
+  /** AudioContext.outputLatency — hardware + driver + wireless. */
+  deviceMs: number | null;
+  lookAheadMs: number | null;
+}
+
+/** ~50 ms preferred output buffer. Numeric hint beats 'playback' (huge) and 'interactive' (underruns). */
+export const ENGINE_LATENCY_HINT_SECONDS = 0.05;
+/** How far ahead Tone schedules Transport callbacks. 50 ms was too tight once playhead UI is busy. */
+const TONE_LOOKAHEAD_SECONDS = 0.1;
+const TONE_UPDATE_INTERVAL_SECONDS = 0.05;
+const PREFERRED_SAMPLE_RATE = 48000;
+
 let sharedAudioContext: AudioContext | null = null;
 
 export function isOfflineAudioContext(value: unknown): value is OfflineAudioContext {
@@ -28,9 +44,19 @@ function unwrapNativeAudioContext(value: unknown): NativeAudioContext | null {
   return null;
 }
 
-function syncToneContext(context: AudioContext): void {
-  if (Tone.getContext().rawContext !== context) {
+function applyToneClock(context: AudioContext): void {
+  const current = Tone.getContext();
+  if (current.rawContext !== context) {
     Tone.setContext(context);
+  }
+  const tone = Tone.getContext();
+  try {
+    tone.lookAhead = TONE_LOOKAHEAD_SECONDS;
+    if ('updateInterval' in tone) {
+      (tone as { updateInterval: number }).updateInterval = TONE_UPDATE_INTERVAL_SECONDS;
+    }
+  } catch {
+    /* Tone clock fields are read-only on some builds */
   }
 }
 
@@ -39,24 +65,25 @@ function createAudioContext(): AudioContext {
     throw new Error('Web Audio is unavailable in this Electron renderer.');
   }
 
-  return new AudioContext({ latencyHint: 'interactive' });
+  try {
+    return new AudioContext({
+      latencyHint: ENGINE_LATENCY_HINT_SECONDS,
+      sampleRate: PREFERRED_SAMPLE_RATE
+    });
+  } catch {
+    return new AudioContext({ latencyHint: ENGINE_LATENCY_HINT_SECONDS });
+  }
 }
 
 export function getNativeAudioContext(): AudioContext {
   if (sharedAudioContext && sharedAudioContext.state !== 'closed') {
-    syncToneContext(sharedAudioContext);
+    applyToneClock(sharedAudioContext);
     return sharedAudioContext;
   }
 
-  const toneContext = unwrapNativeAudioContext(Tone.getContext());
-  // When Tone.Offline is active, toneContext is an OfflineAudioContext.
-  // We keep sharedAudioContext as a live AudioContext, so we only reuse
-  // toneContext if it is a real AudioContext; otherwise create a new one.
-  const nextContext = toneContext instanceof AudioContext ? toneContext : createAudioContext();
-
-  sharedAudioContext = nextContext;
-  syncToneContext(nextContext);
-  return nextContext;
+  sharedAudioContext = createAudioContext();
+  applyToneClock(sharedAudioContext);
+  return sharedAudioContext;
 }
 
 export function getToneRawAudioContext(): NativeAudioContext | null {
@@ -87,6 +114,20 @@ export function peekNativeAudioContext(): AudioContext | null {
 
   const toneContext = unwrapNativeAudioContext(Tone.getContext());
   return toneContext instanceof AudioContext ? toneContext : null;
+}
+
+export function getAudioClockInfo(ctx?: AudioContext | null): AudioClockInfo | null {
+  const context = ctx ?? peekNativeAudioContext();
+  if (!context) return null;
+  const engineMs = typeof context.baseLatency === 'number' ? context.baseLatency * 1000 : null;
+  const deviceMs = typeof context.outputLatency === 'number' ? context.outputLatency * 1000 : null;
+  const lookAhead = Tone.getContext()?.lookAhead;
+  return {
+    sampleRate: context.sampleRate,
+    engineMs,
+    deviceMs,
+    lookAheadMs: typeof lookAhead === 'number' ? lookAhead * 1000 : null
+  };
 }
 
 export function getWorkletAudioContext(): WorkletCapableContext {
@@ -123,10 +164,11 @@ export async function resumeNativeAudioContext(): Promise<AudioContext> {
     await context.resume();
   }
 
+  applyToneClock(context);
   return context;
 }
 
 export function getToneTransport() {
-  syncToneContext(getNativeAudioContext());
+  applyToneClock(getNativeAudioContext());
   return Tone.getTransport();
 }

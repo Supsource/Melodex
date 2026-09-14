@@ -1,7 +1,9 @@
 import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 
-import ffmpegStaticPath from 'ffmpeg-static';
+const requireFfmpegStatic = createRequire(import.meta.url);
 
 /** Collect path-like tokens from an FFmpeg argv (skip flags and their values). */
 export function collectPathLikeArgs(argv: string[]): string[] {
@@ -55,10 +57,31 @@ export function assertExportPathsUnderJobDirectory(argv: string[], jobDirectory:
   }
 }
 
-export async function runFfmpegArgv(argv: string[]): Promise<{ stderr: string; exitCode: number }> {
-  const bin = ffmpegStaticPath;
+export function resolveUnpackagedFfmpegBinary(): string | null {
+  let bin: string | null = null;
+  try {
+    const loaded: unknown = requireFfmpegStatic('ffmpeg-static');
+    bin = typeof loaded === 'string' ? loaded : null;
+  } catch {
+    return null;
+  }
   if (!bin) {
-    throw new Error('FFmpeg binary is not available (ffmpeg-static).');
+    return null;
+  }
+  const normalized = bin.replace(/\\/g, '/');
+  if (normalized.includes('/app.asar/') || normalized.includes('.asar/')) {
+    return null;
+  }
+  if (!existsSync(bin)) {
+    return null;
+  }
+  return bin;
+}
+
+export async function runFfmpegArgv(argv: string[]): Promise<{ stderr: string; exitCode: number }> {
+  const bin = resolveUnpackagedFfmpegBinary();
+  if (!bin) {
+    throw new Error('FFmpeg binary is not available in this build.');
   }
 
   return await new Promise((resolve, reject) => {

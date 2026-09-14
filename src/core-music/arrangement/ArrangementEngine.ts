@@ -1,5 +1,6 @@
 import type { SongIntent, InstrumentRole, SectionIntent } from '../types';
 import { deterministicPick, deterministicUnit, deterministicInt } from '../prng';
+import { LAUNCH_GENERATION_BASELINE } from '../../services/launchGenerationBaseline';
 
 export interface TrackConfig {
   id: string;
@@ -11,6 +12,7 @@ export interface TrackConfig {
   octave: number;
   densityMultiplier: number;
   activeInSections: string[];
+  explicitActiveIn?: string[];
 }
 
 export interface ArrangementPlan {
@@ -52,10 +54,8 @@ const ACTIVATION_RULES: ActivationRule[] = [
   },
   {
     role: 'bass',
-    activeSections: ['verse', 'pre_chorus', 'chorus', 'drop', 'build', 'bridge'],
+    activeSections: ['intro', 'verse', 'pre_chorus', 'chorus', 'drop', 'build', 'bridge', 'outro'],
     conditionalSections: [
-      { type: 'intro', minEnergy: 0.25 },
-      { type: 'outro', minEnergy: 0.2 },
       { type: 'break', minEnergy: 0.3 },
       { type: 'interlude', minEnergy: 0.25 },
     ],
@@ -63,9 +63,8 @@ const ACTIVATION_RULES: ActivationRule[] = [
   },
   {
     role: 'harmony',
-    activeSections: ['verse', 'pre_chorus', 'chorus', 'bridge', 'drop', 'interlude', 'outro'],
+    activeSections: ['intro', 'verse', 'pre_chorus', 'chorus', 'bridge', 'drop', 'interlude', 'outro'],
     conditionalSections: [
-      { type: 'intro', minEnergy: 0.15 },
       { type: 'build', minEnergy: 0.4 },
       { type: 'break', minEnergy: 0.2 },
     ],
@@ -108,10 +107,20 @@ const ACTIVATION_RULES: ActivationRule[] = [
 ];
 
 function isTrackActiveInSection(
-  track: { role: InstrumentRole['role']; densityMultiplier: number },
+  track: { role: InstrumentRole['role']; densityMultiplier: number; explicitActiveIn?: string[] },
   section: SectionIntent,
   seed: string
 ): boolean {
+  if (track.explicitActiveIn && track.explicitActiveIn.length > 0) {
+    const kinds = new Set(track.explicitActiveIn.map((k) => k.toLowerCase()));
+    const type = section.type.toLowerCase();
+    if (kinds.has(type)) return true;
+    if (type === 'pre_chorus' && (kinds.has('verse') || kinds.has('chorus'))) return true;
+    if (type === 'drop' && kinds.has('chorus')) return true;
+    if (type === 'interlude' && kinds.has('bridge')) return true;
+    return false;
+  }
+
   const rule = ACTIVATION_RULES.find(r => r.role === track.role);
   if (!rule) return true; // No rule = always active
 
@@ -151,10 +160,10 @@ function applyProgressiveLayering(
   for (const [role, groupTracks] of roleTrackGroups) {
     if (groupTracks.length <= 1) continue;
 
-    // Secondary instruments enter later than primary
+    // Secondary instruments enter later than primary unless the palette already scheduled them.
     for (let i = 1; i < groupTracks.length; i++) {
       const track = groupTracks[i]!;
-      // Remove from early sections
+      if (track.explicitActiveIn && track.explicitActiveIn.length > 0) continue;
       const cutoff = Math.min(2, Math.floor(sections.length * 0.3));
       for (let s = 0; s < cutoff; s++) {
         const section = sections[s];
@@ -182,9 +191,11 @@ export function buildArrangementPlan(intent: SongIntent, seed: string): Arrangem
     octave: role.octave,
     densityMultiplier: role.densityMultiplier,
     activeInSections: [],
+    ...(role.activeIn && role.activeIn.length > 0 ? { explicitActiveIn: [...role.activeIn] } : {}),
   }));
 
-  // Determine activation for each track in each section
+  // Light Audial-style arc even under launch baseline: intro bed, chorus lift,
+  // breakdown subtraction. Full arrangementTimeline stays opt-in.
   for (const section of intent.sections) {
     for (const track of tracks) {
       if (isTrackActiveInSection(track, section, `${seed}:act-${track.id}`)) {
@@ -193,21 +204,17 @@ export function buildArrangementPlan(intent: SongIntent, seed: string): Arrangem
     }
   }
 
-  // Apply progressive layering rules
   applyProgressiveLayering(tracks, intent.sections, seed);
 
-  // Build section -> track map
   const sectionTrackMap: Record<string, TrackConfig[]> = {};
   for (const section of intent.sections) {
-    sectionTrackMap[section.id] = tracks.filter(t => t.activeInSections.includes(section.id));
+    sectionTrackMap[section.id] = tracks.filter((t) => t.activeInSections.includes(section.id));
   }
 
-  // Ensure minimum instrumentation: at least one track in every section
   for (const section of intent.sections) {
     const activeTracks = sectionTrackMap[section.id] ?? [];
     if (activeTracks.length === 0) {
-      // Activate texture as minimum
-      const textureTrack = tracks.find(t => t.role === 'texture');
+      const textureTrack = tracks.find((t) => t.role === 'texture') ?? tracks.find((t) => t.role === 'harmony');
       if (textureTrack) {
         textureTrack.activeInSections.push(section.id);
         sectionTrackMap[section.id] = [textureTrack];
@@ -215,7 +222,62 @@ export function buildArrangementPlan(intent: SongIntent, seed: string): Arrangem
     }
   }
 
+  if (!LAUNCH_GENERATION_BASELINE) {
+    applyArrangementTimeline(tracks, sectionTrackMap, intent);
+  }
+
   return { tracks, sectionTrackMap };
+}
+
+function instrumentMatchesTrack(instrumentName: string, track: TrackConfig): boolean {
+  const n = instrumentName.toLowerCase();
+  if (n.includes('drum') || n === 'kick') return track.role === 'rhythm';
+  if (n.includes('bass')) return track.role === 'bass';
+  if (n.includes('pad') || n.includes('string') || n.includes('choir')) {
+    return track.role === 'texture' || track.role === 'harmony';
+  }
+  if (n.includes('lead') || n.includes('vocal') || n.includes('melody')) return track.role === 'melody';
+  if (n.includes('piano') || n.includes('guitar')) return track.role === 'harmony' || track.role === 'melody';
+  if (n.includes('fx')) return track.role === 'fx';
+  return track.name.toLowerCase().includes(n) || track.type.toLowerCase().includes(n);
+}
+
+function applyArrangementTimeline(
+  tracks: TrackConfig[],
+  sectionTrackMap: Record<string, TrackConfig[]>,
+  intent: SongIntent
+): void {
+  const timeline = intent.arrangementTimeline;
+  if (!timeline?.sectionArrangements.length) return;
+
+  for (const section of intent.sections) {
+    const arr =
+      timeline.sectionArrangements.find((a) => a.sectionId === section.id) ??
+      timeline.sectionArrangements.find((a) => a.sectionType === section.type);
+    if (!arr) continue;
+
+    let next = tracks.filter((track) => {
+      if (track.explicitActiveIn && track.explicitActiveIn.length > 0) {
+        return track.activeInSections.includes(section.id);
+      }
+      if (arr.mutedInstruments.some((name) => instrumentMatchesTrack(name, track))) return false;
+      if (arr.activeInstruments.length === 0) return true;
+      return arr.activeInstruments.some((name) => instrumentMatchesTrack(name, track));
+    });
+    if (next.length === 0) {
+      next = tracks.filter((t) => t.role === 'rhythm' || t.role === 'bass');
+    }
+    sectionTrackMap[section.id] = next;
+    for (const track of tracks) {
+      const on = next.some((t) => t.id === track.id);
+      if (on && !track.activeInSections.includes(section.id)) {
+        track.activeInSections.push(section.id);
+      }
+      if (!on) {
+        track.activeInSections = track.activeInSections.filter((id) => id !== section.id);
+      }
+    }
+  }
 }
 
 export function getActiveTracksForSection(plan: ArrangementPlan, sectionId: string): TrackConfig[] {

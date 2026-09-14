@@ -10,8 +10,8 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/Supsource/Melodex/backend/internal/billing"
-	"github.com/Supsource/Melodex/backend/internal/credits"
 	"github.com/Supsource/Melodex/backend/internal/store"
+	"github.com/Supsource/Melodex/backend/internal/usage"
 )
 
 const (
@@ -32,14 +32,14 @@ type RemoteResult struct {
 
 type Service struct {
 	db      store.Store
-	credits *credits.Service
+	usage   *usage.Service
 	billing *billing.Service
 	remote  Provider
 	now     func() time.Time
 }
 
-func New(db store.Store, creditsSvc *credits.Service, billingSvc *billing.Service, remote Provider) *Service {
-	return &Service{db: db, credits: creditsSvc, billing: billingSvc, remote: remote, now: time.Now}
+func New(db store.Store, usageSvc *usage.Service, billingSvc *billing.Service, remote Provider) *Service {
+	return &Service{db: db, usage: usageSvc, billing: billingSvc, remote: remote, now: time.Now}
 }
 
 type CreateInput struct {
@@ -49,6 +49,8 @@ type CreateInput struct {
 	RequestHash    string
 	ProjectID      *uuid.UUID
 	IdempotencyKey string
+	Prompt         string
+	TrackTypes     []string
 }
 
 type CreateResult struct {
@@ -57,9 +59,6 @@ type CreateResult struct {
 }
 
 func (s *Service) Create(ctx context.Context, in CreateInput) (CreateResult, error) {
-	if in.Kind == "" {
-		in.Kind = "create_song"
-	}
 	if in.Provider == "" {
 		in.Provider = "local"
 	}
@@ -81,20 +80,26 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (CreateResult, err
 	if err != nil {
 		return CreateResult{}, err
 	}
-	if !ent.Entitled {
-		return CreateResult{}, errNotEntitled
+
+	classified := usage.Classify(in.Prompt, usage.ProjectContext{TrackTypes: in.TrackTypes})
+	meter := classified.Meter
+	op := classified.Operation
+	if in.Kind == "" {
+		in.Kind = string(op)
 	}
 
 	job := store.GenerationJob{
 		ID:             uuid.New(),
 		UserID:         in.UserID,
 		ProjectID:      in.ProjectID,
-		Kind:           in.Kind,
+		Kind:           string(op),
 		Status:         StatusReserved,
 		Provider:       in.Provider,
 		CreditCost:     1,
 		IdempotencyKey: in.IdempotencyKey,
 		RequestHash:    in.RequestHash,
+		Meter:          string(meter),
+		OperationType:  string(op),
 	}
 
 	err = s.db.WithTx(ctx, func(ctx context.Context) error {
@@ -104,13 +109,14 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (CreateResult, err
 		if err := s.db.EnsureCreditAccount(ctx, in.UserID); err != nil {
 			return err
 		}
+		_ = ent
 		if err := s.db.InsertGeneration(ctx, job); err != nil {
 			if errors.Is(err, store.ErrConflict) && in.IdempotencyKey != "" {
 				return err
 			}
 			return err
 		}
-		return s.credits.Reserve(ctx, in.UserID, job.ID, "reserve:"+job.ID.String())
+		return s.usage.Reserve(ctx, in.UserID, job.ID, meter, "reserve:"+job.ID.String())
 	})
 	if err != nil {
 		if in.IdempotencyKey != "" {
@@ -166,6 +172,13 @@ func (s *Service) Get(ctx context.Context, userID, id uuid.UUID) (store.Generati
 	return job, nil
 }
 
+func jobMeter(job store.GenerationJob) usage.Meter {
+	if job.Meter == string(usage.MeterEdit) {
+		return usage.MeterEdit
+	}
+	return usage.MeterGeneration
+}
+
 func (s *Service) Complete(ctx context.Context, userID, id uuid.UUID) error {
 	return s.db.WithTx(ctx, func(ctx context.Context) error {
 		job, err := s.db.GetGeneration(ctx, id)
@@ -187,12 +200,14 @@ func (s *Service) Complete(ctx context.Context, userID, id uuid.UUID) error {
 		if err := s.db.UpdateGeneration(ctx, job); err != nil {
 			return err
 		}
-		if err := s.credits.Commit(ctx, userID, job.ID, "commit:"+job.ID.String()); err != nil {
+		meter := jobMeter(job)
+		if err := s.usage.Commit(ctx, userID, job.ID, meter, "commit:"+job.ID.String()); err != nil {
 			return err
 		}
+		kind := string(meter)
 		return s.db.InsertUsage(ctx, store.UsageEvent{
 			UserID:          userID,
-			Kind:            "ai_generate",
+			Kind:            kind,
 			Units:           1,
 			GenerationJobID: &job.ID,
 			Metadata:        json.RawMessage(`{"status":"completed"}`),
@@ -225,21 +240,7 @@ func (s *Service) Fail(ctx context.Context, userID, id uuid.UUID, errorCode stri
 		if err := s.db.UpdateGeneration(ctx, job); err != nil {
 			return err
 		}
-		if err := s.credits.Release(ctx, userID, job.ID, "release:"+job.ID.String()); err != nil {
-			return err
-		}
-		return s.db.InsertUsage(ctx, store.UsageEvent{
-			UserID:          userID,
-			Kind:            "ai_generate",
-			Units:           1,
-			GenerationJobID: &job.ID,
-			Metadata:        json.RawMessage(`{"status":"failed"}`),
-		})
+		meter := jobMeter(job)
+		return s.usage.Release(ctx, userID, job.ID, meter, "release:"+job.ID.String())
 	})
-}
-
-var errNotEntitled = errors.New("not entitled")
-
-func NotEntitled(err error) bool {
-	return errors.Is(err, errNotEntitled)
 }

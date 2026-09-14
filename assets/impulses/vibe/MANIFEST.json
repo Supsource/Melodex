@@ -1,0 +1,35 @@
+{
+  "license": "Original Melodex character IRs",
+  "items": [
+    {
+      "file": "lofi.wav",
+      "kind": "lofi",
+      "bytes": 28268,
+      "sha256_12": "920e4a7d1c18"
+    },
+    {
+      "file": "hiphop.wav",
+      "kind": "hiphop",
+      "bytes": 15920,
+      "sha256_12": "30bcb65c1d46"
+    },
+    {
+      "file": "pop.wav",
+      "kind": "pop",
+      "bytes": 21212,
+      "sha256_12": "6733c2cae1ae"
+    },
+    {
+      "file": "edm.wav",
+      "kind": "edm",
+      "bytes": 12396,
+      "sha256_12": "7c4a77c2a256"
+    },
+    {
+      "file": "cinematic.wav",
+      "kind": "cinematic",
+      "bytes": 35324,
+      "sha256_12": "3778b5cf0628"
+    }
+  ]
+}

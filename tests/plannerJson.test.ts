@@ -106,4 +106,54 @@ describe('planner JSON repair', () => {
       { type: 'ONLY_CHANGE_BARS' }
     ]);
   });
+
+  it('coerces replaceNotes notes from a JSON string instead of failing the union', () => {
+    const raw = `{
+      "explanation": "Swap jazz guitar for the attached clip.",
+      "intent": "replace guitar",
+      "scope": {},
+      "constraints": [],
+      "changes": [
+        {
+          "kind": "replaceNotes",
+          "trackId": "t-gtr",
+          "notes": "[{\\"pitch\\":64,\\"startTick\\":0,\\"durationTicks\\":120,\\"velocity\\":90}]"
+        }
+      ]
+    }`;
+    const parsed = proposalFromPlannerText(raw);
+    expect(parsed.proposal.changes[0]?.kind).toBe('replaceNotes');
+    expect(parsed.proposal.changes[0]?.notes).toEqual([
+      { pitch: 64, startTick: 0, durationTicks: 120, velocity: 90 }
+    ]);
+  });
+
+  it('drops non-json notes strings so attached-clip replace can fill them in', () => {
+    const raw = `{
+      "explanation": "Use the attached gallop.",
+      "intent": "replace guitar",
+      "scope": {},
+      "constraints": [],
+      "changes": [
+        { "kind": "replaceNotes", "trackId": "t-gtr", "notes": "Ambient Acoustic Gallop notes" }
+      ]
+    }`;
+    const parsed = proposalFromPlannerText(raw);
+    expect(parsed.proposal.changes[0]?.kind).toBe('replaceNotes');
+    expect(parsed.proposal.changes[0]?.notes).toBeUndefined();
+  });
+
+  it('returns a stub proposal instead of throwing on an unknown change kind', () => {
+    const raw = `{
+      "explanation": "Swap jazz guitar.",
+      "intent": "replace guitar",
+      "scope": {},
+      "constraints": [],
+      "changes": [{ "kind": "notARealKind", "trackId": "t-gtr" }]
+    }`;
+    expect(() => proposalFromPlannerText(raw)).not.toThrow();
+    const parsed = proposalFromPlannerText(raw);
+    expect(parsed.proposal.changes).toEqual([]);
+    expect(parsed.proposal.explanation).toContain('attached');
+  });
 });

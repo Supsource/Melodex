@@ -9,6 +9,7 @@ import { InstrumentPicker } from '@/components/tracks/InstrumentPicker';
 import { useAppStore } from '@/hooks/useAppStore';
 import { useLibraryStore } from '@/hooks/useLibraryStore';
 import { useTimelineStore } from '@/hooks/useTimelineStore';
+import { clearArrangementSelection, dismissExclusiveArrangementHighlight } from '@/lib/arrangementShortcuts';
 import { RULER_HEIGHT_PX, TRACK_ROW_HEIGHT_PX } from '@/components/timeline/timelineMath';
 
 type SidebarTab = 'tracks' | 'groups';
@@ -303,6 +304,11 @@ export function TrackSidebar({
                   track={track}
                   selected={selectedTrack?.id === track.id}
                   onSelect={() => {
+                    if (selectedTrack?.id === track.id) {
+                      clearArrangementSelection();
+                      return;
+                    }
+                    dismissExclusiveArrangementHighlight();
                     clearClipSelection();
                     setSelectedTrack(track.id);
                     const clips = getTrackClips(track);

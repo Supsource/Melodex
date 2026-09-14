@@ -31,6 +31,8 @@ export interface ProductionPlanTrack {
   readonly presence?: string;
   readonly target?: string;
   readonly instrumentHint?: string;
+  readonly role?: string;
+  readonly activeIn?: readonly ProductionPlanSectionKind[];
 }
 
 export interface ProductionPlanExpressive {
@@ -60,7 +62,7 @@ export interface ProductionPlan {
   readonly mood: string;
   readonly tempoBpm: number;
   readonly key: string;
-  /** Short idea length for PFM (typically 4–8). Full structure still carried. */
+  /** Requested idea length in bars, clamped to PRODUCTION_PLAN_MAX_BARS. Full structure still carried. */
   readonly bars?: number;
   /** Energy in [0, 1]. */
   readonly energy?: number;

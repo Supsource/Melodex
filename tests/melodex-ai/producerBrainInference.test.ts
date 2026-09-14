@@ -330,6 +330,7 @@ describe('Producer Brain live sidecar (PFM → CorpusDocument → MusicProject)'
 
       // Orchestration layer must also accept this as PFM (not fallback)
       const orch = await generateFromProductionPlan(plan, {
+        allowTansen: true,
         checkpoint,
         generate: async () => ({
           success: true,

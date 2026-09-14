@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "impulses": [
+    {
+      "file": "room_small.wav",
+      "label": "Small Studio Room",
+      "kind": "room",
+      "url": "https://www.openair.hull.ac.uk/AuralizationData/InsideBrainWaveIR/BrainWave/BrainWave_stereo.wav",
+      "license": "CC BY 4.0 (OpenAIR)",
+      "attribution": "OpenAIR Library — University of Hull",
+      "bytes": 97068,
+      "sha256_12": "7ad1970069d8"
+    },
+    {
+      "file": "plate_studio.wav",
+      "label": "Studio Plate",
+      "kind": "plate",
+      "url": "https://www.openair.hull.ac.uk/AuralizationData/StNicolaesChurch/B-Format/StNicolaesChurch.wav",
+      "license": "CC BY 4.0 (OpenAIR)",
+      "attribution": "OpenAIR Library — University of Hull",
+      "bytes": 247004,
+      "sha256_12": "dd941f87c3e5"
+    },
+    {
+      "file": "hall_large.wav",
+      "label": "Large Hall",
+      "kind": "hall",
+      "url": "https://www.openair.hull.ac.uk/AuralizationData/StPatricksChurch/Stereo/StPatricks_Stereo.wav",
+      "license": "CC BY 4.0 (OpenAIR)",
+      "attribution": "OpenAIR Library — University of Hull",
+      "bytes": 423404,
+      "sha256_12": "081d73fcccf8"
+    }
+  ]
+}

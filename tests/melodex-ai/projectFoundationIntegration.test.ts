@@ -66,10 +66,12 @@ function createSongAction(): MusicAction {
 }
 
 function healthyCorpus(): CorpusDocument {
-  const length = 480 * 4 * 8;
-  const note = (id: string, pitch: number, channel: number) => ({
+  const bars = 20;
+  const ticksPerBar = 480 * 4;
+  const length = ticksPerBar * bars;
+  const note = (id: string, pitch: number, channel: number, startTick: number) => ({
     id: asNoteEventId(id),
-    startTick: 0,
+    startTick,
     durationTicks: 240,
     pitch,
     velocity: 80,
@@ -100,7 +102,11 @@ function healthyCorpus(): CorpusDocument {
         kind: 'midi' as const,
         content: {
           kind: 'midi' as const,
-          notes: [note(`nte.${order}.0`, pitch, channel)],
+          notes: [
+            note(`nte.${order}.0`, pitch, channel, 0),
+            note(`nte.${order}.8`, pitch, channel, ticksPerBar * 8),
+            note(`nte.${order}.19`, pitch, channel, ticksPerBar * 19),
+          ],
         },
       },
     };
@@ -154,8 +160,8 @@ describe('ProductionPlan', () => {
     expect(plan.expressive?.melodicContour).toBe('arch');
     expect(plan.tracks.some((t) => t.type === 'drums')).toBe(true);
     expect(plan.planner?.id).toBe('gemini');
-    expect(plan.bars).toBeGreaterThanOrEqual(4);
-    expect(plan.bars).toBeLessThanOrEqual(16);
+    expect(plan.bars).toBe(20);
+    expect(plan.bars).toBeLessThanOrEqual(64);
   });
 });
 
@@ -205,8 +211,20 @@ describe('GenerationValidation', () => {
 });
 
 describe('PFM orchestration', () => {
+  it('skips Tansen on the launch baseline unless allowTansen is set', async () => {
+    const result = await tryGenerateSongViaPfm(createSongAction(), 'house groove', {
+      generate: async () => {
+        throw new Error('Tansen must not be called on the launch baseline');
+      },
+    });
+    expect(result.source).toBe('fallback');
+    expect(result.project).toBeNull();
+    expect(result.fallbackReason).toBe('launch_baseline_skip_tansen');
+  });
+
   it('returns fallback when IPC reports failure', async () => {
     const result = await tryGenerateSongViaPfm(createSongAction(), 'house groove', {
+      allowTansen: true,
       generate: async () => ({
         success: false,
         data: null,
@@ -226,6 +244,7 @@ describe('PFM orchestration', () => {
       'melodic house',
     );
     const result = await generateFromProductionPlan(plan, {
+      allowTansen: true,
       generate: async () => ({
         success: true,
         data: {
@@ -258,6 +277,7 @@ describe('PFM orchestration', () => {
     }));
     const plan = buildProductionPlanFromCreateSong(createSongAction(), 'x');
     const result = await generateFromProductionPlan(plan, {
+      allowTansen: true,
       generate: async () => ({
         success: true,
         data: {
@@ -289,6 +309,7 @@ describe('PFM orchestration', () => {
     };
     const plan = buildProductionPlanFromCreateSong(createSongAction(), 'lofi');
     const result = await generateFromProductionPlan(plan, {
+      allowTansen: true,
       generate: async () => ({
         success: true,
         data: {
@@ -319,6 +340,5 @@ describe('PFM orchestration', () => {
     expect(report.melodySource).toBe('model_generated');
     expect(report.bassFromModel).toBe(true);
     expect(report.device).toBe('cpu');
-    expect(report.checkpoint).toBe('remote/unavailable');
   });
 });

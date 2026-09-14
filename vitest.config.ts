@@ -10,7 +10,8 @@ export default defineConfig({
     alias: {
       '@': path.resolve(root, './src/renderer'),
       '@common': path.resolve(root, './src/common'),
-      '@services': path.resolve(root, './src/services')
+      '@services': path.resolve(root, './src/services'),
+      'bundled-worklet.js': path.resolve(root, './tests/stubs/bundled-worklet.js')
     }
   },
   test: {

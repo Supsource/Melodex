@@ -3,170 +3,191 @@ import { Check } from "lucide-react";
 
 import { PageHero } from "@/components/landing/page-hero";
 import { StoreGhost, StorePill } from "@/components/landing/store";
+import {
+  PLAN_CATALOG,
+  PLAN_IDS,
+  formatTrackCap,
+  type PlanId,
+} from "@/lib/billing/plans";
 import { cn } from "@/lib/utils";
 
-const tiers = [
-  {
-    name: "Hobby",
+const TIER_COPY: Record<
+  PlanId,
+  { blurb: string; cta: string; href: string; featured: boolean; extras: string[] }
+> = {
+  free: {
+    blurb: "The full studio, with enough AI to try it for real.",
+    cta: "Get the studio",
+    href: "/download",
+    featured: false,
+    extras: ["UTC calendar month, no rollover", "WAV & MIDI export", "Commercial use"],
+  },
+  hobby: {
     blurb: "For trying things out and finishing your first few tracks.",
-    price: 15,
     cta: "Start with Hobby",
+    href: "/login?next=/app/pricing",
     featured: false,
-    features: [
-      "50 AI generations / month",
-      "100 AI edits / month",
-      "8 tracks per project",
-      "500+ instruments",
-      "500+ MIDI samples",
-      "250+ audio samples",
-      "100+ templates",
-      "Full AI composition & editing",
-      "Editable multitrack projects",
-      "MIDI export",
-      "WAV export",
-      "Commercial use",
-    ],
+    extras: ["Full instrument & sample library", "WAV & MIDI export", "Commercial use"],
   },
-  {
-    name: "Creator",
+  creator: {
     blurb: "For people finishing music most weeks and sharing it.",
-    price: 35,
     cta: "Upgrade to Creator",
+    href: "/login?next=/app/pricing",
     featured: true,
-    features: [
-      "Everything in Hobby, plus:",
-      "250 AI generations / month",
-      "500 AI edits / month",
-      "Unlimited tracks",
-      "Unlimited projects",
-      "Full instrument & sample library",
-      "Stems export",
-      "Advanced AI arrangement & mixing",
-      "Priority generation",
-      "Priority support",
-    ],
+    extras: ["Stems export", "Priority generation", "Priority support"],
   },
-  {
-    name: "Label",
-    blurb: "For pros and small teams with a lot of output.",
-    price: 80,
+  label: {
+    blurb: "For pros with a lot of output.",
     cta: "Go Label",
+    href: "/login?next=/app/pricing",
     featured: false,
-    features: [
-      "Everything in Creator, plus:",
-      "1,000 AI generations / month",
-      "2,000 AI edits / month",
-      "Unlimited projects & tracks",
-      "Unlimited cloud project storage",
-      "5 collaboration seats",
-      "Advanced export & mastering",
-      "Dedicated support",
-      "Early access to new models & features",
-    ],
+    extras: ["Advanced export & mastering", "Dedicated support", "Early access to new models"],
   },
-];
+};
+
+function tierFeatures(planId: PlanId): string[] {
+  const plan = PLAN_CATALOG[planId];
+  return [
+    `${plan.generationLimit.toLocaleString("en-US")} AI generations / month`,
+    `${plan.editLimit.toLocaleString("en-US")} AI edits / month`,
+    formatTrackCap(plan.maxTracks),
+    "Full DAW forever",
+    "Unlimited projects",
+    ...TIER_COPY[planId].extras,
+  ];
+}
 
 export function PricingSection() {
   return (
     <>
-      <PageHero
-        kicker="Pricing"
-        title="One studio. Three ways to pay."
-        description="You get Melodex Studio on every plan. The difference is how much you generate, how much you edit, and what you take out."
-        actions={
-          <>
-            <StorePill href="/login?next=/app/pricing">Get started</StorePill>
-            <StoreGhost href="/product">See the studio</StoreGhost>
-          </>
-        }
-      />
+      <section className="bg-black px-6 pb-10 pt-32 text-center md:px-10 md:pb-12 md:pt-40">
+        <div className="mx-auto max-w-[720px]">
+          <p className="text-[14px] font-medium tracking-[-0.14px] text-white/55">
+            Pricing
+          </p>
+          <h1
+            className="mt-3 font-medium tracking-tight text-white"
+            style={{
+              fontSize: "clamp(2.5rem, 7vw, 4rem)",
+              lineHeight: 1.16,
+            }}
+          >
+            Full DAW. Free forever. Pay only for AI.
+          </h1>
+          <p className="mx-auto mt-5 max-w-lg text-[18px] leading-[1.44] text-white/70">
+            Melodex Studio is always yours. Generations and edits are separate
+            monthly meters. Unused usage does not roll over.
+          </p>
+          <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
+            <StorePill href="/login?next=/app/pricing" onDark>
+              Get started
+            </StorePill>
+            <StoreGhost href="/product" onDark>
+              See the studio
+            </StoreGhost>
+          </div>
+        </div>
+      </section>
 
-      <section className="bg-mdx-canvas px-5 pb-16 md:px-6 md:pb-24">
-        <div className="mx-auto grid w-full max-w-[1120px] grid-cols-1 items-stretch gap-3 lg:grid-cols-3">
-          {tiers.map((tier) => (
-            <div
-              key={tier.name}
-              id={tier.name.toLowerCase()}
-              className={cn(
-                "relative flex scroll-mt-28 flex-col rounded-[4px] p-6 md:p-7",
-                tier.featured
-                  ? "bg-mdx-ink text-mdx-canvas"
-                  : "bg-mdx-surface text-mdx-ink"
-              )}
-            >
-              <p
+      <section className="bg-[#f1f4f7] px-6 py-16 md:px-10 md:py-24">
+        <div className="mx-auto grid w-full max-w-[1440px] grid-cols-1 items-stretch gap-6 md:grid-cols-2 xl:grid-cols-4">
+          {PLAN_IDS.map((planId) => {
+            const plan = PLAN_CATALOG[planId];
+            const copy = TIER_COPY[planId];
+            return (
+              <div
+                key={plan.id}
+                id={plan.id}
                 className={cn(
-                  "text-[12px] font-bold",
-                  tier.featured ? "text-mdx-canvas/55" : "text-mdx-muted"
+                  "relative flex scroll-mt-28 flex-col rounded-[24px] p-8 md:p-10",
+                  copy.featured
+                    ? "bg-black text-white shadow-[0_24px_60px_rgba(0,0,0,0.28)]"
+                    : "bg-white text-[#1c2b33]"
                 )}
               >
-                {tier.featured ? "Most popular" : "Plan"}
-              </p>
-
-              <h2
-                className="mdx-display mt-3"
-                style={{ fontSize: "clamp(1.6rem, 2vw, 2rem)", lineHeight: 1.2 }}
-              >
-                {tier.name}
-              </h2>
-
-              <p
-                className={cn(
-                  "mt-3 text-[13px] leading-relaxed",
-                  tier.featured ? "text-mdx-canvas/65" : "text-mdx-muted"
+                {copy.featured ? (
+                  <p className="text-[14px] font-medium tracking-[-0.14px] text-[#b28735]">
+                    Most popular
+                  </p>
+                ) : (
+                  <p className="text-[14px] font-medium tracking-[-0.14px] text-[#5d6c7b]">
+                    Plan
+                  </p>
                 )}
-              >
-                {tier.blurb}
-              </p>
 
-              <div className="mt-7 flex items-baseline gap-1.5">
-                <span className="text-[32px] tracking-[-0.04em]">
-                  ${tier.price}
-                </span>
-                <span
+                <h2
                   className={cn(
-                    "text-[13px]",
-                    tier.featured ? "text-mdx-canvas/55" : "text-mdx-muted"
+                    "mt-3 font-medium tracking-tight",
+                    copy.featured ? "text-white" : "text-[#1c2b33]"
+                  )}
+                  style={{ fontSize: "clamp(1.75rem, 2.2vw, 2.25rem)", lineHeight: 1.2 }}
+                >
+                  {plan.label}
+                </h2>
+
+                <p
+                  className={cn(
+                    "mt-3 text-[14px] leading-relaxed",
+                    copy.featured ? "text-white/65" : "text-[#5d6c7b]"
                   )}
                 >
-                  / mo
-                </span>
+                  {copy.blurb}
+                </p>
+
+                <div className="mt-8 flex items-baseline gap-1.5">
+                  <span
+                    className={cn(
+                      "text-4xl font-medium tracking-tight",
+                      copy.featured ? "text-white" : "text-[#1c2b33]"
+                    )}
+                  >
+                    ${plan.priceUsd}
+                  </span>
+                  <span
+                    className={cn(
+                      "text-sm font-medium",
+                      copy.featured ? "text-white/55" : "text-[#5d6c7b]"
+                    )}
+                  >
+                    / mo
+                  </span>
+                </div>
+
+                <Link
+                  href={copy.href}
+                  className={cn(
+                    "mt-8 inline-flex h-11 w-full items-center justify-center rounded-full text-[14px] tracking-[-0.14px]",
+                    copy.featured
+                      ? "bg-[#b28735] text-white hover:bg-[#946b24]"
+                      : "border-2 border-[rgba(10,19,23,0.12)] text-[#1c2b33] hover:bg-[#1c2b33] hover:text-white"
+                  )}
+                >
+                  {copy.cta}
+                </Link>
+
+                <div
+                  className={cn(
+                    "my-8 h-px w-full",
+                    copy.featured ? "bg-white/15" : "bg-[#dee3e9]"
+                  )}
+                />
+
+                <ul
+                  className={cn(
+                    "flex flex-col gap-3 text-[14px]",
+                    copy.featured ? "text-white/70" : "text-[#5d6c7b]"
+                  )}
+                >
+                  {tierFeatures(planId).map((feature) => (
+                    <li key={feature} className="flex items-start gap-3">
+                      <Check className="mt-0.5 h-4 w-4 shrink-0 text-[#b28735]" />
+                      <span className="leading-snug">{feature}</span>
+                    </li>
+                  ))}
+                </ul>
               </div>
-
-              <Link
-                href="/login?next=/app/pricing"
-                className={cn(
-                  "mt-6 inline-flex h-8 w-full items-center justify-center rounded-full text-[13px]",
-                  tier.featured
-                    ? "bg-mdx-canvas text-mdx-ink hover:opacity-80"
-                    : "bg-mdx-ink text-mdx-canvas hover:opacity-80"
-                )}
-              >
-                {tier.cta}
-              </Link>
-
-              <div
-                className={cn(
-                  "my-6 h-px w-full",
-                  tier.featured ? "bg-white/15" : "bg-mdx-hairline"
-                )}
-              />
-
-              <ul
-                className={cn(
-                  "flex flex-col gap-2.5 text-[13px]",
-                  tier.featured ? "text-mdx-canvas/70" : "text-mdx-muted"
-                )}
-              >
-                {tier.features.map((feature) => (
-                  <li key={feature} className="flex items-start gap-2.5">
-                    <Check className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                    <span className="leading-snug">{feature}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ))}
+            );
+          })}
         </div>
       </section>
     </>

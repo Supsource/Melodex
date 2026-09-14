@@ -10,6 +10,7 @@ import { registryInstrumentIdForGmProgram } from '../composition/instrumentSelec
 import type { RoutedAiCommand } from './aiCommandRouter';
 import { resolveGmProgramFromInstrumentName } from './aiCommandRouter';
 import { executeAIPlan } from './aiPlan';
+import { inferSectionTypeFromPrompt } from '../music-ops/scope';
 import { generateProjectMidi } from './midiGenerator';
 
 export type LocalCommandRunResult = {
@@ -271,8 +272,11 @@ export async function runLocalAiCommand(
           ? registryInstrumentIdForGmProgram(gm, cmd.trackType)
           : defaultInstrumentForTrackType(cmd.trackType);
 
-      const verse = next.arrangement.find((s) => s.type === 'verse') ?? next.arrangement[0];
-      const section: ArrangementSection = verse?.type ?? 'verse';
+      const requested = inferSectionTypeFromPrompt(userPrompt, next);
+      const matched = requested
+        ? next.arrangement.find((section) => section.type === requested)
+        : undefined;
+      const section: ArrangementSection = matched?.type ?? next.arrangement[0]?.type ?? 'verse';
 
       const exec = executeAIPlan(
         next,

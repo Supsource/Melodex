@@ -6,6 +6,7 @@ import { Midi } from '@tonejs/midi';
 import { getTrackClips } from '../common/tracks';
 import { resolveClipNotes } from '../common/patterns';
 import { PPQ, type Clip, type MusicProject, type Track } from '../common/types';
+import { logLaunchExport } from './launchGenerationBaseline';
 
 export interface MidiExportResult {
   files: string[];
@@ -146,6 +147,20 @@ export async function exportProjectMidi(
     await writeFile(combinedPath, Buffer.from(combined.toArray()));
     files.push(combinedPath);
   }
+
+  const noteCount = midiTracks.reduce(
+    (sum, track) =>
+      sum +
+      getTrackClips(track).reduce((clipSum, clip) => {
+        if (clip.kind === 'audio' || clip.muted) return clipSum;
+        return clipSum + resolveClipNotes(clip, project).length;
+      }, 0),
+    0
+  );
+  const beatsPerBar = beatsPerBarFromTimeSignature(project.timeSignature);
+  const durationSeconds =
+    ((project.durationBars ?? 0) * beatsPerBar * 60) / Math.max(1, project.bpm);
+  logLaunchExport(files, noteCount, durationSeconds);
 
   return { files };
 }

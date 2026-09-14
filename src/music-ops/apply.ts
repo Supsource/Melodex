@@ -1,8 +1,9 @@
+import { applyTrackInstrumentSelection, isAudioInstrumentId } from '../common/audio';
 import { getClipLength, getClipStartBar } from '../common/project';
 import { getTrackClips, setTrackClips } from '../common/tracks';
 import { resolveClipNotes } from '../common/patterns';
 import type { ArrangementSection, Clip, MidiNoteEvent, MusicProject, Track } from '../common/types';
-import { barsToTicks } from '../common/clips';
+import { barsToTicks, syncClipFields } from '../common/clips';
 import { cloneProject, isCounterMelodyTrack, noteAbsStartBar, noteInBarRange, resolvedTrackRole } from './notes';
 import { generateDensityEchoes, generateScopedPattern } from './scopedGenerate';
 import type { BarRange, HarmonyIntent, MusicalMutation } from './types';
@@ -234,8 +235,14 @@ function applyOne(project: MusicProject, mutation: MusicalMutation): MusicProjec
           if (track.id !== mutation.trackId) {
             return track;
           }
-          const next: Track = { ...track };
           const instrumentId = mutation.instrumentId;
+          if (typeof instrumentId === 'string' && isAudioInstrumentId(instrumentId)) {
+            const selected = applyTrackInstrumentSelection(track, instrumentId);
+            return typeof mutation.gmProgram === 'number'
+              ? { ...selected, gmProgram: mutation.gmProgram }
+              : selected;
+          }
+          const next: Track = { ...track };
           if (typeof instrumentId === 'string' && instrumentId.length > 0) {
             next.instrumentId = instrumentId as NonNullable<Track['instrumentId']>;
           }
@@ -258,9 +265,91 @@ function applyOne(project: MusicProject, mutation: MusicalMutation): MusicProjec
       return { ...project, key: mutation.key, updatedAt: new Date().toISOString() };
     case 'generatePattern':
       return applyGeneratePattern(project, mutation);
+    case 'resizeClip':
+      return applyResizeClip(project, mutation);
     default:
       return project;
   }
+}
+
+function tileNotesToLength(
+  notes: MidiNoteEvent[],
+  oldLengthBars: number,
+  newLengthBars: number
+): MidiNoteEvent[] {
+  const periodTicks = Math.max(1, barsToTicks(Math.max(1 / 1920, oldLengthBars)));
+  const newLengthTicks = barsToTicks(newLengthBars);
+  if (newLengthBars <= oldLengthBars + 1e-6) {
+    return notes.filter((note) => note.startTick < newLengthTicks);
+  }
+  const tiled: MidiNoteEvent[] = [];
+  let copy = 0;
+  while (copy * periodTicks < newLengthTicks) {
+    for (const note of notes) {
+      const startTick = note.startTick + copy * periodTicks;
+      if (startTick >= newLengthTicks) {
+        continue;
+      }
+      const durationTicks = Math.max(1, Math.min(note.durationTicks, newLengthTicks - startTick));
+      tiled.push({
+        ...note,
+        id: copy === 0 ? note.id : `${note.id}-t${copy}`,
+        startTick,
+        durationTicks
+      });
+    }
+    copy += 1;
+  }
+  return tiled;
+}
+
+function applyResizeClip(
+  project: MusicProject,
+  mutation: Extract<MusicalMutation, { type: 'resizeClip' }>
+): MusicProject {
+  const track = project.tracks.find((entry) => entry.id === mutation.trackId);
+  if (!track) {
+    return project;
+  }
+  const clips = [...getTrackClips(track)].sort((left, right) => getClipStartBar(left) - getClipStartBar(right));
+  const idx = mutation.clipId
+    ? clips.findIndex((clip) => clip.id === mutation.clipId)
+    : clips.findIndex((clip) => {
+      const start = getClipStartBar(clip);
+      const end = start + getClipLength(clip);
+      return start < mutation.barRange.endBar && end > mutation.barRange.startBar;
+    });
+  const hostIndex = idx >= 0 ? idx : 0;
+  const host = clips[hostIndex];
+  if (!host) {
+    return project;
+  }
+  const prev = clips[hostIndex - 1];
+  const next = clips[hostIndex + 1];
+  const minStart = prev ? getClipStartBar(prev) + getClipLength(prev) : 1;
+  const maxEnd = next ? getClipStartBar(next) : mutation.barRange.endBar;
+  const startBar = Math.max(minStart, Math.min(mutation.barRange.startBar, maxEnd - 1 / 1920));
+  const endBar = Math.max(startBar + 1 / 1920, Math.min(mutation.barRange.endBar, maxEnd));
+  const nextLength = endBar - startBar;
+  const oldLength = Math.max(1 / 1920, getClipLength(host));
+  const sourceNotes = resolveClipNotes(host, project);
+  const notes = tileNotesToLength(sourceNotes, oldLength, nextLength);
+  const resized = syncClipFields({
+    ...clipWithInlineNotes(host, notes),
+    startBar,
+    length: nextLength,
+    section: sectionAtBar(project, startBar).type,
+    ...(sectionAtBar(project, startBar).id ? { sectionId: sectionAtBar(project, startBar).id } : {})
+  });
+  const nextTrack = setTrackClips(
+    track,
+    clips.map((clip, index) => (index === hostIndex ? resized : clip))
+  );
+  return {
+    ...project,
+    tracks: project.tracks.map((entry) => (entry.id === mutation.trackId ? nextTrack : entry)),
+    updatedAt: new Date().toISOString()
+  };
 }
 
 function hashTickOffset(id: string, maxTicks: number): number {

@@ -35,7 +35,7 @@ const DEFAULT_TRACK_INSTRUMENTS: Partial<Record<TrackType, InstrumentId>> = {
   electric_guitar: 'guitar_electric',
   vocals: 'femaleChoir',
   ambient: 'ambientPad',
-  fx: 'fx_riser',
+  fx: 'fx_pad',
   riser: 'riser',
   impact: 'impactBoom',
   noise: 'fx_noise',
@@ -62,15 +62,48 @@ export function getAudioInstrumentDefinition(instrumentId: string) {
   return getInstrumentDefinition(instrumentId);
 }
 
+const DRUM_TRACK_TYPES = new Set<TrackType>(['drums', 'kick', 'snare', 'hihat', 'clap', 'percussion']);
+
+function isDrumTrackType(type: TrackType): boolean {
+  return DRUM_TRACK_TYPES.has(type);
+}
+
+/** Lofi sampled kit ids keep `sampled:kit_lofi`. Acoustic/rock/GM kits must not. */
+export function sampledRendererIdForInstrument(instrumentId: string): string | undefined {
+  const compact = instrumentId.toLowerCase().replace(/[^a-z0-9]/g, '');
+  if (
+    compact.includes('dusty')
+    || compact === 'vinylkit'
+    || compact.includes('lofibreak')
+    || compact === 'drumlofi'
+    || compact === 'kitlofi'
+  ) {
+    return 'sampled:kit_lofi';
+  }
+  return undefined;
+}
+
 export function applyTrackInstrumentSelection(track: Track, instrumentId: InstrumentId): Track {
   const definition = getInstrumentDefinition(instrumentId);
   const { gmProgram: _previousProgram, ...rest } = track;
 
-  return {
+  const next: Track = {
     ...rest,
     instrumentId,
     ...(definition && !definition.isPercussion ? { gmProgram: definition.programNumber } : {})
   };
+
+  const drumSwap =
+    isDrumTrackType(track.type)
+    || definition?.isPercussion === true
+    || definition?.category === 'drums';
+  if (!drumSwap) {
+    return next;
+  }
+
+  const { rendererId: _rendererId, ...withoutRenderer } = next;
+  const sampled = sampledRendererIdForInstrument(instrumentId);
+  return sampled ? { ...withoutRenderer, rendererId: sampled } : withoutRenderer;
 }
 
 /**

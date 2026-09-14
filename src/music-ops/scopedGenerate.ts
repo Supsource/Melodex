@@ -2,8 +2,10 @@ import { barsToTicks, ticksToBars } from '../common/clips';
 import { DEFAULT_DRUM_LANE_MIDIS } from '../common/midiViewLayout';
 import type { MidiNoteEvent, MusicProject, Track, TrackType } from '../common/types';
 import { PPQ } from '../common/types';
-import { chordTonesAtBar } from './harmonyAtBar';
-import type { MusicalMutation, PatternSubdivision } from './types';
+import { generateBassLine } from '../core-music/generator/BassLine';
+import { chordTonesAtBar, sectionHarmonyPlanForRange } from './harmonyAtBar';
+import { isBassTrackType } from './notes';
+import type { BarRange, MusicalMutation, PatternSubdivision } from './types';
 
 /**
  * Deterministic in-scope MIDI fill. Never regenerates a whole project.
@@ -55,6 +57,83 @@ function isDrumKitTrackType(type: TrackType | undefined): boolean {
     || type === 'snare'
     || type === 'hihat'
     || type === 'clap';
+}
+
+export function bassPatternSeed(projectId: string, trackId: string, range: BarRange): string {
+  return `${projectId}:bass:${trackId}:${range.startBar}-${range.endBar}`;
+}
+
+export function bassEnergyForMutation(
+  mutation: Extract<MusicalMutation, { type: 'generatePattern' }>
+): number {
+  if (mutation.subdivision === '16th') {
+    return 0.72;
+  }
+  if (mutation.subdivision === 'quarter') {
+    return 0.32;
+  }
+  return 0.55;
+}
+
+export function bassGenreFromProject(project: MusicProject): string {
+  const style = project.metadata?.style;
+  return typeof style === 'string' && style.length > 0 ? style : 'lofi';
+}
+
+export function bassMoodFromProject(project: MusicProject): string {
+  const mood = project.metadata?.mood;
+  return typeof mood === 'string' && mood.length > 0 ? mood : 'chill';
+}
+
+export function bassIntentFromProject(project: MusicProject): { genre: string; mood: string } {
+  return { genre: bassGenreFromProject(project), mood: bassMoodFromProject(project) };
+}
+
+export function phraseNotesToClipEvents(
+  phrases: Array<{ pitch: number; startBeat: number; duration: number; velocity: number }>,
+  clipStartBar: number,
+  rangeStartBar: number,
+  beats: number,
+  ticksPerBeat: number
+): MidiNoteEvent[] {
+  const clipStart0 = clipStartBar - 1;
+  const beatOffset = (rangeStartBar - clipStartBar) * beats;
+  return phrases.map((phrase, index) => {
+    const startTick = Math.max(0, Math.round((beatOffset + phrase.startBeat) * ticksPerBeat));
+    const durationTicks = Math.max(1, Math.round(phrase.duration * ticksPerBeat));
+    return {
+      id: `b${rangeStartBar}_${index}`.slice(0, 16),
+      pitch: phrase.pitch,
+      startTick,
+      durationTicks,
+      velocity: Math.max(1, Math.min(127, Math.round(phrase.velocity * 127))),
+      channel: 0,
+      time: clipStart0 + ticksToBars(startTick),
+      duration: ticksToBars(durationTicks)
+    };
+  });
+}
+
+function generateBassGroove(
+  project: MusicProject,
+  mutation: Extract<MusicalMutation, { type: 'generatePattern' }>,
+  clipStartBar: number,
+  beats: number,
+  ticksPerBeat: number
+): MidiNoteEvent[] {
+  const bars = Math.max(0, mutation.barRange.endBar - mutation.barRange.startBar);
+  if (bars === 0) {
+    return [];
+  }
+  const harmonicPlan = sectionHarmonyPlanForRange(project, mutation.barRange);
+  const phrases = generateBassLine(
+    bars,
+    bassEnergyForMutation(mutation),
+    harmonicPlan,
+    bassIntentFromProject(project),
+    bassPatternSeed(project.id, mutation.trackId, mutation.barRange)
+  );
+  return phraseNotesToClipEvents(phrases, clipStartBar, mutation.barRange.startBar, beats, ticksPerBeat);
 }
 
 function pushKitHit(
@@ -149,6 +228,9 @@ export function generateScopedPattern(
   const ticksPerBeat = Math.max(1, Math.round(ticksPerBar / beats));
   if (isDrumKitTrackType(host?.type) || isDrumKitTrackType(mutation.createTrack?.trackType)) {
     return generateDrumGroove(mutation, clipStartBar, beats, ticksPerBeat);
+  }
+  if (isBassTrackType(host?.type) || isBassTrackType(mutation.createTrack?.trackType)) {
+    return generateBassGroove(project, mutation, clipStartBar, beats, ticksPerBeat);
   }
   const divisor = divisorFor(mutation.subdivision);
   const stepTicks = Math.max(1, Math.round(ticksPerBeat / divisor));

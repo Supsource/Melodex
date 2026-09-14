@@ -113,19 +113,63 @@ export function midiChannelForTrackType(type: TrackType): number {
   return ['drums', 'kick', 'snare', 'hihat', 'clap', 'percussion'].includes(type) ? 9 : 0;
 }
 
+/** 16-char note ids. Prefix-slicing generated tokens (`353245:drums-ai-…`) collides hundreds of notes. */
+export function makeUniqueNoteId(
+  note: Pick<MidiNoteEvent, 'id' | 'startTick' | 'pitch'> & { midi?: number },
+  index: number,
+  used: Set<string>
+): string {
+  const seed = `${note.id ?? ''}:${note.startTick}:${note.pitch ?? note.midi}:${index}`;
+  let hash = 2166136261;
+  for (let i = 0; i < seed.length; i++) {
+    hash ^= seed.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  let n = 0;
+  let id = `n${(hash >>> 0).toString(36)}${index.toString(36)}`.slice(0, 16);
+  while (used.has(id)) {
+    n += 1;
+    id = `n${((hash + n) >>> 0).toString(36)}${n.toString(36)}`.slice(0, 16);
+  }
+  return id;
+}
+
+export function uniquifyNoteIds(notes: MidiNoteEvent[]): MidiNoteEvent[] {
+  const used = new Set<string>();
+  let changed = false;
+  const out = notes.map((note, index) => {
+    if (note.id && !used.has(note.id)) {
+      used.add(note.id);
+      return note;
+    }
+    changed = true;
+    const id = makeUniqueNoteId(note, index, used);
+    used.add(id);
+    return { ...note, id };
+  });
+  return changed ? out : notes;
+}
+
 export function genNotesToClipTickNotes(notes: MidiGenNote[], clipStartBar: number, channel: number): MidiNoteEvent[] {
   const t0 = clipStartBar - 1;
-  return notes.map((n) => ({
-    id: n.id.slice(0, 16),
-    midi: Math.max(0, Math.min(127, Math.round(n.midi))),
-    pitch: Math.max(0, Math.min(127, Math.round(n.midi))),
-    startTick: Math.max(0, barsToTicks(n.time - t0)),
-    durationTicks: Math.max(1, barsToTicks(n.duration)),
-    time: n.time,
-    duration: n.duration,
-    velocity: Math.max(1, Math.min(127, Math.round(n.velocity * 127))),
-    channel
-  }));
+  const used = new Set<string>();
+  return notes.map((n, i) => {
+    const startTick = Math.max(0, barsToTicks(n.time - t0));
+    const id = makeUniqueNoteId({ id: n.id, startTick, pitch: n.midi }, i, used);
+    used.add(id);
+    return {
+      id,
+      midi: Math.max(0, Math.min(127, Math.round(n.midi))),
+      pitch: Math.max(0, Math.min(127, Math.round(n.midi))),
+      startTick,
+      durationTicks: Math.max(1, barsToTicks(n.duration)),
+      time: n.time,
+      duration: n.duration,
+      velocity: Math.max(1, Math.min(127, Math.round(n.velocity * 127))),
+      channel,
+      ...(n.articulation && n.articulation !== 'normal' ? { articulation: n.articulation } : {})
+    };
+  });
 }
 
 const CLIP_TICK_EPS = 2;

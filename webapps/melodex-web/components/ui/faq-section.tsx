@@ -12,27 +12,27 @@ export const pricingFaqItems = [
   {
     question: "What counts as an AI generation vs an AI edit?",
     answer:
-      "A generation starts something new from a prompt, a track or a whole project. An edit changes what you already have, like swapping an instrument, reworking 4 bars, stretching a section, or remixing a stem. Generations cost more, edits cost less.",
+      "A generation starts something new: a song, a missing part, or a new pattern for a section. An edit changes what you already have. Each prompt you send uses one unit on one meter. The two meters are independent.",
   },
   {
-    question: "Can I use music made on Hobby commercially?",
+    question: "Can I use music made on Free or Hobby commercially?",
     answer:
-      "Yes. Every plan, Hobby included, covers commercial use for music you make in Melodex. Your WAV and MIDI exports are yours to release, sync, or sell, and the built-in sounds are cleared for that.",
+      "Yes. Every plan, Free included, covers commercial use for music you make in Melodex. Your WAV and MIDI exports are yours to release, sync, or sell, and the built-in sounds are cleared for that.",
   },
   {
     question: "What happens if I hit my monthly limit?",
     answer:
-      "Your music stays put and you can keep editing, arranging, and exporting. New AI generations and edits wait until the next cycle, or you can upgrade now and keep going.",
+      "The studio stays fully usable. If one meter is empty, the other still works. New usage on the empty meter waits until the next UTC month on Free, or the next paid period, unless you upgrade.",
   },
   {
     question: "Can I switch plans or cancel anytime?",
     answer:
-      "Yes. Change plans from inside the app whenever you like, it applies from your next billing period. If you cancel, your projects and exports stay, and you can come back later.",
+      "Yes. Upgrade now and you immediately get the paid period and that plan’s full generation and edit limits. If you cancel, paid meters stay until the period ends, then you return to Free (10 generations and 30 edits per UTC month). Projects and exports stay.",
   },
   {
     question: "Will I lose projects if I downgrade from Creator to Hobby?",
     answer:
-      "Nothing gets deleted. Your projects stay in the cloud. On Hobby the 8-tracks-per-project limit applies to new edits and generations, but bigger projects still open, play, and export.",
+      "Nothing gets deleted. Your projects stay. On Hobby the 15-tracks-per-project limit applies to adding tracks, but bigger projects still open, play, and export.",
   },
   {
     question: "What's in the full instrument & sample library?",
@@ -43,11 +43,6 @@ export const pricingFaqItems = [
     question: "Do I need Melodex Studio to keep my exports?",
     answer:
       "No. WAV, MIDI, and stems on Creator and Label are normal files you own for good. Open them in any DAW, share them, back them up. Your Melodex project stays editable whenever you return.",
-  },
-  {
-    question: "How do the 5 collaboration seats on Label work?",
-    answer:
-      "Invite up to 5 people into your workspace. You share cloud projects, work on the same timeline, and get direct support plus first dibs on new models and mastering tools.",
   },
 ];
 
@@ -90,7 +85,7 @@ export const homeFaqItems = [
   {
     question: "How do I get started?",
     answer:
-      "Download the app, poke around on Hobby, then move to Creator or Label when you want more generations, more tracks, and collaboration. Write to us and we will help you pick.",
+      "Download the studio, start on Free, then move to Hobby, Creator, or Label when you want more AI. Write to us and we will help you pick.",
   },
 ];
 
@@ -104,7 +99,7 @@ interface FAQProps {
 export function FAQ({
   heading = "Questions about",
   highlight = "pricing?",
-  description = "Choose the plan that fits how you create. Here are the questions creators ask most before picking Hobby, Creator, or Label.",
+  description = "Choose the plan that fits how you create. Here are the questions people ask most before picking Free, Hobby, Creator, or Label.",
   items = pricingFaqItems,
 }: FAQProps) {
   return (

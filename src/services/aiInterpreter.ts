@@ -1,8 +1,8 @@
-import Anthropic from '@anthropic-ai/sdk';
-import { existsSync, readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { z } from 'zod';
 
+import { completeChat } from '../ai/airouter/client';
+import { INTERPRETER_MAX_TOKENS, airouterNotConfiguredMessage, isAirouterConfigured, modelForProvider } from '../ai/airouter/config';
+import type { AirouterChatMessage } from '../ai/airouter/types';
 import type {
   AIResponse,
   AiPlannerProvider,
@@ -14,6 +14,8 @@ import type {
   TrackType
 } from '../common/types';
 import { isEditingPrompt, isExplicitNewSongPrompt } from '../musicEngine/actionValidator';
+import { isEmptyProjectCreateSongPrompt } from './createSongPrompt';
+import { hasValidCreateSongPlan, shouldRetryEmptyProjectCreateSongPlan } from './generationOutput';
 import { validateAndExpandMusicPlansActions } from './musicPlan';
 import {
   applyFollowUpIntent,
@@ -37,13 +39,6 @@ import {
   normalizeInstrumentActionParameters,
   resolveTrackReferenceFromParameters,
 } from '../musicEngine/trackReference';
-
-const GEMINI_MODELS = ['gemini-3.6-flash', 'gemini-3.5-flash-lite'] as const;
-const DEFAULT_OPENAI_MODELS = ['gpt-4o-mini', 'gpt-4o'] as const;
-const EXPERIENTIAL_OPENAI_MODELS = ['gpt-6-astra'] as const;
-const DEFAULT_OPENAI_BASE_URL = 'https://api.openai.com/v1';
-const EXPERIENTIAL_BASE_URL = 'https://api.experientiallabs.ai/v1';
-const ANTHROPIC_MODEL = 'claude-3-5-haiku-latest';
 
 const ACTION_SCHEMA = z.object({
   type: z.enum([
@@ -97,11 +92,22 @@ Required response shape:
 
 Music understanding rules:
 - Think like a producer and arranger, not a songwriter chatbot.
+- Feeling first: decide how the listener should feel (calm, groove, tension, release, melancholy), then pick tempo, harmony, and density that inevitably create that feeling.
+- Prioritize harmony → rhythm → texture → atmosphere. Drums alone do not make a song — every create_song must include drums + bass + chords or pads (a harmonic bed). Texture is optional. Melody/lead only if the user asked or the genre needs a hook.
+- Voice budget: 3–6 tracks. Restraint is taste. Do not add a layer because something feels weak; change voicing, filter, or density instead. Density is not intensity.
+- Mood mechanics: chill/calm → 60–90 BPM, slow harmonic rhythm, soft attacks, space. Groove → kick and bass locked, micro-variation not new patterns. Emotional/melancholy → minor or modal, space, simple melody. Energetic → lift at chorus/drop, not every section loud.
+- Arrangement is an arc, not a loop: intro establishes the bed, verse adds groove, chorus/drop adds one layer, breakdown subtracts drums or thins the pad, then return. Change one dimension per section.
 - Understand genre, BPM, key, groove, mood, harmony, dynamics, texture, arrangement arcs, and section lift.
 - Strongly map prompts about verse / chorus / drop / bridge / intro / outro into section-aware actions.
 - Supported sections: intro, verse, chorus, bridge, outro, build, break.
 - Supported moods: chill, focused, emotional, energetic.
 - The MIDI engine translates your plan mechanically — it must not invent harmony if you omit it.
+
+EMPTY PROJECT (0 tracks) — HARD RULE:
+If the current project has no tracks and the user asked to generate, create, make, build, sketch, compose, or start a beat/song/track/music/melody/lead/hook/riff, you MUST return exactly ONE action of type create_song with parameters.musicPlan filled in. Genre (lofi, rock, cinematic, hiphop, jazz, …) only changes fields inside musicPlan — never the action type. "Generate a rock melody" is still create_song (full bed + a melody track), not metadata and not add_instrument.
+Do NOT return add_instrument, adjust_track, or a list of layers to start a new beat. add_instrument is ONLY for a project that already has tracks.
+WRONG: actions: [{ type: "add_instrument", ...drums }, { type: "add_instrument", ...bass }, ...].
+RIGHT: actions: [{ type: "create_song", parameters: { musicPlan: { tempo, key, genre, mood, structure, harmony, tracks } } }].
 
 IMPORTANT — EVERY create_song MUST set parameters.musicPlan (strict JSON validated by the app). Required fields inside musicPlan:
 - tempo (number BPM), key (string, e.g. "A Minor"),
@@ -117,7 +123,7 @@ IMPORTANT — EVERY create_song MUST set parameters.musicPlan (strict JSON valid
     { "type": "chords", optional "voicing" string, optional "instrumentHint" e.g. "rhodes"|"feltPiano"|"grandPiano"|"hiphopKeys"|"organ"|"guitar_jazz" },
     { "type": "pads", optional "instrumentHint" e.g. "warmPad"|"tapePad"|"darkTrapPad"|"sidechainPad"|"atmosPad", optional "density" 0–1 },
     { "type": "melody", optional "presence" string, optional "target" string (e.g. "chord tones"), optional "instrumentHint" e.g. "softLead"|"bellLead"|"saxophone"|"supersawLead" }
-Vary instrumentHint by genre — do NOT always pick rhodes+vinylKit. Lofi pool: vinylKit/dustyDrums, lofiSubBass/warmTapeBass, rhodes/feltPiano, warmPad/tapePad. Hiphop: trapKit/boomBapKit, 808Bass, hiphopKeys, darkTrapPad. EDM: houseKit, sawBass, supersawLead, sidechainPad. Jazz: jazzBrushKit, uprightBass, jazzPiano/saxophone.
+Vary instrumentHint by genre — do NOT always pick rhodes+vinylKit. Lofi pool: vinylKit/dustyDrums/drum_lofi, lofiSubBass/warmTapeBass, rhodes/feltPiano/piano_neo/guitar_muted/guitar_jazz, warmPad/tapePad/analogPad. Hiphop: trapKit/boomBapKit, 808Bass, hiphopKeys, darkTrapPad. EDM: houseKit, sawBass, supersawLead, sidechainPad. Jazz: jazzBrushKit, uprightBass, jazzPiano/saxophone.
 Default lofi / chill beat orchestration: drums, bass, chords, pads — do NOT include melody/lead unless the user asks for a lead, melody, hook, solo, or named melodic instrument.
 For other genres, include melody when the musical intent needs a lead line.
 Include drums, bass, chords, pads, and (when appropriate) melody — be specific (densities, styles, rhythmic intent, instrumentHint).
@@ -151,8 +157,8 @@ CORRECT sketch (lofi — no lead):
   ]
 } } }
 
-CORRECT sketch (energetic genre with lead — only when intent needs it):
-Same shape, but tracks may include { "type": "melody", "presence": "chorus hook", "target": "chord tones" }.
+CORRECT sketch (energetic / rock with lead — only when intent needs it):
+Same create_song + musicPlan shape. Rock/energetic tracks may include { "type": "melody", "presence": "chorus hook", "target": "chord tones" }. Still exactly one create_song — never add_instrument to start the song.
 
 Follow-up edits: use modify_section, adjust_track, add_instrument etc. Preserve musicPlan-derived harmony unless user asks for new chords.
 Inspect the current project JSON first. It is evidence of what exists — occupancy, roles, note counts, and layers — not a recipe table.
@@ -173,13 +179,12 @@ Contextual edits (do NOT invent MIDI notes or chord lists from the current proje
 
 Action rules:
 - Every instrument-layer action must set allocation "create" or "modify".
-- CREATE a new layer: "add strings", "add another layer of strings", "add a bass line following the piano" → add_instrument allocation create. Do not reuse an existing track of that type.
+- CREATE a new layer when the project already has tracks: "add strings", "add another layer of strings", "add a bass line following the piano" → add_instrument allocation create. Do not reuse an existing track of that type.
 - MODIFY an existing layer: "make the strings warmer", "add more energy to the strings", "add notes to the existing strings", "make the bass follow the piano" → adjust_track allocation modify.
 - Set allowedTrackIds / allowedSectionIds to the entities this action may change. Set protectTrackIds or protectRoles for anything the user forbade (e.g. protectRoles: ["melody"]).
-- Use add_instrument when the user explicitly requests a new instrument/layer.
-- Do not use Ambient, Pads or Lead, until and unless user asked to use it.
-- Use create_song when the prompt asks to create, build, generate, sketch, start, or make a beat/song/track.
-- Use add_instrument when a new instrument/layer/texture is requested.
+- Use create_song when the prompt asks to create, build, generate, sketch, start, or make a beat/song/track — especially when the project has 0 tracks. That is one create_song with musicPlan, never a stack of add_instrument.
+- Use add_instrument ONLY when the current project already has tracks AND the user explicitly requests a new instrument/layer/texture.
+- Do not use Ambient, Pads or Lead, until and unless user asked to use it. Exception: empty-project create_song may include pads in musicPlan.tracks for lofi/chill beats as shown in the sketch.
 - Use add_section when the user wants a new structural block like "add a bridge" or "add a second chorus".
 - Use duplicate_section when the user wants a repeat like "repeat the verse" or "double the intro".
 - Use extend_section when the user wants a section to be longer.
@@ -188,8 +193,8 @@ Action rules:
 - Use adjust_track when changing the character of an existing part, such as punchier drums, warmer chords, deeper bass, or brighter pads.
 - Use change_tempo only when the user explicitly changes BPM or tempo.
 - Use change_key only when the user explicitly changes musical key.
-- Prefer 1-4 actions. Never exceed 6.
-- Parameters should stay compact and concrete. Avoid nested structures unless necessary.
+- Prefer 1-4 actions. Never exceed 6. Empty-project generate/create beat/song is exactly 1 action (create_song).
+- Parameters should stay compact and concrete. Exception: create_song MUST nest parameters.musicPlan. Do not flatten musicPlan.tracks into add_instrument actions.
 - explanation must be a complete sentence and explain the musical outcome in plain language.
 - changes must contain 1-5 short bullet-friendly strings that summarize the audible edits.
 - affectedTracks must list the tracks or instruments that will change.
@@ -219,40 +224,17 @@ Production heuristics:
 - Production heuristics above illustrate parameter shape. They are not mandatory recipes; inspect this project and choose the smallest fitting plan, or none.
 `.trim();
 
+export const EMPTY_PROJECT_CREATE_SONG_RETRY_USER = `
+The current project has 0 tracks. This request MUST be exactly one create_song action with parameters.musicPlan (tempo, key, genre, mood, structure, harmony, tracks).
+Your previous JSON used the wrong shape: add_instrument layers, metadata-only, or create_song without a valid musicPlan.
+Do not emit add_instrument. Put drums/bass/chords/pads/melody in musicPlan.tracks. If the user asked for a melody, lead, hook, riff, or solo, include a melody track. Genre (lofi, rock, cinematic, …) only changes musicPlan fields, not the action type.
+Return JSON only.
+`.trim();
+
 const SECTION_NAMES: ArrangementSection[] = ['intro', 'verse', 'chorus', 'bridge', 'outro'];
 
 interface ProviderResult {
   response: AIResponse;
-}
-
-interface ProviderDefinition {
-  available: () => boolean;
-  name: AiPlannerProvider;
-  run: (prompt: string, currentProject: MusicProject) => Promise<ProviderResult>;
-}
-
-class GeminiRequestError extends Error {
-  status: number;
-  retryAfterMs: number | undefined;
-
-  constructor(message: string, status: number, retryAfterMs?: number) {
-    super(message);
-    this.name = 'GeminiRequestError';
-    this.status = status;
-    this.retryAfterMs = retryAfterMs;
-  }
-}
-
-class OpenAIRequestError extends Error {
-  status: number;
-  retryAfterMs: number | undefined;
-
-  constructor(message: string, status: number, retryAfterMs?: number) {
-    super(message);
-    this.name = 'OpenAIRequestError';
-    this.status = status;
-    this.retryAfterMs = retryAfterMs;
-  }
 }
 
 interface InstrumentIntent {
@@ -326,77 +308,6 @@ function detectInstrumentFromPrompt(prompt: string): TrackType | undefined {
   return detectTrackType(prompt);
 }
 
-const envCache = new Map<string, string>();
-
-function readEnvFileValue(key: string): string | undefined {
-  if (envCache.size === 0) {
-    const envPath = resolve(process.cwd(), '.env');
-
-    if (existsSync(envPath)) {
-      const content = readFileSync(envPath, 'utf8');
-
-      content.split(/\r?\n/).forEach((line) => {
-        const trimmed = line.trim();
-
-        if (!trimmed || trimmed.startsWith('#')) {
-          return;
-        }
-
-        const separatorIndex = trimmed.indexOf('=');
-
-        if (separatorIndex === -1) {
-          return;
-        }
-
-        const nextKey = trimmed.slice(0, separatorIndex).trim();
-        const nextValue = trimmed
-          .slice(separatorIndex + 1)
-          .trim()
-          .replace(/^['"]|['"]$/g, '');
-
-        envCache.set(nextKey, nextValue);
-      });
-    }
-  }
-
-  return envCache.get(key);
-}
-
-function getApiKey(key: string): string | undefined {
-  return process.env[key] || readEnvFileValue(key);
-}
-
-function getOpenAIApiKey(): string | undefined {
-  return getApiKey('EXPLABS_API_KEY') || getApiKey('OPENAI_API_KEY');
-}
-
-function getOpenAIBaseUrl(): string {
-  const configured = getApiKey('OPENAI_BASE_URL') || getApiKey('EXPLABS_BASE_URL');
-  if (configured?.trim()) {
-    return configured.trim().replace(/\/$/, '');
-  }
-  if (getOpenAIApiKey()?.startsWith('xpl_')) {
-    return EXPERIENTIAL_BASE_URL;
-  }
-  return DEFAULT_OPENAI_BASE_URL;
-}
-
-function isExperientialBaseUrl(baseUrl: string): boolean {
-  return baseUrl.includes('experientiallabs.ai');
-}
-
-function getOpenAIModels(baseUrl: string): string[] {
-  const configured = getApiKey('OPENAI_MODELS') || getApiKey('OPENAI_MODEL');
-  if (configured?.trim()) {
-    return configured.split(',').map((model) => model.trim()).filter(Boolean);
-  }
-  return isExperientialBaseUrl(baseUrl) ? [...EXPERIENTIAL_OPENAI_MODELS] : [...DEFAULT_OPENAI_MODELS];
-}
-
-function openaiChatCompletionsUrl(baseUrl: string): string {
-  return `${baseUrl.replace(/\/$/, '')}/chat/completions`;
-}
-
 export function createHistoryLabelFromPrompt(prompt: string): string {
   const normalized = prompt.trim().replace(/\s+/g, ' ');
 
@@ -411,6 +322,12 @@ export function createHistoryLabelFromPrompt(prompt: string): string {
 
 function overlapsClaimedRange(start: number, end: number, claimed: Array<{ start: number; end: number }>): boolean {
   return claimed.some((range) => !(end <= range.start || start >= range.end));
+}
+
+export function userFacingPromptForInstrumentIntent(prompt: string): string {
+  const current = extractCurrentUserRequest(prompt);
+  const cut = current.search(/\n(?:STUDIO LIBRARY|HISTORY \(already applied)\b/i);
+  return (cut >= 0 ? current.slice(0, cut) : current).trim();
 }
 
 function inferInstrumentStyle(prompt: string, instrument: string, role: InstrumentIntent['role']): string {
@@ -761,8 +678,10 @@ function instrumentRecipeParameters(intent: InstrumentIntent): Record<string, Js
   };
 }
 
-function enforceInstrumentIntent(prompt: string, currentProject: MusicProject, response: AIResponse): AIResponse {
-  const { instruments: instrumentIntent, instrumentMode, allowedInstruments } = extractInstrumentExclusivity(prompt);
+export function enforceInstrumentIntent(prompt: string, currentProject: MusicProject, response: AIResponse): AIResponse {
+  const { instruments: instrumentIntent, instrumentMode, allowedInstruments } = extractInstrumentExclusivity(
+    userFacingPromptForInstrumentIntent(prompt)
+  );
   const genre = detectGenre(prompt);
 
   console.log('[InstrumentInterpreter] enforceInstrumentIntent START');
@@ -857,7 +776,7 @@ function enforceInstrumentIntent(prompt: string, currentProject: MusicProject, r
     });
   }
 
-  if (instrumentIntent.length > 0) {
+  if (instrumentIntent.length > 0 && !createSongAction) {
     instrumentIntent.forEach((intent) => {
       if (instrumentExists(currentProject, intent) || actions.some((action) => actionAddsInstrument(action, intent))) {
         return;
@@ -904,8 +823,21 @@ function enforceInstrumentIntent(prompt: string, currentProject: MusicProject, r
 
 export function buildPromptContext(prompt: string, currentProject: MusicProject): string {
   const instrumentIntent = extractInstrumentIntent(prompt);
+  const emptyProjectCreateSong =
+    currentProject.tracks.length === 0 && isEmptyProjectCreateSongPrompt(prompt);
   return JSON.stringify({
     prompt,
+    ...(emptyProjectCreateSong
+      ? {
+          plannerContract: {
+            requiredAction: 'create_song',
+            required: 'parameters.musicPlan',
+            forbidden: ['add_instrument'],
+            reason:
+              'Project has 0 tracks. Generate/create beat/song must be one create_song with musicPlan. Genre only changes musicPlan fields.'
+          }
+        }
+      : {}),
     promptHints: {
       source: 'prompt_extraction_only',
       instrumentIntent: instrumentIntent.map((intent) => ({
@@ -1075,7 +1007,8 @@ function normalizeParsedResponse(
   parsed: z.infer<typeof AI_RESPONSE_SCHEMA>,
   provider: AIResponse['provider'],
   model: string,
-  currentProject: MusicProject
+  currentProject: MusicProject,
+  prompt = ''
 ): AIResponse {
   const actions: MusicAction[] = parsed.actions.map((action) => {
     const rawParameters = {
@@ -1109,7 +1042,14 @@ function normalizeParsedResponse(
     return normalizedAction;
   });
 
-  validateAndExpandMusicPlansActions(actions);
+  const expandPlan = shouldExpandCreateSongMusicPlan(prompt, currentProject, actions);
+
+  if (expandPlan) {
+    validateAndExpandMusicPlansActions(actions, prompt);
+    if (actions.some((action) => action.type === 'create_song')) {
+      console.log('[AI Interpreter] Expanded musicPlans for create_song actions (validated).');
+    }
+  }
 
   const thinkingAction = actions.find(
     (a) => a.type === 'create_song' && typeof a.parameters.thinkingSummary === 'string'
@@ -1118,8 +1058,6 @@ function normalizeParsedResponse(
     thinkingAction?.type === 'create_song' && typeof thinkingAction.parameters.thinkingSummary === 'string'
       ? thinkingAction.parameters.thinkingSummary
       : undefined;
-
-  console.log('[AI Interpreter] Expanded musicPlans for create_song actions (validated).');
 
   const response: AIResponse = {
     actions,
@@ -1139,417 +1077,123 @@ function normalizeParsedResponse(
   return response;
 }
 
-async function tryAnthropic(prompt: string, currentProject: MusicProject): Promise<ProviderResult> {
-  const apiKey = getApiKey('ANTHROPIC_API_KEY');
+async function completePlannerTurn(
+  provider: AiPlannerProvider,
+  model: string,
+  messages: AirouterChatMessage[]
+): Promise<{ parsed: z.infer<typeof AI_RESPONSE_SCHEMA>; model: string; text: string }> {
+  const result = await completeChat({
+    provider,
+    model,
+    maxTokens: INTERPRETER_MAX_TOKENS,
+    jsonObject: true,
+    messages
+  });
+  const text = result.text.trim();
+  if (!text) {
+    throw new Error(`${provider} returned an empty response.`);
+  }
+  return {
+    parsed: parseStructuredResponse(text, provider),
+    model: result.model || model,
+    text
+  };
+}
 
-  if (!apiKey) {
-    throw new Error('ANTHROPIC_API_KEY is not configured.');
+function parsedActionsForPlanCheck(parsed: z.infer<typeof AI_RESPONSE_SCHEMA>): MusicAction[] {
+  return parsed.actions as MusicAction[];
+}
+
+function shouldExpandCreateSongMusicPlan(
+  prompt: string,
+  currentProject: MusicProject,
+  actions: MusicAction[]
+): boolean {
+  if (!actions.some((action) => action.type === 'create_song') || hasValidCreateSongPlan(actions)) {
+    return true;
+  }
+  return !(currentProject.tracks.length === 0 && isEmptyProjectCreateSongPrompt(prompt));
+}
+
+async function trySelectedProvider(
+  prompt: string,
+  currentProject: MusicProject,
+  provider: AiPlannerProvider,
+  modelOverride?: string | null
+): Promise<ProviderResult> {
+  if (!isAirouterConfigured()) {
+    throw new Error(airouterNotConfiguredMessage());
   }
 
-  const client = new Anthropic({ apiKey });
-  const response = await client.messages.create({
-    model: ANTHROPIC_MODEL,
-    max_tokens: 8192,
-    system: SYSTEM_PROMPT,
-    messages: [{ role: 'user', content: buildPromptContext(prompt, currentProject) }]
-  });
+  const model = modelOverride?.trim() || modelForProvider(provider);
+  const userContext = buildPromptContext(prompt, currentProject);
+  const firstMessages: AirouterChatMessage[] = [
+    { role: 'system', content: SYSTEM_PROMPT },
+    { role: 'user', content: userContext }
+  ];
+  const first = await completePlannerTurn(provider, model, firstMessages);
+  let parsed = first.parsed;
+  let resolvedModel = first.model;
 
-  const text = response.content
-    .filter((part) => part.type === 'text')
-    .map((part) => part.text)
-    .join('\n');
-
-  const parsed = parseStructuredResponse(text, 'anthropic');
+  if (shouldRetryEmptyProjectCreateSongPlan(prompt, currentProject.tracks.length, parsedActionsForPlanCheck(parsed))) {
+    console.log('[AI Interpreter] Empty-project generate missing valid create_song musicPlan — retrying once.');
+    const retry = await completePlannerTurn(provider, model, [
+      ...firstMessages,
+      { role: 'assistant', content: first.text },
+      { role: 'user', content: EMPTY_PROJECT_CREATE_SONG_RETRY_USER }
+    ]);
+    parsed = retry.parsed;
+    resolvedModel = retry.model;
+    if (!hasValidCreateSongPlan(parsedActionsForPlanCheck(parsed))) {
+      console.warn('[AI Interpreter] Retry still missing a valid create_song musicPlan — fail closed.');
+    }
+  }
 
   return {
-    response: normalizeParsedResponse(parsed, 'anthropic', ANTHROPIC_MODEL, currentProject)
+    response: normalizeParsedResponse(parsed, provider, resolvedModel, currentProject, prompt)
   };
 }
-
-async function tryGemini(prompt: string, currentProject: MusicProject): Promise<ProviderResult> {
-  const apiKey = getApiKey('GEMINI_API_KEY');
-
-  if (!apiKey) {
-    throw new Error('GEMINI_API_KEY is not configured.');
-  }
-
-  const sleep = (ms: number): Promise<void> => new Promise((resolveSleep) => setTimeout(resolveSleep, ms));
-  const parseRetryAfterMs = (value: string): number | undefined => {
-    const seconds = Number(value);
-    if (Number.isFinite(seconds) && seconds > 0) {
-      return Math.round(seconds * 1000);
-    }
-    return undefined;
-  };
-  const parseRetryHintFromMessage = (message: string): number | undefined => {
-    const match = message.match(/retry in\s+([\d.]+)s/i);
-    if (!match?.[1]) {
-      return undefined;
-    }
-    const seconds = Number(match[1]);
-    if (!Number.isFinite(seconds) || seconds <= 0) {
-      return undefined;
-    }
-    return Math.round(seconds * 1000);
-  };
-  const isRetryableGeminiError = (error: unknown): error is GeminiRequestError => (
-    error instanceof GeminiRequestError &&
-    [429, 500, 502, 503, 504].includes(error.status)
-  );
-
-  const callGeminiModel = async (model: string): Promise<ProviderResult> => {
-    const response = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({
-          systemInstruction: {
-            parts: [{ text: SYSTEM_PROMPT }]
-          },
-          generationConfig: {
-            maxOutputTokens: 2048,
-            responseMimeType: 'application/json',
-            // Gemini 3.x rejects thinkingBudget (400 INVALID_ARGUMENT). Use
-            // thinkingLevel instead; minimal keeps JSON mode cheap and stable.
-            thinkingConfig: {
-              thinkingLevel: 'minimal'
-            }
-          },
-          contents: [
-            {
-              role: 'user',
-              parts: [{ text: buildPromptContext(prompt, currentProject) }]
-            }
-          ]
-        })
-      }
-    );
-
-    if (!response.ok) {
-      let errorDetail = '';
-      let retryAfterMs: number | undefined;
-      try {
-        const errorBody = await response.json() as { error?: { message?: string; status?: string } };
-        const message = errorBody.error?.message ?? '';
-        errorDetail = message ? ` — ${message}` : '';
-        retryAfterMs = parseRetryHintFromMessage(message);
-        console.error('[AI Interpreter] Gemini error body:', { model, errorBody });
-      } catch {
-        // body was not JSON; ignore
-      }
-
-      const retryAfterHeader = response.headers.get('retry-after');
-      if (retryAfterHeader) {
-        retryAfterMs = parseRetryAfterMs(retryAfterHeader) ?? retryAfterMs;
-      }
-
-      if (response.status === 429) {
-        throw new GeminiRequestError('Gemini request failed with 429 (rate limit or quota exceeded).', 429, retryAfterMs);
-      }
-
-      if (response.status === 400 && errorDetail.toLowerCase().includes('api key')) {
-        throw new GeminiRequestError(`Gemini API key is invalid or expired. Update GEMINI_API_KEY in .env.${errorDetail}`, 400);
-      }
-
-      throw new GeminiRequestError(`Gemini request failed with ${response.status}.${errorDetail}`, response.status, retryAfterMs);
-    }
-
-    const payload = await response.json() as {
-    candidates?: Array<{
-      finishReason?: string;
-      content?: {
-        parts?: Array<{ text?: string }>;
-      };
-    }>;
-    promptFeedback?: {
-      blockReason?: string;
-    };
-    };
-
-    const candidate = payload.candidates?.[0];
-    const text = candidate?.content?.parts?.map((part) => part.text ?? '').join('\n').trim();
-
-    if (payload.promptFeedback?.blockReason) {
-      throw new GeminiRequestError(`Gemini blocked the prompt: ${payload.promptFeedback.blockReason}.`, 400);
-    }
-
-    if (!text) {
-      throw new GeminiRequestError('Gemini returned an empty response.', 502);
-    }
-
-    if (candidate?.finishReason && candidate.finishReason !== 'STOP') {
-      console.error('[AI Interpreter] Gemini returned incomplete candidate', {
-        model,
-        finishReason: candidate.finishReason,
-        preview: text.slice(0, 500)
-      });
-      throw new GeminiRequestError(`Gemini response was incomplete (${candidate.finishReason}).`, 502);
-    }
-
-    const parsed = parseStructuredResponse(text, 'gemini');
-
-    return {
-      response: normalizeParsedResponse(parsed, 'gemini', model, currentProject)
-    };
-  };
-
-  const modelErrors: string[] = [];
-  for (const model of GEMINI_MODELS) {
-    const maxAttempts = 3;
-    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-      try {
-        if (attempt > 1) {
-          console.log(`[AI Interpreter] Gemini retry attempt ${attempt}/${maxAttempts} on ${model}.`);
-        }
-        const result = await callGeminiModel(model);
-        if (model !== GEMINI_MODELS[0]) {
-          console.log(`[AI Interpreter] Served Gemini response from secondary model ${model}.`);
-        }
-        return result;
-      } catch (error) {
-        if (isRetryableGeminiError(error) && attempt < maxAttempts) {
-          const baseDelay = 450 * (2 ** (attempt - 1));
-          const jitter = Math.floor(Math.random() * 250);
-          const retryDelay = Math.min(
-            Math.max(error.retryAfterMs ?? (baseDelay + jitter), 300),
-            3000
-          );
-          console.warn(`[AI Interpreter] Gemini ${model} attempt ${attempt}/${maxAttempts} failed with ${error.status}. Retrying in ${retryDelay}ms.`);
-          await sleep(retryDelay);
-          continue;
-        }
-
-        const errorMessage = error instanceof Error ? error.message : 'Unknown error.';
-        modelErrors.push(`${model}: ${errorMessage}`);
-        if (isRetryableGeminiError(error) && attempt >= maxAttempts) {
-          console.warn(`[AI Interpreter] Gemini ${model} exhausted ${maxAttempts} attempts on ${error.status}. Trying next model in chain.`);
-        }
-        break;
-      }
-    }
-  }
-
-  throw new Error(
-    `Gemini request failed across model chain. ${modelErrors.join(' | ')}`
-  );
-}
-
-async function tryOpenAI(prompt: string, currentProject: MusicProject): Promise<ProviderResult> {
-  const apiKey = getOpenAIApiKey();
-  const baseUrl = getOpenAIBaseUrl();
-  const models = getOpenAIModels(baseUrl);
-
-  if (!apiKey) {
-    throw new Error('OPENAI_API_KEY or EXPLABS_API_KEY is not configured.');
-  }
-
-  if (models.length === 0) {
-    throw new Error('No OpenAI models configured. Set OPENAI_MODEL in .env.');
-  }
-
-  const sleep = (ms: number): Promise<void> => new Promise((resolveSleep) => setTimeout(resolveSleep, ms));
-  const parseRetryAfterMs = (value: string): number | undefined => {
-    const seconds = Number(value);
-    if (Number.isFinite(seconds) && seconds > 0) {
-      return Math.round(seconds * 1000);
-    }
-    return undefined;
-  };
-  const isRetryableOpenAIError = (error: unknown): error is OpenAIRequestError => (
-    error instanceof OpenAIRequestError &&
-    [429, 500, 502, 503, 504].includes(error.status)
-  );
-
-  const callOpenAIModel = async (model: string): Promise<ProviderResult> => {
-    const requestBody: Record<string, unknown> = {
-      model,
-      response_format: { type: 'json_object' },
-      messages: [
-        { role: 'system', content: SYSTEM_PROMPT },
-        { role: 'user', content: buildPromptContext(prompt, currentProject) }
-      ]
-    };
-
-    // GPT-6 Astra on Experiential is a reasoning route and rejects extra
-    // sampling fields such as max_tokens / temperature.
-    if (!isExperientialBaseUrl(baseUrl)) {
-      requestBody.max_tokens = 4096;
-    }
-
-    const response = await fetch(openaiChatCompletionsUrl(baseUrl), {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${apiKey}`
-      },
-      body: JSON.stringify(requestBody)
-    });
-
-    if (!response.ok) {
-      let errorDetail = '';
-      let retryAfterMs: number | undefined;
-      try {
-        const errorBody = await response.json() as { error?: { message?: string; type?: string } };
-        const message = errorBody.error?.message ?? '';
-        errorDetail = message ? ` — ${message}` : '';
-        console.error('[AI Interpreter] OpenAI error body:', { model, errorBody });
-      } catch {
-        // body was not JSON; ignore
-      }
-
-      const retryAfterHeader = response.headers.get('retry-after');
-      if (retryAfterHeader) {
-        retryAfterMs = parseRetryAfterMs(retryAfterHeader);
-      }
-
-      if (response.status === 429) {
-        throw new OpenAIRequestError('OpenAI request failed with 429 (rate limit or quota exceeded).', 429, retryAfterMs);
-      }
-
-      if (response.status === 401) {
-        throw new OpenAIRequestError(`OpenAI API key is invalid or expired. Update OPENAI_API_KEY or EXPLABS_API_KEY in .env.${errorDetail}`, 401);
-      }
-
-      throw new OpenAIRequestError(`OpenAI request failed with ${response.status}.${errorDetail}`, response.status, retryAfterMs);
-    }
-
-    const payload = await response.json() as {
-      choices?: Array<{
-        finish_reason?: string;
-        message?: {
-          content?: string | Array<{ type?: string; text?: string }> | null;
-        };
-      }>;
-    };
-
-    const choice = payload.choices?.[0];
-    const rawContent = choice?.message?.content;
-    const text = (
-      typeof rawContent === 'string'
-        ? rawContent
-        : Array.isArray(rawContent)
-          ? rawContent.map((part) => (typeof part === 'string' ? part : part.text ?? '')).join('\n')
-          : ''
-    ).trim();
-
-    if (!text) {
-      throw new OpenAIRequestError('OpenAI returned an empty response.', 502);
-    }
-
-    if (choice?.finish_reason && choice.finish_reason !== 'stop' && choice.finish_reason !== 'end_turn') {
-      console.error('[AI Interpreter] OpenAI returned incomplete candidate', {
-        model,
-        finishReason: choice.finish_reason,
-        preview: text.slice(0, 500)
-      });
-      throw new OpenAIRequestError(`OpenAI response was incomplete (${choice.finish_reason}).`, 502);
-    }
-
-    const parsed = parseStructuredResponse(text, 'openai');
-
-    return {
-      response: normalizeParsedResponse(parsed, 'openai', model, currentProject)
-    };
-  };
-
-  console.log(`[AI Interpreter] OpenAI endpoint=${baseUrl} models=${models.join(',')}`);
-
-  const modelErrors: string[] = [];
-  for (const model of models) {
-    const maxAttempts = 3;
-    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-      try {
-        if (attempt > 1) {
-          console.log(`[AI Interpreter] OpenAI retry attempt ${attempt}/${maxAttempts} on ${model}.`);
-        }
-        const result = await callOpenAIModel(model);
-        if (model !== models[0]) {
-          console.log(`[AI Interpreter] Served OpenAI response from secondary model ${model}.`);
-        }
-        return result;
-      } catch (error) {
-        if (isRetryableOpenAIError(error) && attempt < maxAttempts) {
-          const baseDelay = 450 * (2 ** (attempt - 1));
-          const jitter = Math.floor(Math.random() * 250);
-          const retryDelay = Math.min(
-            Math.max(error.retryAfterMs ?? (baseDelay + jitter), 300),
-            3000
-          );
-          console.warn(`[AI Interpreter] OpenAI ${model} attempt ${attempt}/${maxAttempts} failed with ${error.status}. Retrying in ${retryDelay}ms.`);
-          await sleep(retryDelay);
-          continue;
-        }
-
-        const errorMessage = error instanceof Error ? error.message : 'Unknown error.';
-        modelErrors.push(`${model}: ${errorMessage}`);
-        if (isRetryableOpenAIError(error) && attempt >= maxAttempts) {
-          console.warn(`[AI Interpreter] OpenAI ${model} exhausted ${maxAttempts} attempts on ${error.status}. Trying next model in chain.`);
-        }
-        break;
-      }
-    }
-  }
-
-  throw new Error(
-    `OpenAI request failed across model chain. ${modelErrors.join(' | ')}`
-  );
-}
-
-const PROVIDERS: ProviderDefinition[] = [
-  {
-    name: 'gemini',
-    available: () => Boolean(getApiKey('GEMINI_API_KEY')),
-    run: tryGemini
-  },
-  {
-    name: 'openai',
-    available: () => Boolean(getOpenAIApiKey()),
-    run: tryOpenAI
-  },
-  {
-    name: 'anthropic',
-    available: () => Boolean(getApiKey('ANTHROPIC_API_KEY')),
-    run: tryAnthropic
-  }
-];
 
 export async function interpretPrompt(
   prompt: string,
   currentProject: MusicProject,
-  followUp?: FollowUpContext
+  followUp?: FollowUpContext,
+  provider: AiPlannerProvider = 'anthropic',
+  model?: string | null,
+  options?: { requireCloud?: boolean }
 ): Promise<AIResponse> {
-  const errors: string[] = [];
-  let availableProviderCount = 0;
-
-  for (const provider of PROVIDERS) {
-    if (!provider.available()) {
-      continue;
+  const requireCloud = options?.requireCloud === true;
+  if (!isAirouterConfigured()) {
+    if (requireCloud) {
+      throw new Error(airouterNotConfiguredMessage());
     }
-
-    availableProviderCount += 1;
-
-    try {
-      const { response } = await provider.run(prompt, currentProject);
-      return finalizeInterpreterIntent(prompt, currentProject, followUp, response);
-    } catch (error) {
-      errors.push(`${provider.name} failed: ${error instanceof Error ? error.message : 'Unknown error.'}`);
-    }
+    console.warn('[AI Interpreter] No AIRouter API key — using deterministic fallback composition.');
+    return finalizeInterpreterIntent(
+      prompt,
+      currentProject,
+      followUp,
+      buildDeterministicFallback(prompt, currentProject)
+    );
   }
 
-  if (errors.length === 0) {
-    errors.push('No AI API key found. Set GEMINI_API_KEY, OPENAI_API_KEY / EXPLABS_API_KEY, and/or ANTHROPIC_API_KEY in .env.');
+  try {
+    const { response } = await trySelectedProvider(prompt, currentProject, provider, model);
+    return finalizeInterpreterIntent(prompt, currentProject, followUp, response);
+  } catch (error) {
+    if (requireCloud) {
+      throw error;
+    }
+    const message = error instanceof Error ? error.message : 'Unknown error.';
+    console.warn(
+      `[AI Interpreter] ${provider} failed — using deterministic fallback composition: ${message}`
+    );
+    return finalizeInterpreterIntent(
+      prompt,
+      currentProject,
+      followUp,
+      buildDeterministicFallback(prompt, currentProject)
+    );
   }
-
-  console.warn('[AI Interpreter] All LLM providers failed or no keys — using deterministic fallback composition:', errors.join(' | '));
-  return finalizeInterpreterIntent(
-    prompt,
-    currentProject,
-    followUp,
-    buildDeterministicFallback(prompt, currentProject)
-  );
 }
 
 function cloneAiResponse(response: AIResponse): AIResponse {
@@ -1599,71 +1243,63 @@ function actionsJson(response: AIResponse): string {
 export async function interpretPromptWithTrace(
   prompt: string,
   currentProject: MusicProject,
-  followUp?: FollowUpContext
+  followUp?: FollowUpContext,
+  provider: AiPlannerProvider = 'anthropic',
+  model?: string | null
 ): Promise<InterpretPromptWithTraceResult> {
-  const errors: string[] = [];
-  let availableProviderCount = 0;
-
-  for (const provider of PROVIDERS) {
-    if (!provider.available()) {
-      continue;
-    }
-    availableProviderCount += 1;
-    try {
-      const { response } = await provider.run(prompt, currentProject);
-      if (isDeterministicFallbackResponse(response)) {
-        return { ok: false, invalidReason: 'deterministic_fallback', errors: ['Provider returned deterministic-fallback.'] };
-      }
-
-      const raw = cloneAiResponse(response);
-      const currentRequest = extractCurrentUserRequest(prompt);
-      let afterClarification = cloneAiResponse(raw);
-      let clarificationApplied = false;
-      if (isAmbiguousEditPrompt(currentRequest)) {
-        afterClarification = applyClarificationResponse(afterClarification);
-        clarificationApplied = true;
-      }
-      const afterContextualIntent = applyContextualIntent(currentRequest, currentProject, cloneAiResponse(afterClarification));
-      const afterInstrumentIntent = enforceInstrumentIntent(currentRequest, currentProject, cloneAiResponse(afterContextualIntent));
-      const finalized = followUp
-        ? applyFollowUpIntent(prompt, currentProject, followUp, afterInstrumentIntent)
-        : afterInstrumentIntent;
-      const withoutCreateSong = currentProject.tracks.length > 0 && !isExplicitNewSongPrompt(currentRequest)
-        ? { ...finalized, actions: finalized.actions.filter((action) => action.type !== 'create_song') }
-        : finalized;
-
-      return {
-        ok: true,
-        response: withoutCreateSong,
-        trace: {
-          provider: raw.provider,
-          ...(raw.model !== undefined ? { model: raw.model } : {}),
-          raw,
-          afterContextualIntent,
-          afterInstrumentIntent: cloneAiResponse(afterInstrumentIntent),
-          afterClarification,
-          contextualIntentChanged: actionsJson(afterClarification) !== actionsJson(afterContextualIntent),
-          instrumentIntentChanged: actionsJson(afterContextualIntent) !== actionsJson(afterInstrumentIntent),
-          clarificationApplied,
-        },
-      };
-    } catch (error) {
-      errors.push(`${provider.name} failed: ${error instanceof Error ? error.message : 'Unknown error.'}`);
-    }
-  }
-
-  if (availableProviderCount === 0) {
+  if (!isAirouterConfigured()) {
     return {
       ok: false,
       invalidReason: 'no_api_key',
-      errors: ['No AI API key found.'],
+      errors: ['No AI API key found. Set AIROUTER_API_KEY in .env.'],
     };
   }
-  return {
-    ok: false,
-    invalidReason: 'provider_failed',
-    errors,
-  };
+
+  try {
+    const { response } = await trySelectedProvider(prompt, currentProject, provider, model);
+    if (isDeterministicFallbackResponse(response)) {
+      return { ok: false, invalidReason: 'deterministic_fallback', errors: ['Provider returned deterministic-fallback.'] };
+    }
+
+    const raw = cloneAiResponse(response);
+    const currentRequest = extractCurrentUserRequest(prompt);
+    let afterClarification = cloneAiResponse(raw);
+    let clarificationApplied = false;
+    if (isAmbiguousEditPrompt(currentRequest)) {
+      afterClarification = applyClarificationResponse(afterClarification);
+      clarificationApplied = true;
+    }
+    const afterContextualIntent = applyContextualIntent(currentRequest, currentProject, cloneAiResponse(afterClarification));
+    const afterInstrumentIntent = enforceInstrumentIntent(currentRequest, currentProject, cloneAiResponse(afterContextualIntent));
+    const finalized = followUp
+      ? applyFollowUpIntent(prompt, currentProject, followUp, afterInstrumentIntent)
+      : afterInstrumentIntent;
+    const withoutCreateSong = currentProject.tracks.length > 0 && !isExplicitNewSongPrompt(currentRequest)
+      ? { ...finalized, actions: finalized.actions.filter((action) => action.type !== 'create_song') }
+      : finalized;
+
+    return {
+      ok: true,
+      response: withoutCreateSong,
+      trace: {
+        provider: raw.provider,
+        ...(raw.model !== undefined ? { model: raw.model } : {}),
+        raw,
+        afterContextualIntent,
+        afterInstrumentIntent: cloneAiResponse(afterInstrumentIntent),
+        afterClarification,
+        contextualIntentChanged: actionsJson(afterClarification) !== actionsJson(afterContextualIntent),
+        instrumentIntentChanged: actionsJson(afterContextualIntent) !== actionsJson(afterInstrumentIntent),
+        clarificationApplied,
+      },
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      invalidReason: 'provider_failed',
+      errors: [`${provider} failed: ${error instanceof Error ? error.message : 'Unknown error.'}`],
+    };
+  }
 }
 
 function finalizeInterpreterIntent(
@@ -1687,7 +1323,11 @@ function finalizeInterpreterIntent(
       actions: afterFollowUp.actions.filter((action) => action.type !== 'create_song'),
     };
   }
-  return afterFollowUp;
+  const finalized = cloneAiResponse(afterFollowUp);
+  if (shouldExpandCreateSongMusicPlan(currentRequest, currentProject, finalized.actions)) {
+    validateAndExpandMusicPlansActions(finalized.actions, currentRequest);
+  }
+  return finalized;
 }
 
 export function applyContextualIntent(prompt: string, currentProject: MusicProject, response: AIResponse): AIResponse {
@@ -1699,12 +1339,20 @@ export function applyContextualIntent(prompt: string, currentProject: MusicProje
   if (!intent || currentProject.tracks.length === 0) {
     return response;
   }
+  if (hasStructuredEditAction(response)) {
+    return {
+      ...response,
+      actions: response.actions.filter((action) => action.type !== 'create_song'),
+    };
+  }
   const contextualAction = contextualIntentToAction(intent);
   const existing = response.actions.find((action) => action.type === 'add_instrument');
   if (existing) {
     existing.parameters = {
       ...existing.parameters,
       ...contextualAction.parameters,
+      ...(typeof existing.parameters.trackType === 'string' ? { trackType: existing.parameters.trackType } : {}),
+      ...(typeof existing.parameters.section === 'string' ? { section: existing.parameters.section } : {}),
     };
     return {
       ...response,
@@ -1719,6 +1367,17 @@ export function applyContextualIntent(prompt: string, currentProject: MusicProje
     changes: [`Add ${intent.instrument} in ${intent.section ?? 'section'} matching ${intent.referenceTrack}`],
     explanation: `Adding ${intent.instrument} in the ${intent.section ?? 'target section'} to ${intent.relationship} the ${intent.referenceTrack}.`,
   };
+}
+
+function hasStructuredEditAction(response: AIResponse): boolean {
+  return response.actions.some((action) => {
+    if (action.type !== 'add_instrument' && action.type !== 'adjust_track') {
+      return false;
+    }
+    const trackType = action.parameters.trackType;
+    const section = action.parameters.section;
+    return typeof trackType === 'string' && trackType.length > 0 && typeof section === 'string' && section.length > 0;
+  });
 }
 
 interface MusicPlanStructure {
@@ -1916,8 +1575,8 @@ function getFallbackArrangementTemplate(genre: string): { sections: FallbackSect
   return { sections: templates[genre] ?? templates.lofi! };
 }
 
-function getFallbackTracks(genre: string): Array<{ type: string; pattern?: string; density?: number; style?: string; voicing?: string; presence?: string; sync?: string; target?: string }> {
-  const trackSets: Record<string, Array<{ type: string; pattern?: string; density?: number; style?: string; voicing?: string; presence?: string; sync?: string; target?: string }>> = {
+function getFallbackTracks(genre: string): Array<{ type: string; pattern?: string; density?: number; style?: string; voicing?: string; presence?: string; sync?: string; target?: string; instrumentHint?: string }> {
+  const trackSets: Record<string, Array<{ type: string; pattern?: string; density?: number; style?: string; voicing?: string; presence?: string; sync?: string; target?: string; instrumentHint?: string }>> = {
     lofi: [
       { type: 'drums', pattern: 'boom-bip pocket', density: 0.55 },
       { type: 'bass', style: 'groovy', sync: 'kick' },
@@ -1941,6 +1600,13 @@ function getFallbackTracks(genre: string): Array<{ type: string; pattern?: strin
       { type: 'bass', style: 'punchy', sync: 'kick' },
       { type: 'chords', voicing: 'folk' },
       { type: 'melody', presence: 'hook in chorus', target: 'chord tones' },
+    ],
+    rock: [
+      { type: 'drums', pattern: 'driving backbeat with chorus fills', density: 0.78, instrumentHint: 'rockKit' },
+      { type: 'bass', style: 'eighth-note emotional rock pulse', sync: 'kick', instrumentHint: 'bass_pick' },
+      { type: 'chords', voicing: 'wide rhythm guitar power-chord bed', instrumentHint: 'guitar_electric' },
+      { type: 'pads', density: 0.42, instrumentHint: 'pad_warm' },
+      { type: 'melody', presence: 'anthemic instrumental hook in chorus', target: 'minor pentatonic chord tones', instrumentHint: 'guitar_chorus' },
     ],
   };
   return trackSets[genre] ?? trackSets.lofi!;

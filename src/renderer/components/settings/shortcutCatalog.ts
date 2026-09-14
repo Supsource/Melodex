@@ -19,5 +19,6 @@ export const SHORTCUT_CATALOG: ShortcutCatalogRow[] = [
   { action: 'Duplicate clip', keys: 'D', context: 'Arrangement' },
   { action: 'Copy clips', keys: 'Cmd/Ctrl+C', context: 'Arrangement' },
   { action: 'Cut clips', keys: 'Cmd/Ctrl+X', context: 'Arrangement' },
-  { action: 'Paste clips', keys: 'Cmd/Ctrl+V', context: 'Arrangement' }
+  { action: 'Paste clips', keys: 'Cmd/Ctrl+V', context: 'Arrangement' },
+  { action: 'Select all clips', keys: 'Cmd/Ctrl+A', context: 'Arrangement' }
 ];

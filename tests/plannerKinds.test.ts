@@ -134,6 +134,9 @@ describe('planner system prompt contract', () => {
     expect(PLANNER_SYSTEM_PROMPT).toMatch(/Leftover occupied clips in the named section MUST also get a note rewrite/);
     expect(PLANNER_SYSTEM_PROMPT).toMatch(/generatePattern with targetMode "reuse"/);
     expect(PLANNER_SYSTEM_PROMPT).toMatch(/Do not use changeDensity sparser as the MIDI fix/);
+    expect(PLANNER_SYSTEM_PROMPT).toMatch(/trackType "bass"/);
+    expect(PLANNER_SYSTEM_PROMPT).toMatch(/Add a bassline to the chorus/);
+    expect(PLANNER_SYSTEM_PROMPT).toMatch(/Replace the chorus bass/);
     expect(PLANNER_SYSTEM_PROMPT).not.toMatch(/drums punchier →/);
     expect(PLANNER_SYSTEM_PROMPT).not.toMatch(/vague \(for example "make this better"\)/);
   });
@@ -269,21 +272,27 @@ describe('planner request payload (useAppStore / chatSession shape)', () => {
 
   it('providers do not wrap the prompt as USER REQUEST', () => {
     const dir = join(dirname(fileURLToPath(import.meta.url)), '../src/ai/planner/providers');
-    for (const file of ['geminiPlanner.ts', 'openaiPlanner.ts', 'anthropicPlanner.ts']) {
+    for (const file of ['geminiPlanner.ts', 'openaiPlanner.ts', 'anthropicPlanner.ts', 'airouterPlanner.ts']) {
       const text = readFileSync(join(dir, file), 'utf8');
       expect(text).not.toMatch(/USER REQUEST:/);
     }
   });
 
-  it('Gemini planner retries transient HTTP statuses then falls back to lite', () => {
-    const text = readFileSync(
-      join(dirname(fileURLToPath(import.meta.url)), '../src/ai/planner/providers/geminiPlanner.ts'),
+  it('planner providers are thin AIRouter wrappers and do not call native Gemini/Anthropic APIs', () => {
+    const dir = join(dirname(fileURLToPath(import.meta.url)), '../src/ai/planner/providers');
+    for (const file of ['geminiPlanner.ts', 'openaiPlanner.ts', 'anthropicPlanner.ts']) {
+      const text = readFileSync(join(dir, file), 'utf8');
+      expect(text).toMatch(/createAirouterPlanner/);
+      expect(text).not.toMatch(/generativelanguage\.googleapis/);
+      expect(text).not.toMatch(/@anthropic-ai\/sdk/);
+      expect(text).not.toMatch(/api\.openai\.com/);
+    }
+    const client = readFileSync(
+      join(dirname(fileURLToPath(import.meta.url)), '../src/ai/airouter/client.ts'),
       'utf8'
     );
-    expect(text).toMatch(/429/);
-    expect(text).toMatch(/503/);
-    expect(text).toMatch(/gemini-3\.5-flash-lite/);
-    expect(text).toMatch(/PRIMARY_ATTEMPTS/);
-    expect(text).toMatch(/Return a single valid JSON object/);
+    expect(client).toMatch(/429/);
+    expect(client).toMatch(/503/);
+    expect(client).toMatch(/AIROUTER_MAX_ATTEMPTS/);
   });
 });

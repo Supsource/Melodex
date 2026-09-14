@@ -13,7 +13,6 @@ import {
 import {
   createElectronicInstrument,
   isElectronicInstrument,
-  type SynthesizedInstrument as ElectronicSynth
 } from '../instruments/electronicInstruments';
 import {
   getNativeAudioContext,
@@ -21,6 +20,10 @@ import {
   type AnyWorkletCapableContext
 } from './audioContext';
 import { soundfontEngine, type SoundfontEngineInstrument } from './soundfontEngine';
+import { tryCreateSampledInstrument } from './sampledInstrumentEngine';
+import { inferSoundBankId, parseRendererId, soundfontExportRendererId } from './soundBanks';
+import { LAUNCH_GENERATION_BASELINE } from '../../services/launchGenerationBaseline';
+import { resolveSynthPatch, type SynthPatch } from '../instruments/synthPresetPack';
 
 const CATEGORY_PROGRAMS: Record<
   InstrumentCategory,
@@ -39,7 +42,7 @@ const CATEGORY_PROGRAMS: Record<
   leads: { programNumber: 80 },
   plucks: { programNumber: 8 },
   ambient: { programNumber: 88 },
-  fx: { programNumber: 96 },
+  fx: { programNumber: 89 },
   drums: { programNumber: 0, isPercussion: true },
   percussion: { programNumber: 0, isPercussion: true }
 };
@@ -55,6 +58,93 @@ export interface SynthesizedVoice extends ManagedInstrument {
   channel: number;
   programNumber: number;
   isPercussion: boolean;
+  /** True when this voice replaced a failed SoundFont/worklet path. */
+  soundfontFallback?: boolean;
+}
+
+export function isSoundfontFallbackVoice(
+  instrument: ManagedInstrument | SynthesizedVoice
+): boolean {
+  return 'kind' in instrument && instrument.kind === 'synthesized' && Boolean(instrument.soundfontFallback);
+}
+
+function isSynthesizedVoice(
+  instrument: ManagedInstrument | SynthesizedVoice
+): instrument is SynthesizedVoice {
+  return 'kind' in instrument && instrument.kind === 'synthesized';
+}
+
+export interface SoundfontPatch {
+  programNumber: number;
+  isPercussion: boolean;
+  soundBankId: string;
+  category: InstrumentCategory;
+}
+
+/**
+ * True when a track cannot use the SoundFont export host.
+ * Neural/sampled/synth renderer tags are playback selectors; export is MIDI via GM.
+ */
+export function isExplicitNonSoundfontInstrument(instrumentId: string, rendererId?: string): boolean {
+  const renderer = parseRendererId(rendererId);
+  if (renderer?.kind === 'sampled' || renderer?.kind === 'synth' || renderer?.kind === 'neural') {
+    return false;
+  }
+  const normalizedId = instrumentId.toLowerCase();
+  const isToneFamily = isIndianInstrument(normalizedId) || isElectronicInstrument(normalizedId);
+  if (!isToneFamily) {
+    return false;
+  }
+  // Registry GM patches (Rhodes, 808Bass, warmPad, …) export through the SoundFont host.
+  if (getInstrumentDefinition(instrumentId) ?? getInstrumentDefinition(normalizedId)) {
+    return false;
+  }
+  return true;
+}
+
+function isGmEffectsProgram(program: number): boolean {
+  return (program >= 96 && program <= 103) || (program >= 120 && program <= 127);
+}
+
+function prefersMusicalPadProgram(instrumentId: string, category: InstrumentCategory): boolean {
+  return category === 'pads' || category === 'ambient' || /pad/i.test(instrumentId);
+}
+
+export function resolveSoundfontPatch(
+  instrumentId: string,
+  request?: InstrumentRequest,
+  availableBankIds?: Set<string>
+): SoundfontPatch {
+  const resolved = resolveInstrumentCategory(instrumentId, request?.trackType);
+  const exportRendererId = soundfontExportRendererId(request?.rendererId);
+  const renderer = parseRendererId(exportRendererId);
+  const requestedProgram = request?.gmProgram;
+  const ignoreStaleEffectsProgram =
+    typeof requestedProgram === 'number' &&
+    prefersMusicalPadProgram(instrumentId, resolved.category) &&
+    isGmEffectsProgram(requestedProgram) &&
+    !isGmEffectsProgram(resolved.programNumber);
+  const programNumber =
+    renderer?.kind === 'sf3' && typeof renderer.program === 'number'
+      ? renderer.program
+      : resolved.isPercussion
+        ? GM_DRUM_CHANNEL_ENTRY.gmProgram
+        : resolveSf3MelodicProgram(
+            ignoreStaleEffectsProgram ? resolved.programNumber : (requestedProgram ?? resolved.programNumber)
+          );
+
+  const soundBankId = inferSoundBankId({
+    ...(exportRendererId ? { rendererId: exportRendererId } : {}),
+    ...(request?.trackType ? { trackType: request.trackType } : {}),
+    ...(availableBankIds ? { availableBankIds } : {})
+  });
+
+  return {
+    programNumber,
+    isPercussion: resolved.isPercussion,
+    soundBankId,
+    category: resolved.category
+  };
 }
 
 export interface InstrumentRequest {
@@ -62,6 +152,8 @@ export interface InstrumentRequest {
   trackType?: TrackType;
   /** When set (melodic), overrides registry program for soundfont program change. */
   gmProgram?: number;
+  /** Phase 3: `sf3:<bankId>` / `sf3:<bankId>:<program>` / `sampled:<paletteId>`. */
+  rendererId?: string;
 }
 
 const loadedInstruments = new WeakMap<BaseAudioContext, Map<string, Promise<ManagedInstrument>>>();
@@ -215,6 +307,10 @@ function inferCategoryFromInstrumentId(instrumentId: string): InstrumentCategory
   return undefined;
 }
 
+function trackTypeIsPercussion(trackType?: TrackType): boolean {
+  return !!trackType && ['drums', 'kick', 'snare', 'hihat', 'clap', 'percussion'].includes(trackType);
+}
+
 function resolveInstrumentCategory(
   instrumentId: string,
   trackType?: TrackType
@@ -224,36 +320,96 @@ function resolveInstrumentCategory(
   isPercussion: boolean;
 } {
   const definition = getInstrumentDefinition(instrumentId);
+  const perc = trackTypeIsPercussion(trackType);
 
   if (definition) {
     return {
-      category: definition.category,
-      programNumber: definition.programNumber,
-      isPercussion: definition.isPercussion ?? false
+      category: perc ? 'drums' : definition.category,
+      programNumber: perc ? 0 : definition.programNumber,
+      isPercussion: perc || (definition.isPercussion ?? false)
     };
   }
 
-  const category = inferCategoryFromInstrumentId(instrumentId) ?? fallbackCategoryForTrackType(trackType);
+  const category = perc
+    ? 'drums'
+    : inferCategoryFromInstrumentId(instrumentId) ?? fallbackCategoryForTrackType(trackType);
   const fallback = CATEGORY_PROGRAMS[category];
 
   return {
     category,
     programNumber: fallback.programNumber,
-    isPercussion: fallback.isPercussion ?? false
+    isPercussion: perc || (fallback.isPercussion ?? false)
   };
 }
 
-class FallbackSynthWrapper implements SynthesizedInstrument {
+const FALLBACK_MAX_TONAL_VOICES = 10;
+
+function webAudioOscillatorType(oscillator: string): OscillatorType {
+  const id = oscillator.toLowerCase();
+  if (id.includes('square')) return 'square';
+  if (id.includes('saw')) return 'sawtooth';
+  if (id.includes('tri')) return 'triangle';
+  return 'sine';
+}
+
+export class FallbackSynthWrapper implements SynthesizedInstrument {
   private output: GainNode;
   private active = new Map<number, Array<{ oscillator: OscillatorNode; oscillator2?: OscillatorNode; gain: GainNode; filter?: BiquadFilterNode }>>();
+  private readonly patch: SynthPatch | undefined;
 
   constructor(
     private readonly context: BaseAudioContext,
     private readonly category: InstrumentCategory,
-    private readonly isPercussion: boolean
+    private readonly isPercussion: boolean,
+    patch?: SynthPatch
   ) {
+    this.patch = patch;
     this.output = context.createGain();
-    this.output.gain.value = isPercussion || category === 'drums' || category === 'percussion' ? 1.0 : 0.85;
+    const patchGain = typeof patch?.gain === 'number' ? Math.max(0.15, Math.min(0.9, patch.gain)) : undefined;
+    this.output.gain.value = isPercussion || category === 'drums' || category === 'percussion'
+      ? 1.0
+      : (patchGain ?? 0.85);
+  }
+
+  private fadeStopVoice(
+    voice: { oscillator: OscillatorNode; oscillator2?: OscillatorNode; gain: GainNode; filter?: BiquadFilterNode },
+    time: number
+  ): void {
+    const t = Math.max(this.context.currentTime + 0.001, time);
+    try {
+      voice.gain.gain.cancelScheduledValues(t);
+      voice.gain.gain.setValueAtTime(Math.max(0.0001, voice.gain.gain.value), t);
+      voice.gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.012);
+      voice.oscillator.stop(t + 0.03);
+      voice.oscillator2?.stop(t + 0.03);
+    } catch {
+      /* already stopped */
+    }
+  }
+
+  private stealOldestTonalVoices(keep: number, time: number): void {
+    while (this.activeVoiceCount() >= keep) {
+      let victimKey: number | null = null;
+      for (const midi of this.active.keys()) {
+        victimKey = midi;
+        break;
+      }
+      if (victimKey == null) {
+        break;
+      }
+      const stack = this.active.get(victimKey);
+      if (!stack?.length) {
+        this.active.delete(victimKey);
+        continue;
+      }
+      const voice = stack.shift();
+      if (voice) {
+        this.fadeStopVoice(voice, time);
+      }
+      if (!stack.length) {
+        this.active.delete(victimKey);
+      }
+    }
   }
 
   noteOn(midi: number, velocity: number, time: number): void {
@@ -292,6 +448,8 @@ class FallbackSynthWrapper implements SynthesizedInstrument {
       return;
     }
 
+    this.stealOldestTonalVoices(FALLBACK_MAX_TONAL_VOICES, startAt);
+
     const osc = this.context.createOscillator();
     const osc2 = this.context.createOscillator();
     const gain = this.context.createGain();
@@ -300,23 +458,25 @@ class FallbackSynthWrapper implements SynthesizedInstrument {
     const isBass = this.category === 'bass';
     const isPiano = this.category === 'piano' || this.category === 'plucks';
     const isPad = this.category === 'pads' || this.category === 'ambient' || this.category === 'strings';
+    const oscType = this.patch
+      ? webAudioOscillatorType(this.patch.oscillator)
+      : (isBass ? 'triangle' : isPiano ? 'triangle' : isPad ? 'sine' : 'triangle');
 
-    osc.type = isBass ? 'sawtooth' : isPiano ? 'triangle' : isPad ? 'sine' : 'triangle';
-    osc2.type = isBass ? 'square' : isPad ? 'triangle' : 'sine';
+    osc.type = oscType;
+    osc2.type = isBass || oscType === 'sine' ? 'sine' : isPad ? 'triangle' : 'sine';
     osc.frequency.setValueAtTime(freq, startAt);
     osc2.frequency.setValueAtTime(freq * 1.002, startAt); // slight detune for warmth
 
-    filter.type = 'lowpass';
-    const filterFreq = isBass ? 1200 : isPiano ? 4500 : isPad ? 2800 : 3600;
-    filter.frequency.setValueAtTime(filterFreq * (0.5 + v * 0.5), startAt);
-    filter.Q.value = isBass ? 1.2 : isPad ? 0.3 : 0.7;
-    // Filter envelope for expressiveness
-    filter.frequency.exponentialRampToValueAtTime(filterFreq * 0.4, startAt + (isPad ? 2.0 : 0.5));
+    filter.type = this.patch?.filterType === 'highpass' ? 'highpass' : 'lowpass';
+    const filterFreq = this.patch?.filterFreq
+      ?? (isBass ? 280 : isPiano ? 4500 : isPad ? 900 : 3600);
+    filter.frequency.setValueAtTime(filterFreq * (this.patch ? 1 : (0.5 + v * 0.5)), startAt);
+    filter.Q.value = this.patch?.filterQ ?? (isBass ? 1.2 : isPad ? 0.3 : 0.7);
+    filter.frequency.exponentialRampToValueAtTime(filterFreq * (this.patch ? 0.85 : 0.4), startAt + (isPad ? 2.0 : 0.5));
 
-    // ADSR envelope — much more musical
-    const attackTime = isPad ? 0.15 : isPiano ? 0.008 : isBass ? 0.01 : 0.02;
-    const decayTime = isPad ? 0.5 : isPiano ? 0.3 : isBass ? 0.15 : 0.2;
-    const sustainLevel = isPad ? v * 0.6 : isPiano ? v * 0.35 : isBass ? v * 0.55 : v * 0.45;
+    const attackTime = this.patch?.attack ?? (isPad ? 0.15 : isPiano ? 0.008 : isBass ? 0.01 : 0.02);
+    const decayTime = this.patch?.decay ?? (isPad ? 0.5 : isPiano ? 0.3 : isBass ? 0.15 : 0.2);
+    const sustainLevel = (this.patch?.sustain ?? (isPad ? 0.6 : isPiano ? 0.35 : isBass ? 0.55 : 0.45)) * v;
 
     gain.gain.setValueAtTime(0.0001, startAt);
     gain.gain.linearRampToValueAtTime(Math.max(0.02, v * 0.7), startAt + attackTime);
@@ -341,7 +501,7 @@ class FallbackSynthWrapper implements SynthesizedInstrument {
     }
     const releaseAt = Math.max(this.context.currentTime + 0.002, Number.isFinite(time) ? time : this.context.currentTime);
     const isPad = this.category === 'pads' || this.category === 'ambient' || this.category === 'strings';
-    const releaseTime = isPad ? 0.8 : this.category === 'piano' || this.category === 'plucks' ? 0.25 : 0.15;
+    const releaseTime = this.patch?.release ?? (isPad ? 0.8 : this.category === 'piano' || this.category === 'plucks' ? 0.25 : 0.15);
 
     for (const voice of voices) {
       voice.gain.gain.cancelScheduledValues(releaseAt);
@@ -357,6 +517,32 @@ class FallbackSynthWrapper implements SynthesizedInstrument {
       };
     }
     this.active.delete(midi);
+  }
+
+  activeVoiceCount(): number {
+    let n = 0;
+    for (const voices of this.active.values()) n += voices.length;
+    return n;
+  }
+
+  /** Immediate halt — used by pause/stop. Pad release envelopes must not keep sounding. */
+  stopAll(): void {
+    const now = this.context.currentTime;
+    const fade = 0.012;
+    for (const voices of this.active.values()) {
+      for (const voice of voices) {
+        try {
+          voice.gain.gain.cancelScheduledValues(now);
+          voice.gain.gain.setValueAtTime(Math.max(0.0001, voice.gain.gain.value), now);
+          voice.gain.gain.exponentialRampToValueAtTime(0.0001, now + fade);
+          voice.oscillator.stop(now + fade + 0.01);
+          voice.oscillator2?.stop(now + fade + 0.01);
+        } catch {
+          /* already stopped */
+        }
+      }
+    }
+    this.active.clear();
   }
 
   dispose(): void {
@@ -378,12 +564,13 @@ function createFallbackSynth(
   channel: number,
   isPercussion: boolean,
   instrumentId: string,
-  context?: BaseAudioContext
+  context?: BaseAudioContext,
+  patch?: SynthPatch
 ): SynthesizedVoice {
   console.info(`[InstrumentManager] Creating fallback synth for category: ${category}, isPercussion: ${isPercussion}`);
 
   const synthContext = context ?? getNativeAudioContext();
-  const synth = new FallbackSynthWrapper(synthContext, category, isPercussion);
+  const synth = new FallbackSynthWrapper(synthContext, category, isPercussion, patch);
 
   const resolved = resolveInstrumentCategory(instrumentId);
   const voice: SynthesizedVoice = {
@@ -393,7 +580,9 @@ function createFallbackSynth(
     channel,
     programNumber: resolved.programNumber,
     isPercussion,
-    synth
+    synth,
+    context: synthContext as AnyWorkletCapableContext,
+    soundfontFallback: true
   };
 
   console.info(`[InstrumentManager] Fallback synth created`, { instrumentId, category, channel });
@@ -412,7 +601,7 @@ class InstrumentManager {
     const isOffline = isOfflineAudioContext(context);
     const cache = instrumentCacheForContext(context);
     const channel = request?.channel ?? 0;
-    const cacheKey = `${channel}:${instrumentId}:${request?.trackType ?? 'track'}:${request?.gmProgram ?? 'x'}`;
+    const cacheKey = `${channel}:${instrumentId}:${request?.trackType ?? 'track'}:${request?.gmProgram ?? 'x'}:${request?.rendererId ?? 'auto'}`;
 
     const cached = cache.get(cacheKey);
     if (cached) {
@@ -420,6 +609,70 @@ class InstrumentManager {
     }
 
     const resolved = resolveInstrumentCategory(instrumentId, request?.trackType);
+
+    const renderer = parseRendererId(request?.rendererId);
+    const sampledPalette = renderer?.kind === 'sampled' ? renderer.paletteId : undefined;
+    const sampled =
+      renderer?.kind === 'sf3'
+        ? null
+        : renderer?.kind === 'sampled' && sampledPalette
+          ? await tryCreateSampledInstrument(instrumentId, context, sampledPalette)
+          : !LAUNCH_GENERATION_BASELINE
+            ? await tryCreateSampledInstrument(instrumentId, context)
+            : null;
+    if (sampled) {
+      const voice: SynthesizedVoice = {
+        kind: 'synthesized',
+        instrumentId,
+        category: resolved.category,
+        channel,
+        programNumber: resolved.programNumber,
+        isPercussion: resolved.isPercussion,
+        context: context as AnyWorkletCapableContext,
+        synth: sampled
+      };
+      this.synthesizedVoices.set(cacheKey, voice);
+      cache.set(cacheKey, Promise.resolve(voice));
+      console.info('[InstrumentManager] Using sampled palette instrument', { instrumentId });
+      return voice;
+    }
+
+    if (renderer?.kind === 'synth') {
+      const patchId = renderer.paletteId || instrumentId;
+      if (!isOffline) {
+        const synth = createElectronicInstrument(patchId) ?? createElectronicInstrument(instrumentId);
+        if (synth) {
+          const voice: SynthesizedVoice = {
+            kind: 'synthesized',
+            instrumentId,
+            category: resolved.category,
+            channel,
+            programNumber: resolved.programNumber,
+            isPercussion: resolved.isPercussion,
+            context: context as AnyWorkletCapableContext,
+            synth
+          };
+          this.synthesizedVoices.set(cacheKey, voice);
+          cache.set(cacheKey, Promise.resolve(voice));
+          console.info('[InstrumentManager] Using electronic synth renderer', { instrumentId, patchId });
+          return voice;
+        }
+      }
+      const patch = resolveSynthPatch(patchId) ?? resolveSynthPatch(instrumentId) ?? undefined;
+      const fallback = createFallbackSynth(
+        resolved.category,
+        channel,
+        resolved.isPercussion,
+        instrumentId,
+        context,
+        patch
+      );
+      this.synthesizedVoices.set(cacheKey, fallback);
+      cache.set(cacheKey, Promise.resolve(fallback));
+      console.info('[InstrumentManager] Using WebAudio synth fallback for renderer', { instrumentId, patchId, isOffline });
+      return fallback;
+    }
+
     const useSoundfont = (window as { __MELODEX_USE_SOUNDFONT?: boolean }).__MELODEX_USE_SOUNDFONT !== false;
 
     if (!useSoundfont) {
@@ -442,8 +695,9 @@ class InstrumentManager {
     }
 
     const normalizedId = instrumentId.toLowerCase();
-    
-    if (isIndianInstrument(normalizedId)) {
+
+    // Native OfflineAudioContext cannot connect Tone nodes (cross-context DOMException).
+    if (!LAUNCH_GENERATION_BASELINE && !isOffline && isIndianInstrument(normalizedId)) {
       console.info(`[InstrumentManager] Resolving instrument "${instrumentId}" → INDIAN SYNTH (explicit)`, {
         instrumentId,
         normalizedId,
@@ -460,6 +714,7 @@ class InstrumentManager {
           channel,
           programNumber: resolved.programNumber,
           isPercussion: resolved.isPercussion,
+          context: context as AnyWorkletCapableContext,
           synth
         };
         this.synthesizedVoices.set(cacheKey, voice);
@@ -468,7 +723,12 @@ class InstrumentManager {
       }
     }
 
-    if (isElectronicInstrument(normalizedId)) {
+    if (
+      !LAUNCH_GENERATION_BASELINE
+      && !isOffline
+      && isElectronicInstrument(normalizedId)
+      && isExplicitNonSoundfontInstrument(instrumentId, request?.rendererId)
+    ) {
       console.info(`[InstrumentManager] Resolving instrument "${instrumentId}" → ELECTRONIC SYNTH (explicit)`, {
         instrumentId,
         normalizedId,
@@ -485,6 +745,7 @@ class InstrumentManager {
           channel,
           programNumber: resolved.programNumber,
           isPercussion: resolved.isPercussion,
+          context: context as AnyWorkletCapableContext,
           synth
         };
         this.synthesizedVoices.set(cacheKey, voice);
@@ -493,9 +754,15 @@ class InstrumentManager {
       }
     }
 
-    const soundfontProgramNumber = resolved.isPercussion
-      ? GM_DRUM_CHANNEL_ENTRY.gmProgram
-      : resolveSf3MelodicProgram(request?.gmProgram ?? resolved.programNumber);
+    let availableBanks: Set<string> | undefined;
+    try {
+      availableBanks = new Set(await soundfontEngine.getAvailableBankIds(context));
+    } catch {
+      availableBanks = undefined;
+    }
+    const patch = resolveSoundfontPatch(instrumentId, request, availableBanks);
+    const soundfontProgramNumber = patch.programNumber;
+    const soundBankId = patch.soundBankId;
 
     if (resolved.isPercussion && resolved.programNumber !== GM_DRUM_CHANNEL_ENTRY.gmProgram) {
       if (import.meta.env?.DEV) {
@@ -514,18 +781,19 @@ class InstrumentManager {
       category: resolved.category,
       programNumber: soundfontProgramNumber,
       registryProgramNumber: resolved.programNumber,
-      isPercussion: resolved.isPercussion
+      isPercussion: resolved.isPercussion,
+      soundBankId
     });
 
+    const sfOptions = {
+      channel,
+      isPercussion: resolved.isPercussion,
+      ...(soundBankId ? { soundBankId } : {})
+    };
+
     const nextInstrument = (isOffline && 'audioWorklet' in context
-      ? soundfontEngine.getInstrumentForContext(soundfontProgramNumber, context as AnyWorkletCapableContext, {
-          channel,
-          isPercussion: resolved.isPercussion
-        })
-      : soundfontEngine.getInstrument(soundfontProgramNumber, {
-          channel,
-          isPercussion: resolved.isPercussion
-        })
+      ? soundfontEngine.getInstrumentForContext(soundfontProgramNumber, context as AnyWorkletCapableContext, sfOptions)
+      : soundfontEngine.getInstrument(soundfontProgramNumber, sfOptions)
     )
       .then((instrument) => ({
         ...instrument,
@@ -539,7 +807,9 @@ class InstrumentManager {
           isPercussion: resolved.isPercussion,
           error: error?.message
         });
-        return createFallbackSynth(resolved.category, channel, resolved.isPercussion, instrumentId, context);
+        const fallback = createFallbackSynth(resolved.category, channel, resolved.isPercussion, instrumentId, context);
+        this.synthesizedVoices.set(cacheKey, fallback);
+        return fallback;
       });
 
     cache.set(cacheKey, nextInstrument);
@@ -552,7 +822,7 @@ class InstrumentManager {
 
   private getCacheKey(instrumentId: InstrumentId, request?: InstrumentRequest): string {
     const channel = request?.channel ?? 0;
-    return `${channel}:${instrumentId}:${request?.trackType ?? 'track'}:${request?.gmProgram ?? 'x'}`;
+    return `${channel}:${instrumentId}:${request?.trackType ?? 'track'}:${request?.gmProgram ?? 'x'}:${request?.rendererId ?? 'auto'}`;
   }
 
   private disposeSynthesized(cacheKey: string): void {
@@ -584,10 +854,86 @@ class InstrumentManager {
     await soundfontEngine.noteOff(instrument, midiNote, time);
   }
 
+  synthesizedVoiceCount(): number {
+    return this.synthesizedVoices.size;
+  }
+
+  synthesizedActiveNoteCount(): number {
+    let n = 0;
+    for (const voice of this.synthesizedVoices.values()) {
+      const synth = voice.synth as { activeVoiceCount?: () => number };
+      if (typeof synth.activeVoiceCount === 'function') {
+        n += synth.activeVoiceCount();
+      }
+    }
+    return n;
+  }
+
+  private stopSynthesizedVoice(voice: SynthesizedVoice, now: number, seen: Set<SynthesizedInstrument>): void {
+    const synth = voice.synth;
+    if (seen.has(synth)) return;
+    seen.add(synth);
+    if (typeof synth.stopAll === 'function') {
+      synth.stopAll();
+      return;
+    }
+    for (let midi = 0; midi < 128; midi += 1) {
+      try {
+        synth.noteOff(midi, now);
+      } catch {
+        /* synth may not track this pitch */
+      }
+    }
+  }
+
   async stopAll(force = true): Promise<void> {
-    console.warn('[InstrumentManager] stopAll()', { force });
+    const before = {
+      synthesizedVoiceCount: this.synthesizedVoiceCount(),
+      synthesizedActiveNotes: this.synthesizedActiveNoteCount(),
+      force
+    };
+    console.warn('[InstrumentManager] stopAll() before', before);
     await soundfontEngine.stopAll(force);
+    let now = 0;
+    let ctx: BaseAudioContext | null = null;
+    try {
+      ctx = getNativeAudioContext();
+      now = ctx?.currentTime ?? 0;
+    } catch {
+      ctx = null;
+    }
+    const seen = new Set<SynthesizedInstrument>();
+    for (const voice of this.synthesizedVoices.values()) {
+      this.stopSynthesizedVoice(voice, now, seen);
+    }
+    if (ctx) {
+      const cache = loadedInstruments.get(ctx);
+      if (cache) {
+        for (const pending of cache.values()) {
+          try {
+            const inst = await pending;
+            if (isSynthesizedVoice(inst)) {
+              this.stopSynthesizedVoice(inst, now, seen);
+            }
+          } catch {
+            /* instrument failed to resolve */
+          }
+        }
+      }
+    }
+    console.warn('[InstrumentManager] stopAll() after', {
+      synthesizedVoiceCount: this.synthesizedVoiceCount(),
+      synthesizedActiveNotes: this.synthesizedActiveNoteCount()
+    });
   }
 }
 
 export const instrumentManager = new InstrumentManager();
+
+export function createFallbackSynthForTests(
+  context: BaseAudioContext,
+  category: InstrumentCategory = 'pads',
+  isPercussion = false
+): FallbackSynthWrapper {
+  return new FallbackSynthWrapper(context, category, isPercussion);
+}

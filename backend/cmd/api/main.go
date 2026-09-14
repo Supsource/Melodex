@@ -15,13 +15,13 @@ import (
 	"github.com/Supsource/Melodex/backend/internal/authn"
 	"github.com/Supsource/Melodex/backend/internal/billing"
 	"github.com/Supsource/Melodex/backend/internal/config"
-	"github.com/Supsource/Melodex/backend/internal/credits"
 	"github.com/Supsource/Melodex/backend/internal/dodo"
 	"github.com/Supsource/Melodex/backend/internal/generations"
 	"github.com/Supsource/Melodex/backend/internal/httpapi"
 	"github.com/Supsource/Melodex/backend/internal/postgres"
 	"github.com/Supsource/Melodex/backend/internal/projects"
 	"github.com/Supsource/Melodex/backend/internal/tansen"
+	"github.com/Supsource/Melodex/backend/internal/usage"
 )
 
 func main() {
@@ -62,13 +62,13 @@ func main() {
 	}
 
 	db := postgres.NewStore(pool.DB())
-	creditSvc := credits.New(db)
-	billingSvc := billing.New(db, creditSvc, cfg.DodoProducts)
+	usageSvc := usage.New(db)
+	billingSvc := billing.New(db, usageSvc, cfg.DodoProducts)
 	var remote generations.Provider
 	if cfg.TansenURL != "" && cfg.TansenAPIKey != "" {
 		remote = tansen.New(cfg.TansenURL, cfg.TansenAPIKey)
 	}
-	genSvc := generations.New(db, creditSvc, billingSvc, remote)
+	genSvc := generations.New(db, usageSvc, billingSvc, remote)
 	projSvc := projects.New(db)
 	var dodoClient *dodo.Client
 	if cfg.DodoAPIKey != "" {
@@ -77,7 +77,7 @@ func main() {
 
 	handler := httpapi.NewHandlerWithServices(cfg, verifier, pool, log, httpapi.Services{
 		Billing:     billingSvc,
-		Credits:     creditSvc,
+		Usage:       usageSvc,
 		Generations: genSvc,
 		Projects:    projSvc,
 		Dodo:        dodoClient,
@@ -88,8 +88,8 @@ func main() {
 		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       30 * time.Second,
-		WriteTimeout:      60 * time.Second,
-		IdleTimeout:       60 * time.Second,
+		WriteTimeout:      3 * time.Minute,
+		IdleTimeout:       90 * time.Second,
 	}
 
 	go func() {

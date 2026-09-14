@@ -5,8 +5,18 @@
 
 import { GM_MELODIC_INSTRUMENTS } from '@common/instruments';
 import type { ArrangementSection, MusicProject, TrackType } from '@common/types';
+import {
+  isEmptyProjectCreateSongPrompt,
+  promptWantsCreateSong
+} from './createSongPrompt';
 import { looksLikeContextualMusicalEdit } from './musicalEditContext';
 import { looksLikeModifyExistingAdd } from './editPlan';
+
+export {
+  isEmptyProjectCreateSongPrompt,
+  isExplicitNewSongGenerationPrompt,
+  promptWantsCreateSong
+} from './createSongPrompt';
 
 const BPM_REGEX = /\b(\d{2,3})\s*bpm\b/i;
 const BPM_SET_REGEX = /\b(?:bpm|tempo)\s*(?:to|=|:)?\s*(\d{2,3})\b/i;
@@ -130,10 +140,29 @@ function normalize(text: string): string {
   return text.trim().toLowerCase();
 }
 
-function wantsCreateSong(t: string): boolean {
+/**
+ * True when the empty-project tools loop must not count as handled.
+ * Caller should return false (no Done./metadata-only) and fall through to create_song.
+ */
+export function emptyCreateSongToolsAreUnhandled(
+  prompt: string,
+  trackCountBefore: number,
+  producedMusic: boolean
+): boolean {
+  return trackCountBefore === 0 && isEmptyProjectCreateSongPrompt(prompt) && !producedMusic;
+}
+
+/** Empty-project Anthropic tools loop. Create/generate-song prompts must not enter it. */
+export function shouldRunEmptyProjectCopilotTools(
+  trackCount: number,
+  prompt: string,
+  skipFollowUp = false
+): boolean {
   return (
-    /\b(create|make|generate|build|start|compose|sketch)\b/.test(t) &&
-    /\b(beat|song|track|project|arrangement|jam|loop)\b/.test(t)
+    trackCount === 0 &&
+    !looksLikeContextualMusicalEdit(prompt) &&
+    !skipFollowUp &&
+    !isEmptyProjectCreateSongPrompt(prompt)
   );
 }
 
@@ -171,7 +200,7 @@ export function routeUserCommand(text: string, project: MusicProject | null): Ro
     return { kind: 'redo_last' };
   }
 
-  if (wantsCreateSong(t) && (!project || project.tracks.length === 0)) {
+  if (promptWantsCreateSong(t) && (!project || project.tracks.length === 0)) {
     return { kind: 'delegate_llm' };
   }
 
@@ -244,10 +273,6 @@ export function routeUserCommand(text: string, project: MusicProject | null): Ro
     return { kind: 'regenerate_bass' };
   }
 
-  if (/\badd\b/.test(t) && !project?.tracks.length) {
-    return { kind: 'delegate_llm' };
-  }
-
   if (looksLikeContextualMusicalEdit(text)) {
     return { kind: 'delegate_llm' };
   }
@@ -257,6 +282,14 @@ export function routeUserCommand(text: string, project: MusicProject | null): Ro
   }
 
   if (shouldUseMusicalEditEngine(t, project)) {
+    return { kind: 'delegate_llm' };
+  }
+
+  if (/\badd\b/.test(t) && project && project.tracks.length > 0) {
+    return { kind: 'delegate_llm' };
+  }
+
+  if (/\badd\b/.test(t) && !project?.tracks.length) {
     return { kind: 'delegate_llm' };
   }
 
@@ -280,7 +313,7 @@ export function routeUserCommand(text: string, project: MusicProject | null): Ro
     }
   }
 
-  if (wantsCreateSong(t)) {
+  if (promptWantsCreateSong(t)) {
     return { kind: 'delegate_llm' };
   }
 

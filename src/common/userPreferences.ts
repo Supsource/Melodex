@@ -43,7 +43,7 @@ export const DEFAULT_USER_PREFERENCES: UserPreferences = {
     key: 'A Minor',
     timeSignature: '4/4'
   },
-  plannerProvider: 'gemini',
+  plannerProvider: 'anthropic',
   plannerModel: null
 };
 

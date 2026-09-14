@@ -89,12 +89,18 @@ describe('entitlement parse', () => {
       status: 'active',
       currentPeriodEnd: '2026-10-01T00:00:00Z',
       cancelAtPeriodEnd: false,
-      monthlyCredits: 50,
-      creditsAvailable: 49,
-      creditsReserved: 1
+      generationLimit: 50,
+      editLimit: 100,
+      maxTracks: 15,
+      generationsUsed: 1,
+      generationsRemaining: 49,
+      editsRemaining: 100
     });
     expect(snapshot?.entitled).toBe(true);
-    expect(snapshot?.creditsAvailable).toBe(49);
+    expect(snapshot?.generationLimit).toBe(50);
+    expect(snapshot?.generationsRemaining).toBe(49);
+    expect(snapshot?.editLimit).toBe(100);
+    expect(snapshot?.maxTracks).toBe(15);
     expect(snapshot?.planId).toBe('hobby');
   });
 
@@ -106,8 +112,9 @@ describe('entitlement parse', () => {
 describe('control-plane errors', () => {
   it('maps status codes without leaking internals', () => {
     expect(userFacingControlMessage(401)).toMatch(/Sign in/i);
-    expect(userFacingControlMessage(403)).toMatch(/plan/i);
-    expect(userFacingControlMessage(402)).toMatch(/credits/i);
+    expect(userFacingControlMessage(403)).toMatch(/Upgrade|usable/i);
+    expect(userFacingControlMessage(402)).toMatch(/AI/i);
+    expect(userFacingControlMessage(402, "You've used this month's AI generations. The studio stays fully usable — upgrade for more AI.")).toMatch(/generations/i);
     expect(userFacingControlMessage(500)).toMatch(/unavailable/i);
   });
 });

@@ -190,11 +190,11 @@ const GENRE_INSTRUMENT_PALETTES: Record<string, {
     core: [
       { type: 'drums', name: 'Drums', gm: 0, role: 'rhythm', octave: 3, density: 1.0 },
       { type: 'bass', name: 'Bass', gm: 33, role: 'bass', octave: 2, density: 1.0 },
-      { type: 'piano', name: 'Electric Piano', gm: 4, role: 'harmony', octave: 3, density: 0.8 },
-      { type: 'melody', name: 'Synth Lead', gm: 81, role: 'melody', octave: 4, density: 0.7 },
-      { type: 'pad', name: 'Warm Pad', gm: 89, role: 'texture', octave: 3, density: 0.4 },
+      { type: 'piano', name: 'Electric Piano', gm: 4, role: 'harmony', octave: 3, density: 0.55 },
+      { type: 'pad', name: 'Warm Pad', gm: 89, role: 'texture', octave: 3, density: 0.7 },
     ],
     optional: [
+      { type: 'melody', name: 'Synth Lead', gm: 81, role: 'melody', octave: 4, density: 0.45 },
       { type: 'guitar', name: 'Nylon Guitar', gm: 24, role: 'harmony', octave: 3, density: 0.5 },
       { type: 'strings', name: 'Strings', gm: 49, role: 'texture', octave: 3, density: 0.3 },
       { type: 'vibes', name: 'Vibraphone', gm: 11, role: 'melody', octave: 4, density: 0.4 },
@@ -316,7 +316,9 @@ function buildInstrumentRoles(genre: string, sections: SectionIntent[], seed: st
     });
   }
 
-  const numOptional = deterministicInt(`${seed}:opt-count`, 1, Math.min(3, palette.optional.length));
+  const numOptional = genre === 'lofi' || genre === 'ambient'
+    ? 0
+    : deterministicInt(`${seed}:opt-count`, 1, Math.min(3, palette.optional.length));
   const optionalIndices: number[] = [];
   for (let i = 0; i < numOptional; i++) {
     const idx = deterministicInt(`${seed}:opt-${i}`, 0, palette.optional.length - 1);
@@ -664,6 +666,7 @@ export function buildSongIntent(input: SongBrainInput): SongIntent {
       ? { explicitProgression: [...input.explicitProgression] }
       : {}),
     ...(input.harmonyFallbackReason ? { harmonyFallbackReason: input.harmonyFallbackReason } : {}),
+    ...(input.expressive ? { expressive: input.expressive } : {}),
   };
 
   if (intentResult.dna) {

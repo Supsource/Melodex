@@ -1,4 +1,5 @@
 import type { Clip, MusicProject, Track } from '../../../common/types';
+import { PPQ } from '../../../common/types';
 import type {
   GenerationValidationReport,
   ValidateGenerationOptions,
@@ -21,7 +22,10 @@ function isHarmony(track: Track): boolean {
   return (
     track.type === 'piano' ||
     track.type === 'electric_piano' ||
+    track.type === 'organ' ||
     track.type === 'pads' ||
+    track.type === 'ambient_pad' ||
+    track.type === 'choir_pad' ||
     track.role === 'harmony'
   );
 }
@@ -55,6 +59,33 @@ function notesOverlap(
 }
 
 const DEFAULT_THRESHOLD = 70;
+const COVERAGE_HARD_FAIL_RATIO = 0.5;
+const COVERAGE_HARD_FAIL_MIN_EXPECTED_BARS = 16;
+
+function beatsPerBarFromProject(project: MusicProject): number {
+  const ts = project.timeSignature ?? '4/4';
+  const numerator = Number.parseInt(String(ts).split('/')[0] ?? '4', 10);
+  return Number.isFinite(numerator) && numerator > 0 ? numerator : 4;
+}
+
+function ticksPerBar(project: MusicProject): number {
+  return PPQ * beatsPerBarFromProject(project);
+}
+
+/** Last 1-based bar occupied by a real note (empty clips do not count). */
+function lastOccupiedBar(clip: Clip, project: MusicProject): number {
+  const notes = clip.notes ?? [];
+  if (notes.length === 0) return 0;
+  const startBar = Number.isFinite(clip.startBar) ? clip.startBar : 1;
+  const tpb = ticksPerBar(project);
+  let last = 0;
+  for (const note of notes) {
+    const endTick = Math.max(0, note.startTick) + Math.max(1, note.durationTicks);
+    const endBar = startBar + Math.ceil(endTick / tpb) - 1;
+    last = Math.max(last, endBar);
+  }
+  return last;
+}
 
 /**
  * Musical validation of a generated MusicProject (not corpus schema validation).
@@ -88,11 +119,6 @@ export function validateGeneratedProject(
   let drumsHaveSnare = false;
 
   for (const track of tracks) {
-    if (isBass(track)) hasBass = true;
-    if (isHarmony(track)) hasHarmony = true;
-    if (isDrums(track)) hasDrums = true;
-    if (isLead(track)) hasLead = true;
-
     const clips = trackClips(track);
     let trackNotes = 0;
     for (const clip of clips) {
@@ -101,8 +127,10 @@ export function validateGeneratedProject(
       if (notes.length === 0) emptyClipCount += 1;
       trackNotes += notes.length;
 
-      const clipEndBar = clip.startBar + clip.lengthBars - 1;
-      coveredBars = Math.max(coveredBars, clipEndBar);
+      const occupied = lastOccupiedBar(clip, project);
+      if (occupied > 0) {
+        coveredBars = Math.max(coveredBars, occupied);
+      }
 
       for (let i = 0; i < notes.length; i++) {
         const n = notes[i]!;
@@ -129,13 +157,22 @@ export function validateGeneratedProject(
       }
     }
     if (trackNotes === 0) emptyTrackCount += 1;
+    if (trackNotes > 0) {
+      if (isBass(track)) hasBass = true;
+      if (isHarmony(track)) hasHarmony = true;
+      if (isDrums(track)) hasDrums = true;
+      if (isLead(track)) hasLead = true;
+    }
   }
 
-  const arrangementBars =
+  const arrangementFromProject =
     project.arrangement?.reduce((s, sec) => s + Math.max(1, sec.length), 0) ??
-    project.durationBars ??
-    options.expectedBars ??
-    8;
+    project.durationBars;
+  const expectedBars = options.expectedBars;
+  const arrangementBars =
+    (typeof expectedBars === 'number' && expectedBars > 0
+      ? expectedBars
+      : arrangementFromProject) ?? 8;
 
   // Hard fails
   if (noteCount === 0) {
@@ -152,6 +189,22 @@ export function validateGeneratedProject(
     failedChecks.push('no_clips');
     score -= 30;
     warnings.push('No clips in project.');
+  }
+  if (emptyTrackCount > 0 && tracks.length > 0) {
+    failedChecks.push('empty_tracks');
+    score -= 35;
+    warnings.push(`${emptyTrackCount} track(s) have no notes.`);
+  }
+  if (
+    typeof expectedBars === 'number' &&
+    expectedBars >= COVERAGE_HARD_FAIL_MIN_EXPECTED_BARS &&
+    coveredBars < expectedBars * COVERAGE_HARD_FAIL_RATIO
+  ) {
+    failedChecks.push('insufficient_coverage');
+    score -= 40;
+    warnings.push(
+      `Meaningful note coverage (${coveredBars} bars) is below 50% of expected ${expectedBars} bars.`,
+    );
   }
 
   // Soft / structural
@@ -221,6 +274,8 @@ export function validateGeneratedProject(
     'no_clips',
     'track_count_low',
     'invalid_note_ranges',
+    'empty_tracks',
+    'insufficient_coverage',
   ]);
   const hasHardFail = failedChecks.some((c) => hardFails.has(c));
   const healthy = !hasHardFail && score >= threshold;

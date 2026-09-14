@@ -123,10 +123,10 @@ function chordNotesAtBeat(harmonicPlan: SectionHarmonyPlan | undefined, beatInSe
 // ---------------------------------------------------------------------------
 
 function shouldInsertRest(phraseIndex: number, beatInPhrase: number, totalBeats: number, energy: number, seed: string): boolean {
-  if (energy > 0.85) return false; // High energy sections rarely rest
+  if (energy > 0.7) return false;
   const isEndOfPhrase = beatInPhrase > totalBeats * 0.75;
-  if (isEndOfPhrase && deterministicUnit(`${seed}:rest-end`) < 0.4) return true;
-  if (deterministicUnit(`${seed}:rest-mid`) < 0.15 * (1 - energy)) return true;
+  if (isEndOfPhrase && deterministicUnit(`${seed}:rest-end`) < 0.22) return true;
+  if (deterministicUnit(`${seed}:rest-mid`) < 0.08 * (1 - energy)) return true;
   return false;
 }
 
@@ -152,9 +152,9 @@ function buildMusicalPhrase(
 
   // Select rhythmic template based on energy
   const rhythmPool = energy > 0.7
-    ? RHYTHMIC_PHRASES.filter((_, i) => i < 6 || i > 7) // avoid sparse patterns
+    ? RHYTHMIC_PHRASES.filter((_, i) => i < 6 || i > 7)
     : energy < 0.4
-      ? RHYTHMIC_PHRASES.filter((_, i) => i >= 6) // use sparse patterns
+      ? RHYTHMIC_PHRASES.filter((_, i) => i !== 6)
       : RHYTHMIC_PHRASES;
 
   const rhythmTemplate = deterministicPick(`${seed}:rhythm`, rhythmPool.length > 0 ? rhythmPool : RHYTHMIC_PHRASES);
@@ -244,8 +244,11 @@ function generateCallPhrase(
   phraseBeats: number,
   seed: string,
   harmonicPlan?: SectionHarmonyPlan,
+  contourOverride?: ContourType,
 ): Phrase {
-  const contour = deterministicPick(`${seed}:call-contour`, ['ascending', 'arch', 'wave'] as ContourType[]);
+  const contour =
+    contourOverride ??
+    deterministicPick(`${seed}:call-contour`, ['ascending', 'arch', 'wave'] as ContourType[]);
   return buildMusicalPhrase(motif, basePitch, startBeat, contour, scale, energy, phraseBeats, `${seed}:call`, harmonicPlan);
 }
 
@@ -259,9 +262,18 @@ function generateResponsePhrase(
   phraseBeats: number,
   seed: string,
   harmonicPlan?: SectionHarmonyPlan,
+  contourOverride?: ContourType,
 ): Phrase {
-  // Response typically descends or mirrors the call
-  const contour = deterministicPick(`${seed}:resp-contour`, ['descending', 'arch', 'wave'] as ContourType[]);
+  const inverted: Record<ContourType, ContourType> = {
+    ascending: 'descending',
+    descending: 'ascending',
+    arch: 'wave',
+    wave: 'arch',
+    jagged: 'arch',
+  };
+  const contour =
+    (contourOverride ? inverted[contourOverride] : undefined) ??
+    deterministicPick(`${seed}:resp-contour`, ['descending', 'arch', 'wave'] as ContourType[]);
 
   // Create a response motif that echoes the call but resolves differently
   const responseIntervals = motif.intervals.map((interval, i) => {
@@ -378,6 +390,12 @@ export function generateSectionMotif(
 // Section phrase generation — the main melody generation entry point
 // ---------------------------------------------------------------------------
 
+export interface MelodyPhraseOptions {
+  contour?: ContourType;
+  phraseLengthBars?: 2 | 4;
+  repetitionVsVariation?: number;
+}
+
 export function generateSectionPhrases(
   sectionType: string,
   sectionLength: number,
@@ -388,6 +406,7 @@ export function generateSectionPhrases(
   densityMul: number,
   seed: string,
   harmonicPlan?: SectionHarmonyPlan,
+  expressive?: MelodyPhraseOptions,
 ): Phrase[] {
   const phrases: Phrase[] = [];
   const octaveOffset = SECTION_OCTAVE_OFFSETS[sectionType] ?? 0;
@@ -395,23 +414,27 @@ export function generateSectionPhrases(
   const sectionDensity = SECTION_DENSITY_MULTIPLIERS[sectionType] ?? 1.0;
 
   const totalBeats = sectionLength * 4;
-  const phraseBeats = sectionType === 'chorus' || sectionType === 'drop' ? 8 : 8; // 2-bar phrases
+  const phraseBeats = (expressive?.phraseLengthBars === 4 ? 4 : 2) * 4;
   let currentBeat = 0;
   let phraseIndex = 0;
   const sectionOccurrence = Math.floor(deterministicUnit(`${seed}:occurrence`) * 3);
+  const contour = expressive?.contour;
+  const keepHook = (expressive?.repetitionVsVariation ?? 0.5) > 0.65 &&
+    (sectionType === 'chorus' || sectionType === 'drop');
 
-  // Energy-based density: controls how many phrases actually have notes
   const effectiveDensity = sectionDensity * densityMul;
 
   while (currentBeat < totalBeats - 2) {
     const isCall = phraseIndex % 2 === 0;
-    const adjustedMotif = generateSectionMotif(
-      motif, sectionType, sectionOccurrence + Math.floor(phraseIndex / 4),
-      actualBase, scale, `${seed}:phrase-${phraseIndex}`
-    );
+    const adjustedMotif = keepHook
+      ? motif
+      : generateSectionMotif(
+          motif, sectionType, sectionOccurrence + Math.floor(phraseIndex / 4),
+          actualBase, scale, `${seed}:phrase-${phraseIndex}`
+        );
 
     // Add phrase breathing: sometimes skip a phrase slot for musical space
-    if (effectiveDensity < 0.7 && phraseIndex > 0 && deterministicUnit(`${seed}:skip-${phraseIndex}`) < (1 - effectiveDensity) * 0.4) {
+    if (effectiveDensity < 0.45 && phraseIndex > 0 && deterministicUnit(`${seed}:skip-${phraseIndex}`) < (1 - effectiveDensity) * 0.2) {
       currentBeat += phraseBeats;
       phraseIndex++;
       continue;
@@ -421,7 +444,7 @@ export function generateSectionPhrases(
 
     if (isCall) {
       const phrase = generateCallPhrase(
-        adjustedMotif, actualBase + 12 * octave, currentBeat, scale, energy, phraseBeats, `${seed}:call-${phraseIndex}`, harmonicPlan
+        adjustedMotif, actualBase + 12 * octave, currentBeat, scale, energy, phraseBeats, `${seed}:call-${phraseIndex}`, harmonicPlan, contour
       );
       phrases.push(phrase);
       currentBeat += phraseBeats;
@@ -429,13 +452,13 @@ export function generateSectionPhrases(
       const callPhrase = phrases[phrases.length - 1];
       if (callPhrase) {
         const phrase = generateResponsePhrase(
-          callPhrase, adjustedMotif, actualBase + 12 * octave, currentBeat, scale, energy, phraseBeats, `${seed}:resp-${phraseIndex}`, harmonicPlan
+          callPhrase, adjustedMotif, actualBase + 12 * octave, currentBeat, scale, energy, phraseBeats, `${seed}:resp-${phraseIndex}`, harmonicPlan, contour
         );
         phrases.push(phrase);
         currentBeat += phraseBeats;
       } else {
         const phrase = generateCallPhrase(
-          adjustedMotif, actualBase + 12 * octave, currentBeat, scale, energy, phraseBeats, `${seed}:fb-${phraseIndex}`, harmonicPlan
+          adjustedMotif, actualBase + 12 * octave, currentBeat, scale, energy, phraseBeats, `${seed}:fb-${phraseIndex}`, harmonicPlan, contour
         );
         phrases.push(phrase);
         currentBeat += phraseBeats;

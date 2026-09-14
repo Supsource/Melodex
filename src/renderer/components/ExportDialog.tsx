@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Check, CircleAlert, FolderOpen, Loader2 } from 'lucide-react';
+import { Check, CircleAlert, Copy, Download, FileAudio, FolderOpen, Loader2, X } from 'lucide-react';
 
 import { getAudibleTracks } from '@common/audioRender';
 import { getTrackClips } from '@common/tracks';
+import { resolveClipNotes } from '@common/patterns';
 import type {
   ExportMasterFormat,
   ExportStemFormat,
@@ -13,10 +14,12 @@ import type {
 import { Button } from '@/components/ui/button';
 import { getDesktopApi, hasElectronBridge } from '@/lib/ipc';
 import { useAppStore } from '@/hooks/useAppStore';
+import { cn } from '@/lib/utils';
 
 type ExportModeUi = 'stems' | 'stereo_mix' | 'both' | 'midi';
 type AudioCodecUi = 'wav24' | 'mp3' | 'flac';
 type LoudnessTargetUi = 'streaming' | 'club' | 'off';
+const WAV_ONLY_CODECS: AudioCodecUi[] = ['wav24'];
 
 const LOUDNESS_TARGET_LUFS: Record<LoudnessTargetUi, number | null> = {
   streaming: -14,
@@ -24,28 +27,77 @@ const LOUDNESS_TARGET_LUFS: Record<LoudnessTargetUi, number | null> = {
   off: null
 };
 
+const MODE_OPTIONS: { value: ExportModeUi; label: string }[] = [
+  { value: 'stems', label: 'Stems' },
+  { value: 'stereo_mix', label: 'Mix' },
+  { value: 'both', label: 'Stems + mix' },
+  { value: 'midi', label: 'MIDI' }
+];
+
+const CODEC_OPTIONS: { value: AudioCodecUi; label: string; hint: string }[] = [
+  { value: 'wav24', label: 'WAV', hint: '24-bit PCM' },
+  { value: 'mp3', label: 'MP3', hint: '320 kbps' },
+  { value: 'flac', label: 'FLAC', hint: 'Lossless' }
+];
+
+const LOUDNESS_OPTIONS: { value: LoudnessTargetUi; label: string; hint: string }[] = [
+  { value: 'streaming', label: 'Streaming', hint: '−14 LUFS' },
+  { value: 'club', label: 'Club', hint: '−9 LUFS' },
+  { value: 'off', label: 'Off', hint: 'No loudnorm' }
+];
+
 function parentFolder(filePath: string): string {
   const i = Math.max(filePath.lastIndexOf('/'), filePath.lastIndexOf('\\'));
   return i >= 0 ? filePath.slice(0, i) : '';
 }
 
-/** True if the track has MIDI notes or audio clips / stem sources worth exporting. */
-function hasExportableContent(track: Track): boolean {
-  const clips = getTrackClips(track);
-  if (clips.some((c) => (c.notes?.length ?? 0) > 0)) return true;
-  if (clips.some((c) => c.kind === 'audio' && Boolean(c.audioSource))) return true;
-  if (Boolean(track.source) || Boolean(track.stemPath)) return true;
-  return false;
+function fileNameOf(filePath: string): string {
+  const i = Math.max(filePath.lastIndexOf('/'), filePath.lastIndexOf('\\'));
+  return i >= 0 ? filePath.slice(i + 1) : filePath;
+}
+
+function fileExtOf(filePath: string): string {
+  const name = fileNameOf(filePath);
+  const i = name.lastIndexOf('.');
+  return i >= 0 ? name.slice(i + 1).toUpperCase() : '';
+}
+
+function folderLabel(dir: string): string {
+  if (!dir.trim()) return 'Choose a folder';
+  const parts = dir.split(/[/\\]/).filter(Boolean);
+  if (parts.length <= 2) return parts.join('/');
+  return `…/${parts.slice(-2).join('/')}`;
+}
+
+function trackTypeLabel(type: string): string {
+  return type.replace(/_/g, ' ');
+}
+
+function stemStatusLabel(status: ExportStemTrackProgress['status'] | undefined): string {
+  if (status === 'done') return 'Done';
+  if (status === 'error') return 'Failed';
+  if (status === 'encoding') return 'Encoding';
+  if (status === 'rendering') return 'Rendering';
+  return 'Waiting';
+}
+
+function isMixFile(filePath: string): boolean {
+  return /(?:^|[_-])mix\.[^.]+$/i.test(fileNameOf(filePath));
+}
+
+/** True if the track has MIDI notes the P0 exporter will actually render. */
+function hasExportableContent(track: Track, project: MusicProject): boolean {
+  return getTrackClips(track).some(
+    (clip) => clip.kind !== 'audio' && resolveClipNotes(clip, project).length > 0
+  );
 }
 
 function exportableTracks(project: MusicProject): Track[] {
-  return getAudibleTracks(project).filter(hasExportableContent);
+  return getAudibleTracks(project).filter((track) => hasExportableContent(track, project));
 }
 
 function midiExportableTracks(project: MusicProject): Track[] {
-  return getAudibleTracks(project).filter((track) =>
-    getTrackClips(track).some((c) => c.kind !== 'audio' && (c.notes?.length ?? 0) > 0)
-  );
+  return getAudibleTracks(project).filter((track) => hasExportableContent(track, project));
 }
 
 function mapStemFmt(ui: AudioCodecUi): ExportStemFormat {
@@ -64,6 +116,51 @@ function estimateStemEtaSeconds(doneDurationsMs: readonly number[], stemSelCount
   return Math.max(1, Math.round((remaining * avg) / 1000));
 }
 
+function Segmented<T extends string>({
+  value,
+  options,
+  onChange,
+  equal = true
+}: {
+  value: T;
+  options: { value: T; label: string; hint?: string }[];
+  onChange: (value: T) => void;
+  equal?: boolean;
+}) {
+  return (
+    <div className="flex rounded-md border border-white/10 bg-black/40 p-0.5">
+      {options.map((option) => {
+        const active = value === option.value;
+        return (
+          <button
+            key={option.value}
+            type="button"
+            aria-pressed={active}
+            onClick={() => onChange(option.value)}
+            className={cn(
+              'rounded-[5px] px-2.5 py-1.5 text-left transition-colors',
+              equal ? 'min-w-0 flex-1' : 'shrink-0',
+              active ? 'bg-white/[0.12] text-white' : 'text-white/45 hover:text-white/80'
+            )}
+          >
+            <span className="block text-center text-[11px] font-medium leading-none">{option.label}</span>
+            {option.hint ? (
+              <span
+                className={cn(
+                  'mt-1 block text-center text-[9px] leading-none',
+                  active ? 'text-white/55' : 'text-white/30'
+                )}
+              >
+                {option.hint}
+              </span>
+            ) : null}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 interface ExportDialogProps {
   project: MusicProject;
   onClose: () => void;
@@ -75,12 +172,23 @@ export function ExportDialog({ project, onClose }: ExportDialogProps) {
   const setStatusLineGlobal = useAppStore((s) => s.setStatusLine);
   const exportDefaults = useAppStore((s) => s.userPreferences.exportDefaults);
   const rememberLastExportLocation = useAppStore((s) => s.userPreferences.rememberLastExportLocation);
+  const exportCodecs = useAppStore((s) => s.appInfo?.exportCodecs);
+  const ffmpegExport = useAppStore((s) => s.appInfo?.ffmpegExport === true);
 
   const projectParent = project.filePath ? parentFolder(project.filePath) : '';
   const [outputDir, setOutputDir] = useState<string>(projectParent);
-  const [codec, setCodec] = useState<AudioCodecUi>(exportDefaults.codec);
+  const allowedCodecs = exportCodecs ?? WAV_ONLY_CODECS;
+  const codecOptions = useMemo(
+    () => CODEC_OPTIONS.filter((option) => allowedCodecs.includes(option.value)),
+    [allowedCodecs]
+  );
+  const [codec, setCodec] = useState<AudioCodecUi>(
+    codecOptions.some((option) => option.value === exportDefaults.codec) ? exportDefaults.codec : 'wav24'
+  );
   const [exportMode, setExportMode] = useState<ExportModeUi>(exportDefaults.mode);
-  const [loudnessTarget, setLoudnessTarget] = useState<LoudnessTargetUi>(exportDefaults.loudnessTarget);
+  const [loudnessTarget, setLoudnessTarget] = useState<LoudnessTargetUi>(
+    ffmpegExport ? exportDefaults.loudnessTarget : 'off'
+  );
   const [selected, setSelected] = useState<Record<string, boolean>>({});
   const [phase, setPhase] = useState<'idle' | 'running' | 'done' | 'error'>('idle');
   const [errorHint, setErrorHint] = useState<string | null>(null);
@@ -92,6 +200,7 @@ export function ExportDialog({ project, onClose }: ExportDialogProps) {
     masterMeasuredLufs?: number;
     masterTargetLufs?: number;
   } | null>(null);
+  const [copiedFolder, setCopiedFolder] = useState(false);
 
   const durationsMs = useRef<number[]>([]);
   const stemStartedAtMs = useRef<number | null>(null);
@@ -100,10 +209,30 @@ export function ExportDialog({ project, onClose }: ExportDialogProps) {
   const stemsOn = exportMode === 'stems' || exportMode === 'both';
   const masterOn = exportMode === 'stereo_mix' || exportMode === 'both';
   const visibleTracks = midiOn ? midiTracks : audioTracks;
+  const selectedCount = visibleTracks.filter((track) => selected[track.id]).length;
+  const selectedTrackIds = useMemo(
+    () => visibleTracks.filter((t) => selected[t.id]).map((t) => t.id),
+    [visibleTracks, selected]
+  );
+  const needsTrackPick = stemsOn || midiOn;
+  const canExport =
+    outputDir.trim().length > 0 && (!needsTrackPick || (visibleTracks.length > 0 && selectedCount > 0));
+  const progressPct =
+    typeof overallProgress === 'number' ? Math.max(0, Math.min(100, Math.round(overallProgress * 100))) : null;
+  const resultFolder = resultPayload?.files[0] ? parentFolder(resultPayload.files[0]) : outputDir;
 
   useEffect(() => {
     setSelected(Object.fromEntries(visibleTracks.map((t) => [t.id, true])));
   }, [visibleTracks]);
+
+  useEffect(() => {
+    if (!allowedCodecs.includes(codec)) {
+      setCodec('wav24');
+    }
+    if (!ffmpegExport && loudnessTarget !== 'off') {
+      setLoudnessTarget('off');
+    }
+  }, [allowedCodecs, codec, ffmpegExport, loudnessTarget]);
 
   useEffect(() => {
     if (!rememberLastExportLocation || !hasElectronBridge()) {
@@ -122,10 +251,20 @@ export function ExportDialog({ project, onClose }: ExportDialogProps) {
     };
   }, [rememberLastExportLocation]);
 
-  const selectedTrackIds = useMemo(
-    () => visibleTracks.filter((t) => selected[t.id]).map((t) => t.id),
-    [visibleTracks, selected]
-  );
+  const close = useCallback(() => {
+    if (phase === 'running') return;
+    onClose();
+  }, [onClose, phase]);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        close();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [close]);
 
   const browse = useCallback(async () => {
     if (!hasElectronBridge()) return;
@@ -143,6 +282,33 @@ export function ExportDialog({ project, onClose }: ExportDialogProps) {
     const allOn = visibleTracks.every((t) => selected[t.id]);
     setSelected(Object.fromEntries(visibleTracks.map((t) => [t.id, !allOn])));
   }, [visibleTracks, selected]);
+
+  const copyFolder = useCallback(async () => {
+    const dir = resultFolder.trim();
+    if (!dir) return;
+    try {
+      await navigator.clipboard.writeText(dir);
+      setCopiedFolder(true);
+    } catch {
+      /* clipboard can be blocked in some embed contexts */
+    }
+  }, [resultFolder]);
+
+  useEffect(() => {
+    if (!copiedFolder) return;
+    const id = window.setTimeout(() => setCopiedFolder(false), 1400);
+    return () => window.clearTimeout(id);
+  }, [copiedFolder]);
+
+  const exportAgain = useCallback(() => {
+    setPhase('idle');
+    setResultPayload(null);
+    setErrorHint(null);
+    setOverallProgress(undefined);
+    setStemStatus({});
+    setEtaSeconds(null);
+    setCopiedFolder(false);
+  }, []);
 
   const finishExportCleanup = (unsubProgress: () => void, unsubStem?: () => void): void => {
     unsubProgress();
@@ -288,229 +454,356 @@ export function ExportDialog({ project, onClose }: ExportDialogProps) {
     stemsOn
   ]);
 
-  const close = () => {
-    if (phase === 'running') return;
-    onClose();
-  };
+  const setupOpen = phase === 'idle' || phase === 'error';
+  const allTracksOn = visibleTracks.length > 0 && visibleTracks.every((track) => selected[track.id]);
+  const formatLine = midiOn
+    ? 'Standard MIDI files'
+    : [
+        codec === 'wav24' ? 'WAV 24-bit' : codec === 'mp3' ? 'MP3 320 kbps' : 'FLAC lossless',
+        masterOn
+          ? loudnessTarget === 'off'
+            ? 'no loudness pass'
+            : loudnessTarget === 'club'
+              ? 'club −9 LUFS'
+              : 'streaming −14 LUFS'
+          : null
+      ]
+        .filter(Boolean)
+        .join(' · ');
 
   return (
-    <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/75 backdrop-blur-sm">
-      <div className="panel-glow flex max-h-[90vh] w-full max-w-xl flex-col gap-4 overflow-y-auto rounded-[20px] border border-white/12 bg-[linear-gradient(180deg,#252830,#16181d)] p-6 shadow-2xl">
-        <div className="flex flex-col gap-1">
-          <h2 className="text-lg font-semibold text-foreground">Export</h2>
-          <p className="text-sm text-muted-foreground">
-            Offline stems, stereo mix, or MIDI ({project.name}). Mix loudness is configurable; MIDI writes one file per
-            track plus a combined multitrack file.
-          </p>
-        </div>
-
-        {(phase === 'idle' || phase === 'error') && (
-          <>
-            <div className="flex flex-col gap-2">
-              <span className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Mode</span>
-              <div className="flex flex-wrap gap-3 text-sm">
-                {(
-                  [
-                    ['stems', 'Stems'],
-                    ['stereo_mix', 'Stereo mix'],
-                    ['both', 'Both'],
-                    ['midi', 'MIDI']
-                  ] as const
-                ).map(([value, label]) => (
-                  <label key={value} className="flex cursor-pointer items-center gap-2">
-                    <input
-                      type="radio"
-                      name="exmode"
-                      checked={exportMode === value}
-                      onChange={() => setExportMode(value)}
-                    />
-                    {label}
-                  </label>
-                ))}
-              </div>
+    <div
+      className="fixed inset-0 z-[90] flex items-center justify-center bg-black/70 backdrop-blur-[6px]"
+      onClick={close}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="export-dialog-title"
+        className="panel-glow flex max-h-[min(720px,90vh)] w-full max-w-[540px] flex-col overflow-hidden rounded-[22px] border border-white/12 bg-[linear-gradient(180deg,#252830,#16181d)] shadow-[0_24px_80px_rgba(0,0,0,0.55)]"
+        onClick={(event) => event.stopPropagation()}
+      >
+        <header className="flex shrink-0 items-start justify-between gap-4 border-b border-white/[0.08] px-5 py-4">
+          <div className="flex min-w-0 items-start gap-3">
+            <div className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-md border border-white/10 bg-white/[0.04]">
+              <Download className="size-3.5 text-white/80" />
             </div>
+            <div className="min-w-0">
+              <h2 id="export-dialog-title" className="text-[15px] font-semibold tracking-tight text-foreground">
+                Export
+              </h2>
+              <p className="mt-0.5 truncate text-[12px] text-white/45">{project.name}</p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={close}
+            disabled={phase === 'running'}
+            aria-label="Close export"
+            className="flex size-7 shrink-0 items-center justify-center rounded-md text-white/40 transition-colors hover:bg-white/[0.06] hover:text-white disabled:opacity-30"
+          >
+            <X className="size-3.5" />
+          </button>
+        </header>
 
-            {!midiOn && (
-              <>
-                <div className="flex flex-col gap-2">
-                  <span className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-                    Audio format
+        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+          {setupOpen ? (
+            <div className="flex flex-col gap-4">
+              <section className="flex flex-col gap-2">
+                <div className="flex items-baseline justify-between">
+                  <span className="text-[10px] font-semibold uppercase tracking-[0.16em] text-white/40">
+                    Bounce
                   </span>
-                  <select
-                    className="rounded-lg border border-white/12 bg-black/35 px-3 py-2 text-sm text-foreground outline-none ring-foreground/25 focus-visible:ring-2"
-                    value={codec}
-                    onChange={(e) => setCodec(e.target.value as AudioCodecUi)}
-                  >
-                    <option value="wav24">WAV — 24-bit PCM</option>
-                    <option value="mp3">MP3 — 320 kbps</option>
-                    <option value="flac">FLAC lossless</option>
-                  </select>
+                  <span className="text-[11px] text-white/35">{formatLine}</span>
                 </div>
+                <Segmented value={exportMode} options={MODE_OPTIONS} onChange={setExportMode} />
+              </section>
 
-                {masterOn && (
-                  <div className="flex flex-col gap-2">
-                    <span className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-                      Mix loudness
+              {!midiOn ? (
+                <div className={cn('grid gap-3', masterOn ? 'grid-cols-2' : 'grid-cols-1')}>
+                  <section className="flex flex-col gap-2">
+                    <span className="text-[10px] font-semibold uppercase tracking-[0.16em] text-white/40">
+                      Format
                     </span>
-                    <select
-                      className="rounded-lg border border-white/12 bg-black/35 px-3 py-2 text-sm text-foreground outline-none ring-foreground/25 focus-visible:ring-2"
-                      value={loudnessTarget}
-                      onChange={(e) => setLoudnessTarget(e.target.value as LoudnessTargetUi)}
-                    >
-                      <option value="streaming">Streaming (−14 LUFS)</option>
-                      <option value="club">Club (−9 LUFS)</option>
-                      <option value="off">Off (no loudnorm)</option>
-                    </select>
-                  </div>
-                )}
-              </>
-            )}
+                    <Segmented value={codec} options={codecOptions} onChange={setCodec} />
+                    {!ffmpegExport ? (
+                      <p className="text-[11px] leading-relaxed text-white/40">
+                        This desktop build exports 24-bit WAV only. MP3, FLAC, and loudness normalization
+                        are not included.
+                      </p>
+                    ) : null}
+                  </section>
+                  {masterOn && ffmpegExport ? (
+                    <section className="flex flex-col gap-2">
+                      <span className="text-[10px] font-semibold uppercase tracking-[0.16em] text-white/40">
+                        Mix loudness
+                      </span>
+                      <Segmented value={loudnessTarget} options={LOUDNESS_OPTIONS} onChange={setLoudnessTarget} />
+                    </section>
+                  ) : null}
+                </div>
+              ) : null}
 
-            {(stemsOn || midiOn) && (
-              <div className="flex flex-col gap-2 rounded-xl border border-white/10 bg-black/30 p-3">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                    Tracks
-                  </span>
-                  <Button type="button" variant="secondary" size="sm" className="h-7 text-xs" onClick={toggleAll}>
-                    Toggle all
+              {needsTrackPick ? (
+                <section className="flex flex-col overflow-hidden rounded-xl border border-white/[0.08] bg-black/25">
+                  <div className="flex items-center justify-between gap-2 border-b border-white/[0.06] px-3 py-2">
+                    <span className="text-[10px] font-semibold uppercase tracking-[0.16em] text-white/40">
+                      Tracks
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <span className="text-[11px] tabular-nums text-white/40">
+                        {selectedCount} of {visibleTracks.length}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={toggleAll}
+                        disabled={visibleTracks.length === 0}
+                        className="text-[11px] font-medium text-white/55 transition-colors hover:text-white disabled:opacity-40"
+                      >
+                        {allTracksOn ? 'Deselect all' : 'Select all'}
+                      </button>
+                    </div>
+                  </div>
+                  <div className="flex max-h-[220px] flex-col overflow-y-auto">
+                    {visibleTracks.length === 0 ? (
+                      <p className="px-3 py-4 text-[12px] text-amber-200/90">
+                        {midiOn ? 'No MIDI notes to export yet.' : 'No audible clips to export yet.'}
+                      </p>
+                    ) : (
+                      visibleTracks.map((track) => {
+                        const on = Boolean(selected[track.id]);
+                        return (
+                          <button
+                            key={track.id}
+                            type="button"
+                            role="checkbox"
+                            aria-checked={on}
+                            onClick={() => toggleTrack(track.id)}
+                            className="flex items-center gap-2.5 border-b border-white/[0.04] px-3 py-2 text-left last:border-b-0 hover:bg-white/[0.03]"
+                          >
+                            <span
+                              className={cn(
+                                'flex size-3.5 shrink-0 items-center justify-center rounded-[3px] border transition-colors',
+                                on
+                                  ? 'border-[#4d9bff] bg-[#4d9bff] text-[#08101b]'
+                                  : 'border-white/25 bg-transparent'
+                              )}
+                            >
+                              {on ? <Check className="size-2.5" strokeWidth={3} /> : null}
+                            </span>
+                            <span
+                              className="h-3 w-0.5 shrink-0 rounded-full"
+                              style={{ backgroundColor: track.color || '#7C3AED' }}
+                            />
+                            <span className="min-w-0 flex-1 truncate text-[12px] text-foreground">{track.name}</span>
+                            <span className="shrink-0 text-[10px] uppercase tracking-[0.08em] text-white/30">
+                              {trackTypeLabel(track.type)}
+                            </span>
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
+                </section>
+              ) : null}
+
+              <section className="flex flex-col gap-2">
+                <span className="text-[10px] font-semibold uppercase tracking-[0.16em] text-white/40">
+                  Location
+                </span>
+                <div className="flex items-center gap-2 rounded-xl border border-white/[0.08] bg-black/25 px-3 py-2">
+                  <FolderOpen className="size-3.5 shrink-0 text-white/35" />
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-[12px] text-foreground" title={outputDir || undefined}>
+                      {folderLabel(outputDir)}
+                    </p>
+                    {outputDir ? (
+                      <p className="truncate font-mono text-[10px] text-white/28" title={outputDir}>
+                        {outputDir}
+                      </p>
+                    ) : (
+                      <p className="text-[10px] text-white/28">Files are written here</p>
+                    )}
+                  </div>
+                  <Button type="button" variant="secondary" size="sm" className="shrink-0" onClick={() => void browse()}>
+                    Change
                   </Button>
                 </div>
-                <div className="flex max-h-40 flex-col gap-2 overflow-y-auto pr-1">
-                  {visibleTracks.length === 0 ? (
-                    <p className="text-sm text-amber-300">
-                      {midiOn ? 'No MIDI notes to export yet.' : 'No audible clips to export yet.'}
-                    </p>
-                  ) : (
-                    visibleTracks.map((t) => (
-                      <label key={t.id} className="flex cursor-pointer items-center gap-2 text-sm">
-                        <input
-                          type="checkbox"
-                          checked={Boolean(selected[t.id])}
-                          onChange={() => toggleTrack(t.id)}
-                        />
-                        <span className="text-foreground">{t.name}</span>
-                      </label>
-                    ))
+              </section>
+
+              {errorHint ? (
+                <div className="flex items-start gap-2 rounded-lg border border-rose-500/25 bg-rose-500/10 px-3 py-2 text-[12px] text-rose-100">
+                  <CircleAlert className="mt-0.5 size-3.5 shrink-0" />
+                  <span>{errorHint}</span>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+
+          {phase === 'running' ? (
+            <div className="flex flex-col gap-4">
+              <div className="flex items-end justify-between gap-3">
+                <div>
+                  <p className="text-[13px] font-medium text-foreground">
+                    {midiOn ? 'Writing MIDI' : masterOn ? 'Rendering mix' : 'Rendering stems'}
+                  </p>
+                  <p className="mt-0.5 text-[12px] text-white/45">
+                    {progressPct === null
+                      ? 'Preparing bounce…'
+                      : etaSeconds && etaSeconds >= 1
+                        ? `About ${etaSeconds}s remaining`
+                        : 'Finishing files…'}
+                  </p>
+                </div>
+                <span className="text-[22px] font-semibold tabular-nums tracking-tight text-white">
+                  {progressPct === null ? '—' : `${progressPct}%`}
+                </span>
+              </div>
+              <div className="h-1.5 overflow-hidden rounded-full bg-white/[0.06]">
+                <div
+                  className={cn(
+                    'h-full rounded-full bg-[#4d9bff] transition-[width] duration-300',
+                    progressPct === null ? 'w-1/3 animate-pulse' : ''
                   )}
+                  style={progressPct === null ? undefined : { width: `${progressPct}%` }}
+                />
+              </div>
+              {(stemsOn || midiOn) && (
+                <div className="flex flex-col overflow-hidden rounded-xl border border-white/[0.08] bg-black/25">
+                  {visibleTracks
+                    .filter((track) => selectedTrackIds.includes(track.id))
+                    .map((track) => {
+                      const status = stemStatus[track.id];
+                      return (
+                        <div
+                          key={track.id}
+                          className="flex items-center gap-2.5 border-b border-white/[0.04] px-3 py-2 last:border-b-0"
+                        >
+                          <span
+                            className="h-3 w-0.5 shrink-0 rounded-full"
+                            style={{ backgroundColor: track.color || '#7C3AED' }}
+                          />
+                          <span className="min-w-0 flex-1 truncate text-[12px] text-foreground">{track.name}</span>
+                          <span className="flex items-center gap-1.5 text-[11px] text-white/40">
+                            {status === 'done' ? (
+                              <Check className="size-3.5 text-[#5ecf6a]" />
+                            ) : status === 'error' ? (
+                              <CircleAlert className="size-3.5 text-rose-400" />
+                            ) : (
+                              <Loader2 className="size-3.5 animate-spin text-[#4d9bff]" />
+                            )}
+                            {stemStatusLabel(midiOn ? status ?? 'rendering' : status)}
+                          </span>
+                        </div>
+                      );
+                    })}
+                </div>
+              )}
+            </div>
+          ) : null}
+
+          {phase === 'done' && resultPayload ? (
+            <div className="flex flex-col gap-4">
+              <div className="flex items-center gap-3">
+                <div className="flex size-10 shrink-0 items-center justify-center rounded-full bg-[#5ecf6a]/15 text-[#5ecf6a]">
+                  <Check className="size-5" strokeWidth={2.5} />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-[15px] font-semibold tracking-tight text-foreground">Export complete</p>
+                  <p className="text-[12px] text-white/45">
+                    {resultPayload.files.length} file{resultPayload.files.length === 1 ? '' : 's'} written
+                  </p>
                 </div>
               </div>
-            )}
 
-            <div className="flex flex-col gap-2">
-              <span className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-                Output folder
-              </span>
-              <div className="flex gap-2">
-                <input
-                  readOnly
-                  value={outputDir}
-                  placeholder="Pick a folder…"
-                  className="min-w-0 flex-1 rounded-lg border border-white/12 bg-black/35 px-3 py-2 text-sm text-foreground outline-none"
-                />
-                <Button type="button" variant="secondary" className="shrink-0 gap-2" onClick={() => void browse()}>
-                  <FolderOpen className="size-4" />
-                  Browse
+              <div className="flex items-center gap-2 rounded-xl border border-white/[0.08] bg-black/25 px-3 py-2.5">
+                <FolderOpen className="size-3.5 shrink-0 text-white/35" />
+                <div className="min-w-0 flex-1">
+                  <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-white/35">Saved to</p>
+                  <p className="truncate text-[12px] text-foreground" title={resultFolder}>
+                    {folderLabel(resultFolder)}
+                  </p>
+                </div>
+                <Button type="button" variant="ghost" size="sm" className="shrink-0 gap-1.5" onClick={() => void copyFolder()}>
+                  {copiedFolder ? <Check className="size-3" /> : <Copy className="size-3" />}
+                  {copiedFolder ? 'Copied' : 'Copy path'}
                 </Button>
               </div>
-            </div>
 
-            {errorHint ? (
-              <div className="flex items-start gap-2 rounded-lg border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-sm text-amber-100">
-                <CircleAlert className="mt-0.5 size-4 shrink-0" />
-                <span>{errorHint}</span>
-              </div>
-            ) : null}
-          </>
-        )}
+              {typeof resultPayload.masterMeasuredLufs === 'number' ? (
+                <div className="flex items-center justify-between rounded-xl border border-white/[0.08] bg-white/[0.03] px-3 py-2.5">
+                  <span className="text-[11px] text-white/45">Integrated loudness</span>
+                  <span className="text-[12px] tabular-nums text-foreground">
+                    {resultPayload.masterMeasuredLufs.toFixed(1)} LUFS
+                    {typeof resultPayload.masterTargetLufs === 'number'
+                      ? ` → ${resultPayload.masterTargetLufs} LUFS`
+                      : ''}
+                  </span>
+                </div>
+              ) : null}
 
-        {phase === 'running' && (
-          <div className="flex flex-col gap-3">
-            <p className="text-sm text-muted-foreground">
-              {midiOn ? 'Writing MIDI files…' : masterOn ? 'Rendering and encoding…' : 'Rendering stems…'}
-            </p>
-            {typeof overallProgress === 'number' ? (
-              <div className="h-2 w-full overflow-hidden rounded-full bg-black/45">
-                <div
-                  className="h-full rounded-full bg-sky-500/85 transition-[width]"
-                  style={{ width: `${Math.round(overallProgress * 100)}%` }}
-                />
-              </div>
-            ) : null}
-            {stemsOn && typeof etaSeconds === 'number' && etaSeconds >= 1 ? (
-              <p className="text-xs text-muted-foreground">Estimated time remaining — about {etaSeconds}s.</p>
-            ) : null}
-            {(stemsOn || midiOn) && (
-              <div className="flex flex-col gap-2 rounded-xl border border-white/10 bg-black/35 p-3">
-                {visibleTracks
-                  .filter((t) => selectedTrackIds.includes(t.id))
-                  .map((t) => {
-                    const status = stemStatus[t.id];
-                    const icon =
-                      status === 'done' ? (
-                        <Check className="inline size-4 text-emerald-400" />
-                      ) : status === 'error' ? (
-                        <CircleAlert className="inline size-4 text-rose-400" />
-                      ) : (
-                        <Loader2 className="inline size-4 animate-spin text-sky-300" />
-                      );
+              <section className="flex flex-col overflow-hidden rounded-xl border border-white/[0.08] bg-black/25">
+                <div className="border-b border-white/[0.06] px-3 py-2 text-[10px] font-semibold uppercase tracking-[0.16em] text-white/40">
+                  Files
+                </div>
+                <ul className="flex max-h-[240px] flex-col overflow-y-auto">
+                  {resultPayload.files.map((filePath) => {
+                    const name = fileNameOf(filePath);
+                    const ext = fileExtOf(filePath);
+                    const mix = isMixFile(filePath);
                     return (
-                      <div key={t.id} className="flex items-center justify-between gap-2 text-sm">
-                        <span className="truncate text-foreground">{t.name}</span>
-                        <span className="shrink-0 text-muted-foreground">{icon}</span>
-                      </div>
+                      <li
+                        key={filePath}
+                        className="flex items-center gap-2.5 border-b border-white/[0.04] px-3 py-2 last:border-b-0"
+                        title={filePath}
+                      >
+                        <FileAudio className="size-3.5 shrink-0 text-white/30" />
+                        <span className="min-w-0 flex-1 truncate text-[12px] text-foreground">{name}</span>
+                        {mix ? (
+                          <span className="shrink-0 rounded-sm bg-white/[0.08] px-1.5 py-0.5 text-[9px] font-medium uppercase tracking-[0.08em] text-white/55">
+                            Mix
+                          </span>
+                        ) : null}
+                        <span className="shrink-0 text-[10px] tabular-nums text-white/30">{ext}</span>
+                      </li>
                     );
                   })}
-              </div>
-            )}
-          </div>
-        )}
-
-        {phase === 'done' && resultPayload ? (
-          <div className="flex flex-col gap-3 rounded-xl border border-emerald-500/25 bg-emerald-400/10 p-4 text-sm">
-            <div className="flex items-start gap-2">
-              <Check className="mt-0.5 size-5 shrink-0 text-emerald-400" />
-              <div className="flex min-w-0 flex-col gap-2">
-                <p className="font-medium text-emerald-100">Export complete</p>
-                {typeof resultPayload.masterMeasuredLufs === 'number' ? (
-                  <p className="text-muted-foreground">
-                    Your mix measured {resultPayload.masterMeasuredLufs.toFixed(1)} LUFS
-                    {typeof resultPayload.masterTargetLufs === 'number'
-                      ? `, normalized to ${resultPayload.masterTargetLufs} LUFS.`
-                      : '.'}
-                  </p>
-                ) : null}
-                <ul className="list-inside list-disc text-muted-foreground">
-                  {resultPayload.files.map((f) => (
-                    <li key={f} className="break-all">
-                      {f}
-                    </li>
-                  ))}
                 </ul>
-              </div>
+              </section>
             </div>
-          </div>
-        ) : null}
-
-        <div className="flex justify-end gap-2 border-t border-white/10 pt-4">
-          {phase !== 'running' ? (
-            <Button type="button" variant="ghost" onClick={close}>
-              {phase === 'done' ? 'Close' : 'Cancel'}
-            </Button>
-          ) : (
-            <span className="mr-auto self-center text-xs text-muted-foreground">Please wait for export…</span>
-          )}
-          {(phase === 'idle' || phase === 'error') && (
-            <Button type="button" onClick={() => void runExport()}>
-              Export
-            </Button>
-          )}
-          {phase === 'done' && (
-            <Button type="button" onClick={close}>
-              Done
-            </Button>
-          )}
+          ) : null}
         </div>
+
+        <footer className="flex shrink-0 items-center justify-end gap-2 border-t border-white/[0.08] px-5 py-3">
+          {phase === 'running' ? (
+            <span className="mr-auto flex items-center gap-2 text-[11px] text-white/40">
+              <Loader2 className="size-3.5 animate-spin" />
+              Keep this window open until the bounce finishes.
+            </span>
+          ) : null}
+
+          {setupOpen ? (
+            <>
+              <Button type="button" variant="ghost" onClick={close}>
+                Cancel
+              </Button>
+              <Button type="button" disabled={!canExport} onClick={() => void runExport()}>
+                Export
+              </Button>
+            </>
+          ) : null}
+
+          {phase === 'done' ? (
+            <>
+              <Button type="button" variant="ghost" onClick={exportAgain}>
+                Export another
+              </Button>
+              <Button type="button" onClick={close}>
+                Done
+              </Button>
+            </>
+          ) : null}
+        </footer>
       </div>
     </div>
   );

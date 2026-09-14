@@ -89,7 +89,7 @@ export default async function AccountPage() {
             <p className="text-[13px] font-medium text-[#ededed]">Plan</p>
             <p className="mt-1 text-[12px] text-[#8a8a8a]">
               {PLAN_LABELS[entitlement.planId]} · {entitlement.status}
-              {entitlement.entitled ? " · entitled" : " · not entitled"}
+              {entitlement.entitled ? " · paid AI period" : " · Free AI allowance"}
             </p>
           </div>
           <ManageBillingButton />

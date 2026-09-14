@@ -11,12 +11,16 @@ import { fingerprintProject } from './fingerprint';
 import { cloneProject } from './notes';
 import { normalizePlannerChanges } from './normalizePlannerChanges';
 import { ensureFixNoteRewrite } from './ensureFixNoteRewrite';
-import { currentUserRequestText, inferSectionTypeFromPrompt, unionConstraints, parseBarRangeFromPrompt } from './scope';
+import { ensureClipResize } from './ensureClipResize';
+import { ensureAttachedClipReplace, ensureDrumKitSwap } from './ensureTrackReplace';
+import type { ResolvedMusicalAttachment } from '../common/musicalContext';
+import { currentUserRequestText, inferSectionTypeFromPrompt, unionConstraints, parseBarRangeFromPrompt, sectionBarRange } from './scope';
 import { getClipLength, getClipStartBar } from '../common/project';
 import { getTrackClips } from '../common/tracks';
 import type { MusicProject } from '../common/types';
 import type { AffectedEditRegions, MusicalConstraint, EditPreview, MusicalEditProposal } from './types';
 import { previewStatus, verifyConstraints } from './verify';
+import { validatePatternApply } from './validatePatternApply';
 
 const EMPTY_AFFECTED: AffectedEditRegions = {
   trackIds: [],
@@ -67,14 +71,24 @@ export function mergeProposalConstraints(
   const wantsCounter = promptAsksForCounterMelody(prompt);
   const constraints = mergePlannerConstraints(hard, proposal.constraints ?? [], Boolean(counterBars));
   const parsedBars = parseBarRangeFromPrompt(prompt);
+  const sectionType = inferSectionTypeFromPrompt(prompt, project);
+  const sectionRange = sectionType ? sectionBarRange(project, sectionType) : undefined;
   const changes = proposal.changes
     .filter((change) => change.kind !== 'addCounterMelody' || wantsCounter)
     .map((change) => {
       if (change.kind === 'addCounterMelody' && counterBars && !change.barRange) {
         return { ...change, barRange: counterBars };
       }
-      if (change.kind === 'generatePattern' && !change.barRange && parsedBars) {
-        return { ...change, barRange: parsedBars };
+      if (change.kind === 'generatePattern' && !change.barRange) {
+        if (parsedBars) {
+          return { ...change, barRange: parsedBars };
+        }
+        if (sectionRange) {
+          const namedSection = change.sectionType ?? sectionType;
+          return namedSection
+            ? { ...change, barRange: sectionRange, sectionType: namedSection }
+            : { ...change, barRange: sectionRange };
+        }
       }
       return change;
     });
@@ -97,7 +111,7 @@ export function mergeUiSelectionIntoProposal(
   }
 ): MusicalEditProposal {
   const text = currentUserRequestText(prompt);
-  const namedSection = inferSectionTypeFromPrompt(prompt);
+  const namedSection = inferSectionTypeFromPrompt(prompt, ui.project);
   const promptHasBars = Boolean(parseBarRangeFromPrompt(prompt));
   const promptHasScope = Boolean(
     namedSection
@@ -190,10 +204,24 @@ export function hasMeasuredMusicalChange(
 export function previewMusicalEdit(
   project: MusicProject,
   proposal: MusicalEditProposal,
-  requestText?: string
+  requestText?: string,
+  attachments?: readonly ResolvedMusicalAttachment[]
 ): EditPreview {
-  const normalized = ensureFixNoteRewrite(
-    normalizePlannerChanges(proposal),
+  const normalized = ensureDrumKitSwap(
+    ensureAttachedClipReplace(
+      ensureClipResize(
+        ensureFixNoteRewrite(
+          normalizePlannerChanges(proposal),
+          project,
+          requestText ?? ''
+        ),
+        project,
+        requestText ?? ''
+      ),
+      project,
+      requestText ?? '',
+      attachments ?? []
+    ),
     project,
     requestText ?? ''
   );
@@ -218,7 +246,10 @@ export function previewMusicalEdit(
   try {
     const mutations = compileProposal(normalized, isolated);
     const proposedProject = applyMutations(isolated, mutations);
-    const verification = verifyConstraints(isolated, proposedProject, normalized.constraints);
+    const verification = [
+      ...verifyConstraints(isolated, proposedProject, normalized.constraints),
+      ...validatePatternApply(isolated, proposedProject, mutations)
+    ];
     const diff = diffProjects(isolated, proposedProject, mutations);
     const status = previewStatus(verification);
     if (status === 'invalid') {

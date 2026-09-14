@@ -18,30 +18,51 @@ import { fetchEntitlements } from '../src/main/services/entitlementsManager';
 import { createAppMenu } from '../src/main/menu';
 import { attachWindowCloseGuard, registerAppCloseIpc, registerBeforeQuitGuard } from '../src/main/appCloseGuard';
 import { registerExportFileHandler, registerExportFfmpegJobHandler, configureExportService } from '../src/services/exportService';
+import { getAirouterBaseUrl, isAirouterConfigured } from '../src/ai/airouter/config';
+import { installPackagedAirouterTransport } from '../src/main/services/airouterTransport';
 
-const envPath = app.isPackaged
-  ? path.join(process.resourcesPath, '.env')
-  : path.join(process.cwd(), '.env');
+if (!app.isPackaged) {
+  dotenv.config({ path: path.join(process.cwd(), '.env') });
+}
+installPackagedAirouterTransport();
 
-dotenv.config({ path: envPath });
+// Chromium audio callback size. 512 frames @ 48 kHz ≈ 10.7 ms — tight DAW default.
+// Must be set before app.whenReady().
+app.commandLine.appendSwitch('audio-buffer-size', '512');
 
 console.log('Control API:', runtimeControlApiUrl());
-console.log('Gemini key loaded:', !!process.env.GEMINI_API_KEY);
-console.log('OpenAI/Experiential key loaded:', !!(process.env.EXPLABS_API_KEY || process.env.OPENAI_API_KEY));
-console.log('OpenAI base URL:', process.env.OPENAI_BASE_URL || process.env.EXPLABS_BASE_URL || '(default)');
-console.log('Anthropic key loaded:', !!process.env.ANTHROPIC_API_KEY);
-
-if (!process.env.GEMINI_API_KEY && !process.env.OPENAI_API_KEY && !process.env.EXPLABS_API_KEY && !process.env.ANTHROPIC_API_KEY) {
-  console.warn('No AI API keys found. Using fallback interpreter.');
+if (app.isPackaged) {
+  console.log('Cloud AI: production control-plane proxy');
+} else {
+  console.log('AIRouter key loaded:', isAirouterConfigured());
+  console.log('AIRouter base URL:', getAirouterBaseUrl());
+  if (!isAirouterConfigured()) {
+    console.warn('No AIRouter API key found. Using fallback interpreter.');
+  }
 }
 
 const PRELOAD_PATH = fileURLToPath(new URL('../preload/index.mjs', import.meta.url));
 const RENDERER_INDEX_PATH = fileURLToPath(new URL('../renderer/index.html', import.meta.url));
 const DEV_SERVER_URL = process.env.ELECTRON_RENDERER_URL;
 
-const ICON_PATH = app.isPackaged
-  ? path.join(process.resourcesPath, 'assets', 'icon.png')
-  : path.join(process.cwd(), 'assets', 'images', 'Logo.png');
+function appIconRoot(): string {
+  return app.isPackaged
+    ? path.join(process.resourcesPath, 'assets', 'app-icon')
+    : path.join(process.cwd(), 'assets', 'app-icon');
+}
+
+/** Windows .ico, macOS/Linux compiled PNG from AppIcon.appiconset. */
+function resolveWindowIconPath(): string {
+  const root = appIconRoot();
+  if (process.platform === 'win32') {
+    return path.join(root, 'icon.ico');
+  }
+  return path.join(root, 'icon.png');
+}
+
+function resolveDockIconPath(): string {
+  return path.join(appIconRoot(), 'dock-icon.png');
+}
 
 let mainWindow: BrowserWindow | null = null;
 const pendingMelodexUrls: string[] = [];
@@ -84,7 +105,7 @@ async function ingestMelodexDeepLink(rawUrl: string): Promise<void> {
 }
 
 function createMainWindow(): BrowserWindow {
-  const iconImage = nativeImage.createFromPath(ICON_PATH);
+  const iconImage = nativeImage.createFromPath(resolveWindowIconPath());
   const { width: workAreaWidth, height: workAreaHeight } = screen.getPrimaryDisplay().workAreaSize;
   const width = Math.min(1400, workAreaWidth - 48);
   const height = Math.min(900, workAreaHeight - 48);
@@ -99,7 +120,7 @@ function createMainWindow(): BrowserWindow {
     backgroundColor: '#161618',
     titleBarStyle: process.platform === 'darwin' ? 'hidden' : 'default',
     ...(process.platform === 'darwin' ? { trafficLightPosition: { x: 14, y: 12 } } : {}),
-    icon: iconImage,
+    ...(!iconImage.isEmpty() ? { icon: iconImage } : {}),
     webPreferences: {
       preload: PRELOAD_PATH,
       contextIsolation: true,
@@ -134,8 +155,12 @@ async function bootstrap(): Promise<void> {
 
   await app.whenReady();
 
-  if (process.platform === 'darwin') {
-    app.dock.setIcon(ICON_PATH);
+  if (process.platform === 'darwin' && !app.isPackaged) {
+    const dockIcon = nativeImage.createFromPath(resolveDockIconPath());
+    const dock = app.dock;
+    if (!dockIcon.isEmpty() && dock) {
+      dock.setIcon(dockIcon);
+    }
   }
 
   if (process.defaultApp && process.argv.length >= 2) {

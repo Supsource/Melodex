@@ -123,6 +123,6 @@ describe('edit plan allocation and clarification', () => {
 
   it('routes add-energy-to-existing through the LLM instead of local add', () => {
     expect(routeUserCommand('add more energy to the strings', emptyProject()).kind).toBe('delegate_llm');
-    expect(routeUserCommand('add strings', emptyProject()).kind).toBe('add_melody_instrument');
+    expect(routeUserCommand('add strings', emptyProject()).kind).toBe('delegate_llm');
   });
 });

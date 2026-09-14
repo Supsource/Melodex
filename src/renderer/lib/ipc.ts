@@ -11,6 +11,7 @@ import type {
   ControlPlaneResult,
   GenerationJobStart,
   AutosaveRecoveryCandidate,
+  CopilotApiMessage,
   CopilotStreamEvent,
   DesktopBridge,
   ElectronBridge,
@@ -318,7 +319,14 @@ const fallbackBridge: DesktopBridge = {
       return {
         name: 'Melodex Studio',
         version: 'dev',
-        platform: 'darwin'
+        platform: 'darwin',
+        packaged: false,
+        copilotLlm: false,
+        plugins: false,
+        audioRemix: false,
+        ffmpegExport: false,
+        midiCopilot: false,
+        exportCodecs: ['wav24']
       };
     },
     async readAssetFile(_relativePath: string): Promise<Uint8Array> {
@@ -537,7 +545,7 @@ const fallbackBridge: DesktopBridge = {
     async copilotRound(): Promise<
       IpcResult<{
         stopReason: string | null;
-        content: unknown[];
+        content: CopilotApiMessage;
         assistantText: string;
         toolUses: Array<{ id: string; name: string; input: Record<string, unknown> }>;
         model: string;
@@ -732,7 +740,10 @@ const fallbackBridge: DesktopBridge = {
         entitled: false,
         status: 'none',
         currentPeriodEnd: null,
-        cancelAtPeriodEnd: false
+        cancelAtPeriodEnd: false,
+        generationLimit: 10,
+        editLimit: 30,
+        maxTracks: 8
       };
     },
     onChanged(_listener: (snapshot: EntitlementSnapshot) => void): () => void {

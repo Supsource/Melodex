@@ -36,6 +36,8 @@ export interface InstrumentRole {
   role: 'melody' | 'harmony' | 'bass' | 'rhythm' | 'texture' | 'fx';
   octave: number;
   densityMultiplier: number;
+  /** Section kinds this track should play in. When set, ArrangementEngine honors it over energy gates. */
+  activeIn?: string[];
 }
 
 export interface MotifIntent {
@@ -86,6 +88,15 @@ export interface SongIntent {
   arrangementTimeline?: import('./arrangementTimeline').ArrangementTimeline | undefined;
   motifPlan?: import('./motifEngine').MotifStructurePlan | undefined;
   productionPlan?: import('./production').ProductionPlan | undefined;
+  /** From musicPlan.expressive — consumed by MelodyArchitect. */
+  expressive?: {
+    melodicContour?: 'ascending' | 'descending' | 'arch' | 'wave';
+    phraseLengthBars?: 2 | 4;
+    repetitionVsVariation?: number;
+    dynamicArc?: 'lift_to_chorus' | 'flat' | 'crescendo';
+  };
+  /** Phrase-level performance recipe (Phase 2). */
+  performancePlan?: import('./performance').PerformancePlan | undefined;
 }
 
 export interface PlanSectionSpec {
@@ -106,6 +117,7 @@ export interface SongBrainInput {
   planSections?: PlanSectionSpec[];
   /** Existing DAW tracks mapped to generation roles — skips genre palettes. */
   instrumentRoles?: InstrumentRole[];
-  explicitProgression?: string[];
-  harmonyFallbackReason?: string;
+    explicitProgression?: string[];
+    harmonyFallbackReason?: string;
+    expressive?: SongIntent['expressive'];
 }

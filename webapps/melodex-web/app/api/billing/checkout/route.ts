@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 
 import { getCookieUser } from "@/lib/auth/request-user";
 import { getOrCreateDodoCustomer } from "@/lib/billing/customers";
-import { getDodoClient } from "@/lib/billing/dodo";
+import { dodoCheckoutFailure, getDodoClient } from "@/lib/billing/dodo";
 import { getDodoProductId, isPaidPlanId } from "@/lib/billing/plans";
 import { getSiteUrl } from "@/lib/site-url";
 
@@ -52,7 +52,10 @@ export async function POST(request: Request) {
 
     return NextResponse.json({ checkoutUrl: session.checkout_url });
   } catch (error) {
-    const message = error instanceof Error ? error.message : "Checkout failed";
-    return NextResponse.json({ error: message }, { status: 500 });
+    if (error instanceof Error && error.message.startsWith("Missing ")) {
+      return NextResponse.json({ error: error.message }, { status: 500 });
+    }
+    const failure = dodoCheckoutFailure(error);
+    return NextResponse.json({ error: failure.error }, { status: failure.status });
   }
 }

@@ -1,22 +1,30 @@
-import { generateSongFromIntent } from '../generator/SongGenerator';
+import { generateSongFromIntent, buildMelodyForSection } from '../generator/SongGenerator';
 import { genSongToMusicProject } from './adapter';
+import { polishGeneratedProject } from '../../services/mixBrain/polish';
+import { LAUNCH_GENERATION_BASELINE } from '../../services/launchGenerationBaseline';
+import type { MusicProject } from '../../common/types';
 import { buildSongIntent } from '../song-brain/SongBrain';
 import { compileMusicPlanToSongIntent, type MusicPlanCompileInput, type ExistingTrackRef } from './compileMusicPlan';
 import { buildFullSongHarmonicPlan } from '../harmony/HarmonicArchitect';
 import { interpretNaturalLanguage, applyPatchToIntent } from '../patch/PatchEngine';
 import { buildArrangementPlan, getActiveTracksForSection } from '../arrangement/ArrangementEngine';
 import { createGenToken } from '../prng';
-import { applySectionHumanization } from '../humanization/Microtiming';
+import { applyPerformancePlan } from '../performance/applyPerformancePlan';
+import { applyProductionAutomationToProject } from '../production-brain/applyProductionPlan';
+import { ensureCompositionBrains } from '../song-brain/ensureCompositionBrains';
 import { generateDrumTrack } from '../rhythm/GrooveEngine';
 import { generateBassLine } from '../generator/BassLine';
 import { generateChordVoicing, type ChordVoicingOptions, type ChordVoicingStyle } from '../generator/ChordVoicer';
 import type { ContextualGenerationInput } from '../../services/musicalEditContext';
 import { noteSignature } from '../../services/musicalEditContext';
 import { generateTexturePad } from '../generator/TexturePad';
-import { generateSectionPhrases, buildMotifSignature, phrasesToNotes } from '../melody/MelodyArchitect';
 import type { SongIntent, GenNote, GenClip, GenSong, SectionHarmonyPlan } from '../types';
 import type { SectionIntent, InstrumentRole } from '../types/song';
 import { PPQ, type TrackType } from '../../common/types';
+
+function shouldHumanizeRole(role: string): boolean {
+  return role === 'rhythm' || role === 'bass' || !LAUNCH_GENERATION_BASELINE;
+}
 
 export type GenerationRole = InstrumentRole['role'];
 
@@ -49,7 +57,9 @@ export function trackTypeToGenerationRole(trackType: string): GenerationRole {
     case 'ambient':
     case 'ambient_pad':
     case 'synth':
+      return 'texture';
     case 'fx':
+      return 'fx';
     default:
       return 'texture';
   }
@@ -57,11 +67,22 @@ export function trackTypeToGenerationRole(trackType: string): GenerationRole {
 
 export interface GenerateClipsForProjectTrackParams {
   intent: SongIntent;
-  track: { id: string; type: string };
+  track: { id: string; type: string; activeIn?: string[] };
   section: { id: string; type: string; startBar: number; length: number };
   densityMultiplier?: number;
   seed?: string | number;
   contextualInput?: ContextualGenerationInput;
+}
+
+function kindsAllowSection(activeIn: string[] | undefined, sectionType: string): boolean {
+  if (!activeIn || activeIn.length === 0) return true;
+  const kinds = new Set(activeIn.map((k) => k.toLowerCase()));
+  const type = sectionType.toLowerCase();
+  if (kinds.has(type)) return true;
+  if (type === 'pre_chorus' && (kinds.has('verse') || kinds.has('chorus'))) return true;
+  if (type === 'drop' && kinds.has('chorus')) return true;
+  if (type === 'interlude' && kinds.has('bridge')) return true;
+  return false;
 }
 
 function resolveIntentSection(
@@ -78,10 +99,16 @@ function resolveIntentSection(
 /** Generate MIDI clips for an existing project track/section using the core-music pipeline. */
 export function generateClipsForProjectTrack(params: GenerateClipsForProjectTrackParams): GenClip[] {
   const token = createGenToken(String(params.seed ?? `${params.track.id}:${params.section.id}`));
+  ensureCompositionBrains(params.intent);
   const ctx = params.contextualInput;
   const workingIntent = ctx ? cloneIntentForContext(params.intent, ctx) : params.intent;
   const intentSection = resolveIntentSection(workingIntent, params.section);
   if (!intentSection) {
+    return [];
+  }
+  const roleActiveIn = workingIntent.instrumentRoles.find((role) => role.trackId === params.track.id)?.activeIn
+    ?? params.track.activeIn;
+  if (!kindsAllowSection(roleActiveIn, params.section.type)) {
     return [];
   }
 
@@ -109,6 +136,7 @@ export function generateClipsForProjectTrack(params: GenerateClipsForProjectTrac
     channel: 0,
     octave: ctx ? octaveFromRegister(ctx.register.median, role) : role === 'bass' ? 2 : role === 'melody' ? 4 : 3,
     densityMultiplier: params.densityMultiplier ?? (ctx ? densityMultiplierFromContext(ctx) : 1),
+    type: params.track.type,
   };
 
   const voicingOptions = ctx ? voicingOptionsFromContext(ctx) : undefined;
@@ -140,20 +168,17 @@ export function generateClipsForProjectTrack(params: GenerateClipsForProjectTrac
     return [];
   }
 
-  const humanized = applySectionHumanization(
-    notes,
-    generationSection.energy,
-    generationSection.startBar,
-    `${token}:human-${generationSection.id}-${params.track.id}`,
-    params.intent.genre,
-    role,
-  );
-  notes = notes.map((note, index) => ({
-    ...note,
-    startBeat: humanized[index]?.startBeat ?? note.startBeat,
-    duration: humanized[index]?.duration ?? note.duration,
-    velocity: humanized[index]?.velocity ?? note.velocity,
-  }));
+  if (shouldHumanizeRole(role)) {
+    notes = applyPerformancePlan(notes, {
+      genre: params.intent.genre,
+      role,
+      energy: generationSection.energy,
+      seed: `${token}:human-${generationSection.id}-${params.track.id}`,
+      sectionType: generationSection.type,
+      trackId: params.track.id,
+      ...(params.intent.performancePlan ? { plan: params.intent.performancePlan } : {}),
+    });
+  }
 
   const offsetNotes = notes.map((note) => ({
     ...note,
@@ -216,7 +241,21 @@ export function generateSongFromParams(params: GenerateSongParams) {
   );
 
   const song = generateSongFromIntent(intent);
-  const project = genSongToMusicProject(song, `${params.genre} Song`);
+  const raw = genSongToMusicProject(song, `${params.genre} Song`);
+  const withProduction = applyProductionAutomationToProject(raw as unknown as MusicProject, intent);
+  const withStyle = {
+    ...withProduction,
+    metadata: {
+      ...withProduction.metadata,
+      style: params.genre,
+      mood: params.mood
+    }
+  };
+  const project = LAUNCH_GENERATION_BASELINE
+    ? (withStyle as unknown as MusicProject)
+    : polishGeneratedProject(withStyle as unknown as MusicProject, params.genre, {
+      neuralDrums: true
+    });
 
   return {
     project,
@@ -226,7 +265,7 @@ export function generateSongFromParams(params: GenerateSongParams) {
   };
 }
 
-function notesToGenNotes(notes: { pitch: number; startBeat: number; duration: number; velocity: number }[], channel: number, token: string): GenNote[] {
+function notesToGenNotes(notes: { pitch: number; startBeat: number; duration: number; velocity: number; articulation?: GenNote['articulation'] }[], channel: number, token: string): GenNote[] {
   return notes.map((n, i) => ({
     pitch: n.pitch,
     startBeat: n.startBeat,
@@ -234,6 +273,7 @@ function notesToGenNotes(notes: { pitch: number; startBeat: number; duration: nu
     velocity: n.velocity,
     channel,
     id: `${token}-note-${i}`,
+    ...(n.articulation && n.articulation !== 'normal' ? { articulation: n.articulation } : {}),
   }));
 }
 
@@ -243,6 +283,7 @@ function notesToGenNotes(notes: { pitch: number; startBeat: number; duration: nu
  */
 export function generateTrackRange(params: GenerateTrackRangeParams): GenClip[] {
   const { intent, trackId, startBar, lengthBars, seed } = params;
+  ensureCompositionBrains(intent);
   const token = createGenToken((seed ?? intent.seed).toString());
   const harmonicPlans = buildFullSongHarmonicPlan(intent, token);
   const arrangementPlan = buildArrangementPlan(intent, token);
@@ -264,18 +305,16 @@ export function generateTrackRange(params: GenerateTrackRangeParams): GenClip[] 
 
     let notes = generateNotesForRole(track.role, section, intent, harmonicPlan, track, token);
 
-    if (notes.length > 0) {
-      const humanized = applySectionHumanization(
-        notes, section.energy, section.startBar,
-        `${token}:human-${section.id}-${track.id}`,
-        intent.genre, track.role,
-      );
-      notes = notes.map((n, i) => ({
-        ...n,
-        startBeat: humanized[i]?.startBeat ?? n.startBeat,
-        duration: humanized[i]?.duration ?? n.duration,
-        velocity: humanized[i]?.velocity ?? n.velocity,
-      }));
+    if (notes.length > 0 && shouldHumanizeRole(track.role)) {
+      notes = applyPerformancePlan(notes, {
+        genre: intent.genre,
+        role: track.role,
+        energy: section.energy,
+        seed: `${token}:human-${section.id}-${track.id}`,
+        sectionType: section.type,
+        trackId: track.id,
+        ...(intent.performancePlan ? { plan: intent.performancePlan } : {}),
+      });
     }
 
     const offsetNotes = notes.map((n) => ({
@@ -303,22 +342,55 @@ function generateNotesForRole(
   section: SongIntent['sections'][number],
   intent: SongIntent,
   harmonicPlan: SectionHarmonyPlan,
-  track: { id: string; channel: number; octave: number; densityMultiplier: number },
+  track: { id: string; channel: number; octave: number; densityMultiplier: number; type?: string },
   token: string,
   voicingOptions?: ChordVoicingOptions
 ): GenNote[] {
   switch (role) {
-    case 'rhythm':
+    case 'rhythm': {
+      const groovePlan = intent.rhythmPlan?.sectionGrooves.find(
+        (g) => g.sectionId === section.id || g.sectionType === section.type
+      );
       return notesToGenNotes(
-        generateDrumTrack(section.length, section.type, section.energy, intent.genre, `${token}:drums-${section.id}`),
+        groovePlan
+          ? generateDrumTrack(
+              section.length,
+              section.type,
+              section.energy,
+              intent.genre,
+              `${token}:drums-${section.id}`,
+              groovePlan
+            )
+          : generateDrumTrack(
+              section.length,
+              section.type,
+              section.energy,
+              intent.genre,
+              `${token}:drums-${section.id}`
+            ),
         track.channel, `${token}:drums-${section.id}`
       );
+    }
     case 'bass':
       return notesToGenNotes(
-        generateBassLine(section.length, section.energy, harmonicPlan, intent, `${token}:bass-${section.id}`),
-        track.channel, `${token}:bass-${section.id}`
+        generateBassLine(
+          section.length,
+          section.energy,
+          harmonicPlan,
+          intent,
+          `${token}:bass-${section.id}-${track.id}`,
+          track.type === 'sub_bass' ? { pitchShift: -12 } : undefined,
+        ),
+        track.channel, `${token}:bass-${section.id}-${track.id}`
       );
-    case 'harmony':
+    case 'harmony': {
+      const matchGesture = Boolean(voicingOptions?.matchGesture?.events.length);
+      const support = !matchGesture && (
+        track.type === 'guitar'
+        || track.type === 'acoustic_guitar'
+        || track.type === 'electric_guitar'
+        || track.octave >= 4
+      );
       return notesToGenNotes(
         generateChordVoicing(
           section.length,
@@ -326,47 +398,88 @@ function generateNotesForRole(
           harmonicPlan,
           intent,
           track.octave,
-          `${token}:chords-${section.id}`,
-          voicingOptions
+          `${token}:chords-${section.id}-${track.id}`,
+          support
+            ? { ...voicingOptions, voicingStyle: 'arpeggio', registerCenter: 72, toneCount: 3, velocityScale: 0.78 }
+            : voicingOptions
         ),
-        track.channel, `${token}:chords-${section.id}`
+        track.channel, `${token}:chords-${section.id}-${track.id}`
       );
+    }
     case 'melody': {
-      const motifIdx = Math.floor(section.index / 2) % intent.motifs.length;
-      const motifSeed = intent.motifs[motifIdx]?.seed ?? intent.seed;
-      const motif = buildMotifSignature(`melody-${section.id}-${motifSeed}`, 6);
-      const scaleRoot = intent.scale.length > 0 ? (intent.scale[0] ?? 0) : 0;
-      const basePitch = scaleRoot + 60;
-      const phrases = generateSectionPhrases(
-        section.type, section.length, motif, basePitch, track.octave,
-        intent.scale, track.densityMultiplier, `${token}:melody-${section.id}`,
-        harmonicPlan,
+      return buildMelodyForSection(
+        section,
+        intent,
+        track.channel,
+        token,
+        track.octave,
+        track.densityMultiplier,
+        harmonicPlan
       );
-      return notesToGenNotes(phrasesToNotes(phrases), track.channel, `${token}:melody-${section.id}`);
     }
     case 'texture':
       return notesToGenNotes(
-        generateTexturePad(section.length, section.energy, harmonicPlan, intent, `${token}:pad-${section.id}`),
-        track.channel, `${token}:pad-${section.id}`
+        generateTexturePad(
+          section.length,
+          section.energy,
+          harmonicPlan,
+          intent,
+          `${token}:pad-${section.id}-${track.id}`,
+          section.type,
+        ),
+        track.channel, `${token}:pad-${section.id}-${track.id}`
       );
     case 'fx':
-      if (section.dominantRole === 'climax' || section.dominantRole === 'release') {
-        const motifIdx = Math.floor(section.index / 2) % intent.motifs.length;
-        const motifSeed = intent.motifs[motifIdx]?.seed ?? intent.seed;
-        const motif = buildMotifSignature(`melody-${section.id}-${motifSeed}`, 6);
-        const scaleRoot = intent.scale.length > 0 ? (intent.scale[0] ?? 0) : 0;
-        const basePitch = scaleRoot + 60;
-        const phrases = generateSectionPhrases(
-          section.type, section.length, motif, basePitch, track.octave + 1,
-          intent.scale, 0.3, `${token}:melody-${section.id}`,
-          harmonicPlan,
-        );
-        return notesToGenNotes(phrasesToNotes(phrases), track.channel, `${token}:melody-${section.id}`);
-      }
-      return [];
+      return notesToGenNotes(
+        generateFxGestures(section, harmonicPlan, track, `${token}:fx-${section.id}-${track.id}`),
+        track.channel, `${token}:fx-${section.id}-${track.id}`
+      );
     default:
       return [];
   }
+}
+
+function generateFxGestures(
+  section: SongIntent['sections'][number],
+  harmonicPlan: SectionHarmonyPlan,
+  track: { id: string; type?: string; octave: number; densityMultiplier: number },
+  token: string
+): { pitch: number; startBeat: number; duration: number; velocity: number; articulation?: GenNote['articulation'] }[] {
+  const root = harmonicPlan.progression.chords[0]?.rootMidi ?? 48;
+  const low = Math.max(24, Math.min(48, root - 12));
+  const high = Math.max(72, Math.min(96, root + 36));
+  const notes: { pitch: number; startBeat: number; duration: number; velocity: number; articulation?: GenNote['articulation'] }[] = [];
+  const type = section.type;
+  const energy = Math.max(0, Math.min(1, section.energy));
+  const density = Math.max(0.25, Math.min(1.25, track.densityMultiplier || 1));
+
+  if (type === 'intro') {
+    notes.push({ pitch: high - 7, startBeat: 0, duration: Math.min(2, section.length * 2), velocity: 34 + Math.round(energy * 18), articulation: 'legato' });
+  }
+
+  if (type === 'build' || type === 'pre_chorus') {
+    const start = Math.max(0, section.length * 4 - 4);
+    notes.push({ pitch: high - 12, startBeat: start, duration: 3.5, velocity: 42 + Math.round(energy * 22), articulation: 'legato' });
+    notes.push({ pitch: high - 5, startBeat: start + 2, duration: 1.75, velocity: 36 + Math.round(energy * 18), articulation: 'normal' });
+  }
+
+  if (type === 'chorus' || type === 'drop' || section.dominantRole === 'climax' || section.dominantRole === 'release') {
+    notes.push({ pitch: low, startBeat: 0, duration: 0.5, velocity: 58 + Math.round(energy * 28), articulation: 'staccato' });
+    if (section.length >= 8 && density > 0.5) {
+      notes.push({ pitch: high, startBeat: section.length * 2, duration: 0.25, velocity: 34 + Math.round(energy * 16), articulation: 'staccato' });
+    }
+  }
+
+  if (type === 'bridge' || type === 'break') {
+    notes.push({ pitch: high - 19, startBeat: 0, duration: 1, velocity: 32 + Math.round(energy * 20), articulation: 'normal' });
+  }
+
+  if (type === 'outro') {
+    notes.push({ pitch: low - 5, startBeat: Math.max(0, section.length * 4 - 2), duration: 1.5, velocity: 34 + Math.round(energy * 18), articulation: 'legato' });
+  }
+
+  void token;
+  return notes;
 }
 
 function cloneIntentForContext(intent: SongIntent, ctx: ContextualGenerationInput): SongIntent {
@@ -528,7 +641,10 @@ function isCopyOfReference(notes: GenNote[], ctx: ContextualGenerationInput): bo
 export function regenerateFromIntent(params: RegenerateFromIntentParams) {
   const { intent, targetTrackIds, targetSectionIds } = params;
   const fullSong = generateSongFromIntent(intent);
-  const fullProject = genSongToMusicProject(fullSong, 'Edited Song');
+  const fullProject = applyProductionAutomationToProject(
+    genSongToMusicProject(fullSong, 'Edited Song') as unknown as MusicProject,
+    intent
+  );
 
   if (!targetTrackIds && !targetSectionIds) {
     return { project: fullProject, intent, song: fullSong };
@@ -548,7 +664,10 @@ export function regenerateFromIntent(params: RegenerateFromIntentParams) {
   });
 
   const filteredSong: GenSong = { ...fullSong, tracks: filteredTracks.filter((t) => t.clips.length > 0) };
-  const filteredProject = genSongToMusicProject(filteredSong, 'Edited Song');
+  const filteredProject = applyProductionAutomationToProject(
+    genSongToMusicProject(filteredSong, 'Edited Song') as unknown as MusicProject,
+    intent
+  );
   return { project: filteredProject, intent, song: filteredSong };
 }
 
@@ -572,7 +691,10 @@ export function applyEdits(intent: object, patches: unknown[]) {
   }
 
   const song = generateSongFromIntent(currentIntent);
-  const project = genSongToMusicProject(song, 'Edited Song');
+  const project = applyProductionAutomationToProject(
+    genSongToMusicProject(song, 'Edited Song') as unknown as MusicProject,
+    currentIntent
+  );
 
   return {
     project,

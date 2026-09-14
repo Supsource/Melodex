@@ -4,9 +4,10 @@ import { createAdminClient } from "@/lib/supabase/admin";
 
 import {
   deriveEntitlementSnapshot,
+  applyCatalogLimits,
   type DodoSubscriptionStatus,
 } from "./entitlements";
-import { planIdFromDodoProductId, type PlanId } from "./plans";
+import { planIdFromDodoProductId, utcMonthBounds, type PlanId } from "./plans";
 
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -81,6 +82,7 @@ export async function persistSubscriptionForUser(params: {
         plan_id: planId,
         dodo_status: params.subscription.status,
         cancel_at_next_billing: params.subscription.cancel_at_next_billing_date,
+        current_period_start: params.subscription.previous_billing_date,
         current_period_end: params.subscription.next_billing_date,
         is_entitling: false,
         updated_at: new Date().toISOString(),
@@ -121,7 +123,7 @@ export async function persistSubscriptionForUser(params: {
   const { data: entitling } = await admin
     .from("subscriptions")
     .select(
-      "id, plan_id, dodo_status, cancel_at_next_billing, current_period_end"
+      "id, plan_id, dodo_status, cancel_at_next_billing, current_period_end, current_period_start"
     )
     .eq("user_id", params.userId)
     .eq("is_entitling", true)
@@ -150,6 +152,20 @@ export async function persistSubscriptionForUser(params: {
   if (entitlementError) {
     throw new Error("Failed to persist user entitlement");
   }
+
+  await syncAiUsagePeriod({
+    userId: params.userId,
+    planId: latest.planId,
+    entitled: latest.entitled,
+    currentPeriodEnd: latest.currentPeriodEnd,
+    periodStart:
+      typeof entitling?.current_period_start === "string"
+        ? entitling.current_period_start
+        : typeof params.subscription.previous_billing_date === "string"
+          ? params.subscription.previous_billing_date
+          : null,
+    subscriptionId: entitling?.id ? String(entitling.id) : null,
+  });
 }
 
 export async function getEntitlementForUser(userId: string) {
@@ -180,11 +196,80 @@ export async function getEntitlementForUser(userId: string) {
     return deriveEntitlementSnapshot(null);
   }
 
-  return {
+  return applyCatalogLimits({
     planId: data.plan_id as PlanId,
     entitled: Boolean(data.entitled),
     status: data.status as import("./entitlements").BillingStatus,
     currentPeriodEnd: (data.current_period_end as string | null) ?? null,
     cancelAtPeriodEnd: Boolean(data.cancel_at_period_end),
+  });
+}
+
+export function fallbackPaidPeriodStart(periodEnd: string): string {
+  const end = new Date(periodEnd);
+  return new Date(
+    Date.UTC(
+      end.getUTCFullYear(),
+      end.getUTCMonth() - 1,
+      end.getUTCDate(),
+      end.getUTCHours(),
+      end.getUTCMinutes(),
+      end.getUTCSeconds()
+    )
+  ).toISOString();
+}
+
+export function buildSyncAiUsagePeriodArgs(params: {
+  userId: string;
+  planId: PlanId;
+  entitled: boolean;
+  currentPeriodEnd: string | null;
+  periodStart: string | null;
+  subscriptionId: string | null;
+  now?: Date;
+}): {
+  p_user_id: string;
+  p_plan_id: string;
+  p_period_start: string;
+  p_period_end: string;
+  p_subscription_id: string | null;
+  p_now: string;
+} {
+  const now = params.now ?? new Date();
+  const paid =
+    params.entitled && params.planId !== "free" && Boolean(params.currentPeriodEnd) && Boolean(params.subscriptionId);
+  const bounds = utcMonthBounds(now);
+  if (paid) {
+    return {
+      p_user_id: params.userId,
+      p_plan_id: params.planId,
+      p_period_start: params.periodStart ?? fallbackPaidPeriodStart(params.currentPeriodEnd as string),
+      p_period_end: params.currentPeriodEnd as string,
+      p_subscription_id: params.subscriptionId,
+      p_now: now.toISOString(),
+    };
+  }
+  return {
+    p_user_id: params.userId,
+    p_plan_id: "free",
+    p_period_start: bounds.start.toISOString(),
+    p_period_end: bounds.end.toISOString(),
+    p_subscription_id: null,
+    p_now: now.toISOString(),
   };
+}
+
+async function syncAiUsagePeriod(params: {
+  userId: string;
+  planId: PlanId;
+  entitled: boolean;
+  currentPeriodEnd: string | null;
+  periodStart: string | null;
+  subscriptionId: string | null;
+}): Promise<void> {
+  const admin = createAdminClient();
+  const { error } = await admin.rpc("sync_ai_usage_period", buildSyncAiUsagePeriodArgs(params));
+  if (error) {
+    throw new Error("Failed to sync usage period");
+  }
 }

@@ -247,24 +247,24 @@ describe('dotenv vs Tansen provider init', () => {
     expect(src).toMatch(/tansenProvider = createTansenProvider\(\)/);
   });
 
-  it('loads dotenv from cwd in development and resources/.env when packaged', () => {
+  it('loads dotenv from cwd only when unpackaged', () => {
     const src = readFileSync(join(process.cwd(), 'electron/main.ts'), 'utf8');
     expect(src).toMatch(/app\.isPackaged/);
-    expect(src).toMatch(/process\.resourcesPath,\s*'\.env'/);
     expect(src).toMatch(/process\.cwd\(\),\s*'\.env'/);
-    expect(src).toMatch(/dotenv\.config\(\{\s*path:\s*envPath\s*\}\)/);
+    expect(src).toMatch(/dotenv\.config\(\{\s*path:/);
+    expect(src).not.toMatch(/process\.resourcesPath,\s*'\.env'/);
     const dotenvAt = src.indexOf('dotenv.config');
     const registerAt = src.indexOf('registerIpcHandlers(mainWindow)');
     expect(dotenvAt).toBeGreaterThan(-1);
     expect(registerAt).toBeGreaterThan(dotenvAt);
   });
 
-  it('does not bake a Tansen API key into electron-builder extraResources config', () => {
+  it('does not copy .env or Tansen keys into electron-builder extraResources', () => {
     const pkg = JSON.parse(readFileSync(join(process.cwd(), 'package.json'), 'utf8')) as {
       build?: { extraResources?: unknown };
     };
     const extra = JSON.stringify(pkg.build?.extraResources ?? []);
-    expect(extra).toContain('".env"');
+    expect(extra).not.toContain('".env"');
     expect(extra).not.toMatch(/MELODEX_TANSEN_API_KEY/);
   });
 });
@@ -277,6 +277,7 @@ describe('recipe fallback via provider errors', () => {
     };
     const plan = buildProductionPlanFromCreateSong(action, 'lofi');
     const orch = await generateFromProductionPlan(plan, {
+      allowTansen: true,
       generate: async () => ({
         success: true,
         data: {

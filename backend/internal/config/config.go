@@ -14,6 +14,7 @@ const (
 	defaultPort           = 8080
 	defaultCORSOrigin     = "http://localhost:3000"
 	audienceAuthenticated = "authenticated"
+	DefaultAIRouterURL    = "https://api.airouter.in/v1"
 )
 
 type Config struct {
@@ -35,6 +36,9 @@ type Config struct {
 
 	TansenURL    string
 	TansenAPIKey string
+
+	AIRouterURL    string
+	AIRouterAPIKey string
 }
 
 func Load() (Config, error) {
@@ -86,6 +90,11 @@ func Load() (Config, error) {
 		siteURL = "http://localhost:3000"
 	}
 
+	aiRouterURL := strings.TrimRight(strings.TrimSpace(os.Getenv("AIROUTER_BASE_URL")), "/")
+	if aiRouterURL == "" {
+		aiRouterURL = DefaultAIRouterURL
+	}
+
 	return Config{
 		HTTPAddr:        httpAddr,
 		SupabaseURL:     supabaseURL,
@@ -103,6 +112,8 @@ func Load() (Config, error) {
 		DodoProducts:    products,
 		TansenURL:       strings.TrimRight(strings.TrimSpace(os.Getenv("MELODEX_TANSEN_API_URL")), "/"),
 		TansenAPIKey:    strings.TrimSpace(os.Getenv("MELODEX_TANSEN_API_KEY")),
+		AIRouterURL:     aiRouterURL,
+		AIRouterAPIKey:  strings.TrimSpace(os.Getenv("AIROUTER_API_KEY")),
 	}, nil
 }
 

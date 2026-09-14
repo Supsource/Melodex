@@ -16,10 +16,13 @@ import type {
   ProjectFoundationGenerateResult,
 } from '../common/types';
 import { corpusDocumentToMusicProject } from '../melodex-ai/studio-bridge';
+import { polishGeneratedProject } from './mixBrain/polish';
 import { applyCorpusAutomationToTracks } from '../melodex-ai/studio-bridge/applyCorpusAutomation';
 import type { CorpusDocument } from '../melodex-ai/corpus';
 import {
   buildProductionPlanFromCreateSong,
+  ideaBarsFromStructure,
+  PRODUCTION_PLAN_MAX_BARS,
   type ProductionPlan,
   type ProductionPlanPlannerMeta,
 } from '../melodex-ai/production-plan';
@@ -32,6 +35,10 @@ import type {
   BuildProducerBrainReportInput,
   ProducerBrainReport,
 } from '../melodex-ai/producer-brain-report';
+import {
+  LAUNCH_BASELINE_SKIP_TANSEN,
+  LAUNCH_GENERATION_BASELINE,
+} from './launchGenerationBaseline';
 
 export type ProjectFoundationIpcFn = (
   request: ProjectFoundationGenerateRequest,
@@ -74,9 +81,23 @@ export async function generateFromProductionPlan(
   options: {
     checkpoint?: string | null;
     generate?: ProjectFoundationIpcFn;
+    /** Test-only: run Tansen/PFM even while the launch baseline skips it. */
+    allowTansen?: boolean;
   } = {},
 ): Promise<GenerateFromProductionPlanResult> {
   logProducerBrain(['Loading Producer Brain...']);
+
+  if (LAUNCH_GENERATION_BASELINE && options.allowTansen !== true) {
+    logProducerBrain([
+      'Launch baseline: skipping Tansen (16-bar idea cannot satisfy full-song coverage). Using core-music.',
+    ]);
+    return {
+      source: 'fallback',
+      project: null,
+      productionPlan: plan,
+      fallbackReason: LAUNCH_BASELINE_SKIP_TANSEN,
+    };
+  }
 
   const generate = options.generate;
   if (!generate) {
@@ -166,12 +187,20 @@ export async function generateFromProductionPlan(
     source: 'melodex-ai.project_foundation_v0',
     generationSource: reportSource,
     productionPlanSchema: plan.schemaVersion,
+    style: plan.genre,
     noAudio: true,
     noLyrics: true,
   };
+  if (!LAUNCH_GENERATION_BASELINE) {
+    project = polishGeneratedProject(project, plan.genre, { neuralDrums: true });
+  }
 
   const validation = validateGeneratedProject(project, {
-    expectedBars: plan.bars ?? 8,
+    expectedBars: ideaBarsFromStructure(
+      plan.structure,
+      plan.durationMinutes,
+      plan.tempoBpm,
+    ) || plan.bars || PRODUCTION_PLAN_MAX_BARS,
     minTracks: 3,
   });
 
@@ -312,6 +341,7 @@ export async function tryGenerateSongViaPfm(
     planner?: ProductionPlanPlannerMeta;
     generate?: ProjectFoundationIpcFn;
     checkpoint?: string | null;
+    allowTansen?: boolean;
   } = {},
 ): Promise<GenerateFromProductionPlanResult> {
   const plan = buildProductionPlanFromCreateSong(
@@ -322,5 +352,6 @@ export async function tryGenerateSongViaPfm(
   return generateFromProductionPlan(plan, {
     ...(options.checkpoint !== undefined ? { checkpoint: options.checkpoint } : {}),
     ...(options.generate ? { generate: options.generate } : {}),
+    ...(options.allowTansen !== undefined ? { allowTansen: options.allowTansen } : {}),
   });
 }

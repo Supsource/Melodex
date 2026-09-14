@@ -1,6 +1,14 @@
 import { describe, expect, it } from 'vitest';
 
-import { barsToTicks, ticksToBars, ticksToSeconds, splitMidiNoteAtTick } from './clips';
+import {
+  barsToTicks,
+  ticksToBars,
+  ticksToSeconds,
+  splitMidiNoteAtTick,
+  uniquifyNoteIds,
+  genNotesToClipTickNotes,
+  makeUniqueNoteId
+} from './clips';
 import { PPQ } from './types';
 
 describe('clips PPQ conversion helpers', () => {
@@ -55,5 +63,45 @@ describe('clips PPQ conversion helpers', () => {
     expect(parts![1].id).not.toBe(note.id);
     expect(splitMidiNoteAtTick(note, 0)).toBeNull();
     expect(splitMidiNoteAtTick(note, 480)).toBeNull();
+  });
+});
+
+describe('note id uniqueness', () => {
+  it('uniquifyNoteIds rewrites colliding 16-char prefixes', () => {
+    const collided = '353245:drums-ai-';
+    const notes = Array.from({ length: 8 }, (_, i) => ({
+      id: collided,
+      pitch: 36 + i,
+      startTick: i * 240,
+      durationTicks: 120,
+      velocity: 90,
+      channel: 9
+    }));
+    const unique = uniquifyNoteIds(notes);
+    const ids = unique.map((n) => n.id);
+    expect(new Set(ids).size).toBe(8);
+    expect(ids.every((id) => id.length > 0)).toBe(true);
+  });
+
+  it('genNotesToClipTickNotes does not collapse section tokens to one id', () => {
+    const notes = Array.from({ length: 12 }, (_, i) => ({
+      id: `353245:drums-ai-intro-note-${i}`,
+      midi: 36 + (i % 4),
+      time: 1 + i * 0.25,
+      duration: 0.2,
+      velocity: 0.8
+    }));
+    const converted = genNotesToClipTickNotes(notes, 1, 9);
+    expect(new Set(converted.map((n) => n.id)).size).toBe(12);
+  });
+
+  it('makeUniqueNoteId never returns an already-used id', () => {
+    const used = new Set<string>();
+    for (let i = 0; i < 40; i++) {
+      const id = makeUniqueNoteId({ id: '353245:drums-ai-', startTick: 0, pitch: 36 }, i, used);
+      expect(used.has(id)).toBe(false);
+      used.add(id);
+    }
+    expect(used.size).toBe(40);
   });
 });

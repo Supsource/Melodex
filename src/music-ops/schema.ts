@@ -50,6 +50,7 @@ const changeFields = {
   trackType: z.string().optional(),
   trackName: z.string().optional(),
   trackId: z.string().optional(),
+  clipId: z.string().optional(),
   tempo: z.number().optional(),
   key: z.string().optional(),
   sectionType: z.string().optional(),
@@ -98,7 +99,8 @@ const otherChangeSchema = z.object({
     'setTempo',
     'setKey',
     'humanizeTiming',
-    'changeDuration'
+    'changeDuration',
+    'resizeClip'
   ]),
   ...changeFields
 });
@@ -116,22 +118,62 @@ export const MUSICAL_EDIT_PROPOSAL_SCHEMA = z.object({
   clarificationQuestion: z.string().optional()
 });
 
+function coerceNotesField(value: unknown): unknown {
+  if (Array.isArray(value) || value == null) {
+    return value;
+  }
+  if (typeof value !== 'string') {
+    return undefined;
+  }
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return undefined;
+  }
+  try {
+    const parsed = JSON.parse(trimmed) as unknown;
+    return Array.isArray(parsed) ? parsed : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function coercePlannerProposalInput(raw: unknown): unknown {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     return raw;
   }
   const record = raw as Record<string, unknown>;
-  if (!Array.isArray(record.constraints)) {
-    return raw;
+  let next: Record<string, unknown> = record;
+  if (Array.isArray(record.constraints)) {
+    const constraints = record.constraints.flatMap((entry) => {
+      if (typeof entry === 'string') {
+        const parsed = constraintTypeSchema.safeParse(entry);
+        return parsed.success ? [{ type: parsed.data }] : [];
+      }
+      return [entry];
+    });
+    next = { ...next, constraints };
   }
-  const constraints = record.constraints.flatMap((entry) => {
-    if (typeof entry === 'string') {
-      const parsed = constraintTypeSchema.safeParse(entry);
-      return parsed.success ? [{ type: parsed.data }] : [];
-    }
-    return [entry];
-  });
-  return { ...record, constraints };
+  if (Array.isArray(record.changes)) {
+    next = {
+      ...next,
+      changes: record.changes.map((entry) => {
+        if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+          return entry;
+        }
+        const change = entry as Record<string, unknown>;
+        if (!('notes' in change)) {
+          return change;
+        }
+        const notes = coerceNotesField(change.notes);
+        if (notes === undefined) {
+          const { notes: _dropped, ...rest } = change;
+          return rest;
+        }
+        return { ...change, notes };
+      })
+    };
+  }
+  return next;
 }
 
 export function parseMusicalEditProposal(raw: unknown): MusicalEditProposal {

@@ -9,12 +9,13 @@ import {
   type PointerEvent as ReactPointerEvent
 } from 'react';
 import type { MidiClip, MidiNoteEvent } from '@common/types';
+import { resolveEditableClipNotes } from '@common/clipEditorNotes';
 import { quantizeMidiNotesWithStrength } from '@common/midiQuantize';
 import {
   barsToTick,
+  clipStart0,
   displayMidiVelocity,
   durationToWidth,
-  filterValidNotes,
   midiToY,
   pitchToNoteName,
   quantizeDurationTicksToGrid,
@@ -23,9 +24,8 @@ import {
   tickToX
 } from '@common/midiViewLayout';
 import { getClipLength } from '@common/project';
-import { isMidiNoteAudibleInClip, clipLocalPlayheadBar } from '@common/midiSchedule';
-import { healMidiNoteTimingForClip, splitMidiNoteAtTick, attachNoteBarTimesFromTicks } from '@common/clips';
-import { resolveClipNotes } from '@common/patterns';
+import { clipLocalPlayheadBar } from '@common/midiSchedule';
+import { splitMidiNoteAtTick, attachNoteBarTimesFromTicks } from '@common/clips';
 import { formatBbt } from '@common/timeCoordinates';
 import {
   fitPitchToScale,
@@ -42,12 +42,14 @@ import { isInsideEditorDock } from '@/lib/arrangementShortcuts';
 import { clampMidi, midiRowTop, pointerDeltaToTicks, pointerToMidi, pointerToStartTick } from './pianoRollCoords';
 import {
   DEFAULT_VERTICAL_ZOOM_PCT,
+  duplicateNoteStartTick,
   frameNotesScrollTop,
   noteHitGeometry,
   pitchesFromNotes,
   resizeNoteLeft,
   resizeNoteRight,
   rowHeightForZoomPct,
+  snapMoveStartTick,
   type VerticalZoomPct
 } from './pianoRollLayout';
 import {
@@ -57,6 +59,8 @@ import {
   type MarqueeRect
 } from './pianoRollSelection';
 import { previewTrackPitch } from './pianoRollPreview';
+import { ClipLocalPlayhead } from '@/components/timeline/TimelinePlayhead';
+import { audioEngine } from '@/services/audioEngine';
 
 const PIANO_KEY_WIDTH = 56;
 const VELOCITY_LANE_HEIGHT = 72;
@@ -83,10 +87,12 @@ function notesFingerprint(notes: MidiNoteEvent[]): string {
     .join('|');
 }
 
-function clipWorkingNotes(clip: MidiClip, project: ReturnType<typeof useAppStore.getState>['currentProject'], beatsPerBar = 4): MidiNoteEvent[] {
-  return filterValidNotes(resolveClipNotes(clip, project))
-    .map((n) => healMidiNoteTimingForClip(n, clip, beatsPerBar))
-    .filter((note) => isMidiNoteAudibleInClip(clip, note));
+function clipWorkingNotes(
+  clip: MidiClip,
+  project: ReturnType<typeof useAppStore.getState>['currentProject'],
+  beatsPerBar = 4
+): MidiNoteEvent[] {
+  return resolveEditableClipNotes(clip, project, beatsPerBar);
 }
 
 export interface PianoRollProps {
@@ -165,7 +171,6 @@ export const PianoRoll = memo(function PianoRoll({
   );
   const maxStartTick = Math.max(0, barsToTick(clipLen, beatsPerBar) - 1);
   const clipLengthTicks = Math.max(1, barsToTick(clipLen, beatsPerBar));
-  const gridTicks = Math.max(1, barsToTick(Math.max(snapBars, 0), beatsPerBar) || 1);
   const placeSnapBars = placeSnapBarsProp > 0 ? placeSnapBarsProp : snapBars;
   const placeGridTicks = placeSnapBars > 0 ? Math.max(1, barsToTick(placeSnapBars, beatsPerBar)) : 1;
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -190,12 +195,12 @@ export const PianoRoll = memo(function PianoRoll({
       return null;
     }
     try {
-      const chord = getActiveChordAtTime(chordProgression, clip.startBar ?? 0, 1);
+      const chord = getActiveChordAtTime(chordProgression, clipStart0(clip), 1);
       return new Set(getChordTones(chord, scalePitchClasses.tonic, scalePitchClasses.scale === 'minor'));
     } catch {
       return null;
     }
-  }, [chordProgression, clip.startBar, scalePitchClasses]);
+  }, [chordProgression, clip, scalePitchClasses]);
 
   const committedNotesRef = useRef(committedNotes);
   committedNotesRef.current = committedNotes;
@@ -235,9 +240,7 @@ export const PianoRoll = memo(function PianoRoll({
     if (draftNotesRef.current) {
       return draftNotesRef.current;
     }
-    return filterValidNotes(resolveClipNotes(clip, project)).map((n) =>
-      healMidiNoteTimingForClip(n, clip, beatsPerBar)
-    );
+    return clipWorkingNotes(clip, project, beatsPerBar);
   }, [beatsPerBar, clip, project]);
 
   const acceptGhostNotes = useCallback(
@@ -308,7 +311,7 @@ export const PianoRoll = memo(function PianoRoll({
         const duplicates = selected.map((note) => ({
           ...note,
           id: crypto.randomUUID().slice(0, 16),
-          startTick: note.startTick + note.durationTicks
+          startTick: duplicateNoteStartTick(note, maxStartTick)
         }));
         commitNotes([...sourceNotes(), ...duplicates], 'Duplicate notes');
         setSelectedNoteIds(duplicates.map((note) => note.id));
@@ -449,10 +452,7 @@ export const PianoRoll = memo(function PianoRoll({
         const rawTick = start.startTick + deltaTicks;
         const nextTick = Math.max(
           0,
-          Math.min(
-            maxStartTick,
-            moveEvent.altKey ? rawTick : quantizeStartTickToGrid(rawTick, snapBars, beatsPerBar)
-          )
+          Math.min(maxStartTick, snapMoveStartTick(rawTick, snapBars, beatsPerBar, moveEvent.altKey))
         );
         const nextPitch = clampMidi(start.pitch - deltaPitch);
         return { ...c, pitch: nextPitch, startTick: nextTick };
@@ -505,7 +505,7 @@ export const PianoRoll = memo(function PianoRoll({
                 durationTicks: note.durationTicks,
                 deltaTicks: dTicks,
                 clipLengthTicks,
-                gridTicks,
+                gridTicks: placeGridTicks,
                 alt: moveEvent.altKey
               })
             : resizeNoteLeft({
@@ -513,9 +513,10 @@ export const PianoRoll = memo(function PianoRoll({
                 durationTicks: note.durationTicks,
                 deltaTicks: dTicks,
                 clipLengthTicks,
-                gridTicks,
+                gridTicks: placeGridTicks,
                 alt: moveEvent.altKey,
-                quantizeStart: (tick) => quantizeStartTickToGrid(tick, snapBars, beatsPerBar)
+                quantizeStart: (tick) =>
+                  placeSnapBars > 0 ? quantizeStartTickToGrid(tick, placeSnapBars, beatsPerBar) : tick
               });
         return { ...c, startTick: resized.startTick, durationTicks: resized.durationTicks };
       });
@@ -585,32 +586,38 @@ export const PianoRoll = memo(function PianoRoll({
   const beatPx = pixelsPerBar / Math.max(1, beatsPerBar);
   const subPx = Math.max(1, (placeSnapBars > 0 ? placeSnapBars : 1 / (beatsPerBar * 4)) * pixelsPerBar);
 
-  const audioState = useAppStore((s) => s.audioState);
-  const clipPlayheadLocalBar = clipLocalPlayheadBar(
-    clip,
-    audioState.currentPlayhead,
-    audioState.isPlaying,
-    audioState.clipPreviewClipId ?? null,
-    clip.id
-  );
-  const playheadLeftPx =
-    clipPlayheadLocalBar === null
-      ? null
-      : Math.min(Math.max(0, clipPlayheadLocalBar), clipLen) * pixelsPerBar;
+  const isPlaying = useAppStore((s) => s.audioState.isPlaying);
+  const clipPreviewClipId = useAppStore((s) => s.audioState.clipPreviewClipId ?? null);
 
   useEffect(() => {
-    if (clipPlayheadLocalBar === null || playheadLeftPx === null || !scrollRef.current) {
+    const live = isPlaying || clipPreviewClipId === clip.id;
+    if (!live) {
       return;
     }
-    const el = scrollRef.current;
-    const playheadScrollX = PIANO_KEY_WIDTH + playheadLeftPx;
-    const margin = 96;
-    if (playheadScrollX < el.scrollLeft + margin) {
-      el.scrollLeft = Math.max(0, playheadScrollX - margin);
-    } else if (playheadScrollX > el.scrollLeft + el.clientWidth - margin) {
-      el.scrollLeft = playheadScrollX - el.clientWidth + margin;
-    }
-  }, [clipPlayheadLocalBar, playheadLeftPx]);
+    let frame = 0;
+    const tick = () => {
+      const el = scrollRef.current;
+      const local = clipLocalPlayheadBar(
+        clip,
+        audioEngine.getPlayheadBars(),
+        isPlaying,
+        clipPreviewClipId,
+        clip.id
+      );
+      if (el && local !== null) {
+        const playheadScrollX = PIANO_KEY_WIDTH + Math.min(Math.max(0, local), clipLen) * pixelsPerBar;
+        const margin = 96;
+        if (playheadScrollX < el.scrollLeft + margin) {
+          el.scrollLeft = Math.max(0, playheadScrollX - margin);
+        } else if (playheadScrollX > el.scrollLeft + el.clientWidth - margin) {
+          el.scrollLeft = playheadScrollX - el.clientWidth + margin;
+        }
+      }
+      frame = window.requestAnimationFrame(tick);
+    };
+    frame = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(frame);
+  }, [clip, clip.id, clipLen, clipPreviewClipId, isPlaying, pixelsPerBar]);
 
   const selectedNotes = visibleNotes.filter((note) => selectedNoteIds.includes(note.id));
   const inspectorNote = selectedNotes[0] ?? visibleNotes.find((n) => n.id === hoveredNoteId) ?? null;
@@ -855,13 +862,14 @@ export const PianoRoll = memo(function PianoRoll({
                   />
                 );
               })}
-              {playheadLeftPx !== null ? (
-                <div
-                  className="pointer-events-none absolute top-0 bottom-0 z-[6] w-px bg-white/90"
-                  style={{ left: playheadLeftPx }}
-                  aria-hidden
-                />
-              ) : null}
+              <ClipLocalPlayhead
+                clip={clip}
+                clipId={clip.id}
+                clipLen={clipLen}
+                pixelsPerBar={pixelsPerBar}
+                isPlaying={isPlaying}
+                clipPreviewClipId={clipPreviewClipId}
+              />
               {marquee ? (
                 <div
                   className="pointer-events-none absolute z-[8] border border-sky-400/70 bg-sky-400/15"
@@ -932,7 +940,7 @@ export const PianoRoll = memo(function PianoRoll({
                 const noteH = rowHeight - 2;
                 return (
                   <div
-                    key={note.id}
+                    key={`${note.id}-${note.startTick}-${note.pitch}`}
                     data-piano-note="true"
                     className="absolute"
                     style={{
@@ -1093,7 +1101,7 @@ export const PianoRoll = memo(function PianoRoll({
                 const barH = Math.max(3, (vel / 127) * VELOCITY_BAR_MAX_H);
                 return (
                   <div
-                    key={`vel-${note.id}`}
+                    key={`vel-${note.id}-${note.startTick}-${note.pitch}`}
                     className="absolute cursor-ns-resize rounded-t-[2px] bg-[rgba(99,179,237,0.7)]"
                     style={{
                       left,
