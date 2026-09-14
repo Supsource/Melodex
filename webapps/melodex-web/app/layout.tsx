@@ -24,7 +24,7 @@ const geistMono = Geist_Mono({
 export const metadata: Metadata = {
   title: "Melodex Studio",
   description:
-    "Type what you want to hear. Get real tracks back, then keep editing till it sounds like you.",
+    "Melodex is your studio for turning ideas into music you can edit.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
@@ -33,7 +33,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       lang="en"
       className={`${inter.variable} ${instrumentSerif.variable} ${geistMono.variable} h-full antialiased`}
     >
-      <body className="flex min-h-full flex-col bg-white text-[#1c2b33]">
+      <body className="flex min-h-full flex-col bg-mdx-canvas text-mdx-ink">
         {children}
       </body>
     </html>

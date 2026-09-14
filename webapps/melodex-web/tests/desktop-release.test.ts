@@ -19,25 +19,31 @@ describe("desktop release catalog", () => {
     process.env.MELODEX_CONTENT_BASE_URL = "https://cdn.example.com";
     const release = getDesktopRelease();
 
-    expect(CURRENT_DESKTOP_VERSION).toBe("1.0.1");
-    expect(release.version).toBe("1.0.1");
+    expect(CURRENT_DESKTOP_VERSION).toBe("1.0.2");
+    expect(release.version).toBe("1.0.2");
     expect(release.macArm64).toBe(true);
     expect(release.macIntel).toBe(false);
     expect(release.winX64).toBe(true);
     expect(release.linux).toBe(false);
 
     expect(release.artifacts.macArm64Dmg.url).toBe(
-      "https://cdn.example.com/desktop/v1.0.1/Melodex-Studio-1.0.1-arm64.dmg"
+      "https://cdn.example.com/desktop/v1.0.2/Melodex-Studio-1.0.2-arm64.dmg"
     );
     expect(release.artifacts.macArm64Zip.url).toBe(
-      "https://cdn.example.com/desktop/v1.0.1/Melodex-Studio-1.0.1-arm64-mac.zip"
+      "https://cdn.example.com/desktop/v1.0.2/Melodex-Studio-1.0.2-arm64-mac.zip"
     );
     expect(release.artifacts.winX64Nsis.url).toBe(
-      "https://cdn.example.com/desktop/v1.0.1/Melodex-Studio-Setup-1.0.1.exe"
+      "https://cdn.example.com/desktop/v1.0.2/Melodex-Studio-Setup-1.0.2.exe"
     );
     expect(release.checksumsUrl).toBe(
-      "https://cdn.example.com/desktop/v1.0.1/SHA256SUMS"
+      "https://cdn.example.com/desktop/v1.0.2/SHA256SUMS"
     );
+    expect(release.artifacts.macArm64Dmg.byteSize).toBe(200246245);
+    expect(release.artifacts.macArm64Dmg.sha256).toBe(
+      "b449d4ddd4dad31be361c1f404a689b8698f0ee4d2ab7637361b54289659a6ac"
+    );
+    expect(release.artifacts.macArm64Zip.byteSize).toBe(195245482);
+    expect(release.artifacts.winX64Nsis.byteSize).toBe(178524421);
   });
 
   it("does not give Intel Mac or Linux an installer href", () => {
@@ -53,16 +59,16 @@ describe("desktop release catalog", () => {
 
   it("strips trailing slashes from the content origin", () => {
     expect(
-      desktopObjectUrl("Melodex-Studio-1.0.1-arm64.dmg", {
+      desktopObjectUrl("Melodex-Studio-1.0.2-arm64.dmg", {
         MELODEX_CONTENT_BASE_URL: "https://cdn.example.com/",
       })
-    ).toBe("https://cdn.example.com/desktop/v1.0.1/Melodex-Studio-1.0.1-arm64.dmg");
+    ).toBe("https://cdn.example.com/desktop/v1.0.2/Melodex-Studio-1.0.2-arm64.dmg");
   });
 
   it("formats installer sizes in MB", () => {
-    expect(formatDesktopBytes(218767941)).toBe("208.63 MB");
-    expect(formatDesktopBytes(213037330)).toBe("203.17 MB");
-    expect(formatDesktopBytes(191287960)).toBe("182.43 MB");
+    expect(formatDesktopBytes(200246245)).toBe("190.97 MB");
+    expect(formatDesktopBytes(195245482)).toBe("186.20 MB");
+    expect(formatDesktopBytes(178524421)).toBe("170.25 MB");
   });
 });
 

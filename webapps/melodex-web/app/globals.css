@@ -1,27 +1,29 @@
 @import "tailwindcss";
 
-/* ── Melodex Studio design tokens ── */
+/* Marketing surface — warm cream canvas, ink type, sparse orange links. */
 
 :root {
-  /* Surfaces */
+  --mdx-canvas: #f7f7f4;
+  --mdx-surface: #f2f1ed;
+  --mdx-surface-alt: #ebeae5;
+  --mdx-ink: #26251e;
+  --mdx-ink-deep: #1d1b15;
+  --mdx-muted: #606060;
+  --mdx-hairline: #e6e5e0;
+  --mdx-link: #f54e00;
+  --mdx-accent: #c08532;
+  --mdx-white: #ffffff;
+
   --mdx-bg: #080808;
   --mdx-bg-elevated: #0f0f0f;
   --mdx-bg-subtle: #141414;
-
-  /* Text */
   --mdx-fg: #eceae6;
   --mdx-fg-muted: #8a8780;
   --mdx-fg-subtle: #5c5954;
-
-  /* Accent — restrained warm tone, not generic AI purple */
-  --mdx-accent: #c4a574;
   --mdx-accent-muted: #8a7355;
-
-  /* Borders & dividers */
   --mdx-border: #1c1c1c;
   --mdx-border-strong: #2a2a2a;
 
-  /* Typography scale */
   --mdx-text-xs: 0.75rem;
   --mdx-text-sm: 0.875rem;
   --mdx-text-base: 1rem;
@@ -30,59 +32,54 @@
   --mdx-text-2xl: 1.5rem;
   --mdx-text-3xl: 2rem;
   --mdx-text-4xl: 2.75rem;
-  --mdx-text-display: clamp(2.5rem, 5vw, 4.5rem);
+  --mdx-text-display: clamp(2.5rem, 5.6vw, 4.5rem);
 
-  /* Spacing rhythm */
-  --mdx-space-xs: 0.25rem;
-  --mdx-space-sm: 0.5rem;
-  --mdx-space-md: 1rem;
-  --mdx-space-lg: 1.5rem;
-  --mdx-space-xl: 2.5rem;
-  --mdx-space-2xl: 4rem;
-  --mdx-space-3xl: 6rem;
-
-  /* Motion */
   --mdx-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --mdx-ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
   --mdx-duration-fast: 150ms;
   --mdx-duration-base: 300ms;
   --mdx-duration-slow: 600ms;
 
-  /* Layout */
-  --mdx-max-width: 72rem;
+  --mdx-max-width: 68rem;
   --mdx-content-padding: clamp(1.25rem, 4vw, 2.5rem);
 
-  /* shadcn/ui theme bridge (dark) */
-  --primary: #f5f2ea;
-  --primary-foreground: #080808;
-  --secondary: #141414;
-  --secondary-foreground: #f5f2ea;
+  --primary: #26251e;
+  --primary-foreground: #f7f7f4;
+  --secondary: #f2f1ed;
+  --secondary-foreground: #26251e;
   --destructive: #b3402e;
-  --destructive-foreground: #f5f2ea;
-  --muted: #141414;
-  --muted-foreground: #8a8780;
-  --radius: 0.5rem;
-  --input: #2a2a2a;
-  --ring: #c4a574;
-  --accent: #1c1c1c;
-  --accent-foreground: #f5f2ea;
-  --border: #1c1c1c;
-
-  /* Legacy aliases for Tailwind theme bridge */
-  --background: var(--mdx-bg);
-  --foreground: var(--mdx-fg);
+  --destructive-foreground: #f7f7f4;
+  --muted: #f2f1ed;
+  --muted-foreground: #606060;
+  --radius: 0.25rem;
+  --input: #e6e5e0;
+  --ring: #26251e;
+  --accent: #ebeae5;
+  --accent-foreground: #26251e;
+  --border: #e6e5e0;
+  --background: var(--mdx-canvas);
+  --foreground: var(--mdx-ink);
 }
 
 @theme inline {
-  --color-background: var(--mdx-bg);
-  --color-foreground: var(--mdx-fg);
+  --color-background: var(--mdx-canvas);
+  --color-foreground: var(--mdx-ink);
+  --color-mdx-canvas: var(--mdx-canvas);
+  --color-mdx-surface: var(--mdx-surface);
+  --color-mdx-surface-alt: var(--mdx-surface-alt);
+  --color-mdx-ink: var(--mdx-ink);
+  --color-mdx-ink-deep: var(--mdx-ink-deep);
+  --color-mdx-muted: var(--mdx-muted);
+  --color-mdx-hairline: var(--mdx-hairline);
+  --color-mdx-link: var(--mdx-link);
+  --color-mdx-accent: var(--mdx-accent);
+  --color-mdx-white: var(--mdx-white);
   --color-mdx-bg: var(--mdx-bg);
   --color-mdx-bg-elevated: var(--mdx-bg-elevated);
   --color-mdx-bg-subtle: var(--mdx-bg-subtle);
   --color-mdx-fg: var(--mdx-fg);
   --color-mdx-fg-muted: var(--mdx-fg-muted);
   --color-mdx-fg-subtle: var(--mdx-fg-subtle);
-  --color-mdx-accent: var(--mdx-accent);
   --color-mdx-accent-muted: var(--mdx-accent-muted);
   --color-mdx-border: var(--mdx-border);
   --color-mdx-border-strong: var(--mdx-border-strong);
@@ -105,6 +102,10 @@
   --font-mono: var(--font-geist-mono);
   --animate-accordion-down: accordion-down 0.2s ease-out;
   --animate-accordion-up: accordion-up 0.2s ease-out;
+  --shadow-mdx-float:
+    0 28px 70px rgba(0, 0, 0, 0.14), 0 14px 32px rgba(0, 0, 0, 0.1);
+  --shadow-mdx-hero:
+    0 22px 70px 4px rgba(0, 0, 0, 0.3), 0 8px 30px rgba(0, 0, 0, 0.35);
 }
 
 *,
@@ -119,19 +120,36 @@ html {
 }
 
 body {
-  background-color: #ffffff;
-  color: #1c2b33;
+  background-color: var(--mdx-canvas);
+  color: var(--mdx-ink);
   font-family: var(--font-inter), system-ui, sans-serif;
-  font-size: var(--mdx-text-base);
-  line-height: 1.6;
+  font-size: 13px;
+  line-height: 1.55;
   overflow-x: hidden;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
 
 ::selection {
-  background-color: color-mix(in srgb, var(--mdx-accent) 30%, transparent);
-  color: var(--mdx-fg);
+  background-color: color-mix(in srgb, var(--mdx-link) 22%, transparent);
+  color: var(--mdx-ink);
+}
+
+.mdx-display {
+  font-weight: 400;
+  letter-spacing: -0.035em;
+  line-height: 1.12;
+}
+
+.mdx-kicker {
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--mdx-ink);
+}
+
+.mdx-muted {
+  color: var(--mdx-muted);
 }
 
 @keyframes accordion-down {
@@ -149,5 +167,11 @@ body {
   }
   to {
     height: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
   }
 }

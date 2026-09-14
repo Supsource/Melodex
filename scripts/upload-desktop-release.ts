@@ -16,7 +16,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 
-const version = process.env.MELODEX_DESKTOP_RELEASE_VERSION ?? '1.0.1';
+const version = process.env.MELODEX_DESKTOP_RELEASE_VERSION ?? '1.0.2';
 const releaseDir = process.argv[2] ?? 'release';
 const base = (process.env.MELODEX_CONTENT_UPLOAD_BASE_URL ?? '').replace(/\/+$/, '');
 const s3Uri = (process.env.MELODEX_CONTENT_S3_URI ?? 's3://melodex-content').replace(/\/+$/, '');
@@ -32,21 +32,21 @@ type Artifact = {
 
 const artifacts: Artifact[] = [
   {
-    localName: 'Melodex Studio-1.0.1-arm64.dmg',
-    objectKey: 'Melodex-Studio-1.0.1-arm64.dmg',
-    downloadFilename: 'Melodex Studio-1.0.1-arm64.dmg',
+    localName: `Melodex Studio-${version}-arm64.dmg`,
+    objectKey: `Melodex-Studio-${version}-arm64.dmg`,
+    downloadFilename: `Melodex Studio-${version}-arm64.dmg`,
     contentType: 'application/x-apple-diskimage'
   },
   {
-    localName: 'Melodex Studio-1.0.1-arm64-mac.zip',
-    objectKey: 'Melodex-Studio-1.0.1-arm64-mac.zip',
-    downloadFilename: 'Melodex Studio-1.0.1-arm64-mac.zip',
+    localName: `Melodex Studio-${version}-arm64-mac.zip`,
+    objectKey: `Melodex-Studio-${version}-arm64-mac.zip`,
+    downloadFilename: `Melodex Studio-${version}-arm64-mac.zip`,
     contentType: 'application/zip'
   },
   {
-    localName: 'Melodex Studio Setup 1.0.1.exe',
-    objectKey: 'Melodex-Studio-Setup-1.0.1.exe',
-    downloadFilename: 'Melodex Studio Setup 1.0.1.exe',
+    localName: `Melodex Studio Setup ${version}.exe`,
+    objectKey: `Melodex-Studio-Setup-${version}.exe`,
+    downloadFilename: `Melodex Studio Setup ${version}.exe`,
     contentType: 'application/x-msdownload'
   }
 ];

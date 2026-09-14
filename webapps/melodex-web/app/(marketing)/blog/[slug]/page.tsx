@@ -47,21 +47,19 @@ export default async function BlogPostPage({ params }: BlogPostPageProps) {
         <BlogArticle post={post} />
 
         {relatedPosts.length > 0 ? (
-          <section className="bg-[#f1f4f7] px-6 py-16 md:px-10 md:py-24">
-            <div className="mx-auto max-w-[1440px]">
-              <p className="text-[14px] font-medium tracking-[-0.14px] text-[#5d6c7b]">
-                More stories
-              </p>
-              <ul className="mt-8 grid gap-6 md:grid-cols-2">
+          <section className="bg-mdx-canvas px-5 py-16 md:px-6 md:py-24">
+            <div className="mx-auto max-w-[1120px]">
+              <p className="text-[13px] font-bold text-mdx-ink">More stories</p>
+              <ul className="mt-8 grid gap-3 md:grid-cols-2">
                 {relatedPosts.map((item) => (
                   <li
                     key={item.slug}
-                    className="rounded-[24px] bg-white p-8"
+                    className="rounded-[4px] bg-mdx-surface p-6"
                   >
-                    <p className="text-[14px] text-[#5d6c7b]">{item.category}</p>
+                    <p className="text-[13px] text-mdx-muted">{item.category}</p>
                     <Link
                       href={`/blog/${item.slug}`}
-                      className="mt-3 block text-[22px] font-medium tracking-tight text-[#1c2b33] hover:underline"
+                      className="mdx-display mt-3 block text-[22px] text-mdx-ink hover:opacity-70"
                     >
                       {item.title}
                     </Link>

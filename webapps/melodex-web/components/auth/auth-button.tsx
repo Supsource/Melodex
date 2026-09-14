@@ -27,7 +27,7 @@ export function AuthButton({ onDark = false }: { onDark?: boolean }) {
         );
         subscription = listener.subscription;
       } catch {
-        // Supabase env not configured — show Login link.
+        // Supabase env not configured — show Sign in link.
       } finally {
         setLoading(false);
       }
@@ -39,11 +39,7 @@ export function AuthButton({ onDark = false }: { onDark?: boolean }) {
   if (loading) {
     return (
       <div
-        className={
-          onDark
-            ? "h-9 w-[4.5rem] animate-pulse rounded-full bg-white/20 sm:h-10 sm:w-[5.25rem]"
-            : "h-9 w-[4.5rem] animate-pulse rounded-full bg-[#dee3e9] sm:h-10 sm:w-[5.25rem]"
-        }
+        className="h-4 w-12 animate-pulse rounded-sm bg-mdx-hairline"
         aria-hidden
       />
     );
@@ -55,8 +51,8 @@ export function AuthButton({ onDark = false }: { onDark?: boolean }) {
         href="/app"
         className={
           onDark
-            ? "text-[14px] font-medium text-white transition-opacity hover:opacity-70"
-            : "text-[14px] font-medium text-[#1c2b33] transition-opacity hover:opacity-70"
+            ? "text-[13px] text-white/80 transition-opacity hover:opacity-60"
+            : "text-[13px] text-mdx-ink/80 transition-opacity hover:opacity-60"
         }
       >
         Workspace
@@ -67,9 +63,13 @@ export function AuthButton({ onDark = false }: { onDark?: boolean }) {
   return (
     <Link
       href="/login"
-      className="inline-flex h-9 items-center rounded-full bg-[#b28735] px-4 text-[13px] tracking-[-0.14px] text-white hover:bg-[#946b24] sm:h-10 sm:px-5 sm:text-[14px]"
+      className={
+        onDark
+          ? "text-[13px] text-white/80 transition-opacity hover:opacity-60"
+          : "text-[13px] text-mdx-ink/80 transition-opacity hover:opacity-60"
+      }
     >
-      Login
+      Sign in
     </Link>
   );
 }

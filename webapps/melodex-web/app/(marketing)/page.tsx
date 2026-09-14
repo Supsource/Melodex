@@ -1,30 +1,30 @@
 import {
-  Compare,
-  Features,
   Footer,
   Hero,
-  HomeIntro,
-  Integrations,
-  TextLoopSection,
+  HomeCta,
+  HomeFeatures,
+  HomeFeed,
+  HomeFrontier,
+  HomeQuotes,
+  HomeTrust,
 } from "@/components/landing";
-import { FAQ, homeFaqItems } from "@/components/ui/faq-section";
+import { getAllBlogPosts } from "@/lib/blogs";
+import { getChangelogEntries } from "@/lib/changelogs";
 
 export default function Home() {
+  const changelog = getChangelogEntries().slice(0, 4);
+  const posts = getAllBlogPosts().slice(0, 4);
+
   return (
     <>
-      <main className="flex-1">
+      <main className="flex-1 bg-mdx-canvas">
         <Hero />
-        <HomeIntro />
-        <Features />
-        <TextLoopSection />
-        <Compare />
-        <Integrations />
-        <FAQ
-          heading="Questions about"
-          highlight="Melodex?"
-          description="What you get, what you can change, and how it fits with the DAW you already use."
-          items={homeFaqItems}
-        />
+        <HomeTrust />
+        <HomeFeatures />
+        <HomeQuotes />
+        <HomeFrontier />
+        <HomeFeed changelog={changelog} posts={posts} />
+        <HomeCta />
       </main>
       <Footer />
     </>

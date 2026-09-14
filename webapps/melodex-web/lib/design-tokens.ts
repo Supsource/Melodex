@@ -1,17 +1,23 @@
 /**
  * Melodex Studio design tokens.
- * CSS variables in globals.css are the source of truth;
- * this module exposes typed references for use in JS/TS (e.g. Framer Motion).
+ * CSS variables in globals.css are the source of truth.
  */
 export const tokens = {
   color: {
+    canvas: "var(--mdx-canvas)",
+    surface: "var(--mdx-surface)",
+    surfaceAlt: "var(--mdx-surface-alt)",
+    ink: "var(--mdx-ink)",
+    muted: "var(--mdx-muted)",
+    hairline: "var(--mdx-hairline)",
+    link: "var(--mdx-link)",
+    accent: "var(--mdx-accent)",
     bg: "var(--mdx-bg)",
     bgElevated: "var(--mdx-bg-elevated)",
     bgSubtle: "var(--mdx-bg-subtle)",
     fg: "var(--mdx-fg)",
     fgMuted: "var(--mdx-fg-muted)",
     fgSubtle: "var(--mdx-fg-subtle)",
-    accent: "var(--mdx-accent)",
     accentMuted: "var(--mdx-accent-muted)",
     border: "var(--mdx-border)",
     borderStrong: "var(--mdx-border-strong)",

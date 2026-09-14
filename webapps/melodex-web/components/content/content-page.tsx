@@ -14,24 +14,23 @@ export function ContentPage({
 }) {
   return (
     <>
-      <main className="flex-1 bg-white pt-16">
-        <article className="px-6 py-16 md:px-10 md:py-24">
-          <header className="mx-auto max-w-3xl border-b border-[#dee3e9] pb-10">
+      <main className="flex-1 bg-mdx-canvas pt-12">
+        <article className="px-5 py-16 md:px-6 md:py-24">
+          <header className="mx-auto max-w-3xl border-b border-mdx-hairline pb-10">
             {kicker ? (
-              <p className="text-[14px] font-medium text-[#5d6c7b]">{kicker}</p>
+              <p className="text-[13px] font-bold text-mdx-muted">{kicker}</p>
             ) : null}
             <h1
-              className="font-medium tracking-tight text-[#1c2b33]"
+              className="mdx-display text-mdx-ink"
               style={{
                 fontSize: "clamp(2.25rem, 5vw, 3.5rem)",
-                lineHeight: 1.16,
                 marginTop: kicker ? "1rem" : 0,
               }}
             >
               {title}
             </h1>
             {subtitle ? (
-              <p className="mt-5 max-w-2xl text-[18px] leading-[1.44] text-[#5d6c7b]">
+              <p className="mt-5 max-w-2xl text-[16px] leading-relaxed text-mdx-muted">
                 {subtitle}
               </p>
             ) : null}
