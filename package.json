@@ -29,6 +29,7 @@
     "content:build-midi-core": "vite-node scripts/build-midi-core-pack.ts --out content/midi-core/v1",
     "content:build-midi-core:fixture": "vite-node scripts/build-midi-core-pack.ts --fixture --out tests/fixtures/midi-core",
     "content:upload-midi-core": "vite-node scripts/upload-midi-core-pack.ts",
+    "content:upload-desktop-release": "vite-node scripts/upload-desktop-release.ts",
     "icons:generate": "vite-node scripts/generate-app-icons.ts",
     "package": "npm run build && electron-builder",
     "package:mac": "npm run build && electron-builder --mac",
