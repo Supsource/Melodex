@@ -1,8 +1,11 @@
 import {
   AIROUTER_BACKOFF_MS,
   AIROUTER_MAX_ATTEMPTS,
+  airouterNotConfiguredMessage,
   getAirouterApiKey,
-  getAirouterBaseUrl
+  getAirouterBaseUrl,
+  getAirouterFetch,
+  isAirouterRuntimeActive
 } from './config';
 import {
   AirouterRequestError,
@@ -138,6 +141,24 @@ export function toOpenAiTools(
 }
 
 function errorMessageForStatus(status: number, detail: string): string {
+  if (isAirouterRuntimeActive()) {
+    if (status === 401 || status === 403) {
+      return `Sign in to use Cloud AI.${detail}`;
+    }
+    if (status === 402) {
+      return `You do not have enough credits for this Cloud AI request.${detail}`;
+    }
+    if (status === 429) {
+      return `Cloud AI is rate-limited. Try again shortly.${detail}`;
+    }
+    if (status === 503) {
+      return `Cloud AI is unavailable.${detail}`;
+    }
+    if (status === 504) {
+      return `Cloud AI timed out.${detail}`;
+    }
+    return `Cloud AI request failed (${status}).${detail}`;
+  }
   if (status === 401 || status === 403) {
     return `AIRouter API key is invalid or disabled. Update AIROUTER_API_KEY in .env.${detail}`;
   }
@@ -325,7 +346,11 @@ function buildRequestBody(
 
 export function createAirouterClient(deps: AirouterClientDeps = {}) {
   const fetchImpl: AirouterFetch =
-    deps.fetchImpl ?? ((input, init) => globalThis.fetch(input, init));
+    deps.fetchImpl ??
+    ((input, init) => {
+      const runtimeFetch = getAirouterFetch();
+      return (runtimeFetch ?? globalThis.fetch)(input, init);
+    });
   const sleep = deps.sleep ?? defaultSleep;
   const nowMs = deps.nowMs ?? (() => Date.now());
   const log = deps.log ?? defaultLog;
@@ -335,7 +360,7 @@ export function createAirouterClient(deps: AirouterClientDeps = {}) {
   async function send(request: AirouterCompleteRequest, stream: boolean): Promise<AirouterCompleteResult> {
     const apiKey = getKey();
     if (!apiKey) {
-      throw new AirouterRequestError('AIRouter is not configured. Set AIROUTER_API_KEY in .env.', 401);
+      throw new AirouterRequestError(airouterNotConfiguredMessage(), 401);
     }
 
     const started = nowMs();
@@ -344,14 +369,28 @@ export function createAirouterClient(deps: AirouterClientDeps = {}) {
     let lastDetail = '';
 
     for (let attempt = 1; attempt <= AIROUTER_MAX_ATTEMPTS; attempt += 1) {
-      const response = await fetchImpl(`${getBaseUrl()}/chat/completions`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${apiKey}`
-        },
-        body: JSON.stringify(buildRequestBody(request, useJsonObject, stream))
-      });
+      let response: Response;
+      try {
+        response = await fetchImpl(`${getBaseUrl()}/chat/completions`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${apiKey}`
+          },
+          body: JSON.stringify(buildRequestBody(request, useJsonObject, stream))
+        });
+      } catch {
+        lastStatus = 504;
+        lastDetail = '';
+        if (attempt < AIROUTER_MAX_ATTEMPTS) {
+          await sleep(backoffMs(attempt));
+          continue;
+        }
+        throw new AirouterRequestError(
+          errorMessageForStatus(504, ''),
+          504
+        );
+      }
 
       lastStatus = response.status;
 
