@@ -67,7 +67,7 @@ export function BenchmarkScatter({ page }: { page: ComparePage }) {
             </div>
           </div>
 
-          <div className="bg-[linear-gradient(to_right,rgba(18,22,28,0.045)_1px,transparent_1px),linear-gradient(to_bottom,rgba(18,22,28,0.045)_1px,transparent_1px)] bg-[size:64px_64px]">
+          <div>
             {page.benchmarkRows.map((row) => (
               <article
                 key={row.task}
