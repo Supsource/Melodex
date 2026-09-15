@@ -5,10 +5,10 @@ import {
   HomeCta,
   HomeFeatures,
   HomeFeed,
-  HomeFrontier,
   HomeQuotes,
   HomeSurfaces,
 } from "@/components/landing";
+import { FAQ, homeFaqItems } from "@/components/ui/faq-section";
 import { getAllBlogPosts } from "@/lib/blogs";
 import { getChangelogEntries } from "@/lib/changelogs";
 
@@ -24,7 +24,12 @@ export default function Home() {
         <HomeFeatures />
         <HomeSurfaces />
         <HomeQuotes />
-        <HomeFrontier />
+        <FAQ
+          heading="Questions about"
+          highlight="Melodex?"
+          description="What it is, what you get back, and how it sits next to the DAW you already use."
+          items={homeFaqItems}
+        />
         <HomeFeed changelog={changelog} posts={posts} />
         <HomeCta />
       </main>
