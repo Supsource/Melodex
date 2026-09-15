@@ -104,19 +104,19 @@ export default async function DashboardPage() {
         }
       />
 
-      <ProductPanel className="mb-4">
+      <ProductPanel className="mb-4 bg-[linear-gradient(135deg,white,rgba(244,246,248,0.72))]">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
           <div>
-            <p className="text-[12px] text-[#8a8a8a]">Studio access</p>
-            <p className="mt-1 text-[15px] font-medium text-[#ededed]">Unlocked</p>
-            <p className="mt-1 max-w-md text-[12px] text-[#8a8a8a]">
+            <p className="text-[12px] font-medium text-mdx-muted">Studio access</p>
+            <p className="mt-2 text-[22px] font-semibold text-mdx-ink">Unlocked</p>
+            <p className="mt-2 max-w-xl text-[14px] leading-relaxed text-mdx-muted">
               Melodex Studio is free forever. Signed in as {user?.email ?? "your account"}.
               Use the same login in the desktop app. You pay only for AI.
             </p>
           </div>
           <Link
             href="/app/pricing"
-            className="shrink-0 text-[13px] text-[#b28735] hover:text-[#d4a84a]"
+            className="shrink-0 text-[13px] font-semibold text-mdx-accent hover:text-mdx-ink"
           >
             {entitlement.entitled ? "Manage plan" : "Upgrade AI"}
           </Link>
@@ -148,20 +148,22 @@ export default async function DashboardPage() {
       </div>
 
       <ProductPanel>
-        <h2 className="text-[13px] font-medium text-[#ededed]">Account</h2>
-        <ul className="mt-1">
+        <h2 className="text-[16px] font-semibold text-mdx-ink">Account</h2>
+        <ul className="mt-3 divide-y divide-mdx-hairline">
           {shortcuts.map(({ href, label, description, icon: Icon }) => (
             <li key={href}>
               <Link
                 href={href}
-                className="-mx-2 flex items-center gap-3 rounded-md px-2 py-2.5 hover:bg-white/[0.04]"
+                className="-mx-3 flex items-center gap-4 px-3 py-4 hover:bg-mdx-surface"
               >
-                <Icon className="size-3.5 shrink-0 text-[#8a8a8a]" />
+                <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-mdx-surface text-mdx-muted">
+                  <Icon className="size-4" />
+                </span>
                 <div className="min-w-0 flex-1">
-                  <p className="text-[13px] text-[#ededed]">{label}</p>
-                  <p className="text-[12px] text-[#8a8a8a]">{description}</p>
+                  <p className="text-[14px] font-semibold text-mdx-ink">{label}</p>
+                  <p className="text-[13px] text-mdx-muted">{description}</p>
                 </div>
-                <ArrowUpRight className="size-3.5 shrink-0 text-[#6f6f6f]" />
+                <ArrowUpRight className="size-4 shrink-0 text-mdx-muted" />
               </Link>
             </li>
           ))}
