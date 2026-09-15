@@ -24,10 +24,10 @@ const navItems = [
   { name: "About", link: "/about" },
 ];
 
-function AuthSlot({ visible }: { visible?: boolean }) {
+function AuthSlot() {
   return (
     <div className="relative z-20 flex items-center">
-      <AuthButton onDark={!visible} />
+      <AuthButton />
     </div>
   );
 }
@@ -39,7 +39,7 @@ export function Navbar() {
     <ResizableNavbar>
       <NavBody>
         <NavbarLogo />
-        <NavItems items={navItems} darkHero />
+        <NavItems items={navItems} />
         <AuthSlot />
       </NavBody>
 
