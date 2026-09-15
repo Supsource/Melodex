@@ -52,7 +52,7 @@ export function HomeSurfaces() {
             <Reveal key={surface.title} delay={index * 0.05}>
               <Link
                 href={surface.href}
-                className="group flex h-full flex-col overflow-hidden rounded-2xl bg-mdx-surface ring-1 ring-mdx-hairline transition-colors hover:ring-white/16"
+                className="group flex h-full flex-col overflow-hidden rounded-2xl bg-mdx-surface ring-1 ring-mdx-hairline transition-colors hover:ring-black/15"
               >
                 <div className="overflow-hidden bg-black">
                   <Image
