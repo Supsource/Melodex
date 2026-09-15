@@ -17,13 +17,13 @@ export function HomeTrust() {
           {daws.map((daw) => (
             <div
               key={daw.alt}
-              className="flex h-12 items-center justify-center rounded-xl bg-white/[0.04] px-5 ring-1 ring-mdx-hairline"
+              className="flex h-12 items-center justify-center rounded-xl bg-mdx-surface px-5 ring-1 ring-mdx-hairline"
             >
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src={daw.src}
                 alt={daw.alt}
-                className="h-6 w-auto max-w-[92px] object-contain opacity-80 brightness-0 invert"
+                className="h-6 w-auto max-w-[92px] object-contain opacity-70 brightness-0"
               />
             </div>
           ))}
