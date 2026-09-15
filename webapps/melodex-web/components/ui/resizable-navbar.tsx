@@ -274,7 +274,7 @@ export const NavbarLogo = ({ visible: _visible }: { visible?: boolean }) => {
   return (
     <Link
       href="/"
-      className="relative z-20 mr-4 flex items-center px-2 py-1"
+      className="relative z-20 mr-4 flex items-center gap-1 px-2 py-1"
       aria-label="Melodex Studio home"
     >
       {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -285,6 +285,9 @@ export const NavbarLogo = ({ visible: _visible }: { visible?: boolean }) => {
         height={28}
         className="size-7 rounded-[22%]"
       />
+      <span className="text-[15px] font-medium tracking-[-0.03em] text-[#1c2b33]">
+        Studio
+      </span>
     </Link>
   );
 };
