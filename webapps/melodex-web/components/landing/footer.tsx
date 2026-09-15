@@ -2,6 +2,8 @@ import { Instagram, LinkedIn, X } from "@aliimam/logos";
 import Link from "next/link";
 import type { ReactNode } from "react";
 
+import { BrandMark } from "@/components/landing/brand-mark";
+
 const sections = [
   {
     title: "Product",
@@ -75,19 +77,7 @@ export function Footer() {
     <footer className="border-t border-mdx-hairline bg-mdx-canvas px-5 py-12 md:px-6">
       <div className="mx-auto flex w-full max-w-[1120px] flex-col gap-12 md:flex-row md:justify-between">
         <div className="max-w-xs">
-          <FooterNavLink href="/" className="flex items-center gap-2">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img
-              src="/brand/icon.png"
-              alt="Melodex Studio"
-              width={22}
-              height={22}
-              className="size-[22px] object-contain"
-            />
-            <span className="text-[14px] tracking-[-0.02em] text-mdx-ink">
-              Melodex
-            </span>
-          </FooterNavLink>
+          <BrandMark size={28} />
           <p className="mt-4 text-[13px] leading-relaxed text-mdx-muted">
             A studio that starts from words and leaves you with tracks you can
             edit.
@@ -112,7 +102,7 @@ export function Footer() {
         <div className="grid flex-1 grid-cols-2 gap-10 sm:grid-cols-3 md:max-w-lg">
           {sections.map((section) => (
             <div key={section.title}>
-              <h3 className="mb-3 text-[13px] font-bold text-mdx-ink">
+              <h3 className="mb-3 text-[13px] font-semibold text-mdx-ink">
                 {section.title}
               </h3>
               <ul className="space-y-2 text-[13px] text-mdx-muted">
