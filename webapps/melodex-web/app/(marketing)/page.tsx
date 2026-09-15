@@ -1,11 +1,13 @@
 import {
   Footer,
   Hero,
+  HomeCapabilities,
   HomeCta,
   HomeFeatures,
   HomeFeed,
   HomeFrontier,
   HomeQuotes,
+  HomeSurfaces,
   HomeTrust,
 } from "@/components/landing";
 import { getAllBlogPosts } from "@/lib/blogs";
@@ -20,7 +22,9 @@ export default function Home() {
       <main className="flex-1 bg-mdx-canvas">
         <Hero />
         <HomeTrust />
+        <HomeCapabilities />
         <HomeFeatures />
+        <HomeSurfaces />
         <HomeQuotes />
         <HomeFrontier />
         <HomeFeed changelog={changelog} posts={posts} />
