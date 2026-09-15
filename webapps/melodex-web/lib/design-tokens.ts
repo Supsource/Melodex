@@ -1,5 +1,6 @@
 /**
  * Melodex Studio design tokens.
+ * Dark marketing canvas with cyan brand accents.
  * CSS variables in globals.css are the source of truth.
  */
 export const tokens = {
