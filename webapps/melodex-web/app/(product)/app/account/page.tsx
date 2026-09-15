@@ -55,25 +55,25 @@ export default async function AccountPage() {
             // eslint-disable-next-line @next/next/no-img-element
             <img src={avatar} alt="" className="size-9 rounded-full object-cover" />
           ) : (
-            <div className="flex size-9 items-center justify-center rounded-full bg-white/10 text-sm font-medium">
+            <div className="flex size-9 items-center justify-center rounded-full bg-mdx-surface text-sm font-medium">
               {(user?.email?.[0] ?? "U").toUpperCase()}
             </div>
           )}
           <div>
-            <p className="text-[13px] font-medium text-[#ededed]">{fullName}</p>
-            <p className="text-[12px] text-[#8a8a8a]">{user?.email}</p>
+            <p className="text-[13px] font-medium text-mdx-ink">{fullName}</p>
+            <p className="text-[12px] text-mdx-muted">{user?.email}</p>
           </div>
         </div>
-        <dl className="divide-y divide-white/[0.06]">
+        <dl className="divide-y divide-mdx-hairline">
           {fields.map((field) => (
             <div
               key={field.label}
               className="flex flex-col gap-1 py-3 sm:flex-row sm:items-center sm:justify-between"
             >
-              <dt className="text-[13px] text-[#8a8a8a]">{field.label}</dt>
+              <dt className="text-[13px] text-mdx-muted">{field.label}</dt>
               <dd
-                className={`text-[13px] text-[#ededed] ${
-                  field.mono ? "font-mono text-[12px] text-[#8a8a8a]" : ""
+                className={`text-[13px] text-mdx-ink ${
+                  field.mono ? "font-mono text-[12px] text-mdx-muted" : ""
                 } ${field.capitalize ? "capitalize" : ""}`}
               >
                 {field.value}
@@ -86,8 +86,8 @@ export default async function AccountPage() {
       <ProductPanel>
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <p className="text-[13px] font-medium text-[#ededed]">Plan</p>
-            <p className="mt-1 text-[12px] text-[#8a8a8a]">
+            <p className="text-[13px] font-medium text-mdx-ink">Plan</p>
+            <p className="mt-1 text-[12px] text-mdx-muted">
               {PLAN_LABELS[entitlement.planId]} · {entitlement.status}
               {entitlement.entitled ? " · paid AI period" : " · Free AI allowance"}
             </p>
