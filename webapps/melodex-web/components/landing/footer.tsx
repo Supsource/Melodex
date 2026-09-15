@@ -15,6 +15,16 @@ const sections = [
     ],
   },
   {
+    title: "Compare",
+    links: [
+      { name: "FL Studio", href: "/compare/fl-studio" },
+      { name: "Ableton Live", href: "/compare/ableton-live" },
+      { name: "Logic Pro", href: "/compare/logic-pro" },
+      { name: "Adobe Audition", href: "/compare/adobe-audition" },
+      { name: "Pro Tools", href: "/compare/pro-tools" },
+    ],
+  },
+  {
     title: "Company",
     links: [
       { name: "About", href: "/about" },
@@ -99,7 +109,7 @@ export function Footer() {
           </ul>
         </div>
 
-        <div className="grid flex-1 grid-cols-2 gap-10 sm:grid-cols-3 md:max-w-lg">
+        <div className="grid flex-1 grid-cols-2 gap-10 sm:grid-cols-4 md:max-w-2xl">
           {sections.map((section) => (
             <div key={section.title}>
               <h3 className="mb-3 text-[13px] font-semibold text-mdx-ink">
