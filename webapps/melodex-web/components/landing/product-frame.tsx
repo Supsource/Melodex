@@ -50,7 +50,7 @@ export function ProductTray({
   return (
     <div
       className={cn(
-        "rounded-2xl bg-white/[0.04] p-2 ring-1 ring-mdx-hairline sm:p-3 md:p-4",
+        "rounded-2xl bg-mdx-surface p-2 ring-1 ring-mdx-hairline sm:p-3 md:p-4",
         className
       )}
     >
