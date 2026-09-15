@@ -225,7 +225,7 @@ export function LoginForm({ showLocalDevHint = false }: { showLocalDevHint?: boo
           </div>
 
           {error ? (
-            <p className="rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-300">
+            <p className="rounded-xl border border-red-500/20 bg-red-50 px-3 py-2 text-sm text-red-700">
               {error}
             </p>
           ) : null}
