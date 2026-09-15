@@ -115,10 +115,6 @@ export function HomeFeatures() {
               href="/download"
               linkLabel="Download Melodex"
             />
-            <div className="mt-6 flex max-w-md items-center justify-between rounded-full bg-mdx-surface px-4 py-2.5 font-mono text-[12px] text-mdx-ink ring-1 ring-mdx-hairline">
-              <span className="truncate">melodex export --stems --midi</span>
-              <span className="ml-3 shrink-0 text-[11px] text-mdx-muted">copy</span>
-            </div>
           </Reveal>
           <Reveal delay={0.06}>
             <ProductStage atmosphere="mist" contentClassName="p-2 sm:p-3 md:p-4">
