@@ -28,7 +28,7 @@ export function ManageBillingButton() {
         variant="outline"
         disabled={loading}
         onClick={() => void openPortal()}
-        className="h-8 rounded-md border-white/[0.1] bg-transparent px-3 text-[13px] text-[#ededed] hover:bg-white/[0.06]"
+        className="h-9 rounded-full border-mdx-hairline bg-white px-4 text-[13px] font-semibold text-mdx-ink hover:bg-mdx-surface"
       >
         {loading ? "Opening…" : "Manage billing"}
       </Button>
