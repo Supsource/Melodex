@@ -24,7 +24,7 @@ export function BlogCard({
 
   if (featured) {
     return (
-      <article className="overflow-hidden rounded-[4px] bg-mdx-surface">
+      <article className="overflow-hidden rounded-2xl bg-mdx-surface ring-1 ring-mdx-hairline">
         <Link href={`/blog/${post.slug}`} className="block">
           <Image
             src={shot}
@@ -58,7 +58,7 @@ export function BlogCard({
   }
 
   return (
-    <article className="flex h-full flex-col overflow-hidden rounded-[4px] bg-mdx-surface">
+    <article className="flex h-full flex-col overflow-hidden rounded-2xl bg-mdx-surface ring-1 ring-mdx-hairline">
       <Link href={`/blog/${post.slug}`} className="block overflow-hidden">
         <Image
           src={shot}

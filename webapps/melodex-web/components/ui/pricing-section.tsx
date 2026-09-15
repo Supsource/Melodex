@@ -82,10 +82,10 @@ export function PricingSection() {
                 key={plan.id}
                 id={plan.id}
                 className={cn(
-                  "relative flex scroll-mt-28 flex-col rounded-[4px] p-6 md:p-7",
+                  "relative flex scroll-mt-28 flex-col rounded-2xl p-6 md:p-7 ring-1",
                   copy.featured
-                    ? "bg-mdx-ink text-mdx-canvas"
-                    : "bg-mdx-surface text-mdx-ink"
+                    ? "bg-mdx-ink text-mdx-canvas ring-mdx-ink"
+                    : "bg-mdx-surface text-mdx-ink ring-mdx-hairline"
                 )}
               >
                 <p

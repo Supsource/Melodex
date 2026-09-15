@@ -10,6 +10,7 @@ import {
 import { StoreGhost, StorePill } from "@/components/landing/store";
 import { detectDownloadOs } from "@/lib/desktop-release";
 import { cn } from "@/lib/utils";
+import Image from "next/image";
 
 type HeroSurface = "studio" | "copilot";
 
@@ -24,17 +25,25 @@ export function ProductHero() {
   }, []);
 
   return (
-    <section className="bg-mdx-canvas px-5 pt-28 md:px-8 md:pt-36">
-      <div className="mx-auto max-w-[1180px]">
-        <p className="text-[13px] font-medium tracking-[-0.02em] text-mdx-muted">
-          1. Studio
-        </p>
+    <section className="relative overflow-hidden px-5 pt-28 md:px-8 md:pt-36">
+      <div
+        className="pointer-events-none absolute inset-0 bg-[radial-gradient(90%_70%_at_50%_-10%,rgba(46,182,255,0.22),transparent_58%)]"
+        aria-hidden
+      />
+      <div className="relative mx-auto max-w-[1180px]">
+        <Image
+          src="/brand/icon.png"
+          alt=""
+          width={56}
+          height={56}
+          priority
+          className="size-14 rounded-[22%]"
+        />
         <h1
-          className="mt-5 font-serif text-mdx-ink"
+          className="mdx-display mt-6 text-mdx-ink"
           style={{
-            fontSize: "clamp(3.2rem, 8vw, 6.2rem)",
+            fontSize: "clamp(2.8rem, 7vw, 5.2rem)",
             lineHeight: 0.98,
-            letterSpacing: "-0.045em",
           }}
         >
           Turn ideas into music
@@ -54,13 +63,13 @@ export function ProductHero() {
         </div>
       </div>
 
-      <div className="mx-auto mt-12 max-w-[1400px] md:mt-16">
+      <div className="relative mx-auto mt-12 max-w-[1400px] md:mt-16">
         <ProductStage
           atmosphere="mist"
           className="min-h-[320px] md:min-h-[620px]"
           contentClassName="p-2 sm:p-3 md:p-4 lg:p-5"
         >
-          <div className="overflow-hidden rounded-[12px] bg-[#111110] shadow-mdx-hero ring-1 ring-black/20">
+          <div className="overflow-hidden rounded-xl bg-[#111110] shadow-mdx-hero ring-1 ring-white/10">
             <div className="flex items-center justify-between gap-3 border-b border-white/8 px-3 py-2">
               <div className="flex items-center gap-1">
                 <button

@@ -52,7 +52,7 @@ export function AuthButton({ onDark = false }: { onDark?: boolean }) {
         className={
           onDark
             ? "text-[13px] text-white/80 transition-opacity hover:opacity-60"
-            : "text-[13px] text-mdx-ink/80 transition-opacity hover:opacity-60"
+            : "text-[13px] text-mdx-muted transition-colors hover:text-mdx-ink"
         }
       >
         Workspace
@@ -66,7 +66,7 @@ export function AuthButton({ onDark = false }: { onDark?: boolean }) {
       className={
         onDark
           ? "text-[13px] text-white/80 transition-opacity hover:opacity-60"
-          : "text-[13px] text-mdx-ink/80 transition-opacity hover:opacity-60"
+          : "text-[13px] text-mdx-muted transition-colors hover:text-mdx-ink"
       }
     >
       Sign in

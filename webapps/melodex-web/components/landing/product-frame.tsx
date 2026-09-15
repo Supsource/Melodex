@@ -19,7 +19,7 @@ export function ProductShot({
   return (
     <div
       className={cn(
-        "overflow-hidden rounded-[12px] bg-black shadow-mdx-hero ring-1 ring-black/10",
+        "overflow-hidden rounded-xl bg-black shadow-mdx-hero ring-1 ring-white/10",
         className
       )}
     >
@@ -50,7 +50,7 @@ export function ProductTray({
   return (
     <div
       className={cn(
-        "rounded-[16px] bg-[#e4e2db] p-2 sm:p-3 md:p-4",
+        "rounded-2xl bg-white/[0.04] p-2 ring-1 ring-mdx-hairline sm:p-3 md:p-4",
         className
       )}
     >
@@ -80,7 +80,7 @@ export function ProductStage({
   return (
     <div
       className={cn(
-        "relative overflow-hidden rounded-[16px]",
+        "relative overflow-hidden rounded-2xl bg-[#0c1018] ring-1 ring-mdx-hairline",
         className
       )}
     >
@@ -88,10 +88,11 @@ export function ProductStage({
         src={src}
         alt=""
         fill
-        className="object-cover"
+        className="object-cover opacity-35"
         sizes="(min-width: 1400px) 1400px, 100vw"
         priority={priority}
       />
+      <div className="absolute inset-0 bg-[radial-gradient(70%_80%_at_50%_0%,rgba(46,182,255,0.16),transparent_60%)]" />
       <div
         className={cn(
           "relative z-10 p-3 sm:p-4 md:p-5 lg:p-6",
@@ -116,7 +117,7 @@ export function ProductFrame({
   return (
     <div
       className={cn(
-        "overflow-hidden rounded-[12px] bg-black shadow-mdx-hero ring-1 ring-black/10",
+        "overflow-hidden rounded-xl bg-black shadow-mdx-hero ring-1 ring-white/10",
         className
       )}
     >

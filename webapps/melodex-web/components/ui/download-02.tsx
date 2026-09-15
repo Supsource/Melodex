@@ -56,7 +56,7 @@ function Download2({ release }: { release: DesktopRelease }) {
         <div className="grid w-full items-stretch gap-3 md:grid-cols-2">
           <div
             className={cn(
-              "flex flex-col rounded-[4px] bg-mdx-surface p-8",
+              "flex flex-col rounded-2xl bg-mdx-surface p-8 ring-1 ring-mdx-hairline",
               os === "mac" && "ring-1 ring-mdx-ink"
             )}
           >
@@ -100,7 +100,7 @@ function Download2({ release }: { release: DesktopRelease }) {
 
           <div
             className={cn(
-              "flex flex-col rounded-[4px] bg-mdx-surface p-8",
+              "flex flex-col rounded-2xl bg-mdx-surface p-8 ring-1 ring-mdx-hairline",
               os === "win" && "ring-1 ring-mdx-ink"
             )}
           >

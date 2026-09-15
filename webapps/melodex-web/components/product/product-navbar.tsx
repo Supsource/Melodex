@@ -72,7 +72,7 @@ export function ProductShell({
               alt=""
               width={22}
               height={22}
-              className="size-[22px] object-contain"
+              className="size-[22px] rounded-[22%] object-contain"
               priority
             />
             <span className="text-[13px] font-medium text-[#ededed]">Melodex</span>
@@ -182,7 +182,7 @@ export function ProductShell({
             <Menu className="size-4" />
           </button>
           <Link href="/app" className="flex items-center gap-2">
-            <Image src="/brand/icon.png" alt="" width={20} height={20} className="size-5" />
+            <Image src="/brand/icon.png" alt="" width={20} height={20} className="size-5 rounded-[22%]" />
             <span className="text-[13px] font-medium text-[#ededed]">Melodex</span>
           </Link>
         </div>
