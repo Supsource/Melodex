@@ -121,7 +121,7 @@ export function LoginForm({ showLocalDevHint = false }: { showLocalDevHint?: boo
     <div className="w-full max-w-md">
       <div className="mb-8 flex flex-col items-center text-center">
         <BrandMark href="/" size={48} wordmark={false} />
-        <p className="mt-4 text-[22px] font-medium tracking-[-0.03em] text-mdx-ink">
+        <p className="mt-4 font-serif text-[22px] tracking-[-0.03em] text-mdx-ink">
           Melodex
         </p>
         <p className="mt-3 text-sm text-mdx-muted">
