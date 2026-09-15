@@ -57,7 +57,7 @@ function HeroDemo() {
   }, [loadVideo]);
 
   return (
-    <div className="overflow-hidden rounded-[12px] bg-black shadow-mdx-hero ring-1 ring-white/10">
+    <div className="overflow-hidden rounded-[12px] bg-black shadow-mdx-hero ring-1 ring-black/10">
       <video
         ref={videoRef}
         className="block w-full"
