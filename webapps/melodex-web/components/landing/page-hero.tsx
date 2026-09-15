@@ -7,7 +7,7 @@ export function PageHero({
   title,
   description,
   actions,
-  align = "left",
+  align = "center",
 }: {
   kicker?: string;
   title: string;
