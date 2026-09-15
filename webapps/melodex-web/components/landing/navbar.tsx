@@ -20,7 +20,6 @@ const navItems = [
   { name: "Download", link: "/download" },
   { name: "Pricing", link: "/pricing" },
   { name: "About", link: "/about" },
-  { name: "Contact", link: "/contact" },
 ];
 
 function AuthSlot() {
