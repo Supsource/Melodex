@@ -49,7 +49,7 @@ export default async function ProductPricingPage({
 
       {checkoutReturn ? (
         <ProductPanel className="mb-4">
-          <p className="text-[13px] text-[#8a8a8a]">
+          <p className="text-[13px] text-mdx-muted">
             Checkout finished. Subscription access updates after Dodo confirms the
             payment by webhook — this page does not grant access on return.
           </p>
@@ -57,11 +57,11 @@ export default async function ProductPricingPage({
       ) : null}
 
       <ProductPanel className="mb-4">
-        <p className="text-[12px] text-[#8a8a8a]">Current plan</p>
-        <p className="mt-1 text-[15px] font-medium text-[#ededed]">
+        <p className="text-[12px] text-mdx-muted">Current plan</p>
+        <p className="mt-1 text-[15px] font-medium text-mdx-ink">
           {PLAN_LABELS[entitlement.planId]}
         </p>
-        <p className="mt-1 text-[12px] text-[#8a8a8a]">
+        <p className="mt-1 text-[12px] text-mdx-muted">
           Status: {entitlement.status}
           {entitlement.entitled ? " · Paid AI period" : " · Free AI allowance"}
         </p>
@@ -78,36 +78,36 @@ export default async function ProductPricingPage({
           return (
             <ProductPanel
               key={planId}
-              className={isCurrent ? "border-[#b28735]/40" : undefined}
+              className={isCurrent ? "border-mdx-accent/40" : undefined}
             >
               <div className="flex items-center justify-between gap-2">
-                <h2 className="text-[14px] font-medium text-[#ededed]">
+                <h2 className="text-[14px] font-medium text-mdx-ink">
                   {PLAN_LABELS[planId]}
                 </h2>
                 {isCurrent ? (
-                  <span className="text-[11px] text-[#b28735]">Current</span>
+                  <span className="text-[11px] text-mdx-accent">Current</span>
                 ) : null}
               </div>
-              <p className="mt-1 text-[12px] text-[#8a8a8a]">{PLAN_BLURBS[planId]}</p>
-              <p className="mt-4 text-2xl font-medium tracking-tight text-[#ededed]">
+              <p className="mt-1 text-[12px] text-mdx-muted">{PLAN_BLURBS[planId]}</p>
+              <p className="mt-4 text-2xl font-medium tracking-tight text-mdx-ink">
                 ${plan.priceUsd}
-                <span className="text-[13px] font-normal text-[#8a8a8a]"> /mo</span>
+                <span className="text-[13px] font-normal text-mdx-muted"> /mo</span>
               </p>
               <ul className="mt-4 space-y-1.5">
                 {features.map((feature) => (
                   <li
                     key={feature}
-                    className="flex items-center gap-2 text-[12px] text-[#8a8a8a]"
+                    className="flex items-center gap-2 text-[12px] text-mdx-muted"
                   >
-                    <Check className="size-3 shrink-0 text-[#b28735]" />
+                    <Check className="size-3 shrink-0 text-mdx-accent" />
                     {feature}
                   </li>
                 ))}
               </ul>
               {isCurrent ? (
-                <p className="mt-5 text-[12px] text-[#6f6f6f]">You&apos;re on this plan.</p>
+                <p className="mt-5 text-[12px] text-mdx-muted">You&apos;re on this plan.</p>
               ) : planId === "free" ? (
-                <p className="mt-5 text-[12px] text-[#6f6f6f]">
+                <p className="mt-5 text-[12px] text-mdx-muted">
                   Included with every account.
                 </p>
               ) : (
@@ -124,9 +124,9 @@ export default async function ProductPricingPage({
         })}
       </div>
 
-      <p className="mt-6 text-[12px] text-[#8a8a8a]">
+      <p className="mt-6 text-[12px] text-mdx-muted">
         Full feature comparison on the{" "}
-        <Link href="/pricing" className="text-[#b28735] hover:text-[#d4a84a]">
+        <Link href="/pricing" className="text-mdx-accent hover:text-mdx-ink">
           public pricing page
         </Link>
         .
