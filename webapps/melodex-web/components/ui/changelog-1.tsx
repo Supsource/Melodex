@@ -135,7 +135,7 @@ function ReleaseButton({
 }) {
   const isExternal = /^https?:\/\//i.test(button.url);
   const className =
-    "mt-10 inline-flex h-8 items-center rounded-full border border-mdx-hairline px-3.5 text-[13px] text-mdx-ink hover:opacity-80";
+    "mt-10 inline-flex h-8 items-center rounded-full border border-mdx-hairline px-3.5 text-[13px] text-mdx-ink transition-colors hover:border-mdx-accent hover:bg-mdx-accent hover:text-white";
 
   if (isExternal) {
     return (

@@ -35,12 +35,12 @@ const quotes = [
 
 export function HomeQuotes() {
   return (
-    <section className="bg-mdx-canvas px-5 py-20 md:px-8 md:py-28">
+    <section className="px-5 py-20 md:px-8 md:py-28">
       <div className="mx-auto max-w-[1180px]">
         <Reveal>
           <h2
             className="mdx-display text-center text-mdx-ink"
-            style={{ fontSize: "clamp(2.1rem, 4.6vw, 3.25rem)" }}
+            style={{ fontSize: "clamp(2.1rem, 4.6vw, 3.4rem)" }}
           >
             The new way to make music.
           </h2>
@@ -49,8 +49,8 @@ export function HomeQuotes() {
         <div className="mt-12 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {quotes.map((quote, index) => (
             <Reveal key={quote.name} delay={index * 0.04}>
-              <figure className="flex h-full flex-col rounded-[4px] bg-mdx-surface p-5">
-                <blockquote className="text-[13px] leading-relaxed text-mdx-ink">
+              <figure className="flex h-full flex-col rounded-2xl bg-mdx-surface p-6 ring-1 ring-mdx-hairline">
+                <blockquote className="text-[14px] leading-relaxed text-mdx-ink">
                   “{quote.text}”
                 </blockquote>
                 <figcaption className="mt-6 text-[12px] text-mdx-muted">

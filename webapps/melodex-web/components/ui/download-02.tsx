@@ -31,9 +31,9 @@ function WindowsIcon({ size = 40 }: { size?: number }) {
 }
 
 const primaryButtonClass =
-  "mx-auto h-9 w-full max-w-sm rounded-full bg-mdx-ink text-mdx-canvas hover:opacity-80";
+  "mx-auto h-9 w-full max-w-sm rounded-full bg-mdx-ink text-mdx-canvas transition-colors hover:bg-mdx-accent hover:text-white";
 const outlineButtonClass =
-  "mx-auto h-9 w-full max-w-sm rounded-full border-mdx-hairline text-mdx-ink";
+  "mx-auto h-9 w-full max-w-sm rounded-full border-mdx-hairline text-mdx-ink transition-colors hover:border-mdx-accent hover:bg-mdx-accent hover:text-white";
 
 function Download2({ release }: { release: DesktopRelease }) {
   const [os, setOs] = useState<DownloadOsHint | null>(null);
@@ -56,7 +56,7 @@ function Download2({ release }: { release: DesktopRelease }) {
         <div className="grid w-full items-stretch gap-3 md:grid-cols-2">
           <div
             className={cn(
-              "flex flex-col rounded-[4px] bg-mdx-surface p-8",
+              "flex flex-col rounded-2xl bg-mdx-surface p-8 ring-1 ring-mdx-hairline",
               os === "mac" && "ring-1 ring-mdx-ink"
             )}
           >
@@ -100,7 +100,7 @@ function Download2({ release }: { release: DesktopRelease }) {
 
           <div
             className={cn(
-              "flex flex-col rounded-[4px] bg-mdx-surface p-8",
+              "flex flex-col rounded-2xl bg-mdx-surface p-8 ring-1 ring-mdx-hairline",
               os === "win" && "ring-1 ring-mdx-ink"
             )}
           >

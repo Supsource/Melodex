@@ -13,7 +13,7 @@ export function HomeFeed({
   posts: BlogPostMeta[];
 }) {
   return (
-    <section className="bg-mdx-canvas px-5 py-16 md:px-8 md:py-24">
+    <section className="px-5 py-16 md:px-8 md:py-24">
       <div className="mx-auto grid max-w-[1180px] gap-16 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)] lg:gap-20">
         <Reveal>
           <h2
@@ -27,7 +27,7 @@ export function HomeFeed({
               <li key={`${entry.version}-${entry.title}`}>
                 <Link
                   href="/changelogs"
-                  className="flex items-baseline justify-between gap-6 py-3.5 text-[13px] transition-opacity hover:opacity-70"
+                  className="flex items-baseline justify-between gap-6 py-3.5 text-[14px] transition-opacity hover:opacity-70"
                 >
                   <span className="shrink-0 text-mdx-muted">
                     {entry.date || entry.version}
@@ -45,7 +45,7 @@ export function HomeFeed({
         </Reveal>
 
         <Reveal delay={0.06}>
-          <p className="max-w-md text-[13px] leading-relaxed text-mdx-muted">
+          <p className="max-w-md text-[15px] leading-relaxed text-mdx-muted">
             Melodex is a small studio building Tansen and the tools around it —
             so writing music can start from a sentence and still end in a
             session you own.

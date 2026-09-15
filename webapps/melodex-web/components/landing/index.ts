@@ -1,7 +1,9 @@
+export { BrandMark } from "./brand-mark";
 export { Hero } from "./hero";
 export { Footer } from "./footer";
 export { Navbar } from "./navbar";
-export { HomeTrust } from "./home-trust";
+export { HomeCapabilities } from "./home-capabilities";
+export { HomeSurfaces } from "./home-surfaces";
 export { HomeFeatures } from "./home-features";
 export { HomeQuotes } from "./home-quotes";
 export { HomeFrontier } from "./home-frontier";

@@ -7,7 +7,7 @@ export function PageHero({
   title,
   description,
   actions,
-  align = "left",
+  align = "center",
 }: {
   kicker?: string;
   title: string;
@@ -16,10 +16,10 @@ export function PageHero({
   align?: "left" | "center";
 }) {
   return (
-    <section className="bg-mdx-canvas px-5 pb-10 pt-24 md:px-6 md:pb-12 md:pt-32">
+    <section className="px-5 pb-10 pt-28 md:px-6 md:pb-12 md:pt-36">
       <div
         className={cn(
-          "mx-auto max-w-[720px]",
+          "relative mx-auto max-w-[720px]",
           align === "center" && "text-center"
         )}
       >

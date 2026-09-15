@@ -32,7 +32,7 @@ function SectionIntro({
     <div className="mx-auto max-w-[1180px] px-5 pt-24 md:px-8 md:pt-32">
       <Reveal>
         <h2
-          className="max-w-[18ch] font-serif text-mdx-ink"
+          className="mdx-display max-w-[18ch] text-mdx-ink"
           style={{
             fontSize: "clamp(2.4rem, 5.4vw, 4.25rem)",
             lineHeight: 1.05,
@@ -63,7 +63,7 @@ function FeatureCopy({
   return (
     <div className="max-w-[380px]">
       <h3
-        className="font-serif text-mdx-ink"
+        className="mdx-display text-mdx-ink"
         style={{
           fontSize: "clamp(1.7rem, 2.8vw, 2.15rem)",
           lineHeight: 1.15,
@@ -488,7 +488,7 @@ export function ProductTour({
         <div className="mx-auto max-w-[1180px]">
           <Reveal>
             <h2
-              className="text-center font-serif text-mdx-ink"
+              className="mdx-display text-center text-mdx-ink"
               style={{
                 fontSize: "clamp(2.2rem, 5vw, 3.6rem)",
                 letterSpacing: "-0.04em",
@@ -519,7 +519,7 @@ export function ProductTour({
         <div className="mx-auto grid max-w-[1180px] gap-16 lg:grid-cols-2 lg:gap-24">
           <Reveal>
             <h2
-              className="font-serif text-mdx-ink"
+              className="mdx-display text-mdx-ink"
               style={{ fontSize: "clamp(1.8rem, 3vw, 2.4rem)" }}
             >
               Recent highlights
@@ -549,7 +549,7 @@ export function ProductTour({
 
           <Reveal delay={0.05}>
             <h2
-              className="font-serif text-mdx-ink"
+              className="mdx-display text-mdx-ink"
               style={{ fontSize: "clamp(1.8rem, 3vw, 2.4rem)" }}
             >
               Changelog
@@ -582,7 +582,7 @@ export function ProductTour({
         <div className="mx-auto max-w-[1180px]">
           <Reveal>
             <h2
-              className="font-serif text-mdx-ink"
+              className="mdx-display text-mdx-ink"
               style={{
                 fontSize: "clamp(2.8rem, 7vw, 5rem)",
                 letterSpacing: "-0.045em",

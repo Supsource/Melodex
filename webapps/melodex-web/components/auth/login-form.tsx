@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useState } from "react";
 import { Loader2 } from "lucide-react";
 
+import { BrandMark } from "@/components/landing/brand-mark";
 import { Button } from "@/components/ui/button";
 import { getAuthCallbackUrl } from "@/lib/auth-url";
 import { postLoginPath } from "@/lib/auth/paths";
@@ -118,13 +119,11 @@ export function LoginForm({ showLocalDevHint = false }: { showLocalDevHint?: boo
 
   return (
     <div className="w-full max-w-md">
-      <div className="mb-8 text-center">
-        <Link
-          href="/"
-          className="mdx-display text-2xl text-mdx-ink"
-        >
+      <div className="mb-8 flex flex-col items-center text-center">
+        <BrandMark href="/" size={48} wordmark={false} />
+        <p className="mt-4 font-serif text-[22px] tracking-[-0.03em] text-mdx-ink">
           Melodex
-        </Link>
+        </p>
         <p className="mt-3 text-sm text-mdx-muted">
           {mode === "signin"
             ? "Sign in to continue composing."
@@ -132,16 +131,16 @@ export function LoginForm({ showLocalDevHint = false }: { showLocalDevHint?: boo
         </p>
       </div>
 
-      <div className="rounded-[4px] bg-mdx-surface p-8">
+      <div className="rounded-2xl bg-mdx-surface p-8 ring-1 ring-mdx-hairline">
         {showLocalDevHint ? (
-          <p className="mb-5 rounded-[4px] bg-mdx-white px-3 py-2.5 text-xs leading-relaxed text-mdx-muted">
+          <p className="mb-5 rounded-xl bg-mdx-canvas px-3 py-2.5 text-xs leading-relaxed text-mdx-muted">
             <span className="font-medium text-mdx-ink">Local dev:</span> add{" "}
             <code className="text-mdx-ink">http://localhost:3000/auth/callback</code>{" "}
             to Supabase → Authentication → URL Configuration → Redirect URLs.
             Without it, login redirects to production.
           </p>
         ) : null}
-        <div className="mb-6 grid grid-cols-2 rounded-full bg-mdx-white p-1">
+        <div className="mb-6 grid grid-cols-2 rounded-full bg-mdx-canvas p-1">
           {(["signin", "signup"] as const).map((tab) => (
             <button
               key={tab}
@@ -154,8 +153,8 @@ export function LoginForm({ showLocalDevHint = false }: { showLocalDevHint?: boo
               className={cn(
                 "rounded-full px-3 py-2 text-sm transition-colors",
                 mode === tab
-                  ? "bg-mdx-ink text-mdx-canvas"
-                  : "text-mdx-muted hover:text-mdx-ink"
+                  ? "bg-mdx-ink text-mdx-canvas hover:bg-mdx-accent hover:text-white"
+                  : "text-mdx-muted hover:text-mdx-accent"
               )}
             >
               {tab === "signin" ? "Sign in" : "Sign up"}
@@ -166,7 +165,7 @@ export function LoginForm({ showLocalDevHint = false }: { showLocalDevHint?: boo
         <Button
           type="button"
           variant="outline"
-          className="h-9 w-full rounded-full border-mdx-hairline bg-mdx-white text-mdx-ink hover:bg-mdx-canvas"
+          className="h-9 w-full rounded-full border-mdx-hairline bg-mdx-canvas text-mdx-ink hover:border-mdx-accent hover:bg-mdx-accent hover:text-white"
           onClick={handleGoogleAuth}
           disabled={loading}
         >
@@ -198,7 +197,7 @@ export function LoginForm({ showLocalDevHint = false }: { showLocalDevHint?: boo
               required
               value={email}
               onChange={(event) => setEmail(event.target.value)}
-              className="h-10 w-full rounded-none border border-mdx-hairline bg-mdx-white px-3 text-sm text-mdx-ink outline-none placeholder:text-mdx-muted focus:border-mdx-ink"
+              className="h-10 w-full rounded-xl border border-mdx-hairline bg-mdx-canvas px-3 text-sm text-mdx-ink outline-none placeholder:text-mdx-muted focus:border-mdx-accent"
               placeholder="you@example.com"
             />
           </div>
@@ -220,26 +219,26 @@ export function LoginForm({ showLocalDevHint = false }: { showLocalDevHint?: boo
               minLength={6}
               value={password}
               onChange={(event) => setPassword(event.target.value)}
-              className="h-10 w-full rounded-none border border-mdx-hairline bg-mdx-white px-3 text-sm text-mdx-ink outline-none placeholder:text-mdx-muted focus:border-mdx-ink"
+              className="h-10 w-full rounded-xl border border-mdx-hairline bg-mdx-canvas px-3 text-sm text-mdx-ink outline-none placeholder:text-mdx-muted focus:border-mdx-accent"
               placeholder="••••••••"
             />
           </div>
 
           {error ? (
-            <p className="rounded-[8px] border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+            <p className="rounded-xl border border-red-500/20 bg-red-50 px-3 py-2 text-sm text-red-700">
               {error}
             </p>
           ) : null}
 
           {message ? (
-            <p className="rounded-[4px] bg-mdx-white px-3 py-2 text-sm text-mdx-ink">
+            <p className="rounded-xl bg-mdx-canvas px-3 py-2 text-sm text-mdx-ink">
               {message}
             </p>
           ) : null}
 
           <Button
             type="submit"
-            className="h-9 w-full rounded-full bg-mdx-ink text-mdx-canvas hover:opacity-80"
+            className="h-9 w-full rounded-full bg-mdx-ink text-mdx-canvas hover:bg-mdx-accent hover:text-white"
             disabled={loading}
           >
             {loading ? (

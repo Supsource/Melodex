@@ -49,7 +49,6 @@ export function Navbar() {
           <MobileNavToggle
             isOpen={isMobileMenuOpen}
             onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
-            className="text-[#1c2b33]"
           />
         </MobileNavHeader>
 
@@ -62,7 +61,7 @@ export function Navbar() {
               key={`mobile-link-${idx}`}
               href={item.link}
               onClick={() => setIsMobileMenuOpen(false)}
-              className="relative text-[#1c2b33]"
+              className="relative text-[#1c2b33] transition-colors hover:text-mdx-accent"
             >
               <span className="block text-[16px] font-medium">{item.name}</span>
             </Link>
