@@ -25,6 +25,19 @@ export const metadata: Metadata = {
   title: "Melodex Studio",
   description:
     "Melodex is your studio for turning ideas into music you can edit.",
+  icons: {
+    icon: [
+      { url: "/favicon.ico" },
+      { url: "/brand/icon.png", type: "image/png" },
+    ],
+    apple: "/brand/icon.png",
+  },
+  openGraph: {
+    title: "Melodex Studio",
+    description:
+      "Melodex is your studio for turning ideas into music you can edit.",
+    images: ["/brand/og.png"],
+  },
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
