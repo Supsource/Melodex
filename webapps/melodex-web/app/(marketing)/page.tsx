@@ -8,7 +8,6 @@ import {
   HomeFrontier,
   HomeQuotes,
   HomeSurfaces,
-  HomeTrust,
 } from "@/components/landing";
 import { getAllBlogPosts } from "@/lib/blogs";
 import { getChangelogEntries } from "@/lib/changelogs";
@@ -21,7 +20,6 @@ export default function Home() {
     <>
       <main className="flex-1 bg-mdx-canvas">
         <Hero />
-        <HomeTrust />
         <HomeCapabilities />
         <HomeFeatures />
         <HomeSurfaces />
