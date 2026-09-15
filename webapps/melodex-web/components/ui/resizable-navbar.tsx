@@ -256,7 +256,7 @@ export const MobileNavToggle = ({
   className?: string;
   visible?: boolean;
 }) => {
-  const color = visible ? "text-[#1c2b33]" : "text-white";
+  const color = "text-[#1c2b33]";
   return (
     <button
       type="button"
@@ -284,12 +284,7 @@ export const NavbarLogo = ({ visible }: { visible?: boolean }) => {
         height={28}
         className="size-7 rounded-[22%]"
       />
-      <span
-        className={cn(
-          "text-[15px] font-medium tracking-[-0.03em]",
-          visible ? "text-[#1c2b33]" : "text-white"
-        )}
-      >
+      <span className="text-[15px] font-medium tracking-[-0.03em] text-[#1c2b33]">
         Melodex
       </span>
     </Link>
