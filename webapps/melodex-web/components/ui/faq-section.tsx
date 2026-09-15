@@ -131,10 +131,10 @@ export function FAQ({
                 value={`item-${index}`}
                 className="border-mdx-hairline"
               >
-                <AccordionTrigger className="text-mdx-ink hover:text-mdx-link">
+                <AccordionTrigger>
                   {item.question}
                 </AccordionTrigger>
-                <AccordionContent className="text-mdx-muted">
+                <AccordionContent>
                   {item.answer}
                 </AccordionContent>
               </AccordionItem>
