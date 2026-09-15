@@ -109,8 +109,7 @@
   --animate-accordion-up: accordion-up 0.2s ease-out;
   --shadow-mdx-float:
     0 28px 70px rgba(0, 0, 0, 0.45), 0 14px 32px rgba(0, 0, 0, 0.28);
-  --shadow-mdx-hero:
-    0 40px 90px rgba(0, 0, 0, 0.55), 0 0 80px rgba(46, 182, 255, 0.12);
+  --shadow-mdx-hero: 0 40px 90px rgba(0, 0, 0, 0.55);
 }
 
 *,
