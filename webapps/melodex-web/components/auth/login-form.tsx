@@ -153,8 +153,8 @@ export function LoginForm({ showLocalDevHint = false }: { showLocalDevHint?: boo
               className={cn(
                 "rounded-full px-3 py-2 text-sm transition-colors",
                 mode === tab
-                  ? "bg-mdx-ink text-mdx-canvas"
-                  : "text-mdx-muted hover:text-mdx-ink"
+                  ? "bg-mdx-ink text-mdx-canvas hover:bg-mdx-accent hover:text-white"
+                  : "text-mdx-muted hover:text-mdx-accent"
               )}
             >
               {tab === "signin" ? "Sign in" : "Sign up"}
@@ -165,7 +165,7 @@ export function LoginForm({ showLocalDevHint = false }: { showLocalDevHint?: boo
         <Button
           type="button"
           variant="outline"
-          className="h-9 w-full rounded-full border-mdx-hairline bg-mdx-canvas text-mdx-ink hover:bg-mdx-surface"
+          className="h-9 w-full rounded-full border-mdx-hairline bg-mdx-canvas text-mdx-ink hover:border-mdx-accent hover:bg-mdx-accent hover:text-white"
           onClick={handleGoogleAuth}
           disabled={loading}
         >
@@ -238,7 +238,7 @@ export function LoginForm({ showLocalDevHint = false }: { showLocalDevHint?: boo
 
           <Button
             type="submit"
-            className="h-9 w-full rounded-full bg-mdx-ink text-mdx-canvas hover:opacity-80"
+            className="h-9 w-full rounded-full bg-mdx-ink text-mdx-canvas hover:bg-mdx-accent hover:text-white"
             disabled={loading}
           >
             {loading ? (

@@ -138,8 +138,12 @@ export const NavItems = ({
           onMouseEnter={() => setHovered(idx)}
           onClick={onItemClick}
           className={cn(
-            "relative px-4 py-2",
-            visible || !darkHero ? "text-[#1c2b33]" : "text-white"
+            "relative px-4 py-2 transition-colors",
+            hovered === idx
+              ? "text-white"
+              : visible || !darkHero
+                ? "text-[#1c2b33]"
+                : "text-white"
           )}
           key={`link-${idx}`}
           href={item.link}
@@ -147,10 +151,7 @@ export const NavItems = ({
           {hovered === idx && (
             <motion.div
               layoutId="hovered"
-              className={cn(
-                "absolute inset-0 h-full w-full rounded-full",
-                visible || !darkHero ? "bg-gray-100" : "bg-white/15"
-              )}
+              className="absolute inset-0 h-full w-full rounded-full bg-mdx-accent"
             />
           )}
           <span className="relative z-20">{item.name}</span>

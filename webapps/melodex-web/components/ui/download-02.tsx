@@ -31,9 +31,9 @@ function WindowsIcon({ size = 40 }: { size?: number }) {
 }
 
 const primaryButtonClass =
-  "mx-auto h-9 w-full max-w-sm rounded-full bg-mdx-ink text-mdx-canvas hover:opacity-80";
+  "mx-auto h-9 w-full max-w-sm rounded-full bg-mdx-ink text-mdx-canvas transition-colors hover:bg-mdx-accent hover:text-white";
 const outlineButtonClass =
-  "mx-auto h-9 w-full max-w-sm rounded-full border-mdx-hairline text-mdx-ink";
+  "mx-auto h-9 w-full max-w-sm rounded-full border-mdx-hairline text-mdx-ink transition-colors hover:border-mdx-accent hover:bg-mdx-accent hover:text-white";
 
 function Download2({ release }: { release: DesktopRelease }) {
   const [os, setOs] = useState<DownloadOsHint | null>(null);

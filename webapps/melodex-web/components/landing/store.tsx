@@ -18,7 +18,7 @@ export function StorePill({
     <Link
       href={href}
       className={cn(
-        "inline-flex h-10 items-center justify-center rounded-full px-4 text-[14px] font-medium leading-none tracking-[-0.01em] transition-opacity duration-150 hover:opacity-80",
+        "inline-flex h-10 items-center justify-center rounded-full px-4 text-[14px] font-medium leading-none tracking-[-0.01em] transition-colors duration-150 hover:bg-mdx-accent hover:text-white",
         onDark
           ? "bg-white text-[#07080b]"
           : "bg-mdx-ink text-mdx-canvas",
@@ -45,10 +45,10 @@ export function StoreGhost({
     <Link
       href={href}
       className={cn(
-        "inline-flex h-10 items-center justify-center rounded-full border px-4 text-[14px] font-medium leading-none tracking-[-0.01em] transition-opacity duration-150 hover:opacity-80",
+        "inline-flex h-10 items-center justify-center rounded-full border px-4 text-[14px] font-medium leading-none tracking-[-0.01em] transition-colors duration-150 hover:border-mdx-accent hover:bg-mdx-accent hover:text-white",
         onDark
-          ? "border-white/15 text-white hover:bg-white/5"
-          : "border-mdx-hairline bg-transparent text-mdx-ink hover:bg-black/[0.04]",
+          ? "border-white/15 text-white"
+          : "border-mdx-hairline bg-transparent text-mdx-ink",
         className
       )}
     >

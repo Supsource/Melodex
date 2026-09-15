@@ -90,7 +90,7 @@ export function Footer() {
                   aria-label={social.label}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="flex size-8 items-center justify-center rounded-full transition-colors hover:bg-mdx-surface hover:text-mdx-ink"
+                  className="flex size-8 items-center justify-center rounded-full transition-colors hover:bg-mdx-accent hover:text-white"
                 >
                   {social.icon}
                 </a>

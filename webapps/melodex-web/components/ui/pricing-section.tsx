@@ -130,10 +130,10 @@ export function PricingSection() {
                 <Link
                   href={copy.href}
                   className={cn(
-                    "mt-6 inline-flex h-8 w-full items-center justify-center rounded-full text-[13px]",
+                    "mt-6 inline-flex h-8 w-full items-center justify-center rounded-full text-[13px] transition-colors hover:bg-mdx-accent hover:text-white",
                     copy.featured
-                      ? "bg-mdx-canvas text-mdx-ink hover:opacity-80"
-                      : "bg-mdx-ink text-mdx-canvas hover:opacity-80"
+                      ? "bg-mdx-canvas text-mdx-ink"
+                      : "bg-mdx-ink text-mdx-canvas"
                   )}
                 >
                   {copy.cta}

@@ -51,8 +51,8 @@ export function AuthButton({ onDark = false }: { onDark?: boolean }) {
         href="/app"
         className={
           onDark
-            ? "text-[13px] text-white/80 transition-opacity hover:opacity-60"
-            : "text-[13px] text-[#1c2b33] transition-opacity hover:opacity-60"
+            ? "text-[13px] text-white/80 transition-colors hover:text-mdx-accent"
+            : "text-[13px] text-[#1c2b33] transition-colors hover:text-mdx-accent"
         }
       >
         Workspace
@@ -65,8 +65,8 @@ export function AuthButton({ onDark = false }: { onDark?: boolean }) {
       href="/login"
       className={
         onDark
-          ? "text-[13px] text-white/80 transition-opacity hover:opacity-60"
-          : "text-[13px] text-[#1c2b33] transition-opacity hover:opacity-60"
+          ? "text-[13px] text-white/80 transition-colors hover:text-mdx-accent"
+          : "text-[13px] text-[#1c2b33] transition-colors hover:text-mdx-accent"
       }
     >
       Sign in
