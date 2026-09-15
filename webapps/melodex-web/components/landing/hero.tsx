@@ -3,7 +3,6 @@
 import { useEffect, useRef, useState } from "react";
 
 import { DownloadCtas } from "@/components/landing/download-ctas";
-import { StoreGhost } from "@/components/landing/store";
 
 export function Hero() {
   return (
@@ -21,13 +20,8 @@ export function Hero() {
         </h1>
         <div className="mt-8">
           <DownloadCtas
-            secondaryHref="/product"
-            secondaryLabel="Get started →"
-            tertiary={
-              <StoreGhost href="/app" className="h-11 px-5 text-[15px]">
-                Open workspace →
-              </StoreGhost>
-            }
+            secondaryHref="https://calendly.com/iamsupriyomal/intro-melodex-studio"
+            secondaryLabel="Book a demo"
           />
         </div>
       </div>
