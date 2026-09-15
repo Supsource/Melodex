@@ -63,9 +63,9 @@ export function ProductShell({
     .toUpperCase();
 
   return (
-    <div className="flex min-h-svh bg-[#0a0a0a] text-[#ededed] [color-scheme:dark]">
-      <aside className="sticky top-0 hidden h-svh w-60 shrink-0 flex-col border-r border-white/[0.06] bg-[#0d0d0d] md:flex">
-        <div className="flex h-12 items-center px-4">
+    <div className="flex min-h-svh bg-mdx-canvas text-mdx-ink">
+      <aside className="sticky top-0 hidden h-svh w-64 shrink-0 flex-col border-r border-mdx-hairline bg-white md:flex">
+        <div className="flex h-16 items-center px-5">
           <Link href="/app" className="flex items-center gap-2" aria-label="Melodex Studio">
             <Image
               src="/brand/icon.png"
@@ -75,28 +75,28 @@ export function ProductShell({
               className="size-[22px] rounded-[22%] object-contain"
               priority
             />
-            <span className="text-[13px] font-medium text-[#ededed]">Melodex</span>
+            <span className="text-[15px] font-semibold text-mdx-ink">Melodex</span>
           </Link>
         </div>
 
-        <div className="px-3 pb-3">
-          <div className="flex items-center gap-2 rounded-md border border-white/[0.08] bg-white/[0.03] px-2 py-1.5">
+        <div className="px-4 pb-5">
+          <div className="flex items-center gap-3 border border-mdx-hairline bg-mdx-surface px-3 py-3">
             {user.avatar ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img src={user.avatar} alt="" className="size-5 rounded-full object-cover" />
             ) : (
-              <div className="flex size-5 items-center justify-center rounded-full bg-white/10 text-[9px] font-medium text-[#ededed]">
+              <div className="flex size-8 items-center justify-center rounded-full bg-mdx-ink text-[11px] font-semibold text-white">
                 {initials}
               </div>
             )}
             <div className="min-w-0 flex-1">
-              <p className="truncate text-[12px] font-medium text-[#ededed]">{user.name}</p>
-              <p className="truncate text-[11px] text-[#8a8a8a]">{planLabel}</p>
+              <p className="truncate text-[13px] font-semibold text-mdx-ink">{user.name}</p>
+              <p className="truncate text-[12px] text-mdx-muted">{planLabel}</p>
             </div>
           </div>
         </div>
 
-        <nav className="flex flex-1 flex-col gap-0.5 px-2">
+        <nav className="flex flex-1 flex-col gap-1 px-3">
           {navItems.map(({ label, href, icon: Icon }) => {
             const active = isActive(pathname, href);
             return (
@@ -104,10 +104,10 @@ export function ProductShell({
                 key={href}
                 href={href}
                 className={cn(
-                  "flex h-8 items-center gap-2 rounded-md px-2 text-[13px] transition-colors",
+                  "flex h-10 items-center gap-3 px-3 text-[14px] font-medium transition-colors",
                   active
-                    ? "bg-white/[0.08] text-[#ededed]"
-                    : "text-[#8a8a8a] hover:bg-white/[0.04] hover:text-[#ededed]"
+                    ? "bg-mdx-ink text-white"
+                    : "text-mdx-muted hover:bg-mdx-surface hover:text-mdx-ink"
                 )}
               >
                 <Icon className="size-3.5 shrink-0" />
@@ -117,23 +117,23 @@ export function ProductShell({
           })}
         </nav>
 
-        <div className="relative border-t border-white/[0.06] p-2">
+        <div className="relative border-t border-mdx-hairline p-3">
           <button
             type="button"
             onClick={() => setMenuOpen((open) => !open)}
-            className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left hover:bg-white/[0.04]"
+            className="flex w-full items-center gap-3 px-2 py-2 text-left hover:bg-mdx-surface"
           >
             {user.avatar ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img src={user.avatar} alt="" className="size-6 rounded-full object-cover" />
             ) : (
-              <div className="flex size-6 items-center justify-center rounded-full bg-white/10 text-[10px] font-medium text-[#ededed]">
+              <div className="flex size-8 items-center justify-center rounded-full bg-mdx-ink text-[11px] font-semibold text-white">
                 {initials}
               </div>
             )}
             <div className="min-w-0 flex-1">
-              <p className="truncate text-[12px] text-[#ededed]">{user.name}</p>
-              <p className="truncate text-[11px] text-[#8a8a8a]">{user.email}</p>
+              <p className="truncate text-[13px] font-medium text-mdx-ink">{user.name}</p>
+              <p className="truncate text-[12px] text-mdx-muted">{user.email}</p>
             </div>
           </button>
 
@@ -145,11 +145,11 @@ export function ProductShell({
                 className="fixed inset-0 z-40"
                 onClick={() => setMenuOpen(false)}
               />
-              <div className="absolute bottom-[calc(100%+4px)] left-2 right-2 z-50 overflow-hidden rounded-lg border border-white/[0.08] bg-[#171717] py-1 shadow-xl">
+              <div className="absolute bottom-[calc(100%+6px)] left-3 right-3 z-50 overflow-hidden border border-mdx-hairline bg-white py-1 shadow-mdx-float">
                 <Link
                   href="/app/account"
                   onClick={() => setMenuOpen(false)}
-                  className="flex items-center gap-2 px-2.5 py-1.5 text-[13px] text-[#c6c6c6] hover:bg-white/[0.06] hover:text-[#ededed]"
+                  className="flex items-center gap-2 px-3 py-2 text-[13px] text-mdx-muted hover:bg-mdx-surface hover:text-mdx-ink"
                 >
                   <Settings className="size-3.5" />
                   Settings
@@ -160,7 +160,7 @@ export function ProductShell({
                     setMenuOpen(false);
                     void handleLogout();
                   }}
-                  className="flex w-full items-center gap-2 px-2.5 py-1.5 text-[13px] text-[#c6c6c6] hover:bg-white/[0.06] hover:text-[#ededed]"
+                  className="flex w-full items-center gap-2 px-3 py-2 text-[13px] text-mdx-muted hover:bg-mdx-surface hover:text-mdx-ink"
                 >
                   <LogOut className="size-3.5" />
                   Log out
@@ -172,18 +172,18 @@ export function ProductShell({
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <div className="sticky top-0 z-40 flex h-12 items-center gap-2 border-b border-white/[0.06] bg-[#0a0a0a] px-3 md:hidden">
+        <div className="sticky top-0 z-40 flex h-14 items-center gap-2 border-b border-mdx-hairline bg-white px-3 md:hidden">
           <button
             type="button"
             aria-label="Open menu"
             onClick={() => setMobileOpen(true)}
-            className="flex size-8 items-center justify-center rounded-md text-[#ededed] hover:bg-white/[0.06]"
+            className="flex size-9 items-center justify-center text-mdx-ink hover:bg-mdx-surface"
           >
             <Menu className="size-4" />
           </button>
           <Link href="/app" className="flex items-center gap-2">
             <Image src="/brand/icon.png" alt="" width={20} height={20} className="size-5 rounded-[22%]" />
-            <span className="text-[13px] font-medium text-[#ededed]">Melodex</span>
+            <span className="text-[14px] font-semibold text-mdx-ink">Melodex</span>
           </Link>
         </div>
 
@@ -195,32 +195,32 @@ export function ProductShell({
           <button
             type="button"
             aria-label="Close menu"
-            className="absolute inset-0 bg-black/60"
+            className="absolute inset-0 bg-mdx-ink/30"
             onClick={() => setMobileOpen(false)}
           />
-          <div className="relative flex h-full w-60 flex-col bg-[#0d0d0d]">
-            <div className="flex h-12 items-center justify-between px-3">
-              <span className="text-[13px] font-medium text-[#ededed]">Menu</span>
+          <div className="relative flex h-full w-64 flex-col bg-white">
+            <div className="flex h-14 items-center justify-between border-b border-mdx-hairline px-3">
+              <span className="text-[14px] font-semibold text-mdx-ink">Menu</span>
               <button
                 type="button"
                 aria-label="Close"
                 onClick={() => setMobileOpen(false)}
-                className="flex size-8 items-center justify-center rounded-md text-[#8a8a8a] hover:bg-white/[0.06]"
+                className="flex size-9 items-center justify-center text-mdx-muted hover:bg-mdx-surface"
               >
                 <X className="size-4" />
               </button>
             </div>
-            <nav className="flex flex-col gap-0.5 px-2">
+            <nav className="flex flex-col gap-1 px-3 py-3">
               {navItems.map(({ label, href, icon: Icon }) => (
                 <Link
                   key={href}
                   href={href}
                   onClick={() => setMobileOpen(false)}
                   className={cn(
-                    "flex h-8 items-center gap-2 rounded-md px-2 text-[13px]",
+                    "flex h-10 items-center gap-3 px-3 text-[14px] font-medium",
                     isActive(pathname, href)
-                      ? "bg-white/[0.08] text-[#ededed]"
-                      : "text-[#8a8a8a]"
+                      ? "bg-mdx-ink text-white"
+                      : "text-mdx-muted"
                   )}
                 >
                   <Icon className="size-3.5" />
@@ -234,7 +234,7 @@ export function ProductShell({
                 setMobileOpen(false);
                 void handleLogout();
               }}
-              className="m-2 mt-auto flex items-center gap-2 rounded-md px-2 py-2 text-[13px] text-[#8a8a8a]"
+              className="m-3 mt-auto flex items-center gap-2 px-3 py-2 text-[13px] text-mdx-muted"
             >
               <LogOut className="size-3.5" />
               Log out
