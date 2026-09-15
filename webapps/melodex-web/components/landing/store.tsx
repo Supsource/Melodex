@@ -48,7 +48,7 @@ export function StoreGhost({
         "inline-flex h-10 items-center justify-center rounded-full border px-4 text-[14px] font-medium leading-none tracking-[-0.01em] transition-opacity duration-150 hover:opacity-80",
         onDark
           ? "border-white/15 text-white hover:bg-white/5"
-          : "border-mdx-hairline bg-transparent text-mdx-ink hover:bg-white/5",
+          : "border-mdx-hairline bg-transparent text-mdx-ink hover:bg-black/[0.04]",
         className
       )}
     >
