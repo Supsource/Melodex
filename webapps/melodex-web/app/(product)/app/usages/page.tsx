@@ -88,28 +88,28 @@ export default async function UsagesPage() {
       />
 
       <ProductPanel>
-        <dl className="divide-y divide-white/[0.06]">
+        <dl className="divide-y divide-mdx-hairline">
           {rows.map((row) => (
             <div
               key={row.label}
               className="flex items-center justify-between gap-4 py-3"
             >
-              <dt className="text-[13px] text-[#8a8a8a]">{row.label}</dt>
-              <dd className="text-[13px] text-[#ededed]">{row.value}</dd>
+              <dt className="text-[13px] text-mdx-muted">{row.label}</dt>
+              <dd className="text-[13px] text-mdx-ink">{row.value}</dd>
             </div>
           ))}
         </dl>
       </ProductPanel>
 
       <ProductPanel className="mt-4">
-        <div className="overflow-hidden rounded-lg border border-white/[0.06]">
-          <div className="grid grid-cols-3 border-b border-white/[0.06] bg-white/[0.03] px-3 py-2 text-[11px] uppercase tracking-wide text-[#6f6f6f]">
+        <div className="overflow-hidden rounded-lg border border-mdx-hairline">
+          <div className="grid grid-cols-3 border-b border-mdx-hairline bg-mdx-surface px-3 py-2 text-[11px] uppercase tracking-wide text-mdx-muted">
             <span>Meter</span>
             <span>Units</span>
             <span className="text-right">Date</span>
           </div>
           {events.length === 0 ? (
-            <p className="px-3 py-8 text-center text-[13px] text-[#8a8a8a]">
+            <p className="px-3 py-8 text-center text-[13px] text-mdx-muted">
               No usage events yet.
             </p>
           ) : (
@@ -117,11 +117,11 @@ export default async function UsagesPage() {
               {events.map((event) => (
                 <li
                   key={event.id ?? `${event.kind}-${event.createdAt}`}
-                  className="grid grid-cols-3 border-t border-white/[0.06] px-3 py-2 text-[13px] text-[#ededed]"
+                  className="grid grid-cols-3 border-t border-mdx-hairline px-3 py-2 text-[13px] text-mdx-ink"
                 >
                   <span className="capitalize">{event.kind ?? "generation"}</span>
                   <span>{event.units ?? 1}</span>
-                  <span className="text-right text-[#8a8a8a]">
+                  <span className="text-right text-mdx-muted">
                     {event.createdAt ? new Date(event.createdAt).toLocaleString() : "—"}
                   </span>
                 </li>
@@ -129,10 +129,10 @@ export default async function UsagesPage() {
             </ul>
           )}
         </div>
-        <p className="mt-3 text-[12px] text-[#6f6f6f]">
+        <p className="mt-3 text-[12px] text-mdx-muted">
           Each prompt uses one generation or one edit. The studio stays fully usable at
           zero AI.{" "}
-          <Link href="/app/pricing" className="text-[#b28735] hover:text-[#d4a84a]">
+          <Link href="/app/pricing" className="text-mdx-accent hover:text-mdx-ink">
             View plans
           </Link>
         </p>

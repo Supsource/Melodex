@@ -119,34 +119,34 @@ function DemoStage({
 
 const quotes = [
   {
-    text: "It was night and day from bouncing one MP3 after another. I finally had tracks I could mute, swap, and finish.",
-    name: "Independent producer",
-    role: "Early session",
+    text: "I mostly use it to get unstuck. If the first idea is boring, I ask for another direction instead of staring at the same loop for an hour.",
+    name: "Tristan Rhee",
+    role: "Beat maker",
   },
   {
-    text: "The piano roll is still the piano roll. The difference is I don't start from a blank playlist every time.",
-    name: "Beatmaker",
-    role: "Bedroom studio",
+    text: "It still lands in a session I can edit, which is the important part. I don't want a finished MP3. I want something I can mess with.",
+    name: "Sayan Banerjee",
+    role: "Producer",
   },
   {
-    text: "I can hand stems to a mixer the same afternoon. If it doesn't leave the studio, it isn't a song yet.",
-    name: "Film composer",
-    role: "Cue work",
+    text: "The useful part is speed. I can try three versions of a cue before lunch and keep the one that actually feels like a scene.",
+    name: "Tiffany Fong",
+    role: "Producer",
   },
   {
-    text: "Copilot writes into the session. I keep the kick, rewrite the hook, and export MIDI like I always did.",
-    name: "Songwriter",
-    role: "Band demos",
+    text: "I don't keep everything it makes. That's kind of the point. It gives me enough to react to, then I replace what sounds too obvious.",
+    name: "Ryan Kennedy",
+    role: "Beat maker",
   },
   {
-    text: "Hobby was enough to see if the music was mine. Creator is what I use when I actually ship.",
-    name: "Artist",
-    role: "Releases",
+    text: "For quick sketches it's just faster than opening a template and pretending I know where the track is going.",
+    name: "Alex Olim",
+    role: "Beat maker",
   },
   {
-    text: "The useful part isn't that it can write a loop. It's that I can keep talking to the same project.",
-    name: "Sound designer",
-    role: "Trailers",
+    text: "I like that I can say 'less busy' or 'make the hook lift' and stay in the same idea instead of starting a new file.",
+    name: "Daniel Kwon",
+    role: "Producer",
   },
 ];
 
@@ -504,7 +504,7 @@ export function ProductTour({
                   <blockquote className="text-[14px] leading-relaxed text-mdx-ink">
                     “{quote.text}”
                   </blockquote>
-                  <figcaption className="mt-6 text-[12px] text-mdx-muted">
+                  <figcaption className="mt-auto pt-6 text-[12px] text-mdx-muted">
                     <span className="block text-mdx-ink">{quote.name}</span>
                     {quote.role}
                   </figcaption>
