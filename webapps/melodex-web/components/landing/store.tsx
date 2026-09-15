@@ -1,7 +1,14 @@
 import Link from "next/link";
-import type { ReactNode } from "react";
+import type { ComponentProps, ReactNode } from "react";
 
 import { cn } from "@/lib/utils";
+
+function externalLinkProps(href: string): Pick<ComponentProps<typeof Link>, "target" | "rel"> {
+  if (href.startsWith("http://") || href.startsWith("https://")) {
+    return { target: "_blank", rel: "noopener noreferrer" };
+  }
+  return {};
+}
 
 export function StorePill({
   href,
@@ -17,6 +24,7 @@ export function StorePill({
   return (
     <Link
       href={href}
+      {...externalLinkProps(href)}
       className={cn(
         "inline-flex h-10 items-center justify-center rounded-full px-4 text-[14px] font-medium leading-none tracking-[-0.01em] transition-colors duration-150 hover:bg-mdx-accent hover:text-white",
         onDark
@@ -44,6 +52,7 @@ export function StoreGhost({
   return (
     <Link
       href={href}
+      {...externalLinkProps(href)}
       className={cn(
         "inline-flex h-10 items-center justify-center rounded-full border px-4 text-[14px] font-medium leading-none tracking-[-0.01em] transition-colors duration-150 hover:border-mdx-accent hover:bg-mdx-accent hover:text-white",
         onDark
