@@ -3,5 +3,5 @@ export function getSiteUrl(): string {
   if (fromEnv) {
     return fromEnv.replace(/\/+$/, "");
   }
-  return "http://localhost:3000";
+  return "https://melodexstudio.com";
 }
