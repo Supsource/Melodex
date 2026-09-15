@@ -11,13 +11,83 @@ import {
 import { FAQ, homeFaqItems } from "@/components/ui/faq-section";
 import { getAllBlogPosts } from "@/lib/blogs";
 import { getChangelogEntries } from "@/lib/changelogs";
+import {
+  absoluteUrl,
+  JsonLd,
+  productDescription,
+  productFeatures,
+  siteUrl,
+} from "@/lib/seo";
 
 export default function Home() {
   const changelog = getChangelogEntries().slice(0, 4);
   const posts = getAllBlogPosts().slice(0, 4);
+  const faqSchema = {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    mainEntity: homeFaqItems.map((item) => ({
+      "@type": "Question",
+      name: item.question,
+      acceptedAnswer: {
+        "@type": "Answer",
+        text: item.answer,
+      },
+    })),
+  };
+  const productSchema = {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "@id": `${siteUrl}/#software`,
+    name: "Melodex Studio",
+    alternateName: "Melodex",
+    applicationCategory: "MultimediaApplication",
+    applicationSubCategory: "Digital Audio Workstation",
+    operatingSystem: ["macOS", "Windows"],
+    url: siteUrl,
+    downloadUrl: absoluteUrl("/download"),
+    image: absoluteUrl("/brand/og.png"),
+    description: productDescription,
+    offers: {
+      "@type": "Offer",
+      price: "0",
+      priceCurrency: "USD",
+      category: "Free trial",
+      url: absoluteUrl("/pricing"),
+    },
+    featureList: productFeatures,
+    creator: {
+      "@id": `${siteUrl}/#organization`,
+    },
+  };
+  const organizationSchema = {
+    "@context": "https://schema.org",
+    "@type": "Organization",
+    "@id": `${siteUrl}/#organization`,
+    name: "Melodex Studio",
+    url: siteUrl,
+    logo: absoluteUrl("/brand/icon.png"),
+    description:
+      "Melodex Studio builds AI music creation software for producers, songwriters, and creators.",
+    sameAs: ["https://github.com/Supsource/Melodex"],
+  };
+  const websiteSchema = {
+    "@context": "https://schema.org",
+    "@type": "WebSite",
+    "@id": `${siteUrl}/#website`,
+    name: "Melodex Studio",
+    url: siteUrl,
+    description: productDescription,
+    publisher: {
+      "@id": `${siteUrl}/#organization`,
+    },
+  };
 
   return (
     <>
+      <JsonLd data={organizationSchema} />
+      <JsonLd data={websiteSchema} />
+      <JsonLd data={productSchema} />
+      <JsonLd data={faqSchema} />
       <main className="flex-1 bg-mdx-canvas">
         <Hero />
         <HomeCapabilities />
