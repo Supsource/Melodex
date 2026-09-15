@@ -1,30 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { DownloadCtas } from "@/components/landing/download-ctas";
-import { ProductShot } from "@/components/landing/product-frame";
-import { ProductWindow } from "@/components/landing/product-window";
 import { StoreGhost } from "@/components/landing/store";
 
-const tabs = [
-  {
-    id: "studio",
-    label: "Melodex Studio",
-    actionHref: "/download",
-    actionLabel: "Get Melodex",
-  },
-  {
-    id: "copilot",
-    label: "Copilot",
-    actionHref: "/product#copilot",
-    actionLabel: "See Copilot",
-  },
-];
-
 export function Hero() {
-  const [surface, setSurface] = useState("studio");
-
   return (
     <section className="px-5 pt-28 md:px-8 md:pt-36">
       <div className="mx-auto max-w-[1180px]">
@@ -52,33 +33,46 @@ export function Hero() {
       </div>
 
       <div className="mx-auto mt-12 max-w-[1400px] md:mt-16">
-        <ProductWindow tabs={tabs} active={surface} onChange={setSurface}>
-          {surface === "studio" ? (
-            <div className="relative bg-black">
-              <ProductShot
-                src="/product/arrangement.png"
-                alt="Melodex Studio arrangement with copilot"
-                priority
-                className="rounded-none shadow-none ring-0"
-                imageClassName="aspect-[16/9] object-top"
-              />
-              <ProductShot
-                src="/product/piano-roll.png"
-                alt="Piano roll in Melodex Studio"
-                className="absolute bottom-2 right-2 w-[54%] shadow-mdx-hero sm:bottom-3 sm:right-3 md:w-[46%]"
-                imageClassName="aspect-[16/10] object-top"
-              />
-            </div>
-          ) : (
-            <ProductShot
-              src="/product/copilot.png"
-              alt="Copilot writing into a Melodex session"
-              className="rounded-none shadow-none ring-0"
-              imageClassName="aspect-[16/9] object-top"
-            />
-          )}
-        </ProductWindow>
+        <HeroDemo />
       </div>
     </section>
+  );
+}
+
+function HeroDemo() {
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const [loadVideo, setLoadVideo] = useState(false);
+
+  useEffect(() => {
+    const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
+    if (motion.matches) return;
+    setLoadVideo(true);
+  }, []);
+
+  useEffect(() => {
+    if (!loadVideo) return;
+    const video = videoRef.current;
+    if (!video) return;
+    void video.play().catch(() => {});
+  }, [loadVideo]);
+
+  return (
+    <div className="overflow-hidden rounded-[12px] bg-black shadow-mdx-hero ring-1 ring-white/10">
+      <video
+        ref={videoRef}
+        className="block w-full"
+        poster="/videos/hero-bg-poster.jpg"
+        muted
+        loop
+        playsInline
+        autoPlay={loadVideo}
+        preload={loadVideo ? "metadata" : "none"}
+        aria-label="Melodex Studio: generating a session, editing the piano roll, and writing with Copilot"
+      >
+        {loadVideo ? (
+          <source src="/videos/hero-bg.mp4" type="video/mp4" />
+        ) : null}
+      </video>
+    </div>
   );
 }
