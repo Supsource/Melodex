@@ -20,29 +20,33 @@ export function Reveal({
 
   useGSAP(
     () => {
+      const el = ref.current;
+      if (!el) return;
+
       const mm = gsap.matchMedia();
 
       mm.add("(prefers-reduced-motion: no-preference)", () => {
-        gsap.from(ref.current, {
+        gsap.from(el, {
           y: 24,
-          autoAlpha: 0,
           duration: 0.85,
           delay,
           ease: "power3.out",
+          clearProps: "transform",
           scrollTrigger: {
-            trigger: ref.current,
+            trigger: el,
             start: "top 88%",
+            once: true,
           },
         });
       });
 
       return () => mm.revert();
     },
-    { scope: ref }
+    { scope: ref, dependencies: [delay] }
   );
 
   return (
-    <div ref={ref} className={cn("will-change-transform", className)}>
+    <div ref={ref} className={cn(className)}>
       {children}
     </div>
   );
