@@ -55,11 +55,11 @@ const PRELOAD_DIR = dirname(fileURLToPath(import.meta.url));
 function resolveAssetPath(relativePath: string): string {
   const normalizedPath = relativePath.replace(/^\/+/, '');
   const candidates = [
+    resolve(process.resourcesPath ?? '', 'assets', normalizedPath),
     resolve(PRELOAD_DIR, '../renderer', normalizedPath),
     resolve(PRELOAD_DIR, '../../assets', normalizedPath),
     resolve(process.cwd(), 'dist/renderer', normalizedPath),
-    resolve(process.cwd(), 'assets', normalizedPath),
-    resolve(process.resourcesPath ?? '', 'assets', normalizedPath)
+    resolve(process.cwd(), 'assets', normalizedPath)
   ];
 
   const resolvedPath = candidates.find((candidate) => existsSync(candidate));

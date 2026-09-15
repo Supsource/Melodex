@@ -31,22 +31,22 @@ const ARTIFACT_SPECS: Record<
     id: "macArm64Dmg",
     objectKey: "Melodex-Studio-1.0.2-arm64.dmg",
     downloadFilename: "Melodex Studio-1.0.2-arm64.dmg",
-    byteSize: 200246245,
-    sha256: "b449d4ddd4dad31be361c1f404a689b8698f0ee4d2ab7637361b54289659a6ac",
+    byteSize: 200298477,
+    sha256: "a8c3b0040a0bf146725eb1f3442c443af96b3776fe2be61f7fb3c66a2a0db45e",
   },
   macArm64Zip: {
     id: "macArm64Zip",
     objectKey: "Melodex-Studio-1.0.2-arm64-mac.zip",
     downloadFilename: "Melodex Studio-1.0.2-arm64-mac.zip",
-    byteSize: 195245482,
-    sha256: "b1e1396a3e8b133f1e70ff5aa3bba5080038c1e693e6f36991d1d3239bbdac04",
+    byteSize: 195275417,
+    sha256: "f165e9bc5efe8a90c704cc1aa0a640294408dce794070f7575e3c54047371c09",
   },
   winX64Nsis: {
     id: "winX64Nsis",
     objectKey: "Melodex-Studio-Setup-1.0.2.exe",
     downloadFilename: "Melodex Studio Setup 1.0.2.exe",
-    byteSize: 178524421,
-    sha256: "e2a644bc3e7e8b7703db9792b69b0875fcd2a17577e80837311edc3d9385a1f3",
+    byteSize: 178523942,
+    sha256: "00a85ba9ec3a2c86d409a4f3e69778223905153553f4e869e17d14e7976d2c74",
   },
 };
 

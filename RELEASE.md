@@ -6,7 +6,7 @@ This is the production packaging checklist for the public macOS and Windows desk
 
 - Version **1.0.2**
 - macOS **Apple Silicon (arm64)** DMG + ZIP
-- Windows **x64** NSIS installer
+- Windows **x64** NSIS installer and portable ZIP
 - Bundled `MuseScore_General.sf3`, one-shot samples, impulse responses, synth presets, app icons
 - Prompt → generate via Cloud AI (logged-in packaged app → `https://api.melodexstudio.com/v1/ai/chat/completions`) plus local compose
 - WAV 24-bit master and stem export (JavaScript encoder)
@@ -17,7 +17,7 @@ This is the production packaging checklist for the public macOS and Windows desk
 - `.env` files or AIRouter / Tansen / Anthropic / Gemini / OpenAI keys
 - `ffmpeg-static` (no MP3, FLAC, or loudnorm in the installed app)
 - Python, local Tansen checkpoints, remix/Demucs, JUCE VST hosting
-- Intel Mac, universal Mac, Windows portable, Windows ZIP, auto-update
+- Intel Mac, universal Mac, auto-update
 
 Development (`npm run dev`) still loads `.env` from the repo and can use host `ffmpeg-static` for MP3/FLAC/loudnorm, and can call AIRouter directly with a local `AIROUTER_API_KEY`.
 
@@ -55,9 +55,12 @@ On a Windows x64 machine (preferred):
 npm run package:win
 ```
 
-Artifact: NSIS installer under `release/` (name includes `1.0.2` and `x64`).
+Artifacts under `release/`:
 
-Cross-packing Windows from macOS is unsupported for this release.
+- `Melodex Studio Setup 1.0.2.exe` (NSIS)
+- `Melodex Studio-1.0.2-win.zip` (portable)
+
+Cross-packing Windows from macOS uses electron-builder’s cached Wine/NSIS toolchain.
 
 ## Installer checks (required before calling the release validated)
 
@@ -76,30 +79,23 @@ Install the DMG/NSIS **without** the git repo present (copy the artifact to anot
 11. Confirm Copilot works while signed in. Signed out, Cloud AI errors ask the user to sign in (no “not included” copy).
 12. Confirm Mixer **Plug** is disabled.
 
-## Signing and notarization (future — not implemented in v1.0.2)
+## Signing and notarization
 
-No Apple Developer ID or Windows Authenticode certificates are configured. v1.0.2 sets `build.mac.identity` to `null` so electron-builder will not attempt to sign. Do not distribute Gatekeeper-clean or SmartScreen-trusted builds until certificates exist.
+**Never set `build.mac.identity` to `null`.** That skips bundle signing. Apple Silicon Electron binaries still carry an ld64 linker-signed ad-hoc Mach-O signature, but packaging removes `Contents/_CodeSignature/CodeResources`. Gatekeeper then reports `code has no resources but signature indicates they must be present` and Finder shows **“is damaged and can’t be opened”** — not an unidentified-developer warning.
 
-When certificates are available:
-
-### macOS (electron-builder)
-
-Environment:
-
-- `CSC_LINK` — Developer ID Application `.p12` (or keychain identity)
-- `CSC_KEY_PASSWORD`
-- `APPLE_ID`
-- `APPLE_APP_SPECIFIC_PASSWORD`
-- `APPLE_TEAM_ID`
-
-Then add (do not invent values now):
+This tree omits `mac.identity`. On arm64, electron-builder falls back to an ad-hoc **bundle** signature (sealed resources). `afterSign` (`scripts/afterMacSign.cjs`) fails the build if `CodeResources` is missing or `codesign --verify --deep --strict` fails.
 
 - `mac.hardenedRuntime: true`
-- `mac.gatekeeperAssess: false`
-- `mac.entitlements` / `entitlementsInherit` plist with `com.apple.security.cs.allow-unsigned-executable-memory` only if Electron requires it after testing
-- `afterSign` notarize via `@electron/notarize`
+- `mac.gatekeeperAssess: false` (do not fail the packager on `spctl`; ad-hoc is not notarized)
+- `mac.entitlements` / `entitlementsInherit`: `build/entitlements.mac.plist`
 
-Until then, users may see an unidentified-developer warning on first launch.
+A quarantined ad-hoc app is structurally valid. It is **not** Gatekeeper-clean. Download → double-click without a warning still requires:
+
+- `CSC_LINK` / keychain **Developer ID Application** (not Apple Development)
+- `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID`
+- notarize via electron-builder / `@electron/notarize`, then staple
+
+Do not ship another Mac build with `identity: null`.
 
 ### Windows
 

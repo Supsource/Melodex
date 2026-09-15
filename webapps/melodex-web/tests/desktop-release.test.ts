@@ -38,12 +38,12 @@ describe("desktop release catalog", () => {
     expect(release.checksumsUrl).toBe(
       "https://cdn.example.com/desktop/v1.0.2/SHA256SUMS"
     );
-    expect(release.artifacts.macArm64Dmg.byteSize).toBe(200246245);
+    expect(release.artifacts.macArm64Dmg.byteSize).toBe(200298477);
     expect(release.artifacts.macArm64Dmg.sha256).toBe(
-      "b449d4ddd4dad31be361c1f404a689b8698f0ee4d2ab7637361b54289659a6ac"
+      "a8c3b0040a0bf146725eb1f3442c443af96b3776fe2be61f7fb3c66a2a0db45e"
     );
-    expect(release.artifacts.macArm64Zip.byteSize).toBe(195245482);
-    expect(release.artifacts.winX64Nsis.byteSize).toBe(178524421);
+    expect(release.artifacts.macArm64Zip.byteSize).toBe(195275417);
+    expect(release.artifacts.winX64Nsis.byteSize).toBe(178523942);
   });
 
   it("does not give Intel Mac or Linux an installer href", () => {
@@ -66,9 +66,9 @@ describe("desktop release catalog", () => {
   });
 
   it("formats installer sizes in MB", () => {
-    expect(formatDesktopBytes(200246245)).toBe("190.97 MB");
-    expect(formatDesktopBytes(195245482)).toBe("186.20 MB");
-    expect(formatDesktopBytes(178524421)).toBe("170.25 MB");
+    expect(formatDesktopBytes(200298477)).toBe("191.02 MB");
+    expect(formatDesktopBytes(195275417)).toBe("186.23 MB");
+    expect(formatDesktopBytes(178523942)).toBe("170.25 MB");
   });
 });
 

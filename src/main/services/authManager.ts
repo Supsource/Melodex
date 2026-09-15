@@ -1,7 +1,12 @@
+import { app } from 'electron';
 import keytar from 'keytar';
 
 import type { AuthPublicSession, AuthUser } from '../../common/types';
 import { melodexWebBaseUrl } from './melodexUrls';
+
+function websiteOrigin(): string {
+  return melodexWebBaseUrl(process.env, { packaged: app.isPackaged });
+}
 
 export {
   deepLinkContainsJwtParam,
@@ -224,7 +229,7 @@ export async function clearToken(): Promise<void> {
 }
 
 async function postDesktopAuthJson(path: string, body: unknown): Promise<Response> {
-  const url = `${melodexWebBaseUrl()}${path}`;
+  const url = `${websiteOrigin()}${path}`;
   const init: RequestInit = {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -329,5 +334,5 @@ export async function ensureFreshSession(): Promise<boolean> {
 }
 
 export function melodexApiBaseUrl(): string {
-  return melodexWebBaseUrl();
+  return websiteOrigin();
 }
