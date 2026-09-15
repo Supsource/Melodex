@@ -16,11 +16,7 @@ export function PageHero({
   align?: "left" | "center";
 }) {
   return (
-    <section className="relative overflow-hidden px-5 pb-10 pt-28 md:px-6 md:pb-12 md:pt-36">
-      <div
-        className="pointer-events-none absolute inset-0 bg-[radial-gradient(80%_60%_at_50%_-10%,rgba(46,182,255,0.16),transparent_55%)]"
-        aria-hidden
-      />
+    <section className="px-5 pb-10 pt-28 md:px-6 md:pb-12 md:pt-36">
       <div
         className={cn(
           "relative mx-auto max-w-[720px]",
