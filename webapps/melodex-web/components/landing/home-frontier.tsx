@@ -32,7 +32,7 @@ const cards = [
 
 export function HomeFrontier() {
   return (
-    <section className="bg-mdx-canvas px-5 py-16 md:px-8 md:py-24">
+    <section className="px-5 py-16 md:px-8 md:py-24">
       <div className="mx-auto max-w-[1180px]">
         <Reveal>
           <h2
@@ -43,23 +43,23 @@ export function HomeFrontier() {
           </h2>
         </Reveal>
 
-        <div className="mt-12 grid gap-3 lg:grid-cols-3">
+        <div className="mt-12 grid gap-4 lg:grid-cols-3">
           {cards.map((card, index) => (
             <Reveal key={card.title} delay={index * 0.05}>
-              <article className="flex h-full flex-col rounded-[4px] bg-mdx-surface p-4">
+              <article className="flex h-full flex-col overflow-hidden rounded-2xl bg-mdx-surface p-4 ring-1 ring-mdx-hairline">
                 <h3
                   className="mdx-display text-[22px] text-mdx-ink"
                   style={{ letterSpacing: "-0.03em" }}
                 >
                   {card.title}
                 </h3>
-                <p className="mt-3 text-[13px] leading-relaxed text-mdx-muted">
+                <p className="mt-3 text-[14px] leading-relaxed text-mdx-muted">
                   {card.body}
                 </p>
                 <TextLink href={card.href} className="mt-4">
                   {card.link}
                 </TextLink>
-                <div className="mt-6 overflow-hidden rounded-[8px] bg-black">
+                <div className="mt-6 overflow-hidden rounded-xl bg-black">
                   <Image
                     src={card.src}
                     alt={card.alt}

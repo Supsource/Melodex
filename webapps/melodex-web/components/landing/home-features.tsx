@@ -21,15 +21,15 @@ function FeatureCopy({
   linkLabel: string;
 }) {
   return (
-    <div className="max-w-[360px]">
+    <div className="max-w-[380px]">
       <h2
         className="mdx-display text-mdx-ink"
-        style={{ fontSize: "clamp(1.65rem, 2.6vw, 2rem)", lineHeight: 1.2 }}
+        style={{ fontSize: "clamp(1.7rem, 2.8vw, 2.15rem)", lineHeight: 1.15 }}
       >
         {title}
       </h2>
-      <p className="mt-3 text-[13px] leading-[1.55] text-mdx-muted">{body}</p>
-      <TextLink href={href} className="mt-4">
+      <p className="mt-3 text-[15px] leading-relaxed text-mdx-muted">{body}</p>
+      <TextLink href={href} className="mt-5">
         {linkLabel}
       </TextLink>
     </div>
@@ -46,7 +46,7 @@ function FeatureRow({
   visual: ReactNode;
 }) {
   return (
-    <section className="bg-mdx-canvas px-5 py-16 md:px-8 md:py-24">
+    <section className="px-5 py-14 md:px-8 md:py-20">
       <div
         className={cn(
           "mx-auto grid max-w-[1180px] items-center gap-10 lg:grid-cols-[0.9fr_1.1fr] lg:gap-16",
@@ -106,7 +106,7 @@ export function HomeFeatures() {
         }
       />
 
-      <section className="bg-mdx-canvas px-5 py-16 md:px-8 md:py-24">
+      <section className="px-5 py-14 md:px-8 md:py-20">
         <div className="mx-auto grid max-w-[1180px] items-center gap-10 lg:grid-cols-[0.9fr_1.1fr] lg:gap-16">
           <Reveal>
             <FeatureCopy
@@ -115,9 +115,9 @@ export function HomeFeatures() {
               href="/download"
               linkLabel="Download Melodex"
             />
-            <div className="mt-6 flex max-w-md items-center justify-between rounded-full bg-[#3a3934] px-4 py-2.5 font-mono text-[12px] text-[#f7f7f4]">
+            <div className="mt-6 flex max-w-md items-center justify-between rounded-full bg-mdx-surface px-4 py-2.5 font-mono text-[12px] text-mdx-ink ring-1 ring-mdx-hairline">
               <span className="truncate">melodex export --stems --midi</span>
-              <span className="ml-3 shrink-0 text-[11px] text-white/45">copy</span>
+              <span className="ml-3 shrink-0 text-[11px] text-mdx-muted">copy</span>
             </div>
           </Reveal>
           <Reveal delay={0.06}>
@@ -141,7 +141,7 @@ export function HomeFeatures() {
         </div>
       </section>
 
-      <section className="bg-mdx-canvas px-5 py-16 md:px-8 md:py-24">
+      <section className="px-5 py-14 md:px-8 md:py-20">
         <div className="mx-auto grid max-w-[1180px] items-center gap-10 lg:grid-cols-[1.1fr_0.9fr] lg:gap-16">
           <Reveal>
             <ProductStage atmosphere="dusk" contentClassName="p-2 sm:p-3 md:p-4">

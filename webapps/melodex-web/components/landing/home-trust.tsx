@@ -8,22 +8,22 @@ const daws = [
 
 export function HomeTrust() {
   return (
-    <section className="bg-mdx-canvas px-5 py-16 md:px-8 md:py-20">
+    <section className="px-5 py-16 md:px-8 md:py-20">
       <div className="mx-auto max-w-[1180px] text-center">
-        <p className="text-[13px] text-mdx-muted">
-          Built to leave for the DAW you already use
+        <p className="text-[13px] font-medium tracking-[-0.01em] text-mdx-muted">
+          Trusted every day by people who finish in the DAW they already use
         </p>
-        <div className="mt-7 flex flex-wrap items-center justify-center gap-2.5 sm:gap-3">
+        <div className="mt-8 flex flex-wrap items-center justify-center gap-3 sm:gap-4">
           {daws.map((daw) => (
             <div
               key={daw.alt}
-              className="flex h-12 items-center justify-center rounded-[4px] bg-[#eceae4] px-5"
+              className="flex h-12 items-center justify-center rounded-xl bg-white/[0.04] px-5 ring-1 ring-mdx-hairline"
             >
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src={daw.src}
                 alt={daw.alt}
-                className="h-6 w-auto max-w-[92px] object-contain opacity-80 grayscale"
+                className="h-6 w-auto max-w-[92px] object-contain opacity-80 brightness-0 invert"
               />
             </div>
           ))}
