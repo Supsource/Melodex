@@ -8,9 +8,10 @@ import {
   HomeQuotes,
   HomeSurfaces,
 } from "@/components/landing";
-import { FAQ, homeFaqItems } from "@/components/ui/faq-section";
+import { FAQ } from "@/components/ui/faq-section";
 import { getAllBlogPosts } from "@/lib/blogs";
 import { getChangelogEntries } from "@/lib/changelogs";
+import { homeFaqItems } from "@/lib/content/faq";
 import {
   absoluteUrl,
   JsonLd,
