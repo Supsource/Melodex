@@ -5,11 +5,9 @@ import { Menu, X } from "lucide-react";
 import {
   motion,
   AnimatePresence,
-  useScroll,
-  useMotionValueEvent,
 } from "motion/react";
 import Link from "next/link";
-import React, { useRef, useState } from "react";
+import React, { useEffect, useState } from "react";
 
 interface NavbarProps {
   children: React.ReactNode;
@@ -42,6 +40,7 @@ interface MobileNavProps {
 interface MobileNavHeaderProps {
   children: React.ReactNode;
   className?: string;
+  visible?: boolean;
 }
 
 interface MobileNavMenuProps {
@@ -52,22 +51,21 @@ interface MobileNavMenuProps {
 }
 
 export const Navbar = ({ children, className }: NavbarProps) => {
-  const ref = useRef<HTMLDivElement>(null);
-  const { scrollY } = useScroll();
-  const [visible, setVisible] = useState<boolean>(false);
+  const [visible, setVisible] = useState(false);
 
-  useMotionValueEvent(scrollY, "change", (latest) => {
-    if (latest > 100) {
-      setVisible(true);
-    } else {
-      setVisible(false);
-    }
-  });
+  useEffect(() => {
+    const onScroll = () => setVisible(window.scrollY > 100);
+    onScroll();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, []);
 
   return (
-    <motion.div
-      ref={ref}
-      className={cn("fixed inset-x-0 top-0 z-50 w-full", className)}
+    <div
+      className={cn(
+        "pointer-events-none fixed inset-x-0 top-0 z-50 w-full",
+        className
+      )}
     >
       {React.Children.map(children, (child) =>
         React.isValidElement(child)
@@ -77,7 +75,7 @@ export const Navbar = ({ children, className }: NavbarProps) => {
             )
           : child
       )}
-    </motion.div>
+    </div>
   );
 };
 
@@ -101,7 +99,7 @@ export const NavBody = ({ children, className, visible }: NavBodyProps) => {
         minWidth: "min(800px, calc(100% - 2rem))",
       }}
       className={cn(
-        "relative z-[60] mx-auto mt-2 hidden w-full max-w-7xl flex-row items-center justify-between self-start rounded-full bg-transparent px-4 py-2 lg:flex",
+        "pointer-events-auto relative z-[60] mx-auto mt-2 hidden w-full max-w-7xl flex-row items-center justify-between self-start rounded-full bg-transparent px-4 py-2 lg:flex",
         visible && "bg-white/80",
         className
       )}
@@ -182,12 +180,19 @@ export const MobileNav = ({ children, className, visible }: MobileNavProps) => {
         damping: 50,
       }}
       className={cn(
-        "relative z-50 mx-auto mt-2 flex w-full max-w-[calc(100vw-2rem)] flex-col items-center justify-between bg-transparent px-0 py-2 lg:hidden",
+        "pointer-events-auto relative z-50 mx-auto mt-2 flex w-full max-w-[calc(100vw-2rem)] flex-col items-center justify-between bg-transparent px-0 py-2 lg:hidden",
         visible && "bg-white/80",
         className
       )}
     >
-      {children}
+      {React.Children.map(children, (child) =>
+        React.isValidElement(child) && typeof child.type !== "string"
+          ? React.cloneElement(
+              child as React.ReactElement<{ visible?: boolean }>,
+              { visible }
+            )
+          : child
+      )}
     </motion.div>
   );
 };
@@ -195,6 +200,7 @@ export const MobileNav = ({ children, className, visible }: MobileNavProps) => {
 export const MobileNavHeader = ({
   children,
   className,
+  visible,
 }: MobileNavHeaderProps) => {
   return (
     <div
@@ -203,7 +209,14 @@ export const MobileNavHeader = ({
         className
       )}
     >
-      {children}
+      {React.Children.map(children, (child) =>
+        React.isValidElement(child) && typeof child.type !== "string"
+          ? React.cloneElement(
+              child as React.ReactElement<{ visible?: boolean }>,
+              { visible }
+            )
+          : child
+      )}
     </div>
   );
 };
@@ -236,36 +249,49 @@ export const MobileNavToggle = ({
   isOpen,
   onClick,
   className,
+  visible,
 }: {
   isOpen: boolean;
   onClick: () => void;
   className?: string;
+  visible?: boolean;
 }) => {
-  return isOpen ? (
-    <X className={cn("size-6 cursor-pointer text-[#1c2b33]", className)} onClick={onClick} />
-  ) : (
-    <Menu
-      className={cn("size-6 cursor-pointer text-[#1c2b33]", className)}
+  const color = visible ? "text-[#1c2b33]" : "text-white";
+  return (
+    <button
+      type="button"
+      aria-label={isOpen ? "Close menu" : "Open menu"}
       onClick={onClick}
-    />
+      className={cn("cursor-pointer", color, className)}
+    >
+      {isOpen ? <X className="size-6" /> : <Menu className="size-6" />}
+    </button>
   );
 };
 
-export const NavbarLogo = () => {
+export const NavbarLogo = ({ visible }: { visible?: boolean }) => {
   return (
     <Link
       href="/"
-      className="relative z-20 mr-4 flex items-center space-x-2 px-2 py-1 text-sm font-normal"
+      className="relative z-20 mr-4 flex items-center gap-2.5 px-2 py-1"
       aria-label="Melodex Studio home"
     >
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img
         src="/brand/icon.png"
-        alt="Melodex Studio"
-        width={64}
-        height={36}
-        className="h-8 w-auto"
+        alt=""
+        width={28}
+        height={28}
+        className="size-7 rounded-[22%]"
       />
+      <span
+        className={cn(
+          "text-[15px] font-medium tracking-[-0.03em]",
+          visible ? "text-[#1c2b33]" : "text-white"
+        )}
+      >
+        Melodex
+      </span>
     </Link>
   );
 };
