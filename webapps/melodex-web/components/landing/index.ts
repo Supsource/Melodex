@@ -6,7 +6,6 @@ export { HomeCapabilities } from "./home-capabilities";
 export { HomeSurfaces } from "./home-surfaces";
 export { HomeFeatures } from "./home-features";
 export { HomeQuotes } from "./home-quotes";
-export { HomeFrontier } from "./home-frontier";
 export { HomeFeed } from "./home-feed";
 export { HomeCta } from "./home-cta";
 export { PageHero } from "./page-hero";
