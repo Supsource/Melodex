@@ -29,3 +29,13 @@ export { applyPatchToIntent, interpretNaturalLanguage } from './patch/PatchEngin
 export { PlaybackScheduler } from './playback/PlaybackScheduler';
 export * from './timeline/TimelineMath';
 export { genSongToMusicProject } from './bridge/adapter';
+export {
+  attachLlmComposerToCreateSong,
+  compilePhrase,
+  compilePhraseForSection,
+  composeMusicalScore,
+  parseComposerScore,
+  parsePhrase,
+  resolveRoleNotes,
+  SIMPLE_COMPOSER_SCORE,
+} from './composer';
