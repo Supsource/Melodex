@@ -31,10 +31,12 @@
     "content:upload-midi-core": "vite-node scripts/upload-midi-core-pack.ts",
     "content:upload-desktop-release": "vite-node scripts/upload-desktop-release.ts",
     "icons:generate": "vite-node scripts/generate-app-icons.ts",
+    "postinstall": "electron-builder install-app-deps",
+    "rebuild:native": "electron-builder install-app-deps",
     "package": "npm run build && electron-builder",
     "package:mac": "npm run build && electron-builder --mac",
-    "package:win": "npm run build && electron-builder --win",
-    "package:linux": "npm run build && electron-builder --linux"
+    "package:win": "npm run build && electron-builder --win && npm run rebuild:native",
+    "package:linux": "npm run build && electron-builder --linux && npm run rebuild:native"
   },
   "build": {
     "appId": "com.melodex.studio",
