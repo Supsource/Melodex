@@ -31,6 +31,7 @@ import {
   type ProjectFoundationGenerateResult,
   type WebSearchResponse,
   type ExportStemTrackProgress,
+  type AuthHandoffEvent,
   type AuthPublicSession,
   type EntitlementSnapshot,
   type CreditBalance,
@@ -347,6 +348,15 @@ const bridge: ElectronBridge = {
       ipcRenderer.on(IPC_CHANNELS.authStateChanged, handler);
       return () => {
         ipcRenderer.removeListener(IPC_CHANNELS.authStateChanged, handler);
+      };
+    },
+    onHandoff: (listener: (event: AuthHandoffEvent) => void) => {
+      const handler = (_event: Electron.IpcRendererEvent, payload: AuthHandoffEvent) => {
+        listener(payload);
+      };
+      ipcRenderer.on(IPC_CHANNELS.authHandoff, handler);
+      return () => {
+        ipcRenderer.removeListener(IPC_CHANNELS.authHandoff, handler);
       };
     }
   },
