@@ -14,22 +14,22 @@ const contactLinks = [
     title: "Product and support",
     description:
       "Questions about Melodex Studio, your account, downloads, billing, or getting started.",
-    href: "mailto:hello@melodex.studio",
-    label: "hello@melodex.studio",
+    href: "mailto:hello@melodexstudio.com",
+    label: "hello@melodexstudio.com",
   },
   {
     title: "Partnerships",
     description:
       "Labels, creators, platforms, and teams interested in building with Melodex.",
-    href: "mailto:partnerships@melodex.studio",
-    label: "partnerships@melodex.studio",
+    href: "mailto:partnerships@melodexstudio.com",
+    label: "partnerships@melodexstudio.com",
   },
   {
     title: "Press",
     description:
       "Media requests, launch materials, interviews, and company background.",
-    href: "mailto:press@melodex.studio",
-    label: "press@melodex.studio",
+    href: "mailto:press@melodexstudio.com",
+    label: "press@melodexstudio.com",
   },
 ];
 
