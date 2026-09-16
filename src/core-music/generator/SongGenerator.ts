@@ -21,6 +21,7 @@ import { ensureCompositionBrains } from '../song-brain/ensureCompositionBrains';
 import { LAUNCH_GENERATION_BASELINE } from '../../services/launchGenerationBaseline';
 import { createGenToken } from '../prng';
 import { prefersSustainedHarmony } from '../taste/genreFamily';
+import { resolveRoleNotes } from '../composer/resolveRoleNotes';
 
 export interface GenerateOptions {
   tempo: number;
@@ -539,31 +540,34 @@ export function generateSongFromIntent(intent: SongIntent): GenSong {
     const sectionClipsMap = new Map<string, GenNote[]>();
 
     for (const track of activeTracks) {
-      let notes: GenNote[] = [];
-
-      switch (track.role) {
-        case 'rhythm':
-          notes = buildDrumsForSection(section, energy, intent.genre, track.channel, token, intent);
-          break;
-        case 'bass':
-          notes = buildBassForSection(section, energy, harmonicPlan, intent, track.channel, token, track.id, track.type);
-          break;
-        case 'harmony':
-          notes = buildChordsForSection(section, energy, harmonicPlan, intent, track.octave, track.channel, token, track.id, track.type);
-          break;
-        case 'melody':
-          notes = buildMelodyForSection(section, intent, track.channel, token, track.octave, track.densityMultiplier, harmonicPlan);
-          break;
-        case 'texture':
-          notes = buildTextureForSection(section, energy, harmonicPlan, intent, track.channel, token, track.id);
-          break;
-        case 'fx': {
-          notes = buildFxForSection(section, harmonicPlan, track.channel, token, track.id, track.densityMultiplier);
-          break;
-        }
+      const resolved = resolveRoleNotes({
+        intent,
+        section,
+        role: track.role,
+        channel: track.channel,
+        generateAlgorithmic: () => {
+          switch (track.role) {
+            case 'rhythm':
+              return buildDrumsForSection(section, energy, intent.genre, track.channel, token, intent);
+            case 'bass':
+              return buildBassForSection(section, energy, harmonicPlan, intent, track.channel, token, track.id, track.type);
+            case 'harmony':
+              return buildChordsForSection(section, energy, harmonicPlan, intent, track.octave, track.channel, token, track.id, track.type);
+            case 'melody':
+              return buildMelodyForSection(section, intent, track.channel, token, track.octave, track.densityMultiplier, harmonicPlan);
+            case 'texture':
+              return buildTextureForSection(section, energy, harmonicPlan, intent, track.channel, token, track.id);
+            case 'fx':
+              return buildFxForSection(section, harmonicPlan, track.channel, token, track.id, track.densityMultiplier);
+            default:
+              return [];
+          }
+        },
+      });
+      let notes = resolved.notes;
+      if (resolved.source !== 'composer') {
+        notes = humanizeRoleNotes(notes, track, section, intent, token);
       }
-
-      notes = humanizeRoleNotes(notes, track, section, intent, token);
 
       sectionClipsMap.set(track.id, notes);
     }
