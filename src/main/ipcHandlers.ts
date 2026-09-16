@@ -36,6 +36,7 @@ import {
 import { createTansenProvider } from '../services/tansen/createTansenProvider';
 import { emptyTansenMetrics, type TansenProvider } from '../services/tansen/TansenProvider';
 import { beginDesktopLogin, clearToken, getPublicSession, melodexApiBaseUrl } from './services/authManager';
+import { startDesktopAuthCallbackWait } from './services/desktopAuthWait';
 import {
   beginGenerationJob,
   completeGenerationJob,
@@ -1247,6 +1248,16 @@ export function registerIpcHandlers(browserWindow: BrowserWindow): void {
 
   ipcMain.handle(IPC_CHANNELS.authLogin, async () => {
     const url = await beginDesktopLogin();
+    startDesktopAuthCallbackWait({
+      userDataDir: app.getPath('userData'),
+      onEvent: (event) => {
+        for (const win of BrowserWindow.getAllWindows()) {
+          if (!win.isDestroyed()) {
+            win.webContents.send(IPC_CHANNELS.authHandoff, event);
+          }
+        }
+      }
+    });
     await shell.openExternal(url);
   });
 
