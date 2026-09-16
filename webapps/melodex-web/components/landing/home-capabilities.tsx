@@ -2,20 +2,20 @@ import { Reveal } from "@/components/landing/reveal";
 
 const capabilities = [
   {
-    title: "Built to drive a real session",
-    body: "From a first hook to a full arrangement, Copilot writes drums, bass, chords, and melody onto a timeline you can still edit — not a dead MP3.",
+    title: "Built to produce a real session",
+    body: "Start with a hook, loop, or reference and get drums, bass, chords, and melody arranged on an editable timeline — not a flattened audio file.",
   },
   {
-    title: "Designed for the project, not a file",
-    body: "Every pass stays aware of tempo, key, and the parts around it. Mute the kick, rewrite the hook, keep going in the same song.",
+    title: "Keeps the song in context",
+    body: "Every pass understands tempo, key, section energy, and the parts already playing, so a new bassline or hook still belongs in the same record.",
   },
   {
     title: "Adapts to how you produce",
-    body: "Teach Melodex your defaults — feel, loudness, how a verse should sit — and it applies them the next time it writes.",
+    body: "Set your defaults for feel, groove, loudness, genre, and arrangement density, then let Melodex apply that taste across future sessions.",
   },
   {
-    title: "Made for finishing",
-    body: "Bounce a mix, stems, or MIDI and open it in Ableton, Logic, FL Studio, Cubase, or Pro Tools the same afternoon.",
+    title: "Ready for the final DAW",
+    body: "Export a mix, stems, or MIDI and keep producing in Ableton, Logic, FL Studio, Cubase, or Pro Tools without rebuilding the idea from scratch.",
   },
 ];
 
@@ -28,7 +28,7 @@ export function HomeCapabilities() {
             className="mdx-display max-w-[16ch] text-mdx-ink"
             style={{ fontSize: "clamp(2rem, 4.4vw, 3.25rem)" }}
           >
-            The best way to write with an agent
+            The best way to produce with an agent
           </h2>
         </Reveal>
 
