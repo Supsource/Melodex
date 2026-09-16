@@ -17,6 +17,7 @@ describe('userPreferences', () => {
     expect(merged.confirmAutosaveRestore).toBe(true);
     expect(merged.rememberLastExportLocation).toBe(false);
     expect(merged.plannerProvider).toBe('anthropic');
+    expect(merged.llmComposerEnabled).toBe(false);
   });
 
   it('clamps bpm and ignores lastExportDirectory in patches', () => {
