@@ -21,6 +21,7 @@ import { generateTexturePad } from '../generator/TexturePad';
 import type { SongIntent, GenNote, GenClip, GenSong, SectionHarmonyPlan } from '../types';
 import type { SectionIntent, InstrumentRole } from '../types/song';
 import { PPQ, type TrackType } from '../../common/types';
+import { resolveRoleNotes } from '../composer/resolveRoleNotes';
 
 function shouldHumanizeRole(role: string): boolean {
   return role === 'rhythm' || role === 'bass' || !LAUNCH_GENERATION_BASELINE;
@@ -140,21 +141,28 @@ export function generateClipsForProjectTrack(params: GenerateClipsForProjectTrac
   };
 
   const voicingOptions = ctx ? voicingOptionsFromContext(ctx) : undefined;
-  let notes = generateNotesForRole(
+  const resolved = resolveRoleNotes({
+    intent: workingIntent,
+    section: generationSection,
     role,
-    generationSection,
-    workingIntent,
-    harmonicPlan,
-    generationTrack,
-    token,
-    voicingOptions
-  );
-  if (ctx && notes.length > 0 && isCopyOfReference(notes, ctx)) {
+    channel: generationTrack.channel,
+    generateAlgorithmic: () => generateAlgorithmicNotesForRole(
+      role,
+      generationSection,
+      workingIntent,
+      harmonicPlan,
+      generationTrack,
+      token,
+      voicingOptions
+    ),
+  });
+  let notes = resolved.notes;
+  if (ctx && notes.length > 0 && isCopyOfReference(notes, ctx) && resolved.source !== 'composer') {
     const retryOptions: ChordVoicingOptions = {
       ...voicingOptions,
       voicingStyle: voicingOptions?.voicingStyle === 'broken' ? 'rhythmic' : 'broken',
     };
-    notes = generateNotesForRole(
+    notes = generateAlgorithmicNotesForRole(
       role,
       generationSection,
       workingIntent,
@@ -168,7 +176,7 @@ export function generateClipsForProjectTrack(params: GenerateClipsForProjectTrac
     return [];
   }
 
-  if (shouldHumanizeRole(role)) {
+  if (resolved.source !== 'composer' && shouldHumanizeRole(role)) {
     notes = applyPerformancePlan(notes, {
       genre: params.intent.genre,
       role,
@@ -205,6 +213,9 @@ export interface GenerateSongParams {
   musicPlan?: MusicPlanCompileInput;
   existingTracks?: ExistingTrackRef[];
   intent?: SongIntent;
+  compositionMode?: import('../composer/types').CompositionMode;
+  composerScore?: import('../composer/types').ComposerScore;
+  composerSource?: import('../composer/types').ComposerSource;
 }
 
 export interface EditSongParams {
@@ -240,15 +251,33 @@ export function generateSongFromParams(params: GenerateSongParams) {
       })
   );
 
+  if (params.compositionMode) intent.compositionMode = params.compositionMode;
+  if (params.composerScore) intent.composerScore = params.composerScore;
+  if (params.composerSource) intent.composerSource = params.composerSource;
+
+  if (intent.composerSource) {
+    console.log(`[Composer] COMPOSER_SOURCE=${intent.composerSource} mode=${intent.compositionMode ?? 'algorithmic'}`);
+  }
+
   const song = generateSongFromIntent(intent);
   const raw = genSongToMusicProject(song, `${params.genre} Song`);
   const withProduction = applyProductionAutomationToProject(raw as unknown as MusicProject, intent);
+  const composerMeta = intent.compositionMode && intent.compositionMode !== 'algorithmic'
+    ? {
+      compositionMode: intent.compositionMode,
+      ...(intent.composerSource ? { composerSource: intent.composerSource } : {}),
+      ...(intent.composerIssues ? { composerIssues: intent.composerIssues } : {}),
+      ...(intent.composerFallbacks ? { composerFallbacks: intent.composerFallbacks } : {}),
+      ...(intent.composerCoverage ? { composerCoverage: intent.composerCoverage } : {}),
+    }
+    : {};
   const withStyle = {
     ...withProduction,
     metadata: {
       ...withProduction.metadata,
       style: params.genre,
-      mood: params.mood
+      mood: params.mood,
+      ...composerMeta,
     }
   };
   const project = LAUNCH_GENERATION_BASELINE
@@ -303,9 +332,16 @@ export function generateTrackRange(params: GenerateTrackRangeParams): GenClip[] 
     const track = activeTracks.find((t) => t.id === trackId);
     if (!track) continue;
 
-    let notes = generateNotesForRole(track.role, section, intent, harmonicPlan, track, token);
+    const resolved = resolveRoleNotes({
+      intent,
+      section,
+      role: track.role,
+      channel: track.channel,
+      generateAlgorithmic: () => generateAlgorithmicNotesForRole(track.role, section, intent, harmonicPlan, track, token),
+    });
+    let notes = resolved.notes;
 
-    if (notes.length > 0 && shouldHumanizeRole(track.role)) {
+    if (notes.length > 0 && resolved.source !== 'composer' && shouldHumanizeRole(track.role)) {
       notes = applyPerformancePlan(notes, {
         genre: intent.genre,
         role: track.role,
@@ -337,7 +373,7 @@ export function generateTrackRange(params: GenerateTrackRangeParams): GenClip[] 
   return clips;
 }
 
-function generateNotesForRole(
+function generateAlgorithmicNotesForRole(
   role: string,
   section: SongIntent['sections'][number],
   intent: SongIntent,
