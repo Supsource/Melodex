@@ -37,7 +37,7 @@ const TIER_COPY: Record<
     extras: ["Stems export", "Priority generation", "Priority support"],
   },
   label: {
-    blurb: "For pros with a lot of output.",
+    blurb: "For professionals producing music regularly.",
     cta: "Go Label",
     href: "/login?next=/app/pricing",
     featured: false,
@@ -47,7 +47,7 @@ const TIER_COPY: Record<
 
 function tierFeatures(planId: PlanId): string[] {
   const plan = PLAN_CATALOG[planId];
-  return [
+  const features = [
     `${plan.generationLimit.toLocaleString("en-US")} AI generations / month`,
     `${plan.editLimit.toLocaleString("en-US")} AI edits / month`,
     formatTrackCap(plan.maxTracks),
@@ -55,6 +55,10 @@ function tierFeatures(planId: PlanId): string[] {
     "Unlimited projects",
     ...TIER_COPY[planId].extras,
   ];
+  if (planId === "free") {
+    return ["No card details required", ...features];
+  }
+  return features;
 }
 
 export function PricingSection() {
