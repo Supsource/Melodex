@@ -78,6 +78,7 @@ export const IPC_CHANNELS = {
   authLogout: 'auth:logout',
   authGetSession: 'auth:get-session',
   authStateChanged: 'auth:state-changed',
+  authHandoff: 'auth:handoff',
   entitlementsGet: 'entitlements:get',
   entitlementsChanged: 'entitlements:changed',
   billingManage: 'billing:manage',
@@ -113,6 +114,11 @@ export interface AuthPublicSession {
   isAuthenticated: boolean;
   user: AuthUser | null;
 }
+
+export type AuthHandoffEvent =
+  | { status: 'waiting'; message: string }
+  | { status: 'error'; message: string }
+  | { status: 'idle' };
 
 export type PlanId = 'free' | 'hobby' | 'creator' | 'label';
 
@@ -1126,6 +1132,7 @@ export interface DesktopBridge {
     logout: () => Promise<void>;
     getSession: () => Promise<AuthPublicSession>;
     onAuthState: (listener: (session: AuthPublicSession) => void) => () => void;
+    onHandoff: (listener: (event: AuthHandoffEvent) => void) => () => void;
   };
   entitlements: {
     get: () => Promise<EntitlementSnapshot>;
