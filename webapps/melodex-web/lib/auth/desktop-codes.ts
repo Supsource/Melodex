@@ -2,6 +2,7 @@ import { decryptUtf8, encryptUtf8 } from "@/lib/crypto/aes-gcm";
 import { createAdminClient } from "@/lib/supabase/admin";
 
 import {
+  codeChallengeS256,
   generateDesktopAuthCode,
   hashDesktopAuthCode,
   isValidS256Challenge,
@@ -57,9 +58,11 @@ export async function issueDesktopAuthCode(params: {
   return { code, expiresAt };
 }
 
+export type ExchangeFailReason = "invalid" | "expired" | "replay" | "verifier" | "pending";
+
 export type ExchangeResult =
   | { ok: true; tokens: DesktopSessionTokens }
-  | { ok: false; reason: "invalid" | "expired" | "replay" | "verifier" };
+  | { ok: false; reason: ExchangeFailReason };
 
 export async function exchangeDesktopAuthCode(params: {
   code: string;
@@ -109,11 +112,63 @@ export async function exchangeDesktopAuthCode(params: {
     return { ok: false, reason: "replay" };
   }
 
-  const ciphertext = row.token_ciphertext as string;
-  if (!ciphertext) {
+  return decryptDesktopTokens(row.token_ciphertext as string);
+}
+
+export async function claimDesktopAuthByVerifier(codeVerifier: string): Promise<ExchangeResult> {
+  const verifier = codeVerifier.trim();
+  if (!verifier || verifier.length < 32) {
     return { ok: false, reason: "invalid" };
   }
 
+  const challenge = codeChallengeS256(verifier);
+  const admin = createAdminClient();
+  const nowIso = new Date().toISOString();
+
+  const { data: row, error } = await admin
+    .from("desktop_auth_codes")
+    .select("id, code_challenge, token_ciphertext, expires_at, used_at")
+    .eq("code_challenge", challenge)
+    .is("used_at", null)
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
+  if (error) {
+    return { ok: false, reason: "invalid" };
+  }
+  if (!row) {
+    return { ok: false, reason: "pending" };
+  }
+  if (new Date(row.expires_at as string).getTime() <= Date.now()) {
+    return { ok: false, reason: "expired" };
+  }
+  if (!verifyS256Challenge(verifier, row.code_challenge as string)) {
+    return { ok: false, reason: "verifier" };
+  }
+
+  const { data: consumed, error: consumeError } = await admin
+    .from("desktop_auth_codes")
+    .update({
+      used_at: nowIso,
+      token_ciphertext: "",
+    })
+    .eq("id", row.id)
+    .is("used_at", null)
+    .select("id")
+    .maybeSingle();
+
+  if (consumeError || !consumed) {
+    return { ok: false, reason: "replay" };
+  }
+
+  return decryptDesktopTokens(row.token_ciphertext as string);
+}
+
+function decryptDesktopTokens(ciphertext: string): ExchangeResult {
+  if (!ciphertext) {
+    return { ok: false, reason: "invalid" };
+  }
   try {
     const parsed = JSON.parse(decryptUtf8(ciphertext, encryptionSecret())) as DesktopSessionTokens;
     if (!parsed.access_token || !parsed.refresh_token) {
