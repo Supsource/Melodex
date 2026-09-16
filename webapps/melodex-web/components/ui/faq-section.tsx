@@ -39,7 +39,7 @@ export function FAQ({
                 {description}
               </p>
             </div>
-            <StorePill href="mailto:support@melodex.studio">
+            <StorePill href="mailto:support@melodexstudio.com">
               Any questions? Reach out
             </StorePill>
           </div>
