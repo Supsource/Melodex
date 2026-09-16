@@ -4,6 +4,7 @@ import type { TrackType } from '../../common/types';
 import { isTextureFamilyTrackType } from '../../music/orchestrationDecision';
 import { parseChordProgression } from '../harmony/chordSymbols';
 import { buildSongIntent } from '../song-brain/SongBrain';
+import type { ComposerIssue, ComposerScore, ComposerSource, CompositionMode } from '../composer/types';
 import type { InstrumentRole, SectionType, SongIntent } from '../types';
 
 const SECTION_TYPES: readonly SectionType[] = [
@@ -31,6 +32,10 @@ export interface MusicPlanCompileInput {
     activeIn?: string[];
   }>;
   expressive?: SongIntent['expressive'];
+  compositionMode?: CompositionMode;
+  composerScore?: ComposerScore;
+  composerSource?: ComposerSource;
+  composerIssues?: ComposerIssue[];
 }
 
 export interface ExistingTrackRef {
@@ -282,6 +287,13 @@ export function compileMusicPlanToSongIntent(
     ...(parsed.ok ? {} : { harmonyFallbackReason: parsed.reason }),
     ...(plan.expressive ? { expressive: plan.expressive } : {}),
   });
+
+  if (plan.compositionMode) intent.compositionMode = plan.compositionMode;
+  if (plan.composerScore) intent.composerScore = plan.composerScore;
+  if (plan.composerSource) intent.composerSource = plan.composerSource;
+  if (plan.composerIssues && plan.composerIssues.length > 0) {
+    intent.composerIssues = [...plan.composerIssues];
+  }
 
   return intent;
 }

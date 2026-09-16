@@ -26,6 +26,8 @@ export interface UserPreferences {
   newProject: NewProjectPreferences;
   plannerProvider: 'anthropic' | 'gemini' | 'openai';
   plannerModel: string | null;
+  /** Dev opt-in. Off by default. When true, create_song calls the LLM composer after interpretPrompt. */
+  llmComposerEnabled: boolean;
 }
 
 export const DEFAULT_USER_PREFERENCES: UserPreferences = {
@@ -44,7 +46,8 @@ export const DEFAULT_USER_PREFERENCES: UserPreferences = {
     timeSignature: '4/4'
   },
   plannerProvider: 'anthropic',
-  plannerModel: null
+  plannerModel: null,
+  llmComposerEnabled: false
 };
 
 const AUTOSAVE_ALLOWED: ReadonlySet<number> = new Set([15_000, 60_000, 300_000]);
@@ -160,7 +163,8 @@ export function mergeUserPreferences(stored: unknown): UserPreferences {
         : DEFAULT_USER_PREFERENCES.rememberLastExportLocation,
     newProject: parseNewProject(row.newProject),
     plannerProvider: parsePlannerProvider(row.plannerProvider),
-    plannerModel: parsePlannerModel(row.plannerModel)
+    plannerModel: parsePlannerModel(row.plannerModel),
+    llmComposerEnabled: parseLlmComposerEnabled(row.llmComposerEnabled)
   };
 }
 
@@ -181,6 +185,13 @@ function parsePlannerModel(value: unknown): string | null {
   return DEFAULT_USER_PREFERENCES.plannerModel;
 }
 
+function parseLlmComposerEnabled(value: unknown): boolean {
+  if (typeof value === 'boolean') {
+    return value;
+  }
+  return DEFAULT_USER_PREFERENCES.llmComposerEnabled;
+}
+
 const PATCH_KEYS = new Set([
   'autosaveDelayMs',
   'confirmAutosaveRestore',
@@ -189,7 +200,8 @@ const PATCH_KEYS = new Set([
   'rememberLastExportLocation',
   'newProject',
   'plannerProvider',
-  'plannerModel'
+  'plannerModel',
+  'llmComposerEnabled'
 ]);
 
 /** Allowlisted patch only — never lastExportDirectory or apiKeys. */
@@ -219,6 +231,8 @@ export function sanitizePreferencesPatch(raw: unknown): Partial<UserPreferences>
       out.plannerProvider = parsePlannerProvider(row.plannerProvider);
     } else if (key === 'plannerModel') {
       out.plannerModel = parsePlannerModel(row.plannerModel);
+    } else if (key === 'llmComposerEnabled' && typeof row.llmComposerEnabled === 'boolean') {
+      out.llmComposerEnabled = row.llmComposerEnabled;
     }
   }
   return out;

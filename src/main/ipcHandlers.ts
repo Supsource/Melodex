@@ -68,6 +68,7 @@ import {
 } from './services/pluginHostService';
 import * as mm from 'music-metadata';
 import { interpretPrompt } from '../services/aiInterpreter';
+import { attachLlmComposerToCreateSong, parseComposerDirective } from '../core-music/composer/composeScore';
 import { airouterProviderStatus, isAirouterConfigured, modelForProvider } from '../ai/airouter/config';
 import { planMusicalEdit } from '../ai/planner/registry';
 import { buildPlannerRequest } from '../ai/planner/userPayload';
@@ -632,14 +633,31 @@ async function handleInterpretPrompt(
 
   try {
     const prefs = mergeUserPreferences(getMelodexSettingsStore().get('preferences'));
+    const directive = parseComposerDirective(prompt);
     const response = await interpretPrompt(
-      prompt,
+      directive.prompt,
       targetProject,
       undefined,
       prefs.plannerProvider,
       prefs.plannerModel,
       { requireCloud: app.isPackaged }
     );
+    const composerEnabled = prefs.llmComposerEnabled || directive.enabled;
+    if (composerEnabled) {
+      await attachLlmComposerToCreateSong(response, {
+        enabled: true,
+        userPrompt: directive.prompt,
+        provider: prefs.plannerProvider,
+        model: prefs.plannerModel,
+        existingTracks: targetProject.tracks.map((track) => ({
+          id: track.id,
+          type: track.type,
+          name: track.name,
+          ...(track.instrumentId ? { instrumentId: track.instrumentId } : {}),
+          ...(typeof track.gmProgram === 'number' ? { gmProgram: track.gmProgram } : {}),
+        })),
+      });
+    }
     const providerNames: Record<typeof response.provider, string> = {
       gemini: 'Gemini',
       openai: 'OpenAI',

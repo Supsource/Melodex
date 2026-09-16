@@ -97,6 +97,13 @@ export interface SongIntent {
   };
   /** Phrase-level performance recipe (Phase 2). */
   performancePlan?: import('./performance').PerformancePlan | undefined;
+  /** When set and not `algorithmic`, SongGenerator consults composerScore. Default is algorithmic. */
+  compositionMode?: import('../composer/types').CompositionMode;
+  composerScore?: import('../composer/types').ComposerScore;
+  composerSource?: import('../composer/types').ComposerSource;
+  composerIssues?: import('../composer/types').ComposerIssue[];
+  composerFallbacks?: import('../composer/types').ComposerFallback[];
+  composerCoverage?: import('../composer/types').ComposerCoverageEntry[];
 }
 
 export interface PlanSectionSpec {

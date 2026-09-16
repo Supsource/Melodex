@@ -3,6 +3,7 @@ import type { AiPlannerProvider, AiProviderStatus } from '../../common/types';
 export const AIROUTER_DEFAULT_BASE_URL = 'https://api.airouter.in/v1';
 export const PLANNER_MAX_TOKENS = 2048;
 export const INTERPRETER_MAX_TOKENS = 4096;
+export const COMPOSER_MAX_TOKENS = 4096;
 export const COPILOT_MAX_TOKENS = 4096;
 export const AIROUTER_MAX_ATTEMPTS = 3;
 export const AIROUTER_BACKOFF_MS = [400, 800] as const;
