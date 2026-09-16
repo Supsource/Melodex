@@ -4,7 +4,7 @@ import { app, dialog, ipcMain, BrowserWindow, shell, Menu, nativeImage, screen }
 import { fileURLToPath } from "node:url";
 import Store from "electron-store";
 import { mkdir, readFile, writeFile, stat, readdir, rm, rename, unlink, mkdtemp, copyFile } from "node:fs/promises";
-import { existsSync, readdirSync, statSync } from "node:fs";
+import { existsSync, readdirSync, statSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import keytar from "keytar";
 import { createHash, randomUUID } from "node:crypto";
@@ -13,7 +13,8 @@ import { homedir, tmpdir } from "node:os";
 import * as mm from "music-metadata";
 import { z } from "zod";
 import { createRequire } from "node:module";
-const APP_VERSION = "1.0.2";
+import { createServer } from "node:http";
+const APP_VERSION = "1.0.4";
 const PROJECT_VERSION = APP_VERSION;
 const IPC_CHANNELS = {
   appGetInfo: "app:get-info",
@@ -71,6 +72,7 @@ const IPC_CHANNELS = {
   authLogout: "auth:logout",
   authGetSession: "auth:get-session",
   authStateChanged: "auth:state-changed",
+  authHandoff: "auth:handoff",
   entitlementsGet: "entitlements:get",
   entitlementsChanged: "entitlements:changed",
   billingManage: "billing:manage",
@@ -1029,56 +1031,6 @@ function createTansenProvider() {
   }
   return new LocalTansenProvider();
 }
-function stripSlash(value) {
-  return value.replace(/\/+$/, "");
-}
-const LOCAL_CONTROL_API = "http://127.0.0.1:18080";
-const PRODUCTION_CONTROL_API = "https://api.melodexstudio.com";
-const PRODUCTION_WEBSITE = "https://www.melodexstudio.com";
-function canonicalWebsiteOrigin(raw) {
-  const stripped = stripSlash(raw);
-  try {
-    const url = new URL(stripped.includes("://") ? stripped : `https://${stripped}`);
-    if (url.hostname.toLowerCase() === "melodexstudio.com") {
-      url.hostname = "www.melodexstudio.com";
-    }
-    return stripSlash(url.origin);
-  } catch {
-    return stripped;
-  }
-}
-function isLoopbackApiUrl(raw) {
-  try {
-    const host = new URL(raw).hostname.toLowerCase();
-    return host === "localhost" || host === "127.0.0.1" || host === "::1";
-  } catch {
-    return false;
-  }
-}
-function melodexWebBaseUrl(env = process.env) {
-  const explicit = env.MELODEX_WEB_URL?.trim();
-  if (explicit) {
-    return canonicalWebsiteOrigin(explicit);
-  }
-  const login = env.MELODEX_LOGIN_PAGE_URL?.trim();
-  if (login) {
-    try {
-      return canonicalWebsiteOrigin(new URL(login).origin);
-    } catch {
-    }
-  }
-  return PRODUCTION_WEBSITE;
-}
-function melodexControlApiUrl(env, options) {
-  const explicit = env.MELODEX_API_URL?.trim();
-  if (explicit) {
-    const stripped = stripSlash(explicit);
-    if (!options.packaged || !isLoopbackApiUrl(stripped)) {
-      return stripped;
-    }
-  }
-  return options.packaged ? PRODUCTION_CONTROL_API : LOCAL_CONTROL_API;
-}
 const FORBIDDEN_TOKEN_KEYS = ["token", "access_token", "jwt", "session"];
 function isAllowedMelodexAuthTarget(u) {
   const host = u.hostname.toLowerCase();
@@ -1122,9 +1074,119 @@ function parseMelodexAuthCode(raw) {
     return null;
   }
 }
+function stripSlash(value) {
+  return value.replace(/\/+$/, "");
+}
+const LOCAL_CONTROL_API = "http://127.0.0.1:18080";
+const PRODUCTION_CONTROL_API = "https://api.melodexstudio.com";
+const PRODUCTION_WEBSITE = "https://www.melodexstudio.com";
+function canonicalWebsiteOrigin(raw) {
+  const stripped = stripSlash(raw);
+  try {
+    const url = new URL(stripped.includes("://") ? stripped : `https://${stripped}`);
+    if (url.hostname.toLowerCase() === "melodexstudio.com") {
+      url.hostname = "www.melodexstudio.com";
+    }
+    return stripSlash(url.origin);
+  } catch {
+    return stripped;
+  }
+}
+function isLoopbackHost(raw) {
+  try {
+    const value = raw.includes("://") ? raw : `https://${raw}`;
+    const host = new URL(value).hostname.toLowerCase();
+    return host === "localhost" || host === "127.0.0.1" || host === "::1";
+  } catch {
+    return false;
+  }
+}
+function pickWebsiteOrigin(raw, packaged) {
+  const trimmed = raw?.trim();
+  if (!trimmed) {
+    return null;
+  }
+  const origin = canonicalWebsiteOrigin(trimmed);
+  if (packaged && isLoopbackHost(origin)) {
+    return null;
+  }
+  return origin;
+}
+function melodexWebBaseUrl(env = process.env, options = {}) {
+  const packaged = options.packaged === true;
+  const fromWeb = pickWebsiteOrigin(env.MELODEX_WEB_URL, packaged);
+  if (fromWeb) {
+    return fromWeb;
+  }
+  const login = env.MELODEX_LOGIN_PAGE_URL?.trim();
+  if (login) {
+    try {
+      const fromLogin = pickWebsiteOrigin(new URL(login).origin, packaged);
+      if (fromLogin) {
+        return fromLogin;
+      }
+    } catch {
+    }
+  }
+  return PRODUCTION_WEBSITE;
+}
+function melodexControlApiUrl(env, options) {
+  const explicit = env.MELODEX_API_URL?.trim();
+  if (explicit) {
+    const stripped = stripSlash(explicit);
+    if (!options.packaged || !isLoopbackHost(stripped)) {
+      return stripped;
+    }
+  }
+  return options.packaged ? PRODUCTION_CONTROL_API : LOCAL_CONTROL_API;
+}
+function websiteOrigin() {
+  return melodexWebBaseUrl(process.env, { packaged: app.isPackaged });
+}
 const SERVICE = "melodex";
 const ACCOUNT = "auth_session";
 const REFRESH_SKEW_MS = 12e4;
+const PKCE_MAX_AGE_MS = 15 * 60 * 1e3;
+function pkceFilePath() {
+  return join(app.getPath("userData"), "desktop-pkce.json");
+}
+function persistPkceVerifier(verifier) {
+  pkceVerifier = verifier;
+  try {
+    writeFileSync(pkceFilePath(), JSON.stringify({ verifier, createdAt: Date.now() }), "utf8");
+  } catch (err) {
+    console.warn("[auth] failed to persist PKCE verifier", err);
+  }
+}
+function loadPkceVerifier() {
+  if (pkceVerifier) {
+    return pkceVerifier;
+  }
+  try {
+    if (!existsSync(pkceFilePath())) {
+      return null;
+    }
+    const parsed = JSON.parse(readFileSync(pkceFilePath(), "utf8"));
+    if (typeof parsed.verifier !== "string" || typeof parsed.createdAt !== "number") {
+      return null;
+    }
+    if (Date.now() - parsed.createdAt > PKCE_MAX_AGE_MS) {
+      clearPkceVerifier();
+      return null;
+    }
+    pkceVerifier = parsed.verifier;
+    return pkceVerifier;
+  } catch {
+    return null;
+  }
+}
+function clearPkceVerifier() {
+  pkceVerifier = null;
+  try {
+    unlinkSync(pkceFilePath());
+  } catch {
+  }
+}
 let memorySession = null;
 let pkceVerifier = null;
 let refreshInFlight = null;
@@ -1157,7 +1219,7 @@ function getMelodexLoginUrl(codeChallenge) {
   return url.toString();
 }
 async function beginDesktopLogin() {
-  pkceVerifier = await generateCodeVerifier();
+  persistPkceVerifier(await generateCodeVerifier());
   const challenge = await codeChallengeS256(pkceVerifier);
   return getMelodexLoginUrl(challenge);
 }
@@ -1275,9 +1337,9 @@ async function loadStoredToken() {
   }
 }
 async function clearToken() {
-  const hadSession = memorySession != null || pkceVerifier != null;
+  const hadSession = memorySession != null || loadPkceVerifier() != null;
   memorySession = null;
-  pkceVerifier = null;
+  clearPkceVerifier();
   try {
     await keytar.deletePassword(SERVICE, ACCOUNT);
   } catch {
@@ -1287,7 +1349,7 @@ async function clearToken() {
   }
 }
 async function postDesktopAuthJson(path2, body) {
-  const url = `${melodexWebBaseUrl()}${path2}`;
+  const url = `${websiteOrigin()}${path2}`;
   const init = {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -1317,20 +1379,75 @@ async function postDesktopAuthJson(path2, body) {
   return response;
 }
 async function exchangeDesktopCode(code) {
-  const verifier = pkceVerifier;
+  const verifier = loadPkceVerifier();
   if (!verifier) {
-    throw new Error("Missing PKCE verifier");
+    throw new Error(
+      "This window is not waiting for a browser sign-in. Click Sign in here, then finish in the browser."
+    );
   }
   const response = await postDesktopAuthJson("/api/auth/desktop/exchange", {
     code,
     code_verifier: verifier
   });
-  pkceVerifier = null;
   if (!response.ok) {
-    throw new Error("Desktop code exchange failed");
+    const expired = response.status === 410;
+    throw new Error(
+      expired ? "Sign-in expired. Click Sign in again and return to the app within a minute." : "Desktop sign-in failed. Click Sign in again."
+    );
   }
   const data = await response.json();
   await setSession(data);
+  clearPkceVerifier();
+}
+let completeInFlight = null;
+async function completeDesktopAuthFromUrl(rawUrl) {
+  const code = parseMelodexAuthCode(rawUrl);
+  if (!code) {
+    throw new Error("Invalid sign-in link.");
+  }
+  await completeDesktopAuthFromCode(code);
+}
+async function completeDesktopAuthFromCode(code) {
+  if (getPublicSession().isAuthenticated) {
+    return;
+  }
+  if (completeInFlight) {
+    return completeInFlight;
+  }
+  completeInFlight = exchangeDesktopCode(code).finally(() => {
+    completeInFlight = null;
+  });
+  return completeInFlight;
+}
+async function claimDesktopSession() {
+  const verifier = loadPkceVerifier();
+  if (!verifier) {
+    return "failed";
+  }
+  if (getPublicSession().isAuthenticated) {
+    return "ok";
+  }
+  try {
+    const response = await postDesktopAuthJson("/api/auth/desktop/claim", {
+      code_verifier: verifier
+    });
+    if (response.status === 204 || response.status === 404 || response.status === 405) {
+      return "pending";
+    }
+    if (response.status === 410) {
+      return "failed";
+    }
+    if (!response.ok) {
+      return response.status >= 500 ? "pending" : "failed";
+    }
+    const data = await response.json();
+    await setSession(data);
+    clearPkceVerifier();
+    return "ok";
+  } catch (err) {
+    console.warn("[auth] desktop claim poll failed", err);
+    return "pending";
+  }
 }
 async function performSessionRefresh() {
   const refresh = memorySession?.refresh_token;
@@ -1382,7 +1499,133 @@ async function ensureFreshSession() {
   return Boolean(memorySession?.access_token);
 }
 function melodexApiBaseUrl() {
-  return melodexWebBaseUrl();
+  return websiteOrigin();
+}
+const PENDING_FILE = "pending-melodex-url";
+function pendingAuthUrlPath(userDataDir) {
+  return join(userDataDir, PENDING_FILE);
+}
+function writePendingAuthUrl(userDataDir, url) {
+  writeFileSync(pendingAuthUrlPath(userDataDir), url, "utf8");
+}
+function consumePendingAuthUrl(userDataDir) {
+  const file = pendingAuthUrlPath(userDataDir);
+  if (!existsSync(file)) {
+    return null;
+  }
+  try {
+    const raw = readFileSync(file, "utf8").trim();
+    unlinkSync(file);
+    return raw.length > 0 ? raw : null;
+  } catch {
+    return null;
+  }
+}
+const AUTH_WAITING_MESSAGE = "Finish signing in in the browser. When you see Opening Melodex Studio, click the link on that page and allow Electron to open.";
+const WAIT_MS = 12e4;
+const POLL_MS = 800;
+let pollTimer = null;
+let waitDeadline = 0;
+let waitGeneration = 0;
+function stopDesktopAuthCallbackWait() {
+  if (pollTimer) {
+    clearInterval(pollTimer);
+    pollTimer = null;
+  }
+  waitDeadline = 0;
+  waitGeneration += 1;
+}
+function startDesktopAuthCallbackWait(options) {
+  stopDesktopAuthCallbackWait();
+  const generation = waitGeneration;
+  waitDeadline = Date.now() + WAIT_MS;
+  options.onEvent({ status: "waiting", message: AUTH_WAITING_MESSAGE });
+  let ticking = false;
+  const tick = async () => {
+    if (ticking || generation !== waitGeneration) {
+      return;
+    }
+    ticking = true;
+    try {
+      if (generation !== waitGeneration) {
+        return;
+      }
+      if (Date.now() > waitDeadline) {
+        stopDesktopAuthCallbackWait();
+        options.onEvent({
+          status: "error",
+          message: "Timed out waiting for the browser. Click Sign in again."
+        });
+        return;
+      }
+      const pending2 = consumePendingAuthUrl(options.userDataDir);
+      if (pending2) {
+        try {
+          await completeDesktopAuthFromUrl(pending2);
+          if (generation !== waitGeneration) {
+            return;
+          }
+          stopDesktopAuthCallbackWait();
+          options.onEvent({ status: "idle" });
+          return;
+        } catch (err) {
+          const message = err instanceof Error ? err.message : "Desktop sign-in failed.";
+          console.warn("[auth] pending deep link failed", message);
+          if (generation !== waitGeneration) {
+            return;
+          }
+          options.onEvent({ status: "error", message });
+          stopDesktopAuthCallbackWait();
+          return;
+        }
+      }
+      const claim = await claimDesktopSession();
+      if (generation !== waitGeneration) {
+        return;
+      }
+      if (claim === "ok") {
+        stopDesktopAuthCallbackWait();
+        options.onEvent({ status: "idle" });
+        return;
+      }
+      if (claim === "failed") {
+        stopDesktopAuthCallbackWait();
+        options.onEvent({
+          status: "error",
+          message: "Sign-in expired. Click Sign in again and return to the app within a minute."
+        });
+      }
+    } finally {
+      ticking = false;
+    }
+  };
+  void tick();
+  pollTimer = setInterval(() => {
+    if (ticking) {
+      return;
+    }
+    void tick();
+  }, POLL_MS);
+}
+function notifyAuthCallbackCode(code, onEvent) {
+  void completeDesktopAuthFromCode(code).then(() => {
+    stopDesktopAuthCallbackWait();
+    onEvent({ status: "idle" });
+  }).catch((err) => {
+    const message = err instanceof Error ? err.message : "Desktop sign-in failed.";
+    console.warn("[auth] loopback/code handoff failed", message);
+    onEvent({ status: "error", message });
+  });
+}
+function notifyAuthCallbackUrl(url, onEvent) {
+  void completeDesktopAuthFromUrl(url).then(() => {
+    stopDesktopAuthCallbackWait();
+    onEvent({ status: "idle" });
+  }).catch((err) => {
+    const message = err instanceof Error ? err.message : "Desktop sign-in failed.";
+    console.warn("[auth] deep link handoff failed", message);
+    onEvent({ status: "error", message });
+  });
 }
 const PLAN_IDS = ["free", "hobby", "creator", "label"];
 function userFacingControlMessage(status, serverMessage) {
@@ -4308,7 +4551,10 @@ function fetchImpl(runtime) {
   return runtime.fetchImpl ?? fetch;
 }
 function apiBase(runtime) {
-  return (runtime.apiBaseUrl ?? melodexWebBaseUrl()).replace(/\/+$/, "");
+  return (runtime.apiBaseUrl ?? melodexWebBaseUrl(process.env, { packaged: app.isPackaged })).replace(
+    /\/+$/,
+    ""
+  );
 }
 async function readJsonFile(path2) {
   if (!existsSync(path2)) {
@@ -4956,6 +5202,7 @@ function getPluginState() {
 const AIROUTER_DEFAULT_BASE_URL = "https://api.airouter.in/v1";
 const PLANNER_MAX_TOKENS = 2048;
 const INTERPRETER_MAX_TOKENS = 4096;
+const COMPOSER_MAX_TOKENS = 4096;
 const COPILOT_MAX_TOKENS = 4096;
 const AIROUTER_MAX_ATTEMPTS = 3;
 const AIROUTER_BACKOFF_MS = [400, 800];
@@ -6622,7 +6869,7 @@ function hashString(value) {
 function hashUnit(seed) {
   return hashString(seed) % 1e6 / 1e6;
 }
-function normalizeGenre(raw) {
+function normalizeGenre$1(raw) {
   const g = raw.toLowerCase();
   if (g.includes("bollywood") || g.includes("desi") || g.includes("indian")) return "bollywood";
   if (g.includes("edm") || g.includes("house") || g.includes("trance") || g.includes("electro")) return "edm";
@@ -7050,7 +7297,7 @@ function wantsLead(input) {
   const prompt = (input.prompt ?? "").toLowerCase();
   if (/\b(lead|melody|hook|solo|flute|sax|riff)\b/.test(prompt)) return true;
   if (wantsFullProduction(input) && !/\b(no lead|no melody|without lead|without melody)\b/.test(prompt)) return true;
-  const genre = normalizeGenre(input.genre);
+  const genre = normalizeGenre$1(input.genre);
   if (genre === "lofi" || genre === "ambient") return false;
   return input.tracks.some((t) => t.type === "melody" || t.type === "lead");
 }
@@ -7059,7 +7306,7 @@ function wantsFullProduction(input) {
   return /\b(song|track|great|full|finished|complete|professional|polished|radio|suno|song-like|songlike|rich|lush|cinematic|emotional|anthem|anthemic|epic)\b/.test(prompt);
 }
 function buildOrchestrationDecision(input, seed) {
-  const genre = normalizeGenre(input.genre);
+  const genre = normalizeGenre$1(input.genre);
   const mood = input.mood || "chill";
   const usedIds = /* @__PURE__ */ new Set();
   const usedRoles = /* @__PURE__ */ new Set();
@@ -7606,7 +7853,7 @@ function hasValidCreateSongPlan(actions) {
 function shouldRetryEmptyProjectCreateSongPlan(prompt, trackCount, actions) {
   return trackCount === 0 && isEmptyProjectCreateSongPrompt(prompt) && !hasValidCreateSongPlan(actions);
 }
-const SECTION_NAMES$1 = [
+const SECTION_NAMES$2 = [
   "intro",
   "verse",
   "chorus",
@@ -7653,13 +7900,13 @@ function parseContextualEditIntent(prompt) {
   };
 }
 function extractSectionAfterIn(text) {
-  const sectionAlt = SECTION_NAMES$1.join("|");
+  const sectionAlt = SECTION_NAMES$2.join("|");
   const match = text.match(new RegExp(`\\b(?:in|to|for)\\s+(?:the\\s+)?(${sectionAlt})\\b`, "i"));
   return match?.[1] ? normalizeSectionType(match[1]) : void 0;
 }
 function extractReferenceAfterRelation(afterRel) {
   const rest = afterRel.replace(/^\s*(?:to\s+)?(?:the\s+)?(?:by\s+)?/i, "").trim();
-  const sectionAlt = SECTION_NAMES$1.join("|");
+  const sectionAlt = SECTION_NAMES$2.join("|");
   const withParen = rest.match(
     new RegExp(`^(.+?)(?:\\s+track)?\\s*\\(\\s*in\\s+(?:the\\s+)?(${sectionAlt})\\s*\\)\\s*$`, "i")
   );
@@ -7681,7 +7928,7 @@ function collapseReferenceName(value) {
 }
 function extractAddedInstrumentPhrase(prompt, relationToken) {
   const escaped = relationToken.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const sectionAlt = SECTION_NAMES$1.join("|");
+  const sectionAlt = SECTION_NAMES$2.join("|");
   const pattern = new RegExp(
     `\\badd\\s+(?:an?\\s+|the\\s+)?(.+?)(?:\\s+(?:in|to|for)\\s+(?:the\\s+)?(?:${sectionAlt}))?(?:\\s+that)?(?:\\s+with)?(?:\\s+${escaped})`,
     "i"
@@ -7722,7 +7969,7 @@ function normalizeSectionType(value) {
     return void 0;
   }
   const lowered = value.trim().toLowerCase();
-  return SECTION_NAMES$1.find((name) => name === lowered);
+  return SECTION_NAMES$2.find((name) => name === lowered);
 }
 function inferScaleFromKey(key) {
   const k = key.trim().toLowerCase();
@@ -8371,7 +8618,7 @@ Your previous JSON used the wrong shape: add_instrument layers, metadata-only, o
 Do not emit add_instrument. Put drums/bass/chords/pads/melody in musicPlan.tracks. If the user asked for a melody, lead, hook, riff, or solo, include a melody track. Genre (lofi, rock, cinematic, …) only changes musicPlan fields, not the action type.
 Return JSON only.
 `.trim();
-const SECTION_NAMES = ["intro", "verse", "chorus", "bridge", "outro"];
+const SECTION_NAMES$1 = ["intro", "verse", "chorus", "bridge", "outro"];
 const INSTRUMENT_SPECS = [
   { instrument: "electric guitar", trackType: "electric_guitar", trackName: "Electric Guitar", role: "rhythm", aliases: [/\belectric guitar\b/i] },
   { instrument: "acoustic guitar", trackType: "acoustic_guitar", trackName: "Acoustic Guitar", role: "rhythm", aliases: [/\bacoustic guitar\b/i] },
@@ -8560,7 +8807,7 @@ function parseStructuredResponse(raw, provider) {
 }
 function detectSection(prompt) {
   const lowered = prompt.toLowerCase();
-  for (const section of SECTION_NAMES) {
+  for (const section of SECTION_NAMES$1) {
     if (lowered.includes(section)) {
       return section;
     }
@@ -8845,7 +9092,7 @@ function uniqueNumbers(values) {
   return [...new Set(values.filter((value) => Number.isInteger(value) && value > 0))].sort((left, right) => left - right);
 }
 function normalizeSectionName(value) {
-  return typeof value === "string" && SECTION_NAMES.includes(value) ? value : void 0;
+  return typeof value === "string" && SECTION_NAMES$1.includes(value) ? value : void 0;
 }
 function barsForSection(project, section) {
   return project.arrangement.filter((entry) => entry.type === section).flatMap((entry) => Array.from({ length: entry.length }, (_, index) => entry.startBar + index));
@@ -9416,189 +9663,6 @@ function simpleHash(str) {
   }
   return Math.abs(hash);
 }
-function isBassTrackType(type) {
-  return type === "bass" || type === "sub_bass" || type === "synth_bass";
-}
-function resolvedTrackRole(track) {
-  if (track.role) {
-    return track.role;
-  }
-  if (track.type === "lead" || track.type === "synth_lead" || /\b(melody|lead)\b/i.test(track.name)) {
-    return "melody";
-  }
-  if (isBassTrackType(track.type)) {
-    return "bass";
-  }
-  if (track.type === "piano" || track.type === "electric_piano" || track.type === "pads" || track.type === "strings" || track.type === "organ") {
-    return "harmony";
-  }
-  if (track.type === "drums" || track.type === "percussion" || track.type === "kick" || track.type === "snare" || track.type === "hihat") {
-    return "drums";
-  }
-  const inferred = inferTrackRole(track.name).trackType;
-  if (inferred === "lead") return "melody";
-  if (inferred === "bass") return "bass";
-  if (inferred === "piano" || inferred === "pads" || inferred === "strings") return "harmony";
-  if (inferred === "drums" || inferred === "percussion") return "drums";
-  return inferred === "other" ? track.type : inferred;
-}
-function readStringArray(value) {
-  if (!Array.isArray(value)) {
-    return void 0;
-  }
-  const symbols = value.filter((item) => typeof item === "string" && item.trim().length > 0).map((item) => item.trim());
-  return symbols.length > 0 ? symbols : void 0;
-}
-function explicitProgression(project) {
-  const fromPlan = readStringArray(
-    project.metadata?.musicPlan?.harmony?.progression
-  );
-  if (fromPlan) {
-    return fromPlan;
-  }
-  const fromIntent = readStringArray(
-    project.metadata?.coreMusicIntent?.explicitProgression
-  );
-  if (fromIntent) {
-    return fromIntent;
-  }
-  for (const track of project.tracks) {
-    const fromTrack = readStringArray(track.midiData?.chordProgression);
-    if (fromTrack) {
-      return fromTrack;
-    }
-  }
-  return void 0;
-}
-function mean(values) {
-  if (values.length === 0) {
-    return 0;
-  }
-  return values.reduce((sum, value) => sum + value, 0) / values.length;
-}
-function clipStatLine(trackName, clip) {
-  const start = getClipStartBar(clip);
-  const length = Math.max(1, getClipLength(clip));
-  const pitches = clip.notes.map((note) => note.pitch);
-  const velocities = clip.notes.map((note) => note.velocity);
-  const durations = clip.notes.map((note) => note.durationTicks);
-  const meanVel = Math.round(mean(velocities));
-  const maxVel = velocities.length > 0 ? Math.max(...velocities) : 0;
-  const meanDur = Math.round(mean(durations));
-  const lo = pitches.length > 0 ? Math.min(...pitches) : 0;
-  const hi = pitches.length > 0 ? Math.max(...pitches) : 0;
-  return `  [${clip.id}] ${trackName} bars ${start}–${start + length} notes=${clip.notes.length} pitch=${lo}–${hi} vel≈${meanVel} maxVel=${maxVel} dur≈${meanDur}`;
-}
-function clipOverlapsSection(clip, startBar, endBar) {
-  const start = getClipStartBar(clip);
-  const end = start + Math.max(1, getClipLength(clip));
-  return end > startBar && start < endBar;
-}
-function buildEditContext(project, options) {
-  const snapshot = buildInterpreterProjectContext(project);
-  const harmonyProgression = explicitProgression(project);
-  const selectedClipIds = options?.selectedClipIds ?? [];
-  const clipSummaries = [];
-  if (selectedClipIds.length > 0) {
-    for (const track of project.tracks) {
-      for (const clip of getTrackClips(track)) {
-        if (!selectedClipIds.includes(clip.id) || clipSummaries.length >= 8) {
-          continue;
-        }
-        clipSummaries.push(clipStatLine(track.name, clip));
-      }
-    }
-  }
-  const sectionClipStats = [];
-  for (const section of snapshot.arrangement) {
-    const lines = [];
-    for (const track of project.tracks) {
-      for (const clip of getTrackClips(track)) {
-        if (!clipOverlapsSection(clip, section.startBar, section.endBar) || lines.length >= 12) {
-          continue;
-        }
-        lines.push(clipStatLine(track.name, clip));
-      }
-    }
-    if (lines.length === 0) {
-      sectionClipStats.push(`  ${section.type} [${section.id}] bars ${section.startBar}–${section.endBar - 1}: (empty)`);
-      continue;
-    }
-    sectionClipStats.push(
-      `  ${section.type} [${section.id}] bars ${section.startBar}–${section.endBar - 1}:`,
-      ...lines
-    );
-  }
-  return {
-    name: snapshot.name,
-    bpm: snapshot.bpm,
-    key: snapshot.key,
-    timeSignature: snapshot.timeSignature,
-    durationBars: snapshot.durationBars,
-    arrangement: snapshot.arrangement,
-    tracks: snapshot.tracks.map((track) => ({
-      id: track.id,
-      name: track.name,
-      type: track.type,
-      role: (() => {
-        const row = project.tracks.find((candidate) => candidate.id === track.id);
-        return track.role || (row ? resolvedTrackRole(row) : track.type);
-      })(),
-      noteCount: track.noteCount
-    })),
-    selectedTrackIds: options?.selectedTrackIds ?? [],
-    selectedClipIds: options?.selectedClipIds ?? [],
-    ...options?.focusedSectionId ? { focusedSectionId: options.focusedSectionId } : {},
-    ...options?.playbackLoop ? { playbackLoop: options.playbackLoop } : {},
-    ...typeof options?.playheadBar === "number" ? { playheadBar: options.playheadBar } : {},
-    constraints: options?.constraints ?? [],
-    ...harmonyProgression ? { harmonyProgression } : {},
-    ...clipSummaries.length > 0 ? { clipSummaries } : {},
-    occupancyBySection: snapshot.occupancyBySection,
-    ...sectionClipStats.length > 0 ? { sectionClipStats } : {}
-  };
-}
-function formatEditContextForPlanner(context) {
-  const sections = context.arrangement.map((section) => `  ${section.type} [${section.id}] bars ${section.startBar}–${section.endBar - 1}`).join("\n");
-  const tracks = context.tracks.map((track) => `  [${track.id}] ${track.name} type=${track.type} role=${track.role} notes=${track.noteCount}`).join("\n");
-  const constraints = context.constraints.length === 0 ? "  (none)" : context.constraints.map((constraint) => `  ${constraint.type}${constraint.barRange ? ` bars ${constraint.barRange.startBar}–${constraint.barRange.endBar - 1}` : ""}`).join("\n");
-  const harmony = context.harmonyProgression && context.harmonyProgression.length > 0 ? `HARMONY: ${context.harmonyProgression.join(" – ")}` : void 0;
-  const occupancyLines = [];
-  if (context.occupancyBySection) {
-    for (const section of context.arrangement) {
-      const occupants = context.occupancyBySection[section.id] ?? [];
-      occupancyLines.push(`  ${section.type} [${section.id}] bars ${section.startBar}–${section.endBar - 1}:`);
-      if (occupants.length === 0) {
-        occupancyLines.push("    (no clips)");
-        continue;
-      }
-      for (const occupant of occupants) {
-        occupancyLines.push(
-          `    [${occupant.trackId}] ${occupant.name} type=${occupant.type} notes=${occupant.noteCount}`
-        );
-      }
-    }
-  }
-  return [
-    `PROJECT: ${context.name}`,
-    `BPM ${context.bpm} | Key ${context.key} | ${context.timeSignature} | ${context.durationBars} bars`,
-    ...harmony ? [harmony] : [],
-    "SECTIONS:",
-    sections || "  (none)",
-    "TRACKS:",
-    tracks || "  (none)",
-    ...occupancyLines.length > 0 ? ["OCCUPANCY BY SECTION:", ...occupancyLines] : [],
-    ...context.sectionClipStats && context.sectionClipStats.length > 0 ? ["SECTION CLIP STATS (notes, velocity, duration — inspect these before choosing ops):", ...context.sectionClipStats] : [],
-    `SELECTED TRACKS: ${context.selectedTrackIds.join(", ") || "(none)"}`,
-    `SELECTED CLIPS: ${context.selectedClipIds.join(", ") || "(none)"}`,
-    `FOCUSED SECTION: ${context.focusedSectionId || "(none)"}`,
-    `PLAYBACK LOOP: ${context.playbackLoop ? `bars ${context.playbackLoop.startBar}–${context.playbackLoop.endBar - 1}` : "(none)"}`,
-    `PLAYHEAD BAR: ${typeof context.playheadBar === "number" ? context.playheadBar : "(none)"}`,
-    ...context.clipSummaries && context.clipSummaries.length > 0 ? ["SELECTED CLIP STATS:", ...context.clipSummaries] : [],
-    "HARD CONSTRAINTS (current request only; must not be removed):",
-    constraints
-  ].join("\n");
-}
 const barRangeSchema = z.object({
   startBar: z.number().int().positive(),
   endBar: z.number().int().positive()
@@ -10118,6 +10182,2912 @@ function extractJsonObject(text) {
     throw new Error("Planner response did not contain a JSON object.");
   }
   return parseJsonObject(slice);
+}
+const ROOT_PC = {
+  C: 0,
+  "C#": 1,
+  Db: 1,
+  D: 2,
+  "D#": 3,
+  Eb: 3,
+  E: 4,
+  F: 5,
+  "F#": 6,
+  Gb: 6,
+  G: 7,
+  "G#": 8,
+  Ab: 8,
+  A: 9,
+  "A#": 10,
+  Bb: 10,
+  B: 11
+};
+const CHORD_SYMBOL_RE = /^([A-G](?:#|b)?)(maj|min|m|dim|aug|sus2|sus4|add)?(\d+)?([#b]\d+)?(?:\/([A-G](?:#|b)?))?$/i;
+function qualityFromTokens(qualityToken, extensionToken, alterToken) {
+  const q = qualityToken.toLowerCase();
+  const ext = extensionToken ? Number(extensionToken) : 0;
+  const alter = alterToken.toLowerCase();
+  if (q === "dim") {
+    return ext === 7 ? "dim7" : "dim";
+  }
+  if (q === "aug") return "aug";
+  if (q === "sus2") return "sus2";
+  if (q === "sus4") return "sus4";
+  const isMinor = q === "min" || q === "m";
+  const isMajWord = q === "maj";
+  if (alter === "#9") return "7#9";
+  if (alter === "b9") return "7b9";
+  if (alter === "#11") return isMajWord ? "maj7#11" : "7#11";
+  if (q === "add" && ext === 9) return isMinor ? "madd9" : "add9";
+  if (ext === 13) return "13";
+  if (ext === 11) return "11";
+  if (ext === 9) {
+    if (isMajWord) return "maj9";
+    if (isMinor) return "m9";
+    return "9";
+  }
+  if (ext === 7) {
+    if (isMajWord) return "maj7";
+    if (isMinor) return "m7";
+    return "7";
+  }
+  if (ext === 6) return isMinor ? "m6" : "6";
+  if (isMinor) return "min";
+  if (isMajWord) return "maj";
+  return "maj";
+}
+function parseChordSymbol(raw) {
+  const symbol = raw.trim();
+  if (!symbol) return null;
+  const match = symbol.match(CHORD_SYMBOL_RE);
+  if (!match) return null;
+  const rootToken = match[1] ?? "";
+  const rootKey = rootToken[0]?.toUpperCase() + rootToken.slice(1);
+  const rootPc2 = ROOT_PC[rootKey];
+  if (rootPc2 === void 0) return null;
+  const quality = qualityFromTokens(match[2] ?? "", match[3] ?? "", match[4] ?? "");
+  return { symbol, rootPc: rootPc2, quality };
+}
+function parseChordProgression(symbols) {
+  if (symbols.length === 0) {
+    return { ok: false, reason: "INVALID_CHORD_PROGRESSION: empty progression" };
+  }
+  const parsed = [];
+  const invalid = [];
+  for (const symbol of symbols) {
+    const next = parseChordSymbol(symbol);
+    if (!next) {
+      invalid.push(symbol);
+    } else {
+      parsed.push(next);
+    }
+  }
+  if (invalid.length > 0) {
+    return {
+      ok: false,
+      reason: `INVALID_CHORD_PROGRESSION: could not parse ${invalid.map((s) => JSON.stringify(s)).join(", ")}`
+    };
+  }
+  return { ok: true, parsed };
+}
+function hashSeed(seed) {
+  let hash = 2166136261;
+  for (let i = 0; i < seed.length; i++) {
+    hash ^= seed.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return hash >>> 0;
+}
+function deterministicUnit(seed) {
+  return hashSeed(seed) / 4294967295;
+}
+function deterministicRange(seed, min, max) {
+  const t = deterministicUnit(seed);
+  return min + t * (max - min);
+}
+function deterministicInt(seed, min, max) {
+  return Math.round(deterministicRange(seed, min, max));
+}
+function deterministicPick(seed, items) {
+  if (items.length === 0) throw new Error("deterministicPick: empty array");
+  const idx = deterministicInt(seed, 0, items.length - 1);
+  return items[idx];
+}
+class SongBrain {
+  /**
+   * Accepts a SongDNA blueprint and plans the immutable musical architecture:
+   * - section order
+   * - section lengths
+   * - repetition tracking
+   * - section transitions
+   * - climax placement
+   * - emotional pacing
+   *
+   * CRITICAL: SongBrain NEVER generates notes.
+   */
+  planStructure(dna) {
+    const typeOccurrences = {};
+    let climaxIndex = 0;
+    let maxScore = -1;
+    dna.sections.forEach((sec, idx) => {
+      let score = sec.energy;
+      if (sec.type === "chorus" || sec.type === "drop") score += 20;
+      if (idx > dna.sections.length / 2) score += 10;
+      if (score > maxScore) {
+        maxScore = score;
+        climaxIndex = idx;
+      }
+    });
+    let currentBar = 1;
+    const sections = dna.sections.map((sec, idx) => {
+      const occurrence = typeOccurrences[sec.type] ?? 0;
+      typeOccurrences[sec.type] = occurrence + 1;
+      let lengthBars = sec.lengthBars;
+      if (idx === climaxIndex && (sec.type === "chorus" || sec.type === "drop") && lengthBars >= 16) {
+        lengthBars = Math.min(32, Math.round(lengthBars * 1.5 / 4) * 4 || 24);
+      }
+      const isClimax = idx === climaxIndex;
+      const planned = {
+        id: sec.id,
+        name: sec.name,
+        type: sec.type,
+        startBar: currentBar,
+        lengthBars,
+        repetitionCount: occurrence,
+        isClimax,
+        energyTarget: sec.energy,
+        densityTarget: sec.density,
+        role: sec.role
+      };
+      currentBar += lengthBars;
+      return planned;
+    });
+    const totalBars = currentBar - 1;
+    const climaxSectionId = sections[climaxIndex]?.id ?? sections[0]?.id ?? "section-0";
+    const transitions = [];
+    for (let i = 0; i < sections.length - 1; i++) {
+      const from = sections[i];
+      const to = sections[i + 1];
+      const energyDiff = to.energyTarget - from.energyTarget;
+      let type = "cut";
+      let lengthBars = 0;
+      let intensity = 0.5;
+      if (to.type === "drop") {
+        type = "drop";
+        lengthBars = 1;
+        intensity = 1;
+      } else if (to.type === "chorus") {
+        type = "buildup";
+        lengthBars = 2;
+        intensity = 0.85;
+      } else if (energyDiff > 25) {
+        type = "buildup";
+        lengthBars = 2;
+        intensity = 0.75;
+      } else if (energyDiff < -25) {
+        type = "breakdown";
+        lengthBars = 1;
+        intensity = 0.5;
+      } else if (to.type === "pre_chorus") {
+        type = "lift";
+        lengthBars = 1;
+        intensity = 0.7;
+      } else if (Math.abs(energyDiff) > 10) {
+        type = "fill";
+        lengthBars = 1;
+        intensity = 0.5;
+      }
+      transitions.push({
+        id: `trans-${from.id}-to-${to.id}`,
+        fromSectionId: from.id,
+        toSectionId: to.id,
+        type,
+        lengthBars,
+        intensity
+      });
+    }
+    const emotionalPacing = [];
+    for (const sec of sections) {
+      for (let barOffset = 0; barOffset < sec.lengthBars; barOffset++) {
+        const bar = sec.startBar + barOffset;
+        const progress = sec.lengthBars > 1 ? barOffset / (sec.lengthBars - 1) : 0.5;
+        let e = sec.energyTarget;
+        if (sec.role === "build_up") {
+          e = Math.round(sec.energyTarget * 0.7 + sec.energyTarget * 0.3 * progress);
+        } else if (sec.isClimax) {
+          e = Math.round(sec.energyTarget * 0.9 + sec.energyTarget * 0.1 * Math.sin(progress * Math.PI));
+        }
+        const tension = Math.round(Math.min(100, e * 0.8 + (sec.isClimax ? 20 : 0)));
+        const density = sec.densityTarget === "Dense" ? 90 : sec.densityTarget === "Medium" ? 60 : 30;
+        emotionalPacing.push({
+          bar,
+          energy: Math.min(100, Math.max(0, e)),
+          tension: Math.min(100, Math.max(0, tension)),
+          density
+        });
+      }
+    }
+    const plan = {
+      songId: dna.id,
+      totalBars,
+      sections,
+      transitions,
+      climaxSectionId,
+      emotionalPacing,
+      immutable: true
+    };
+    return Object.freeze(plan);
+  }
+}
+function createSongStructurePlan(dna) {
+  const brain = new SongBrain();
+  return brain.planStructure(dna);
+}
+function parseKeyToTonicAndScale(keyStr) {
+  const NOTE_MAP = {
+    "C": 60,
+    "C#": 61,
+    "Db": 61,
+    "D": 62,
+    "D#": 63,
+    "Eb": 63,
+    "E": 64,
+    "F": 65,
+    "F#": 66,
+    "Gb": 66,
+    "G": 67,
+    "G#": 68,
+    "Ab": 68,
+    "A": 69,
+    "A#": 70,
+    "Bb": 70,
+    "B": 71
+  };
+  const name = (keyStr ?? "C Major").trim();
+  const isMinor = /minor|min$/i.test(name);
+  const rootName = name.replace(/\s+(minor|min|major|maj).*/i, "").trim();
+  const tonic = NOTE_MAP[rootName] ?? 60;
+  const MAJOR_SCALE = [0, 2, 4, 5, 7, 9, 11];
+  const MINOR_SCALE = [0, 2, 3, 5, 7, 8, 10];
+  const intervals = isMinor ? MINOR_SCALE : MAJOR_SCALE;
+  const scale = intervals.map((i) => (tonic + i) % 12);
+  return { tonic, scale };
+}
+function snapToScale(pitch, scale) {
+  if (scale.length === 0) return pitch;
+  const pc = (pitch % 12 + 12) % 12;
+  const octave = Math.floor(pitch / 12);
+  if (scale.includes(pc)) return pitch;
+  let closest = scale[0] ?? 0;
+  let minDist = 12;
+  for (const s of scale) {
+    const dist = Math.min(Math.abs(pc - s), 12 - Math.abs(pc - s));
+    if (dist < minDist) {
+      minDist = dist;
+      closest = s;
+    }
+  }
+  return octave * 12 + closest;
+}
+const RHYTHM_TEMPLATES = [
+  [1, 1, 0.5, 0.5, 1],
+  [0.5, 0.5, 1, 1, 1],
+  [1.5, 0.5, 1, 1],
+  [2, 1, 0.5, 0.5],
+  [1, 0.5, 0.5, 2],
+  [0.5, 1, 0.5, 1, 1]
+];
+class HookBrain {
+  /**
+   * Generates memorable, reusable motifs (Main Hook, Supporting Hook, Counter Melody).
+   *
+   * CRITICAL: HookBrain NEVER generates an entire song.
+   * It only creates reusable Hook objects.
+   */
+  generateHooks(input = {}) {
+    const seed = `${input.seed ?? Date.now()}:hookbrain`;
+    const { tonic, scale } = parseKeyToTonicAndScale(input.key);
+    const mainHook = this.createHook("main_hook", tonic + 12, scale, "arch", `${seed}:main`);
+    const supportingHook = this.createHook("supporting_hook", tonic, scale, "wave", `${seed}:supp`);
+    const counterMelody = this.createHook("counter_melody", tonic + 19, scale, "ascending", `${seed}:counter`);
+    return {
+      mainHook,
+      supportingHook,
+      counterMelody,
+      allHooks: [mainHook, supportingHook, counterMelody]
+    };
+  }
+  createHook(id, rootPitch, scale, defaultContour, token) {
+    const contours = ["ascending", "descending", "arch", "wave", "jagged"];
+    const contour = deterministicPick(`${token}:contour`, contours) ?? defaultContour;
+    const rhythmTemplate = deterministicPick(`${token}:rhythm`, RHYTHM_TEMPLATES) ?? [1, 1, 1, 1];
+    const noteCount = rhythmTemplate.length;
+    const intervalPattern = [0];
+    let cumulative = 0;
+    const INTERVAL_STEPS = [-5, -3, -2, -1, 1, 2, 3, 4, 5];
+    for (let i = 1; i < noteCount; i++) {
+      const step = deterministicPick(`${token}:step-${i}`, INTERVAL_STEPS);
+      if (Math.abs(cumulative + step) <= 7) {
+        intervalPattern.push(step);
+        cumulative += step;
+      } else {
+        const correction = cumulative > 0 ? -2 : 2;
+        intervalPattern.push(correction);
+        cumulative += correction;
+      }
+    }
+    const melody = [];
+    let currentBeat = 0;
+    let currentPitch = rootPitch;
+    for (let i = 0; i < noteCount; i++) {
+      const duration = rhythmTemplate[i] ?? 1;
+      const step = intervalPattern[i] ?? 0;
+      currentPitch = snapToScale(currentPitch + step, scale);
+      const velocity = Number((0.7 + deterministicRange(`${token}:vel-${i}`, -0.1, 0.15)).toFixed(2));
+      melody.push({
+        pitch: currentPitch,
+        startBeat: Number(currentBeat.toFixed(2)),
+        duration: Number(duration.toFixed(2)),
+        velocity: Math.min(1, Math.max(0.2, velocity))
+      });
+      currentBeat += duration;
+    }
+    return {
+      id,
+      melody,
+      contour,
+      rhythm: rhythmTemplate,
+      intervalPattern
+    };
+  }
+}
+const CHORD_QUALITIES = {
+  "maj": { intervals: [0, 4, 7], tension: 0.15 },
+  "min": { intervals: [0, 3, 7], tension: 0.2 },
+  "dim": { intervals: [0, 3, 6], tension: 0.75 },
+  "aug": { intervals: [0, 4, 8], tension: 0.65 },
+  "sus2": { intervals: [0, 2, 7], tension: 0.35 },
+  "sus4": { intervals: [0, 5, 7], tension: 0.35 },
+  "7": { intervals: [0, 4, 7, 10], tension: 0.55 },
+  "maj7": { intervals: [0, 4, 7, 11], tension: 0.25 },
+  "m7": { intervals: [0, 3, 7, 10], tension: 0.35 },
+  "m7b5": { intervals: [0, 3, 6, 10], tension: 0.7 },
+  "dim7": { intervals: [0, 3, 6, 9], tension: 0.8 },
+  "6": { intervals: [0, 4, 7, 9], tension: 0.25 },
+  "m6": { intervals: [0, 3, 7, 9], tension: 0.3 },
+  "9": { intervals: [0, 4, 7, 10, 14], tension: 0.6 },
+  "maj9": { intervals: [0, 4, 7, 11, 14], tension: 0.3 },
+  "m9": { intervals: [0, 3, 7, 10, 14], tension: 0.4 },
+  "add9": { intervals: [0, 4, 7, 14], tension: 0.28 },
+  "madd9": { intervals: [0, 3, 7, 14], tension: 0.32 },
+  "maj11": { intervals: [0, 4, 7, 11, 14, 17], tension: 0.45 },
+  "11": { intervals: [0, 4, 7, 10, 14, 17], tension: 0.55 },
+  "13": { intervals: [0, 4, 7, 10, 14, 21], tension: 0.65 },
+  "7#9": { intervals: [0, 4, 7, 10, 15], tension: 0.72 },
+  "7b9": { intervals: [0, 4, 7, 10, 13], tension: 0.75 },
+  "7#11": { intervals: [0, 4, 7, 10, 18], tension: 0.68 }
+};
+const GENRE_PROGRESSIONS = {
+  lofi: {
+    intro: [
+      { numerals: ["ii", "V", "I", "vi"], qualities: ["m9", "maj9", "maj7", "m7"], weight: 3 },
+      { numerals: ["I", "vi", "IV", "V"], qualities: ["maj9", "m7", "maj7", null], weight: 2 },
+      { numerals: ["IV", "iii", "ii", "I"], qualities: ["maj7", "m7", "m9", "maj9"], weight: 2 }
+    ],
+    verse: [
+      { numerals: ["ii", "V", "I", "vi"], qualities: ["m9", "9", "maj9", "m7"], weight: 3 },
+      { numerals: ["I", "vi", "ii", "V"], qualities: ["maj9", "m7", "m9", "9"], weight: 3 },
+      { numerals: ["iii", "vi", "ii", "V"], qualities: ["m7", "m7", "m9", "9"], weight: 2 },
+      { numerals: ["I", "IV", "vi", "V"], qualities: ["maj7", "maj7", "m7", null], weight: 2 }
+    ],
+    chorus: [
+      { numerals: ["I", "V", "vi", "IV"], qualities: ["maj9", null, "m7", "maj7"], weight: 3 },
+      { numerals: ["IV", "V", "iii", "vi"], qualities: ["maj7", null, "m7", "m7"], weight: 2 },
+      { numerals: ["I", "iii", "IV", "V"], qualities: ["maj9", "m7", "maj7", null], weight: 2 }
+    ],
+    bridge: [
+      { numerals: ["vi", "IV", "I", "V"], qualities: ["m9", "maj7", "maj9", null], weight: 2 },
+      { numerals: ["ii", "V", "iii", "vi"], qualities: ["m7", "9", "m7", "m7"], weight: 2 }
+    ]
+  },
+  hiphop: {
+    intro: [
+      { numerals: ["i", "VI", "III", "VII"], qualities: ["m7", "maj7", null, null], weight: 3 }
+    ],
+    verse: [
+      { numerals: ["i", "VI", "III", "VII"], qualities: ["m7", "maj7", null, null], weight: 3 },
+      { numerals: ["i", "iv", "VII", "VI"], qualities: ["m7", "m7", null, "maj7"], weight: 2 },
+      { numerals: ["i", "VI", "iv", "V"], qualities: ["m7", null, "m7", null], weight: 2 }
+    ],
+    chorus: [
+      { numerals: ["VI", "VII", "i", "V"], qualities: [null, null, "m7", null], weight: 3 },
+      { numerals: ["i", "VII", "VI", "V"], qualities: ["m7", null, null, null], weight: 2 }
+    ],
+    bridge: [
+      { numerals: ["iv", "i", "VI", "VII"], qualities: ["m7", "m7", null, null], weight: 2 }
+    ]
+  },
+  cinematic: {
+    intro: [
+      { numerals: ["I", "iii", "vi", "IV"], qualities: ["maj7", "m7", "m7", "maj7"], weight: 3 },
+      { numerals: ["i", "VI", "III", "VII"], qualities: [null, null, null, null], weight: 2 }
+    ],
+    verse: [
+      { numerals: ["vi", "IV", "I", "V"], qualities: ["m7", "maj7", null, "sus4"], weight: 3 },
+      { numerals: ["i", "VI", "III", "iv"], qualities: [null, null, null, "m7"], weight: 2 }
+    ],
+    chorus: [
+      { numerals: ["I", "V", "vi", "IV"], qualities: [null, null, null, null], weight: 3 },
+      { numerals: ["VI", "VII", "i", "III"], qualities: [null, null, null, null], weight: 2 }
+    ],
+    bridge: [
+      { numerals: ["iv", "I", "V", "vi"], qualities: ["m7", null, "sus4", "m7"], weight: 2 }
+    ],
+    build: [
+      { numerals: ["I", "I", "IV", "V"], qualities: ["sus2", null, "sus4", "sus4"], weight: 2 },
+      { numerals: ["i", "i", "VII", "VII"], qualities: [null, "sus4", null, "sus2"], weight: 2 }
+    ]
+  },
+  edm: {
+    intro: [
+      { numerals: ["I", "vi", "IV", "V"], qualities: [null, "m7", null, null], weight: 2 }
+    ],
+    verse: [
+      { numerals: ["vi", "IV", "I", "V"], qualities: ["m7", null, null, null], weight: 3 }
+    ],
+    chorus: [
+      { numerals: ["I", "V", "vi", "IV"], qualities: [null, null, null, null], weight: 3 },
+      { numerals: ["vi", "IV", "I", "V"], qualities: [null, null, null, null], weight: 2 }
+    ],
+    build: [
+      { numerals: ["IV", "V", "IV", "V"], qualities: [null, "sus4", null, "sus4"], weight: 3 },
+      { numerals: ["vi", "vi", "IV", "V"], qualities: [null, null, null, null], weight: 2 }
+    ],
+    drop: [
+      { numerals: ["I", "V", "vi", "IV"], qualities: [null, null, null, null], weight: 3 }
+    ],
+    break: [
+      { numerals: ["vi", "IV", "I", "V"], qualities: ["m9", "add9", "sus2", null], weight: 2 }
+    ]
+  },
+  jazz: {
+    intro: [
+      { numerals: ["ii", "V", "I", "vi"], qualities: ["m9", "13", "maj9", "m7"], weight: 3 }
+    ],
+    verse: [
+      { numerals: ["ii", "V", "I", "vi"], qualities: ["m9", "13", "maj9", "m7"], weight: 3 },
+      { numerals: ["I", "vi", "ii", "V"], qualities: ["maj9", "m9", "m7", "7#9"], weight: 2 },
+      { numerals: ["iii", "VI", "ii", "V"], qualities: ["m7", "7", "m9", "13"], weight: 2 }
+    ],
+    chorus: [
+      { numerals: ["I", "IV", "iii", "VI"], qualities: ["maj9", "maj9", "m7", "7"], weight: 2 },
+      { numerals: ["I", "vi", "ii", "V"], qualities: ["6", "m7", "m9", "13"], weight: 2 }
+    ],
+    bridge: [
+      { numerals: ["IV", "iv", "I", "vi"], qualities: ["maj7", "m6", "maj9", "m9"], weight: 2 },
+      { numerals: ["bVII", "bVI", "ii", "V"], qualities: ["maj7", "maj7", "m7b5", "7b9"], weight: 1 }
+    ]
+  },
+  bollywood: {
+    intro: [
+      { numerals: ["I", "V", "vi", "IV"], qualities: [null, null, null, null], weight: 2 }
+    ],
+    verse: [
+      { numerals: ["I", "IV", "V", "I"], qualities: [null, null, null, null], weight: 3 },
+      { numerals: ["i", "VII", "VI", "V"], qualities: [null, null, null, null], weight: 2 }
+    ],
+    chorus: [
+      { numerals: ["IV", "V", "I", "I"], qualities: [null, null, null, null], weight: 3 },
+      { numerals: ["VI", "VII", "i", "i"], qualities: [null, null, null, null], weight: 2 }
+    ],
+    bridge: [
+      { numerals: ["vi", "V", "IV", "V"], qualities: [null, null, null, null], weight: 2 }
+    ]
+  },
+  ambient: {
+    intro: [
+      { numerals: ["I", "I", "IV", "IV"], qualities: ["maj9", "add9", "maj9", "add9"], weight: 3 }
+    ],
+    verse: [
+      { numerals: ["I", "iii", "vi", "IV"], qualities: ["maj9", "m9", "m7", "add9"], weight: 3 },
+      { numerals: ["I", "V", "vi", "IV"], qualities: ["add9", "sus2", "m9", "maj9"], weight: 2 }
+    ],
+    chorus: [
+      { numerals: ["IV", "I", "V", "vi"], qualities: ["maj9", "add9", "sus4", "m9"], weight: 2 }
+    ],
+    bridge: [
+      { numerals: ["vi", "IV", "I", "V"], qualities: ["m9", "add9", "sus2", "sus4"], weight: 2 }
+    ]
+  },
+  rock: {
+    intro: [
+      { numerals: ["I", "IV", "V", "V"], qualities: [null, null, null, null], weight: 2 }
+    ],
+    verse: [
+      { numerals: ["I", "IV", "V", "IV"], qualities: [null, null, null, null], weight: 3 },
+      { numerals: ["i", "VII", "VI", "V"], qualities: [null, null, null, null], weight: 2 }
+    ],
+    chorus: [
+      { numerals: ["I", "V", "vi", "IV"], qualities: [null, null, null, null], weight: 3 },
+      { numerals: ["IV", "V", "I", "I"], qualities: [null, null, null, null], weight: 2 }
+    ],
+    bridge: [
+      { numerals: ["vi", "IV", "I", "V"], qualities: [null, null, null, null], weight: 2 }
+    ]
+  }
+};
+const ROMAN_TO_INTERVAL = {
+  "I": 0,
+  "II": 2,
+  "III": 4,
+  "IV": 5,
+  "V": 7,
+  "VI": 9,
+  "VII": 11,
+  "i": 0,
+  "ii": 2,
+  "iii": 4,
+  "iv": 5,
+  "v": 7,
+  "vi": 9,
+  "vii": 11,
+  "bII": 1,
+  "bIII": 3,
+  "bVI": 8,
+  "bVII": 10,
+  "bii": 1,
+  "biii": 3,
+  "bvi": 8,
+  "bvii": 10
+};
+function isRomanMinor(rn) {
+  const cleaned = rn.replace(/^b/, "");
+  const first = cleaned[0];
+  return first !== void 0 && first === first.toLowerCase() && cleaned.length > 0;
+}
+function romanNumeralToQuality(rn, isMinorKey) {
+  if (isRomanMinor(rn)) return "min";
+  return "maj";
+}
+function buildChordForRoman(rn, tonic, isMinor) {
+  const cleanRn = rn.replace(/^b/, "");
+  const hasFlat = rn.startsWith("b");
+  const upper = cleanRn.toUpperCase();
+  let interval = ROMAN_TO_INTERVAL[hasFlat ? `b${upper}` : upper] ?? ROMAN_TO_INTERVAL[upper] ?? 0;
+  if (hasFlat && ROMAN_TO_INTERVAL[`b${upper}`] === void 0) {
+    interval = (ROMAN_TO_INTERVAL[upper] ?? 0) - 1;
+  }
+  const rootMidi = tonic + interval;
+  const quality = romanNumeralToQuality(rn);
+  return { rootMidi, quality };
+}
+function voiceChordWithLeading(rootMidi, quality, octave, density, prevVoicing, seed) {
+  const def = CHORD_QUALITIES[quality];
+  if (!def) return [rootMidi + 12 * octave, rootMidi + 12 * octave + 4, rootMidi + 12 * octave + 7];
+  const intervals = def.intervals;
+  const noteCount = density < 0.35 ? 3 : density < 0.6 ? 4 : Math.min(intervals.length, 5);
+  const rawNotes = [];
+  for (let i = 0; i < noteCount; i++) {
+    const interval = intervals[i];
+    if (interval === void 0) continue;
+    rawNotes.push(rootMidi + interval + 12 * octave);
+  }
+  if (!prevVoicing || prevVoicing.length === 0) return rawNotes;
+  const voiced = [];
+  for (const targetPitch of rawNotes) {
+    const pc = targetPitch % 12;
+    let bestPitch = targetPitch;
+    let bestDist = 127;
+    for (const prevPitch of prevVoicing) {
+      const candidates = [pc + Math.floor(prevPitch / 12) * 12, pc + (Math.floor(prevPitch / 12) - 1) * 12, pc + (Math.floor(prevPitch / 12) + 1) * 12];
+      for (const candidate of candidates) {
+        if (candidate < 36 || candidate > 96) continue;
+        const dist = Math.abs(candidate - prevPitch);
+        if (dist < bestDist) {
+          bestDist = dist;
+          bestPitch = candidate;
+        }
+      }
+    }
+    voiced.push(bestPitch);
+  }
+  return voiced.sort((a, b) => a - b);
+}
+function getHarmonicRhythm(sectionType, energy, barIndex, seed) {
+  if (sectionType === "intro" || sectionType === "outro" || sectionType === "break") {
+    return energy < 0.3 ? 2 : 1;
+  }
+  if (sectionType === "chorus" || sectionType === "drop") {
+    if (energy > 0.8 && deterministicUnit(`${seed}:harmrhythm-${barIndex}`) < 0.3) {
+      return 0.5;
+    }
+    return 1;
+  }
+  if (sectionType === "build") {
+    const phase = barIndex / 8;
+    return phase > 0.6 ? 0.5 : 1;
+  }
+  return 1;
+}
+function applyModalInterchange(quality, rn, isMinor, tension, seed) {
+  if (tension < 0.5) return quality;
+  if (deterministicUnit(`${seed}:modal`) > tension * 0.4) return quality;
+  if (!isMinor && (rn === "IV" || rn === "iv")) {
+    return deterministicPick(`${seed}:modal-q`, ["min", "m7"]);
+  }
+  if (!isMinor && rn === "I") {
+    return deterministicPick(`${seed}:modal-I`, ["maj7", "add9"]);
+  }
+  if (isMinor && (rn === "VII" || rn === "III")) {
+    return deterministicPick(`${seed}:modal-VII`, ["maj7", "add9"]);
+  }
+  return quality;
+}
+function selectProgression(genre, sectionType, seed) {
+  const genreProgs = GENRE_PROGRESSIONS[genre];
+  const sectionProgs = genreProgs?.[sectionType] ?? genreProgs?.verse ?? GENRE_PROGRESSIONS.lofi?.verse;
+  if (!sectionProgs || sectionProgs.length === 0) {
+    return { numerals: ["I", "V", "vi", "IV"], qualities: [null, null, null, null], weight: 1 };
+  }
+  const totalWeight = sectionProgs.reduce((sum, p) => sum + p.weight, 0);
+  let roll = deterministicUnit(`${seed}:prog-select`) * totalWeight;
+  for (const prog of sectionProgs) {
+    roll -= prog.weight;
+    if (roll <= 0) return prog;
+  }
+  return sectionProgs[0];
+}
+function buildProgressionForSection(sectionType, sectionLen, tonic, isMinor, energy, genre, seed) {
+  const template = selectProgression(genre, sectionType, seed);
+  const steps = [];
+  let prevVoicing = null;
+  const density = energy > 0.7 ? 0.8 : energy > 0.4 ? 0.6 : 0.4;
+  for (let bar = 0; bar < sectionLen; bar++) {
+    const harmonicRhythm = getHarmonicRhythm(sectionType, energy, bar, `${seed}:hr`);
+    const progressionIndex = Math.floor(bar * harmonicRhythm) % template.numerals.length;
+    const rn = template.numerals[progressionIndex % template.numerals.length] ?? "I";
+    const specifiedQuality = template.qualities[progressionIndex % template.qualities.length];
+    const { rootMidi, quality: baseQuality } = buildChordForRoman(rn, tonic);
+    let quality = specifiedQuality ?? baseQuality;
+    quality = applyModalInterchange(quality, rn, isMinor, energy * 0.6, `${seed}:modal-${bar}`);
+    const def = CHORD_QUALITIES[quality];
+    const chordTension = def?.tension ?? 0.3;
+    const chordNotes = voiceChordWithLeading(rootMidi % 12, quality, 3, density, prevVoicing);
+    prevVoicing = chordNotes;
+    steps.push({
+      bar,
+      chord: rn,
+      rootMidi: rootMidi % 12 + 48,
+      quality,
+      chordNotes,
+      tension: chordTension
+    });
+  }
+  return steps;
+}
+function parseKeyInfo(keyStr) {
+  const NOTE_MAP = {
+    "C": 60,
+    "C#": 61,
+    "Db": 61,
+    "D": 62,
+    "D#": 63,
+    "Eb": 63,
+    "E": 64,
+    "F": 65,
+    "F#": 66,
+    "Gb": 66,
+    "G": 67,
+    "G#": 68,
+    "Ab": 68,
+    "A": 69,
+    "A#": 70,
+    "Bb": 70,
+    "B": 71
+  };
+  const name = keyStr.trim();
+  const isMinor = /minor|min$/i.test(name);
+  const rootName = name.replace(/\s+(minor|min|major|maj).*/i, "").trim();
+  const tonic = NOTE_MAP[rootName] ?? 60;
+  return { tonic, isMinor };
+}
+class HarmonyBrain {
+  /**
+   * HarmonyBrain consumes SongDNA, SongStructurePlan, and HookSet.
+   * Generates harmonic progressions, tension/release profiles, borrowed chords/modal interchange,
+   * chord inversions, and voice leading.
+   *
+   * CRITICAL: HarmonyBrain NEVER generates melody notes.
+   */
+  generateHarmonyPlan(dna, structure, hooks) {
+    const { tonic, isMinor } = parseKeyInfo(dna.key);
+    const seed = `harmonybrain-${dna.seed}`;
+    const sectionHarmonies = [];
+    const voiceLeadingSummary = [];
+    let modalInterchangeCount = 0;
+    let totalTensionSum = 0;
+    let totalBarCount = 0;
+    let previousChordNotes = null;
+    let globalBarCounter = 1;
+    for (const sec of structure.sections) {
+      const energyNorm = sec.energyTarget / 100;
+      const progression = buildProgressionForSection(
+        sec.type,
+        sec.lengthBars,
+        tonic,
+        isMinor,
+        energyNorm,
+        dna.genre,
+        `${seed}:${sec.id}`
+      );
+      const romanNumerals = progression.map((p) => p.chord);
+      const borrowedChordsUsed = [];
+      const tensionProfile = [];
+      const releasePoints = [];
+      const inversionsUsed = [];
+      progression.forEach((step, idx) => {
+        const barNumber = sec.startBar + idx;
+        if (step.chord.startsWith("b") || step.chord === "iv" || step.chord.includes("#")) {
+          borrowedChordsUsed.push(step.chord);
+          modalInterchangeCount++;
+        }
+        const phase = sec.lengthBars > 1 ? idx / (sec.lengthBars - 1) : 0.5;
+        let tension = step.tension;
+        if (sec.role === "build_up") {
+          tension = Math.min(1, tension * 0.7 + phase * 0.4);
+        } else if (sec.isClimax) {
+          tension = Math.min(1, 0.6 + 0.3 * Math.sin(phase * Math.PI));
+        }
+        tensionProfile.push(Number(tension.toFixed(2)));
+        totalTensionSum += tension;
+        totalBarCount++;
+        if (step.chord === "I" || step.chord === "i" || idx === sec.lengthBars - 1 && tension < 0.4) {
+          releasePoints.push(barNumber);
+        }
+        let inv = 0;
+        if (idx % 2 === 1 && energyNorm > 0.4) inv = 1;
+        if (sec.isClimax && idx % 4 === 3) inv = 2;
+        inversionsUsed.push(inv);
+        if (previousChordNotes && previousChordNotes.length > 0) {
+          const distances = step.chordNotes.map((note, nIdx) => {
+            const prevNote = previousChordNotes[nIdx % previousChordNotes.length];
+            return Math.abs(note - prevNote);
+          });
+          const avgDist = distances.reduce((a, b) => a + b, 0) / (distances.length || 1);
+          voiceLeadingSummary.push({
+            fromBar: globalBarCounter - 1,
+            toBar: globalBarCounter,
+            voiceDistances: distances,
+            averageDistance: Number(avgDist.toFixed(2))
+          });
+        }
+        previousChordNotes = step.chordNotes;
+        globalBarCounter++;
+      });
+      sectionHarmonies.push({
+        sectionId: sec.id,
+        sectionName: sec.name,
+        chords: progression,
+        romanNumerals,
+        borrowedChordsUsed: [...new Set(borrowedChordsUsed)],
+        tensionProfile,
+        releasePoints,
+        inversionsUsed
+      });
+    }
+    const fullHarmonicPlans = sectionHarmonies.map((sh) => {
+      const densityMap = { Sparse: "sparse", Medium: "medium", Dense: "dense" };
+      const sec = structure.sections.find((s) => s.id === sh.sectionId);
+      const densityKey = sec?.densityTarget ?? "Medium";
+      return {
+        sectionId: sh.sectionId,
+        progression: {
+          romanNumerals: sh.romanNumerals,
+          chords: sh.chords,
+          key: dna.key,
+          tonic,
+          isMinor
+        },
+        voicingDensity: densityMap[densityKey],
+        tensionArc: sh.tensionProfile
+      };
+    });
+    const avgTension = totalBarCount > 0 ? Number((totalTensionSum / totalBarCount).toFixed(2)) : 0.5;
+    return {
+      key: dna.key,
+      tonic,
+      isMinor,
+      sections: sectionHarmonies,
+      fullHarmonicPlans,
+      voiceLeadingSummary,
+      modalInterchangeCount,
+      averageTension: avgTension
+    };
+  }
+}
+function normalizeGenre(genre) {
+  return (genre ?? "").toLowerCase();
+}
+function isChillElectronicGenre(genre, mood) {
+  const g = normalizeGenre(genre);
+  const m = "".toLowerCase();
+  if (m === "energetic") return false;
+  return /lofi|ambient|chill/.test(g) || m === "chill";
+}
+class RhythmBrain {
+  /**
+   * RhythmBrain determines all groove characteristics for a song:
+   * - drum patterns (kick, snare, hihat, openhat, ghost notes)
+   * - syncopation (off-beat emphasis)
+   * - swing (microtiming offsets)
+   * - subdivision (8th, 16th, triplet)
+   * - accents (16th-note velocity profiles)
+   * - rhythmic motifs (reusable rhythmic patterns)
+   *
+   * Ensures rhythm evolves between sections (e.g. Verse vs Chorus) while preserving identity.
+   */
+  generateRhythmPlan(dna, structure, hooks) {
+    const seed = `rhythmbrain-${dna.seed}`;
+    const { globalSwing, globalSubdivision } = this.determineGlobalGroove(dna.genre);
+    const coreMotif = hooks.mainHook.rhythm.length > 0 ? hooks.mainHook.rhythm : [1, 1, 0.5, 0.5, 1];
+    const commonAccents = [1, 0.6, 0.85, 0.55, 0.95, 0.6, 0.8, 0.5, 0.9, 0.6, 0.8, 0.55, 0.9, 0.6, 0.8, 0.5];
+    const rhythmIdentity = {
+      coreMotif,
+      commonAccents
+    };
+    const sectionGrooves = structure.sections.map((sec) => {
+      return this.planSectionGroove(sec, dna.genre, globalSwing, globalSubdivision, rhythmIdentity, `${seed}:${sec.id}`);
+    });
+    return {
+      genre: dna.genre,
+      tempo: dna.tempo,
+      globalSubdivision,
+      globalSwing,
+      sectionGrooves,
+      rhythmIdentity
+    };
+  }
+  determineGlobalGroove(genre) {
+    const g = genre.toLowerCase();
+    if (g.includes("lofi") || g.includes("lo-fi")) {
+      return { globalSwing: 0.08, globalSubdivision: "16th" };
+    }
+    if (g.includes("jazz")) {
+      return { globalSwing: 0.16, globalSubdivision: "triplet" };
+    }
+    if (g.includes("hiphop") || g.includes("hip hop") || g.includes("trap")) {
+      return { globalSwing: 0.06, globalSubdivision: "16th" };
+    }
+    if (g.includes("rock")) {
+      return { globalSwing: 0.02, globalSubdivision: "8th" };
+    }
+    if (g.includes("cinematic") || g.includes("ambient")) {
+      return { globalSwing: 0, globalSubdivision: "8th" };
+    }
+    return { globalSwing: 0, globalSubdivision: "16th" };
+  }
+  planSectionGroove(sec, genre, baseSwing, baseSubdivision, identity, token) {
+    const energyNorm = sec.energyTarget / 100;
+    const type = sec.type;
+    const chill = isChillElectronicGenre(genre);
+    let drumPattern;
+    let syncopation = 0.4;
+    let evolution = "";
+    let subdivision = baseSubdivision;
+    if (type === "verse") {
+      drumPattern = {
+        kickHits: [0, 6, 10],
+        snareHits: [4, 12],
+        hihatPositions: [0, 4, 8, 12],
+        openhatPositions: [14],
+        ghostNotePositions: chill ? [7] : [3, 7]
+      };
+      syncopation = 0.35;
+      evolution = "Verse groove: Laid-back sparse 8th-note hi-hats with syncopated kick foundation";
+    } else if (type === "pre_chorus" || type === "build") {
+      drumPattern = chill ? {
+        kickHits: [0, 6, 10],
+        snareHits: [4, 12],
+        hihatPositions: [0, 4, 8, 12],
+        openhatPositions: [14],
+        ghostNotePositions: [7]
+      } : {
+        kickHits: [0, 4, 8, 12],
+        snareHits: [4, 12],
+        hihatPositions: [0, 2, 4, 6, 8, 10, 12, 14],
+        openhatPositions: [6, 14],
+        ghostNotePositions: [3, 7, 11, 15]
+      };
+      syncopation = chill ? 0.4 : 0.55;
+      evolution = chill ? "Pre-Chorus groove: Keep the bed, lift velocity — do not flood 16th hats" : "Pre-Chorus / Build groove: Accelerated 16th-note hi-hats building tension toward chorus";
+      if (!chill) subdivision = "16th";
+    } else if (type === "chorus" || type === "drop") {
+      drumPattern = chill ? {
+        kickHits: [0, 6, 10],
+        snareHits: [4, 12],
+        hihatPositions: [0, 4, 8, 12],
+        openhatPositions: [14],
+        ghostNotePositions: [7]
+      } : {
+        kickHits: [0, 4, 8, 12, 14],
+        snareHits: [4, 12],
+        hihatPositions: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
+        openhatPositions: [2, 6, 10, 14],
+        ghostNotePositions: [3, 7, 11, 15]
+      };
+      syncopation = chill ? 0.42 : 0.75;
+      evolution = chill ? "Chorus groove: Same kick/snare grid, slightly fuller hats — supporting, not dominating" : "Chorus / Drop groove: Driving full-energy 16th-note groove with open hi-hat accents";
+      if (!chill) subdivision = "16th";
+    } else if (type === "bridge" || type === "break") {
+      drumPattern = {
+        kickHits: [0, 10],
+        snareHits: [8],
+        hihatPositions: [0, 8],
+        openhatPositions: [12],
+        ghostNotePositions: [5]
+      };
+      syncopation = 0.45;
+      evolution = "Bridge / Breakdown groove: Half-time breakdown providing contrast before final climax";
+    } else {
+      drumPattern = {
+        kickHits: [0, 8],
+        snareHits: [4, 12],
+        hihatPositions: [0, 4, 8, 12],
+        openhatPositions: [14],
+        ghostNotePositions: [7]
+      };
+      syncopation = 0.3;
+      evolution = `${sec.name} groove: Atmospheric intro/outro pulse`;
+    }
+    const swing = Number((baseSwing + (sec.isClimax ? 0.02 : 0)).toFixed(2));
+    const accents = identity.commonAccents.map((acc, i) => {
+      const isStrong = i % 4 === 0;
+      const mult = isStrong ? 1 : energyNorm * 0.4 + 0.6;
+      return Number(Math.min(1, Math.max(0.1, acc * mult)).toFixed(2));
+    });
+    const rhythmicMotif = identity.coreMotif.map((dur) => {
+      if (type === "chorus" && dur > 1) return dur * 0.5;
+      return dur;
+    });
+    return {
+      sectionId: sec.id,
+      sectionName: sec.name,
+      sectionType: sec.type,
+      drumPattern,
+      syncopation,
+      swing,
+      subdivision,
+      accents,
+      rhythmicMotif,
+      evolution
+    };
+  }
+}
+const STANDARD_PALETTE = [
+  "Kick",
+  "Drums",
+  "Bass",
+  "Pad",
+  "Lead Vocal",
+  "Piano",
+  "Strings",
+  "Guitar",
+  "FX",
+  "Wide Pads"
+];
+class ArrangementBrain {
+  /**
+   * ArrangementBrain determines instrument entrances, exits, layering, octave doubling,
+   * active vs muted instruments per section to MAXIMIZE CONTRAST and create emotional impact.
+   *
+   * Replaces constant full-instrumentation with dynamic section orchestration:
+   * - Verse: Kick, Bass, Pad, Lead Vocal
+   * - Pre-Chorus: + Piano
+   * - Chorus: + Strings, Guitar, FX, Wide Pads (with Octave Doubling)
+   * - Verse 2: Dropped contrast back to sparse instrumentation
+   * - Bridge: Drums removed completely
+   * - Final Chorus: EVERYTHING returns (Full layering & maximum contrast)
+   */
+  generateArrangementTimeline(dna, structure) {
+    const rawPalette = dna.instrumentPalette ?? [];
+    const allInstruments = rawPalette.length > 0 ? rawPalette.map((inst) => typeof inst === "string" ? inst : String(inst.name || inst.id || "Instrument")) : STANDARD_PALETTE;
+    const sectionArrangements = [];
+    let previousActive = [];
+    structure.sections.forEach((sec, idx) => {
+      const active = this.determineActiveInstrumentsForSection(sec, idx, structure.sections.length, allInstruments);
+      const muted = allInstruments.filter((inst) => !active.includes(inst));
+      const entrances = active.filter((inst) => !previousActive.includes(inst));
+      const exits = previousActive.filter((inst) => !active.includes(inst));
+      const layering = this.determineLayeringInstruments(sec, active);
+      const octaveDoubling = this.determineOctaveDoubling(sec, active);
+      const changeCount = entrances.length + exits.length;
+      const contrastScore = previousActive.length > 0 ? Number((changeCount / (allInstruments.length || 1)).toFixed(2)) : 0.5;
+      sectionArrangements.push({
+        sectionId: sec.id,
+        sectionName: sec.name,
+        sectionType: sec.type,
+        activeInstruments: active,
+        mutedInstruments: muted,
+        entrances,
+        exits,
+        layering,
+        octaveDoubling,
+        contrastScore
+      });
+      previousActive = active;
+    });
+    return {
+      songId: dna.id,
+      totalSections: structure.sections.length,
+      sectionArrangements,
+      allInstruments,
+      maxContrast: true
+    };
+  }
+  determineActiveInstrumentsForSection(sec, index, totalSections, palette) {
+    const type = sec.type;
+    if (type === "intro") {
+      return palette.filter((p) => p.toLowerCase().includes("pad") || p.toLowerCase().includes("vocal") || p.toLowerCase().includes("piano"));
+    }
+    if (type === "verse") {
+      return palette.filter(
+        (p) => p.toLowerCase().includes("kick") || p.toLowerCase().includes("drum") || p.toLowerCase().includes("bass") || p.toLowerCase().includes("pad") || p.toLowerCase().includes("vocal")
+      );
+    }
+    if (type === "pre_chorus" || type === "build") {
+      return palette.filter(
+        (p) => p.toLowerCase().includes("kick") || p.toLowerCase().includes("drum") || p.toLowerCase().includes("bass") || p.toLowerCase().includes("pad") || p.toLowerCase().includes("vocal") || p.toLowerCase().includes("piano")
+      );
+    }
+    if (type === "chorus" || type === "drop") {
+      return [...palette];
+    }
+    if (type === "bridge" || type === "break") {
+      return palette.filter(
+        (p) => !p.toLowerCase().includes("kick") && !p.toLowerCase().includes("drum") && !p.toLowerCase().includes("perc")
+      );
+    }
+    if (type === "outro") {
+      return palette.filter((p) => p.toLowerCase().includes("pad") || p.toLowerCase().includes("piano"));
+    }
+    return palette.slice(0, Math.max(2, Math.floor(palette.length * 0.6)));
+  }
+  determineLayeringInstruments(sec, active) {
+    if (sec.type === "chorus" || sec.type === "drop" || sec.isClimax) {
+      return active.filter(
+        (inst) => inst.toLowerCase().includes("strings") || inst.toLowerCase().includes("guitar") || inst.toLowerCase().includes("wide") || inst.toLowerCase().includes("fx") || inst.toLowerCase().includes("piano")
+      );
+    }
+    if (sec.type === "pre_chorus") {
+      return active.filter((inst) => inst.toLowerCase().includes("piano"));
+    }
+    return [];
+  }
+  determineOctaveDoubling(sec, active) {
+    if (sec.isClimax || sec.type === "chorus" && sec.energyTarget > 80) {
+      return active.filter(
+        (inst) => inst.toLowerCase().includes("vocal") || inst.toLowerCase().includes("lead") || inst.toLowerCase().includes("bass") || inst.toLowerCase().includes("strings")
+      );
+    }
+    return [];
+  }
+}
+class MotifEngine {
+  /**
+   * Transposes all pitches in a phrase by N semitones.
+   */
+  transpose(notes, semitones) {
+    return notes.map((n) => ({
+      ...n,
+      pitch: Math.min(127, Math.max(0, n.pitch + semitones))
+    }));
+  }
+  /**
+   * Inverts pitch intervals around an axis pitch.
+   */
+  invert(notes, axisPitch) {
+    if (notes.length === 0) return [];
+    const axis = axisPitch ?? notes[0]?.pitch ?? 60;
+    return notes.map((n) => ({
+      ...n,
+      pitch: Math.min(127, Math.max(0, axis - (n.pitch - axis)))
+    }));
+  }
+  /**
+   * Reverses note sequence and rhythmic order in time (Retrograde).
+   */
+  retrograde(notes) {
+    if (notes.length === 0) return [];
+    const reversedPitches = [...notes.map((n) => n.pitch)].reverse();
+    return notes.map((n, i) => ({
+      ...n,
+      pitch: reversedPitches[i] ?? n.pitch
+    }));
+  }
+  /**
+   * Applies rhythmic variation (augment, diminish, syncopate).
+   */
+  rhythmicVariation(notes, factor = 1.5) {
+    let currentBeat = notes[0]?.startBeat ?? 0;
+    return notes.map((n) => {
+      const newDur = Math.max(0.15, Number((n.duration * factor).toFixed(2)));
+      const start = Number(currentBeat.toFixed(2));
+      currentBeat += newDur;
+      return {
+        ...n,
+        startBeat: start,
+        duration: newDur
+      };
+    });
+  }
+  /**
+   * Adds ornamentation / passing notes between pitch steps.
+   */
+  ornamentation(notes, seed = "ornament") {
+    const ornamented = [];
+    for (let i = 0; i < notes.length; i++) {
+      const note = notes[i];
+      ornamented.push(note);
+      if (i < notes.length - 1 && deterministicUnit(`${seed}:orn-${i}`) < 0.3) {
+        const nextNote = notes[i + 1];
+        const midPitch = Math.round((note.pitch + nextNote.pitch) / 2);
+        const midBeat = Number((note.startBeat + note.duration * 0.5).toFixed(2));
+        ornamented.push({
+          pitch: midPitch,
+          startBeat: midBeat,
+          duration: Number((note.duration * 0.4).toFixed(2)),
+          velocity: Math.max(0.2, note.velocity * 0.7)
+        });
+      }
+    }
+    return processedSort(ornamented);
+  }
+  /**
+   * Shifts pitches by full octaves (Octave Displacement).
+   */
+  octaveDisplacement(notes, octaves = 1) {
+    return notes.map((n) => ({
+      ...n,
+      pitch: Math.min(127, Math.max(0, n.pitch + octaves * 12))
+    }));
+  }
+  /**
+   * Applies a specific transformation type to a Hook object.
+   */
+  transformHook(hook, transformation, options = {}) {
+    let newMelody = [...hook.melody];
+    let newIntervals = [...hook.intervalPattern];
+    let newRhythm = [...hook.rhythm];
+    switch (transformation) {
+      case "transpose": {
+        const semi = options.semitones ?? 2;
+        newMelody = this.transpose(newMelody, semi);
+        break;
+      }
+      case "invert": {
+        newMelody = this.invert(newMelody, options.axisPitch);
+        newIntervals = newIntervals.map((i) => -i);
+        break;
+      }
+      case "retrograde": {
+        newMelody = this.retrograde(newMelody);
+        newIntervals = [...newIntervals].reverse();
+        newRhythm = [...newRhythm].reverse();
+        break;
+      }
+      case "rhythmic_variation": {
+        const factor = options.rhythmFactor ?? 1.25;
+        newMelody = this.rhythmicVariation(newMelody, factor);
+        newRhythm = newRhythm.map((r) => Number((r * factor).toFixed(2)));
+        break;
+      }
+      case "ornamentation": {
+        const seedStr = String(options.seed ?? "orn");
+        newMelody = this.ornamentation(newMelody, seedStr);
+        break;
+      }
+      case "octave_displacement": {
+        const oct = options.octaves ?? 1;
+        newMelody = this.octaveDisplacement(newMelody, oct);
+        break;
+      }
+    }
+    return {
+      id: `${hook.id}_${transformation}`,
+      melody: newMelody,
+      contour: hook.contour,
+      rhythm: newRhythm,
+      intervalPattern: newIntervals
+    };
+  }
+  /**
+   * Plans thematic motif assignments across all sections:
+   * Target structure: A -> A -> B -> A' (instead of A -> C -> D -> F)
+   */
+  buildMotifStructurePlan(structure, hooks) {
+    const assignments = [];
+    const mainId = hooks.mainHook.id;
+    const subId = hooks.supportingHook.id;
+    const counterId = hooks.counterMelody.id;
+    let verseCount = 0;
+    let chorusCount = 0;
+    structure.sections.forEach((sec) => {
+      let baseHookId = mainId;
+      let transformation = void 0;
+      let label = "A";
+      if (sec.type === "verse") {
+        verseCount++;
+        if (verseCount === 1) {
+          baseHookId = mainId;
+          label = "A";
+        } else if (verseCount === 2) {
+          baseHookId = mainId;
+          transformation = "ornamentation";
+          label = "A'";
+        } else {
+          baseHookId = subId;
+          label = "B";
+        }
+      } else if (sec.type === "chorus" || sec.type === "drop") {
+        chorusCount++;
+        if (chorusCount === 1) {
+          baseHookId = mainId;
+          label = "A";
+        } else if (sec.isClimax) {
+          baseHookId = mainId;
+          transformation = "octave_displacement";
+          label = "A''";
+        } else {
+          baseHookId = mainId;
+          transformation = "rhythmic_variation";
+          label = "A'";
+        }
+      } else if (sec.type === "bridge" || sec.type === "break") {
+        baseHookId = counterId;
+        transformation = "invert";
+        label = "B";
+      } else {
+        baseHookId = mainId;
+        transformation = "transpose";
+        label = "A'";
+      }
+      const assignment = {
+        sectionId: sec.id,
+        sectionName: sec.name,
+        sectionType: sec.type,
+        baseHookId,
+        motifLabel: label
+      };
+      if (transformation !== void 0) {
+        assignment.transformation = transformation;
+      }
+      assignments.push(assignment);
+    });
+    const sequenceLabel = assignments.map((a) => a.motifLabel).join(" - ");
+    return {
+      assignments,
+      motifSequenceLabel: sequenceLabel
+    };
+  }
+}
+function processedSort(notes) {
+  return notes.sort((a, b) => a.startBeat - b.startBeat);
+}
+class ProductionBrain {
+  /**
+   * ProductionBrain plans all production transitions based on SongStructure:
+   * - risers
+   * - reverse crashes
+   * - drum fills
+   * - filter sweeps & volume automation
+   * - impacts
+   * - silence before drops
+   * - cymbal swells
+   *
+   * Planned directly from SongStructurePlan boundaries rather than randomly inserted.
+   */
+  generateProductionPlan(structure, dna) {
+    const songId = structure.songId;
+    const transitions = [];
+    let hasSilenceBeforeDrop = false;
+    let totalElementsCount = 0;
+    for (const transPlan of structure.transitions) {
+      const fromSec = structure.sections.find((s) => s.id === transPlan.fromSectionId);
+      const toSec = structure.sections.find((s) => s.id === transPlan.toSectionId);
+      if (!fromSec || !toSec) continue;
+      const boundaryBar = toSec.startBar;
+      const elements = [];
+      if (toSec.type === "chorus" || toSec.type === "drop" || toSec.isClimax) {
+        hasSilenceBeforeDrop = true;
+        elements.push({
+          id: `silence-${boundaryBar}`,
+          type: "silence_before_drop",
+          startBar: boundaryBar - 1,
+          durationBars: 0.5,
+          silenceBeats: toSec.isClimax ? 2 : 1
+        });
+        elements.push({
+          id: `riser-${boundaryBar}`,
+          type: "riser",
+          startBar: Math.max(1, boundaryBar - 2),
+          durationBars: 2,
+          notes: this.createRiserNotes(boundaryBar - 2, 2)
+        });
+        elements.push({
+          id: `rev-crash-${boundaryBar}`,
+          type: "reverse_crash",
+          startBar: boundaryBar - 1,
+          durationBars: 1,
+          notes: [
+            { pitch: 49, startBeat: (boundaryBar - 1) * 4 + 3, duration: 1, velocity: 0.95 }
+          ]
+        });
+        elements.push({
+          id: `filter-sweep-${boundaryBar}`,
+          type: "filter_sweep",
+          startBar: Math.max(1, boundaryBar - 2),
+          durationBars: 2,
+          automation: {
+            targetParam: "filterCutoff",
+            startVal: 0.15,
+            endVal: 1,
+            curve: "exponential"
+          }
+        });
+        elements.push({
+          id: `impact-${boundaryBar}`,
+          type: "impact",
+          startBar: boundaryBar,
+          durationBars: 2,
+          notes: [
+            { pitch: 36, startBeat: (boundaryBar - 1) * 4, duration: 2, velocity: 1 },
+            { pitch: 49, startBeat: (boundaryBar - 1) * 4, duration: 3, velocity: 1 },
+            { pitch: 57, startBeat: (boundaryBar - 1) * 4 + 0.02, duration: 2.5, velocity: 0.9 }
+          ]
+        });
+      } else if (toSec.type === "pre_chorus" || toSec.type === "build") {
+        elements.push({
+          id: `swell-${boundaryBar}`,
+          type: "cymbal_swell",
+          startBar: boundaryBar - 1,
+          durationBars: 1,
+          notes: [
+            { pitch: 51, startBeat: (boundaryBar - 1) * 4 + 2, duration: 2, velocity: 0.75 }
+          ]
+        });
+        elements.push({
+          id: `fill-${boundaryBar}`,
+          type: "fill",
+          startBar: boundaryBar - 1,
+          durationBars: 1,
+          notes: this.createTomFillNotes(boundaryBar - 1)
+        });
+        elements.push({
+          id: `filter-sweep-${boundaryBar}`,
+          type: "filter_sweep",
+          startBar: boundaryBar - 1,
+          durationBars: 1,
+          automation: {
+            targetParam: "filterCutoff",
+            startVal: 0.3,
+            endVal: 0.85,
+            curve: "linear"
+          }
+        });
+      } else if (toSec.type === "bridge" || toSec.type === "break") {
+        elements.push({
+          id: `rev-crash-${boundaryBar}`,
+          type: "reverse_crash",
+          startBar: boundaryBar - 1,
+          durationBars: 1
+        });
+        elements.push({
+          id: `impact-soft-${boundaryBar}`,
+          type: "impact",
+          startBar: boundaryBar,
+          durationBars: 2,
+          notes: [
+            { pitch: 36, startBeat: (boundaryBar - 1) * 4, duration: 1.5, velocity: 0.6 }
+          ]
+        });
+        elements.push({
+          id: `filter-down-${boundaryBar}`,
+          type: "automation",
+          startBar: boundaryBar - 1,
+          durationBars: 1,
+          automation: {
+            targetParam: "filterCutoff",
+            startVal: 0.9,
+            endVal: 0.3,
+            curve: "logarithmic"
+          }
+        });
+      } else {
+        elements.push({
+          id: `fill-std-${boundaryBar}`,
+          type: "fill",
+          startBar: boundaryBar - 1,
+          durationBars: 1,
+          notes: this.createTomFillNotes(boundaryBar - 1)
+        });
+      }
+      totalElementsCount += elements.length;
+      transitions.push({
+        id: transPlan.id,
+        fromSectionId: transPlan.fromSectionId,
+        toSectionId: transPlan.toSectionId,
+        boundaryBar,
+        transitionType: transPlan.type,
+        elements
+      });
+    }
+    return {
+      songId,
+      transitions,
+      totalElementsCount,
+      hasSilenceBeforeDrop
+    };
+  }
+  createRiserNotes(startBar, durationBars) {
+    const notes = [];
+    const totalHits = durationBars * 8;
+    const startBeat = (startBar - 1) * 4;
+    for (let i = 0; i < totalHits; i++) {
+      const phase = i / totalHits;
+      const beat = startBeat + i * 0.5;
+      notes.push({
+        pitch: 38,
+        startBeat: Number(beat.toFixed(2)),
+        duration: 0.15,
+        velocity: Number((0.3 + phase * 0.65).toFixed(2))
+      });
+    }
+    return notes;
+  }
+  createTomFillNotes(startBar) {
+    const notes = [];
+    const startBeat = (startBar - 1) * 4 + 2;
+    const toms = [47, 45, 43, 41];
+    for (let i = 0; i < toms.length; i++) {
+      notes.push({
+        pitch: toms[i],
+        startBeat: startBeat + i * 0.5,
+        duration: 0.3,
+        velocity: 0.7 + i * 0.05
+      });
+    }
+    return notes;
+  }
+}
+const SECTION_PROTOTYPES = {
+  intro: { energy: 0.2, density: 0.25, intensity: 0.15, tension: 0.1, minBars: 4, maxBars: 8, role: "build_up" },
+  verse: { energy: 0.48, density: 0.5, intensity: 0.45, tension: 0.3, minBars: 8, maxBars: 16, role: "build_up" },
+  pre_chorus: { energy: 0.68, density: 0.62, intensity: 0.72, tension: 0.72, minBars: 4, maxBars: 8, role: "transition" },
+  chorus: { energy: 0.92, density: 0.88, intensity: 0.92, tension: 0.45, minBars: 8, maxBars: 16, role: "climax" },
+  bridge: { energy: 0.5, density: 0.42, intensity: 0.55, tension: 0.6, minBars: 4, maxBars: 16, role: "cooldown" },
+  build: { energy: 0.72, density: 0.58, intensity: 0.82, tension: 0.88, minBars: 4, maxBars: 8, role: "build_up" },
+  break: { energy: 0.18, density: 0.18, intensity: 0.12, tension: 0.08, minBars: 2, maxBars: 8, role: "cooldown" },
+  drop: { energy: 0.98, density: 0.92, intensity: 0.98, tension: 0.25, minBars: 8, maxBars: 16, role: "release" },
+  interlude: { energy: 0.28, density: 0.22, intensity: 0.22, tension: 0.18, minBars: 4, maxBars: 8, role: "transition" },
+  outro: { energy: 0.18, density: 0.2, intensity: 0.12, tension: 0.08, minBars: 4, maxBars: 8, role: "cooldown" }
+};
+const GENRE_STRUCTURES = {
+  lofi: [
+    [
+      { type: "intro", barsMin: 4, barsMax: 8 },
+      { type: "verse", barsMin: 8, barsMax: 16 },
+      { type: "chorus", barsMin: 8, barsMax: 8 },
+      { type: "verse", barsMin: 8, barsMax: 16 },
+      { type: "chorus", barsMin: 8, barsMax: 8 },
+      { type: "bridge", barsMin: 4, barsMax: 8 },
+      { type: "chorus", barsMin: 8, barsMax: 12 },
+      { type: "outro", barsMin: 4, barsMax: 8 }
+    ],
+    [
+      { type: "intro", barsMin: 8, barsMax: 8 },
+      { type: "verse", barsMin: 16, barsMax: 16 },
+      { type: "chorus", barsMin: 8, barsMax: 8 },
+      { type: "interlude", barsMin: 4, barsMax: 4 },
+      { type: "verse", barsMin: 8, barsMax: 16 },
+      { type: "chorus", barsMin: 8, barsMax: 8 },
+      { type: "outro", barsMin: 8, barsMax: 8 }
+    ]
+  ],
+  hiphop: [
+    [
+      { type: "intro", barsMin: 4, barsMax: 8 },
+      { type: "verse", barsMin: 16, barsMax: 16 },
+      { type: "chorus", barsMin: 8, barsMax: 8 },
+      { type: "verse", barsMin: 16, barsMax: 16 },
+      { type: "chorus", barsMin: 8, barsMax: 8 },
+      { type: "bridge", barsMin: 8, barsMax: 8 },
+      { type: "chorus", barsMin: 8, barsMax: 8 },
+      { type: "outro", barsMin: 4, barsMax: 8 }
+    ]
+  ],
+  edm: [
+    [
+      { type: "intro", barsMin: 8, barsMax: 16 },
+      { type: "build", barsMin: 8, barsMax: 8 },
+      { type: "drop", barsMin: 16, barsMax: 16 },
+      { type: "break", barsMin: 8, barsMax: 8 },
+      { type: "build", barsMin: 8, barsMax: 8 },
+      { type: "drop", barsMin: 16, barsMax: 16 },
+      { type: "outro", barsMin: 8, barsMax: 8 }
+    ],
+    [
+      { type: "intro", barsMin: 8, barsMax: 8 },
+      { type: "verse", barsMin: 8, barsMax: 8 },
+      { type: "build", barsMin: 4, barsMax: 8 },
+      { type: "drop", barsMin: 16, barsMax: 16 },
+      { type: "break", barsMin: 4, barsMax: 8 },
+      { type: "build", barsMin: 4, barsMax: 8 },
+      { type: "drop", barsMin: 16, barsMax: 16 },
+      { type: "outro", barsMin: 4, barsMax: 8 }
+    ]
+  ],
+  cinematic: [
+    [
+      { type: "intro", barsMin: 8, barsMax: 16 },
+      { type: "verse", barsMin: 8, barsMax: 12 },
+      { type: "build", barsMin: 4, barsMax: 8 },
+      { type: "chorus", barsMin: 8, barsMax: 16 },
+      { type: "interlude", barsMin: 4, barsMax: 8 },
+      { type: "verse", barsMin: 8, barsMax: 12 },
+      { type: "build", barsMin: 4, barsMax: 8 },
+      { type: "chorus", barsMin: 12, barsMax: 16 },
+      { type: "outro", barsMin: 8, barsMax: 12 }
+    ]
+  ],
+  bollywood: [
+    [
+      { type: "intro", barsMin: 4, barsMax: 8 },
+      { type: "verse", barsMin: 8, barsMax: 12 },
+      { type: "pre_chorus", barsMin: 4, barsMax: 4 },
+      { type: "chorus", barsMin: 8, barsMax: 12 },
+      { type: "interlude", barsMin: 4, barsMax: 4 },
+      { type: "verse", barsMin: 8, barsMax: 12 },
+      { type: "pre_chorus", barsMin: 4, barsMax: 4 },
+      { type: "chorus", barsMin: 8, barsMax: 12 },
+      { type: "bridge", barsMin: 4, barsMax: 8 },
+      { type: "chorus", barsMin: 8, barsMax: 12 },
+      { type: "outro", barsMin: 4, barsMax: 4 }
+    ]
+  ],
+  jazz: [
+    [
+      { type: "intro", barsMin: 4, barsMax: 8 },
+      { type: "verse", barsMin: 8, barsMax: 16 },
+      { type: "chorus", barsMin: 8, barsMax: 16 },
+      { type: "verse", barsMin: 8, barsMax: 16 },
+      { type: "bridge", barsMin: 8, barsMax: 8 },
+      { type: "chorus", barsMin: 8, barsMax: 16 },
+      { type: "outro", barsMin: 4, barsMax: 8 }
+    ]
+  ],
+  ambient: [
+    [
+      { type: "intro", barsMin: 8, barsMax: 16 },
+      { type: "verse", barsMin: 16, barsMax: 16 },
+      { type: "interlude", barsMin: 8, barsMax: 8 },
+      { type: "chorus", barsMin: 16, barsMax: 16 },
+      { type: "break", barsMin: 8, barsMax: 8 },
+      { type: "verse", barsMin: 16, barsMax: 16 },
+      { type: "outro", barsMin: 8, barsMax: 16 }
+    ]
+  ],
+  rock: [
+    [
+      { type: "intro", barsMin: 4, barsMax: 8 },
+      { type: "verse", barsMin: 8, barsMax: 8 },
+      { type: "pre_chorus", barsMin: 4, barsMax: 4 },
+      { type: "chorus", barsMin: 8, barsMax: 8 },
+      { type: "verse", barsMin: 8, barsMax: 8 },
+      { type: "pre_chorus", barsMin: 4, barsMax: 4 },
+      { type: "chorus", barsMin: 8, barsMax: 8 },
+      { type: "bridge", barsMin: 8, barsMax: 8 },
+      { type: "chorus", barsMin: 8, barsMax: 12 },
+      { type: "outro", barsMin: 4, barsMax: 8 }
+    ]
+  ]
+};
+function getGenreStructure(genre, seed) {
+  const templates = GENRE_STRUCTURES[genre] ?? GENRE_STRUCTURES.lofi;
+  return deterministicPick(`${seed}:structure`, templates);
+}
+function parseKey(key) {
+  const NOTE_MAP = {
+    "C": 60,
+    "C#": 61,
+    "Db": 61,
+    "D": 62,
+    "D#": 63,
+    "Eb": 63,
+    "E": 64,
+    "F": 65,
+    "F#": 66,
+    "Gb": 66,
+    "G": 67,
+    "G#": 68,
+    "Ab": 68,
+    "A": 69,
+    "A#": 70,
+    "Bb": 70,
+    "B": 71
+  };
+  const keyName = key.trim();
+  const isMinor = /minor|min$/i.test(keyName);
+  const rootName = keyName.replace(/\s+(minor|min|major|maj).*/i, "").trim();
+  const tonic = NOTE_MAP[rootName] ?? 60;
+  const MAJOR_SCALE = [0, 2, 4, 5, 7, 9, 11];
+  const MINOR_SCALE = [0, 2, 3, 5, 7, 8, 10];
+  const scaleIntervals = isMinor ? MINOR_SCALE : MAJOR_SCALE;
+  const scale = scaleIntervals.map((i) => (tonic + i) % 12);
+  return { tonic, isMinor, scale };
+}
+const GENRE_INSTRUMENT_PALETTES = {
+  lofi: {
+    core: [
+      { type: "drums", name: "Drums", gm: 0, role: "rhythm", octave: 3, density: 1 },
+      { type: "bass", name: "Bass", gm: 33, role: "bass", octave: 2, density: 1 },
+      { type: "piano", name: "Electric Piano", gm: 4, role: "harmony", octave: 3, density: 0.55 },
+      { type: "pad", name: "Warm Pad", gm: 89, role: "texture", octave: 3, density: 0.7 }
+    ],
+    optional: [
+      { type: "melody", name: "Synth Lead", gm: 81, role: "melody", octave: 4, density: 0.45 },
+      { type: "guitar", name: "Nylon Guitar", gm: 24, role: "harmony", octave: 3, density: 0.5 },
+      { type: "strings", name: "Strings", gm: 49, role: "texture", octave: 3, density: 0.3 },
+      { type: "vibes", name: "Vibraphone", gm: 11, role: "melody", octave: 4, density: 0.4 },
+      { type: "fx", name: "Vinyl Crackle", gm: 100, role: "fx", octave: 4, density: 0.15 }
+    ]
+  },
+  hiphop: {
+    core: [
+      { type: "drums", name: "808 Kit", gm: 0, role: "rhythm", octave: 3, density: 1.2 },
+      { type: "bass", name: "808 Bass", gm: 39, role: "bass", octave: 1, density: 1 },
+      { type: "piano", name: "Piano", gm: 0, role: "harmony", octave: 3, density: 0.8 },
+      { type: "melody", name: "Flute Lead", gm: 73, role: "melody", octave: 4, density: 0.7 },
+      { type: "pad", name: "Dark Pad", gm: 91, role: "texture", octave: 3, density: 0.35 }
+    ],
+    optional: [
+      { type: "strings", name: "Strings", gm: 49, role: "texture", octave: 4, density: 0.4 },
+      { type: "bell", name: "Bell", gm: 14, role: "melody", octave: 5, density: 0.3 },
+      { type: "fx", name: "FX", gm: 100, role: "fx", octave: 4, density: 0.2 }
+    ]
+  },
+  edm: {
+    core: [
+      { type: "drums", name: "EDM Kit", gm: 0, role: "rhythm", octave: 3, density: 1.3 },
+      { type: "bass", name: "Synth Bass", gm: 39, role: "bass", octave: 1, density: 1 },
+      { type: "lead", name: "Supersaw Lead", gm: 81, role: "melody", octave: 5, density: 0.8 },
+      { type: "pad", name: "Supersaw Pad", gm: 91, role: "harmony", octave: 3, density: 0.7 },
+      { type: "pluck", name: "Pluck Synth", gm: 80, role: "harmony", octave: 4, density: 0.6 }
+    ],
+    optional: [
+      { type: "arp", name: "Arpeggio", gm: 81, role: "texture", octave: 4, density: 0.5 },
+      { type: "fx", name: "Risers/Impacts", gm: 100, role: "fx", octave: 4, density: 0.25 },
+      { type: "vocal", name: "Vocal Chops", gm: 54, role: "melody", octave: 4, density: 0.3 }
+    ]
+  },
+  cinematic: {
+    core: [
+      { type: "drums", name: "Orchestral Percussion", gm: 0, role: "rhythm", octave: 3, density: 0.8 },
+      { type: "bass", name: "Cello Bass", gm: 42, role: "bass", octave: 2, density: 1 },
+      { type: "strings", name: "String Ensemble", gm: 49, role: "harmony", octave: 3, density: 0.9 },
+      { type: "melody", name: "French Horn", gm: 60, role: "melody", octave: 3, density: 0.7 },
+      { type: "pad", name: "Choir", gm: 52, role: "texture", octave: 3, density: 0.5 }
+    ],
+    optional: [
+      { type: "piano", name: "Grand Piano", gm: 0, role: "harmony", octave: 4, density: 0.6 },
+      { type: "brass", name: "Brass Section", gm: 61, role: "texture", octave: 3, density: 0.5 },
+      { type: "woodwind", name: "Oboe", gm: 68, role: "melody", octave: 4, density: 0.4 },
+      { type: "fx", name: "Risers", gm: 100, role: "fx", octave: 4, density: 0.2 }
+    ]
+  },
+  bollywood: {
+    core: [
+      { type: "drums", name: "Tabla/Kit", gm: 0, role: "rhythm", octave: 3, density: 1 },
+      { type: "bass", name: "Bass", gm: 34, role: "bass", octave: 2, density: 1 },
+      { type: "harmonium", name: "Harmonium", gm: 24, role: "harmony", octave: 3, density: 0.9 },
+      { type: "melody", name: "Bansuri", gm: 74, role: "melody", octave: 4, density: 0.8 },
+      { type: "strings", name: "Strings", gm: 49, role: "texture", octave: 3, density: 0.6 }
+    ],
+    optional: [
+      { type: "sitar", name: "Sitar", gm: 104, role: "melody", octave: 4, density: 0.5 },
+      { type: "pad", name: "Tanpura Drone", gm: 89, role: "texture", octave: 2, density: 0.3 },
+      { type: "perc", name: "Dholak", gm: 116, role: "rhythm", octave: 3, density: 0.6 }
+    ]
+  },
+  jazz: {
+    core: [
+      { type: "drums", name: "Jazz Kit", gm: 0, role: "rhythm", octave: 3, density: 0.9 },
+      { type: "bass", name: "Upright Bass", gm: 32, role: "bass", octave: 2, density: 1 },
+      { type: "piano", name: "Jazz Piano", gm: 0, role: "harmony", octave: 3, density: 0.85 },
+      { type: "melody", name: "Tenor Sax", gm: 66, role: "melody", octave: 4, density: 0.7 }
+    ],
+    optional: [
+      { type: "trumpet", name: "Trumpet", gm: 56, role: "melody", octave: 4, density: 0.5 },
+      { type: "guitar", name: "Jazz Guitar", gm: 26, role: "harmony", octave: 3, density: 0.5 },
+      { type: "vibes", name: "Vibes", gm: 11, role: "texture", octave: 4, density: 0.4 }
+    ]
+  },
+  ambient: {
+    core: [
+      { type: "pad", name: "Evolving Pad", gm: 89, role: "texture", octave: 3, density: 0.5 },
+      { type: "bass", name: "Sub Bass", gm: 39, role: "bass", octave: 1, density: 0.6 },
+      { type: "melody", name: "Bell Lead", gm: 14, role: "melody", octave: 5, density: 0.35 },
+      { type: "texture2", name: "Atmosphere", gm: 99, role: "texture", octave: 3, density: 0.3 }
+    ],
+    optional: [
+      { type: "piano", name: "Soft Piano", gm: 0, role: "harmony", octave: 4, density: 0.4 },
+      { type: "strings", name: "Strings", gm: 49, role: "texture", octave: 3, density: 0.35 },
+      { type: "fx", name: "Granular FX", gm: 100, role: "fx", octave: 4, density: 0.2 }
+    ]
+  },
+  rock: {
+    core: [
+      { type: "drums", name: "Rock Kit", gm: 0, role: "rhythm", octave: 3, density: 1.2 },
+      { type: "bass", name: "Electric Bass", gm: 33, role: "bass", octave: 2, density: 1 },
+      { type: "guitar", name: "Distortion Guitar", gm: 29, role: "harmony", octave: 3, density: 0.9 },
+      { type: "melody", name: "Lead Guitar", gm: 29, role: "melody", octave: 4, density: 0.7 }
+    ],
+    optional: [
+      { type: "piano", name: "Piano", gm: 0, role: "harmony", octave: 3, density: 0.5 },
+      { type: "strings", name: "Strings", gm: 49, role: "texture", octave: 3, density: 0.4 },
+      { type: "organ", name: "Organ", gm: 16, role: "texture", octave: 3, density: 0.4 }
+    ]
+  }
+};
+function buildInstrumentRoles(genre, sections, seed) {
+  const palette = GENRE_INSTRUMENT_PALETTES[genre] ?? GENRE_INSTRUMENT_PALETTES.lofi;
+  const roles = [];
+  for (let i = 0; i < palette.core.length; i++) {
+    const inst = palette.core[i];
+    roles.push({
+      trackId: `track-${i}`,
+      name: inst.name,
+      type: inst.type,
+      gmProgram: inst.gm,
+      role: inst.role,
+      octave: inst.octave,
+      densityMultiplier: inst.density
+    });
+  }
+  const numOptional = genre === "lofi" || genre === "ambient" ? 0 : deterministicInt(`${seed}:opt-count`, 1, Math.min(3, palette.optional.length));
+  const optionalIndices = [];
+  for (let i = 0; i < numOptional; i++) {
+    const idx = deterministicInt(`${seed}:opt-${i}`, 0, palette.optional.length - 1);
+    if (!optionalIndices.includes(idx)) {
+      optionalIndices.push(idx);
+    }
+  }
+  for (const idx of optionalIndices) {
+    const inst = palette.optional[idx];
+    if (!inst) continue;
+    const trackIdx = roles.length;
+    roles.push({
+      trackId: `track-${trackIdx}`,
+      name: inst.name,
+      type: inst.type,
+      gmProgram: inst.gm,
+      role: inst.role,
+      octave: inst.octave,
+      densityMultiplier: inst.density
+    });
+  }
+  return roles;
+}
+function buildMotifs(intent) {
+  const motifs = [];
+  const numMotifs = deterministicInt(`${intent.seed}:num-motifs`, 2, 4);
+  const SINGABLE_INTERVALS = [-5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 7];
+  const RHYTHMIC_CELLS = [
+    [1, 1, 0.5, 0.5, 1],
+    [0.5, 0.5, 1, 1, 1],
+    [1, 0.5, 0.5, 2],
+    [2, 1, 0.5, 0.5],
+    [1, 1, 1, 1],
+    [0.5, 1, 0.5, 1, 1],
+    [1.5, 0.5, 1, 1],
+    [0.5, 0.5, 0.5, 0.5, 1, 1]
+  ];
+  for (let i = 0; i < numMotifs; i++) {
+    const cellIdx = deterministicInt(`${intent.seed}:cell-${i}`, 0, RHYTHMIC_CELLS.length - 1);
+    const rhythm = [...RHYTHMIC_CELLS[cellIdx] ?? [1, 1, 1, 1]];
+    const length = rhythm.length;
+    const intervals = [];
+    let cumulative = 0;
+    const maxRange = i === 0 ? 7 : 10;
+    for (let j = 0; j < length; j++) {
+      const step = deterministicPick(`${intent.seed}:motif-step-${i}-${j}`, SINGABLE_INTERVALS);
+      if (Math.abs(cumulative + step) <= maxRange) {
+        intervals.push(step);
+        cumulative += step;
+      } else {
+        const correction = cumulative > 0 ? -2 : 2;
+        intervals.push(correction);
+        cumulative += correction;
+      }
+    }
+    const contours = ["ascending", "descending", "arch", "wave", "jagged"];
+    const contour = deterministicPick(`${intent.seed}:contour-${i}`, contours);
+    motifs.push({
+      id: `motif-${i}`,
+      intervals,
+      rhythm,
+      contour,
+      phraseLength: 2,
+      seed: deterministicInt(`${intent.seed}:motif-seed-${i}`, 0, 999999)
+    });
+  }
+  return motifs;
+}
+function buildEnergyCurve(sections, totalBars, seed) {
+  const curve = [];
+  for (const section of sections) {
+    for (let i = 0; i < section.length; i++) {
+      const bar = section.startBar + i;
+      const phase = section.length > 1 ? i / (section.length - 1) : 0.5;
+      let energy = section.energy;
+      let density = section.density;
+      let tension = section.harmonicTension;
+      switch (section.dominantRole) {
+        case "build_up": {
+          const ramp = Math.pow(phase, 0.8);
+          energy = section.energy * 0.7 + section.energy * 0.3 * ramp;
+          tension = section.harmonicTension * 0.6 + section.harmonicTension * 0.4 * ramp;
+          density = section.density * 0.7 + section.density * 0.3 * ramp;
+          break;
+        }
+        case "climax": {
+          const swell = Math.sin(phase * Math.PI);
+          energy = section.energy * 0.85 + section.energy * 0.15 * swell;
+          density = section.density * 0.9 + section.density * 0.1 * swell;
+          tension = section.harmonicTension * (1 - phase * 0.3);
+          break;
+        }
+        case "release": {
+          energy = section.energy * (1 - phase * 0.2);
+          tension = section.harmonicTension * 0.3;
+          density = section.density * (1 - phase * 0.15);
+          break;
+        }
+        case "cooldown": {
+          const decay = Math.pow(1 - phase, 0.6);
+          energy = section.energy * decay;
+          density = section.density * decay;
+          tension = section.harmonicTension * decay;
+          break;
+        }
+        case "transition": {
+          const rise = Math.pow(phase, 1.5);
+          energy = section.energy * 0.6 + section.energy * 0.4 * rise;
+          tension = section.harmonicTension * 0.5 + section.harmonicTension * 0.5 * rise;
+          density = section.density * 0.8 + section.density * 0.2 * rise;
+          break;
+        }
+      }
+      curve.push({
+        bar,
+        energy: Math.min(1, Math.max(0, energy)),
+        density: Math.min(1, Math.max(0, density)),
+        tension: Math.min(1, Math.max(0, tension))
+      });
+    }
+  }
+  return curve;
+}
+function buildSectionIntentsFromPlan(planSections, seed) {
+  let startBar = 1;
+  const sectionOccurrences = {};
+  return planSections.map((entry, index) => {
+    const proto = SECTION_PROTOTYPES[entry.type] ?? SECTION_PROTOTYPES.verse;
+    const occurrence = sectionOccurrences[entry.type] ?? 0;
+    sectionOccurrences[entry.type] = occurrence + 1;
+    const bars = Math.max(1, Math.round(entry.bars));
+    const variance = deterministicRange(`${seed}:section-var-${index}`, -0.06, 0.06);
+    const progressionBoost = occurrence * 0.05;
+    const section = {
+      id: entry.id,
+      type: entry.type,
+      index,
+      startBar,
+      length: bars,
+      energy: Math.min(1, Math.max(0, proto.energy + variance + progressionBoost)),
+      density: Math.min(1, Math.max(0, proto.density + variance * 0.7 + progressionBoost * 0.5)),
+      intensity: Math.min(1, Math.max(0, proto.intensity + variance * 0.5 + progressionBoost)),
+      harmonicTension: Math.min(1, Math.max(0, proto.tension + variance * 0.3)),
+      dominantRole: proto.role,
+      transitionIn: index > 0 ? planSections[index - 1]?.id ?? null : null,
+      transitionOut: index < planSections.length - 1 ? planSections[index + 1]?.id ?? null : null
+    };
+    startBar += bars;
+    return section;
+  });
+}
+function buildSectionIntents(structure, seed, durationBars) {
+  let startBar = 1;
+  const sectionOccurrences = {};
+  const rawSections = structure.map((entry, index) => {
+    const bars = deterministicInt(`${seed}:bars-${index}`, entry.barsMin, entry.barsMax);
+    const roundedBars = Math.max(entry.barsMin, Math.round(bars / 4) * 4 || 4);
+    return { ...entry, bars: roundedBars };
+  });
+  if (durationBars && durationBars > 0) {
+    const totalRaw = rawSections.reduce((sum, s) => sum + s.bars, 0);
+    const scale = durationBars / totalRaw;
+    if (scale < 0.7 || scale > 1.4) {
+      for (const s of rawSections) {
+        s.bars = Math.max(4, Math.round(s.bars * scale / 4) * 4);
+      }
+    }
+  }
+  return rawSections.map((entry, index) => {
+    const proto = SECTION_PROTOTYPES[entry.type];
+    const occurrence = sectionOccurrences[entry.type] ?? 0;
+    sectionOccurrences[entry.type] = occurrence + 1;
+    const progressionBoost = occurrence * 0.05;
+    const variance = deterministicRange(`${seed}:section-var-${index}`, -0.06, 0.06);
+    const section = {
+      id: `${entry.type}-${index}`,
+      type: entry.type,
+      index,
+      startBar,
+      length: entry.bars,
+      energy: Math.min(1, Math.max(0, proto.energy + variance + progressionBoost)),
+      density: Math.min(1, Math.max(0, proto.density + variance * 0.7 + progressionBoost * 0.5)),
+      intensity: Math.min(1, Math.max(0, proto.intensity + variance * 0.5 + progressionBoost)),
+      harmonicTension: Math.min(1, Math.max(0, proto.tension + variance * 0.3)),
+      dominantRole: proto.role,
+      transitionIn: index > 0 ? `${structure[index - 1]?.type ?? "unknown"}-${index - 1}` : null,
+      transitionOut: index < structure.length - 1 ? `${structure[index + 1]?.type ?? "unknown"}-${index + 1}` : null
+    };
+    startBar += entry.bars;
+    return section;
+  });
+}
+function buildTransitions(sections, seed) {
+  const transitions = [];
+  for (let i = 0; i < sections.length - 1; i++) {
+    const from = sections[i];
+    const to = sections[i + 1];
+    if (!from || !to) continue;
+    const energyJump = to.energy - from.energy;
+    to.harmonicTension - from.harmonicTension;
+    let type = "cut";
+    let lengthBars = 0;
+    let intensity = 0.5;
+    if (to.type === "drop") {
+      type = "drop";
+      lengthBars = 1;
+      intensity = 1;
+    } else if (to.type === "chorus") {
+      type = "buildup";
+      lengthBars = deterministicInt(`${seed}:trans-length-${i}`, 1, 2);
+      intensity = 0.85;
+    } else if (energyJump > 0.35) {
+      type = "buildup";
+      lengthBars = deterministicInt(`${seed}:trans-length-${i}`, 1, 2);
+      intensity = 0.75 + energyJump * 0.25;
+    } else if (energyJump < -0.35) {
+      type = "breakdown";
+      lengthBars = 1;
+      intensity = 0.55;
+    } else if (to.type === "pre_chorus") {
+      type = "lift";
+      lengthBars = 1;
+      intensity = 0.7;
+    } else if (from.type === "chorus" && (to.type === "verse" || to.type === "bridge")) {
+      type = "crossfade";
+      lengthBars = 1;
+      intensity = 0.4;
+    } else if (from.type === "break" || from.type === "interlude") {
+      type = "lift";
+      lengthBars = 1;
+      intensity = 0.6;
+    } else if (Math.abs(energyJump) > 0.15) {
+      type = "fill";
+      lengthBars = 1;
+      intensity = 0.5;
+    } else {
+      type = "cut";
+      lengthBars = 0;
+      intensity = 0;
+    }
+    transitions.push({
+      id: `trans-${from.id}-to-${to.id}`,
+      fromSection: from.id,
+      toSection: to.id,
+      type,
+      lengthBars,
+      intensity
+    });
+  }
+  return transitions;
+}
+function buildSongIntent(input) {
+  const seed = input.seed?.toString() ?? `song-${Date.now()}`;
+  const token = `${seed}:main`;
+  const { tonic, isMinor, scale } = parseKey(input.key);
+  const sections = input.planSections && input.planSections.length > 0 ? buildSectionIntentsFromPlan(input.planSections, token) : buildSectionIntents(getGenreStructure(input.genre, token), token, input.durationBars);
+  const totalBars = sections.reduce((sum, s) => sum + s.length, 0);
+  const energyCurve = buildEnergyCurve(sections);
+  const motifs = buildMotifs({ seed: token, tempo: input.tempo, key: input.key, genre: input.genre });
+  const instrumentRoles = input.instrumentRoles && input.instrumentRoles.length > 0 ? input.instrumentRoles : buildInstrumentRoles(input.genre, sections, token);
+  const transitions = buildTransitions(sections, token);
+  const arcs = ["dark_to_bright", "bright_to_dark", "steady", "wave", "climax"];
+  const arcIdx = deterministicInt(`${token}:emotional-arc`, 0, arcs.length - 1);
+  const selectedArc = arcs[arcIdx] ?? "steady";
+  const intentResult = {
+    id: `song-${seed}`,
+    tempo: input.tempo,
+    key: input.key,
+    tonic,
+    isMinor,
+    scale,
+    timeSignature: [4, 4],
+    emotionalArc: selectedArc,
+    sections,
+    motifs,
+    instrumentRoles,
+    transitions,
+    energyCurve,
+    totalBars,
+    seed: deterministicInt(`${token}:song-seed`, 0, 999999),
+    genre: input.genre,
+    mood: input.mood,
+    ...input.explicitProgression && input.explicitProgression.length > 0 ? { explicitProgression: [...input.explicitProgression] } : {},
+    ...input.harmonyFallbackReason ? { harmonyFallbackReason: input.harmonyFallbackReason } : {},
+    ...input.expressive ? { expressive: input.expressive } : {}
+  };
+  if (intentResult.dna) {
+    intentResult.structurePlan = createSongStructurePlan(intentResult.dna);
+  }
+  const hookBrain = new HookBrain();
+  intentResult.hooks = hookBrain.generateHooks({
+    key: input.key,
+    genre: input.genre,
+    tempo: input.tempo,
+    seed: input.seed
+  });
+  if (intentResult.dna && intentResult.structurePlan && intentResult.hooks) {
+    const harmonyBrain = new HarmonyBrain();
+    intentResult.harmonyPlan = harmonyBrain.generateHarmonyPlan(
+      intentResult.dna,
+      intentResult.structurePlan,
+      intentResult.hooks
+    );
+    const rhythmBrain = new RhythmBrain();
+    intentResult.rhythmPlan = rhythmBrain.generateRhythmPlan(
+      intentResult.dna,
+      intentResult.structurePlan,
+      intentResult.hooks
+    );
+    const arrangementBrain = new ArrangementBrain();
+    intentResult.arrangementTimeline = arrangementBrain.generateArrangementTimeline(
+      intentResult.dna,
+      intentResult.structurePlan
+    );
+    const motifEngine = new MotifEngine();
+    intentResult.motifPlan = motifEngine.buildMotifStructurePlan(
+      intentResult.structurePlan,
+      intentResult.hooks
+    );
+    const productionBrain = new ProductionBrain();
+    intentResult.productionPlan = productionBrain.generateProductionPlan(
+      intentResult.structurePlan,
+      intentResult.dna
+    );
+  }
+  return intentResult;
+}
+const SECTION_TYPES = [
+  "intro",
+  "verse",
+  "chorus",
+  "bridge",
+  "outro",
+  "build",
+  "break",
+  "pre_chorus",
+  "drop",
+  "interlude"
+];
+const PLAN_TYPE_TO_ROLE = {
+  drums: "rhythm",
+  bass: "bass",
+  chords: "harmony",
+  pads: "texture",
+  melody: "melody",
+  guitar: "harmony",
+  lead: "melody"
+};
+const PLAN_TYPE_TO_ENGINE_TYPE = {
+  drums: "drums",
+  bass: "bass",
+  chords: "piano",
+  pads: "pad",
+  melody: "melody",
+  guitar: "guitar",
+  lead: "melody"
+};
+const ROLE_OCTAVE = {
+  rhythm: 3,
+  bass: 2,
+  harmony: 3,
+  melody: 4,
+  texture: 3,
+  fx: 4
+};
+function trackTypeToPlanRole(trackType) {
+  switch (trackType) {
+    case "drums":
+    case "kick":
+    case "snare":
+    case "hihat":
+    case "percussion":
+      return "rhythm";
+    case "bass":
+    case "sub_bass":
+    case "synth_bass":
+      return "bass";
+    case "piano":
+    case "electric_piano":
+    case "guitar":
+    case "acoustic_guitar":
+    case "electric_guitar":
+    case "strings":
+    case "organ":
+    case "violin":
+    case "cello":
+      return "harmony";
+    case "lead":
+    case "synth_lead":
+    case "pluck":
+    case "vocals":
+      return "melody";
+    case "fx":
+    case "riser":
+    case "impact":
+    case "noise":
+      return "fx";
+    default:
+      return "texture";
+  }
+}
+function asSectionType(raw) {
+  return SECTION_TYPES.includes(raw) ? raw : "verse";
+}
+function gmForInstrument(instrumentId, fallback) {
+  if (!instrumentId) return fallback;
+  return getInstrumentDefinition(instrumentId)?.programNumber ?? fallback;
+}
+function resolveHintInstrumentId(hint, trackType) {
+  if (!hint || !hint.trim()) return void 0;
+  if (isInstrumentId(hint)) return hint;
+  return instrumentIdFromName(hint) ?? void 0;
+}
+function roleFromExisting(track, planTrack, role) {
+  const mappedType = (planTrack ? PLAN_TYPE_TO_ENGINE_TYPE[planTrack.type] ?? track.type : track.type) || track.type;
+  const hintId = planTrack ? resolveHintInstrumentId(planTrack.instrumentHint, track.type) : void 0;
+  const instrumentId = track.instrumentId ?? hintId;
+  const gmFallback = role === "rhythm" ? 0 : role === "bass" ? 33 : role === "melody" ? 81 : 0;
+  const isSupportHarmony = mappedType === "guitar" || track.type === "guitar" || track.type === "acoustic_guitar";
+  const isSub = track.type === "sub_bass";
+  const activeIn = track.activeIn && track.activeIn.length > 0 ? [...track.activeIn] : planTrack?.activeIn && planTrack.activeIn.length > 0 ? [...planTrack.activeIn] : void 0;
+  return {
+    trackId: track.id,
+    name: track.name ?? planTrack?.type ?? track.type,
+    type: mappedType,
+    gmProgram: typeof track.gmProgram === "number" ? track.gmProgram : gmForInstrument(instrumentId, gmFallback),
+    role,
+    octave: isSupportHarmony ? 4 : isSub ? 1 : ROLE_OCTAVE[role],
+    densityMultiplier: typeof planTrack?.density === "number" ? planTrack.density : 1,
+    ...activeIn ? { activeIn } : {}
+  };
+}
+function defaultRoleForPlanTrack(planTrack, index) {
+  const role = PLAN_TYPE_TO_ROLE[planTrack.type] ?? trackTypeToPlanRole(planTrack.type);
+  const hintId = resolveHintInstrumentId(
+    planTrack.instrumentHint,
+    planTrack.type === "chords" ? "piano" : planTrack.type === "melody" ? "lead" : planTrack.type === "pads" ? "pads" : planTrack.type
+  );
+  const gmFallback = role === "rhythm" ? 0 : role === "bass" ? 33 : role === "melody" ? 81 : 0;
+  const engineType = PLAN_TYPE_TO_ENGINE_TYPE[planTrack.type] ?? planTrack.type;
+  const isSupportHarmony = engineType === "guitar";
+  return {
+    trackId: `plan-track-${index}`,
+    name: planTrack.type,
+    type: engineType,
+    gmProgram: gmForInstrument(hintId, gmFallback),
+    role,
+    octave: isSupportHarmony ? 4 : ROLE_OCTAVE[role],
+    densityMultiplier: typeof planTrack.density === "number" ? planTrack.density : 1,
+    ...planTrack.activeIn && planTrack.activeIn.length > 0 ? { activeIn: [...planTrack.activeIn] } : {}
+  };
+}
+const PLAN_TYPE_PREFERRED_TRACK_TYPES = {
+  drums: ["drums", "kick", "snare", "hihat", "percussion"],
+  bass: ["bass", "sub_bass", "synth_bass"],
+  chords: ["piano", "electric_piano", "organ"],
+  pads: ["pads", "ambient", "ambient_pad", "synth"],
+  melody: ["lead", "synth_lead", "pluck", "vocals"],
+  guitar: ["guitar", "acoustic_guitar", "electric_guitar"]
+};
+function findExistingTrackForPlan(planTrack, midiTracks, used) {
+  const role = PLAN_TYPE_TO_ROLE[planTrack.type];
+  const preferred = PLAN_TYPE_PREFERRED_TRACK_TYPES[planTrack.type];
+  const unused = midiTracks.filter((t) => !used.has(t.id));
+  const preferredTypes = preferred ?? [];
+  return unused.find((t) => preferredTypes.includes(t.type)) ?? unused.find((t) => trackTypeToPlanRole(t.type) === role);
+}
+function compileInstrumentRoles(plan, existingTracks) {
+  const midiTracks = (existingTracks ?? []).filter((t) => t.type !== "audio");
+  if (midiTracks.length === 0) {
+    const roles2 = [];
+    for (let index = 0; index < plan.tracks.length; index += 1) {
+      const track = plan.tracks[index];
+      const role = PLAN_TYPE_TO_ROLE[track.type] ?? trackTypeToPlanRole(track.type);
+      if (isTextureRole(role, track.type) && roles2.some((existing) => isTextureRole(existing.role, existing.type))) {
+        continue;
+      }
+      roles2.push(defaultRoleForPlanTrack(track, index));
+    }
+    return roles2;
+  }
+  const used = /* @__PURE__ */ new Set();
+  const roles = [];
+  for (const planTrack of plan.tracks) {
+    const role = PLAN_TYPE_TO_ROLE[planTrack.type] ?? trackTypeToPlanRole(planTrack.type);
+    const match = findExistingTrackForPlan(planTrack, midiTracks, used);
+    if (match) {
+      if (isTextureRole(role, match.type) && roles.some((existing) => isTextureRole(existing.role, existing.type))) {
+        used.add(match.id);
+        continue;
+      }
+      used.add(match.id);
+      roles.push(roleFromExisting(match, planTrack, role));
+    }
+  }
+  for (const track of midiTracks) {
+    if (used.has(track.id)) continue;
+    const role = trackTypeToPlanRole(track.type);
+    if (isTextureRole(role, track.type) && roles.some((existing) => isTextureRole(existing.role, existing.type))) {
+      continue;
+    }
+    const leftoverPlan = plan.tracks.find((p) => PLAN_TYPE_TO_ROLE[p.type] === role);
+    roles.push(roleFromExisting(track, leftoverPlan, role));
+  }
+  return roles;
+}
+function isTextureRole(role, trackType) {
+  return role === "texture" || isTextureFamilyTrackType(trackType);
+}
+function compileMusicPlanToSongIntent(plan, seed, existingTracks) {
+  const planSections = plan.structure.map((entry, index) => ({
+    id: `ai-${entry.section}-${index}`,
+    type: asSectionType(entry.section),
+    bars: Math.max(1, Math.round(entry.bars))
+  }));
+  const parsed = parseChordProgression(plan.harmony.progression);
+  if (!parsed.ok) {
+    console.warn("[MusicPlan]", parsed.reason);
+  }
+  const numericSeed = seed;
+  const intent = buildSongIntent({
+    tempo: plan.tempo,
+    key: plan.key,
+    genre: plan.genre,
+    mood: plan.mood,
+    seed: Number.isFinite(numericSeed) ? numericSeed : void 0,
+    durationBars: planSections.reduce((sum, s) => sum + s.bars, 0),
+    planSections,
+    instrumentRoles: compileInstrumentRoles(plan, existingTracks),
+    explicitProgression: [...plan.harmony.progression],
+    ...parsed.ok ? {} : { harmonyFallbackReason: parsed.reason },
+    ...plan.expressive ? { expressive: plan.expressive } : {}
+  });
+  if (plan.compositionMode) intent.compositionMode = plan.compositionMode;
+  if (plan.composerScore) intent.composerScore = plan.composerScore;
+  if (plan.composerSource) intent.composerSource = plan.composerSource;
+  if (plan.composerIssues && plan.composerIssues.length > 0) {
+    intent.composerIssues = [...plan.composerIssues];
+  }
+  return intent;
+}
+const DRUM_MIDI = {
+  bd: 36,
+  sd: 38,
+  hh: 42,
+  oh: 46,
+  cp: 39,
+  rim: 37,
+  lt: 45,
+  mt: 47,
+  ht: 50,
+  perc: 54,
+  crash: 49,
+  ride: 51
+};
+Object.keys(DRUM_MIDI).sort((a, b) => b.length - a.length);
+function composerTrackForRole(role) {
+  switch (role) {
+    case "melody":
+      return "melody";
+    case "harmony":
+      return "chords";
+    case "bass":
+      return "bass";
+    case "rhythm":
+      return "drums";
+    default:
+      return null;
+  }
+}
+const MAX_COMPOSER_SECTIONS = 4;
+const MAX_COMPOSER_BARS = 32;
+function buildComposerRequest(input) {
+  const intent = compileMusicPlanToSongIntent(input.musicPlan, 1, input.existingTracks);
+  const sections = [];
+  let barsUsed = 0;
+  for (const section of intent.sections) {
+    if (sections.length >= MAX_COMPOSER_SECTIONS) break;
+    if (barsUsed + section.length > MAX_COMPOSER_BARS && sections.length > 0) break;
+    sections.push({
+      id: section.id,
+      name: section.type,
+      order: section.index,
+      startBar: section.startBar,
+      bars: section.length
+    });
+    barsUsed += section.length;
+  }
+  const tracks = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const role of intent.instrumentRoles) {
+    const track = composerTrackForRole(role.role);
+    if (!track || seen.has(track)) continue;
+    seen.add(track);
+    tracks.push({ role: track, trackId: role.trackId });
+  }
+  const timeSignature = `${intent.timeSignature[0]}/${intent.timeSignature[1]}`;
+  const request = {
+    userPrompt: input.userPrompt,
+    compositionMode: "llm_composed",
+    tempo: intent.tempo,
+    key: intent.key,
+    timeSignature,
+    sections,
+    tracks
+  };
+  if (input.musicPlan.harmony.progression.length > 0) {
+    request.harmony = { progression: [...input.musicPlan.harmony.progression] };
+  }
+  if (input.constraints && input.constraints.length > 0) request.constraints = input.constraints;
+  if (input.preserve && input.preserve.length > 0) request.preserve = input.preserve;
+  if (input.change && input.change.length > 0) request.change = input.change;
+  return request;
+}
+function composerUserMessage(request, musicPlan) {
+  return JSON.stringify(
+    {
+      task: "Return a ComposerScore JSON object for this request. No other text.",
+      userPrompt: request.userPrompt,
+      tempo: request.tempo,
+      key: request.key,
+      timeSignature: request.timeSignature,
+      sections: request.sections,
+      tracks: request.tracks,
+      musicPlan,
+      harmony: request.harmony ?? null,
+      constraints: request.constraints ?? [],
+      preserve: request.preserve ?? [],
+      change: request.change ?? []
+    },
+    null,
+    2
+  );
+}
+const COMPOSER_SYSTEM_PROMPT = `You are Melodex's phrase composer.
+Write joint musical phrases for drums, bass, chords, and melody that lock together.
+Return ONE JSON object that matches ComposerScore. No prose, markdown, code fences, Strudel, JavaScript, MIDI files, or comments.
+
+ComposerScore shape:
+{
+  "version": 1,
+  "tempo": <number>,
+  "key": "<same key as the request>",
+  "sections": [
+    {
+      "id": "<EXACT section id from the request>",
+      "name": "<intro|verse|chorus|bridge|outro|build|break|pre_chorus|drop|interlude>",
+      "order": <integer matching the request>,
+      "tracks": {
+        "chords": { "notation": "<MPN>", "bars": 2, "repeat": "fill" },
+        "bass": { "notation": "<MPN>", "bars": 2, "repeat": "fill" },
+        "melody": { "notation": "<MPN>", "bars": 2, "repeat": "fill" },
+        "drums": { "notation": "<MPN>", "bars": 2, "repeat": "fill" }
+      }
+    }
+  ]
+}
+
+Rules:
+- Emit only the sections listed in the request. Copy each section id, name, and order exactly.
+- Include a phrase for every requested track role in every requested section.
+- tempo and key must match the request.
+- Phrase.bars is the CELL length (1–8), not the section length. Prefer 2-bar cells with "repeat":"fill".
+- repeat is a copy count or "fill" (tile floor(sectionBars/cellBars) copies). Do not stretch the cell.
+- Optional variation: { "mode": "none"|"subtle", "ending": "none"|"cadence"|"rest", "octaveShift": 0 }.
+
+MPN (Melodex Phrase Notation) — the only allowed notation:
+- Pitched notes: scientific pitch with required octave, lowercase or uppercase letter, optional # or b. Examples: c4 d4 eb4 f#4 g3.
+- Duration in beats after a colon: c4:2  (2 beats). Range 0.125–32.
+- Rest: ~ or ~:1
+- Chord: [c3,e3,g3]:2
+- Group: [c4 e4 g4]:1
+- Repeat token: c4*4 (2–16). Not the same as phrase.repeat.
+- Drums (only on the drums track): bd sd hh oh cp rim lt mt ht perc crash ride
+  Example: bd:2 sd:2 hh:1 hh:1
+- Tokens are whitespace-separated. No nested code, no note(), no Strudel mini-notation $, no URLs.
+
+Musical constraints:
+- Write all four roles together so kick, bass, and melody lock.
+- Stay in the given key. Prefer chord tones of the given progression on strong beats.
+- Melody: mostly stepwise, 2–4 bar phrases, one clear hook gesture. Range roughly g3–c6.
+- Bass: root-focused, lock to kick. Range roughly e1–g3.
+- Chords: block or broken voicings from the progression. Do not write a lead line on chords.
+- Drums: a real groove (kick/snare/hat), not a single repeating hit. Use GM drum tokens only.
+- Keep each notation string under 2000 characters. Keep cells compact.
+
+Forbidden:
+- Markdown, explanations, trailing text
+- JavaScript, Strudel, ABC, lilypond, MIDI hex, or DAW code
+- Section ids you invent
+- Empty notation strings
+`;
+function composerProviderLabel(provider) {
+  if (provider === "anthropic") return "Claude";
+  if (provider === "openai") return "GPT";
+  return "Gemini";
+}
+const SECTION_NAMES = [
+  "intro",
+  "verse",
+  "chorus",
+  "bridge",
+  "outro",
+  "build",
+  "break",
+  "pre_chorus",
+  "drop",
+  "interlude"
+];
+const variationSchema = z.object({
+  mode: z.enum(["none", "subtle"]).optional(),
+  ending: z.enum(["none", "cadence", "rest"]).optional(),
+  octaveShift: z.number().int().min(-24).max(24).optional()
+});
+const COMPOSER_PHRASE_SCHEMA = z.object({
+  notation: z.string().min(1).max(2e3),
+  bars: z.number().int().min(1).max(8),
+  repeat: z.union([z.literal("fill"), z.number().int().min(1).max(16)]).optional(),
+  variation: variationSchema.optional()
+});
+const tracksSchema = z.object({
+  chords: COMPOSER_PHRASE_SCHEMA.optional(),
+  bass: COMPOSER_PHRASE_SCHEMA.optional(),
+  melody: COMPOSER_PHRASE_SCHEMA.optional(),
+  drums: COMPOSER_PHRASE_SCHEMA.optional()
+});
+const COMPOSER_SECTION_MATERIAL_SCHEMA = z.object({
+  id: z.string().min(1).max(64),
+  name: z.enum(SECTION_NAMES),
+  order: z.number().int().min(0).max(64),
+  tracks: tracksSchema
+});
+const COMPOSER_SCORE_SCHEMA = z.object({
+  version: z.literal(1),
+  tempo: z.number().min(40).max(260),
+  key: z.string().min(1).max(32),
+  sections: z.array(COMPOSER_SECTION_MATERIAL_SCHEMA).min(1).max(12)
+});
+z.enum(["algorithmic", "llm_composed", "hybrid"]);
+function parseComposerScore(raw) {
+  const parsed = COMPOSER_SCORE_SCHEMA.safeParse(raw);
+  return parsed.success ? parsed.data : null;
+}
+const PROVIDER_FALLBACK_TRACK = "melody";
+function parseComposerDirective(prompt) {
+  const match = prompt.match(/^\s*\/composer(?:\s+|$)/i);
+  if (!match) {
+    return { enabled: false, prompt };
+  }
+  const stripped = prompt.slice(match[0].length).trim();
+  return { enabled: true, prompt: stripped.length > 0 ? stripped : "generate a song" };
+}
+function composerMarkerLine(source, provider, reason) {
+  if (source === "llm") {
+    return `COMPOSER_SOURCE=llm | Composer: AIRouter → ${composerProviderLabel(provider)}`;
+  }
+  if (source === "fallback") {
+    return `COMPOSER_SOURCE=fallback | Composer: algorithmic fallback${reason ? ` (${reason})` : ""}`;
+  }
+  if (source === "fixture") {
+    return "COMPOSER_SOURCE=fixture | Composer: test fixture";
+  }
+  return "COMPOSER_SOURCE=algorithmic | Composer: engines";
+}
+function parseComposerPayload(text) {
+  const trimmed = text.trim();
+  try {
+    return JSON.parse(trimmed);
+  } catch {
+    try {
+      return extractJsonObject(trimmed);
+    } catch {
+      return null;
+    }
+  }
+}
+function providerIssue(sectionId, message) {
+  return {
+    sectionId,
+    track: PROVIDER_FALLBACK_TRACK,
+    code: "provider_failed",
+    message,
+    severity: "syntax"
+  };
+}
+function asMusicPlan(value) {
+  if (!value || typeof value !== "object") return null;
+  const row = value;
+  const harmony = row.harmony;
+  if (typeof row.tempo !== "number" || typeof row.key !== "string" || typeof row.genre !== "string" || typeof row.mood !== "string" || !Array.isArray(row.structure) || !Array.isArray(row.tracks) || !harmony || typeof harmony !== "object" || !Array.isArray(harmony.progression)) {
+    return null;
+  }
+  return row;
+}
+function stampPlan(plan, patch) {
+  const next = {
+    ...plan,
+    compositionMode: patch.compositionMode,
+    composerSource: patch.composerSource
+  };
+  if (patch.composerScore) next.composerScore = patch.composerScore;
+  if (patch.composerIssues && patch.composerIssues.length > 0) next.composerIssues = patch.composerIssues;
+  return next;
+}
+function appendMarker(existing, marker) {
+  if (!existing || existing.trim().length === 0) return marker;
+  if (existing.includes("COMPOSER_SOURCE=")) return existing;
+  return `${existing} ${marker}`;
+}
+async function composeMusicalScore(request, options) {
+  const composerCallId = crypto.randomUUID();
+  const model = modelForProvider(options.provider, options.model);
+  const chat = options.completeChat ?? completeChat;
+  if (request.compositionMode !== "llm_composed") {
+    console.log("[Composer] skipped", {
+      composerCallId,
+      compositionMode: request.compositionMode,
+      reason: "compositionMode is not llm_composed"
+    });
+    console.log(`[Composer] ${composerMarkerLine("algorithmic", options.provider)}`);
+    return {
+      ok: false,
+      source: "algorithmic",
+      reason: "compositionMode is not llm_composed",
+      provider: options.provider,
+      model,
+      latencyMs: 0,
+      composerCallId,
+      validation: "skipped"
+    };
+  }
+  console.log("[Composer] started", {
+    composerCallId,
+    provider: options.provider,
+    model,
+    compositionMode: request.compositionMode,
+    sections: request.sections.map((section) => section.id),
+    tracks: request.tracks.map((track) => track.role)
+  });
+  const started = Date.now();
+  try {
+    const result = await chat({
+      provider: options.provider,
+      model,
+      maxTokens: COMPOSER_MAX_TOKENS,
+      jsonObject: true,
+      temperature: 0.4,
+      messages: [
+        { role: "system", content: COMPOSER_SYSTEM_PROMPT },
+        { role: "user", content: composerUserMessage(request, options.musicPlan ?? null) }
+      ]
+    });
+    const latencyMs = Date.now() - started;
+    console.log("[Composer] response received", {
+      composerCallId,
+      provider: options.provider,
+      model: result.model || model,
+      latencyMs,
+      finishReason: result.finishReason,
+      requestId: null
+    });
+    const payload = parseComposerPayload(result.text);
+    const score = payload ? parseComposerScore(payload) : null;
+    if (!score) {
+      const reason = payload ? "ComposerScore Zod validation failed" : "composer response was not JSON";
+      console.log("[Composer] validation failed", { composerCallId, reason, latencyMs });
+      console.log(`[Composer] ${composerMarkerLine("fallback", options.provider, reason)}`);
+      return {
+        ok: false,
+        source: "fallback",
+        reason,
+        provider: options.provider,
+        model: result.model || model,
+        latencyMs,
+        composerCallId,
+        validation: "failed"
+      };
+    }
+    console.log("[Composer] validation ok", {
+      composerCallId,
+      latencyMs,
+      sections: score.sections.map((section) => section.id)
+    });
+    console.log(`[Composer] ${composerMarkerLine("llm", options.provider)}`);
+    return {
+      ok: true,
+      source: "llm",
+      score,
+      provider: options.provider,
+      model: result.model || model,
+      latencyMs,
+      composerCallId,
+      validation: "ok"
+    };
+  } catch (error) {
+    const latencyMs = Date.now() - started;
+    const reason = error instanceof Error ? error.message : "composer provider failed";
+    console.log("[Composer] provider failure", { composerCallId, reason, latencyMs });
+    console.log(`[Composer] ${composerMarkerLine("fallback", options.provider, reason)}`);
+    return {
+      ok: false,
+      source: "fallback",
+      reason,
+      provider: options.provider,
+      model,
+      latencyMs,
+      composerCallId,
+      validation: "failed"
+    };
+  }
+}
+async function attachLlmComposerToCreateSong(response, options) {
+  const action = response.actions.find((entry) => entry.type === "create_song");
+  if (!action) {
+    return response;
+  }
+  const plan = asMusicPlan(action.parameters.musicPlan);
+  if (!plan) {
+    console.log("[Composer] skipped", { reason: "create_song has no musicPlan" });
+    return response;
+  }
+  const request = buildComposerRequest({
+    userPrompt: options.userPrompt,
+    musicPlan: plan,
+    existingTracks: options.existingTracks,
+    constraints: options.constraints,
+    preserve: options.preserve,
+    change: options.change
+  });
+  const composed = await composeMusicalScore(request, {
+    provider: options.provider,
+    model: options.model,
+    completeChat: options.completeChat,
+    musicPlan: plan
+  });
+  const marker = composerMarkerLine(composed.source === "llm" ? "llm" : "fallback", options.provider, composed.reason);
+  const nextPlan = composed.ok && composed.score ? stampPlan(plan, {
+    compositionMode: "llm_composed",
+    composerSource: "llm",
+    composerScore: composed.score
+  }) : stampPlan(plan, {
+    compositionMode: "llm_composed",
+    composerSource: "fallback",
+    composerIssues: [providerIssue(request.sections[0]?.id ?? "unknown", composed.reason ?? "composer failed")]
+  });
+  action.parameters.musicPlan = nextPlan;
+  const thinking = typeof action.parameters.thinkingSummary === "string" ? action.parameters.thinkingSummary : response.thinkingSummary;
+  action.parameters.thinkingSummary = appendMarker(thinking, marker);
+  response.thinkingSummary = appendMarker(response.thinkingSummary, marker);
+  response.warnings = [...response.warnings ?? [], marker];
+  return response;
+}
+function isBassTrackType(type) {
+  return type === "bass" || type === "sub_bass" || type === "synth_bass";
+}
+function resolvedTrackRole(track) {
+  if (track.role) {
+    return track.role;
+  }
+  if (track.type === "lead" || track.type === "synth_lead" || /\b(melody|lead)\b/i.test(track.name)) {
+    return "melody";
+  }
+  if (isBassTrackType(track.type)) {
+    return "bass";
+  }
+  if (track.type === "piano" || track.type === "electric_piano" || track.type === "pads" || track.type === "strings" || track.type === "organ") {
+    return "harmony";
+  }
+  if (track.type === "drums" || track.type === "percussion" || track.type === "kick" || track.type === "snare" || track.type === "hihat") {
+    return "drums";
+  }
+  const inferred = inferTrackRole(track.name).trackType;
+  if (inferred === "lead") return "melody";
+  if (inferred === "bass") return "bass";
+  if (inferred === "piano" || inferred === "pads" || inferred === "strings") return "harmony";
+  if (inferred === "drums" || inferred === "percussion") return "drums";
+  return inferred === "other" ? track.type : inferred;
+}
+function readStringArray(value) {
+  if (!Array.isArray(value)) {
+    return void 0;
+  }
+  const symbols = value.filter((item) => typeof item === "string" && item.trim().length > 0).map((item) => item.trim());
+  return symbols.length > 0 ? symbols : void 0;
+}
+function explicitProgression(project) {
+  const fromPlan = readStringArray(
+    project.metadata?.musicPlan?.harmony?.progression
+  );
+  if (fromPlan) {
+    return fromPlan;
+  }
+  const fromIntent = readStringArray(
+    project.metadata?.coreMusicIntent?.explicitProgression
+  );
+  if (fromIntent) {
+    return fromIntent;
+  }
+  for (const track of project.tracks) {
+    const fromTrack = readStringArray(track.midiData?.chordProgression);
+    if (fromTrack) {
+      return fromTrack;
+    }
+  }
+  return void 0;
+}
+function mean(values) {
+  if (values.length === 0) {
+    return 0;
+  }
+  return values.reduce((sum, value) => sum + value, 0) / values.length;
+}
+function clipStatLine(trackName, clip) {
+  const start = getClipStartBar(clip);
+  const length = Math.max(1, getClipLength(clip));
+  const pitches = clip.notes.map((note) => note.pitch);
+  const velocities = clip.notes.map((note) => note.velocity);
+  const durations = clip.notes.map((note) => note.durationTicks);
+  const meanVel = Math.round(mean(velocities));
+  const maxVel = velocities.length > 0 ? Math.max(...velocities) : 0;
+  const meanDur = Math.round(mean(durations));
+  const lo = pitches.length > 0 ? Math.min(...pitches) : 0;
+  const hi = pitches.length > 0 ? Math.max(...pitches) : 0;
+  return `  [${clip.id}] ${trackName} bars ${start}–${start + length} notes=${clip.notes.length} pitch=${lo}–${hi} vel≈${meanVel} maxVel=${maxVel} dur≈${meanDur}`;
+}
+function clipOverlapsSection(clip, startBar, endBar) {
+  const start = getClipStartBar(clip);
+  const end = start + Math.max(1, getClipLength(clip));
+  return end > startBar && start < endBar;
+}
+function buildEditContext(project, options) {
+  const snapshot = buildInterpreterProjectContext(project);
+  const harmonyProgression = explicitProgression(project);
+  const selectedClipIds = options?.selectedClipIds ?? [];
+  const clipSummaries = [];
+  if (selectedClipIds.length > 0) {
+    for (const track of project.tracks) {
+      for (const clip of getTrackClips(track)) {
+        if (!selectedClipIds.includes(clip.id) || clipSummaries.length >= 8) {
+          continue;
+        }
+        clipSummaries.push(clipStatLine(track.name, clip));
+      }
+    }
+  }
+  const sectionClipStats = [];
+  for (const section of snapshot.arrangement) {
+    const lines = [];
+    for (const track of project.tracks) {
+      for (const clip of getTrackClips(track)) {
+        if (!clipOverlapsSection(clip, section.startBar, section.endBar) || lines.length >= 12) {
+          continue;
+        }
+        lines.push(clipStatLine(track.name, clip));
+      }
+    }
+    if (lines.length === 0) {
+      sectionClipStats.push(`  ${section.type} [${section.id}] bars ${section.startBar}–${section.endBar - 1}: (empty)`);
+      continue;
+    }
+    sectionClipStats.push(
+      `  ${section.type} [${section.id}] bars ${section.startBar}–${section.endBar - 1}:`,
+      ...lines
+    );
+  }
+  return {
+    name: snapshot.name,
+    bpm: snapshot.bpm,
+    key: snapshot.key,
+    timeSignature: snapshot.timeSignature,
+    durationBars: snapshot.durationBars,
+    arrangement: snapshot.arrangement,
+    tracks: snapshot.tracks.map((track) => ({
+      id: track.id,
+      name: track.name,
+      type: track.type,
+      role: (() => {
+        const row = project.tracks.find((candidate) => candidate.id === track.id);
+        return track.role || (row ? resolvedTrackRole(row) : track.type);
+      })(),
+      noteCount: track.noteCount
+    })),
+    selectedTrackIds: options?.selectedTrackIds ?? [],
+    selectedClipIds: options?.selectedClipIds ?? [],
+    ...options?.focusedSectionId ? { focusedSectionId: options.focusedSectionId } : {},
+    ...options?.playbackLoop ? { playbackLoop: options.playbackLoop } : {},
+    ...typeof options?.playheadBar === "number" ? { playheadBar: options.playheadBar } : {},
+    constraints: options?.constraints ?? [],
+    ...harmonyProgression ? { harmonyProgression } : {},
+    ...clipSummaries.length > 0 ? { clipSummaries } : {},
+    occupancyBySection: snapshot.occupancyBySection,
+    ...sectionClipStats.length > 0 ? { sectionClipStats } : {}
+  };
+}
+function formatEditContextForPlanner(context) {
+  const sections = context.arrangement.map((section) => `  ${section.type} [${section.id}] bars ${section.startBar}–${section.endBar - 1}`).join("\n");
+  const tracks = context.tracks.map((track) => `  [${track.id}] ${track.name} type=${track.type} role=${track.role} notes=${track.noteCount}`).join("\n");
+  const constraints = context.constraints.length === 0 ? "  (none)" : context.constraints.map((constraint) => `  ${constraint.type}${constraint.barRange ? ` bars ${constraint.barRange.startBar}–${constraint.barRange.endBar - 1}` : ""}`).join("\n");
+  const harmony = context.harmonyProgression && context.harmonyProgression.length > 0 ? `HARMONY: ${context.harmonyProgression.join(" – ")}` : void 0;
+  const occupancyLines = [];
+  if (context.occupancyBySection) {
+    for (const section of context.arrangement) {
+      const occupants = context.occupancyBySection[section.id] ?? [];
+      occupancyLines.push(`  ${section.type} [${section.id}] bars ${section.startBar}–${section.endBar - 1}:`);
+      if (occupants.length === 0) {
+        occupancyLines.push("    (no clips)");
+        continue;
+      }
+      for (const occupant of occupants) {
+        occupancyLines.push(
+          `    [${occupant.trackId}] ${occupant.name} type=${occupant.type} notes=${occupant.noteCount}`
+        );
+      }
+    }
+  }
+  return [
+    `PROJECT: ${context.name}`,
+    `BPM ${context.bpm} | Key ${context.key} | ${context.timeSignature} | ${context.durationBars} bars`,
+    ...harmony ? [harmony] : [],
+    "SECTIONS:",
+    sections || "  (none)",
+    "TRACKS:",
+    tracks || "  (none)",
+    ...occupancyLines.length > 0 ? ["OCCUPANCY BY SECTION:", ...occupancyLines] : [],
+    ...context.sectionClipStats && context.sectionClipStats.length > 0 ? ["SECTION CLIP STATS (notes, velocity, duration — inspect these before choosing ops):", ...context.sectionClipStats] : [],
+    `SELECTED TRACKS: ${context.selectedTrackIds.join(", ") || "(none)"}`,
+    `SELECTED CLIPS: ${context.selectedClipIds.join(", ") || "(none)"}`,
+    `FOCUSED SECTION: ${context.focusedSectionId || "(none)"}`,
+    `PLAYBACK LOOP: ${context.playbackLoop ? `bars ${context.playbackLoop.startBar}–${context.playbackLoop.endBar - 1}` : "(none)"}`,
+    `PLAYHEAD BAR: ${typeof context.playheadBar === "number" ? context.playheadBar : "(none)"}`,
+    ...context.clipSummaries && context.clipSummaries.length > 0 ? ["SELECTED CLIP STATS:", ...context.clipSummaries] : [],
+    "HARD CONSTRAINTS (current request only; must not be removed):",
+    constraints
+  ].join("\n");
 }
 const FALLBACK_PROPOSAL = {
   explanation: "Apply the attached musical clip to the named track.",
@@ -13851,7 +16821,8 @@ const DEFAULT_USER_PREFERENCES = {
     timeSignature: "4/4"
   },
   plannerProvider: "anthropic",
-  plannerModel: null
+  plannerModel: null,
+  llmComposerEnabled: false
 };
 const AUTOSAVE_ALLOWED = /* @__PURE__ */ new Set([15e3, 6e4, 3e5]);
 const CODEC_ALLOWED = /* @__PURE__ */ new Set(["wav24", "mp3", "flac"]);
@@ -13937,7 +16908,8 @@ function mergeUserPreferences(stored) {
     rememberLastExportLocation: typeof row.rememberLastExportLocation === "boolean" ? row.rememberLastExportLocation : DEFAULT_USER_PREFERENCES.rememberLastExportLocation,
     newProject: parseNewProject(row.newProject),
     plannerProvider: parsePlannerProvider(row.plannerProvider),
-    plannerModel: parsePlannerModel(row.plannerModel)
+    plannerModel: parsePlannerModel(row.plannerModel),
+    llmComposerEnabled: parseLlmComposerEnabled(row.llmComposerEnabled)
   };
 }
 function parsePlannerProvider(value) {
@@ -13955,6 +16927,12 @@ function parsePlannerModel(value) {
   }
   return DEFAULT_USER_PREFERENCES.plannerModel;
 }
+function parseLlmComposerEnabled(value) {
+  if (typeof value === "boolean") {
+    return value;
+  }
+  return DEFAULT_USER_PREFERENCES.llmComposerEnabled;
+}
 const PATCH_KEYS = /* @__PURE__ */ new Set([
   "autosaveDelayMs",
   "confirmAutosaveRestore",
@@ -13963,7 +16941,8 @@ const PATCH_KEYS = /* @__PURE__ */ new Set([
   "rememberLastExportLocation",
   "newProject",
   "plannerProvider",
-  "plannerModel"
+  "plannerModel",
+  "llmComposerEnabled"
 ]);
 function sanitizePreferencesPatch(raw) {
   const row = asRecord(raw);
@@ -13991,6 +16970,8 @@ function sanitizePreferencesPatch(raw) {
       out.plannerProvider = parsePlannerProvider(row.plannerProvider);
     } else if (key === "plannerModel") {
       out.plannerModel = parsePlannerModel(row.plannerModel);
+    } else if (key === "llmComposerEnabled" && typeof row.llmComposerEnabled === "boolean") {
+      out.llmComposerEnabled = row.llmComposerEnabled;
     }
   }
   return out;
@@ -14377,14 +17358,31 @@ async function handleInterpretPrompt(prompt, project) {
   }
   try {
     const prefs = mergeUserPreferences(getMelodexSettingsStore().get("preferences"));
+    const directive = parseComposerDirective(prompt);
     const response = await interpretPrompt(
-      prompt,
+      directive.prompt,
       targetProject,
       void 0,
       prefs.plannerProvider,
       prefs.plannerModel,
       { requireCloud: app.isPackaged }
     );
+    const composerEnabled = prefs.llmComposerEnabled || directive.enabled;
+    if (composerEnabled) {
+      await attachLlmComposerToCreateSong(response, {
+        enabled: true,
+        userPrompt: directive.prompt,
+        provider: prefs.plannerProvider,
+        model: prefs.plannerModel,
+        existingTracks: targetProject.tracks.map((track) => ({
+          id: track.id,
+          type: track.type,
+          name: track.name,
+          ...track.instrumentId ? { instrumentId: track.instrumentId } : {},
+          ...typeof track.gmProgram === "number" ? { gmProgram: track.gmProgram } : {}
+        }))
+      });
+    }
     const providerNames = {
       gemini: "Gemini",
       openai: "OpenAI",
@@ -14908,6 +17906,16 @@ function registerIpcHandlers(browserWindow) {
   ipcMain.handle(IPC_CHANNELS.webSearch, async (_event, query) => handleWebSearch(query));
   ipcMain.handle(IPC_CHANNELS.authLogin, async () => {
     const url = await beginDesktopLogin();
+    startDesktopAuthCallbackWait({
+      userDataDir: app.getPath("userData"),
+      onEvent: (event) => {
+        for (const win of BrowserWindow.getAllWindows()) {
+          if (!win.isDestroyed()) {
+            win.webContents.send(IPC_CHANNELS.authHandoff, event);
+          }
+        }
+      }
+    });
     await shell.openExternal(url);
   });
   ipcMain.handle(IPC_CHANNELS.authLogout, async () => {
@@ -15135,6 +18143,92 @@ function registerIpcHandlers(browserWindow) {
         "Unable to open plugin editor"
       );
     }
+  });
+}
+const AUTH_LOOPBACK_PORTS = [47821, 47822, 47823];
+const AUTH_LOOPBACK_PATH = "/melodex-auth";
+function corsHeaders() {
+  return {
+    "access-control-allow-origin": "*",
+    "access-control-allow-methods": "GET, OPTIONS",
+    "access-control-allow-headers": "content-type",
+    "access-control-allow-private-network": "true"
+  };
+}
+function htmlPage(title, body) {
+  return `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>${title}</title>
+    <style>
+      body { font-family: ui-sans-serif, system-ui, sans-serif; background: #050505; color: #e7e5e4; display: grid; min-height: 100vh; place-items: center; }
+      p { max-width: 28rem; text-align: center; }
+    </style>
+  </head>
+  <body><p>${body}</p></body>
+</html>`;
+}
+function parseLoopbackAuthCode(url) {
+  try {
+    const parsed = new URL(url);
+    if (parsed.hostname !== "127.0.0.1" && parsed.hostname !== "localhost") {
+      return null;
+    }
+    if (parsed.pathname.replace(/\/+$/, "") !== AUTH_LOOPBACK_PATH) {
+      return null;
+    }
+    const code = parsed.searchParams.get("code")?.trim() ?? "";
+    return code.length > 0 ? code : null;
+  } catch {
+    return null;
+  }
+}
+async function startAuthLoopbackServer(options) {
+  for (const port of AUTH_LOOPBACK_PORTS) {
+    const started = await listenOnPort(port, options.onCode);
+    if (started) {
+      return started;
+    }
+  }
+  console.warn("[auth] loopback ports in use; browser fallback may not reach this window");
+  return null;
+}
+function listenOnPort(port, onCode) {
+  return new Promise((resolve2) => {
+    const server = createServer((req, res) => {
+      const headers = corsHeaders();
+      if (req.method === "OPTIONS") {
+        res.writeHead(204, headers);
+        res.end();
+        return;
+      }
+      if (req.method !== "GET" || !req.url) {
+        res.writeHead(405, headers);
+        res.end();
+        return;
+      }
+      const code = parseLoopbackAuthCode(`http://127.0.0.1:${port}${req.url}`);
+      if (!code) {
+        res.writeHead(404, { ...headers, "content-type": "text/html; charset=utf-8" });
+        res.end(htmlPage("Not found", "This is the Melodex Studio sign-in helper."));
+        return;
+      }
+      onCode(code);
+      res.writeHead(200, { ...headers, "content-type": "text/html; charset=utf-8" });
+      res.end(htmlPage("Signed in", "You can return to Melodex Studio. This tab can be closed."));
+    });
+    server.once("error", () => {
+      resolve2(null);
+    });
+    server.listen(port, "127.0.0.1", () => {
+      resolve2({
+        port,
+        close: () => new Promise((closeResolve) => {
+          server.close(() => closeResolve());
+        })
+      });
+    });
   });
 }
 function dispatchMenuAction(action, browserWindow) {
@@ -15385,7 +18479,35 @@ function resolveDockIconPath() {
   return path.join(appIconRoot(), "dock-icon.png");
 }
 let mainWindow = null;
-const pendingMelodexUrls = [];
+let loopbackClose = null;
+const queuedAuthUrls = [];
+let deliverAuthUrl = null;
+function handleOsAuthUrl(url) {
+  if (deliverAuthUrl) {
+    deliverAuthUrl(url);
+    return;
+  }
+  queuedAuthUrls.push(url);
+}
+app.on("open-url", (event, url) => {
+  event.preventDefault();
+  handleOsAuthUrl(url);
+});
+function broadcastHandoff(event) {
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.isDestroyed()) {
+      win.webContents.send(IPC_CHANNELS.authHandoff, event);
+    }
+  }
+}
+function flushQueuedAuthUrls() {
+  while (queuedAuthUrls.length > 0) {
+    const next = queuedAuthUrls.shift();
+    if (next) {
+      handleOsAuthUrl(next);
+    }
+  }
+}
 if (!app.isPackaged) {
   app.setPath("userData", path.join(app.getPath("appData"), "Melodex Studio Dev"));
 }
@@ -15401,19 +18523,6 @@ function sendEntitlements(win, snapshot) {
     return;
   }
   win.webContents.send(IPC_CHANNELS.entitlementsChanged, snapshot);
-}
-async function ingestMelodexDeepLink(rawUrl) {
-  const code = parseMelodexAuthCode(rawUrl);
-  if (!code) {
-    return;
-  }
-  try {
-    await exchangeDesktopCode(code);
-    sendAuthState(mainWindow);
-    const snapshot = await fetchEntitlements();
-    sendEntitlements(mainWindow, snapshot);
-  } catch {
-  }
 }
 function createMainWindow() {
   const iconImage = nativeImage.createFromPath(resolveWindowIconPath());
@@ -15446,7 +18555,7 @@ function createMainWindow() {
     void shell.openExternal(url);
     return { action: "deny" };
   });
-  if (DEV_SERVER_URL) {
+  if (!app.isPackaged && DEV_SERVER_URL) {
     void window.loadURL(DEV_SERVER_URL);
   } else {
     void window.loadFile(RENDERER_INDEX_PATH);
@@ -15464,25 +18573,32 @@ async function bootstrap() {
       dock.setIcon(dockIcon);
     }
   }
-  if (process.defaultApp && process.argv.length >= 2) {
-    app.setAsDefaultProtocolClient("melodex", process.execPath, [path.resolve(process.argv[1])]);
+  if (process.defaultApp) {
+    app.setAsDefaultProtocolClient("melodex", process.execPath, [path.resolve(process.cwd())]);
   } else {
     app.setAsDefaultProtocolClient("melodex");
   }
   await loadStoredToken();
   await ensureFreshSession();
-  onAuthSessionChanged((session) => {
+  onAuthSessionChanged(() => {
     sendAuthState(mainWindow);
-    if (!session.isAuthenticated) {
-      void fetchEntitlements().then((snapshot) => sendEntitlements(mainWindow, snapshot));
-    }
+    void fetchEntitlements().then((snapshot) => sendEntitlements(mainWindow, snapshot));
   });
   if (getPublicSession().isAuthenticated) {
     void fetchEntitlements();
   }
+  deliverAuthUrl = (url) => notifyAuthCallbackUrl(url, broadcastHandoff);
   const argvUrl = process.argv.find((a) => typeof a === "string" && a.startsWith("melodex://"));
   if (argvUrl) {
-    await ingestMelodexDeepLink(argvUrl);
+    handleOsAuthUrl(argvUrl);
+  }
+  flushQueuedAuthUrls();
+  const loopback = await startAuthLoopbackServer({
+    onCode: (code) => notifyAuthCallbackCode(code, broadcastHandoff)
+  });
+  if (loopback) {
+    loopbackClose = loopback.close;
+    console.log(`Desktop auth loopback: http://127.0.0.1:${loopback.port}${AUTH_LOOPBACK_PATH}`);
   }
   configureExportService({
     preloadPath: PRELOAD_PATH,
@@ -15495,12 +18611,6 @@ async function bootstrap() {
   registerAppCloseIpc();
   registerBeforeQuitGuard();
   createAppMenu(() => mainWindow);
-  while (pendingMelodexUrls.length > 0) {
-    const next = pendingMelodexUrls.shift();
-    if (next) {
-      await ingestMelodexDeepLink(next);
-    }
-  }
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) {
       mainWindow = createMainWindow();
@@ -15516,15 +18626,27 @@ async function bootstrap() {
   });
 }
 if (!gotTheLock) {
-  console.error(
-    "Another Melodex Studio instance is already running. Quit it and start again."
-  );
-  app.quit();
+  const userDataDir = app.getPath("userData");
+  deliverAuthUrl = (url) => {
+    try {
+      writePendingAuthUrl(userDataDir, url);
+    } catch (err) {
+      console.error("[auth] failed to forward sign-in link to the running app", err);
+    }
+  };
+  flushQueuedAuthUrls();
+  const argvUrl = process.argv.find((a) => typeof a === "string" && a.startsWith("melodex://"));
+  if (argvUrl) {
+    handleOsAuthUrl(argvUrl);
+  }
+  void app.whenReady().then(() => {
+    setTimeout(() => app.quit(), 1500);
+  });
 } else {
   app.on("second-instance", (_event, argv) => {
     const url = argv.find((a) => typeof a === "string" && a.startsWith("melodex://"));
     if (url) {
-      void ingestMelodexDeepLink(url);
+      handleOsAuthUrl(url);
     }
     if (mainWindow) {
       if (mainWindow.isMinimized()) {
@@ -15533,12 +18655,10 @@ if (!gotTheLock) {
       mainWindow.focus();
     }
   });
-  app.on("open-url", (event, url) => {
-    event.preventDefault();
-    if (mainWindow) {
-      void ingestMelodexDeepLink(url);
-    } else {
-      pendingMelodexUrls.push(url);
+  app.on("before-quit", () => {
+    if (loopbackClose) {
+      void loopbackClose();
+      loopbackClose = null;
     }
   });
   void bootstrap();
