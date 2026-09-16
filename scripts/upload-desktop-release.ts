@@ -16,7 +16,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 
-const version = process.env.MELODEX_DESKTOP_RELEASE_VERSION ?? '1.0.3';
+const version = process.env.MELODEX_DESKTOP_RELEASE_VERSION ?? '1.0.4';
 const releaseDir = process.argv[2] ?? 'release';
 const base = (process.env.MELODEX_CONTENT_UPLOAD_BASE_URL ?? '').replace(/\/+$/, '');
 const s3Uri = (process.env.MELODEX_CONTENT_S3_URI ?? 's3://melodex-content').replace(/\/+$/, '');
