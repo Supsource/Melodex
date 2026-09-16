@@ -3,16 +3,17 @@ import path from 'node:path';
 import { app, BrowserWindow, screen, shell, nativeImage } from 'electron';
 import { fileURLToPath } from 'node:url';
 
-import { IPC_CHANNELS } from '../src/common/types';
+import { IPC_CHANNELS, type AuthHandoffEvent } from '../src/common/types';
 import { registerIpcHandlers } from '../src/main/ipcHandlers';
 import {
   ensureFreshSession,
-  exchangeDesktopCode,
   getPublicSession,
   loadStoredToken,
-  onAuthSessionChanged,
-  parseMelodexAuthCode
+  onAuthSessionChanged
 } from '../src/main/services/authManager';
+import { startAuthLoopbackServer, AUTH_LOOPBACK_PATH } from '../src/main/services/authLoopback';
+import { writePendingAuthUrl } from '../src/main/services/authPendingUrl';
+import { notifyAuthCallbackCode, notifyAuthCallbackUrl } from '../src/main/services/desktopAuthWait';
 import { runtimeControlApiUrl } from '../src/main/services/controlPlaneClient';
 import { fetchEntitlements } from '../src/main/services/entitlementsManager';
 import { createAppMenu } from '../src/main/menu';
@@ -65,7 +66,40 @@ function resolveDockIconPath(): string {
 }
 
 let mainWindow: BrowserWindow | null = null;
-const pendingMelodexUrls: string[] = [];
+let loopbackClose: (() => Promise<void>) | null = null;
+
+const queuedAuthUrls: string[] = [];
+let deliverAuthUrl: ((url: string) => void) | null = null;
+
+function handleOsAuthUrl(url: string): void {
+  if (deliverAuthUrl) {
+    deliverAuthUrl(url);
+    return;
+  }
+  queuedAuthUrls.push(url);
+}
+
+app.on('open-url', (event, url) => {
+  event.preventDefault();
+  handleOsAuthUrl(url);
+});
+
+function broadcastHandoff(event: AuthHandoffEvent): void {
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.isDestroyed()) {
+      win.webContents.send(IPC_CHANNELS.authHandoff, event);
+    }
+  }
+}
+
+function flushQueuedAuthUrls(): void {
+  while (queuedAuthUrls.length > 0) {
+    const next = queuedAuthUrls.shift();
+    if (next) {
+      handleOsAuthUrl(next);
+    }
+  }
+}
 
 // Unpackaged `electron .` / `npm run dev` must not share the packaged app's
 // userData lock — otherwise a build in release/ silently exits the dev process.
@@ -87,21 +121,6 @@ function sendEntitlements(win: BrowserWindow | null, snapshot: Awaited<ReturnTyp
     return;
   }
   win.webContents.send(IPC_CHANNELS.entitlementsChanged, snapshot);
-}
-
-async function ingestMelodexDeepLink(rawUrl: string): Promise<void> {
-  const code = parseMelodexAuthCode(rawUrl);
-  if (!code) {
-    return;
-  }
-  try {
-    await exchangeDesktopCode(code);
-    sendAuthState(mainWindow);
-    const snapshot = await fetchEntitlements();
-    sendEntitlements(mainWindow, snapshot);
-  } catch {
-    /* invalid */
-  }
 }
 
 function createMainWindow(): BrowserWindow {
@@ -163,27 +182,35 @@ async function bootstrap(): Promise<void> {
     }
   }
 
-  if (process.defaultApp && process.argv.length >= 2) {
-    app.setAsDefaultProtocolClient('melodex', process.execPath, [path.resolve(process.argv[1]!)]);
+  if (process.defaultApp) {
+    app.setAsDefaultProtocolClient('melodex', process.execPath, [path.resolve(process.cwd())]);
   } else {
     app.setAsDefaultProtocolClient('melodex');
   }
 
   await loadStoredToken();
   await ensureFreshSession();
-  onAuthSessionChanged((session) => {
+  onAuthSessionChanged(() => {
     sendAuthState(mainWindow);
-    if (!session.isAuthenticated) {
-      void fetchEntitlements().then((snapshot) => sendEntitlements(mainWindow, snapshot));
-    }
+    void fetchEntitlements().then((snapshot) => sendEntitlements(mainWindow, snapshot));
   });
   if (getPublicSession().isAuthenticated) {
     void fetchEntitlements();
   }
 
+  deliverAuthUrl = (url) => notifyAuthCallbackUrl(url, broadcastHandoff);
   const argvUrl = process.argv.find((a) => typeof a === 'string' && a.startsWith('melodex://'));
   if (argvUrl) {
-    await ingestMelodexDeepLink(argvUrl);
+    handleOsAuthUrl(argvUrl);
+  }
+  flushQueuedAuthUrls();
+
+  const loopback = await startAuthLoopbackServer({
+    onCode: (code) => notifyAuthCallbackCode(code, broadcastHandoff)
+  });
+  if (loopback) {
+    loopbackClose = loopback.close;
+    console.log(`Desktop auth loopback: http://127.0.0.1:${loopback.port}${AUTH_LOOPBACK_PATH}`);
   }
 
   configureExportService({
@@ -198,13 +225,6 @@ async function bootstrap(): Promise<void> {
   registerAppCloseIpc();
   registerBeforeQuitGuard();
   createAppMenu(() => mainWindow);
-
-  while (pendingMelodexUrls.length > 0) {
-    const next = pendingMelodexUrls.shift();
-    if (next) {
-      await ingestMelodexDeepLink(next);
-    }
-  }
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
@@ -223,15 +243,27 @@ async function bootstrap(): Promise<void> {
 }
 
 if (!gotTheLock) {
-  console.error(
-    'Another Melodex Studio instance is already running. Quit it and start again.'
-  );
-  app.quit();
+  const userDataDir = app.getPath('userData');
+  deliverAuthUrl = (url) => {
+    try {
+      writePendingAuthUrl(userDataDir, url);
+    } catch (err) {
+      console.error('[auth] failed to forward sign-in link to the running app', err);
+    }
+  };
+  flushQueuedAuthUrls();
+  const argvUrl = process.argv.find((a) => typeof a === 'string' && a.startsWith('melodex://'));
+  if (argvUrl) {
+    handleOsAuthUrl(argvUrl);
+  }
+  void app.whenReady().then(() => {
+    setTimeout(() => app.quit(), 1500);
+  });
 } else {
   app.on('second-instance', (_event, argv) => {
     const url = argv.find((a) => typeof a === 'string' && a.startsWith('melodex://'));
     if (url) {
-      void ingestMelodexDeepLink(url);
+      handleOsAuthUrl(url);
     }
     if (mainWindow) {
       if (mainWindow.isMinimized()) {
@@ -241,12 +273,10 @@ if (!gotTheLock) {
     }
   });
 
-  app.on('open-url', (event, url) => {
-    event.preventDefault();
-    if (mainWindow) {
-      void ingestMelodexDeepLink(url);
-    } else {
-      pendingMelodexUrls.push(url);
+  app.on('before-quit', () => {
+    if (loopbackClose) {
+      void loopbackClose();
+      loopbackClose = null;
     }
   });
 
