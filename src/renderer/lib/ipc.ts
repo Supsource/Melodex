@@ -5,6 +5,7 @@ import { TRACK_COLORS } from '@common/trackColors';
 import type {
   AIResponse,
   AppInfo,
+  AuthHandoffEvent,
   AuthPublicSession,
   EntitlementSnapshot,
   CreditBalance,
@@ -730,6 +731,9 @@ const fallbackBridge: DesktopBridge = {
       return { isAuthenticated: true, user: null };
     },
     onAuthState(_listener: (session: AuthPublicSession) => void): () => void {
+      return () => undefined;
+    },
+    onHandoff(_listener: (event: AuthHandoffEvent) => void): () => void {
       return () => undefined;
     }
   },

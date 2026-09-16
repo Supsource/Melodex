@@ -34,14 +34,14 @@ function asTargets(value: unknown): BuilderTarget[] {
   return value.map((entry) => (typeof entry === 'string' ? { target: entry } : (entry as BuilderTarget)));
 }
 
-describe('v1.0.2 packaging release config', () => {
+describe('v1.0.3 packaging release config', () => {
   const root = process.cwd();
   const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as PackageJson;
   const extra = JSON.stringify(pkg.build?.extraResources ?? []);
   const files = pkg.build?.files ?? [];
 
-  it('is version 1.0.2', () => {
-    expect(pkg.version).toBe('1.0.2');
+  it('is version 1.0.3', () => {
+    expect(pkg.version).toBe('1.0.3');
   });
 
   it('does not ship .env or Python sidecars', () => {

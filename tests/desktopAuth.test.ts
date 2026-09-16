@@ -1,10 +1,15 @@
 import { describe, expect, it } from 'vitest';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 import { IPC_CHANNELS } from '../src/common/types';
 import {
   deepLinkContainsJwtParam,
   parseMelodexAuthCode
 } from '../src/main/services/authDeepLink';
+import { AUTH_LOOPBACK_PATH, parseLoopbackAuthCode } from '../src/main/services/authLoopback';
+import { consumePendingAuthUrl, writePendingAuthUrl } from '../src/main/services/authPendingUrl';
 import { isAccessTokenStale, storedExpiresAtMs } from '../src/main/services/authManager';
 
 describe('desktop deep link', () => {
@@ -30,6 +35,28 @@ describe('ipc surface', () => {
     expect(IPC_CHANNELS.generationBegin).toBe('generation:begin');
     expect(IPC_CHANNELS.generationComplete).toBe('generation:complete');
     expect(IPC_CHANNELS.generationFail).toBe('generation:fail');
+    expect(IPC_CHANNELS.authHandoff).toBe('auth:handoff');
+  });
+});
+
+describe('desktop auth handoff files', () => {
+  it('forwards a melodex URL through the pending file', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'melodex-auth-'));
+    try {
+      expect(consumePendingAuthUrl(dir)).toBeNull();
+      writePendingAuthUrl(dir, 'melodex://auth?code=opaque-desktop-code');
+      expect(consumePendingAuthUrl(dir)).toBe('melodex://auth?code=opaque-desktop-code');
+      expect(consumePendingAuthUrl(dir)).toBeNull();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('parses loopback callback codes', () => {
+    expect(parseLoopbackAuthCode(`http://127.0.0.1:47821${AUTH_LOOPBACK_PATH}?code=opaque-desktop-code`)).toBe(
+      'opaque-desktop-code'
+    );
+    expect(parseLoopbackAuthCode('http://example.com/melodex-auth?code=opaque-desktop-code')).toBeNull();
   });
 });
 

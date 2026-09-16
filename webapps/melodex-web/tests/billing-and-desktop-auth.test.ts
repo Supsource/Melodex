@@ -4,6 +4,7 @@ import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { postLoginPath } from "@/lib/auth/paths";
+import { desktopHandoffHtml } from "@/lib/auth/desktop-handoff-html";
 import {
   codeChallengeS256,
   generateDesktopAuthCode,
@@ -218,6 +219,13 @@ describe("desktop login paths", () => {
       code_challenge: "abcdefghijklmnopqrstuvwxyz0123456789ABCD",
     });
     expect(postLoginPath(params).startsWith("/auth/desktop/complete")).toBe(true);
+  });
+
+  it("offers a localhost fallback so unpackaged Electron can finish sign-in", () => {
+    const html = desktopHandoffHtml("opaque-desktop-code");
+    expect(html).toContain("melodex://auth?code=opaque-desktop-code");
+    expect(html).toContain("http://127.0.0.1:47821/melodex-auth?code=opaque-desktop-code");
+    expect(html).toContain("Open Melodex Studio");
   });
 });
 

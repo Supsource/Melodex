@@ -1,7 +1,10 @@
 import { app } from 'electron';
+import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import keytar from 'keytar';
 
 import type { AuthPublicSession, AuthUser } from '../../common/types';
+import { parseMelodexAuthCode } from './authDeepLink';
 import { melodexWebBaseUrl } from './melodexUrls';
 
 function websiteOrigin(): string {
@@ -20,6 +23,55 @@ export const SERVICE = 'melodex';
 export const ACCOUNT = 'auth_session';
 export const DESKTOP_AUTH_CALLBACK = 'melodex://auth';
 const REFRESH_SKEW_MS = 120_000;
+const PKCE_MAX_AGE_MS = 15 * 60 * 1000;
+
+function pkceFilePath(): string {
+  return join(app.getPath('userData'), 'desktop-pkce.json');
+}
+
+function persistPkceVerifier(verifier: string): void {
+  pkceVerifier = verifier;
+  try {
+    writeFileSync(pkceFilePath(), JSON.stringify({ verifier, createdAt: Date.now() }), 'utf8');
+  } catch (err) {
+    console.warn('[auth] failed to persist PKCE verifier', err);
+  }
+}
+
+function loadPkceVerifier(): string | null {
+  if (pkceVerifier) {
+    return pkceVerifier;
+  }
+  try {
+    if (!existsSync(pkceFilePath())) {
+      return null;
+    }
+    const parsed = JSON.parse(readFileSync(pkceFilePath(), 'utf8')) as {
+      verifier?: unknown;
+      createdAt?: unknown;
+    };
+    if (typeof parsed.verifier !== 'string' || typeof parsed.createdAt !== 'number') {
+      return null;
+    }
+    if (Date.now() - parsed.createdAt > PKCE_MAX_AGE_MS) {
+      clearPkceVerifier();
+      return null;
+    }
+    pkceVerifier = parsed.verifier;
+    return pkceVerifier;
+  } catch {
+    return null;
+  }
+}
+
+function clearPkceVerifier(): void {
+  pkceVerifier = null;
+  try {
+    unlinkSync(pkceFilePath());
+  } catch {
+    /* missing */
+  }
+}
 
 type StoredSession = {
   access_token: string;
@@ -66,13 +118,13 @@ export function getMelodexLoginUrl(codeChallenge: string): string {
 }
 
 export async function beginDesktopLogin(): Promise<string> {
-  pkceVerifier = await generateCodeVerifier();
-  const challenge = await codeChallengeS256(pkceVerifier);
+  persistPkceVerifier(await generateCodeVerifier());
+  const challenge = await codeChallengeS256(pkceVerifier!);
   return getMelodexLoginUrl(challenge);
 }
 
 export function peekPkceVerifier(): string | null {
-  return pkceVerifier;
+  return loadPkceVerifier();
 }
 
 function decodeJwtPayload(token: string): Record<string, unknown> | null {
@@ -215,9 +267,9 @@ export async function loadStoredToken(): Promise<void> {
 }
 
 export async function clearToken(): Promise<void> {
-  const hadSession = memorySession != null || pkceVerifier != null;
+  const hadSession = memorySession != null || loadPkceVerifier() != null;
   memorySession = null;
-  pkceVerifier = null;
+  clearPkceVerifier();
   try {
     await keytar.deletePassword(SERVICE, ACCOUNT);
   } catch {
@@ -260,20 +312,82 @@ async function postDesktopAuthJson(path: string, body: unknown): Promise<Respons
 }
 
 export async function exchangeDesktopCode(code: string): Promise<void> {
-  const verifier = pkceVerifier;
+  const verifier = loadPkceVerifier();
   if (!verifier) {
-    throw new Error('Missing PKCE verifier');
+    throw new Error(
+      'This window is not waiting for a browser sign-in. Click Sign in here, then finish in the browser.'
+    );
   }
   const response = await postDesktopAuthJson('/api/auth/desktop/exchange', {
     code,
     code_verifier: verifier
   });
-  pkceVerifier = null;
   if (!response.ok) {
-    throw new Error('Desktop code exchange failed');
+    const expired = response.status === 410;
+    throw new Error(
+      expired
+        ? 'Sign-in expired. Click Sign in again and return to the app within a minute.'
+        : 'Desktop sign-in failed. Click Sign in again.'
+    );
   }
   const data = (await response.json()) as StoredSession;
   await setSession(data);
+  clearPkceVerifier();
+}
+
+let completeInFlight: Promise<void> | null = null;
+
+export async function completeDesktopAuthFromUrl(rawUrl: string): Promise<void> {
+  const code = parseMelodexAuthCode(rawUrl);
+  if (!code) {
+    throw new Error('Invalid sign-in link.');
+  }
+  await completeDesktopAuthFromCode(code);
+}
+
+export async function completeDesktopAuthFromCode(code: string): Promise<void> {
+  if (getPublicSession().isAuthenticated) {
+    return;
+  }
+  if (completeInFlight) {
+    return completeInFlight;
+  }
+  completeInFlight = exchangeDesktopCode(code).finally(() => {
+    completeInFlight = null;
+  });
+  return completeInFlight;
+}
+
+/** Poll the website for a code bound to this window's PKCE verifier (no deep link required). */
+export async function claimDesktopSession(): Promise<'ok' | 'pending' | 'failed'> {
+  const verifier = loadPkceVerifier();
+  if (!verifier) {
+    return 'failed';
+  }
+  if (getPublicSession().isAuthenticated) {
+    return 'ok';
+  }
+  try {
+    const response = await postDesktopAuthJson('/api/auth/desktop/claim', {
+      code_verifier: verifier
+    });
+    if (response.status === 204 || response.status === 404 || response.status === 405) {
+      return 'pending';
+    }
+    if (response.status === 410) {
+      return 'failed';
+    }
+    if (!response.ok) {
+      return response.status >= 500 ? 'pending' : 'failed';
+    }
+    const data = (await response.json()) as StoredSession;
+    await setSession(data);
+    clearPkceVerifier();
+    return 'ok';
+  } catch (err) {
+    console.warn('[auth] desktop claim poll failed', err);
+    return 'pending';
+  }
 }
 
 async function performSessionRefresh(): Promise<SessionRefreshResult> {

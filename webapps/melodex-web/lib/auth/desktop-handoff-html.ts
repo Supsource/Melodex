@@ -1,22 +1,43 @@
+import {
+  DESKTOP_AUTH_LOOPBACK_PORTS,
+  desktopAuthLoopbackHref,
+} from "./desktop-loopback";
+
 export function desktopHandoffHtml(code: string): string {
-  const href = `melodex://auth?code=${encodeURIComponent(code)}`;
+  const nativeHref = `melodex://auth?code=${encodeURIComponent(code)}`;
+  const loopbacks = DESKTOP_AUTH_LOOPBACK_PORTS.map((port) => desktopAuthLoopbackHref(code, port));
+  const loopbackJson = JSON.stringify(loopbacks);
+  const firstLoopback = loopbacks[0] ?? nativeHref;
   return `<!doctype html>
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta http-equiv="refresh" content="0;url=${href}" />
     <title>Opening Melodex Studio</title>
     <style>
       body { font-family: ui-sans-serif, system-ui, sans-serif; background: #050505; color: #e7e5e4; display: grid; min-height: 100vh; place-items: center; }
       a { color: #c4a574; }
+      p { max-width: 28rem; text-align: center; }
     </style>
   </head>
   <body>
     <main>
       <p>Opening Melodex Studio…</p>
-      <p><a href="${href}">Click here if the app does not open</a></p>
+      <p><a href="${nativeHref}">Open Melodex Studio</a></p>
+      <p><a href="${firstLoopback}">Click here if the app does not open</a></p>
     </main>
-    <script>window.location.replace(${JSON.stringify(href)});</script>
+    <script>
+      const nativeHref = ${JSON.stringify(nativeHref)};
+      const loopbacks = ${loopbackJson};
+      window.location.replace(nativeHref);
+      setTimeout(function () {
+        loopbacks.forEach(function (href) {
+          fetch(href, { mode: "cors", cache: "no-store" }).catch(function () {});
+        });
+      }, 400);
+      setTimeout(function () {
+        if (loopbacks[0]) window.location.replace(loopbacks[0]);
+      }, 1600);
+    </script>
   </body>
 </html>`;
 }
