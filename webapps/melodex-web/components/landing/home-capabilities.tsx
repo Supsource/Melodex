@@ -14,8 +14,8 @@ const capabilities = [
     body: "Set your defaults for feel, groove, loudness, genre, and arrangement density, then let Melodex apply that taste across future sessions.",
   },
   {
-    title: "Ready for the final DAW",
-    body: "Export a mix, stems, or MIDI and keep producing in Ableton, Logic, FL Studio, Cubase, or Pro Tools without rebuilding the idea from scratch.",
+    title: "Finish inside the idea",
+    body: "Keep shaping the song in Melodex with editable parts, arrangement-aware changes, and clean exports when the track is ready to share or finish.",
   },
 ];
 
