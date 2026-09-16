@@ -91,6 +91,27 @@ export function AiSettingsPage() {
         ) : null}
         </SettingsSection>
       </div>
+      <div className="mt-8">
+        <SettingsSection
+          overline="AI"
+          title="LLM phrase composer"
+          description="Development only. Off by default. When enabled, create_song asks the cloud model for MPN phrases after musicPlan. You can also prefix a prompt with /composer for a single generation. Failure falls back to the engines — it never uses the test fixture."
+        >
+          <SettingsRow label="Enable" hint="Dev opt-in. Default off">
+            <label className="flex h-7 items-center gap-2 text-[12px] text-white/80">
+              <input
+                type="checkbox"
+                className="size-3.5 accent-white/70"
+                checked={prefs.llmComposerEnabled}
+                onChange={(event) => {
+                  void patchUserPreferences({ llmComposerEnabled: event.target.checked });
+                }}
+              />
+              Real LLM composer (AIRouter)
+            </label>
+          </SettingsRow>
+        </SettingsSection>
+      </div>
     </>
   );
 }
