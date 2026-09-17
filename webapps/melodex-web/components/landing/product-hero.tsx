@@ -28,9 +28,13 @@ export function ProductHero() {
   const [downloadLabel, setDownloadLabel] = useState("Download");
 
   useEffect(() => {
-    const os = detectDownloadOs(navigator.userAgent, navigator.platform);
-    if (os === "mac") setDownloadLabel("Download for macOS");
-    else if (os === "win") setDownloadLabel("Download for Windows");
+    const id = window.setTimeout(() => {
+      const os = detectDownloadOs(navigator.userAgent, navigator.platform);
+      if (os === "mac") setDownloadLabel("Download for macOS");
+      else if (os === "win") setDownloadLabel("Download for Windows");
+    }, 0);
+
+    return () => window.clearTimeout(id);
   }, []);
 
   return (
