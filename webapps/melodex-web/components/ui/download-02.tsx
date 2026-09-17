@@ -42,7 +42,11 @@ function Download2({ release }: { release: DesktopRelease }) {
   const win = release.artifacts.winX64Nsis;
 
   useEffect(() => {
-    setOs(detectDownloadOs(navigator.userAgent, navigator.platform));
+    const id = window.setTimeout(() => {
+      setOs(detectDownloadOs(navigator.userAgent, navigator.platform));
+    }, 0);
+
+    return () => window.clearTimeout(id);
   }, []);
 
   return (
