@@ -120,6 +120,10 @@ export function validateActions(
     const transformedActions: MusicAction[] = [];
 
     for (const action of actions) {
+        if (action.type === 'generate_instrument') {
+            transformedActions.push(action);
+            continue;
+        }
         if (action.type === 'create_song') {
             if (!isExplicitNew) {
                 console.log(`[ActionValidator] Transforming create_song into extend_project actions for prompt: "${prompt}"`);
