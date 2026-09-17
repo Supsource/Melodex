@@ -131,6 +131,22 @@ const bridge: ElectronBridge = {
       ipcRenderer.invoke(IPC_CHANNELS.projectFoundationGenerate, request) as Promise<
         import('../src/common/types').IpcResult<ProjectFoundationGenerateResult | null>
       >,
+    generateInstrument: (request: import('../src/common/types').GenerateInstrumentRequest) =>
+      ipcRenderer.invoke(IPC_CHANNELS.aiGenerateInstrument, request) as Promise<
+        import('../src/common/types').IpcResult<import('../src/common/types').GenerateInstrumentResult | null>
+      >,
+    onGenerateInstrumentProgress: (listener: (event: import('../src/common/types').InstrumentGenerationProgress) => void) => {
+      const handler = (
+        _event: Electron.IpcRendererEvent,
+        payload: import('../src/common/types').InstrumentGenerationProgress
+      ) => {
+        listener(payload);
+      };
+      ipcRenderer.on(IPC_CHANNELS.aiGenerateInstrumentProgress, handler);
+      return () => {
+        ipcRenderer.removeListener(IPC_CHANNELS.aiGenerateInstrumentProgress, handler);
+      };
+    },
     getProviderStatus: () =>
       ipcRenderer.invoke(IPC_CHANNELS.aiProviderStatus) as Promise<
         import('../src/common/types').AiProviderStatus
