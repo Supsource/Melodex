@@ -50,6 +50,15 @@ Do not commit `.env`, tokens, or secrets.
 | `MELODEX_TANSEN_API_KEY` | remote gen | Server only; never ship to Electron |
 | `AIROUTER_API_KEY` | packaged Cloud AI | Server only; never ship to Electron or the installer |
 | `AIROUTER_BASE_URL` | no | Default `https://api.airouter.in/v1` |
+| `PICSART_API_KEY` | Lyria instrument gen | Server only; never ship to Electron |
+| `PICSART_BASE_URL` | no | Default `https://api.picsart.com` |
+| `PICSART_LYRIA_MODEL` | no | Default `lyria-3.5` |
+| `PICSART_LYRIA_TIMEOUT_MS` | no | Default `240000` |
+| `MIRELO_API_KEY` | instrument MIDI transcription | Server only; never ship to Electron |
+| `MIRELO_BASE_URL` | no | Default `https://api.mirelo.ai` |
+| `MIRELO_MAX_TRANSCRIPTION_SECONDS` | no | Default `60`; Go refuses longer audio |
+| `MIRELO_POLL_INTERVAL_MS` | no | Default `1500`, clamped to 1000–2000 |
+| `MIRELO_POLL_TIMEOUT_MS` | no | Default `300000` (5 minutes) |
 | `MELODEX_AUTO_MIGRATE` | no | `1` to apply SQL on boot |
 
 Never set `SUPABASE_SERVICE_ROLE_KEY` on this service.
@@ -74,6 +83,8 @@ JWT: `GET /v1/me`, `/v1/me/entitlements`, `/v1/me/credits`, `/v1/me/usage`
 Billing: `POST /v1/billing/checkout`, `POST /v1/billing/portal`  
 Jobs: `POST /v1/generations`, `GET /v1/generations/{id}`, `POST .../complete`, `POST .../fail`  
 Cloud AI proxy: `POST /v1/ai/chat/completions` (JWT required; server holds `AIROUTER_API_KEY`; OpenAI-compatible + SSE)  
+Lyria instrument audio: `POST /v1/ai/instruments/generate` (JWT required; server holds `PICSART_API_KEY`; submit/poll Picsart Lyria 3.5, returns audio bytes)  
+Instrument MIDI transcription: `POST /v1/ai/instruments/transcribe` (JWT required; server holds `MIRELO_API_KEY`; duration-capped Audio-to-MIDI Pro; returns notes or `midiFailed` without vendor payloads)  
 Projects (metadata only): `/v1/projects`
 
 Identity is JWT `sub`. Clients cannot set plan, usage limits, or subscription status.
