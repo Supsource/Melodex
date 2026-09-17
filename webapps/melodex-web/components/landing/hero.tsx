@@ -40,7 +40,8 @@ function HeroDemo() {
   useEffect(() => {
     const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
     if (motion.matches) return;
-    setLoadVideo(true);
+    const id = window.setTimeout(() => setLoadVideo(true), 0);
+    return () => window.clearTimeout(id);
   }, []);
 
   useEffect(() => {
