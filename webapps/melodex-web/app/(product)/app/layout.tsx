@@ -1,9 +1,19 @@
+import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 
 import { ProductShell } from "@/components/product";
 import { loadCurrentEntitlement } from "@/lib/billing/load-current";
 import { PLAN_LABELS } from "@/lib/billing/plans";
 import { createClient } from "@/lib/supabase/server";
+
+export const metadata: Metadata = {
+  alternates: { canonical: null },
+  robots: {
+    index: false,
+    follow: false,
+    googleBot: { index: false, follow: false },
+  },
+};
 
 export default async function ProductLayout({
   children,
