@@ -20,7 +20,8 @@ export function BlogCard({
   index?: number;
   featured?: boolean;
 }) {
-  const shot = STORY_SHOTS[index % STORY_SHOTS.length];
+  const shot = post.coverImage ?? STORY_SHOTS[index % STORY_SHOTS.length];
+  const imageAlt = post.coverImage ? (post.coverAlt ?? "") : "";
 
   if (featured) {
     return (
@@ -28,10 +29,10 @@ export function BlogCard({
         <Link href={`/blog/${post.slug}`} className="block">
           <Image
             src={shot}
-            alt=""
-            width={2940}
-            height={1809}
-            className="h-auto w-full object-cover object-top"
+            alt={imageAlt}
+            width={1672}
+            height={941}
+            className="aspect-[16/9] h-auto w-full object-cover object-center"
             sizes="(min-width: 1120px) 1120px, 100vw"
             loading="eager"
             fetchPriority="high"
@@ -62,10 +63,10 @@ export function BlogCard({
       <Link href={`/blog/${post.slug}`} className="block overflow-hidden">
         <Image
           src={shot}
-          alt=""
-          width={1470}
-          height={900}
-          className="aspect-[16/10] h-auto w-full object-cover object-top"
+          alt={imageAlt}
+          width={1672}
+          height={941}
+          className="aspect-[16/10] h-auto w-full object-cover object-center"
           sizes="(min-width: 1024px) 50vw, 100vw"
         />
       </Link>

@@ -5,6 +5,7 @@ import { notFound } from "next/navigation";
 import { BlogArticle, BlogBackButton } from "@/components/blog";
 import { Footer } from "@/components/landing";
 import { getAllBlogPosts, getBlogPost, getBlogSlugs } from "@/lib/blogs";
+import { absoluteUrl } from "@/lib/seo";
 
 type BlogPostPageProps = {
   params: Promise<{ slug: string }>;
@@ -24,9 +25,29 @@ export async function generateMetadata({
     return { title: "Post not found — Melodex Studio" };
   }
 
+  const description = post.metaDescription ?? post.subtitle ?? post.excerpt;
+  const canonical = `/blog/${post.slug}`;
+  const image = post.coverImage ?? "/brand/og.png";
+
   return {
-    title: `${post.title} — Melodex Studio`,
-    description: post.subtitle ?? post.excerpt,
+    title: post.seoTitle ?? post.title,
+    description,
+    alternates: { canonical },
+    openGraph: {
+      type: "article",
+      url: canonical,
+      siteName: "Melodex Studio",
+      title: post.seoTitle ?? post.title,
+      description,
+      publishedTime: post.publishedAt ?? undefined,
+      images: [{ url: image, alt: post.coverAlt ?? post.title }],
+    },
+    twitter: {
+      card: "summary_large_image",
+      title: post.seoTitle ?? post.title,
+      description,
+      images: [image],
+    },
   };
 }
 
@@ -39,9 +60,27 @@ export default async function BlogPostPage({ params }: BlogPostPageProps) {
   }
 
   const relatedPosts = getAllBlogPosts().filter((item) => item.slug !== slug);
+  const description = post.metaDescription ?? post.subtitle ?? post.excerpt;
+  const structuredData = {
+    "@context": "https://schema.org",
+    "@type": "BlogPosting",
+    headline: post.title,
+    description,
+    author: { "@type": "Organization", name: "Melodex Studio" },
+    publisher: { "@type": "Organization", name: "Melodex Studio" },
+    datePublished: post.publishedAt ?? undefined,
+    image: post.coverImage ? absoluteUrl(post.coverImage) : undefined,
+    mainEntityOfPage: absoluteUrl(`/blog/${post.slug}`),
+  };
 
   return (
     <>
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{
+          __html: JSON.stringify(structuredData).replace(/</g, "\\u003c"),
+        }}
+      />
       <main className="flex-1">
         <BlogBackButton />
         <BlogArticle post={post} />
