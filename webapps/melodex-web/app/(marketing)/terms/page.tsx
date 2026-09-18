@@ -1,14 +1,14 @@
-import type { Metadata } from "next";
-
 import { ContentPage } from "@/components/content/content-page";
 import { getTermsOfService } from "@/lib/content/legal";
+import { createPageMetadata } from "@/lib/seo";
 
 const terms = getTermsOfService();
 
-export const metadata: Metadata = {
-  title: "Terms of Service — Melodex Studio",
+export const metadata = createPageMetadata({
+  title: "Terms of Service",
   description: terms.description,
-};
+  path: "/terms",
+});
 
 export default function TermsPage() {
   const subtitle = [
