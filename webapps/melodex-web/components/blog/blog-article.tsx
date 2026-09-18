@@ -128,6 +128,15 @@ export function BlogArticle({ post }: { post: BlogPost }) {
     <article className="bg-mdx-canvas">
       <header className="px-5 pb-10 pt-24 md:px-6 md:pb-12 md:pt-32">
         <div className="mx-auto max-w-[720px]">
+          <nav aria-label="Breadcrumb" className="mb-8">
+            <ol className="flex flex-wrap items-center gap-2 text-[13px] text-mdx-muted">
+              <li><Link href="/" className="hover:text-mdx-ink">Home</Link></li>
+              <li aria-hidden>/</li>
+              <li><Link href="/blog" className="hover:text-mdx-ink">Blog</Link></li>
+              <li aria-hidden>/</li>
+              <li aria-current="page" className="max-w-[28ch] truncate text-mdx-ink">{post.title}</li>
+            </ol>
+          </nav>
           <p className="text-[13px] text-mdx-muted">{post.category}</p>
           <h1
             className="mdx-display mt-3 text-mdx-ink"
@@ -140,7 +149,10 @@ export function BlogArticle({ post }: { post: BlogPost }) {
               {post.subtitle}
             </p>
           ) : null}
-          <p className="mt-6 text-[13px] text-mdx-muted">By {post.author}</p>
+          <p className="mt-6 text-[13px] text-mdx-muted">
+            By {post.author}
+            {post.publishedLabel ? ` · ${post.publishedLabel}` : ""}
+          </p>
         </div>
       </header>
 
