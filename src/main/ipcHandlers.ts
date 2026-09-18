@@ -20,6 +20,9 @@ import {
   type MidiCopilotSettings,
   type ProjectFoundationGenerateRequest,
   type ProjectFoundationGenerateResult,
+  type GenerateInstrumentRequest,
+  type GenerateInstrumentResult,
+  type InstrumentGenerationProgress,
   type MusicProject,
   type ProjectMeta,
   type WebSearchResponse,
@@ -34,6 +37,7 @@ import {
   type PluginSlot
 } from '../common/types';
 import { createTansenProvider } from '../services/tansen/createTansenProvider';
+import { InstrumentGenerationService } from './services/instrumentGenerationService';
 import { emptyTansenMetrics, type TansenProvider } from '../services/tansen/TansenProvider';
 import { beginDesktopLogin, clearToken, getPublicSession, melodexApiBaseUrl } from './services/authManager';
 import { startDesktopAuthCallbackWait } from './services/desktopAuthWait';
@@ -983,6 +987,7 @@ export function registerIpcHandlers(browserWindow: BrowserWindow): void {
   ipcMain.removeHandler(IPC_CHANNELS.projectRestoreAutosave);
   ipcMain.removeHandler(IPC_CHANNELS.midiCopilotPredict);
   ipcMain.removeHandler(IPC_CHANNELS.projectFoundationGenerate);
+  ipcMain.removeHandler(IPC_CHANNELS.aiGenerateInstrument);
   ipcMain.removeHandler(IPC_CHANNELS.featuresGetMidiCopilot);
   ipcMain.removeHandler(IPC_CHANNELS.featuresSetMidiCopilot);
   ipcMain.removeHandler(IPC_CHANNELS.preferencesGet);
@@ -1215,6 +1220,28 @@ export function registerIpcHandlers(browserWindow: BrowserWindow): void {
         );
       } catch (error) {
         return failure(null, error, 'Unable to run Project Foundation Model.');
+      }
+    }
+  );
+
+  ipcMain.handle(
+    IPC_CHANNELS.aiGenerateInstrument,
+    async (event, request: GenerateInstrumentRequest) => {
+      try {
+        const service = new InstrumentGenerationService((progress: InstrumentGenerationProgress) => {
+          if (!event.sender.isDestroyed()) {
+            event.sender.send(IPC_CHANNELS.aiGenerateInstrumentProgress, progress);
+          }
+        });
+        const projectFilePath = request.projectFilePath ?? currentProject?.filePath;
+        const payload: GenerateInstrumentRequest = {
+          ...request,
+          ...(projectFilePath ? { projectFilePath } : {})
+        };
+        const result: GenerateInstrumentResult = await service.generate(payload);
+        return ok(result, 'Instrument generated.');
+      } catch (error) {
+        return failure(null, error, 'Unable to generate instrument audio.');
       }
     }
   );

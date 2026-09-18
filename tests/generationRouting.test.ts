@@ -171,6 +171,10 @@ describe('empty-project Copilot skip guard', () => {
     expect(emptyCreateSongToolsAreUnhandled('generate a rock melody', 0, false)).toBe(true);
   });
 
+  it('skips Copilot for isolated instrument generation on an empty project', () => {
+    expect(shouldRunEmptyProjectCopilotTools(0, 'Generate an 8-bar dark syncopated bassline in F minor at 95 BPM')).toBe(false);
+  });
+
   it('still uses Copilot for empty-project non-generation prompts', () => {
     expect(shouldRunEmptyProjectCopilotTools(0, 'set the key to D minor')).toBe(true);
     expect(shouldRunEmptyProjectCopilotTools(0, 'add guitar')).toBe(true);
@@ -336,6 +340,7 @@ describe('shouldBillAiTurn', () => {
   it('does not bill empty-project metadata-only Copilot prompts', () => {
     expect(shouldBillAiTurn('delegate_llm', 0, 'set the key to D minor')).toBe(false);
     expect(shouldBillAiTurn('set_bpm', 0, 'set BPM to 90')).toBe(false);
+    expect(shouldBillAiTurn('delegate_llm', 0, 'Generate an 8-bar dark syncopated bassline in F minor at 95 BPM')).toBe(true);
   });
 });
 

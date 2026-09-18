@@ -45,6 +45,14 @@ import {
 } from '@common/musicalContext';
 import { getDesktopApi, hasElectronBridge } from '@/lib/ipc';
 import { ReportedGenerationError, shouldBillAiTurn, withServerGenerationJob } from '@/lib/billableGeneration';
+import {
+  buildIsolatedLyriaPrompt,
+  insertGeneratedInstrumentClips,
+  isGenerateInstrumentPrompt,
+  midiExtractionFailMessage,
+  normalizeGenerateInstrumentAction,
+  toGenerateInstrumentRequest
+} from '@common/generateInstrument';
 import { resolveMusicalAttachments } from '@/lib/resolveMusicalAttachments';
 import { applyPreparedStudioLibrary, prepareStudioLibrary, prepareStudioLibraryForPlan } from '@/lib/prepareStudioLibrary';
 import { useToastStore } from '@/hooks/useToastStore';
@@ -134,7 +142,7 @@ function applyEntitlementTrackCap(previous: MusicProject | null, next: MusicProj
 }
 
 function isEmptyNewSongGeneration(prompt: string, trackCount: number): boolean {
-  return trackCount === 0 && isEmptyProjectCreateSongPrompt(prompt);
+  return trackCount === 0 && isEmptyProjectCreateSongPrompt(prompt) && !isGenerateInstrumentPrompt(prompt);
 }
 
 function assertEmptyNewSongOutput(prompt: string, before: MusicProject, after: MusicProject): void {
@@ -563,6 +571,8 @@ function describeActionChange(action: MusicAction): string {
       return `Changed the tempo to ${typeof parameters.bpm === 'number' ? parameters.bpm : 'the requested'} BPM.`;
     case 'change_key':
       return `Moved the song into ${typeof parameters.key === 'string' ? parameters.key : 'the requested key'}.`;
+    case 'generate_instrument':
+      return `Generated an isolated ${trackLabel ?? 'instrument'} clip as audio and MIDI${sectionLabel}.`;
     default:
       return `Applied ${action.type}.`;
   }
@@ -1138,6 +1148,130 @@ async function tryAnthropicCopilotWithTools(
   }
 }
 
+async function commitGenerateInstrumentAction(input: {
+  prompt: string;
+  snapshot: MusicProject;
+  action: MusicAction;
+  aiResponse: AIResponse;
+  recordChat?: boolean;
+}): Promise<void> {
+  const api = getDesktopApi();
+  const playhead = useAppStore.getState().audioState.currentPlayhead ?? 0;
+  const selectedTrackId = useTimelineStore.getState().selectedTrackId;
+  const parameters: Record<string, unknown> = {
+    ...(input.action.parameters as Record<string, unknown>)
+  };
+  if (selectedTrackId && typeof parameters.trackId !== 'string') {
+    parameters.trackId = selectedTrackId;
+  }
+  const normalized = normalizeGenerateInstrumentAction(parameters, input.prompt, input.snapshot, {
+    playheadBars0: playhead
+  });
+  const isolatedPrompt = buildIsolatedLyriaPrompt({
+    instrument: normalized.instrument,
+    stylePrompt: normalized.prompt,
+    key: normalized.key,
+    bpm: normalized.bpm,
+    bars: normalized.bars,
+    monophonic: normalized.monophonic,
+    ...(normalized.requestedBpm != null ? { requestedBpm: normalized.requestedBpm } : {}),
+    ...(normalized.requestedKey ? { requestedKey: normalized.requestedKey } : {})
+  });
+  const generationGroupId = crypto.randomUUID();
+  const unsub = api.ai.onGenerateInstrumentProgress?.((event) => {
+    const stage: GenerationStage =
+      event.stage === 'complete' ? 'ready' : event.stage === 'error' ? 'error' : event.stage;
+    useAppStore.setState({
+      generationStage: stage,
+      statusLine: event.message
+    });
+  });
+
+  useTimelineStore.getState().beginAiHighlight();
+  useAppStore.setState({
+    generationStage: 'preparing_prompt',
+    statusLine: 'Preparing prompt'
+  });
+
+  try {
+    const result = await api.ai.generateInstrument(
+      toGenerateInstrumentRequest(normalized, isolatedPrompt, generationGroupId, {
+        ...(input.snapshot.filePath ? { projectFilePath: input.snapshot.filePath } : {}),
+        timeSignature: input.snapshot.timeSignature
+      })
+    );
+    if (!result.success || result.data === null) {
+      throw new Error(result.error ?? result.message);
+    }
+
+    useAppStore.setState({
+      generationStage: 'creating_track',
+      statusLine: 'Creating editable track'
+    });
+    const failMessage = midiExtractionFailMessage(result.data.midiSkipReason);
+    const inserted = insertGeneratedInstrumentClips(input.snapshot, {
+      generationGroupId: result.data.generationGroupId,
+      audioFilePath: result.data.audio.filePath,
+      alignedDurationSec: result.data.alignedDurationSec,
+      sampleRate: result.data.audio.sampleRate,
+      notes: result.data.notes,
+      midiFailed: result.data.midiFailed,
+      action: normalized,
+      ...(typeof result.data.audio.originalDurationSec === 'number'
+        ? { originalDurationSec: result.data.audio.originalDurationSec }
+        : {}),
+      ...(result.data.transcriptionProvider
+        ? { transcriptionProvider: result.data.transcriptionProvider }
+        : {}),
+      ...(result.data.transcriptionJobId ? { transcriptionJobId: result.data.transcriptionJobId } : {}),
+      ...(result.data.midiSkipReason ? { midiSkipReason: result.data.midiSkipReason } : {}),
+      ...(result.data.timingApplied ? { timingApplied: result.data.timingApplied } : {}),
+      ...(typeof result.data.tempoBpm === 'number' ? { tempoBpm: result.data.tempoBpm } : {})
+    });
+    const nextProject = applyEntitlementTrackCap(input.snapshot, inserted.project);
+    await useAppStore.getState().setCurrentProject(nextProject);
+    projectHistory.execute(
+      snapshotCommand(createHistoryLabelFromPrompt(input.prompt), input.snapshot, nextProject),
+      input.snapshot
+    );
+    if (inserted.midiClipId && inserted.midiTrackId) {
+      useTimelineStore.getState().openClipEditor(inserted.midiClipId, inserted.midiTrackId);
+      useAppStore.setState({ selectedClipIds: new Set([inserted.midiClipId]) });
+    }
+    if (result.data.midiFailed) {
+      useToastStore.getState().pushToast(failMessage);
+    }
+    const diffLines = summarizeProjectDelta(input.snapshot, nextProject);
+    const warning = result.data.midiFailed ? `\n\n${failMessage}` : '';
+    const finalizedResponse = finalizeAIResponse({
+      ...input.aiResponse,
+      actions: [input.action],
+      explanation: `${(diffLines.length > 0 ? diffLines.join(' ') : input.aiResponse.explanation)}${warning}`,
+      ...(result.data.midiFailed
+        ? { warnings: [...(input.aiResponse.warnings ?? []), failMessage] }
+        : {})
+    }, nextProject, '');
+    if (input.recordChat !== false) {
+      pushAssistantMessage(finalizedResponse, diffLines);
+    }
+    useTimelineStore.getState().endAiHighlight();
+    useAppStore.setState({
+      isDirty: true,
+      generationStage: 'ready',
+      lastAIResponse: finalizedResponse,
+      lastPrompt: input.prompt,
+      statusLine: result.data.midiFailed
+        ? failMessage
+        : 'Playback ready. Instrument clip committed.'
+    });
+  } catch (error) {
+    useTimelineStore.getState().clearAiHighlight();
+    throw error;
+  } finally {
+    unsub?.();
+  }
+}
+
 async function executePrompt(
   prompt: string,
   attachmentOverride?: MusicalPromptAttachment[]
@@ -1412,7 +1546,8 @@ async function executePrompt(
     if (
       desktopCloudLlmEnabled(useAppStore.getState().appInfo) &&
       liveProject.tracks.length > 0 &&
-      !isExplicitNewSongPrompt(prompt)
+      !isExplicitNewSongPrompt(prompt) &&
+      !isGenerateInstrumentPrompt(prompt)
     ) {
       const prefs = useAppStore.getState().userPreferences;
       const timeline = useTimelineStore.getState();
@@ -1565,6 +1700,20 @@ async function executePrompt(
         generationStage: 'ready',
         lastAIResponse: clarified,
         statusLine: 'Need a more specific edit.',
+      });
+      return;
+    }
+
+    const generateInstrumentAction = validated.actions.find((action) => action.type === 'generate_instrument');
+    if (generateInstrumentAction) {
+      await commitGenerateInstrumentAction({
+        prompt,
+        snapshot: liveProject,
+        action: generateInstrumentAction,
+        aiResponse: {
+          ...aiResponse,
+          actions: [generateInstrumentAction]
+        }
       });
       return;
     }
@@ -2402,6 +2551,71 @@ export const useAppStore = create<AppState>((set, get) => ({
     const snapshot = get().currentProject;
     if (!pending || !snapshot) {
       set({ statusLine: 'Nothing to apply.' });
+      return;
+    }
+    const generateInstrumentAction = pending.actions.find((action) => action.type === 'generate_instrument');
+    if (generateInstrumentAction) {
+      set({ isGenerating: true, generationStage: 'applying', statusLine: 'Generating instrument...' });
+      const snapshotForUndo = cloneProjectSnapshot(snapshot);
+      try {
+        await commitGenerateInstrumentAction({
+          prompt: pending.prompt,
+          snapshot,
+          action: generateInstrumentAction,
+          aiResponse: {
+            actions: [generateInstrumentAction],
+            explanation: pending.explanation,
+            changes: [],
+            affectedTracks: pending.affectedTracks,
+            affectedBars: [],
+            provider: 'gemini',
+            model: 'pending-apply'
+          },
+          recordChat: false
+        });
+        const after = get().currentProject ?? snapshot;
+        const applied = finalizeAppliedMessage({
+          llmExplanation: pending.explanation,
+          claimedTracks: pending.affectedTracks,
+          before: snapshot,
+          after
+        });
+        set((state) => ({
+          messages: state.messages.map((message) => (
+            message.id === pending.messageId
+              ? {
+                  ...message,
+                  pendingApply: false,
+                  content: applied.content,
+                  projectDiffSummary: applied.projectDiffSummary,
+                  affectedTracks: uniqueStrings([
+                    ...pending.affectedTracks,
+                    ...changedTrackNames(snapshot, after)
+                  ])
+                }
+              : message
+          )),
+          pendingAIPlan: null,
+          isDirty: true,
+          generationStage: 'ready',
+          statusLine: applied.projectDiffSummary.length > 0
+            ? 'Playback ready. Instrument clip committed.'
+            : 'Applied, but nothing musical changed.'
+        }));
+      } catch (error) {
+        await get().setCurrentProject(restoreProjectFromSnapshot(snapshotForUndo));
+        const msg = error instanceof Error ? error.message : 'Apply failed.';
+        set((state) => ({
+          generationStage: 'error',
+          messages: [
+            ...state.messages,
+            createMessage('assistant', assistantFailureContent(msg))
+          ],
+          statusLine: msg
+        }));
+      } finally {
+        set({ isGenerating: false });
+      }
       return;
     }
     set({ isGenerating: true, generationStage: 'applying', statusLine: 'Applying proposed edit...' });

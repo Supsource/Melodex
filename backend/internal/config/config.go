@@ -6,6 +6,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/Supsource/Melodex/backend/internal/domain"
 )
@@ -15,6 +16,8 @@ const (
 	defaultCORSOrigin     = "http://localhost:3000"
 	audienceAuthenticated = "authenticated"
 	DefaultAIRouterURL    = "https://api.airouter.in/v1"
+	DefaultPicsartBaseURL = "https://api.picsart.com"
+	DefaultLyriaModel     = "lyria-3.5"
 )
 
 type Config struct {
@@ -39,6 +42,17 @@ type Config struct {
 
 	AIRouterURL    string
 	AIRouterAPIKey string
+
+	PicsartBaseURL      string
+	PicsartAPIKey       string
+	PicsartLyriaModel   string
+	PicsartLyriaTimeout time.Duration
+
+	MireloBaseURL                 string
+	MireloAPIKey                  string
+	MireloMaxTranscriptionSeconds int
+	MireloPollInterval            time.Duration
+	MireloPollTimeout             time.Duration
 }
 
 func Load() (Config, error) {
@@ -95,25 +109,84 @@ func Load() (Config, error) {
 		aiRouterURL = DefaultAIRouterURL
 	}
 
+	picsartURL := strings.TrimRight(strings.TrimSpace(os.Getenv("PICSART_BASE_URL")), "/")
+	if picsartURL == "" {
+		picsartURL = DefaultPicsartBaseURL
+	}
+	lyriaModel := strings.TrimSpace(os.Getenv("PICSART_LYRIA_MODEL"))
+	if lyriaModel == "" {
+		lyriaModel = strings.TrimSpace(os.Getenv("LYRIA_MODEL_ID"))
+	}
+	if lyriaModel == "" {
+		lyriaModel = DefaultLyriaModel
+	}
+	lyriaTimeout := 240 * time.Second
+	mireloURL := strings.TrimRight(strings.TrimSpace(os.Getenv("MIRELO_BASE_URL")), "/")
+	if mireloURL == "" {
+		mireloURL = "https://api.mirelo.ai"
+	}
+	maxTranscriptionSeconds := 60
+	if raw := strings.TrimSpace(os.Getenv("MIRELO_MAX_TRANSCRIPTION_SECONDS")); raw != "" {
+		if parsed, err := strconv.Atoi(raw); err == nil && parsed > 0 {
+			maxTranscriptionSeconds = parsed
+		}
+	}
+	pollInterval := 1500 * time.Millisecond
+	if raw := strings.TrimSpace(os.Getenv("MIRELO_POLL_INTERVAL_MS")); raw != "" {
+		if parsed, err := strconv.Atoi(raw); err == nil && parsed > 0 {
+			pollInterval = time.Duration(parsed) * time.Millisecond
+		}
+	}
+	if pollInterval < time.Second {
+		pollInterval = time.Second
+	}
+	if pollInterval > 2*time.Second {
+		pollInterval = 2 * time.Second
+	}
+	pollTimeout := 5 * time.Minute
+	if raw := strings.TrimSpace(os.Getenv("MIRELO_POLL_TIMEOUT_MS")); raw != "" {
+		if parsed, err := strconv.Atoi(raw); err == nil && parsed > 0 {
+			pollTimeout = time.Duration(parsed) * time.Millisecond
+		}
+	}
+	if raw := strings.TrimSpace(os.Getenv("PICSART_LYRIA_TIMEOUT_MS")); raw != "" {
+		if parsed, err := strconv.Atoi(raw); err == nil && parsed > 0 {
+			lyriaTimeout = time.Duration(parsed) * time.Millisecond
+		}
+	} else if raw := strings.TrimSpace(os.Getenv("LYRIA_TIMEOUT_MS")); raw != "" {
+		if parsed, err := strconv.Atoi(raw); err == nil && parsed > 0 {
+			lyriaTimeout = time.Duration(parsed) * time.Millisecond
+		}
+	}
+
 	return Config{
-		HTTPAddr:        httpAddr,
-		SupabaseURL:     supabaseURL,
-		Issuer:          supabaseURL + "/auth/v1",
-		JWKSURL:         supabaseURL + "/auth/v1/.well-known/jwks.json",
-		JWTSecret:       strings.TrimSpace(os.Getenv("SUPABASE_JWT_SECRET")),
-		DatabaseURL:     databaseURL,
-		CORSOrigins:     corsOrigins,
-		Audience:        audienceAuthenticated,
-		AcceptableSkewS: 30,
-		DodoAPIKey:      strings.TrimSpace(os.Getenv("DODO_PAYMENTS_API_KEY")),
-		DodoWebhookKey:  strings.TrimSpace(os.Getenv("DODO_PAYMENTS_WEBHOOK_KEY")),
-		DodoEnvironment: strings.TrimSpace(os.Getenv("DODO_PAYMENTS_ENVIRONMENT")),
-		DodoSiteURL:     siteURL,
-		DodoProducts:    products,
-		TansenURL:       strings.TrimRight(strings.TrimSpace(os.Getenv("MELODEX_TANSEN_API_URL")), "/"),
-		TansenAPIKey:    strings.TrimSpace(os.Getenv("MELODEX_TANSEN_API_KEY")),
-		AIRouterURL:     aiRouterURL,
-		AIRouterAPIKey:  strings.TrimSpace(os.Getenv("AIROUTER_API_KEY")),
+		HTTPAddr:                      httpAddr,
+		SupabaseURL:                   supabaseURL,
+		Issuer:                        supabaseURL + "/auth/v1",
+		JWKSURL:                       supabaseURL + "/auth/v1/.well-known/jwks.json",
+		JWTSecret:                     strings.TrimSpace(os.Getenv("SUPABASE_JWT_SECRET")),
+		DatabaseURL:                   databaseURL,
+		CORSOrigins:                   corsOrigins,
+		Audience:                      audienceAuthenticated,
+		AcceptableSkewS:               30,
+		DodoAPIKey:                    strings.TrimSpace(os.Getenv("DODO_PAYMENTS_API_KEY")),
+		DodoWebhookKey:                strings.TrimSpace(os.Getenv("DODO_PAYMENTS_WEBHOOK_KEY")),
+		DodoEnvironment:               strings.TrimSpace(os.Getenv("DODO_PAYMENTS_ENVIRONMENT")),
+		DodoSiteURL:                   siteURL,
+		DodoProducts:                  products,
+		TansenURL:                     strings.TrimRight(strings.TrimSpace(os.Getenv("MELODEX_TANSEN_API_URL")), "/"),
+		TansenAPIKey:                  strings.TrimSpace(os.Getenv("MELODEX_TANSEN_API_KEY")),
+		AIRouterURL:                   aiRouterURL,
+		AIRouterAPIKey:                strings.TrimSpace(os.Getenv("AIROUTER_API_KEY")),
+		PicsartBaseURL:                picsartURL,
+		PicsartAPIKey:                 strings.TrimSpace(os.Getenv("PICSART_API_KEY")),
+		PicsartLyriaModel:             lyriaModel,
+		PicsartLyriaTimeout:           lyriaTimeout,
+		MireloBaseURL:                 mireloURL,
+		MireloAPIKey:                  strings.TrimSpace(os.Getenv("MIRELO_API_KEY")),
+		MireloMaxTranscriptionSeconds: maxTranscriptionSeconds,
+		MireloPollInterval:            pollInterval,
+		MireloPollTimeout:             pollTimeout,
 	}, nil
 }
 

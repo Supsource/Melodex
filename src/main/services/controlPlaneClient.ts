@@ -169,6 +169,45 @@ export async function failGenerationJob(
   return controlSend('POST', `/v1/generations/${encodeURIComponent(id)}/fail`, { error });
 }
 
+export async function generateLyriaInstrumentAudio(input: {
+  prompt: string;
+  model?: string;
+}): Promise<ControlRequestResult<{ mimeType: string; audioBase64: string; taskId: string; model: string }>> {
+  return controlSend('POST', '/v1/ai/instruments/generate', {
+    prompt: input.prompt,
+    ...(input.model ? { model: input.model } : {})
+  });
+}
+
+export async function transcribeInstrumentAudio(input: {
+  audioBase64: string;
+  mimeType: string;
+  durationMs: number;
+  expectedDurationMs: number;
+  bars: number;
+  bpm: number;
+  beatsPerBar?: number;
+  instrumentHint: string;
+}): Promise<ControlRequestResult<{
+  notes: Array<{ pitch: number; start: number; end: number; velocity: number }>;
+  midiFailed: boolean;
+  skipReason?: string;
+  transcriptionJobId?: string;
+  timingApplied?: string;
+  tempoBpm?: number;
+}>> {
+  return controlSend('POST', '/v1/ai/instruments/transcribe', {
+    audioBase64: input.audioBase64,
+    mimeType: input.mimeType,
+    durationMs: input.durationMs,
+    expectedDurationMs: input.expectedDurationMs,
+    bars: input.bars,
+    bpm: input.bpm,
+    instrumentHint: input.instrumentHint,
+    ...(typeof input.beatsPerBar === 'number' ? { beatsPerBar: input.beatsPerBar } : {})
+  });
+}
+
 export async function upsertLocalProjectMetadata(input: {
   localProjectId: string;
   name: string;
