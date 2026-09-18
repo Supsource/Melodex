@@ -5,7 +5,12 @@ import { notFound } from "next/navigation";
 import { BlogArticle, BlogBackButton } from "@/components/blog";
 import { Footer } from "@/components/landing";
 import { getAllBlogPosts, getBlogPost, getBlogSlugs } from "@/lib/blogs";
-import { absoluteUrl } from "@/lib/seo";
+import {
+  absoluteUrl,
+  breadcrumbSchema,
+  createPageMetadata,
+  JsonLd,
+} from "@/lib/seo";
 
 type BlogPostPageProps = {
   params: Promise<{ slug: string }>;
@@ -15,6 +20,8 @@ export async function generateStaticParams() {
   return getBlogSlugs().map((slug) => ({ slug }));
 }
 
+export const dynamicParams = false;
+
 export async function generateMetadata({
   params,
 }: BlogPostPageProps): Promise<Metadata> {
@@ -22,31 +29,34 @@ export async function generateMetadata({
   const post = getBlogPost(slug);
 
   if (!post) {
-    return { title: "Post not found — Melodex Studio" };
+    return createPageMetadata({
+      title: "Article Not Found",
+      description: "This Melodex Studio article does not exist.",
+      path: `/blog/${slug}`,
+      noIndex: true,
+    });
   }
 
   const description = post.metaDescription ?? post.subtitle ?? post.excerpt;
   const canonical = `/blog/${post.slug}`;
   const image = post.coverImage ?? "/brand/og.png";
 
-  return {
+  const base = createPageMetadata({
     title: post.seoTitle ?? post.title,
     description,
-    alternates: { canonical },
+    path: canonical,
+    image,
+    imageAlt: post.coverAlt ?? post.title,
+    type: "article",
+  });
+
+  return {
+    ...base,
     openGraph: {
+      ...base.openGraph,
       type: "article",
-      url: canonical,
-      siteName: "Melodex Studio",
-      title: post.seoTitle ?? post.title,
-      description,
       publishedTime: post.publishedAt ?? undefined,
-      images: [{ url: image, alt: post.coverAlt ?? post.title }],
-    },
-    twitter: {
-      card: "summary_large_image",
-      title: post.seoTitle ?? post.title,
-      description,
-      images: [image],
+      authors: [post.author],
     },
   };
 }
@@ -66,20 +76,32 @@ export default async function BlogPostPage({ params }: BlogPostPageProps) {
     "@type": "BlogPosting",
     headline: post.title,
     description,
-    author: { "@type": "Organization", name: "Melodex Studio" },
-    publisher: { "@type": "Organization", name: "Melodex Studio" },
+    author:
+      post.author === "Melodex Studio"
+        ? { "@type": "Organization", name: "Melodex Studio" }
+        : { "@type": "Person", name: post.author },
+    publisher: {
+      "@type": "Organization",
+      "@id": `${absoluteUrl("/")}#organization`,
+      name: "Melodex Studio",
+      logo: { "@type": "ImageObject", url: absoluteUrl("/brand/icon.png") },
+    },
     datePublished: post.publishedAt ?? undefined,
+    dateModified: post.publishedAt ?? undefined,
     image: post.coverImage ? absoluteUrl(post.coverImage) : undefined,
     mainEntityOfPage: absoluteUrl(`/blog/${post.slug}`),
+    isPartOf: { "@id": `${absoluteUrl("/")}#website` },
   };
 
   return (
     <>
-      <script
-        type="application/ld+json"
-        dangerouslySetInnerHTML={{
-          __html: JSON.stringify(structuredData).replace(/</g, "\\u003c"),
-        }}
+      <JsonLd data={structuredData} />
+      <JsonLd
+        data={breadcrumbSchema([
+          { name: "Home", path: "/" },
+          { name: "Blog", path: "/blog" },
+          { name: post.title, path: `/blog/${post.slug}` },
+        ])}
       />
       <main className="flex-1">
         <BlogBackButton />
