@@ -12,6 +12,7 @@ const marketingRoutes = [
   "/pricing",
   "/about",
   "/blog",
+  "/compare",
   "/changelogs",
   "/contact",
   "/privacy",
@@ -19,32 +20,34 @@ const marketingRoutes = [
 ] as const;
 
 export default function sitemap(): MetadataRoute.Sitemap {
-  const now = new Date();
-
   return [
     ...marketingRoutes.map((route) => ({
       url: absoluteUrl(route || "/"),
-      lastModified: now,
       changeFrequency: route === "" ? ("weekly" as const) : ("monthly" as const),
-      priority: route === "" ? 1 : 0.7,
+      priority:
+        route === ""
+          ? 1
+          : route === "/product" || route === "/download" || route === "/pricing"
+            ? 0.9
+            : route === "/blog"
+              ? 0.8
+              : 0.5,
     })),
     ...comparePages.map((page) => ({
       url: absoluteUrl(`/compare/${page.slug}`),
-      lastModified: now,
-      changeFrequency: "monthly" as const,
-      priority: 0.8,
-    })),
-    ...productFeatures.map((feature) => ({
-      url: absoluteUrl(`/product/${feature.slug}`),
-      lastModified: now,
       changeFrequency: "monthly" as const,
       priority: 0.7,
     })),
+    ...productFeatures.map((feature) => ({
+      url: absoluteUrl(`/product/${feature.slug}`),
+      changeFrequency: "monthly" as const,
+      priority: 0.8,
+    })),
     ...getAllBlogPosts().map((post) => ({
       url: absoluteUrl(`/blog/${post.slug}`),
-      lastModified: now,
+      ...(post.publishedAt ? { lastModified: new Date(post.publishedAt) } : {}),
       changeFrequency: "monthly" as const,
-      priority: 0.6,
+      priority: 0.7,
     })),
   ];
 }
