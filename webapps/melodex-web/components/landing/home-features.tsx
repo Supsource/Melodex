@@ -2,7 +2,6 @@ import type { ReactNode } from "react";
 
 import {
   ProductShot,
-  ProductStage,
   ProductTray,
 } from "@/components/landing/product-frame";
 import { Reveal } from "@/components/landing/reveal";
@@ -77,9 +76,9 @@ export function HomeFeatures() {
         visual={
           <ProductTray>
             <ProductShot
-              src="/product/copilot.png"
-              alt="Copilot generating a first arrangement"
-              imageClassName="aspect-[16/10] object-top"
+              src="/marketing/features/prompts-to-sessions.png"
+              alt="A prompt unfolding into drums, bass, chords, and melody on an editable timeline"
+              imageClassName="aspect-[16/10] object-cover"
             />
           </ProductTray>
         }
@@ -98,9 +97,9 @@ export function HomeFeatures() {
         visual={
           <ProductTray>
             <ProductShot
-              src="/product/arrangement.png"
-              alt="Editable arrangement after generation"
-              imageClassName="aspect-[16/10] object-top"
+              src="/marketing/features/session-not-file.png"
+              alt="A targeted chorus edit inside a structured multitrack session"
+              imageClassName="aspect-[16/10] object-cover"
             />
           </ProductTray>
         }
@@ -117,22 +116,13 @@ export function HomeFeatures() {
             />
           </Reveal>
           <Reveal delay={0.06}>
-            <ProductStage atmosphere="mist" contentClassName="p-2 sm:p-3 md:p-4">
-              <div className="relative pb-8">
-                <ProductShot
-                  src="/product/export.png"
-                  alt="Export stems and MIDI from Melodex"
-                  className="w-full"
-                  imageClassName="aspect-[16/11] object-center"
-                />
-                <ProductShot
-                  src="/product/projects.png"
-                  alt="Projects window"
-                  className="absolute bottom-0 right-0 w-[56%]"
-                  imageClassName="aspect-[16/11] object-top"
-                />
-              </div>
-            </ProductStage>
+            <ProductTray>
+              <ProductShot
+                src="/marketing/features/every-daw.png"
+                alt="One music session flowing into a stereo mix, stems, MIDI, and other production workspaces"
+                imageClassName="aspect-[16/10] object-cover"
+              />
+            </ProductTray>
           </Reveal>
         </div>
       </section>
@@ -140,14 +130,14 @@ export function HomeFeatures() {
       <section className="px-5 py-14 md:px-8 md:py-20">
         <div className="mx-auto grid max-w-[1180px] items-center gap-10 lg:grid-cols-[1.1fr_0.9fr] lg:gap-16">
           <Reveal>
-            <ProductStage atmosphere="dusk" contentClassName="p-2 sm:p-3 md:p-4">
+            <ProductTray>
               <ProductShot
-                src="/product/instrument-picker.png"
-                alt="Instrument picker and piano roll"
+                src="/marketing/features/iterate-in-words.png"
+                alt="Successive targeted revisions of the same musical arrangement"
                 className="w-full"
-                imageClassName="aspect-[16/10] object-top"
+                imageClassName="aspect-[16/10] object-cover"
               />
-            </ProductStage>
+            </ProductTray>
           </Reveal>
           <Reveal delay={0.06}>
             <FeatureCopy
