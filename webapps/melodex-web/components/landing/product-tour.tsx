@@ -1,21 +1,8 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
 
-import { CopilotDemo } from "@/components/landing/copilot-demo";
-import {
-  ComposerBar,
-  DebugListen,
-  LibrarySearch,
-  ParallelPasses,
-  PlanQuestions,
-  SessionCheckpoints,
-  WorkspaceBoard,
-} from "@/components/landing/product-demos";
 import { ProductHero } from "@/components/landing/product-hero";
-import {
-  ProductShot,
-  ProductStage,
-} from "@/components/landing/product-frame";
+import { ProductShot, ProductTray } from "@/components/landing/product-frame";
 import { Reveal } from "@/components/landing/reveal";
 import { StoreGhost, StorePill, TextLink } from "@/components/landing/store";
 import type { ChangelogEntry } from "@/components/ui/changelog-1";
@@ -99,21 +86,15 @@ function FeatureRow({
   );
 }
 
-function DemoStage({
-  atmosphere = "mist",
-  children,
-}: {
-  atmosphere?: "mist" | "dusk";
-  children: ReactNode;
-}) {
+function FeatureVisual({ src, alt }: { src: string; alt: string }) {
   return (
-    <ProductStage
-      atmosphere={atmosphere}
-      className="min-h-[280px]"
-      contentClassName="p-2 sm:p-3 md:p-4"
-    >
-      {children}
-    </ProductStage>
+    <ProductTray>
+      <ProductShot
+        src={src}
+        alt={alt}
+        imageClassName="aspect-[16/10] object-cover"
+      />
+    </ProductTray>
   );
 }
 
@@ -176,18 +157,10 @@ export function ProductTour({
           />
         }
         visual={
-          <DemoStage>
-            <div className="relative">
-              <ProductShot
-                src="/product/arrangement.png"
-                alt="Melodex desktop studio"
-                imageClassName="aspect-[16/10] object-top"
-              />
-              <div className="pointer-events-none absolute inset-x-4 bottom-4 hidden md:block lg:inset-x-8">
-                <ComposerBar />
-              </div>
-            </div>
-          </DemoStage>
+          <FeatureVisual
+            src="/marketing/features/studio-surface.png"
+            alt="Arrangement, piano roll, mixer, and library unified in one music workspace"
+          />
         }
       />
 
@@ -202,9 +175,10 @@ export function ProductTour({
           />
         }
         visual={
-          <DemoStage atmosphere="dusk">
-            <CopilotDemo />
-          </DemoStage>
+          <FeatureVisual
+            src="/marketing/features/copilot-surface.png"
+            alt="A music prompt applying targeted changes to tracks in an editable arrangement"
+          />
         }
       />
 
@@ -218,13 +192,10 @@ export function ProductTour({
           />
         }
         visual={
-          <DemoStage>
-            <ProductShot
-              src="/product/export.png"
-              alt="Export stems and MIDI from Melodex"
-              imageClassName="aspect-[16/10] object-center"
-            />
-          </DemoStage>
+          <FeatureVisual
+            src="/marketing/features/export-surface.png"
+            alt="An editable session becoming a stereo mix, separated stems, and MIDI"
+          />
         }
       />
 
@@ -238,9 +209,10 @@ export function ProductTour({
           />
         }
         visual={
-          <DemoStage atmosphere="dusk">
-            <WorkspaceBoard />
-          </DemoStage>
+          <FeatureVisual
+            src="/marketing/product/web-workspace.png"
+            alt="The same editable session continuing across phone, browser, and desktop"
+          />
         }
       />
 
@@ -259,9 +231,10 @@ export function ProductTour({
           />
         }
         visual={
-          <DemoStage>
-            <ParallelPasses />
-          </DemoStage>
+          <FeatureVisual
+            src="/marketing/product/parallel-passes.png"
+            alt="Parallel rhythm, harmony, melody, and arrangement passes rejoining one session"
+          />
         }
       />
 
@@ -275,13 +248,10 @@ export function ProductTour({
           />
         }
         visual={
-          <DemoStage atmosphere="dusk">
-            <ProductShot
-              src="/product/settings.png"
-              alt="Melodex studio settings"
-              imageClassName="aspect-[16/10] object-top"
-            />
-          </DemoStage>
+          <FeatureVisual
+            src="/marketing/product/preferences.png"
+            alt="Personal music preferences shaping several different sessions consistently"
+          />
         }
       />
 
@@ -295,9 +265,10 @@ export function ProductTour({
           />
         }
         visual={
-          <DemoStage>
-            <LibrarySearch />
-          </DemoStage>
+          <FeatureVisual
+            src="/marketing/product/library-search.png"
+            alt="A focused library search finding a matching keyboard phrase for the timeline"
+          />
         }
       />
 
@@ -316,9 +287,10 @@ export function ProductTour({
           />
         }
         visual={
-          <DemoStage>
-            <PlanQuestions />
-          </DemoStage>
+          <FeatureVisual
+            src="/marketing/product/plan.png"
+            alt="A rough musical idea becoming a structured section-by-section song plan"
+          />
         }
       />
 
@@ -332,13 +304,10 @@ export function ProductTour({
           />
         }
         visual={
-          <DemoStage atmosphere="dusk">
-            <ProductShot
-              src="/product/piano-roll.png"
-              alt="Piano roll editing in Melodex"
-              imageClassName="aspect-[16/10] object-top"
-            />
-          </DemoStage>
+          <FeatureVisual
+            src="/marketing/features/session-not-file.png"
+            alt="A precise edit scoped to one section while the rest of the session stays fixed"
+          />
         }
       />
 
@@ -352,9 +321,10 @@ export function ProductTour({
           />
         }
         visual={
-          <DemoStage>
-            <DebugListen />
-          </DemoStage>
+          <FeatureVisual
+            src="/marketing/product/listen.png"
+            alt="Mute and solo choices revealing and resolving a clash inside the mix"
+          />
         }
       />
 
@@ -373,13 +343,10 @@ export function ProductTour({
           />
         }
         visual={
-          <DemoStage>
-            <ProductShot
-              src="/product/empty-studio.png"
-              alt="Empty Melodex session ready to write"
-              imageClassName="aspect-[16/10] object-top"
-            />
-          </DemoStage>
+          <FeatureVisual
+            src="/marketing/features/studio-surface.png"
+            alt="A complete arrangement with tracks, piano roll, mixer, and sound library"
+          />
         }
       />
 
@@ -393,13 +360,10 @@ export function ProductTour({
           />
         }
         visual={
-          <DemoStage atmosphere="dusk">
-            <ProductShot
-              src="/product/copilot.png"
-              alt="Copilot with session context"
-              imageClassName="aspect-[16/10] object-top"
-            />
-          </DemoStage>
+          <FeatureVisual
+            src="/marketing/features/copilot-surface.png"
+            alt="A prompt targeting selected clips and tracks while preserving project context"
+          />
         }
       />
 
@@ -413,9 +377,10 @@ export function ProductTour({
           />
         }
         visual={
-          <DemoStage>
-            <SessionCheckpoints />
-          </DemoStage>
+          <FeatureVisual
+            src="/marketing/features/iterate-in-words.png"
+            alt="Three revisions of one session preserving its core musical idea"
+          />
         }
       />
 
@@ -434,13 +399,10 @@ export function ProductTour({
           />
         }
         visual={
-          <DemoStage>
-            <ProductShot
-              src="/product/library-instruments.png"
-              alt="Instrument library"
-              imageClassName="aspect-[16/10] object-top"
-            />
-          </DemoStage>
+          <FeatureVisual
+            src="/marketing/product/instruments.png"
+            alt="One MIDI phrase keeping its notes while changing instrument palettes"
+          />
         }
       />
 
@@ -454,13 +416,10 @@ export function ProductTour({
           />
         }
         visual={
-          <DemoStage atmosphere="dusk">
-            <ProductShot
-              src="/product/library-midi.png"
-              alt="MIDI clip library"
-              imageClassName="aspect-[16/10] object-top"
-            />
-          </DemoStage>
+          <FeatureVisual
+            src="/marketing/product/midi-clips.png"
+            alt="A reusable MIDI phrase moving from the library into a song arrangement"
+          />
         }
       />
 
@@ -474,13 +433,10 @@ export function ProductTour({
           />
         }
         visual={
-          <DemoStage>
-            <ProductShot
-              src="/product/projects.png"
-              alt="Melodex projects and templates"
-              imageClassName="aspect-[16/10] object-top"
-            />
-          </DemoStage>
+          <FeatureVisual
+            src="/marketing/product/templates.png"
+            alt="A selected song template expanding into a structured multitrack session"
+          />
         }
       />
 
