@@ -250,12 +250,10 @@ export const MobileNavToggle = ({
   isOpen,
   onClick,
   className,
-  visible,
 }: {
   isOpen: boolean;
   onClick: () => void;
   className?: string;
-  visible?: boolean;
 }) => {
   const color = "text-[#1c2b33]";
   return (
@@ -270,7 +268,7 @@ export const MobileNavToggle = ({
   );
 };
 
-export const NavbarLogo = ({ visible: _visible }: { visible?: boolean }) => {
+export const NavbarLogo = () => {
   return (
     <Link
       href="/"
