@@ -3,28 +3,10 @@
 import { ArrowDown } from "lucide-react";
 import { useEffect, useState } from "react";
 
-import { ProductShot } from "@/components/landing/product-frame";
-import { ProductWindow } from "@/components/landing/product-window";
 import { StoreGhost, StorePill } from "@/components/landing/store";
 import { detectDownloadOs } from "@/lib/desktop-release";
 
-const tabs = [
-  {
-    id: "studio",
-    label: "Melodex Studio",
-    actionHref: "/download",
-    actionLabel: "Get Melodex",
-  },
-  {
-    id: "copilot",
-    label: "Copilot",
-    actionHref: "/product#copilot",
-    actionLabel: "See Copilot",
-  },
-];
-
 export function ProductHero() {
-  const [surface, setSurface] = useState("studio");
   const [downloadLabel, setDownloadLabel] = useState("Download");
 
   useEffect(() => {
@@ -61,26 +43,6 @@ export function ProductHero() {
         </div>
       </div>
 
-      <div className="mx-auto mt-12 max-w-[1400px] md:mt-16">
-        <ProductWindow tabs={tabs} active={surface} onChange={setSurface}>
-          {surface === "studio" ? (
-            <ProductShot
-              src="/marketing/features/studio-surface.png"
-              alt="Arrangement, piano roll, mixer, and library in one music workspace"
-              priority
-              className="rounded-none shadow-none ring-0"
-              imageClassName="aspect-[16/9] object-cover"
-            />
-          ) : (
-            <ProductShot
-              src="/marketing/features/copilot-surface.png"
-              alt="A music prompt applying targeted changes to an editable session"
-              className="rounded-none shadow-none ring-0"
-              imageClassName="aspect-[16/9] object-cover"
-            />
-          )}
-        </ProductWindow>
-      </div>
     </section>
   );
 }
