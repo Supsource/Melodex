@@ -98,39 +98,6 @@ function FeatureVisual({ src, alt }: { src: string; alt: string }) {
   );
 }
 
-const quotes = [
-  {
-    text: "I mostly use it to get unstuck. If the first idea is boring, I ask for another direction instead of staring at the same loop for an hour.",
-    name: "Tristan Rhee",
-    role: "Beat maker",
-  },
-  {
-    text: "It still lands in a session I can edit, which is the important part. I don't want a finished MP3. I want something I can mess with.",
-    name: "Sayan Banerjee",
-    role: "Producer",
-  },
-  {
-    text: "The useful part is speed. I can try three versions of a cue before lunch and keep the one that actually feels like a scene.",
-    name: "Tiffany Fong",
-    role: "Producer",
-  },
-  {
-    text: "I don't keep everything it makes. That's kind of the point. It gives me enough to react to, then I replace what sounds too obvious.",
-    name: "Ryan Kennedy",
-    role: "Beat maker",
-  },
-  {
-    text: "For quick sketches it's just faster than opening a template and pretending I know where the track is going.",
-    name: "Alex Olim",
-    role: "Beat maker",
-  },
-  {
-    text: "I like that I can say 'less busy' or 'make the hook lift' and stay in the same idea instead of starting a new file.",
-    name: "Daniel Kwon",
-    role: "Producer",
-  },
-];
-
 export function ProductTour({
   changelog = [],
   posts = [],
@@ -450,21 +417,26 @@ export function ProductTour({
                 letterSpacing: "-0.04em",
               }}
             >
-              Trusted by people who finish songs
+              How the pieces connect
             </h2>
+            <p className="mx-auto mt-4 max-w-xl text-center text-[16px] leading-relaxed text-mdx-muted">
+              Melodex keeps the brief, the model, and the editable project in
+              the same workflow.
+            </p>
           </Reveal>
-          <div className="mt-14 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {quotes.map((quote, index) => (
-              <Reveal key={quote.name} delay={index * 0.03}>
-                <figure className="flex h-full flex-col rounded-[4px] bg-mdx-surface p-5">
-                  <blockquote className="text-[14px] leading-relaxed text-mdx-ink">
-                    “{quote.text}”
-                  </blockquote>
-                  <figcaption className="mt-auto pt-6 text-[12px] text-mdx-muted">
-                    <span className="block text-mdx-ink">{quote.name}</span>
-                    {quote.role}
-                  </figcaption>
-                </figure>
+          <div className="mt-14 grid gap-3 md:grid-cols-3">
+            {[
+              ["1", "Describe the direction", "Start with the musical result you want, not a list of operations.", "/product/plan"],
+              ["2", "Work on the project", "Copilot applies the request to tracks, clips, notes, and sections that remain visible.", "/product/copilot"],
+              ["3", "Keep or hand off", "Edit directly, restore a checkpoint, or export MIDI and stems to another DAW.", "/product/export"],
+            ].map(([number, title, body, href], index) => (
+              <Reveal key={number} delay={index * 0.03}>
+                <Link href={href} className="group flex h-full flex-col rounded-[4px] bg-mdx-surface p-6 ring-1 ring-mdx-hairline">
+                  <span className="font-mono text-[11px] font-semibold text-mdx-muted">0{number}</span>
+                  <h3 className="mt-4 text-[17px] font-semibold text-mdx-ink group-hover:text-mdx-link">{title}</h3>
+                  <p className="mt-3 text-[14px] leading-relaxed text-mdx-muted">{body}</p>
+                  <span className="mt-5 text-[14px] text-mdx-link">See the feature →</span>
+                </Link>
               </Reveal>
             ))}
           </div>
