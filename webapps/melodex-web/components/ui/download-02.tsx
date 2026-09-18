@@ -1,18 +1,12 @@
-"use client";
-
-import { useEffect, useState } from "react";
 import { Apple } from "@aliimam/logos";
 
 import { PageHero } from "@/components/landing/page-hero";
 import { StorePill, TextLink } from "@/components/landing/store";
 import { Button } from "@/components/ui/button";
 import {
-  detectDownloadOs,
   formatDesktopBytes,
   type DesktopRelease,
-  type DownloadOsHint,
 } from "@/lib/desktop-release";
-import { cn } from "@/lib/utils";
 
 function WindowsIcon({ size = 40 }: { size?: number }) {
   return (
@@ -36,14 +30,9 @@ const outlineButtonClass =
   "mx-auto h-9 w-full max-w-sm rounded-full border-mdx-hairline text-mdx-ink transition-colors hover:border-mdx-accent hover:bg-mdx-accent hover:text-white";
 
 function Download2({ release }: { release: DesktopRelease }) {
-  const [os, setOs] = useState<DownloadOsHint | null>(null);
   const dmg = release.artifacts.macArm64Dmg;
   const zip = release.artifacts.macArm64Zip;
   const win = release.artifacts.winX64Nsis;
-
-  useEffect(() => {
-    setOs(detectDownloadOs(navigator.userAgent, navigator.platform));
-  }, []);
 
   return (
     <section className="bg-mdx-canvas pb-24">
@@ -55,10 +44,7 @@ function Download2({ release }: { release: DesktopRelease }) {
       <div className="mx-auto w-full max-w-[1120px] px-5 md:px-6">
         <div className="grid w-full items-stretch gap-3 md:grid-cols-2">
           <div
-            className={cn(
-              "flex flex-col rounded-2xl bg-mdx-surface p-8 ring-1 ring-mdx-hairline",
-              os === "mac" && "ring-1 ring-mdx-ink"
-            )}
+            className="flex flex-col rounded-2xl bg-mdx-surface p-8 ring-1 ring-mdx-hairline"
           >
             <Apple size={40} />
             <h2 className="mdx-display mt-8 text-[32px] text-mdx-ink">macOS</h2>
@@ -99,10 +85,7 @@ function Download2({ release }: { release: DesktopRelease }) {
           </div>
 
           <div
-            className={cn(
-              "flex flex-col rounded-2xl bg-mdx-surface p-8 ring-1 ring-mdx-hairline",
-              os === "win" && "ring-1 ring-mdx-ink"
-            )}
+            className="flex flex-col rounded-2xl bg-mdx-surface p-8 ring-1 ring-mdx-hairline"
           >
             <WindowsIcon size={40} />
             <h2 className="mdx-display mt-8 text-[32px] text-mdx-ink">
@@ -141,7 +124,7 @@ function Download2({ release }: { release: DesktopRelease }) {
           <TextLink href="/changelogs">View all releases</TextLink>
         </p>
         <h2 className="mdx-display text-[28px] text-mdx-ink">
-          Want to explore cutting-edge composition features?
+          Want to try experimental composition features?
         </h2>
         <p className="mt-3 max-w-xl text-[15px] leading-relaxed text-mdx-muted">
           Melodex Next is early access to experimental composition tools. Watch
