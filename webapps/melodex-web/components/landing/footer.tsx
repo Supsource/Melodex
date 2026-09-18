@@ -17,6 +17,7 @@ const sections = [
   {
     title: "Compare",
     links: [
+      { name: "All comparisons", href: "/compare" },
       { name: "FL Studio", href: "/compare/fl-studio" },
       { name: "Ableton Live", href: "/compare/ableton-live" },
       { name: "Logic Pro", href: "/compare/logic-pro" },
