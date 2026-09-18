@@ -2,6 +2,7 @@ import type { MetadataRoute } from "next";
 
 import { comparePages } from "@/lib/compare/data";
 import { getAllBlogPosts } from "@/lib/blogs";
+import { productFeatures } from "@/lib/content/product-features";
 import { absoluteUrl } from "@/lib/seo";
 
 const marketingRoutes = [
@@ -32,6 +33,12 @@ export default function sitemap(): MetadataRoute.Sitemap {
       lastModified: now,
       changeFrequency: "monthly" as const,
       priority: 0.8,
+    })),
+    ...productFeatures.map((feature) => ({
+      url: absoluteUrl(`/product/${feature.slug}`),
+      lastModified: now,
+      changeFrequency: "monthly" as const,
+      priority: 0.7,
     })),
     ...getAllBlogPosts().map((post) => ({
       url: absoluteUrl(`/blog/${post.slug}`),
