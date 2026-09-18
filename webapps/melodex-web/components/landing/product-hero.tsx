@@ -64,27 +64,19 @@ export function ProductHero() {
       <div className="mx-auto mt-12 max-w-[1400px] md:mt-16">
         <ProductWindow tabs={tabs} active={surface} onChange={setSurface}>
           {surface === "studio" ? (
-            <div className="relative bg-black">
-              <ProductShot
-                src="/product/arrangement.png"
-                alt="Melodex Studio arrangement with copilot"
-                priority
-                className="rounded-none shadow-none ring-0"
-                imageClassName="aspect-[16/9] object-top"
-              />
-              <ProductShot
-                src="/product/piano-roll.png"
-                alt="Piano roll in Melodex Studio"
-                className="absolute bottom-2 right-2 w-[54%] shadow-mdx-hero sm:bottom-3 sm:right-3 md:w-[46%]"
-                imageClassName="aspect-[16/10] object-top"
-              />
-            </div>
+            <ProductShot
+              src="/marketing/features/studio-surface.png"
+              alt="Arrangement, piano roll, mixer, and library in one music workspace"
+              priority
+              className="rounded-none shadow-none ring-0"
+              imageClassName="aspect-[16/9] object-cover"
+            />
           ) : (
             <ProductShot
-              src="/product/copilot.png"
-              alt="Copilot writing into a Melodex session"
+              src="/marketing/features/copilot-surface.png"
+              alt="A music prompt applying targeted changes to an editable session"
               className="rounded-none shadow-none ring-0"
-              imageClassName="aspect-[16/9] object-top"
+              imageClassName="aspect-[16/9] object-cover"
             />
           )}
         </ProductWindow>
