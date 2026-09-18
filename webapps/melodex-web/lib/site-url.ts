@@ -3,5 +3,5 @@ export function getSiteUrl(): string {
   if (fromEnv) {
     return fromEnv.replace(/\/+$/, "");
   }
-  return "https://melodexstudio.com";
+  return "https://www.melodexstudio.com";
 }
