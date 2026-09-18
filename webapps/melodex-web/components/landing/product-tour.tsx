@@ -152,8 +152,8 @@ export function ProductTour({
           <FeatureCopy
             title="Desktop"
             body="Manual to agentic production, in one familiar studio."
-            href="/download"
-            linkLabel="Download"
+            href="/product/desktop"
+            linkLabel="Learn more"
           />
         }
         visual={
@@ -170,8 +170,8 @@ export function ProductTour({
           <FeatureCopy
             title="Copilot"
             body="Run an agent in the session. Type what you want and it writes into tracks you can still edit."
-            href="/download"
-            linkLabel="Try Copilot"
+            href="/product/copilot"
+            linkLabel="Learn more"
           />
         }
         visual={
@@ -187,8 +187,8 @@ export function ProductTour({
           <FeatureCopy
             title="Export"
             body="Finish here, or take stems and MIDI into Ableton, Logic, FL Studio, and the rest."
-            href="/download"
-            linkLabel="See export"
+            href="/product/export"
+            linkLabel="Learn more"
           />
         }
         visual={
@@ -204,8 +204,8 @@ export function ProductTour({
           <FeatureCopy
             title="Web workspace"
             body="Open projects from the browser. Start a session on your phone’s idea, finish it on the desktop."
-            href="/app"
-            linkLabel="Open in browser"
+            href="/product/web-workspace"
+            linkLabel="Learn more"
           />
         }
         visual={
@@ -226,7 +226,7 @@ export function ProductTour({
           <FeatureCopy
             title="Tansen and Copilot"
             body="Generation and edits can run as parallel passes, each using the model that fits the part."
-            href="/blog/tansen"
+            href="/product/tansen-copilot"
             linkLabel="Learn more"
           />
         }
@@ -243,7 +243,7 @@ export function ProductTour({
           <FeatureCopy
             title="Studio preferences"
             body="Teach Melodex your defaults — key, tempo feel, how loud the kick sits — and it keeps them."
-            href="/product"
+            href="/product/studio-preferences"
             linkLabel="Learn more"
           />
         }
@@ -260,7 +260,7 @@ export function ProductTour({
           <FeatureCopy
             title="Fast library search"
             body="Instruments and MIDI tagged by part, length, and tempo. Find a Rhodes in milliseconds, then drop it on the timeline."
-            href="/product"
+            href="/product/library-search"
             linkLabel="Learn more"
           />
         }
@@ -282,7 +282,7 @@ export function ProductTour({
           <FeatureCopy
             title="Plan"
             body="For bigger ideas, Copilot asks a couple of questions, builds a plan, then writes in the background."
-            href="/download"
+            href="/product/plan"
             linkLabel="Learn more"
           />
         }
@@ -299,7 +299,7 @@ export function ProductTour({
           <FeatureCopy
             title="Edit"
             body="Select a clip and rewrite, resize, or move it. Piano roll, arrangement, and mixer stay the source of truth."
-            href="/download"
+            href="/product/edit"
             linkLabel="Learn more"
           />
         }
@@ -316,7 +316,7 @@ export function ProductTour({
           <FeatureCopy
             title="Listen"
             body="Mute, solo, and swap until the problem is obvious. Copilot can instrument the session and point at the clash."
-            href="/download"
+            href="/product/listen"
             linkLabel="Learn more"
           />
         }
@@ -338,7 +338,7 @@ export function ProductTour({
           <FeatureCopy
             title="Arrangement"
             body="Drums, bass, keys, strings — intro to outro. Mute, solo, and balance like a normal DAW."
-            href="/download"
+            href="/product/arrangement"
             linkLabel="Learn more"
           />
         }
@@ -355,7 +355,7 @@ export function ProductTour({
           <FeatureCopy
             title="Add context"
             body="Point Copilot at a clip, a MIDI loop, or a reference. It writes against what you highlighted."
-            href="/download"
+            href="/product/add-context"
             linkLabel="Learn more"
           />
         }
@@ -372,7 +372,7 @@ export function ProductTour({
           <FeatureCopy
             title="Checkpoints"
             body="See how the session evolved, and roll back to a previous draft anytime."
-            href="/download"
+            href="/product/checkpoints"
             linkLabel="Learn more"
           />
         }
@@ -394,7 +394,7 @@ export function ProductTour({
           <FeatureCopy
             title="Instruments"
             body="Browse and load the palette. Swap a kit or a Rhodes without rebuilding the song."
-            href="/download"
+            href="/product/instruments"
             linkLabel="Learn more"
           />
         }
@@ -411,7 +411,7 @@ export function ProductTour({
           <FeatureCopy
             title="MIDI clips"
             body="Drop a phrase onto the timeline, or onto Copilot, and keep going from there."
-            href="/download"
+            href="/product/midi-clips"
             linkLabel="Learn more"
           />
         }
@@ -428,7 +428,7 @@ export function ProductTour({
           <FeatureCopy
             title="Templates"
             body="Start from a session that already knows the shape — then let Copilot fill the parts."
-            href="/download"
+            href="/product/templates"
             linkLabel="Learn more"
           />
         }
