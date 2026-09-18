@@ -1,11 +1,14 @@
 import type { Metadata } from "next";
 import { Geist_Mono, Instrument_Serif, Inter } from "next/font/google";
 
-import "./globals.css";
+import {
+  defaultOgImage,
+  productDescription,
+  siteName,
+  siteUrl,
+} from "@/lib/seo";
 
-const siteUrl = "https://melodexstudio.com";
-const siteDescription =
-  "Melodex Studio is an AI music creation app for turning prompts into editable songs, MIDI, stems, and multitrack arrangements on Mac and Windows.";
+import "./globals.css";
 
 const inter = Inter({
   variable: "--font-inter",
@@ -27,21 +30,12 @@ const geistMono = Geist_Mono({
 
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),
-  applicationName: "Melodex Studio",
+  applicationName: siteName,
   title: {
-    default: "Melodex Studio | AI Music Studio for Editable Songs",
+    default: "AI-Native DAW for Editable Music | Melodex Studio",
     template: "%s | Melodex Studio",
   },
-  description: siteDescription,
-  keywords: [
-    "Melodex Studio",
-    "AI music studio",
-    "AI DAW",
-    "AI music generator",
-    "MIDI generator",
-    "editable AI music",
-    "music production software",
-  ],
+  description: productDescription,
   alternates: {
     canonical: "/",
   },
@@ -55,16 +49,16 @@ export const metadata: Metadata = {
   openGraph: {
     type: "website",
     url: "/",
-    siteName: "Melodex Studio",
-    title: "Melodex Studio | AI Music Studio for Editable Songs",
-    description: siteDescription,
-    images: ["/brand/og.png"],
+    siteName,
+    title: "AI-Native DAW for Editable Music | Melodex Studio",
+    description: productDescription,
+    images: [{ url: defaultOgImage, alt: "Melodex Studio editable multitrack music workspace" }],
   },
   twitter: {
     card: "summary_large_image",
-    title: "Melodex Studio | AI Music Studio for Editable Songs",
-    description: siteDescription,
-    images: ["/brand/og.png"],
+    title: "AI-Native DAW for Editable Music | Melodex Studio",
+    description: productDescription,
+    images: [defaultOgImage],
   },
 };
 

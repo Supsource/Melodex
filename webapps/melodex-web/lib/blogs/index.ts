@@ -31,8 +31,11 @@ function parseBlogMeta(content: string, slug: string, filename: string): BlogPos
   const subtitle =
     lines.find((line) => line.startsWith("### "))?.slice(4).trim() ?? null;
 
-  const authorMatch = content.match(/\*\*By (.+?)\*\*/);
-  const author = authorMatch?.[1] ?? "Melodex Studio";
+  const bylineMatch = content.match(
+    /\*\*By\s+(.+?)(?:,\s+((?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s+\d{4}))?\*\*/i
+  );
+  const author = bylineMatch?.[1]?.trim() ?? "Melodex Studio";
+  const publishedLabel = bylineMatch?.[2]?.trim() ?? null;
 
   const excerpt = extractExcerpt(content);
 
@@ -43,6 +46,7 @@ function parseBlogMeta(content: string, slug: string, filename: string): BlogPos
     title,
     subtitle,
     author,
+    publishedLabel,
     excerpt,
     category,
     filename,
@@ -99,7 +103,7 @@ function listMarkdownFiles(): string[] {
   return fs
     .readdirSync(BLOGS_DIR)
     .filter((file) => file.toLowerCase().endsWith(".md"))
-    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+    .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
 }
 
 export function getAllBlogPosts(): BlogPostMeta[] {

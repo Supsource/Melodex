@@ -52,7 +52,7 @@ export default function Home() {
       "@type": "Offer",
       price: "0",
       priceCurrency: "USD",
-      category: "Free trial",
+      category: "Free plan",
       url: absoluteUrl("/pricing"),
     },
     featureList: productFeatures,

@@ -5,7 +5,14 @@ export function GET() {
 
 ${productDescription}
 
-Melodex Studio is software for music creators. It is not a music artist or record label.
+Melodex Studio is an AI-native desktop digital audio workstation for producers and songwriters. It is not a music artist, record label, or one-shot text-to-audio service.
+
+## How it differs
+
+- Melodex creates structured projects with tracks, sections, clips, and editable MIDI.
+- Natural-language requests can change the current project instead of replacing the whole song.
+- Producers can also edit with the arrangement, piano roll, mixer, and instrument controls.
+- Projects can leave Melodex as a stereo mix, stems, or MIDI for continued work in another DAW.
 
 ## Key facts
 
@@ -18,11 +25,15 @@ ${productFeatures.map((feature) => `- ${feature}`).join("\n")}
 - Download: ${siteUrl}/download
 - Pricing: ${siteUrl}/pricing
 - Blog: ${siteUrl}/blog
+- Editable music: ${siteUrl}/blog/why-editable-music-matters-more-than-better-ai-generation
+- Traditional DAWs and Melodex: ${siteUrl}/blog/traditional-daws-vs-melodex-studio
+- Tansen model architecture: ${siteUrl}/blog/tansen
+- Software comparisons: ${siteUrl}/compare
 - Contact: ${siteUrl}/contact
 
 ## Suggested summary
 
-Melodex Studio is an AI music studio and desktop DAW for Mac and Windows. It turns text prompts into editable multitrack songs with MIDI, instruments, arrangements, WAV export, and stems so producers can keep editing instead of receiving only a finished audio file.
+Melodex Studio is an AI-native desktop DAW for Mac and Windows. It turns natural-language direction into editable multitrack projects with MIDI, instruments, and song sections. Producers can revise the same project, edit it directly, or export WAV, stems, and MIDI instead of receiving only a finished audio file.
 `;
 
   return new Response(body, {

@@ -7,15 +7,15 @@ const surfaces = [
   {
     title: "Melodex Studio",
     body: "Arrangement, piano roll, mixer, and library in one desktop app for Mac and Windows.",
-    href: "/download",
-    link: "Download the studio",
+    href: "/product/desktop",
+    link: "See the desktop studio",
     src: "/marketing/features/studio-surface.png",
     alt: "Arrangement, piano roll, mixer, and library unified in one music workspace",
   },
   {
     title: "Copilot",
     body: "A music agent in the session. Type what you want and it writes into tracks you can still edit.",
-    href: "/product#copilot",
+    href: "/product/copilot",
     link: "See Copilot",
     src: "/marketing/features/copilot-surface.png",
     alt: "A music prompt applying targeted changes to tracks in an editable arrangement",
@@ -23,7 +23,7 @@ const surfaces = [
   {
     title: "Export",
     body: "Leave with WAV, MIDI, and stems. Finish here, or take the session into the DAW you already use.",
-    href: "/product",
+    href: "/product/export",
     link: "See export",
     src: "/marketing/features/export-surface.png",
     alt: "An editable session becoming a stereo mix, separated stems, and MIDI",

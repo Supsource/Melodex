@@ -45,11 +45,11 @@ export function HomeFeed({
         </Reveal>
 
         <Reveal delay={0.06}>
-          <p className="max-w-md text-[15px] leading-relaxed text-mdx-muted">
-            Melodex is a small studio building Tansen and the tools around it —
-            so writing music can start from a sentence and still end in a
-            session you own.
-          </p>
+        <p className="mt-6 max-w-2xl text-[17px] leading-relaxed text-mdx-muted md:text-[18px]">
+          Melodex Studio is an AI-native desktop DAW for producers. Describe a direction, get a
+          structured multitrack project, then edit the MIDI, arrangement,
+          instruments, and mix.
+        </p> 
           <h2
             className="mdx-display mt-12 text-mdx-ink"
             style={{ fontSize: "clamp(1.8rem, 3vw, 2.4rem)" }}

@@ -1,21 +1,8 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
 
-import { CopilotDemo } from "@/components/landing/copilot-demo";
-import {
-  ComposerBar,
-  DebugListen,
-  LibrarySearch,
-  ParallelPasses,
-  PlanQuestions,
-  SessionCheckpoints,
-  WorkspaceBoard,
-} from "@/components/landing/product-demos";
 import { ProductHero } from "@/components/landing/product-hero";
-import {
-  ProductShot,
-  ProductStage,
-} from "@/components/landing/product-frame";
+import { ProductShot, ProductTray } from "@/components/landing/product-frame";
 import { Reveal } from "@/components/landing/reveal";
 import { StoreGhost, StorePill, TextLink } from "@/components/landing/store";
 import type { ChangelogEntry } from "@/components/ui/changelog-1";
@@ -99,56 +86,17 @@ function FeatureRow({
   );
 }
 
-function DemoStage({
-  atmosphere = "mist",
-  children,
-}: {
-  atmosphere?: "mist" | "dusk";
-  children: ReactNode;
-}) {
+function FeatureVisual({ src, alt }: { src: string; alt: string }) {
   return (
-    <ProductStage
-      atmosphere={atmosphere}
-      className="min-h-[280px]"
-      contentClassName="p-2 sm:p-3 md:p-4"
-    >
-      {children}
-    </ProductStage>
+    <ProductTray>
+      <ProductShot
+        src={src}
+        alt={alt}
+        imageClassName="aspect-[16/10] object-cover"
+      />
+    </ProductTray>
   );
 }
-
-const quotes = [
-  {
-    text: "I mostly use it to get unstuck. If the first idea is boring, I ask for another direction instead of staring at the same loop for an hour.",
-    name: "Tristan Rhee",
-    role: "Beat maker",
-  },
-  {
-    text: "It still lands in a session I can edit, which is the important part. I don't want a finished MP3. I want something I can mess with.",
-    name: "Sayan Banerjee",
-    role: "Producer",
-  },
-  {
-    text: "The useful part is speed. I can try three versions of a cue before lunch and keep the one that actually feels like a scene.",
-    name: "Tiffany Fong",
-    role: "Producer",
-  },
-  {
-    text: "I don't keep everything it makes. That's kind of the point. It gives me enough to react to, then I replace what sounds too obvious.",
-    name: "Ryan Kennedy",
-    role: "Beat maker",
-  },
-  {
-    text: "For quick sketches it's just faster than opening a template and pretending I know where the track is going.",
-    name: "Alex Olim",
-    role: "Beat maker",
-  },
-  {
-    text: "I like that I can say 'less busy' or 'make the hook lift' and stay in the same idea instead of starting a new file.",
-    name: "Daniel Kwon",
-    role: "Producer",
-  },
-];
 
 export function ProductTour({
   changelog = [],
@@ -171,23 +119,15 @@ export function ProductTour({
           <FeatureCopy
             title="Desktop"
             body="Manual to agentic production, in one familiar studio."
-            href="/download"
-            linkLabel="Download"
+            href="/product/desktop"
+            linkLabel="Learn more"
           />
         }
         visual={
-          <DemoStage>
-            <div className="relative">
-              <ProductShot
-                src="/product/arrangement.png"
-                alt="Melodex desktop studio"
-                imageClassName="aspect-[16/10] object-top"
-              />
-              <div className="pointer-events-none absolute inset-x-4 bottom-4 hidden md:block lg:inset-x-8">
-                <ComposerBar />
-              </div>
-            </div>
-          </DemoStage>
+          <FeatureVisual
+            src="/marketing/features/studio-surface.png"
+            alt="Arrangement, piano roll, mixer, and library unified in one music workspace"
+          />
         }
       />
 
@@ -197,14 +137,15 @@ export function ProductTour({
           <FeatureCopy
             title="Copilot"
             body="Run an agent in the session. Type what you want and it writes into tracks you can still edit."
-            href="/download"
-            linkLabel="Try Copilot"
+            href="/product/copilot"
+            linkLabel="Learn more"
           />
         }
         visual={
-          <DemoStage atmosphere="dusk">
-            <CopilotDemo />
-          </DemoStage>
+          <FeatureVisual
+            src="/marketing/features/copilot-surface.png"
+            alt="A music prompt applying targeted changes to tracks in an editable arrangement"
+          />
         }
       />
 
@@ -213,18 +154,15 @@ export function ProductTour({
           <FeatureCopy
             title="Export"
             body="Finish here, or take stems and MIDI into Ableton, Logic, FL Studio, and the rest."
-            href="/download"
-            linkLabel="See export"
+            href="/product/export"
+            linkLabel="Learn more"
           />
         }
         visual={
-          <DemoStage>
-            <ProductShot
-              src="/product/export.png"
-              alt="Export stems and MIDI from Melodex"
-              imageClassName="aspect-[16/10] object-center"
-            />
-          </DemoStage>
+          <FeatureVisual
+            src="/marketing/features/export-surface.png"
+            alt="An editable session becoming a stereo mix, separated stems, and MIDI"
+          />
         }
       />
 
@@ -233,14 +171,15 @@ export function ProductTour({
           <FeatureCopy
             title="Web workspace"
             body="Open projects from the browser. Start a session on your phone’s idea, finish it on the desktop."
-            href="/app"
-            linkLabel="Open in browser"
+            href="/product/web-workspace"
+            linkLabel="Learn more"
           />
         }
         visual={
-          <DemoStage atmosphere="dusk">
-            <WorkspaceBoard />
-          </DemoStage>
+          <FeatureVisual
+            src="/marketing/product/web-workspace.png"
+            alt="The same editable session continuing across phone, browser, and desktop"
+          />
         }
       />
 
@@ -254,14 +193,15 @@ export function ProductTour({
           <FeatureCopy
             title="Tansen and Copilot"
             body="Generation and edits can run as parallel passes, each using the model that fits the part."
-            href="/blog/tansen"
+            href="/product/tansen-copilot"
             linkLabel="Learn more"
           />
         }
         visual={
-          <DemoStage>
-            <ParallelPasses />
-          </DemoStage>
+          <FeatureVisual
+            src="/marketing/product/parallel-passes.png"
+            alt="Parallel rhythm, harmony, melody, and arrangement passes rejoining one session"
+          />
         }
       />
 
@@ -270,18 +210,15 @@ export function ProductTour({
           <FeatureCopy
             title="Studio preferences"
             body="Teach Melodex your defaults — key, tempo feel, how loud the kick sits — and it keeps them."
-            href="/product"
+            href="/product/studio-preferences"
             linkLabel="Learn more"
           />
         }
         visual={
-          <DemoStage atmosphere="dusk">
-            <ProductShot
-              src="/product/settings.png"
-              alt="Melodex studio settings"
-              imageClassName="aspect-[16/10] object-top"
-            />
-          </DemoStage>
+          <FeatureVisual
+            src="/marketing/product/preferences.png"
+            alt="Personal music preferences shaping several different sessions consistently"
+          />
         }
       />
 
@@ -290,14 +227,15 @@ export function ProductTour({
           <FeatureCopy
             title="Fast library search"
             body="Instruments and MIDI tagged by part, length, and tempo. Find a Rhodes in milliseconds, then drop it on the timeline."
-            href="/product"
+            href="/product/library-search"
             linkLabel="Learn more"
           />
         }
         visual={
-          <DemoStage>
-            <LibrarySearch />
-          </DemoStage>
+          <FeatureVisual
+            src="/marketing/product/library-search.png"
+            alt="A focused library search finding a matching keyboard phrase for the timeline"
+          />
         }
       />
 
@@ -311,14 +249,15 @@ export function ProductTour({
           <FeatureCopy
             title="Plan"
             body="For bigger ideas, Copilot asks a couple of questions, builds a plan, then writes in the background."
-            href="/download"
+            href="/product/plan"
             linkLabel="Learn more"
           />
         }
         visual={
-          <DemoStage>
-            <PlanQuestions />
-          </DemoStage>
+          <FeatureVisual
+            src="/marketing/product/plan.png"
+            alt="A rough musical idea becoming a structured section-by-section song plan"
+          />
         }
       />
 
@@ -327,18 +266,15 @@ export function ProductTour({
           <FeatureCopy
             title="Edit"
             body="Select a clip and rewrite, resize, or move it. Piano roll, arrangement, and mixer stay the source of truth."
-            href="/download"
+            href="/product/edit"
             linkLabel="Learn more"
           />
         }
         visual={
-          <DemoStage atmosphere="dusk">
-            <ProductShot
-              src="/product/piano-roll.png"
-              alt="Piano roll editing in Melodex"
-              imageClassName="aspect-[16/10] object-top"
-            />
-          </DemoStage>
+          <FeatureVisual
+            src="/marketing/features/session-not-file.png"
+            alt="A precise edit scoped to one section while the rest of the session stays fixed"
+          />
         }
       />
 
@@ -347,14 +283,15 @@ export function ProductTour({
           <FeatureCopy
             title="Listen"
             body="Mute, solo, and swap until the problem is obvious. Copilot can instrument the session and point at the clash."
-            href="/download"
+            href="/product/listen"
             linkLabel="Learn more"
           />
         }
         visual={
-          <DemoStage>
-            <DebugListen />
-          </DemoStage>
+          <FeatureVisual
+            src="/marketing/product/listen.png"
+            alt="Mute and solo choices revealing and resolving a clash inside the mix"
+          />
         }
       />
 
@@ -368,18 +305,15 @@ export function ProductTour({
           <FeatureCopy
             title="Arrangement"
             body="Drums, bass, keys, strings — intro to outro. Mute, solo, and balance like a normal DAW."
-            href="/download"
+            href="/product/arrangement"
             linkLabel="Learn more"
           />
         }
         visual={
-          <DemoStage>
-            <ProductShot
-              src="/product/empty-studio.png"
-              alt="Empty Melodex session ready to write"
-              imageClassName="aspect-[16/10] object-top"
-            />
-          </DemoStage>
+          <FeatureVisual
+            src="/marketing/features/studio-surface.png"
+            alt="A complete arrangement with tracks, piano roll, mixer, and sound library"
+          />
         }
       />
 
@@ -388,18 +322,15 @@ export function ProductTour({
           <FeatureCopy
             title="Add context"
             body="Point Copilot at a clip, a MIDI loop, or a reference. It writes against what you highlighted."
-            href="/download"
+            href="/product/add-context"
             linkLabel="Learn more"
           />
         }
         visual={
-          <DemoStage atmosphere="dusk">
-            <ProductShot
-              src="/product/copilot.png"
-              alt="Copilot with session context"
-              imageClassName="aspect-[16/10] object-top"
-            />
-          </DemoStage>
+          <FeatureVisual
+            src="/marketing/features/copilot-surface.png"
+            alt="A prompt targeting selected clips and tracks while preserving project context"
+          />
         }
       />
 
@@ -408,14 +339,15 @@ export function ProductTour({
           <FeatureCopy
             title="Checkpoints"
             body="See how the session evolved, and roll back to a previous draft anytime."
-            href="/download"
+            href="/product/checkpoints"
             linkLabel="Learn more"
           />
         }
         visual={
-          <DemoStage>
-            <SessionCheckpoints />
-          </DemoStage>
+          <FeatureVisual
+            src="/marketing/features/iterate-in-words.png"
+            alt="Three revisions of one session preserving its core musical idea"
+          />
         }
       />
 
@@ -429,18 +361,15 @@ export function ProductTour({
           <FeatureCopy
             title="Instruments"
             body="Browse and load the palette. Swap a kit or a Rhodes without rebuilding the song."
-            href="/download"
+            href="/product/instruments"
             linkLabel="Learn more"
           />
         }
         visual={
-          <DemoStage>
-            <ProductShot
-              src="/product/library-instruments.png"
-              alt="Instrument library"
-              imageClassName="aspect-[16/10] object-top"
-            />
-          </DemoStage>
+          <FeatureVisual
+            src="/marketing/product/instruments.png"
+            alt="One MIDI phrase keeping its notes while changing instrument palettes"
+          />
         }
       />
 
@@ -449,18 +378,15 @@ export function ProductTour({
           <FeatureCopy
             title="MIDI clips"
             body="Drop a phrase onto the timeline, or onto Copilot, and keep going from there."
-            href="/download"
+            href="/product/midi-clips"
             linkLabel="Learn more"
           />
         }
         visual={
-          <DemoStage atmosphere="dusk">
-            <ProductShot
-              src="/product/library-midi.png"
-              alt="MIDI clip library"
-              imageClassName="aspect-[16/10] object-top"
-            />
-          </DemoStage>
+          <FeatureVisual
+            src="/marketing/product/midi-clips.png"
+            alt="A reusable MIDI phrase moving from the library into a song arrangement"
+          />
         }
       />
 
@@ -469,18 +395,15 @@ export function ProductTour({
           <FeatureCopy
             title="Templates"
             body="Start from a session that already knows the shape — then let Copilot fill the parts."
-            href="/download"
+            href="/product/templates"
             linkLabel="Learn more"
           />
         }
         visual={
-          <DemoStage>
-            <ProductShot
-              src="/product/projects.png"
-              alt="Melodex projects and templates"
-              imageClassName="aspect-[16/10] object-top"
-            />
-          </DemoStage>
+          <FeatureVisual
+            src="/marketing/product/templates.png"
+            alt="A selected song template expanding into a structured multitrack session"
+          />
         }
       />
 
@@ -494,21 +417,26 @@ export function ProductTour({
                 letterSpacing: "-0.04em",
               }}
             >
-              Trusted by people who finish songs
+              How the pieces connect
             </h2>
+            <p className="mx-auto mt-4 max-w-xl text-center text-[16px] leading-relaxed text-mdx-muted">
+              Melodex keeps the brief, the model, and the editable project in
+              the same workflow.
+            </p>
           </Reveal>
-          <div className="mt-14 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {quotes.map((quote, index) => (
-              <Reveal key={quote.name} delay={index * 0.03}>
-                <figure className="flex h-full flex-col rounded-[4px] bg-mdx-surface p-5">
-                  <blockquote className="text-[14px] leading-relaxed text-mdx-ink">
-                    “{quote.text}”
-                  </blockquote>
-                  <figcaption className="mt-auto pt-6 text-[12px] text-mdx-muted">
-                    <span className="block text-mdx-ink">{quote.name}</span>
-                    {quote.role}
-                  </figcaption>
-                </figure>
+          <div className="mt-14 grid gap-3 md:grid-cols-3">
+            {[
+              ["1", "Describe the direction", "Start with the musical result you want, not a list of operations.", "/product/plan"],
+              ["2", "Work on the project", "Copilot applies the request to tracks, clips, notes, and sections that remain visible.", "/product/copilot"],
+              ["3", "Keep or hand off", "Edit directly, restore a checkpoint, or export MIDI and stems to another DAW.", "/product/export"],
+            ].map(([number, title, body, href], index) => (
+              <Reveal key={number} delay={index * 0.03}>
+                <Link href={href} className="group flex h-full flex-col rounded-[4px] bg-mdx-surface p-6 ring-1 ring-mdx-hairline">
+                  <span className="font-mono text-[11px] font-semibold text-mdx-muted">0{number}</span>
+                  <h3 className="mt-4 text-[17px] font-semibold text-mdx-ink group-hover:text-mdx-link">{title}</h3>
+                  <p className="mt-3 text-[14px] leading-relaxed text-mdx-muted">{body}</p>
+                  <span className="mt-5 text-[14px] text-mdx-link">See the feature →</span>
+                </Link>
               </Reveal>
             ))}
           </div>
