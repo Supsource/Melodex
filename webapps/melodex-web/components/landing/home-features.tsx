@@ -69,8 +69,8 @@ export function HomeFeatures() {
           <FeatureCopy
             title="Prompts turn into sessions"
             body="Describe a song and get drums, bass, chords, and melody on a real timeline — not a dead MP3."
-            href="/product"
-            linkLabel="Learn about the studio"
+            href="/product/desktop"
+            linkLabel="See the editable studio"
           />
         }
         visual={
@@ -90,7 +90,7 @@ export function HomeFeatures() {
           <FeatureCopy
             title="Works on the session, not a file"
             body="Copilot writes into tracks you can mute, swap, and rewrite. Every pass stays aware of tempo, key, and the parts around it."
-            href="/product"
+            href="/product/copilot"
             linkLabel="Learn about Copilot"
           />
         }
@@ -111,8 +111,8 @@ export function HomeFeatures() {
             <FeatureCopy
               title="In every DAW, at every step"
               body="Bounce a mix, stems, or MIDI and open it in Ableton, Logic, FL Studio, Cubase, or Pro Tools."
-              href="/download"
-              linkLabel="Download Melodex"
+              href="/product/export"
+              linkLabel="See export options"
             />
           </Reveal>
           <Reveal delay={0.06}>
@@ -143,8 +143,8 @@ export function HomeFeatures() {
             <FeatureCopy
               title="Keep iterating in words"
               body="Ask for a second verse, a drier kit, or a longer outro without starting over. Copilot changes the session in place."
-              href="/product"
-              linkLabel="See how it works"
+              href="/product/edit"
+              linkLabel="See how editing works"
             />
           </Reveal>
         </div>
