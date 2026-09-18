@@ -28,7 +28,7 @@ export function HomeCapabilities() {
             className="mdx-display max-w-[16ch] text-mdx-ink"
             style={{ fontSize: "clamp(2rem, 4.4vw, 3.25rem)" }}
           >
-            The best way to produce with an agent
+            A production workflow built around an agent
           </h2>
         </Reveal>
 
