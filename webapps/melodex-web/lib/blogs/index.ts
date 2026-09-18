@@ -36,7 +36,7 @@ function parseBlogMeta(content: string, slug: string, filename: string): BlogPos
 
   const excerpt = extractExcerpt(content);
 
-  const category = inferCategory(title, content);
+  const category = extractMeta(content, "category") ?? inferCategory(title, content);
 
   return {
     slug,
@@ -46,11 +46,22 @@ function parseBlogMeta(content: string, slug: string, filename: string): BlogPos
     excerpt,
     category,
     filename,
+    seoTitle: extractMeta(content, "seo-title"),
+    metaDescription: extractMeta(content, "meta-description"),
+    coverImage: extractMeta(content, "cover-image"),
+    coverAlt: extractMeta(content, "cover-alt"),
+    publishedAt: extractMeta(content, "published-at"),
   };
 }
 
+function extractMeta(content: string, key: string): string | null {
+  const match = content.match(new RegExp(`<!--\\s*${key}:\\s*(.*?)\\s*-->`, "i"));
+  return match?.[1]?.trim() || null;
+}
+
 function extractExcerpt(content: string): string {
-  const paragraphs = content
+  const visibleContent = content.replace(/<!--[\s\S]*?-->/g, "");
+  const paragraphs = visibleContent
     .split("\n\n")
     .map((block) => block.trim())
     .filter(
