@@ -1,3 +1,4 @@
+import Image from "next/image";
 import Link from "next/link";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -142,6 +143,22 @@ export function BlogArticle({ post }: { post: BlogPost }) {
           <p className="mt-6 text-[13px] text-mdx-muted">By {post.author}</p>
         </div>
       </header>
+
+      {post.coverImage ? (
+        <div className="px-5 pb-4 md:px-6 md:pb-8">
+          <div className="mx-auto max-w-[1120px] overflow-hidden rounded-2xl bg-mdx-surface ring-1 ring-mdx-hairline">
+            <Image
+              src={post.coverImage}
+              alt={post.coverAlt ?? ""}
+              width={1672}
+              height={941}
+              className="h-auto w-full"
+              sizes="(min-width: 1120px) 1120px, 100vw"
+              priority
+            />
+          </div>
+        </div>
+      ) : null}
 
       <div className="px-5 py-12 md:px-6 md:py-16">
         <div className="mx-auto max-w-3xl">
