@@ -6,12 +6,15 @@ import { Suspense } from "react";
 import { LoginForm } from "@/components/auth/login-form";
 import { Footer } from "@/components/landing";
 import { postLoginPath } from "@/lib/auth/paths";
+import { createPageMetadata } from "@/lib/seo";
 import { createClient } from "@/lib/supabase/server";
 
-export const metadata: Metadata = {
-  title: "Login — Melodex Studio",
+export const metadata: Metadata = createPageMetadata({
+  title: "Sign In",
   description: "Sign in or create your Melodex Studio account.",
-};
+  path: "/login",
+  noIndex: true,
+});
 
 export default async function LoginPage({
   searchParams,
