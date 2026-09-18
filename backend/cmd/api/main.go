@@ -87,8 +87,8 @@ func main() {
 		Addr:              cfg.HTTPAddr,
 		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       60 * time.Second,
-		WriteTimeout:      6 * time.Minute,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      3 * time.Minute,
 		IdleTimeout:       90 * time.Second,
 	}
 

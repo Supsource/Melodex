@@ -563,12 +563,6 @@ const fallbackBridge: DesktopBridge = {
         null
       );
     },
-    async generateInstrument() {
-      return createFallbackResult('Instrument generation requires the Electron shell.', null);
-    },
-    onGenerateInstrumentProgress() {
-      return () => undefined;
-    },
     async getProviderStatus() {
       return { gemini: false, openai: false, anthropic: false };
     }

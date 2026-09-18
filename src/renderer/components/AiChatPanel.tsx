@@ -44,16 +44,6 @@ function statusLabel(stage: GenerationStage, isBusy: boolean): string {
         return 'Generating MIDI';
       case 'loading_audio':
         return 'Preparing audio';
-      case 'preparing_prompt':
-        return 'Preparing prompt';
-      case 'generating_audio':
-        return 'Generating audio';
-      case 'downloading_audio':
-        return 'Downloading audio';
-      case 'extracting_midi':
-        return 'Extracting MIDI';
-      case 'creating_track':
-        return 'Creating editable track';
       default:
         return 'Working';
     }

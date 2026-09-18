@@ -77,18 +77,4 @@ describe('generation job consume vs release', () => {
     expect(beginGeneration).not.toHaveBeenCalled();
     expect(completeGeneration).not.toHaveBeenCalled();
   });
-
-  it('isolated instrument prompts bill with provider lyria', async () => {
-    const project = emptyProject();
-    const prompt = 'Generate an 8-bar dark syncopated bassline in F minor at 95 BPM';
-    expect(shouldBillAiTurn('delegate_llm', 0, prompt)).toBe(true);
-    await withServerGenerationJob(
-      { prompt, project, idempotencyKey: 'lyria' },
-      async () => undefined
-    );
-    expect(beginGeneration).toHaveBeenCalledWith(expect.objectContaining({
-      prompt,
-      provider: 'lyria'
-    }));
-  });
 });

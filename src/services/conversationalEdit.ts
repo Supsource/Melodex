@@ -77,7 +77,7 @@ export function shouldPreviewBeforeCommit(project: MusicProject, actions: MusicA
   if (project.tracks.length === 0) {
     return false;
   }
-  if (actions.some((action) => action.type === 'create_song' || action.type === 'generate_instrument')) {
+  if (actions.some((action) => action.type === 'create_song')) {
     return false;
   }
   return actions.length > 0;

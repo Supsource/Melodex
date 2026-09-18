@@ -102,9 +102,7 @@ export const IPC_CHANNELS = {
   contentMidiCancel: 'content:midi:cancel',
   contentMidiProgress: 'content:midi:progress',
   contentMidiSearch: 'content:midi:search',
-  contentMidiGetClip: 'content:midi:get-clip',
-  aiGenerateInstrument: 'ai:generate-instrument',
-  aiGenerateInstrumentProgress: 'ai:generate-instrument-progress'
+  contentMidiGetClip: 'content:midi:get-clip'
 } as const;
 
 export interface AuthUser {
@@ -277,7 +275,6 @@ export type AudioInstrumentId = RegistryInstrumentId;
 export type ActionType =
   | 'create_song'
   | 'add_instrument'
-  | 'generate_instrument'
   | 'add_section'
   | 'duplicate_section'
   | 'extend_section'
@@ -468,13 +465,6 @@ export interface Clip {
   audioDurationSec?: number;
   /** When set, this clip's notes are resolved from `MusicProject.patterns`. */
   patternRef?: string;
-  /** Links Lyria audio + transcribed MIDI sibling clips from one generation. */
-  generationGroupId?: string;
-  generationRole?: 'lyria_audio' | 'lyria_midi';
-  /** True on the MIDI sibling transcribed from the audible generated audio clip. */
-  generatedFromAudio?: boolean;
-  sourceAudioClipId?: string;
-  transcriptionProvider?: 'mirelo';
 }
 
 /** Reusable drum (or MIDI) pattern bank entry — linked clips read notes via `patternRef`. */
@@ -792,64 +782,8 @@ export type GenerationStage =
   | 'applying'
   | 'generating'
   | 'loading_audio'
-  | 'preparing_prompt'
-  | 'generating_audio'
-  | 'downloading_audio'
-  | 'extracting_midi'
-  | 'creating_track'
   | 'ready'
   | 'error';
-
-export type GenerateInstrumentId = 'electric_bass' | 'synth_lead' | 'piano' | 'pluck';
-
-export type InstrumentGenerationStage =
-  | 'preparing_prompt'
-  | 'generating_audio'
-  | 'downloading_audio'
-  | 'extracting_midi'
-  | 'creating_track'
-  | 'complete'
-  | 'error';
-
-export interface InstrumentGenerationProgress {
-  stage: InstrumentGenerationStage;
-  message: string;
-}
-
-export type MidiSkipReason = 'cap' | 'preflight' | 'timeout' | 'upstream' | 'invalid' | 'empty';
-
-export interface GenerateInstrumentRequest {
-  prompt: string;
-  isolatedPrompt: string;
-  instrument: GenerateInstrumentId;
-  key: string;
-  bpm: number;
-  bars: number;
-  monophonic: boolean;
-  generationGroupId: string;
-  projectFilePath?: string;
-  beatsPerBar?: number;
-}
-
-export interface GenerateInstrumentAudioMeta {
-  filePath: string;
-  durationSec: number;
-  sampleRate: number;
-  originalDurationSec?: number;
-}
-
-export interface GenerateInstrumentResult {
-  audio: GenerateInstrumentAudioMeta;
-  notes: MidiNoteEvent[];
-  midiFailed: boolean;
-  generationGroupId: string;
-  alignedDurationSec: number;
-  midiSkipReason?: MidiSkipReason;
-  transcriptionProvider?: 'mirelo';
-  transcriptionJobId?: string;
-  timingApplied?: string;
-  tempoBpm?: number;
-}
 
 export interface IpcResult<T> {
   success: boolean;
@@ -1115,10 +1049,6 @@ export interface DesktopBridge {
     generateProjectFoundation: (
       request: ProjectFoundationGenerateRequest
     ) => Promise<IpcResult<ProjectFoundationGenerateResult | null>>;
-    generateInstrument: (
-      request: GenerateInstrumentRequest
-    ) => Promise<IpcResult<GenerateInstrumentResult | null>>;
-    onGenerateInstrumentProgress: (listener: (event: InstrumentGenerationProgress) => void) => () => void;
     getProviderStatus: () => Promise<AiProviderStatus>;
     planMusicalEdit: (input: {
       prompt: string;

@@ -9,7 +9,6 @@ import {
   isEmptyProjectCreateSongPrompt,
   promptWantsCreateSong
 } from './createSongPrompt';
-import { isGenerateInstrumentPrompt } from '../common/generateInstrument';
 import { looksLikeContextualMusicalEdit } from './musicalEditContext';
 import { looksLikeModifyExistingAdd } from './editPlan';
 
@@ -163,8 +162,7 @@ export function shouldRunEmptyProjectCopilotTools(
     trackCount === 0 &&
     !looksLikeContextualMusicalEdit(prompt) &&
     !skipFollowUp &&
-    !isEmptyProjectCreateSongPrompt(prompt) &&
-    !isGenerateInstrumentPrompt(prompt)
+    !isEmptyProjectCreateSongPrompt(prompt)
   );
 }
 
@@ -193,10 +191,6 @@ export function routeUserCommand(text: string, project: MusicProject | null): Ro
 
   if (t.length === 0) {
     return { kind: 'unknown', hint: 'empty' };
-  }
-
-  if (isGenerateInstrumentPrompt(text)) {
-    return { kind: 'delegate_llm' };
   }
 
   if (/^(undo(?:\s+that)?|undo\s+the\s+last\s+(?:edit|change)|go\s+back)\.?$/.test(t)) {

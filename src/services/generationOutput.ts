@@ -2,7 +2,6 @@ import { resolveClipNotes } from '../common/patterns';
 import { getTrackClips } from '../common/tracks';
 import type { Clip, MidiNoteEvent, MusicAction, MusicProject, Track } from '../common/types';
 import { isEmptyProjectCreateSongPrompt } from './createSongPrompt';
-import { isGenerateInstrumentPrompt } from '../common/generateInstrument';
 import { MUSIC_PLAN_SCHEMA } from './musicPlan';
 
 export const GENERATION_NO_PLAN_ERROR =
@@ -96,5 +95,5 @@ export function shouldRetryEmptyProjectCreateSongPlan(
   trackCount: number,
   actions: MusicAction[]
 ): boolean {
-  return trackCount === 0 && isEmptyProjectCreateSongPrompt(prompt) && !isGenerateInstrumentPrompt(prompt) && !hasValidCreateSongPlan(actions);
+  return trackCount === 0 && isEmptyProjectCreateSongPrompt(prompt) && !hasValidCreateSongPlan(actions);
 }

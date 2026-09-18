@@ -15,10 +15,6 @@ import type {
 } from '../common/types';
 import { isEditingPrompt, isExplicitNewSongPrompt } from '../musicEngine/actionValidator';
 import { isEmptyProjectCreateSongPrompt } from './createSongPrompt';
-import {
-  coerceGenerateInstrumentResponse,
-  isGenerateInstrumentPrompt
-} from '../common/generateInstrument';
 import { hasValidCreateSongPlan, shouldRetryEmptyProjectCreateSongPlan } from './generationOutput';
 import { validateAndExpandMusicPlansActions } from './musicPlan';
 import {
@@ -48,7 +44,6 @@ const ACTION_SCHEMA = z.object({
   type: z.enum([
     'create_song',
     'add_instrument',
-    'generate_instrument',
     'add_section',
     'duplicate_section',
     'extend_section',
@@ -84,7 +79,7 @@ Required response shape:
 {
   "actions": [
     {
-      "type": "create_song | add_instrument | generate_instrument | add_section | duplicate_section | extend_section | delete_section | modify_section | adjust_track | change_tempo | change_key",
+      "type": "create_song | add_instrument | add_section | duplicate_section | extend_section | delete_section | modify_section | adjust_track | change_tempo | change_key",
       "parameters": { "..." : "..." },
       "reasoning": "one short user-safe rationale, e.g. Adds harmonic support to make the chorus feel fuller."
     }
@@ -110,7 +105,6 @@ Music understanding rules:
 
 EMPTY PROJECT (0 tracks) — HARD RULE:
 If the current project has no tracks and the user asked to generate, create, make, build, sketch, compose, or start a beat/song/track/music/melody/lead/hook/riff, you MUST return exactly ONE action of type create_song with parameters.musicPlan filled in. Genre (lofi, rock, cinematic, hiphop, jazz, …) only changes fields inside musicPlan — never the action type. "Generate a rock melody" is still create_song (full bed + a melody track), not metadata and not add_instrument.
-Exception — isolated instrument audio clips: if the user asks to generate a single isolated part such as a bassline, synth lead, piano part, or pluck melody (not a beat/song/arrangement), return exactly ONE generate_instrument action even on an empty project. Example: "Generate an 8-bar dark syncopated bassline in F minor at 95 BPM" → generate_instrument { provider: "lyria", instrument: "electric_bass", prompt: "dark syncopated bassline", key: "F minor", bpm: 95, bars: 8, monophonic: true, outputMode: "audio_and_midi" }. Supported instruments: electric_bass, synth_lead, piano, pluck. Do not emit create_song or add_instrument for those isolated-clip prompts.
 Do NOT return add_instrument, adjust_track, or a list of layers to start a new beat. add_instrument is ONLY for a project that already has tracks.
 WRONG: actions: [{ type: "add_instrument", ...drums }, { type: "add_instrument", ...bass }, ...].
 RIGHT: actions: [{ type: "create_song", parameters: { musicPlan: { tempo, key, genre, mood, structure, harmony, tracks } } }].
@@ -189,7 +183,6 @@ Action rules:
 - MODIFY an existing layer: "make the strings warmer", "add more energy to the strings", "add notes to the existing strings", "make the bass follow the piano" → adjust_track allocation modify.
 - Set allowedTrackIds / allowedSectionIds to the entities this action may change. Set protectTrackIds or protectRoles for anything the user forbade (e.g. protectRoles: ["melody"]).
 - Use create_song when the prompt asks to create, build, generate, sketch, start, or make a beat/song/track — especially when the project has 0 tracks. That is one create_song with musicPlan, never a stack of add_instrument.
-- Use generate_instrument when the user wants an isolated instrument clip (bassline / synth lead / piano part / pluck) generated as audio+MIDI via Lyria. Not for full songs and not for "add a bass following the piano".
 - Use add_instrument ONLY when the current project already has tracks AND the user explicitly requests a new instrument/layer/texture.
 - Do not use Ambient, Pads or Lead, until and unless user asked to use it. Exception: empty-project create_song may include pads in musicPlan.tracks for lofi/chill beats as shown in the sketch.
 - Use add_section when the user wants a new structural block like "add a bridge" or "add a second chorus".
@@ -990,8 +983,6 @@ function describeActionChange(action: MusicAction): string {
       return `Changed the tempo to ${typeof parameters.bpm === 'number' ? parameters.bpm : 'the requested'} BPM.`;
     case 'change_key':
       return `Moved the song into ${typeof parameters.key === 'string' ? parameters.key : 'the requested key'}.`;
-    case 'generate_instrument':
-      return `Generated an isolated ${trackLabel ?? 'instrument'} clip as audio and MIDI${sectionLabel}.`;
     default:
       return `Applied ${action.type}${sectionLabel}${targetLabel}.`;
   }
@@ -1318,16 +1309,6 @@ function finalizeInterpreterIntent(
   response: AIResponse
 ): AIResponse {
   const currentRequest = extractCurrentUserRequest(prompt);
-  if (isGenerateInstrumentPrompt(currentRequest)) {
-    const coerced = coerceGenerateInstrumentResponse(currentRequest, currentProject, response);
-    const { model, ...rest } = response;
-    return {
-      ...rest,
-      ...coerced,
-      provider: response.provider,
-      ...(model ? { model } : {})
-    };
-  }
   if (isAmbiguousEditPrompt(currentRequest)) {
     return applyClarificationResponse(response);
   }
@@ -1406,24 +1387,6 @@ interface MusicPlanStructure {
 }
 
 function buildDeterministicFallback(prompt: string, currentProject: MusicProject): AIResponse {
-  if (isGenerateInstrumentPrompt(prompt)) {
-    const coerced = coerceGenerateInstrumentResponse(prompt, currentProject, {
-      actions: [],
-      explanation: '',
-      changes: [],
-      affectedTracks: [],
-      affectedBars: []
-    });
-    return {
-      actions: coerced.actions,
-      affectedBars: coerced.affectedBars ?? [],
-      affectedTracks: coerced.affectedTracks ?? [],
-      changes: coerced.changes ?? [],
-      explanation: coerced.explanation,
-      provider: 'gemini',
-      model: 'deterministic-fallback'
-    };
-  }
   const genre = detectGenre(prompt);
   const mood = detectMood(prompt);
   const bpm = detectBpm(prompt, genre === 'lofi' ? 85 : genre === 'hiphop' ? 90 : genre === 'cinematic' ? 70 : 120);

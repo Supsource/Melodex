@@ -3,7 +3,6 @@ package config_test
 import (
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/Supsource/Melodex/backend/internal/config"
 )
@@ -35,14 +34,6 @@ func TestLoadDefaultsAndIssuer(t *testing.T) {
 	t.Setenv("SUPABASE_JWT_SECRET", "")
 	t.Setenv("AIROUTER_BASE_URL", "")
 	t.Setenv("AIROUTER_API_KEY", "")
-	t.Setenv("PICSART_API_KEY", "")
-	t.Setenv("PICSART_BASE_URL", "")
-	t.Setenv("PICSART_LYRIA_MODEL", "")
-	t.Setenv("MIRELO_API_KEY", "")
-	t.Setenv("MIRELO_BASE_URL", "")
-	t.Setenv("MIRELO_MAX_TRANSCRIPTION_SECONDS", "")
-	t.Setenv("MIRELO_POLL_INTERVAL_MS", "")
-	t.Setenv("MIRELO_POLL_TIMEOUT_MS", "")
 
 	cfg, err := config.Load()
 	if err != nil {
@@ -66,62 +57,8 @@ func TestLoadDefaultsAndIssuer(t *testing.T) {
 	if cfg.AIRouterAPIKey != "" {
 		t.Fatalf("AIRouterAPIKey should default empty")
 	}
-	if cfg.PicsartAPIKey != "" {
-		t.Fatalf("PicsartAPIKey should default empty")
-	}
-	if cfg.PicsartBaseURL != config.DefaultPicsartBaseURL {
-		t.Fatalf("PicsartBaseURL=%q", cfg.PicsartBaseURL)
-	}
-	if cfg.PicsartLyriaModel != config.DefaultLyriaModel {
-		t.Fatalf("PicsartLyriaModel=%q", cfg.PicsartLyriaModel)
-	}
-	if cfg.MireloAPIKey != "" {
-		t.Fatalf("MireloAPIKey should default empty")
-	}
-	if cfg.MireloBaseURL != "https://api.mirelo.ai" {
-		t.Fatalf("MireloBaseURL=%q", cfg.MireloBaseURL)
-	}
-	if cfg.MireloMaxTranscriptionSeconds != 60 {
-		t.Fatalf("MireloMaxTranscriptionSeconds=%d", cfg.MireloMaxTranscriptionSeconds)
-	}
-	if cfg.MireloPollInterval.Milliseconds() != 1500 {
-		t.Fatalf("MireloPollInterval=%s", cfg.MireloPollInterval)
-	}
-	if cfg.MireloPollTimeout != 5*time.Minute {
-		t.Fatalf("MireloPollTimeout=%s", cfg.MireloPollTimeout)
-	}
 	if len(cfg.CORSOrigins) != 1 || cfg.CORSOrigins[0] != "http://localhost:3000" {
 		t.Fatalf("CORSOrigins=%v", cfg.CORSOrigins)
-	}
-}
-
-func TestLoadMireloFromEnv(t *testing.T) {
-	t.Setenv("SUPABASE_URL", "https://example.supabase.co")
-	t.Setenv("DATABASE_URL", "postgres://localhost/melodex")
-	t.Setenv("MIRELO_API_KEY", " sk-mirelo-server ")
-	t.Setenv("MIRELO_BASE_URL", "https://api.mirelo.ai/")
-	t.Setenv("MIRELO_MAX_TRANSCRIPTION_SECONDS", "45")
-	t.Setenv("MIRELO_POLL_INTERVAL_MS", "1800")
-	t.Setenv("MIRELO_POLL_TIMEOUT_MS", "120000")
-
-	cfg, err := config.Load()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cfg.MireloAPIKey != "sk-mirelo-server" {
-		t.Fatalf("MireloAPIKey=%q", cfg.MireloAPIKey)
-	}
-	if cfg.MireloBaseURL != "https://api.mirelo.ai" {
-		t.Fatalf("MireloBaseURL=%q", cfg.MireloBaseURL)
-	}
-	if cfg.MireloMaxTranscriptionSeconds != 45 {
-		t.Fatalf("MireloMaxTranscriptionSeconds=%d", cfg.MireloMaxTranscriptionSeconds)
-	}
-	if cfg.MireloPollInterval.Milliseconds() != 1800 {
-		t.Fatalf("MireloPollInterval=%s", cfg.MireloPollInterval)
-	}
-	if cfg.MireloPollTimeout != 2*time.Minute {
-		t.Fatalf("MireloPollTimeout=%s", cfg.MireloPollTimeout)
 	}
 }
 
