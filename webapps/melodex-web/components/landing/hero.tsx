@@ -18,6 +18,11 @@ export function Hero() {
         >
           Melodex is your studio for turning ideas into music you can edit.
         </h1>
+        {/* <p className="mt-6 max-w-2xl text-[17px] leading-relaxed text-mdx-muted md:text-[18px]">
+          An AI-native desktop DAW for producers. Describe a direction, get a
+          structured multitrack project, then edit the MIDI, arrangement,
+          instruments, and mix.
+        </p> */}
         <div className="mt-8">
           <DownloadCtas
             secondaryHref="https://calendly.com/iamsupriyomal/intro-melodex-studio"
@@ -40,7 +45,8 @@ function HeroDemo() {
   useEffect(() => {
     const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
     if (motion.matches) return;
-    setLoadVideo(true);
+    const timer = window.setTimeout(() => setLoadVideo(true), 0);
+    return () => window.clearTimeout(timer);
   }, []);
 
   useEffect(() => {
