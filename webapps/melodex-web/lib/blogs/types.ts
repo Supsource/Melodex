@@ -6,6 +6,11 @@ export type BlogPostMeta = {
   excerpt: string;
   category: string;
   filename: string;
+  seoTitle: string | null;
+  metaDescription: string | null;
+  coverImage: string | null;
+  coverAlt: string | null;
+  publishedAt: string | null;
 };
 
 export type BlogPost = BlogPostMeta & {
