@@ -26,6 +26,7 @@ import type {
   MusicProject,
   ProjectManifest,
   ProjectMeta,
+  ProjectPersistenceRequest,
   ScannedPlugin,
   Track,
   TrackMidiData,
@@ -381,8 +382,9 @@ const fallbackBridge: DesktopBridge = {
         };
       }
     },
-    async saveProject(project: MusicProject): Promise<IpcResult<MusicProject | null>> {
+    async saveProject(request: ProjectPersistenceRequest) {
       try {
+        const project = request.snapshot.project;
         const savedProject = {
           ...project,
           updatedAt: new Date().toISOString(),
@@ -394,7 +396,11 @@ const fallbackBridge: DesktopBridge = {
 
         return {
           success: true,
-          data: savedProject,
+          data: {
+            savedProject,
+            revision: request.snapshot.revision,
+            operationId: request.operation.operationId
+          },
           message: 'Downloaded project archive from browser mode.'
         };
       } catch (error) {
@@ -492,8 +498,8 @@ const fallbackBridge: DesktopBridge = {
     onExportStemTrackProgress(_listener) {
       return () => undefined;
     },
-    async autoSave(): Promise<IpcResult<boolean>> {
-      return createFallbackResult('Autosave requires the Electron shell.', false);
+    async autoSave(_request: ProjectPersistenceRequest) {
+      return createFallbackResult('Autosave requires the Electron shell.', null);
     },
     onAssetsMissing(_listener: (items: MissingAssetRef[]) => void) {
       return () => undefined;
