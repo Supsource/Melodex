@@ -7,6 +7,8 @@ import {
   isValidS256ChallengeParam,
   readDesktopChallengeFromCookie,
 } from "@/lib/auth/desktop-cookie";
+import { isAbsoluteUrl, resolvePostLoginTarget } from "@/lib/auth/paths";
+import { authCookieOptionsForHost, mergeAuthCookieOptions } from "@/lib/auth/cookie-options";
 import { getSupabaseEnv } from "./env";
 
 function applyDesktopPkceCookie(
@@ -89,7 +91,14 @@ export async function updateSession(request: NextRequest) {
         });
         supabaseResponse = NextResponse.next({ request });
         cookiesToSet.forEach(({ name, value, options }) => {
-          supabaseResponse.cookies.set(name, value, options);
+          supabaseResponse.cookies.set(
+            name,
+            value,
+            mergeAuthCookieOptions(
+              options,
+              authCookieOptionsForHost(request.nextUrl.host, request.nextUrl.protocol === "https:")
+            )
+          );
         });
       },
     },
@@ -140,7 +149,11 @@ export async function updateSession(request: NextRequest) {
       return applyDesktopPkceCookie(redirectResponse, activeChallenge, request.url);
     }
     const next = searchParams.get("next") ?? "/app";
-    const safeNext = next.startsWith("/") && !next.startsWith("//") ? next : "/app";
+    const dest = resolvePostLoginTarget(next);
+    if (isAbsoluteUrl(dest)) {
+      return NextResponse.redirect(dest);
+    }
+    const safeNext = dest.startsWith("/") && !dest.startsWith("//") ? dest : "/app";
     return NextResponse.redirect(new URL(safeNext, request.url));
   }
 
