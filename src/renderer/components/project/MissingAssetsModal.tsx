@@ -13,7 +13,8 @@ interface MissingAssetsModalProps {
 }
 
 export function MissingAssetsModal({ items, projectPath, onClose }: MissingAssetsModalProps) {
-  const setCurrentProject = useAppStore((s) => s.setCurrentProject);
+  const captureProjectOperation = useAppStore((s) => s.captureProjectOperation);
+  const commitPreparedProject = useAppStore((s) => s.commitPreparedProject);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [resolved, setResolved] = useState<Record<string, boolean>>({});
   const inputRef = useRef<HTMLInputElement | null>(null);
@@ -43,13 +44,17 @@ export function MissingAssetsModal({ items, projectPath, onClose }: MissingAsset
       }
 
       setBusyId(clipId);
+      const operation = captureProjectOperation('project-adoption');
 
       try {
         const api = getDesktopApi();
         const result = await api.project.relinkAsset(projectPath, clipId, nativePath);
 
-        if (result.success && result.data) {
-          await setCurrentProject(result.data);
+        if (result.success && result.data && operation) {
+          const committed = await commitPreparedProject(result.data, operation.token);
+          if (!committed) {
+            return;
+          }
           setResolved((prev) => ({ ...prev, [clipId]: true }));
         }
       } finally {
@@ -57,7 +62,7 @@ export function MissingAssetsModal({ items, projectPath, onClose }: MissingAsset
         pendingClipId.current = null;
       }
     },
-    [projectPath, setCurrentProject]
+    [captureProjectOperation, commitPreparedProject, projectPath]
   );
 
   const remaining = items.filter((item) => !resolved[item.clipId]);
