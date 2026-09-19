@@ -19,6 +19,7 @@ import {
   type MenuAction,
   type MissingAssetRef,
   type MusicProject,
+  type ProjectPersistenceRequest,
   type ProjectMeta,
   type RemixProgressEvent,
   type AudioImportResult,
@@ -155,13 +156,20 @@ const bridge: ElectronBridge = {
   project: {
     newProject: () => ipcRenderer.invoke(IPC_CHANNELS.projectNew),
     openProject: () => ipcRenderer.invoke(IPC_CHANNELS.projectOpen),
-    saveProject: (project: MusicProject) => ipcRenderer.invoke(IPC_CHANNELS.projectSave, project),
-    autoSave: (project: MusicProject) => ipcRenderer.invoke(IPC_CHANNELS.projectAutoSave, project),
+    saveProject: (request: ProjectPersistenceRequest) =>
+      ipcRenderer.invoke(IPC_CHANNELS.projectSave, request),
+    autoSave: (request: ProjectPersistenceRequest) =>
+      ipcRenderer.invoke(IPC_CHANNELS.projectAutoSave, request),
     exportProject: (project: MusicProject, options?: Partial<ExportProjectOptions>) =>
       ipcRenderer.invoke(IPC_CHANNELS.projectExport, project, options),
     exportMidi: (
       project: MusicProject,
-      options?: { directory?: string; selectedTrackIds?: string[] }
+      options?: {
+        directory?: string;
+        selectedTrackIds?: string[];
+        projectRevision?: import('../src/common/types').ProjectRevision;
+        operationId?: number;
+      }
     ) => ipcRenderer.invoke(IPC_CHANNELS.projectExportMidi, project, options),
     listRecent: () => ipcRenderer.invoke(IPC_CHANNELS.projectListRecent),
     removeRecent: (projectId: string) => ipcRenderer.invoke(IPC_CHANNELS.projectRemoveRecent, projectId),
