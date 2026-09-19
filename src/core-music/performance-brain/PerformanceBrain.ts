@@ -62,7 +62,8 @@ export class PerformanceBrain {
         durationMultiplier = 1.05;
         velVar += 0.1;
       } else if (!isDownbeat && deterministicUnit(`${barSeed}:ghost`) < (inst.includes('drum') || inst.includes('rhythm') ? 0.16 : 0.05)) {
-        articulation = 'ghost';
+        // Ghosting is a velocity/duration treatment, not a renderer articulation.
+        articulation = 'staccato';
         durationMultiplier = 0.7;
         velVar -= 0.22;
       } else if (note.duration <= 0.5 && deterministicUnit(`${barSeed}:stacc`) < 0.4) {
