@@ -1,6 +1,9 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 
+import { isPlaygroundPublicPath, loginRedirectUrl } from "@/lib/auth/public-paths";
+import { isSafeInternalPath } from "@/lib/auth/paths";
+
 import { getSupabaseEnv } from "./env";
 
 export async function updateSession(request: NextRequest) {
@@ -48,8 +51,12 @@ export async function updateSession(request: NextRequest) {
   const isLoginRoute = path === "/login";
   if (isLoginRoute && user) {
     const next = searchParams.get("next") ?? "/";
-    const safeNext = next.startsWith("/") && !next.startsWith("//") ? next : "/";
+    const safeNext = isSafeInternalPath(next) ? next : "/";
     return NextResponse.redirect(new URL(safeNext, request.url));
+  }
+
+  if (!user && !isPlaygroundPublicPath(path)) {
+    return NextResponse.redirect(loginRedirectUrl(request.nextUrl, path));
   }
 
   return supabaseResponse;
