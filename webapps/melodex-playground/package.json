@@ -5,13 +5,13 @@
   "type": "module",
   "scripts": {
     "dev": "next dev --port 3002",
-    "build": "next build",
+    "build": "node scripts/link-monorepo-packages.mjs && next build --webpack",
     "start": "next start --port 3002",
     "lint": "eslint",
     "test": "vitest run",
     "test:bundle": "node scripts/inspect-next-server-graph.mjs",
     "typecheck": "tsc --noEmit",
-    "postinstall": "node scripts/copy-worklet.mjs"
+    "postinstall": "node scripts/copy-worklet.mjs && node scripts/link-monorepo-packages.mjs"
   },
   "dependencies": {
     "@supabase/ssr": "^0.12.4",
