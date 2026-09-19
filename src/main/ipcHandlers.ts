@@ -1,8 +1,9 @@
 import { app, BrowserWindow, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron';
 import Store from 'electron-store';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { copyFile, mkdir, readFile, unlink } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { copyFile, mkdir, readFile, realpath, unlink } from 'node:fs/promises';
 import { existsSync, readdirSync, statSync } from 'node:fs';
 
 import { hasPlayableContent } from '../common/playback';
@@ -24,6 +25,8 @@ import {
   type GenerateInstrumentResult,
   type InstrumentGenerationProgress,
   type MusicProject,
+  type ProjectPersistenceRequest,
+  type ProjectSaveReceipt,
   type ProjectMeta,
   type WebSearchResponse,
   type ZipHistoryEntry,
@@ -104,6 +107,7 @@ import {
 } from './recentProjects';
 import {
   autosavePathForProject,
+  atomicReplaceFile,
   createAndSaveNewProject,
   ensureMusicprojPath,
   musicprojStem,
@@ -115,6 +119,7 @@ import {
   writeAutosaveCopy
 } from '../services/projectService';
 import { runRemixPipeline } from './remixPipeline';
+import { isAuthorizedAudioReadPath, resolveRelativePathWithin } from './pathAuthorization';
 import {
   applyPreferencesPatch,
   mergeUserPreferences,
@@ -450,19 +455,27 @@ async function resolveSavePath(
 
 async function handleSaveProject(
   browserWindow: BrowserWindow,
-  project: MusicProject | null
-): Promise<IpcResult<MusicProject | null>> {
-  const projectToSave = project ?? currentProject;
+  request: ProjectPersistenceRequest | null
+): Promise<IpcResult<ProjectSaveReceipt | null>> {
+  const projectToSave = request?.snapshot.project ?? null;
 
-  if (!projectToSave) {
+  if (!projectToSave || !request) {
     return cancelled(null, 'There is no project to save yet.');
+  }
+  if (
+    request.operation.kind !== 'save'
+    || request.operation.projectId !== request.snapshot.revision.projectId
+    || request.operation.revision !== request.snapshot.revision.revision
+    || projectToSave.id !== request.snapshot.revision.projectId
+  ) {
+    return failure(null, null, 'Save request identity is invalid.');
   }
 
   try {
     const targetPath = await resolveSavePath(browserWindow, projectToSave);
 
     if (!targetPath) {
-      return cancelled(projectToSave, 'Save project was cancelled.');
+      return cancelled(null, 'Save project was cancelled.');
     }
 
     const fileName = basename(targetPath, '.musicproj');
@@ -487,9 +500,13 @@ async function handleSaveProject(
 
     await addRecentProject(recentMetaFromProject(currentProject));
 
-    return ok(currentProject, `Saved ${currentProject.name}.`);
+    return ok({
+      savedProject: currentProject,
+      revision: request.snapshot.revision,
+      operationId: request.operation.operationId
+    }, `Saved ${currentProject.name}.`);
   } catch (error) {
-    return failure(projectToSave, error, 'Unable to save the current project.');
+    return failure(null, error, 'Unable to save the current project.');
   }
 }
 
@@ -515,6 +532,13 @@ async function handleExportStems(
 
   if (!projectToExport) {
     return cancelled(null, 'Create or open a project before exporting stems.');
+  }
+
+  if (
+    options?.projectRevision
+    && options.projectRevision.projectId !== projectToExport.id
+  ) {
+    return failure(null, null, 'Export snapshot identity does not match the project.');
   }
 
   if (!hasPlayableContent(projectToExport)) {
@@ -552,7 +576,9 @@ async function handleExportStems(
         stemFormat: options?.stemFormat ?? 'wav24',
         masterFormat: options?.masterFormat ?? 'wav',
         ...(options?.selectedTrackIds?.length ? { selectedTrackIds: options.selectedTrackIds } : {}),
-        ...(options && 'masterTargetLufs' in options ? { masterTargetLufs: options.masterTargetLufs } : {})
+        ...(options && 'masterTargetLufs' in options ? { masterTargetLufs: options.masterTargetLufs } : {}),
+        ...(options?.projectRevision ? { projectRevision: options.projectRevision } : {}),
+        ...(typeof options?.operationId === 'number' ? { operationId: options.operationId } : {})
       },
       packagedReleaseFeatures().ffmpegExport
     );
@@ -823,18 +849,28 @@ async function handleAudioImport(browserWindow: BrowserWindow): Promise<IpcResul
   }
 }
 
-async function handleAutoSave(project: MusicProject | null): Promise<IpcResult<boolean>> {
-  const target = project ?? currentProject;
+async function handleAutoSave(
+  request: ProjectPersistenceRequest | null
+): Promise<IpcResult<import('../common/types').ProjectRevision | null>> {
+  const target = request?.snapshot.project ?? null;
 
-  if (!target?.filePath) {
-    return cancelled(false, 'No saved project path yet — autosave skipped.');
+  if (!target?.filePath || !request) {
+    return cancelled(null, 'No saved project path yet — autosave skipped.');
+  }
+  if (
+    request.operation.kind !== 'autosave'
+    || request.operation.projectId !== request.snapshot.revision.projectId
+    || request.operation.revision !== request.snapshot.revision.revision
+    || target.id !== request.snapshot.revision.projectId
+  ) {
+    return failure(null, null, 'Autosave request identity is invalid.');
   }
 
   try {
     await writeAutosaveCopy(target, target.filePath);
-    return ok(true, 'Autosave written.');
+    return ok(request.snapshot.revision, 'Autosave written.');
   } catch (error) {
-    return failure(false, error, 'Autosave failed.');
+    return failure(null, error, 'Autosave failed.');
   }
 }
 
@@ -941,7 +977,9 @@ async function handleRestoreAutosave(projectPath: string): Promise<IpcResult<Mus
       return failure(currentProject, new Error('autosave missing'), 'Autosave file not found.');
     }
 
-    await copyFile(tildePath, projectPath);
+    // Validate the recovery archive before it can replace the last valid save.
+    await loadProject(tildePath);
+    await atomicReplaceFile(projectPath, await readFile(tildePath));
     await unlink(tildePath);
     currentProject = await loadProject(projectPath);
     return ok(currentProject, 'Restored from autosave.');
@@ -1047,11 +1085,11 @@ export function registerIpcHandlers(browserWindow: BrowserWindow): void {
     return handleNewProject(parent);
   });
   ipcMain.handle(IPC_CHANNELS.projectOpen, async () => handleOpenProject(browserWindow));
-  ipcMain.handle(IPC_CHANNELS.projectSave, async (_event, project: MusicProject | null) =>
-    handleSaveProject(browserWindow, project)
+  ipcMain.handle(IPC_CHANNELS.projectSave, async (_event, request: ProjectPersistenceRequest | null) =>
+    handleSaveProject(browserWindow, request)
   );
-  ipcMain.handle(IPC_CHANNELS.projectAutoSave, async (_event, project: MusicProject | null) =>
-    handleAutoSave(project)
+  ipcMain.handle(IPC_CHANNELS.projectAutoSave, async (_event, request: ProjectPersistenceRequest | null) =>
+    handleAutoSave(request)
   );
   ipcMain.handle(
     IPC_CHANNELS.projectExport,
@@ -1063,11 +1101,22 @@ export function registerIpcHandlers(browserWindow: BrowserWindow): void {
     async (
       _event,
       project: MusicProject | null,
-      options?: { directory?: string; selectedTrackIds?: string[] }
+      options?: {
+        directory?: string;
+        selectedTrackIds?: string[];
+        projectRevision?: import('../common/types').ProjectRevision;
+        operationId?: number;
+      }
     ) => {
       const projectToExport = project ?? currentProject;
       if (!projectToExport) {
         return cancelled(null, 'Create or open a project before exporting MIDI.');
+      }
+      if (
+        options?.projectRevision
+        && options.projectRevision.projectId !== projectToExport.id
+      ) {
+        return failure(null, null, 'MIDI export snapshot identity does not match the project.');
       }
 
       try {
@@ -1169,33 +1218,41 @@ export function registerIpcHandlers(browserWindow: BrowserWindow): void {
 
   ipcMain.handle(IPC_CHANNELS.audioResolvePath, async (_event, relativePath: string) => {
     const documentsPath = app.getPath('documents');
-    const fullPath = join(documentsPath, 'Melodex', relativePath);
-    return fullPath;
+    return resolveRelativePathWithin(join(documentsPath, 'Melodex'), relativePath);
   });
 
   ipcMain.handle(IPC_CHANNELS.audioReadFile, async (_event, pathInput: string) => {
     try {
-      const { readFile } = await import('node:fs/promises');
       const documentsPath = app.getPath('documents');
       const cwdPath = process.cwd();
+      const documentsRoot = join(documentsPath, 'Melodex');
+      const assetRoots = [
+        documentsRoot,
+        join(cwdPath, 'assets'),
+        join(process.resourcesPath, 'assets')
+      ];
 
       const normalized = pathInput.startsWith('file://')
         ? fileURLToPath(pathInput)
         : decodeURIComponent(pathInput);
 
-      const pathsToTry = [
-        normalized,
-        join(cwdPath, normalized),
-        join(documentsPath, 'Melodex', normalized)
-      ];
+      const pathsToTry = isAbsolute(normalized)
+        ? [normalized]
+        : [
+            join(cwdPath, 'assets', normalized),
+            join(documentsRoot, normalized)
+          ];
 
-      for (const path of pathsToTry) {
-        if (existsSync(path)) {
-          return await readFile(path);
+      for (const candidate of pathsToTry) {
+        if (existsSync(candidate)) {
+          const canonicalPath = await realpath(candidate);
+          if (isAuthorizedAudioReadPath(canonicalPath, assetRoots, tmpdir())) {
+            return await readFile(canonicalPath);
+          }
         }
       }
 
-      console.error('[IPC] audioReadFile: file not found:', pathInput);
+      console.error('[IPC] audioReadFile: path is missing or not authorized');
       return null;
     } catch (error) {
       console.error('[IPC] audioReadFile error:', error);
