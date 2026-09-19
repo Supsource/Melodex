@@ -1,4 +1,4 @@
-import type { MusicProject } from '../common/types';
+import type { MusicProject, ProjectRevision } from '../common/types';
 
 const MAX_HISTORY_ENTRIES = 30;
 
@@ -13,6 +13,13 @@ export interface ProjectHistoryEntry {
   label: string;
   project: MusicProject;
   timestamp: string;
+  transition?: ProjectHistoryTransition;
+}
+
+export interface ProjectHistoryTransition {
+  transactionId: number;
+  beforeRevision: ProjectRevision | null;
+  afterRevision: ProjectRevision;
 }
 
 export interface ProjectHistoryState {
@@ -58,6 +65,7 @@ interface StackEntry {
   before: MusicProject;
   /** State after this command ran. */
   after: MusicProject;
+  transition?: ProjectHistoryTransition;
 }
 
 export class CommandHistory {
@@ -72,13 +80,23 @@ export class CommandHistory {
     this.listeners.forEach((listener) => listener(state));
   }
 
-  execute(cmd: Command, current: MusicProject): MusicProject {
+  execute(
+    cmd: Command,
+    current: MusicProject,
+    transition?: ProjectHistoryTransition
+  ): MusicProject {
     const before = cloneProject(current);
     const applied = cmd.apply(current);
     const after = cloneProject(applied);
 
     this.stack = this.stack.slice(0, this.cursor + 1);
-    this.stack.push({ label: cmd.label, command: cmd, before, after });
+    this.stack.push({
+      label: cmd.label,
+      command: cmd,
+      before,
+      after,
+      ...(transition ? { transition } : {})
+    });
     this.cursor = this.stack.length - 1;
     if (this.stack.length > MAX_HISTORY_ENTRIES) {
       const overflow = this.stack.length - MAX_HISTORY_ENTRIES;
@@ -186,7 +204,8 @@ export class CommandHistory {
         id: `past-${i}`,
         label: e.label,
         project: cloneProject(e.before),
-        timestamp: nowIso()
+        timestamp: nowIso(),
+        ...(e.transition ? { transition: e.transition } : {})
       });
     }
 
@@ -196,7 +215,8 @@ export class CommandHistory {
           id: 'current',
           label: tip.label,
           project: cloneProject(tip.after),
-          timestamp: nowIso()
+          timestamp: nowIso(),
+          ...(tip.transition ? { transition: tip.transition } : {})
         }
       : null;
 
@@ -208,7 +228,8 @@ export class CommandHistory {
         id: `future-${i}`,
         label: e.label,
         project: cloneProject(e.after),
-        timestamp: nowIso()
+        timestamp: nowIso(),
+        ...(e.transition ? { transition: e.transition } : {})
       });
     }
 
