@@ -14,8 +14,19 @@ describe("playground login wall paths", () => {
   it("protects the DAW homepage", () => {
     expect(isPlaygroundPublicPath("/")).toBe(false);
     expect(isPlaygroundPublicPath("/studio")).toBe(false);
+  });
+
+  it("keeps localhost login on the playground app", () => {
     const url = loginRedirectUrl(new URL("http://localhost:3002/"), "/");
+    expect(url.origin).toBe("http://localhost:3002");
     expect(url.pathname).toBe("/login");
     expect(url.searchParams.get("next")).toBe("/");
+  });
+
+  it("sends the production playground to the marketing login", () => {
+    const url = loginRedirectUrl(new URL("https://playground.melodexstudio.com/"), "/");
+    expect(url.pathname).toBe("/login");
+    expect(url.origin).not.toBe("https://playground.melodexstudio.com");
+    expect(url.searchParams.get("next")).toBe("https://playground.melodexstudio.com/");
   });
 });
