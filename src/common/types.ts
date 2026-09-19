@@ -674,6 +674,43 @@ export interface MusicProject {
   sidechain?: SidechainRoute | null;
 }
 
+/** Runtime identity for one committed project state. Not serialized into .musicproj. */
+export interface ProjectRevision {
+  projectId: string;
+  revision: number;
+}
+
+/** Immutable input captured when revision-owned asynchronous work begins. */
+export interface ProjectSnapshot {
+  project: MusicProject;
+  revision: ProjectRevision;
+}
+
+export type ProjectOperationKind =
+  | 'ai'
+  | 'audio-load'
+  | 'autosave'
+  | 'export'
+  | 'project-adoption'
+  | 'save'
+  | 'waveform';
+
+export interface ProjectOperationToken extends ProjectRevision {
+  operationId: number;
+  kind: ProjectOperationKind;
+}
+
+export interface ProjectPersistenceRequest {
+  snapshot: ProjectSnapshot;
+  operation: ProjectOperationToken;
+}
+
+export interface ProjectSaveReceipt {
+  savedProject: MusicProject;
+  revision: ProjectRevision;
+  operationId: number;
+}
+
 export interface ProjectManifest {
   version: typeof PROJECT_VERSION;
   id: string;
@@ -979,6 +1016,9 @@ export interface ExportProjectOptions {
   masterTargetLufs?: number | null;
   /** When false, the export renderer writes JS WAV and must not call FFmpeg. */
   ffmpegAvailable?: boolean;
+  /** Runtime snapshot identity captured when the export began. */
+  projectRevision?: ProjectRevision;
+  operationId?: number;
 }
 
 export interface ExportProjectResult {
@@ -1068,15 +1108,20 @@ export interface DesktopBridge {
   project: {
     newProject: () => Promise<IpcResult<MusicProject | null>>;
     openProject: () => Promise<IpcResult<MusicProject | null>>;
-    saveProject: (project: MusicProject) => Promise<IpcResult<MusicProject | null>>;
-    autoSave: (project: MusicProject) => Promise<IpcResult<boolean>>;
+    saveProject: (request: ProjectPersistenceRequest) => Promise<IpcResult<ProjectSaveReceipt | null>>;
+    autoSave: (request: ProjectPersistenceRequest) => Promise<IpcResult<ProjectRevision | null>>;
     exportProject: (
       project: MusicProject,
       options?: Partial<ExportProjectOptions>
     ) => Promise<IpcResult<ExportProjectResult | null>>;
     exportMidi: (
       project: MusicProject,
-      options?: { directory?: string; selectedTrackIds?: string[] }
+      options?: {
+        directory?: string;
+        selectedTrackIds?: string[];
+        projectRevision?: ProjectRevision;
+        operationId?: number;
+      }
     ) => Promise<IpcResult<{ files: string[] } | null>>;
     listRecent: () => Promise<IpcResult<ProjectMeta[]>>;
     removeRecent: (projectId: string) => Promise<IpcResult<ProjectMeta[]>>;
