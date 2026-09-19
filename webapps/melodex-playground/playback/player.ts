@@ -1,0 +1,608 @@
+import { WorkletSynthesizer } from "spessasynth_lib";
+
+import type { MusicProject } from "../../../src/common/types";
+
+import {
+  IDLE_DIAGNOSTICS,
+  formatDiagnostics,
+  isPlaybackDev,
+  type PlaybackDiagnostics,
+} from "./diagnostics";
+import { collectProjectNoteEvents, projectDurationSeconds, type ProjectNoteEvent } from "./schedule";
+
+export type PlayerState = "idle" | "loading" | "ready" | "playing" | "paused" | "error";
+
+export type PlaygroundPlayerStatus = {
+  state: PlayerState;
+  engine: "soundfont" | null;
+  error?: string;
+  message?: string;
+  positionSeconds: number;
+  durationSeconds: number;
+  diagnostics: PlaybackDiagnostics;
+};
+
+type SoundfontHandle = {
+  noteOn: (channel: number, pitch: number, velocity: number) => void;
+  noteOff: (channel: number, pitch: number) => void;
+  programChange: (channel: number, program: number) => void;
+  setDrums: (channel: number, isDrum: boolean) => void;
+  stopAll: () => void;
+  dispose: () => void;
+};
+
+const DRUM_CHANNEL = 9;
+const WORKLET_URL = "/worklets/spessasynth_processor.js";
+const SOUNDFONT_TIMEOUT_MS = 60_000;
+const WORKLET_TIMEOUT_MS = 12_000;
+
+function soundfontUrl(): string {
+  const configured = process.env.NEXT_PUBLIC_SOUNDFONT_URL?.trim();
+  return configured && configured.length > 0 ? configured : "/api/soundfont";
+}
+
+function createNativeAudioContext(): AudioContext {
+  const Ctor =
+    window.AudioContext ??
+    (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (!Ctor) {
+    throw new Error("Web Audio API is not available in this browser.");
+  }
+  return new Ctor();
+}
+
+function publicError(diagnostics: PlaybackDiagnostics, fallback: string): string {
+  if (isPlaybackDev()) {
+    return formatDiagnostics(diagnostics);
+  }
+  return fallback;
+}
+
+function emptyStatus(patch: Partial<PlaygroundPlayerStatus> = {}): PlaygroundPlayerStatus {
+  return {
+    state: "idle",
+    engine: null,
+    positionSeconds: 0,
+    durationSeconds: 0,
+    diagnostics: { ...IDLE_DIAGNOSTICS },
+    ...patch,
+  };
+}
+
+async function fetchWithTimeout(url: string, timeoutMs: number, signal?: AbortSignal): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const onAbort = () => controller.abort();
+  signal?.addEventListener("abort", onAbort);
+  try {
+    return await fetch(url, { signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", onAbort);
+  }
+}
+
+export class PlaygroundPlayer {
+  private events: ProjectNoteEvent[] = [];
+  private timers: number[] = [];
+  private soundfont: SoundfontHandle | null = null;
+  private bankLoaded = false;
+  private context: AudioContext | null = null;
+  private output: GainNode | null = null;
+  private workletLoaded = false;
+  private startedAt = 0;
+  private offsetSeconds = 0;
+  private durationSeconds = 0;
+  private playGeneration = 0;
+  private loadAbort: AbortController | null = null;
+  private status: PlaygroundPlayerStatus = emptyStatus();
+  private listeners = new Set<(status: PlaygroundPlayerStatus) => void>();
+  private positionListeners = new Set<(seconds: number) => void>();
+  private raf = 0;
+
+  onStatus(listener: (status: PlaygroundPlayerStatus) => void): () => void {
+    this.listeners.add(listener);
+    listener(this.status);
+    return () => this.listeners.delete(listener);
+  }
+
+  onPosition(listener: (seconds: number) => void): () => void {
+    this.positionListeners.add(listener);
+    listener(this.getPosition());
+    return () => this.positionListeners.delete(listener);
+  }
+
+  getSnapshot(): PlaygroundPlayerStatus {
+    return { ...this.status, positionSeconds: this.getPosition() };
+  }
+
+  getPosition(): number {
+    if (this.status.state === "playing" && this.context) {
+      const elapsed = this.context.currentTime - this.startedAt;
+      if (!Number.isFinite(elapsed) || elapsed < 0) {
+        return Math.min(this.durationSeconds, this.offsetSeconds);
+      }
+      return Math.min(this.durationSeconds, this.offsetSeconds + elapsed);
+    }
+    return this.offsetSeconds;
+  }
+
+  getDuration(): number {
+    return this.durationSeconds;
+  }
+
+  getEventCount(): number {
+    return this.events.length;
+  }
+
+  loadProject(project: MusicProject): void {
+    this.haltPlayback({ keepOffset: false });
+    this.events = collectProjectNoteEvents(project);
+    this.durationSeconds = projectDurationSeconds(project);
+    this.offsetSeconds = 0;
+    if (this.events.length === 0) {
+      this.setStatus({
+        state: "error",
+        engine: null,
+        error: "This project has no playable notes.",
+        message: undefined,
+        durationSeconds: this.durationSeconds,
+        diagnostics: {
+          ...IDLE_DIAGNOSTICS,
+          midiEvents: 0,
+          playback: "error",
+          detail: "No MIDI events after scheduling.",
+        },
+      });
+      return;
+    }
+    this.setStatus({
+      state: "ready",
+      engine: this.soundfont ? "soundfont" : null,
+      error: undefined,
+      message: undefined,
+      durationSeconds: this.durationSeconds,
+      diagnostics: {
+        ...this.status.diagnostics,
+        midiEvents: this.events.length,
+        playback: "stopped",
+        detail: undefined,
+      },
+    });
+  }
+
+  async play(): Promise<void> {
+    if (this.events.length === 0) {
+      this.setStatus({
+        state: "error",
+        error: "Nothing to play yet.",
+        diagnostics: { ...IDLE_DIAGNOSTICS, playback: "error", detail: "Play called with 0 MIDI events." },
+      });
+      return;
+    }
+
+    const resumeFrom = this.status.state === "paused" ? this.offsetSeconds : 0;
+    if (this.status.state !== "paused") {
+      this.offsetSeconds = 0;
+    }
+    this.clearTimers();
+    this.stopPlayhead();
+    this.soundfont?.stopAll();
+    const generation = ++this.playGeneration;
+    this.loadAbort?.abort();
+    this.loadAbort = new AbortController();
+    const loadSignal = this.loadAbort.signal;
+
+    const diagnostics: PlaybackDiagnostics = {
+      audioContext: this.context?.state ?? "missing",
+      soundfont: this.bankLoaded ? "loaded" : "idle",
+      worklet: this.workletLoaded ? "loaded" : "idle",
+      synth: this.soundfont ? "started" : "idle",
+      midiEvents: this.events.length,
+      playback: "idle",
+    };
+
+    try {
+      // Must run in the Play click turn: construct + silent start + resume, then await.
+      this.primeAudioFromUserGesture();
+      if (!this.context) {
+        throw new Error("AudioContext was not created.");
+      }
+      diagnostics.audioContext = this.context.state;
+      if (this.context.state === "suspended") {
+        await this.context.resume();
+      }
+      diagnostics.audioContext = this.context.state;
+      if (this.context.state !== "running") {
+        diagnostics.playback = "error";
+        diagnostics.detail = `AudioContext stayed ${this.context.state} after resume(). Browser autoplay blocked the Play gesture.`;
+        this.setStatus({
+          state: "error",
+          error: publicError(diagnostics, "Click Play again to start audio."),
+          diagnostics,
+        });
+        return;
+      }
+
+      if (!this.bankLoaded) {
+        this.setStatus({
+          state: "loading",
+          message: "Loading SoundFont…",
+          error: undefined,
+          diagnostics: { ...diagnostics, soundfont: "loading" },
+        });
+        diagnostics.soundfont = "loading";
+        const url = soundfontUrl();
+        const response = await fetchWithTimeout(url, SOUNDFONT_TIMEOUT_MS, loadSignal);
+        if (!response.ok) {
+          diagnostics.soundfont = "error";
+          diagnostics.detail = `SoundFont HTTP ${response.status} from ${url}`;
+          this.fail(diagnostics, "Couldn't load the SoundFont.");
+          return;
+        }
+        const bank = await response.arrayBuffer();
+        if (generation !== this.playGeneration) return;
+        if (!(await this.ensureRunning(diagnostics, "after SoundFont fetch"))) return;
+
+        diagnostics.soundfont = "loaded";
+        this.setStatus({
+          state: "loading",
+          message: "Loading AudioWorklet…",
+          diagnostics: { ...diagnostics, soundfont: "loaded" },
+        });
+
+        await this.ensureWorklet(diagnostics);
+        if (generation !== this.playGeneration) return;
+        if (!(await this.ensureRunning(diagnostics, "after AudioWorklet addModule"))) return;
+
+        this.setStatus({
+          state: "loading",
+          message: "Preparing instruments…",
+          diagnostics: { ...diagnostics, worklet: "loaded", synth: "loading" },
+        });
+
+        this.soundfont = await this.createSynth(this.context, bank);
+        this.bankLoaded = true;
+        diagnostics.synth = "started";
+      } else if (!this.soundfont) {
+        diagnostics.detail = "SoundFont was marked loaded but the synth was missing; reload required.";
+        this.bankLoaded = false;
+        this.fail(diagnostics, "Couldn't initialize the instrument engine.");
+        return;
+      }
+
+      if (generation !== this.playGeneration) return;
+      if (!this.context || !this.soundfont) {
+        throw new Error("Synth was not initialized before scheduling MIDI.");
+      }
+
+      this.applyPrograms();
+      this.scheduleFrom(resumeFrom, generation);
+      if (!this.context) {
+        throw new Error("AudioContext disappeared during scheduling.");
+      }
+      this.startedAt = this.context.currentTime;
+      this.offsetSeconds = resumeFrom;
+      diagnostics.playback = "started";
+      diagnostics.audioContext = this.context.state;
+      diagnostics.soundfont = "loaded";
+      diagnostics.worklet = "loaded";
+      diagnostics.synth = "started";
+      diagnostics.midiEvents = this.events.length;
+      diagnostics.detail = undefined;
+      this.setStatus({
+        state: "playing",
+        engine: "soundfont",
+        error: undefined,
+        message: undefined,
+        diagnostics,
+      });
+      this.startPlayhead();
+    } catch (error) {
+      if (generation !== this.playGeneration) return;
+      if (error instanceof DOMException && error.name === "AbortError") return;
+      diagnostics.playback = "error";
+      diagnostics.audioContext = this.context?.state ?? diagnostics.audioContext;
+      diagnostics.detail = error instanceof Error ? error.message : "Unknown playback error";
+      if (isPlaybackDev()) {
+        console.error("[playground-playback]", diagnostics, error);
+      }
+      this.fail(diagnostics, "Playback failed. Click Play to try again.");
+    }
+  }
+
+  pause(): void {
+    if (this.status.state !== "playing") {
+      return;
+    }
+    this.offsetSeconds = this.getPosition();
+    this.haltPlayback({ keepOffset: true });
+    this.setStatus({
+      state: "paused",
+      diagnostics: {
+        ...this.status.diagnostics,
+        playback: "paused",
+        audioContext: this.context?.state ?? "missing",
+        detail: undefined,
+      },
+    });
+  }
+
+  stop(): void {
+    this.haltPlayback({ keepOffset: false });
+    this.offsetSeconds = 0;
+    this.emitPosition();
+    if (this.status.state === "error" && this.events.length === 0) {
+      return;
+    }
+    this.setStatus({
+      state: this.events.length > 0 ? "ready" : "idle",
+      engine: this.soundfont ? "soundfont" : null,
+      error: this.events.length > 0 ? undefined : this.status.error,
+      diagnostics: {
+        ...this.status.diagnostics,
+        playback: "stopped",
+        midiEvents: this.events.length,
+        audioContext: this.context?.state ?? "missing",
+        detail: undefined,
+      },
+    });
+  }
+
+  seek(position: number): void {
+    const next = Math.max(0, Math.min(this.durationSeconds, position));
+    const wasPlaying = this.status.state === "playing";
+    this.haltPlayback({ keepOffset: true });
+    this.offsetSeconds = next;
+    this.emitPosition();
+    if (wasPlaying) {
+      void this.play();
+    }
+  }
+
+  dispose(): void {
+    this.stop();
+    this.soundfont?.dispose();
+    this.soundfont = null;
+    this.bankLoaded = false;
+    this.output?.disconnect();
+    this.output = null;
+    void this.context?.close();
+    this.context = null;
+    this.workletLoaded = false;
+    this.events = [];
+    this.setStatus(emptyStatus());
+  }
+
+  private fail(diagnostics: PlaybackDiagnostics, fallback: string) {
+    this.setStatus({
+      state: "error",
+      error: publicError(diagnostics, fallback),
+      diagnostics,
+    });
+  }
+
+  private primeAudioFromUserGesture(): void {
+    if (!this.context || this.context.state === "closed") {
+      this.context = createNativeAudioContext();
+      this.workletLoaded = false;
+      this.soundfont = null;
+      this.bankLoaded = false;
+      this.output = null;
+    }
+    try {
+      const buffer = this.context.createBuffer(1, 1, this.context.sampleRate);
+      const source = this.context.createBufferSource();
+      source.buffer = buffer;
+      const gain = this.context.createGain();
+      gain.gain.value = 0;
+      source.connect(gain);
+      gain.connect(this.context.destination);
+      source.start(0);
+    } catch {
+      // resume() below is the real unlock; the silent buffer is a Safari/Chrome assist.
+    }
+    void this.context.resume();
+  }
+
+  private async ensureRunning(diagnostics: PlaybackDiagnostics, phase: string): Promise<boolean> {
+    if (!this.context) return false;
+    if (this.context.state === "suspended") {
+      await this.context.resume();
+    }
+    diagnostics.audioContext = this.context.state;
+    if (this.context.state !== "running") {
+      diagnostics.playback = "error";
+      diagnostics.detail = `AudioContext ${this.context.state} ${phase}. Browser autoplay restrictions likely blocked resume().`;
+      this.fail(diagnostics, "Click Play again to start audio.");
+      return false;
+    }
+    return true;
+  }
+
+  private async ensureWorklet(diagnostics: PlaybackDiagnostics): Promise<void> {
+    if (this.workletLoaded) {
+      diagnostics.worklet = "loaded";
+      return;
+    }
+    if (!this.context?.audioWorklet) {
+      diagnostics.worklet = "error";
+      throw new Error("AudioWorklet is not supported.");
+    }
+    diagnostics.worklet = "loading";
+    const workletResponse = await fetchWithTimeout(WORKLET_URL, WORKLET_TIMEOUT_MS, this.loadAbort?.signal);
+    if (!workletResponse.ok) {
+      diagnostics.worklet = "error";
+      throw new Error(`Worklet HTTP ${workletResponse.status} from ${WORKLET_URL}`);
+    }
+    await this.context.audioWorklet.addModule(WORKLET_URL);
+    this.workletLoaded = true;
+    diagnostics.worklet = "loaded";
+  }
+
+  private async createSynth(context: AudioContext, bank: ArrayBuffer): Promise<SoundfontHandle> {
+    // Default oneOutput is false: 17 stereo outputs. WorkletSynthesizer.connect()
+    // always wires outputs 0–16; oneOutput:true has a single output and connect() throws.
+    const synth = new WorkletSynthesizer(context);
+    if (!this.output) {
+      this.output = context.createGain();
+      this.output.gain.value = 0.7;
+      this.output.connect(context.destination);
+    }
+    try {
+      synth.connect(this.output);
+      await synth.soundBankManager.addSoundBank(bank, "gm");
+      await this.withTimeout(Promise.resolve(synth.isReady), 20_000, "Synth isReady");
+      synth.midiChannels[DRUM_CHANNEL]?.setDrums(true);
+      synth.programChange(DRUM_CHANNEL, 0);
+      return {
+        noteOn: (channel, pitch, velocity) => synth.noteOn(channel, pitch, velocity),
+        noteOff: (channel, pitch) => synth.noteOff(channel, pitch),
+        programChange: (channel, program) => synth.programChange(channel, program),
+        setDrums: (channel, isDrum) => synth.midiChannels[channel]?.setDrums(isDrum),
+        stopAll: () => synth.stopAll(true),
+        dispose: () => {
+          try {
+            synth.disconnect(this.output ?? context.destination);
+          } catch {
+            // already disconnected
+          }
+          synth.destroy();
+        },
+      };
+    } catch (error) {
+      try {
+        synth.destroy();
+      } catch {
+        // constructor succeeded but init failed
+      }
+      throw error;
+    }
+  }
+
+  private async withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+    let timer = 0;
+    try {
+      return await Promise.race([
+        promise,
+        new Promise<T>((_, reject) => {
+          timer = window.setTimeout(() => reject(new Error(`${label} timed out after ${ms}ms`)), ms);
+        }),
+      ]);
+    } finally {
+      window.clearTimeout(timer);
+    }
+  }
+
+  private applyPrograms() {
+    const seen = new Set<number>();
+    for (const event of this.events) {
+      if (seen.has(event.channel)) continue;
+      seen.add(event.channel);
+      if (event.isDrum) {
+        this.soundfont?.setDrums(event.channel, true);
+        this.soundfont?.programChange(event.channel, 0);
+      } else {
+        this.soundfont?.setDrums(event.channel, false);
+        this.soundfont?.programChange(event.channel, event.program);
+      }
+    }
+  }
+
+  private scheduleFrom(offsetSeconds: number, generation: number) {
+    this.clearTimers();
+    if (!this.context || !this.soundfont) {
+      throw new Error("Cannot schedule MIDI without an AudioContext and synth.");
+    }
+    this.offsetSeconds = offsetSeconds;
+    this.startedAt = this.context.currentTime;
+
+    for (const event of this.events) {
+      const onDelay = (event.time - offsetSeconds) * 1000;
+      const offDelay = (event.time + event.duration - offsetSeconds) * 1000;
+      if (offDelay <= 16) continue;
+      if (onDelay <= 0) {
+        this.soundfont.noteOn(event.channel, event.pitch, event.velocity);
+      } else {
+        this.timers.push(
+          window.setTimeout(() => {
+            if (generation !== this.playGeneration) return;
+            this.soundfont?.noteOn(event.channel, event.pitch, event.velocity);
+          }, onDelay)
+        );
+      }
+      this.timers.push(
+        window.setTimeout(() => {
+          if (generation !== this.playGeneration) return;
+          this.soundfont?.noteOff(event.channel, event.pitch);
+        }, offDelay)
+      );
+    }
+  }
+
+  private haltPlayback(options: { keepOffset: boolean }) {
+    this.playGeneration += 1;
+    this.loadAbort?.abort();
+    if (!options.keepOffset) {
+      this.offsetSeconds = 0;
+    }
+    this.clearTimers();
+    this.stopPlayhead();
+    this.soundfont?.stopAll();
+  }
+
+  private clearTimers() {
+    if (typeof window !== "undefined") {
+      for (const id of this.timers) {
+        window.clearTimeout(id);
+      }
+    }
+    this.timers = [];
+  }
+
+  private startPlayhead() {
+    this.stopPlayhead();
+    if (typeof window === "undefined") return;
+    const generation = this.playGeneration;
+    const tick = () => {
+      if (generation !== this.playGeneration) return;
+      this.emitPosition();
+      if (this.status.state !== "playing") return;
+      if (this.getPosition() >= this.durationSeconds) {
+        this.stop();
+        return;
+      }
+      this.raf = window.requestAnimationFrame(tick);
+    };
+    this.raf = window.requestAnimationFrame(tick);
+  }
+
+  private stopPlayhead() {
+    if (typeof window !== "undefined" && this.raf) {
+      window.cancelAnimationFrame(this.raf);
+    }
+    this.raf = 0;
+  }
+
+  private emitPosition() {
+    const seconds = this.getPosition();
+    for (const listener of this.positionListeners) {
+      listener(seconds);
+    }
+  }
+
+  private setStatus(patch: Partial<PlaygroundPlayerStatus>) {
+    this.status = {
+      ...this.status,
+      ...patch,
+      positionSeconds: this.getPosition(),
+      durationSeconds: this.durationSeconds,
+      diagnostics: patch.diagnostics ?? this.status.diagnostics,
+    };
+    for (const listener of this.listeners) {
+      listener(this.getSnapshot());
+    }
+  }
+}
+
+export const playgroundPlayer = new PlaygroundPlayer();
