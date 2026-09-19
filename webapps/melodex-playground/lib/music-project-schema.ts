@@ -79,7 +79,7 @@ function trackNoteCount(track: Track): number {
   return getTrackClips(track).reduce((sum, clip) => sum + (clip.notes?.length ?? 0), 0);
 }
 
-export function parseMusicProject(value: unknown): MusicProject {
+export function parseMusicProjectDocument(value: unknown): MusicProject {
   const parsed = musicProjectBoundarySchema.safeParse(value);
   if (!parsed.success) {
     const first = parsed.error.issues[0];
@@ -96,6 +96,11 @@ export function parseMusicProject(value: unknown): MusicProject {
   if (project.tracks.length > PLAYGROUND_MAX_TRACKS) {
     throw new InvalidMusicProjectError(`MusicProject exceeds ${PLAYGROUND_MAX_TRACKS} tracks.`);
   }
+  return project;
+}
+
+export function parseMusicProject(value: unknown): MusicProject {
+  const project = parseMusicProjectDocument(value);
   const notes = project.tracks.reduce((sum, track) => sum + trackNoteCount(track), 0);
   if (notes < 1) {
     throw new InvalidMusicProjectError("MusicProject has no playable MIDI notes.");
