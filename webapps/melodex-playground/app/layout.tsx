@@ -1,21 +1,20 @@
 import type { ReactNode } from "react";
 import type { Metadata } from "next";
-import { Instrument_Serif, Inter } from "next/font/google";
+import { JetBrains_Mono, Space_Grotesk } from "next/font/google";
 
 import { getSiteUrl } from "@/lib/site-url";
 
 import "./globals.css";
 
-const inter = Inter({
-  variable: "--font-inter",
+const spaceGrotesk = Space_Grotesk({
+  variable: "--font-space-grotesk",
   subsets: ["latin"],
   display: "swap",
 });
 
-const instrumentSerif = Instrument_Serif({
-  variable: "--font-instrument-serif",
+const jetbrainsMono = JetBrains_Mono({
+  variable: "--font-jetbrains-mono",
   subsets: ["latin"],
-  weight: "400",
   display: "swap",
 });
 
@@ -25,7 +24,7 @@ export const metadata: Metadata = {
     default: "Melodex Playground",
     template: "%s | Melodex Playground",
   },
-  description: "Generate a short editable Melodex project in the browser, then download Melodex Studio for the full DAW.",
+  description: "Browser DAW for Melodex Studio. Generate and edit a MusicProject, then continue in desktop Studio.",
 };
 
 export default function RootLayout({
@@ -34,8 +33,8 @@ export default function RootLayout({
   children: ReactNode;
 }>) {
   return (
-    <html lang="en" className={`${inter.variable} ${instrumentSerif.variable} h-full antialiased`}>
-      <body className="min-h-full">{children}</body>
+    <html lang="en" className={`${spaceGrotesk.variable} ${jetbrainsMono.variable} h-full antialiased`}>
+      <body className="h-full overflow-hidden bg-[#121214] text-[#eceef0]">{children}</body>
     </html>
   );
 }
