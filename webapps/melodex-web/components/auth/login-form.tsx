@@ -84,7 +84,7 @@ export function LoginForm({ showLocalDevHint = false }: { showLocalDevHint?: boo
       }
 
       if (data.session) {
-        if (nextPath.startsWith("/auth/desktop/complete")) {
+        if (nextPath.startsWith("/auth/desktop/complete") || /^https?:\/\//i.test(nextPath)) {
           window.location.assign(nextPath);
           return;
         }
@@ -109,7 +109,7 @@ export function LoginForm({ showLocalDevHint = false }: { showLocalDevHint?: boo
       return;
     }
 
-    if (nextPath.startsWith("/auth/desktop/complete")) {
+    if (nextPath.startsWith("/auth/desktop/complete") || /^https?:\/\//i.test(nextPath)) {
       window.location.assign(nextPath);
       return;
     }
