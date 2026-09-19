@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "next dev --port 3002",
-    "build": "node scripts/link-monorepo-packages.mjs && next build",
+    "build": "node scripts/link-monorepo-packages.mjs && next build --webpack",
     "start": "next start --port 3002",
     "lint": "eslint",
     "test": "vitest run",
