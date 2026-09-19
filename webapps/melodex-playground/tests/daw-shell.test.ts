@@ -94,4 +94,32 @@ describe("playground project store", () => {
       "track-bass",
     ]);
   });
+
+  it("keeps track and clip selection independent", () => {
+    const project = minimalMusicProject();
+    useProjectStore.getState().setProject(project);
+    useProjectStore.getState().setSelectedTrackId("track-drums");
+    useProjectStore.getState().clearClipSelection();
+    expect(useProjectStore.getState().selectedTrackId).toBe("track-drums");
+    expect(useProjectStore.getState().selectedClipId).toBeNull();
+    expect(useProjectStore.getState().selectedClipIds).toEqual([]);
+  });
+
+  it("replaces a locally edited arrangement when setProject runs", () => {
+    useProjectStore.getState().setProject(minimalMusicProject({ id: "local" }));
+    const edited = {
+      ...minimalMusicProject({ id: "local" }),
+      tracks: minimalMusicProject().tracks.map((track) => ({
+        ...track,
+        clips: track.clips.map((clip) => ({ ...clip, startBar: 5 })),
+        midiData: {
+          clips: track.midiData?.clips.map((clip) => ({ ...clip, startBar: 5 })) ?? [],
+        },
+      })),
+    };
+    useProjectStore.getState().patchProject(edited);
+    useProjectStore.getState().setProject(minimalMusicProject({ id: "from-ai" }));
+    expect(useProjectStore.getState().project?.id).toBe("from-ai");
+    expect(useProjectStore.getState().project?.tracks[0]?.midiData?.clips[0]?.startBar).toBe(1);
+  });
 });

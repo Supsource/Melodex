@@ -1,4 +1,5 @@
-import { getProjectLength } from "../../../../src/common/project";
+import { getClipLength, getClipStartBar, getProjectLength } from "../../../../src/common/project";
+import { getTrackClips } from "../../../../src/common/tracks";
 import type { MusicProject } from "../../../../src/common/types";
 
 export const PX_PER_BEAT = 40;
@@ -40,6 +41,32 @@ export function barToX(barStart: number, zoomLevel: number, beatsPerBar: number 
   return (barStart - 1) * pixelsPerBar(zoomLevel, beatsPerBar);
 }
 
+/** 1-based fractional bar from an X coordinate inside the scrolled timeline content. */
+export function xToBarPosition(x: number, zoomLevel: number, beatsPerBar: number = BEATS_PER_BAR): number {
+  return x / Math.max(1e-9, pixelsPerBar(zoomLevel, beatsPerBar)) + 1;
+}
+
+export function contentXFromClient(clientX: number, contentLeft: number): number {
+  return clientX - contentLeft;
+}
+
+export function clientXToBarPosition(
+  clientX: number,
+  contentLeft: number,
+  zoomLevel: number,
+  beatsPerBar: number = BEATS_PER_BAR
+): number {
+  return xToBarPosition(contentXFromClient(clientX, contentLeft), zoomLevel, beatsPerBar);
+}
+
+export function deltaBarsFromPixels(
+  deltaX: number,
+  zoomLevel: number,
+  beatsPerBar: number = BEATS_PER_BAR
+): number {
+  return deltaX / Math.max(1e-9, pixelsPerBar(zoomLevel, beatsPerBar));
+}
+
 export function barLengthToWidth(barLength: number, zoomLevel: number, beatsPerBar: number = BEATS_PER_BAR): number {
   return barLength * pixelsPerBar(zoomLevel, beatsPerBar);
 }
@@ -67,7 +94,13 @@ export function playheadBarsFromSeconds(
 
 export function arrangementBarCount(project: MusicProject | null): number {
   if (!project) return 16;
-  return Math.max(16, getProjectLength(project), project.durationBars ?? 0);
+  let clipEnd = 0;
+  for (const track of project.tracks) {
+    for (const clip of getTrackClips(track)) {
+      clipEnd = Math.max(clipEnd, getClipStartBar(clip) + getClipLength(clip) - 1);
+    }
+  }
+  return Math.max(16, getProjectLength(project), project.durationBars ?? 0, clipEnd);
 }
 
 export function formatClock(seconds: number): string {
@@ -101,4 +134,22 @@ export function gridStepBars(gridSize: GridSize): number | null {
     default:
       return 0.25;
   }
+}
+
+/** Smallest allowed clip length: one grid unit, or a 16th-note bar when snap is off. */
+export function minClipLengthBars(gridSize: GridSize): number {
+  return gridStepBars(gridSize) ?? 0.0625;
+}
+
+export function snapClipStartBar(bar: number, gridSize: GridSize): number {
+  const raw = Number.isFinite(bar) ? bar : 1;
+  const step = gridStepBars(gridSize);
+  const snapped = step && step > 0 ? Math.round(raw / step) * step : raw;
+  return Math.max(1, snapped);
+}
+
+export function snapClipLengthBars(length: number, gridSize: GridSize): number {
+  const step = minClipLengthBars(gridSize);
+  const raw = Number.isFinite(length) ? length : step;
+  return Math.max(step, Math.round(raw / step) * step);
 }
