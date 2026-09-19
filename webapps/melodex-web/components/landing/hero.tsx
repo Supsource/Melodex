@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import { DownloadCtas } from "@/components/landing/download-ctas";
-import { getPlaygroundUrl } from "@/lib/site-url";
+import { getPlaygroundLoginHref } from "@/lib/site-url";
 
 export function Hero() {
   return (
@@ -26,7 +26,7 @@ export function Hero() {
         </p> */}
         <div className="mt-8">
           <DownloadCtas
-            secondaryHref={getPlaygroundUrl()}
+            secondaryHref={getPlaygroundLoginHref()}
             secondaryLabel="Playground"
           />
         </div>
