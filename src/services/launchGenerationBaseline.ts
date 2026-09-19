@@ -3,7 +3,7 @@
  * Flip LAUNCH_GENERATION_BASELINE to false to restore Mix Brain, PerformanceBrain,
  * ArrangementTimeline, Tansen, and sampled renderer stamps.
  */
-import { getTrackClips } from '../common/tracks';
+import { getTrackClips, syncTrackClips } from '../common/tracks';
 import { resolveClipNotes } from '../common/patterns';
 import type { MusicProject, Track, TrackRole, TrackType } from '../common/types';
 
@@ -62,10 +62,65 @@ export function stampLaunchGenerationMetadata(project: MusicProject): MusicProje
 export function finalizeLaunchGeneration(project: MusicProject): MusicProject {
   if (!LAUNCH_GENERATION_BASELINE) return project;
   const next = stampLaunchGenerationMetadata(
-    dropEmptyLaunchTracks(unmuteGeneratedTracks(project)),
+    dropEmptyLaunchTracks(sparsifyGeneratedFx(unmuteGeneratedTracks(project))),
   );
   logLaunchProject('generated', next);
   return next;
+}
+
+const MAX_GENERATED_FX_NOTES_PER_TRACK = 16;
+
+function sampleEvenly<T>(values: readonly T[], limit: number): T[] {
+  if (limit <= 0) return [];
+  if (values.length <= limit) return [...values];
+  if (limit <= 1) return values[0] === undefined ? [] : [values[0]];
+  return Array.from({ length: limit }, (_, index) => (
+    values[Math.round(index * (values.length - 1) / (limit - 1))]!
+  ));
+}
+
+/** Keep generated ear-candy sparse without dropping later song sections. */
+export function sparsifyGeneratedFx(project: MusicProject): MusicProject {
+  let changed = false;
+  const tracks = project.tracks.map((track) => {
+    if (track.type !== 'fx') return track;
+    const clips = getTrackClips(track);
+    const noteCount = clips.reduce((sum, clip) => sum + clip.notes.length, 0);
+    if (noteCount <= MAX_GENERATED_FX_NOTES_PER_TRACK || clips.length === 0) return track;
+
+    const allocations = clips.map(() => 0);
+    const nonEmptyClipIndexes = clips
+      .map((clip, index) => (clip.notes.length > 0 ? index : -1))
+      .filter((index) => index >= 0);
+    for (let index = 0; index < MAX_GENERATED_FX_NOTES_PER_TRACK; index += 1) {
+      const clipIndex = nonEmptyClipIndexes[index % nonEmptyClipIndexes.length];
+      if (clipIndex !== undefined) allocations[clipIndex] = (allocations[clipIndex] ?? 0) + 1;
+    }
+    const nextClips = clips.map((clip, index) => ({
+      ...clip,
+      notes: sampleEvenly(clip.notes, allocations[index] ?? 0)
+    }));
+    changed = true;
+    return syncTrackClips({
+      ...track,
+      clips: nextClips,
+      midiData: {
+        ...(track.midiData ?? { template: 'lofi' as const }),
+        clips: nextClips
+      }
+    });
+  });
+
+  return changed
+    ? {
+        ...project,
+        tracks,
+        metadata: {
+          ...project.metadata,
+          generatedFxSparsified: true
+        }
+      }
+    : project;
 }
 
 const LAUNCH_TRACK_ROLE: Record<string, TrackRole> = {
