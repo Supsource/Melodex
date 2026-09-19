@@ -1,4 +1,6 @@
+import { getAudibleTracks } from "../../../src/common/audioRender";
 import { attackReleaseBarsInClipWindow } from "../../../src/common/midiSchedule";
+import { resolveClipNotes } from "../../../src/common/patterns";
 import { getTrackClips } from "../../../src/common/tracks";
 import type { MusicProject, Track } from "../../../src/common/types";
 
@@ -39,13 +41,12 @@ function assignChannel(track: Track, used: Set<number>): number {
 export function collectProjectNoteEvents(project: MusicProject): ProjectNoteEvent[] {
   const events: ProjectNoteEvent[] = [];
   const used = new Set<number>();
-  for (const track of project.tracks) {
-    if (track.muted) continue;
+  for (const track of getAudibleTracks(project)) {
     const drum = isDrumTrack(track);
     const channel = assignChannel(track, used);
     const program = drum ? 0 : Math.max(0, Math.min(127, track.gmProgram ?? 0));
     for (const clip of getTrackClips(track)) {
-      for (const note of clip.notes ?? []) {
+      for (const note of resolveClipNotes(clip, project)) {
         const window = attackReleaseBarsInClipWindow(clip, note);
         if (!window) continue;
         events.push({
