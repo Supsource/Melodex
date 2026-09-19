@@ -46,7 +46,9 @@ type ProjectActions = {
     zoom: number;
   }) => void;
   selectTrack: (trackId: string | null) => void;
-  selectClip: (clipId: string | null, trackId?: string) => void;
+  setSelectedTrackId: (trackId: string | null) => void;
+  selectClip: (clipId: string | null, trackId?: string, options?: { additive?: boolean }) => void;
+  clearClipSelection: () => void;
   setSelectedNoteIds: (noteIds: string[]) => void;
   setZoomLevel: (zoomLevel: number) => void;
   setGridSize: (gridSize: GridSize) => void;
@@ -134,13 +136,40 @@ export const useProjectStore = create<ProjectStore>((set) => ({
         selectedNoteIds: [],
       };
     }),
-  selectClip: (clipId, trackId) =>
-    set((state) => ({
-      selectedClipId: clipId,
-      selectedClipIds: clipId ? [clipId] : [],
-      selectedTrackId: trackId ?? state.selectedTrackId,
-      selectedNoteIds: [],
-    })),
+  setSelectedTrackId: (selectedTrackId) => set({ selectedTrackId }),
+  selectClip: (clipId, trackId, options) =>
+    set((state) => {
+      if (!clipId) {
+        return {
+          selectedClipId: null,
+          selectedClipIds: [],
+          selectedTrackId: trackId ?? state.selectedTrackId,
+          selectedNoteIds: [],
+        };
+      }
+      if (options?.additive) {
+        const exists = state.selectedClipIds.includes(clipId);
+        const selectedClipIds = exists
+          ? state.selectedClipIds.filter((id) => id !== clipId)
+          : [...state.selectedClipIds, clipId];
+        const selectedClipId = selectedClipIds.includes(clipId)
+          ? clipId
+          : (selectedClipIds[selectedClipIds.length - 1] ?? null);
+        return {
+          selectedClipId,
+          selectedClipIds,
+          selectedTrackId: trackId ?? state.selectedTrackId,
+          selectedNoteIds: [],
+        };
+      }
+      return {
+        selectedClipId: clipId,
+        selectedClipIds: [clipId],
+        selectedTrackId: trackId ?? state.selectedTrackId,
+        selectedNoteIds: [],
+      };
+    }),
+  clearClipSelection: () => set({ selectedClipId: null, selectedClipIds: [], selectedNoteIds: [] }),
   setSelectedNoteIds: (selectedNoteIds) => set({ selectedNoteIds }),
   setZoomLevel: (zoomLevel) => set({ zoomLevel: clampZoom(zoomLevel) }),
   setGridSize: (gridSize) => set({ gridSize }),
