@@ -343,6 +343,13 @@ export function ExportDialog({ project, onClose }: ExportDialogProps) {
     }
 
     const api = getDesktopApi();
+    const exportOperation = useAppStore.getState().captureProjectOperation('export');
+    if (!exportOperation) {
+      setErrorHint('The project changed before export could begin.');
+      setPhase('error');
+      return;
+    }
+    const exportProject = exportOperation.snapshot.project;
     durationsMs.current = [];
     stemStartedAtMs.current = null;
     setStemStatus({});
@@ -355,9 +362,11 @@ export function ExportDialog({ project, onClose }: ExportDialogProps) {
 
     if (midiOn) {
       try {
-        const res = await api.project.exportMidi(project, {
+        const res = await api.project.exportMidi(exportProject, {
           directory: dir,
-          selectedTrackIds
+          selectedTrackIds,
+          projectRevision: exportOperation.snapshot.revision,
+          operationId: exportOperation.token.operationId
         });
         useAppStore.setState({ isExporting: false });
         if (!res.success || !res.data) {
@@ -400,13 +409,15 @@ export function ExportDialog({ project, onClose }: ExportDialogProps) {
     });
 
     try {
-      const res = await api.project.exportProject(project, {
+      const res = await api.project.exportProject(exportProject, {
         directory: dir,
         stems: stemsOn,
         master: masterOn,
         stemFormat: mapStemFmt(codec),
         masterFormat: mapMasterFmt(codec),
         masterTargetLufs: LOUDNESS_TARGET_LUFS[loudnessTarget],
+        projectRevision: exportOperation.snapshot.revision,
+        operationId: exportOperation.token.operationId,
         ...(stemsOn ? { selectedTrackIds } : {})
       });
 
