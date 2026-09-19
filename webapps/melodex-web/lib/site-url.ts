@@ -5,3 +5,11 @@ export function getSiteUrl(): string {
   }
   return "https://www.melodexstudio.com";
 }
+
+export function getPlaygroundUrl(): string {
+  const fromEnv = process.env.NEXT_PUBLIC_PLAYGROUND_URL?.trim();
+  if (fromEnv) {
+    return fromEnv.replace(/\/+$/, "");
+  }
+  return "https://playground.melodexstudio.com";
+}
