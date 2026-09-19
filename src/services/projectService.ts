@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, open, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { basename, dirname, extname, join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -36,6 +36,33 @@ export const LEGACY_MANIFEST = 'manifest.json';
 export interface ProjectSaveOptions {
   /** When true (manual save), append a rotating snapshot under history/. */
   appendHistorySnapshot?: boolean;
+}
+
+/**
+ * Replace a file only after its complete payload has reached a same-directory
+ * temporary file. Keeping the temporary file beside the destination preserves
+ * atomic rename semantics on the destination filesystem.
+ */
+export async function atomicReplaceFile(targetPath: string, data: Uint8Array): Promise<void> {
+  await mkdir(dirname(targetPath), { recursive: true });
+  const temporaryPath = join(
+    dirname(targetPath),
+    `.${basename(targetPath)}.${process.pid}.${randomUUID()}.tmp`
+  );
+  let handle: Awaited<ReturnType<typeof open>> | null = null;
+
+  try {
+    handle = await open(temporaryPath, 'wx', 0o600);
+    await handle.writeFile(data);
+    await handle.sync();
+    await handle.close();
+    handle = null;
+    await rename(temporaryPath, targetPath);
+  } catch (error) {
+    await handle?.close().catch(() => undefined);
+    await unlink(temporaryPath).catch(() => undefined);
+    throw error;
+  }
 }
 
 export interface MixerTrackState {
@@ -991,8 +1018,7 @@ export async function saveProject(
     compressionOptions: { level: 6 }
   });
 
-  await mkdir(dirname(targetPath), { recursive: true });
-  await writeFile(targetPath, buffer);
+  await atomicReplaceFile(targetPath, buffer);
 
   return targetPath;
 }
