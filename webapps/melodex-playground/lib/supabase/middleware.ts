@@ -3,6 +3,7 @@ import { NextResponse, type NextRequest } from "next/server";
 
 import { isPlaygroundPublicPath, loginRedirectUrl } from "@/lib/auth/public-paths";
 import { isSafeInternalPath } from "@/lib/auth/paths";
+import { authCookieOptionsForHost, mergeAuthCookieOptions } from "@/lib/auth/cookie-options";
 
 import { getSupabaseEnv } from "./env";
 
@@ -34,7 +35,14 @@ export async function updateSession(request: NextRequest) {
         });
         supabaseResponse = NextResponse.next({ request });
         cookiesToSet.forEach(({ name, value, options }) => {
-          supabaseResponse.cookies.set(name, value, options);
+          supabaseResponse.cookies.set(
+            name,
+            value,
+            mergeAuthCookieOptions(
+              options,
+              authCookieOptionsForHost(request.nextUrl.host, request.nextUrl.protocol === "https:")
+            )
+          );
         });
       },
     },
