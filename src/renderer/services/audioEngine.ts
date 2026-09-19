@@ -33,6 +33,7 @@ import type {
   MidiClip,
   MidiNoteEvent,
   MusicProject,
+  ProjectRevision,
   Track
 } from '@common/types';
 import { PROJECT_VERSION } from '@common/types';
@@ -139,6 +140,8 @@ class AudioEngine {
 
   private currentProject: MusicProject | null = null;
 
+  private currentProjectRevision: ProjectRevision | null = null;
+
   private proposalPreviewActive = false;
 
   private arrangementProject: MusicProject | null = null;
@@ -167,6 +170,20 @@ class AudioEngine {
   private countInEnabled = false;
 
   private initialized = false;
+
+  private initializationPromise: Promise<void> | null = null;
+
+  private lifecycleGeneration = 0;
+
+  private transportListenersAttached = false;
+
+  private readonly handleTransportStart = () => {
+    this.captureAndSyncTransportClock();
+  };
+
+  private readonly handleTransportLoop = () => {
+    this.captureAndSyncTransportClock();
+  };
 
   private loadToken = 0;
 
@@ -904,6 +921,24 @@ class AudioEngine {
       return;
     }
 
+    if (this.initializationPromise) {
+      return this.initializationPromise;
+    }
+
+    const lifecycleGeneration = this.lifecycleGeneration;
+    const initialization = this.initialize(lifecycleGeneration);
+    this.initializationPromise = initialization;
+    try {
+      await initialization;
+    } finally {
+      if (this.initializationPromise === initialization) {
+        this.initializationPromise = null;
+      }
+    }
+  }
+
+  private async initialize(lifecycleGeneration: number): Promise<void> {
+
     this.publish({
       ...this.clearErrorState(),
       isInitializing: true,
@@ -916,6 +951,10 @@ class AudioEngine {
       const { preloadImpulseLibrary } = await import('../audio/impulseLibrary');
       preloadImpulseLibrary(context);
 
+      if (lifecycleGeneration !== this.lifecycleGeneration) {
+        return;
+      }
+
       Tone.Destination.volume.value = 0;
       console.info('[AudioEngine] Audio context initialized', {
         contextState: context.state,
@@ -923,12 +962,11 @@ class AudioEngine {
       });
 
       this.initialized = true;
-      this.transport.on('start', () => {
-        this.captureAndSyncTransportClock();
-      });
-      this.transport.on('loop', () => {
-        this.captureAndSyncTransportClock();
-      });
+      if (!this.transportListenersAttached) {
+        this.transport.on('start', this.handleTransportStart);
+        this.transport.on('loop', this.handleTransportLoop);
+        this.transportListenersAttached = true;
+      }
       this.publish({
         ...this.clearErrorState(),
         isInitializing: false
@@ -943,8 +981,16 @@ class AudioEngine {
     }
   }
 
-  async loadProject(project: MusicProject): Promise<void> {
+  async loadProject(project: MusicProject, revision?: ProjectRevision): Promise<void> {
+    if (revision && revision.projectId !== project.id) {
+      throw new Error('Audio project revision does not match the project identity.');
+    }
     this.currentProject = project;
+    if (revision) {
+      this.currentProjectRevision = { ...revision };
+    } else if (this.currentProjectRevision?.projectId !== project.id) {
+      this.currentProjectRevision = null;
+    }
     this.trackInstrumentOverrides.clear();
     this.clipPreview = null;
     this.clipPreviewEndBars = null;
@@ -1375,14 +1421,6 @@ class AudioEngine {
     }
   }
 
-  async toggleTrackMute(_trackId: string): Promise<void> {
-    await this.rescheduleWithCurrentState();
-  }
-
-  async toggleTrackSolo(_trackId: string): Promise<void> {
-    await this.rescheduleWithCurrentState();
-  }
-
   private async rescheduleWithCurrentState(): Promise<void> {
     const { useAppStore } = await import('../hooks/useAppStore');
     const live = useAppStore.getState().currentProject;
@@ -1634,8 +1672,17 @@ class AudioEngine {
   }
 
   dispose(): void {
+    this.lifecycleGeneration += 1;
+    this.initialized = false;
+    this.initializationPromise = null;
+    if (this.transportListenersAttached) {
+      this.transport.off('start', this.handleTransportStart);
+      this.transport.off('loop', this.handleTransportLoop);
+      this.transportListenersAttached = false;
+    }
     this.loadToken += 1;
     this.currentProject = null;
+    this.currentProjectRevision = null;
     this.proposalPreviewActive = false;
     this.arrangementProject = null;
     this.startingProposalPlayback = false;
