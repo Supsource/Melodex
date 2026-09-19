@@ -39,6 +39,7 @@ export const useAudioImportStore = create<AudioImportStore>((set, get) => ({
 
   importAudio: async () => {
     set({ isImporting: true, importError: null });
+    const adoption = useAppStore.getState().captureProjectOperation('project-adoption');
     const importId = crypto.randomUUID().slice(0, 8);
     console.log(`[${Date.now()}] [AudioImport] Starting importAudio`, { importId });
 
@@ -69,12 +70,19 @@ export const useAudioImportStore = create<AudioImportStore>((set, get) => ({
           return null;
         }
 
-        console.log(`[${Date.now()}] [AudioImport] Calling setCurrentProject`, { importId, projectId: project.id });
+        console.log(`[${Date.now()}] [AudioImport] Committing imported project`, { importId, projectId: project.id });
         try {
-          await useAppStore.getState().setCurrentProject(project);
-          console.log(`[${Date.now()}] [AudioImport] setCurrentProject completed`, { importId });
+          const committed = adoption
+            ? useAppStore.getState().commitPreparedAdoption(project, adoption.token)
+            : useAppStore.getState().currentProject === null
+              ? useAppStore.getState().commitImmediateProject(project)
+              : null;
+          if (!committed) {
+            throw new Error('The active project changed while audio was being imported.');
+          }
+          console.log(`[${Date.now()}] [AudioImport] Imported project committed`, { importId });
         } catch (error) {
-          console.error(`[${Date.now()}] [AudioImport] setCurrentProject error:`, error);
+          console.error(`[${Date.now()}] [AudioImport] project commit error:`, error);
           set({ importError: `Failed to load project: ${error instanceof Error ? error.message : 'Unknown error'}`, isImporting: false });
           return null;
         }
