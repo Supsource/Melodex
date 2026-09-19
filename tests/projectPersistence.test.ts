@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -67,6 +67,51 @@ describe('project persistence', () => {
 
   it('loadProject fails on a missing file instead of returning an empty project', async () => {
     await expect(loadProject(join(tmpdir(), 'missing-melodex.musicproj'))).rejects.toThrow();
+  });
+
+  it('atomically replaces an existing project without leaving temporary files', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'melodex-atomic-'));
+    try {
+      const outPath = join(dir, 'Atomic.musicproj');
+      const original = await createNewProject('Original');
+      await saveProject(original, outPath, { appendHistorySnapshot: false });
+      const originalBytes = await readFile(outPath);
+
+      await saveProject(
+        { ...original, name: 'Replacement', bpm: 137 },
+        outPath,
+        { appendHistorySnapshot: false }
+      );
+
+      const loaded = await loadProject(outPath);
+      expect(loaded.name).toBe('Replacement');
+      expect(loaded.bpm).toBe(137);
+      expect(await readFile(outPath)).not.toEqual(originalBytes);
+      expect((await readdir(dir)).filter((name) => name.endsWith('.tmp'))).toEqual([]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('leaves the previous project untouched when validation fails before replacement', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'melodex-atomic-invalid-'));
+    try {
+      const outPath = join(dir, 'Safe.musicproj');
+      const original = await createNewProject('Safe');
+      await saveProject(original, outPath, { appendHistorySnapshot: false });
+      const originalBytes = await readFile(outPath);
+
+      await expect(saveProject(
+        { ...original, tracks: [{ broken: true }] } as unknown as typeof original,
+        outPath,
+        { appendHistorySnapshot: false }
+      )).rejects.toThrow();
+
+      expect(await readFile(outPath)).toEqual(originalBytes);
+      expect((await loadProject(outPath)).name).toBe('Safe');
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });
 
