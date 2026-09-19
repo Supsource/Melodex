@@ -94,7 +94,9 @@ export function PianoRoll() {
   const ppb = pixelsPerBar(zoomLevel, beatsPerBar);
   const track = project?.tracks.find((item) => item.id === selectedTrackId) ?? project?.tracks[0];
   const clips = track ? getTrackClips(track) : [];
-  const clip = clips.find((item) => item.id === selectedClipId) ?? clips[0];
+  const clip = selectedClipId
+    ? clips.find((item) => item.id === selectedClipId) ?? clips[0]
+    : undefined;
   const editable = isEditableMidiClip(clip);
   const committedNotes = useMemo(
     () => (clip && project && editable ? resolveEditableClipNotes(clip, project, beatsPerBar) : []),
