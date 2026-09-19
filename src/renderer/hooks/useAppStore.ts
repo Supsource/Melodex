@@ -31,6 +31,9 @@ import type {
   MissingAssetRef,
   MusicAction,
   MusicProject,
+  ProjectOperationToken,
+  ProjectRevision,
+  ProjectSnapshot,
   Track,
   TrackType,
   AiProviderStatus
@@ -57,6 +60,8 @@ import { resolveMusicalAttachments } from '@/lib/resolveMusicalAttachments';
 import { applyPreparedStudioLibrary, prepareStudioLibrary, prepareStudioLibraryForPlan } from '@/lib/prepareStudioLibrary';
 import { useToastStore } from '@/hooks/useToastStore';
 import { audioEngine } from '@/services/audioEngine';
+import { ExclusiveOperation } from '@/services/latestOperation';
+import { ProjectTransactionCoordinator } from '@/services/projectTransactionCoordinator';
 import { requestMidiAccess, setMidiInputDevice } from '@/services/midiInput';
 import {
   applyPreferencesPatch,
@@ -99,7 +104,12 @@ import {
   projectHasGeneratedMusicalContent
 } from '../../services/generationOutput';
 import { summarizeProjectDelta } from '../../services/projectDiffSummary';
-import { projectHistory, snapshotCommand, type ProjectHistoryEntry } from '../../services/projectHistory';
+import {
+  projectHistory,
+  snapshotCommand,
+  type ProjectHistoryEntry,
+  type ProjectHistoryTransition
+} from '../../services/projectHistory';
 import { useAudioImportStore } from '@/features/audioImport/useAudioImport';
 import { generateWaveformData } from '@/lib/utils';
 import { projectThumbnailToUint8Array } from '@/lib/projectThumbnail';
@@ -238,12 +248,15 @@ function projectsDifferForPersist(prev: MusicProject, next: MusicProject): boole
 let keepVoicesTimer: ReturnType<typeof setTimeout> | null = null;
 const KEEP_VOICES_DEBOUNCE_MS = 24;
 
-function scheduleKeepVoicesReschedule(): void {
+function scheduleKeepVoicesReschedule(revision: ProjectRevision): void {
   if (keepVoicesTimer !== null) {
     clearTimeout(keepVoicesTimer);
   }
   keepVoicesTimer = setTimeout(() => {
     keepVoicesTimer = null;
+    if (!projectTransactions.isCurrent(useAppStore.getState().projectRevision, revision)) {
+      return;
+    }
     void audioEngine.rescheduleNotesKeepVoices();
   }, KEEP_VOICES_DEBOUNCE_MS);
 }
@@ -317,6 +330,8 @@ interface AppState {
   canRedo: boolean;
   canUndo: boolean;
   currentProject: MusicProject | null;
+  projectRevision: ProjectRevision | null;
+  persistedRevision: ProjectRevision | null;
   draft: string;
   musicalAttachments: MusicalPromptAttachment[];
   lastMusicalAttachments: MusicalPromptAttachment[];
@@ -362,7 +377,19 @@ interface AppState {
   removeMusicalAttachment: (index: number) => void;
   clearMusicalAttachments: () => void;
   setStatusLine: (value: string) => void;
-  setCurrentProject: (project: MusicProject | null) => Promise<void>;
+  commitImmediateProject: (project: MusicProject | null) => ProjectCommitSuccess | null;
+  captureProjectOperation: (kind: ProjectOperationToken['kind']) => {
+    snapshot: ProjectSnapshot;
+    token: ProjectOperationToken;
+  } | null;
+  commitPreparedProject: (
+    project: MusicProject,
+    token: ProjectOperationToken
+  ) => Promise<ProjectCommitSuccess | null>;
+  commitPreparedAdoption: (
+    project: MusicProject,
+    token: ProjectOperationToken
+  ) => ProjectCommitSuccess | null;
   updateProject: (updater: (project: MusicProject) => MusicProject, options?: UpdateProjectOptions) => Promise<boolean>;
   addTrack: (request?: TrackType | AddTrackRequest) => Promise<void>;
   removeTrack: (trackId: string) => Promise<void>;
@@ -371,8 +398,6 @@ interface AppState {
   setTrackInstrument: (trackId: string, instrumentId: NonNullable<Track['instrumentId']>) => Promise<void>;
   toggleTrackMute: (trackId: string) => Promise<void>;
   toggleTrackSolo: (trackId: string) => Promise<void>;
-  markProjectDirty: () => void;
-  clearDirty: () => void;
   saveCurrentProject: (options?: SaveOptions) => Promise<boolean>;
   togglePlayback: () => Promise<void>;
   /** Play/pause a single track–clip in the editor (hears that instrument in isolation). */
@@ -435,9 +460,210 @@ let hasExportProgressSubscription = false;
 let hasHistorySubscription = false;
 let hasAssetsMissingSubscription = false;
 let autoSaveTimer: number | null = null;
+let autosaveInFlight = false;
+let pendingAutosave: { snapshot: ProjectSnapshot; token: ProjectOperationToken } | null = null;
+const promptExecution = new ExclusiveOperation();
+const projectTransactions = new ProjectTransactionCoordinator();
 
-function scheduleDebouncedAutosave(project: MusicProject): void {
-  if (!hasElectronBridge() || !project.filePath) {
+interface ProjectCommitOptions {
+  adoption?: boolean;
+  persisted?: boolean;
+  expected?: ProjectRevision;
+}
+
+interface ProjectCommitSuccess {
+  before: MusicProject | null;
+  beforeRevision: ProjectRevision | null;
+  snapshot: ProjectSnapshot;
+  transactionId: number;
+}
+
+function historyTransition(commit: ProjectCommitSuccess): ProjectHistoryTransition {
+  return {
+    transactionId: commit.transactionId,
+    beforeRevision: commit.beforeRevision,
+    afterRevision: commit.snapshot.revision
+  };
+}
+
+function projectIsDirty(current: ProjectRevision | null, persisted: ProjectRevision | null): boolean {
+  return current !== null
+    && (persisted === null || !projectTransactions.isCurrent(current, persisted));
+}
+
+function recordPersistedRevision(revision: ProjectRevision): void {
+  const state = useAppStore.getState();
+  if (state.projectRevision?.projectId !== revision.projectId) {
+    return;
+  }
+  const persistedRevision: ProjectRevision = {
+    projectId: revision.projectId,
+    revision: revision.revision
+  };
+  useAppStore.setState({
+    persistedRevision,
+    isDirty: projectIsDirty(state.projectRevision, persistedRevision)
+  });
+}
+
+function applySavedProjectMetadata(
+  saved: MusicProject,
+  operation: ProjectOperationToken
+): void {
+  const state = useAppStore.getState();
+  const current = state.currentProject;
+  const currentRevision = state.projectRevision;
+  if (!current || !currentRevision || current.id !== operation.projectId) {
+    return;
+  }
+
+  const filePathChanged = current.filePath !== saved.filePath;
+  const nameChanged = current.name !== saved.name;
+  if (!filePathChanged && !nameChanged) {
+    recordPersistedRevision(operation);
+    return;
+  }
+
+  const operationWasCurrent = projectTransactions.isCurrent(currentRevision, operation);
+  const committed = commitProjectState(
+    {
+      ...current,
+      name: saved.name,
+      ...(saved.filePath ? { filePath: saved.filePath } : {})
+    },
+    { expected: currentRevision }
+  );
+  if (!committed) {
+    return;
+  }
+
+  // When no edit raced the save, the metadata-only commit describes the bytes on disk.
+  recordPersistedRevision(operationWasCurrent ? committed.snapshot.revision : operation);
+}
+
+function currentProjectSnapshot(): ProjectSnapshot | null {
+  const state = useAppStore.getState();
+  if (!state.currentProject || !state.projectRevision) {
+    return null;
+  }
+  return {
+    project: structuredClone(state.currentProject) as MusicProject,
+    revision: { ...state.projectRevision }
+  };
+}
+
+function commitProjectState(
+  candidate: MusicProject,
+  options: ProjectCommitOptions = {}
+): ProjectCommitSuccess | null {
+  const state = useAppStore.getState();
+  if (options.expected && !projectTransactions.isCurrent(state.projectRevision, options.expected)) {
+    return null;
+  }
+
+  const before = state.currentProject;
+  const transition = options.adoption || !before || !state.projectRevision
+    ? projectTransactions.adopt(candidate.id, state.projectRevision)
+    : projectTransactions.commitMutation(state.projectRevision, candidate.id);
+  const changedIdentity = state.projectRevision?.projectId !== candidate.id;
+  const persistedRevision = options.persisted
+    ? transition.after
+    : changedIdentity
+      ? null
+      : state.persistedRevision;
+  useAppStore.setState({
+    currentProject: candidate,
+    projectRevision: transition.after,
+    persistedRevision,
+    isDirty: projectIsDirty(transition.after, persistedRevision)
+  });
+  return {
+    before,
+    beforeRevision: state.projectRevision,
+    snapshot: {
+      project: candidate,
+      revision: transition.after
+    },
+    transactionId: transition.transactionId
+  };
+}
+
+function beginProjectOperation(kind: ProjectOperationToken['kind']): {
+  snapshot: ProjectSnapshot;
+  token: ProjectOperationToken;
+} | null {
+  const snapshot = currentProjectSnapshot();
+  if (!snapshot) {
+    return null;
+  }
+  return {
+    snapshot,
+    token: projectTransactions.beginOperation(snapshot.revision, kind)
+  };
+}
+
+function startWaveformGeneration(snapshot: ProjectSnapshot): void {
+  const token = projectTransactions.beginOperation(snapshot.revision, 'waveform');
+  void (async () => {
+    const waveformCache: Record<string, number[]> = {};
+    for (const track of snapshot.project.tracks) {
+      if (!projectTransactions.isCurrent(useAppStore.getState().projectRevision, token)) {
+        return;
+      }
+      if (track.type !== 'audio' || !track.source) {
+        continue;
+      }
+      try {
+        const audioData = await getDesktopApi().audio.readAudioFile(track.source);
+        if (!projectTransactions.isCurrent(useAppStore.getState().projectRevision, token)) {
+          return;
+        }
+        if (audioData) {
+          waveformCache[track.id] = await generateWaveformData(audioData, 200);
+        }
+      } catch (error) {
+        console.warn('[AppStore] Failed to generate waveform for track:', track.name, error);
+      }
+    }
+    if (!projectTransactions.isCurrent(useAppStore.getState().projectRevision, token)) {
+      return;
+    }
+    useAppStore.setState({ waveformCache });
+  })();
+}
+
+async function drainAutosaveQueue(): Promise<void> {
+  if (autosaveInFlight || !pendingAutosave) {
+    return;
+  }
+  autosaveInFlight = true;
+  const request = pendingAutosave;
+  pendingAutosave = null;
+  try {
+    if (!projectTransactions.isCurrent(useAppStore.getState().projectRevision, request.token)) {
+      return;
+    }
+    const result = await getDesktopApi().project.autoSave({
+      snapshot: request.snapshot,
+      operation: request.token
+    });
+    if (!result.success) {
+      useAppStore.setState({ statusLine: result.message });
+    }
+  } catch (error) {
+    useAppStore.setState({
+      statusLine: error instanceof Error ? error.message : 'Autosave failed.'
+    });
+  } finally {
+    autosaveInFlight = false;
+    if (pendingAutosave) {
+      void drainAutosaveQueue();
+    }
+  }
+}
+
+function scheduleDebouncedAutosave(snapshot: ProjectSnapshot): void {
+  if (!hasElectronBridge() || !snapshot.project.filePath) {
     return;
   }
 
@@ -452,13 +678,13 @@ function scheduleDebouncedAutosave(project: MusicProject): void {
 
   autoSaveTimer = window.setTimeout(() => {
     autoSaveTimer = null;
-    const latest = useAppStore.getState().currentProject;
-
-    if (!latest?.filePath) {
+    const latest = currentProjectSnapshot();
+    if (!latest?.project.filePath) {
       return;
     }
-
-    void getDesktopApi().project.autoSave(latest);
+    const token = projectTransactions.beginOperation(latest.revision, 'autosave');
+    pendingAutosave = { snapshot: latest, token };
+    void drainAutosaveQueue();
   }, delay);
 }
 
@@ -843,11 +1069,11 @@ function createHistoryLabelFromPrompt(prompt: string): string {
     : `AI: ${normalized}`;
 }
 
-async function reloadAudio(project: MusicProject | null): Promise<void> {
-  if (!project) {
-    audioEngine.dispose();
+async function reloadAudio(snapshot: ProjectSnapshot): Promise<void> {
+  if (!projectTransactions.isCurrent(useAppStore.getState().projectRevision, snapshot.revision)) {
     return;
   }
+  const { project } = snapshot;
 
   console.log('Reloading audio engine with new MIDI data', {
     projectId: project.id,
@@ -865,8 +1091,18 @@ async function reloadAudio(project: MusicProject | null): Promise<void> {
     }))
   });
 
-  audioEngine.clear();
-  await audioEngine.loadProject(project);
+  await audioEngine.loadProject(project, snapshot.revision);
+}
+
+function startAudioReload(snapshot: ProjectSnapshot): void {
+  void reloadAudio(snapshot).catch((error) => {
+    if (!projectTransactions.isCurrent(useAppStore.getState().projectRevision, snapshot.revision)) {
+      return;
+    }
+    useAppStore.setState({
+      statusLine: error instanceof Error ? error.message : 'Unable to prepare project audio.'
+    });
+  });
 }
 
 async function ensureProject(): Promise<MusicProject> {
@@ -950,18 +1186,20 @@ function buildDawToolContext(): DawToolContext {
     updateProject: (updater, options) => useAppStore.getState().updateProject(updater, options),
     addTrack: (request) => useAppStore.getState().addTrack(request),
     exportStems: async (format) => {
-      const project = useAppStore.getState().currentProject;
-      if (!project) return 'No project loaded.';
+      const operation = beginProjectOperation('export');
+      if (!operation) return 'No project loaded.';
       const stemFmt: 'wav24' | 'mp3' | 'flac' =
         format === 'mp3' ? 'mp3' : format === 'flac' ? 'flac' : 'wav24';
       const masterFmt: 'wav' | 'mp3' | 'flac' =
         format === 'mp3' ? 'mp3' : format === 'flac' ? 'flac' : 'wav';
 
-      const result = await getDesktopApi().project.exportProject(project, {
+      const result = await getDesktopApi().project.exportProject(operation.snapshot.project, {
         stems: true,
         master: true,
         stemFormat: stemFmt,
-        masterFormat: masterFmt
+        masterFormat: masterFmt,
+        projectRevision: operation.snapshot.revision,
+        operationId: operation.token.operationId
       });
       return result.success ? `${result.message}` : result.error ?? 'Export failed';
     },
@@ -1100,11 +1338,6 @@ async function tryAnthropicCopilotWithTools(
 
     const diffLines = summarizeProjectDelta(snapshot, projectAfter);
 
-    projectHistory.execute(
-      snapshotCommand(createHistoryLabelFromPrompt(displayPrompt), snapshot, projectAfter),
-      snapshot
-    );
-
     useAppStore.setState((state) => ({
       messages: [
         ...nextMessages,
@@ -1118,7 +1351,6 @@ async function tryAnthropicCopilotWithTools(
           ...(diffLines.length > 0 ? { projectDiffSummary: diffLines } : {})
         }
       ],
-      isDirty: true,
       generationStage: 'ready',
       lastPrompt: displayPrompt,
       lastAIResponse: {
@@ -1151,6 +1383,7 @@ async function tryAnthropicCopilotWithTools(
 async function commitGenerateInstrumentAction(input: {
   prompt: string;
   snapshot: MusicProject;
+  operation: ProjectOperationToken;
   action: MusicAction;
   aiResponse: AIResponse;
   recordChat?: boolean;
@@ -1229,10 +1462,14 @@ async function commitGenerateInstrumentAction(input: {
       ...(typeof result.data.tempoBpm === 'number' ? { tempoBpm: result.data.tempoBpm } : {})
     });
     const nextProject = applyEntitlementTrackCap(input.snapshot, inserted.project);
-    await useAppStore.getState().setCurrentProject(nextProject);
+    const committed = await useAppStore.getState().commitPreparedProject(nextProject, input.operation);
+    if (!committed) {
+      throw new Error('The project changed before instrument generation completed.');
+    }
     projectHistory.execute(
       snapshotCommand(createHistoryLabelFromPrompt(input.prompt), input.snapshot, nextProject),
-      input.snapshot
+      input.snapshot,
+      historyTransition(committed)
     );
     if (inserted.midiClipId && inserted.midiTrackId) {
       useTimelineStore.getState().openClipEditor(inserted.midiClipId, inserted.midiTrackId);
@@ -1256,7 +1493,6 @@ async function commitGenerateInstrumentAction(input: {
     }
     useTimelineStore.getState().endAiHighlight();
     useAppStore.setState({
-      isDirty: true,
       generationStage: 'ready',
       lastAIResponse: finalizedResponse,
       lastPrompt: input.prompt,
@@ -1272,7 +1508,7 @@ async function commitGenerateInstrumentAction(input: {
   }
 }
 
-async function executePrompt(
+async function executePromptTransaction(
   prompt: string,
   attachmentOverride?: MusicalPromptAttachment[]
 ): Promise<void> {
@@ -1307,10 +1543,15 @@ async function executePrompt(
 
   let project = await ensureProject();
   if (!useAppStore.getState().currentProject) {
-    await useAppStore.getState().setCurrentProject(project);
+    useAppStore.getState().commitImmediateProject(project);
     projectHistory.reset();
   }
-  const snapshotEarly = useAppStore.getState().currentProject;
+  const aiOperation = beginProjectOperation('ai');
+  if (!aiOperation) {
+    throw new Error('No project state after ensureProject.');
+  }
+  project = aiOperation.snapshot.project;
+  const snapshotEarly = aiOperation.snapshot.project;
   const { resolved, failed } = await resolveMusicalAttachments(identities, snapshotEarly);
   if (failed.length > 0) {
     useToastStore.getState().pushToast('Could not resolve a musical attachment.');
@@ -1356,10 +1597,7 @@ async function executePrompt(
   });
 
   try {
-    const snapshot = useAppStore.getState().currentProject;
-    if (!snapshot) {
-      throw new Error('No project state after ensureProject.');
-    }
+    const snapshot = aiOperation.snapshot.project;
     snapshotForUndo = cloneProjectSnapshot(snapshot);
     let project = snapshot;
 
@@ -1445,7 +1683,13 @@ async function executePrompt(
           statusLine: 'Loading instruments and audio preview...'
         });
 
-        await useAppStore.getState().setCurrentProject(result.project);
+        const committed = await useAppStore.getState().commitPreparedProject(
+          result.project,
+          aiOperation.token
+        );
+        if (!committed) {
+          throw new Error('The project changed before the command completed.');
+        }
         useTimelineStore.getState().endAiHighlight();
 
         if (result.transport === 'play' && !useAppStore.getState().audioState.isPlaying) {
@@ -1462,7 +1706,6 @@ async function executePrompt(
 
         useAppStore.setState({
           messages: [...nextMessages, assistantMsg],
-          isDirty: true,
           generationStage: 'ready',
           lastPrompt: prompt,
           statusLine: 'Command applied.'
@@ -1471,7 +1714,10 @@ async function executePrompt(
       } catch (localErr) {
         useTimelineStore.getState().clearAiHighlight();
         if (snapshotForUndo !== null) {
-          await useAppStore.getState().setCurrentProject(restoreProjectFromSnapshot(snapshotForUndo));
+          await useAppStore.getState().commitPreparedProject(
+            restoreProjectFromSnapshot(snapshotForUndo),
+            aiOperation.token
+          );
         }
         const msg = localErr instanceof Error ? localErr.message : 'Command failed.';
         const retryable = route.kind === 'regenerate_bass' || route.kind === 'add_melody_instrument';
@@ -1709,6 +1955,7 @@ async function executePrompt(
       await commitGenerateInstrumentAction({
         prompt,
         snapshot: liveProject,
+        operation: aiOperation.token,
         action: generateInstrumentAction,
         aiResponse: {
           ...aiResponse,
@@ -1878,10 +2125,14 @@ async function executePrompt(
       statusLine: 'Loading instruments and audio preview...'
     });
 
-    await useAppStore.getState().setCurrentProject(nextProject);
+    const committed = await useAppStore.getState().commitPreparedProject(nextProject, aiOperation.token);
+    if (!committed) {
+      throw new Error('The project changed before AI generation completed.');
+    }
     projectHistory.execute(
       snapshotCommand(createHistoryLabelFromPrompt(prompt), snapshot, nextProject),
-      snapshot
+      snapshot,
+      historyTransition(committed)
     );
     useTimelineStore.getState().endAiHighlight();
 
@@ -1902,7 +2153,6 @@ async function executePrompt(
     pushAssistantMessage(finalizedResponse, diffLines);
 
     useAppStore.setState({
-      isDirty: true,
       generationStage: 'ready',
       lastAIResponse: finalizedResponse,
       statusLine: committedViaPfm
@@ -1927,7 +2177,10 @@ async function executePrompt(
   } catch (error) {
     useTimelineStore.getState().clearAiHighlight();
     if (snapshotForUndo !== null && !(error instanceof ReportedGenerationError)) {
-      await useAppStore.getState().setCurrentProject(restoreProjectFromSnapshot(snapshotForUndo));
+      await useAppStore.getState().commitPreparedProject(
+        restoreProjectFromSnapshot(snapshotForUndo),
+        aiOperation.token
+      );
       projectHistory.discardLastUndoPointIfUnchanged();
     }
 
@@ -1953,6 +2206,13 @@ async function executePrompt(
   }
 }
 
+async function executePrompt(
+  prompt: string,
+  attachmentOverride?: MusicalPromptAttachment[]
+): Promise<void> {
+  await promptExecution.run(() => executePromptTransaction(prompt, attachmentOverride));
+}
+
 export const useAppStore = create<AppState>((set, get) => ({
   appInfo: null,
   audioState: {
@@ -1967,6 +2227,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   canRedo: false,
   canUndo: false,
   currentProject: null,
+  projectRevision: null,
+  persistedRevision: null,
   draft: '',
   musicalAttachments: [],
   lastMusicalAttachments: [],
@@ -2254,12 +2516,9 @@ export const useAppStore = create<AppState>((set, get) => ({
             const restored = await getDesktopApi().project.restoreAutosave(candidate.projectPath);
 
             if (restored.success && restored.data) {
-              await get().setCurrentProject(restored.data);
+              get().commitImmediateProject(restored.data);
               projectHistory.reset(restored.data, 'Restored from autosave');
-              set({
-                isDirty: true,
-                statusLine: 'Project restored from autosave.'
-              });
+              set({ statusLine: 'Project restored from autosave.' });
             }
           }
         }
@@ -2270,17 +2529,27 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
   async adoptPersistedProject(project, kind) {
     resetCopilotConversation();
-    await get().setCurrentProject(project);
+    const normalized = normalizeProjectClips(project) ?? project;
+    const committed = commitProjectState(
+      structuredClone(normalized) as MusicProject,
+      { adoption: true, persisted: true }
+    );
+    if (!committed) {
+      return;
+    }
     projectHistory.reset();
     set({
-      isDirty: false,
       statusLine: kind === 'new' ? 'Ready.' : `Opened ${project.name}.`,
       messages: kind === 'new' ? [] : [...INITIAL_MESSAGES],
       draft: '',
+      selectedClipIds: new Set(),
+      waveformCache: {},
       ...(kind === 'open'
         ? { lastPrompt: null, lastAIResponse: null }
         : {})
     });
+    startWaveformGeneration(committed.snapshot);
+    startAudioReload(committed.snapshot);
   },
   async runProjectAction(action) {
     if (action === 'edit:undo') {
@@ -2306,13 +2575,20 @@ export const useAppStore = create<AppState>((set, get) => ({
       }
 
       if (!hasElectronBridge()) {
+        const operation = beginProjectOperation('export');
+        if (!operation) {
+          return false;
+        }
         set({
           lastAction: action,
           isExporting: true,
           statusLine: 'Browser preview only — exporting a ZIP placeholder.'
         });
         try {
-          const result = await api.project.exportProject(currentProject);
+          const result = await api.project.exportProject(operation.snapshot.project, {
+            projectRevision: operation.snapshot.revision,
+            operationId: operation.token.operationId
+          });
 
           if (result.success) {
             set({
@@ -2354,10 +2630,14 @@ export const useAppStore = create<AppState>((set, get) => ({
       return false;
     }
 
+    if (action === 'project:save') {
+      set({ lastAction: action });
+      return get().saveCurrentProject();
+    }
+
     set({
       lastAction: action,
       ...(action === 'project:open' ? { isLoading: true } : {}),
-      ...(action === 'project:save' ? { isSaving: true } : {}),
       statusLine: `Running ${action.replace('project:', '').replace('-', ' ')}...`
     });
 
@@ -2385,26 +2665,13 @@ export const useAppStore = create<AppState>((set, get) => ({
 
       const result = action === 'project:new'
         ? await api.project.newProject()
-        : action === 'project:open'
-          ? await api.project.openProject()
-          : await api.project.saveProject(currentProject as MusicProject);
+        : await api.project.openProject();
 
       if (result.success && result.data !== null) {
         if (action === 'project:new') {
           await get().adoptPersistedProject(result.data, 'new');
-        } else if (action === 'project:open') {
-          await get().adoptPersistedProject(result.data, 'open');
         } else {
-          await get().setCurrentProject(result.data);
-          set({
-            isDirty: false,
-            statusLine: result.message
-          });
-          projectHistory.replaceCurrent(
-            result.data,
-            projectHistory.getState().current?.label ?? `Saved ${result.data.name}`
-          );
-          void pushProjectThumbnail(result.data);
+          await get().adoptPersistedProject(result.data, 'open');
         }
         return true;
       }
@@ -2496,10 +2763,15 @@ export const useAppStore = create<AppState>((set, get) => ({
           return;
         }
         const proposed = applyEntitlementTrackCap(before, pendingEdit.proposedProject);
-        await get().setCurrentProject(proposed);
+        const committed = get().commitImmediateProject(proposed);
+        if (!committed) {
+          failKeep('stale', 'The project changed.');
+          return;
+        }
         projectHistory.execute(
           snapshotCommand(createHistoryLabelFromPrompt(pendingEdit.prompt), before, proposed),
-          before
+          before,
+          historyTransition(committed)
         );
         const summary = buildProposalCardSummary(
           before,
@@ -2523,7 +2795,6 @@ export const useAppStore = create<AppState>((set, get) => ({
               : message
           )),
           pendingEdit: null,
-          isDirty: true,
           generationStage: 'ready',
           statusLine: 'Playback ready. AI edit committed.'
         }));
@@ -2548,11 +2819,12 @@ export const useAppStore = create<AppState>((set, get) => ({
       return;
     }
     const pending = get().pendingAIPlan;
-    const snapshot = get().currentProject;
-    if (!pending || !snapshot) {
+    const pendingOperation = beginProjectOperation('ai');
+    if (!pending || !pendingOperation) {
       set({ statusLine: 'Nothing to apply.' });
       return;
     }
+    const snapshot = pendingOperation.snapshot.project;
     const generateInstrumentAction = pending.actions.find((action) => action.type === 'generate_instrument');
     if (generateInstrumentAction) {
       set({ isGenerating: true, generationStage: 'applying', statusLine: 'Generating instrument...' });
@@ -2561,6 +2833,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         await commitGenerateInstrumentAction({
           prompt: pending.prompt,
           snapshot,
+          operation: pendingOperation.token,
           action: generateInstrumentAction,
           aiResponse: {
             actions: [generateInstrumentAction],
@@ -2596,14 +2869,16 @@ export const useAppStore = create<AppState>((set, get) => ({
               : message
           )),
           pendingAIPlan: null,
-          isDirty: true,
           generationStage: 'ready',
           statusLine: applied.projectDiffSummary.length > 0
             ? 'Playback ready. Instrument clip committed.'
             : 'Applied, but nothing musical changed.'
         }));
       } catch (error) {
-        await get().setCurrentProject(restoreProjectFromSnapshot(snapshotForUndo));
+        await get().commitPreparedProject(
+          restoreProjectFromSnapshot(snapshotForUndo),
+          pendingOperation.token
+        );
         const msg = error instanceof Error ? error.message : 'Apply failed.';
         set((state) => ({
           generationStage: 'error',
@@ -2637,10 +2912,14 @@ export const useAppStore = create<AppState>((set, get) => ({
         ...studioLibraryOption
       });
       const nextProject = applyEntitlementTrackCap(snapshot, execution.project);
-      await get().setCurrentProject(nextProject);
+      const committed = await get().commitPreparedProject(nextProject, pendingOperation.token);
+      if (!committed) {
+        throw new Error('The project changed before the AI edit was applied.');
+      }
       projectHistory.execute(
         snapshotCommand(createHistoryLabelFromPrompt(pending.prompt), snapshot, nextProject),
-        snapshot
+        snapshot,
+        historyTransition(committed)
       );
       const applied = finalizeAppliedMessage({
         llmExplanation: pending.explanation,
@@ -2664,14 +2943,16 @@ export const useAppStore = create<AppState>((set, get) => ({
             : message
         )),
         pendingAIPlan: null,
-        isDirty: true,
         generationStage: 'ready',
         statusLine: applied.projectDiffSummary.length > 0
           ? 'Playback ready. AI edit committed.'
           : 'Applied, but nothing musical changed.',
       }));
     } catch (error) {
-      await get().setCurrentProject(restoreProjectFromSnapshot(snapshotForUndo));
+      await get().commitPreparedProject(
+        restoreProjectFromSnapshot(snapshotForUndo),
+        pendingOperation.token
+      );
       const msg = error instanceof Error ? error.message : 'Apply failed.';
       set((state) => ({
         generationStage: 'error',
@@ -2770,69 +3051,38 @@ export const useAppStore = create<AppState>((set, get) => ({
   setStatusLine(value) {
     set({ statusLine: value });
   },
-  async setCurrentProject(project) {
-    const stack = new Error().stack;
-    console.log(`[${Date.now()}] [AppStore] setCurrentProject START`, { projectId: project?.id, name: project?.name, tracks: project?.tracks?.length ?? 0 });
-    console.log('[AppStore] Stack:', stack?.split('\n').slice(1, 5).join('\n'));
-    
+  commitImmediateProject(project) {
     const normalizedProject = normalizeProjectClips(project);
-    console.log('[AppStore] Normalized project track count:', normalizedProject?.tracks?.length ?? 0);
-    console.log('[ProjectState] Loaded tracks:');
-    for (const track of (normalizedProject?.tracks ?? [])) {
-      const clipCount = track.midiData?.clips?.length ?? 0;
-      const topLevelClips = track.clips?.length ?? 0;
-      const hasMidiData = !!track.midiData;
-      const hasClips = (track.midiData?.clips?.length ?? 0) > 0 || (track.clips?.length ?? 0) > 0;
-      const isUserCreated = track.userCreated ?? false;
-      console.log(`  - ${track.name} (${track.type}) userCreated=${isUserCreated} hasClips=${hasClips} hasMidiData=${hasMidiData} shouldDisplay=${isUserCreated || hasClips || hasMidiData}`);
-      console.log(`      clips=${clipCount}, topLevelClips=${topLevelClips}`);
-      if (track.midiData && track.midiData.clips && track.midiData.clips.length > 0) {
-        for (const clip of track.midiData.clips.slice(0, 3)) {
-          console.log(`      clip: ${clip.pattern} bars ${clip.startBar}-${clip.startBar + clip.lengthBars} notes=${clip.notes?.length ?? 0}`);
-        }
-      }
+    if (!normalizedProject) {
+      projectTransactions.clear();
+      set({
+        currentProject: null,
+        projectRevision: null,
+        persistedRevision: null,
+        isDirty: false,
+        selectedClipIds: new Set(),
+        waveformCache: {}
+      });
+      audioEngine.dispose();
+      return null;
     }
+
     const pendingBeforeLoad = get().pendingEdit;
     const previousProject = get().currentProject;
     const previousFingerprint = previousProject
       ? fingerprintProject(normalizeProjectClips(previousProject) ?? previousProject)
       : '';
-    set({
-      currentProject: structuredClone(normalizedProject) as MusicProject,
-      selectedClipIds: new Set(),
-    });
-    
-    console.log('[AppStore] Final state verification:');
-    for (const track of (normalizedProject?.tracks ?? [])) {
-      const clips = track.clips ?? [];
-      const midiClips = track.midiData?.clips ?? [];
-      console.log(`  ${track.name}: clips=${clips.length}, midiData.clips=${midiClips.length}`);
+    const committed = commitProjectState(
+      structuredClone(normalizedProject) as MusicProject,
+      { adoption: !previousProject || previousProject.id !== normalizedProject.id }
+    );
+    if (!committed) {
+      return null;
     }
-    
-    const waveformCache: Record<string, number[]> = {};
-    for (const track of (normalizedProject?.tracks ?? [])) {
-      if (track.type === 'audio' && track.source) {
-        try {
-          const api = getDesktopApi();
-          const audioData = await api.audio.readAudioFile(track.source);
-          if (audioData) {
-            console.log('[AppStore] Generating waveform for audio track:', track.name, { bytes: audioData.byteLength });
-            const waveformData = await generateWaveformData(audioData, 200);
-            waveformCache[track.id] = waveformData;
-            console.log('[AppStore] Waveform generated:', track.name, `${waveformData.length} samples`);
-          }
-        } catch (error) {
-          console.warn('[AppStore] Failed to generate waveform for track:', track.name, error);
-        }
-      }
-    }
-    if (Object.keys(waveformCache).length > 0) {
-      set({ waveformCache: { ...get().waveformCache, ...waveformCache } });
-    }
-    
-    console.log('[AppStore] setCurrentProject END - state updated');
+    set({ selectedClipIds: new Set() });
+
     const pendingAfterLoad = get().pendingEdit ?? pendingBeforeLoad;
-    if (pendingAfterLoad && normalizedProject) {
+    if (pendingAfterLoad) {
       const nextFingerprint = fingerprintProject(normalizedProject);
       if (
         nextFingerprint !== previousFingerprint
@@ -2851,7 +3101,34 @@ export const useAppStore = create<AppState>((set, get) => ({
         });
       }
     }
-    await reloadAudio(normalizedProject);
+    startWaveformGeneration(committed.snapshot);
+    startAudioReload(committed.snapshot);
+    return committed;
+  },
+  captureProjectOperation(kind) {
+    return beginProjectOperation(kind);
+  },
+  async commitPreparedProject(project, token) {
+    const normalized = normalizeProjectClips(project) ?? project;
+    const committed = commitProjectState(normalized, { expected: token });
+    if (!committed) {
+      return null;
+    }
+    startWaveformGeneration(committed.snapshot);
+    startAudioReload(committed.snapshot);
+    scheduleDebouncedAutosave(committed.snapshot);
+    return committed;
+  },
+  commitPreparedAdoption(project, token) {
+    const normalized = normalizeProjectClips(project) ?? project;
+    const committed = commitProjectState(normalized, { expected: token, adoption: true });
+    if (!committed) {
+      return null;
+    }
+    set({ selectedClipIds: new Set(), waveformCache: {} });
+    startWaveformGeneration(committed.snapshot);
+    startAudioReload(committed.snapshot);
+    return committed;
   },
   async updateProject(updater, options) {
     const project = get().currentProject;
@@ -2864,6 +3141,9 @@ export const useAppStore = create<AppState>((set, get) => ({
     const nextDraft = updater(baseProject);
     const uncapped = normalizeProjectClips(nextDraft) ?? nextDraft;
     const updatedProject = applyEntitlementTrackCap(baseProject, uncapped);
+    if (updatedProject.id !== baseProject.id) {
+      throw new Error('Project identity cannot change through updateProject().');
+    }
     const projectChanged = projectsDifferForPersist(baseProject, updatedProject);
 
     if (!projectChanged) {
@@ -2874,15 +3154,18 @@ export const useAppStore = create<AppState>((set, get) => ({
       ...updatedProject,
       updatedAt: new Date().toISOString()
     };
-    
+
+    const committed = commitProjectState(nextProject);
+    if (!committed) {
+      return false;
+    }
+
     if (!(options?.skipHistory ?? false)) {
       const cmd = snapshotCommand(options?.historyLabel ?? 'Project updated', baseProject, nextProject);
-      projectHistory.execute(cmd, baseProject);
+      projectHistory.execute(cmd, baseProject, historyTransition(committed));
     }
 
     set({
-      currentProject: nextProject,
-      isDirty: true,
       ...(options?.preserveStatusLine
         ? {}
         : { statusLine: options?.statusLine ?? 'Project updated.' })
@@ -2895,12 +3178,12 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (mixerOnly) {
       audioEngine.syncTrackMixerFromProject(nextProject);
     } else if (options?.keepVoicesReschedule && audioReady) {
-      scheduleKeepVoicesReschedule();
+      scheduleKeepVoicesReschedule(committed.snapshot.revision);
     } else {
-      await reloadAudio(nextProject);
+      startAudioReload(committed.snapshot);
     }
 
-    scheduleDebouncedAutosave(nextProject);
+    scheduleDebouncedAutosave(committed.snapshot);
 
     const pendingEdit = get().pendingEdit;
     if (shouldMarkProposalStale(get().committingAiEdit, pendingEdit, fingerprintProject(nextProject))) {
@@ -2936,14 +3219,13 @@ export const useAppStore = create<AppState>((set, get) => ({
       };
 
       const cmd = snapshotCommand(`Added ${nextTrack.name}`, blueprint, nextProject);
-      const after = projectHistory.execute(cmd, blueprint);
-
-      set({
-        currentProject: after,
-        isDirty: true,
-        statusLine: `Added ${nextTrack.name}.`
-      });
-      await reloadAudio(after);
+      const committed = commitProjectState(nextProject, { adoption: true });
+      if (committed) {
+        projectHistory.execute(cmd, blueprint, historyTransition(committed));
+        set({ statusLine: `Added ${nextTrack.name}.` });
+        startAudioReload(committed.snapshot);
+        scheduleDebouncedAutosave(committed.snapshot);
+      }
       return;
     }
 
@@ -3033,17 +3315,14 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
 
     const newMuted = !track.muted;
-    const willMute = !newMuted;
 
     await get().updateProject((project) => ({
       ...project,
       tracks: project.tracks.map((t) => (t.id === trackId ? { ...t, muted: newMuted } : t))
     }), {
-      historyLabel: `${willMute ? 'Muted' : 'Unmuted'} ${track.name}`,
-      statusLine: `${willMute ? 'Muted' : 'Unmuted'} ${track.name}.`
+      historyLabel: `${newMuted ? 'Muted' : 'Unmuted'} ${track.name}`,
+      statusLine: `${newMuted ? 'Muted' : 'Unmuted'} ${track.name}.`
     });
-
-    await audioEngine.toggleTrackMute(trackId);
   },
   async toggleTrackSolo(trackId) {
     const track = get().currentProject?.tracks.find((t) => t.id === trackId);
@@ -3060,19 +3339,10 @@ export const useAppStore = create<AppState>((set, get) => ({
       historyLabel: `${newSolo ? 'Soloed' : 'Unsoloed'} ${track.name}`,
       statusLine: `${newSolo ? 'Soloed' : 'Unsoloed'} ${track.name}.`
     });
-
-    await audioEngine.toggleTrackSolo(trackId);
-  },
-  markProjectDirty() {
-    set({ isDirty: true });
-  },
-  clearDirty() {
-    set({ isDirty: false });
   },
   async saveCurrentProject(options) {
-    const project = get().currentProject;
-
-    if (!project) {
+    const operation = beginProjectOperation('save');
+    if (!operation) {
       return false;
     }
 
@@ -3082,21 +3352,26 @@ export const useAppStore = create<AppState>((set, get) => ({
     });
 
     try {
-      const result = await getDesktopApi().project.saveProject(project);
+      const result = await getDesktopApi().project.saveProject({
+        snapshot: operation.snapshot,
+        operation: operation.token
+      });
 
       if (result.success && result.data !== null) {
-        await get().setCurrentProject(result.data);
-        projectHistory.replaceCurrent(
-          result.data,
-          projectHistory.getState().current?.label ?? `Saved ${result.data.name}`
-        );
+        if (
+          result.data.operationId !== operation.token.operationId
+          || result.data.revision.projectId !== operation.token.projectId
+          || result.data.revision.revision !== operation.token.revision
+        ) {
+          throw new Error('Save receipt does not match the requested project snapshot.');
+        }
+        applySavedProjectMetadata(result.data.savedProject, operation.token);
         set({
-          isDirty: false,
           statusLine: options?.silent ? 'Autosave complete.' : result.message
         });
 
         if (!options?.silent) {
-          void pushProjectThumbnail(result.data);
+          void pushProjectThumbnail(result.data.savedProject);
         }
 
         return true;
@@ -3123,7 +3398,10 @@ export const useAppStore = create<AppState>((set, get) => ({
       const currentProject = get().currentProject;
 
       if (!get().audioState.isReady && currentProject) {
-        await reloadAudio(currentProject);
+        const snapshot = currentProjectSnapshot();
+        if (snapshot) {
+          await reloadAudio(snapshot);
+        }
       }
 
       if (get().audioState.isPlaying) {
@@ -3199,9 +3477,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       return;
     }
 
-    await get().setCurrentProject(previousProject);
+    get().commitImmediateProject(previousProject);
     set({
-      isDirty: true,
       selectedClipIds: new Set(),
       statusLine: `Undid change. ${projectHistory.getState().current?.label ?? 'Previous state restored.'}`
     });
@@ -3219,9 +3496,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       return;
     }
 
-    await get().setCurrentProject(nextProject);
+    get().commitImmediateProject(nextProject);
     set({
-      isDirty: true,
       selectedClipIds: new Set(),
       statusLine: `Redid change. ${projectHistory.getState().current?.label ?? 'Next state restored.'}`
     });
