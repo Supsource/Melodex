@@ -18,13 +18,19 @@ type ArrangementLaneProps = {
 
 export function ArrangementLane({ track, project, width, zoomLevel, beatsPerBar }: ArrangementLaneProps) {
   const selectedTrackId = useProjectStore((state) => state.selectedTrackId);
-  const selectTrack = useProjectStore((state) => state.selectTrack);
+  const setSelectedTrackId = useProjectStore((state) => state.setSelectedTrackId);
+  const clearClipSelection = useProjectStore((state) => state.clearClipSelection);
   const clips = getTrackClips(track);
 
   return (
     <div
       role="presentation"
-      onClick={() => selectTrack(track.id)}
+      data-arrangement-lane={track.id}
+      onPointerDown={(event) => {
+        if (event.target !== event.currentTarget) return;
+        setSelectedTrackId(track.id);
+        clearClipSelection();
+      }}
       className={cn(
         "relative border-b border-white/[0.04]",
         selectedTrackId === track.id ? "bg-white/[0.03]" : "bg-transparent"
