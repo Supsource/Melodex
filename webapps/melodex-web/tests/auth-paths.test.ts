@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 
+import { getAuthCallbackUrl } from "../lib/auth-url";
 import { hostUsesSharedAuthCookies } from "../lib/auth/cookie-options";
 import { isSafePostLoginTarget, postLoginPath, resolvePostLoginTarget } from "../lib/auth/paths";
+import { readPostLoginCookie, resolveCallbackNext } from "../lib/auth/post-login-cookie";
+import { getPlaygroundLoginHref, getPlaygroundUrl } from "../lib/site-url";
 
 describe("post-login playground return", () => {
   it("allows the playground origin after marketing login", () => {
@@ -12,6 +15,28 @@ describe("post-login playground return", () => {
     expect(postLoginPath(new URLSearchParams({ next: "https://playground.melodexstudio.com/" }))).toBe(
       "https://playground.melodexstudio.com/"
     );
+  });
+
+  it("sends the Playground CTA through marketing login", () => {
+    expect(getPlaygroundLoginHref()).toBe(`/login?next=${encodeURIComponent(getPlaygroundUrl())}`);
+  });
+
+  it("keeps Google OAuth redirectTo on /auth/callback without next", () => {
+    expect(getAuthCallbackUrl()).toMatch(/\/auth\/callback$/);
+    expect(getAuthCallbackUrl()).not.toContain("next=");
+  });
+
+  it("uses the post-login cookie when OAuth omits next", () => {
+    expect(
+      resolveCallbackNext(new URLSearchParams(), "https://playground.melodexstudio.com/")
+    ).toBe("https://playground.melodexstudio.com/");
+    expect(
+      readPostLoginCookie(encodeURIComponent("https://playground.melodexstudio.com/"))
+    ).toBe("https://playground.melodexstudio.com/");
+    expect(resolveCallbackNext(new URLSearchParams({ next: "/app/usages" }), "https://evil.com/")).toBe(
+      "/app/usages"
+    );
+    expect(resolveCallbackNext(new URLSearchParams(), "https://evil.com/")).toBe("/app");
   });
 
   it("rejects open redirects", () => {

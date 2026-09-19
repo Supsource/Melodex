@@ -50,7 +50,7 @@ export function LoginForm({ showLocalDevHint = false }: { showLocalDevHint?: boo
     const { error: oauthError } = await supabase.auth.signInWithOAuth({
       provider: "google",
       options: {
-        redirectTo: getAuthCallbackUrl(nextPath),
+        redirectTo: getAuthCallbackUrl(),
       },
     });
 

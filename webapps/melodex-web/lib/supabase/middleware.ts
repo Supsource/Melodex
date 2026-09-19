@@ -7,8 +7,9 @@ import {
   isValidS256ChallengeParam,
   readDesktopChallengeFromCookie,
 } from "@/lib/auth/desktop-cookie";
-import { isAbsoluteUrl, resolvePostLoginTarget } from "@/lib/auth/paths";
+import { isAbsoluteUrl, postLoginPath, resolvePostLoginTarget } from "@/lib/auth/paths";
 import { authCookieOptionsForHost, mergeAuthCookieOptions } from "@/lib/auth/cookie-options";
+import { writePostLoginCookie } from "@/lib/auth/post-login-cookie";
 import { getSupabaseEnv } from "./env";
 
 function applyDesktopPkceCookie(
@@ -27,6 +28,24 @@ function applyDesktopPkceCookie(
     maxAge: 600,
     secure,
   });
+  return response;
+}
+
+function attachFlowCookies(
+  response: NextResponse,
+  request: NextRequest,
+  challenge: string | null
+) {
+  applyDesktopPkceCookie(response, challenge, request.url);
+  const path = request.nextUrl.pathname.replace(/\/+$/, "") || "/";
+  if (path === "/login") {
+    writePostLoginCookie(
+      response,
+      request.nextUrl.host,
+      request.nextUrl.protocol === "https:",
+      postLoginPath(request.nextUrl.searchParams)
+    );
+  }
   return response;
 }
 
@@ -70,7 +89,7 @@ export async function updateSession(request: NextRequest) {
     const url = request.nextUrl.clone();
     url.pathname = "/auth/callback";
     const redirectResponse = NextResponse.redirect(url);
-    return applyDesktopPkceCookie(redirectResponse, challengeToStore, request.url);
+    return attachFlowCookies(redirectResponse, request, challengeToStore);
   }
 
   const config = getSupabaseEnv();
@@ -109,7 +128,7 @@ export async function updateSession(request: NextRequest) {
     const { data } = await supabase.auth.getUser();
     user = data.user;
   } catch {
-    return applyDesktopPkceCookie(supabaseResponse, challengeToStore, request.url);
+    return attachFlowCookies(supabaseResponse, request, challengeToStore);
   }
 
   const isAppRoute = path === "/app" || path.startsWith("/app/");
@@ -130,7 +149,7 @@ export async function updateSession(request: NextRequest) {
     if (incomingDesktop || cookieChallenge || isLoginRoute || isAppRoute) {
       const dest = desktopCompletePath(activeChallenge);
       const redirectResponse = NextResponse.redirect(new URL(dest, request.url));
-      return applyDesktopPkceCookie(redirectResponse, activeChallenge, request.url);
+      return attachFlowCookies(redirectResponse, request, activeChallenge);
     }
   }
 
@@ -139,17 +158,22 @@ export async function updateSession(request: NextRequest) {
     url.pathname = "/login";
     url.searchParams.set("next", pathname);
     const redirectResponse = NextResponse.redirect(url);
-    return applyDesktopPkceCookie(redirectResponse, challengeToStore, request.url);
+    writePostLoginCookie(
+      redirectResponse,
+      request.nextUrl.host,
+      request.nextUrl.protocol === "https:",
+      pathname
+    );
+    return attachFlowCookies(redirectResponse, request, challengeToStore);
   }
 
   if (isLoginRoute && user) {
     if (activeChallenge && !desktopHandoffFailed) {
       const dest = desktopCompletePath(activeChallenge);
       const redirectResponse = NextResponse.redirect(new URL(dest, request.url));
-      return applyDesktopPkceCookie(redirectResponse, activeChallenge, request.url);
+      return attachFlowCookies(redirectResponse, request, activeChallenge);
     }
-    const next = searchParams.get("next") ?? "/app";
-    const dest = resolvePostLoginTarget(next);
+    const dest = resolvePostLoginTarget(searchParams.get("next") ?? "/app");
     if (isAbsoluteUrl(dest)) {
       return NextResponse.redirect(dest);
     }
@@ -157,5 +181,5 @@ export async function updateSession(request: NextRequest) {
     return NextResponse.redirect(new URL(safeNext, request.url));
   }
 
-  return applyDesktopPkceCookie(supabaseResponse, challengeToStore, request.url);
+  return attachFlowCookies(supabaseResponse, request, challengeToStore);
 }
