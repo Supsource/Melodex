@@ -1,20 +1,19 @@
 import { NextResponse } from "next/server";
 
-import { isSafeInternalPath } from "@/lib/auth/paths";
+import { isAbsoluteUrl, resolvePostLoginTarget } from "@/lib/auth/paths";
 import { createClient } from "@/lib/supabase/server";
 
 export async function GET(request: Request) {
   const { searchParams, origin } = new URL(request.url);
   const code = searchParams.get("code");
-  const nextRaw = searchParams.get("next") ?? "/app";
-  const next = isSafeInternalPath(nextRaw) ? nextRaw : "/app";
+  const next = resolvePostLoginTarget(searchParams.get("next") ?? "/app");
 
   if (code) {
     const supabase = await createClient();
     const { error } = await supabase.auth.exchangeCodeForSession(code);
 
     if (!error) {
-      return NextResponse.redirect(`${origin}${next}`);
+      return NextResponse.redirect(isAbsoluteUrl(next) ? next : `${origin}${next}`);
     }
   }
 
