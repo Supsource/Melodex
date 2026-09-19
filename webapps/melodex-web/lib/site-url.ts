@@ -13,3 +13,7 @@ export function getPlaygroundUrl(): string {
   }
   return "https://playground.melodexstudio.com";
 }
+
+export function getPlaygroundLoginHref(): string {
+  return `/login?next=${encodeURIComponent(getPlaygroundUrl())}`;
+}
