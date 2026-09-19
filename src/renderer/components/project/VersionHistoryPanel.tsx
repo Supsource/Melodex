@@ -19,7 +19,7 @@ interface VersionHistoryPanelProps {
 
 export function VersionHistoryPanel({ embedded = false, onClose }: VersionHistoryPanelProps) {
   const currentProject = useAppStore((s) => s.currentProject);
-  const setCurrentProject = useAppStore((s) => s.setCurrentProject);
+  const commitImmediateProject = useAppStore((s) => s.commitImmediateProject);
   const [entries, setEntries] = useState<ZipHistoryEntry[]>([]);
   const [selected, setSelected] = useState<ZipHistoryEntry | null>(null);
   const [preview, setPreview] = useState<MusicProject | null>(null);
@@ -81,9 +81,9 @@ export function VersionHistoryPanel({ embedded = false, onClose }: VersionHistor
     if (!ok) {
       return;
     }
-    await setCurrentProject(preview);
+    commitImmediateProject(preview);
     onClose();
-  }, [preview, setCurrentProject, onClose]);
+  }, [preview, commitImmediateProject, onClose]);
 
   const timelineWidth = useMemo(() => {
     if (!preview) {
