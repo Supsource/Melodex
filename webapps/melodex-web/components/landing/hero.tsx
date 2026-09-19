@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import { DownloadCtas } from "@/components/landing/download-ctas";
+import { getPlaygroundUrl } from "@/lib/site-url";
 
 export function Hero() {
   return (
@@ -25,8 +26,8 @@ export function Hero() {
         </p> */}
         <div className="mt-8">
           <DownloadCtas
-            secondaryHref="https://calendly.com/iamsupriyomal/intro-melodex-studio"
-            secondaryLabel="Book a demo"
+            secondaryHref={getPlaygroundUrl()}
+            secondaryLabel="Playground"
           />
         </div>
       </div>
