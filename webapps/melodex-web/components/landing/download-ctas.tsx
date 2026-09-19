@@ -6,7 +6,7 @@ import type { ReactNode } from "react";
 import { StoreGhost, StorePill } from "@/components/landing/store";
 
 export function DownloadCtas({
-  secondaryHref = "/product",
+  secondaryHref,
   secondaryLabel = "Get started →",
   tertiary,
 }: {
@@ -20,9 +20,11 @@ export function DownloadCtas({
         Download for Mac or Windows
         <ArrowDown className="size-3.5" aria-hidden />
       </StorePill>
-      <StoreGhost href={secondaryHref} className="h-11 px-5 text-[15px]">
-        {secondaryLabel}
-      </StoreGhost>
+      {secondaryHref ? (
+        <StoreGhost href={secondaryHref} className="h-11 px-5 text-[15px]">
+          {secondaryLabel}
+        </StoreGhost>
+      ) : null}
       {tertiary}
     </div>
   );
