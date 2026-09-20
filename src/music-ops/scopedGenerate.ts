@@ -4,6 +4,11 @@ import type { MidiNoteEvent, MusicProject, Track, TrackType } from '../common/ty
 import { PPQ } from '../common/types';
 import { generateBassLine } from '../core-music/generator/BassLine';
 import { generateSitarMelody, isSitarTrack } from '../music/generators/sitar';
+import {
+  generateAcousticGuitarPart,
+  isAcousticGuitarTrack,
+  projectHasBassFloor,
+} from '../music/generators/acousticGuitar';
 import { chordTonesAtBar, sectionHarmonyPlanForRange } from './harmonyAtBar';
 import { isBassTrackType } from './notes';
 import type { BarRange, MusicalMutation, PatternSubdivision } from './types';
@@ -91,7 +96,7 @@ export function bassIntentFromProject(project: MusicProject): { genre: string; m
 }
 
 export function phraseNotesToClipEvents(
-  phrases: Array<{ pitch: number; startBeat: number; duration: number; velocity: number }>,
+  phrases: Array<{ pitch: number; startBeat: number; duration: number; velocity: number; articulation?: string }>,
   clipStartBar: number,
   rangeStartBar: number,
   beats: number,
@@ -102,6 +107,7 @@ export function phraseNotesToClipEvents(
   return phrases.map((phrase, index) => {
     const startTick = Math.max(0, Math.round((beatOffset + phrase.startBeat) * ticksPerBeat));
     const durationTicks = Math.max(1, Math.round(phrase.duration * ticksPerBeat));
+    const articulation = phrase.articulation;
     return {
       id: `b${rangeStartBar}_${index}`.slice(0, 16),
       pitch: phrase.pitch,
@@ -110,7 +116,11 @@ export function phraseNotesToClipEvents(
       velocity: Math.max(1, Math.min(127, Math.round(phrase.velocity * 127))),
       channel: 0,
       time: clipStart0 + ticksToBars(startTick),
-      duration: ticksToBars(durationTicks)
+      duration: ticksToBars(durationTicks),
+      ...(articulation === 'legato' || articulation === 'staccato' || articulation === 'tenuto'
+        || articulation === 'accent' || articulation === 'ghost' || articulation === 'normal'
+        ? { articulation }
+        : {})
     };
   });
 }
@@ -165,6 +175,39 @@ function generateSitarGroove(
     seed: `${project.id}:sitar:${mutation.trackId}:${mutation.barRange.startBar}-${mutation.barRange.endBar}`,
     bpm: project.bpm,
     sectionStartBar: mutation.barRange.startBar,
+  });
+  return phraseNotesToClipEvents(generated.notes, clipStartBar, mutation.barRange.startBar, beats, ticksPerBeat);
+}
+
+function generateAcousticGuitarGroove(
+  project: MusicProject,
+  mutation: Extract<MusicalMutation, { type: 'generatePattern' }>,
+  clipStartBar: number,
+  beats: number,
+  ticksPerBeat: number
+): MidiNoteEvent[] {
+  const bars = Math.max(0, mutation.barRange.endBar - mutation.barRange.startBar);
+  if (bars === 0) {
+    return [];
+  }
+  const harmonicPlan = sectionHarmonyPlanForRange(project, mutation.barRange);
+  const chords = harmonicPlan.progression.chords.map((step) => step.chord);
+  const section = project.arrangement.find((entry) => (
+    mutation.barRange.startBar >= entry.startBar
+    && mutation.barRange.startBar < entry.startBar + entry.length
+  ));
+  const generated = generateAcousticGuitarPart({
+    key: project.key,
+    harmonicPlan,
+    ...(chords.length > 0 ? { chords } : {}),
+    sectionType: section?.type ?? 'verse',
+    genre: bassGenreFromProject(project),
+    mood: bassMoodFromProject(project),
+    bars,
+    seed: `${project.id}:acoustic:${mutation.trackId}:${mutation.barRange.startBar}-${mutation.barRange.endBar}`,
+    bpm: project.bpm,
+    sectionStartBar: mutation.barRange.startBar,
+    bassPresent: projectHasBassFloor(project.tracks),
   });
   return phraseNotesToClipEvents(generated.notes, clipStartBar, mutation.barRange.startBar, beats, ticksPerBeat);
 }
@@ -272,6 +315,14 @@ export function generateScopedPattern(
     || /\bsitar\b/i.test(mutation.createTrack?.name ?? '')
   ) {
     return generateSitarGroove(project, mutation, clipStartBar, beats, ticksPerBeat);
+  }
+  if (
+    (host ? isAcousticGuitarTrack(host) : false)
+    || mutation.createTrack?.trackType === 'acoustic_guitar'
+    || mutation.createTrack?.instrumentId === 'guitar_acoustic'
+    || /\bacoustic guitar\b/i.test(mutation.createTrack?.name ?? '')
+  ) {
+    return generateAcousticGuitarGroove(project, mutation, clipStartBar, beats, ticksPerBeat);
   }
   const divisor = divisorFor(mutation.subdivision);
   const stepTicks = Math.max(1, Math.round(ticksPerBeat / divisor));

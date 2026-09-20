@@ -22,7 +22,7 @@ export interface ArrangementPlan {
 
 const CHANNEL_MAP: Record<string, number> = {
   drums: 9, bass: 1, piano: 2, chords: 2, melody: 3, lead: 3,
-  strings: 4, texture: 5, pad: 5, texture2: 5, fx: 6, guitar: 7,
+  strings: 4, texture: 5, pad: 5, texture2: 5, fx: 6, guitar: 7, acoustic_guitar: 7,
   brass: 8, woodwind: 10, organ: 11, pluck: 12, arp: 13,
   bell: 14, vibes: 14, trumpet: 15, sitar: 15, harmonium: 7,
   perc: 9, vocal: 16,

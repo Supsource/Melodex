@@ -59,7 +59,9 @@ export function normalizeTrackType(value: unknown): TrackType {
   const lowered = value.toLowerCase();
   if (lowered.includes('sitar')) return 'sitar';
   if (lowered.includes('electric guitar')) return 'electric_guitar';
-  if (lowered.includes('acoustic guitar')) return 'acoustic_guitar';
+  if (lowered.includes('acoustic guitar') || (/\bfingerpick(?:ed)? guitar\b/.test(lowered) && !lowered.includes('electric'))) {
+    return 'acoustic_guitar';
+  }
   if (lowered.includes('bass guitar')) return 'bass';
   if (lowered.includes('drum') || lowered.includes('beat')) return 'drums';
   if (lowered.includes('perc') || lowered.includes('shaker') || lowered.includes('rim') || lowered.includes('tamb')) return 'percussion';
@@ -89,6 +91,16 @@ export function inferTrackRole(instrument: string): { trackType: TrackType; name
   if (/\bsitar\b/.test(lowered)) {
     return { trackType: 'sitar', name: 'Sitar' };
   }
+  if (/\belectric guitar\b/.test(lowered)) {
+    return { trackType: 'electric_guitar', name: 'Electric Guitar' };
+  }
+  if (
+    /\bacoustic guitar\b/.test(lowered)
+    || /\bsteel(?: string)? guitar\b/.test(lowered)
+    || (/\bfingerpick(?:ed)? guitar\b/.test(lowered) && !/\belectric\b/.test(lowered))
+  ) {
+    return { trackType: 'acoustic_guitar', name: 'Acoustic Guitar' };
+  }
   const exactMatch = INSTRUMENT_NAME_MAP[lowered.replace(/\s+/g, '_')];
   if (exactMatch) {
     return exactMatch;
@@ -112,6 +124,9 @@ export interface ResolvedTrackTarget {
 function impliedInstrumentHint(trackType: TrackType, source: string): string | undefined {
   if (trackType === 'sitar' || /\bsitar\b/i.test(source)) {
     return 'sitar';
+  }
+  if (trackType === 'acoustic_guitar' || /\bacoustic guitar\b/i.test(source) || /\bfingerpick(?:ed)? guitar\b/i.test(source)) {
+    return 'guitar_acoustic';
   }
   return undefined;
 }
@@ -141,6 +156,18 @@ export function resolveTrackTarget(target: unknown): ResolvedTrackTarget {
           trackType: 'sitar',
           displayName: 'Sitar',
           instrumentHint: 'sitar',
+        };
+      }
+      if (
+        hint === 'guitar_acoustic'
+        || inferred.trackType === 'acoustic_guitar'
+        || /\bacoustic guitar\b/i.test(hintSource)
+        || (/\bfingerpick(?:ed)? guitar\b/i.test(hintSource) && !/\belectric guitar\b/i.test(hintSource))
+      ) {
+        return {
+          trackType: 'acoustic_guitar',
+          displayName: 'Acoustic Guitar',
+          instrumentHint: 'guitar_acoustic',
         };
       }
       return {
@@ -177,6 +204,17 @@ export function resolveTrackReferenceFromParameters(parameters: Record<string, u
       trackType: 'sitar',
       displayName: 'Sitar',
       instrumentHint: 'sitar',
+    };
+  }
+  if (
+    /\bacoustic guitar\b/i.test(instrumentText)
+    || instrumentText.includes('guitar_acoustic')
+    || (/\bfingerpick(?:ed)? guitar\b/i.test(instrumentText) && !/\belectric guitar\b/i.test(instrumentText))
+  ) {
+    return {
+      trackType: 'acoustic_guitar',
+      displayName: 'Acoustic Guitar',
+      instrumentHint: 'guitar_acoustic',
     };
   }
   if (typeof parameters.trackType === 'string' && parameters.trackType.trim()) {

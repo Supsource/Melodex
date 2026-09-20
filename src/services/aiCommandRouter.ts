@@ -236,7 +236,7 @@ export function routeUserCommand(text: string, project: MusicProject | null): Ro
     return { kind: 'unsolo_all' };
   }
 
-  if (/\bmute\b/.test(t)) {
+  if (looksLikeMixerMuteCommand(t)) {
     const phrase = extractTargetInstrumentPhrase(text) ?? inferFamilyWord(t);
     if (phrase) {
       return { kind: 'mute_track', query: phrase };
@@ -244,7 +244,7 @@ export function routeUserCommand(text: string, project: MusicProject | null): Ro
     return { kind: 'unknown', hint: 'mute_target' };
   }
 
-  if (/\bsolo\b/.test(t) && !/\bun\s*solo\b/.test(t)) {
+  if (looksLikeMixerSoloCommand(t)) {
     const phrase = extractTargetInstrumentPhrase(text) ?? inferFamilyWord(t);
     if (phrase) {
       return { kind: 'solo_track', query: phrase };
@@ -252,7 +252,7 @@ export function routeUserCommand(text: string, project: MusicProject | null): Ro
     return { kind: 'unknown', hint: 'solo_target' };
   }
 
-  if (/\b(remove|delete)\b/.test(t) && /\b(track|guitar|bass|piano|drum|flute|string|sitar)\b/.test(t)) {
+  if (/\b(remove|delete)\b/.test(t) && /\b(track|guitar|bass|piano|drum|flute|string|sitar|acoustic)\b/.test(t)) {
     const phrase = extractTargetInstrumentPhrase(text) ?? inferFamilyWord(t);
     if (phrase) {
       return { kind: 'remove_track', query: phrase };
@@ -356,9 +356,46 @@ function shouldUseMusicalEditEngine(t: string, project: MusicProject | null): bo
   return false;
 }
 
+/** Mixer mute — not “add a muted guitar”. */
+function looksLikeMixerMuteCommand(t: string): boolean {
+  if (/\b(add|create|insert|put|generate|write)\b/.test(t) && !/^(?:please\s+)?mute\b/.test(t)) {
+    return false;
+  }
+  return /^(?:please\s+)?mute\b/.test(t) || /\bmute\s+the\s+\S/.test(t);
+}
+
+/**
+ * Mixer solo (“solo the drums”), not a musical solo part
+ * (“add an acoustic guitar solo”).
+ */
+function looksLikeMixerSoloCommand(t: string): boolean {
+  if (/\bun\s*solo\b/.test(t)) {
+    return false;
+  }
+  if (/\b(add|create|insert|put|generate|write)\b/.test(t)) {
+    return false;
+  }
+  if (
+    /\b(?:guitar|piano|sitar|flute|sax|violin|bass|lead|melody)\s+solo\b/.test(t)
+    && !/^(?:please\s+)?solo\b/.test(t)
+  ) {
+    return false;
+  }
+  return /^(?:please\s+)?solo\b/.test(t) || /\bsolo\s+the\s+\S/.test(t);
+}
+
 function inferFamilyWord(t: string): string | null {
   if (/\bdrum/.test(t)) {
     return 'drums';
+  }
+  if (/\bsitar\b/.test(t)) {
+    return 'sitar';
+  }
+  if (/\bacoustic guitar\b/.test(t) || /\bfingerpick(?:ed)? guitar\b/.test(t)) {
+    return 'acoustic guitar';
+  }
+  if (/\belectric guitar\b/.test(t)) {
+    return 'electric guitar';
   }
   if (/\bguitar/.test(t)) {
     return 'guitar';

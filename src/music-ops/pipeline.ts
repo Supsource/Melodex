@@ -14,7 +14,9 @@ import { ensureFixNoteRewrite } from './ensureFixNoteRewrite';
 import { ensureClipResize } from './ensureClipResize';
 import { ensureAttachedClipReplace, ensureDrumKitSwap } from './ensureTrackReplace';
 import { ensureSitarProposal } from './ensureSitarProposal';
+import { ensureAcousticGuitarProposal } from './ensureAcousticGuitarProposal';
 import { isSitarTrack, promptMentionsSitar } from '../music/generators/sitar';
+import { promptMentionsAcousticGuitar } from '../music/generators/acousticGuitar';
 import type { ResolvedMusicalAttachment } from '../common/musicalContext';
 import { currentUserRequestText, inferSectionTypeFromPrompt, unionConstraints, parseBarRangeFromPrompt, sectionBarRange, normalizeArrangementSection } from './scope';
 import { getClipLength, getClipStartBar } from '../common/project';
@@ -162,8 +164,10 @@ export function mergeUiSelectionIntoProposal(
   );
   const refersToThis = /\b(this|here|selection|selected)\b/i.test(text);
   const addingSitar = /\bsitar\b/i.test(text) && /\b(add(?:ing)?|put|create|insert)\b/i.test(text);
+  const addingAcousticGuitar = promptMentionsAcousticGuitar(text)
+    && /\b(add(?:ing)?|put|create|insert)\b/i.test(text);
   const hasUi = Boolean(
-    (!addingSitar && ui.selectedTrackId)
+    (!addingSitar && !addingAcousticGuitar && ui.selectedTrackId)
     || (ui.selectedClipIds && ui.selectedClipIds.length > 0)
     || ui.focusedSectionId
     || ui.playbackLoop
@@ -221,7 +225,7 @@ export function mergeUiSelectionIntoProposal(
     }
   }
 
-  if ((!scope.trackIds || scope.trackIds.length === 0) && ui.selectedTrackId && !addingSitar) {
+  if ((!scope.trackIds || scope.trackIds.length === 0) && ui.selectedTrackId && !addingSitar && !addingAcousticGuitar) {
     scope.trackIds = [ui.selectedTrackId];
     if (!constraints.some((constraint) => constraint.type === 'ONLY_CHANGE_TRACK')) {
       constraints.push({ type: 'ONLY_CHANGE_TRACK', trackId: ui.selectedTrackId });
@@ -248,21 +252,25 @@ export function previewMusicalEdit(
   requestText?: string,
   attachments?: readonly ResolvedMusicalAttachment[]
 ): EditPreview {
-  const normalized = ensureSitarProposal(
-    ensureDrumKitSwap(
-      ensureAttachedClipReplace(
-        ensureClipResize(
-          ensureFixNoteRewrite(
-            normalizePlannerChanges(proposal),
+  const normalized = ensureAcousticGuitarProposal(
+    ensureSitarProposal(
+      ensureDrumKitSwap(
+        ensureAttachedClipReplace(
+          ensureClipResize(
+            ensureFixNoteRewrite(
+              normalizePlannerChanges(proposal),
+              project,
+              requestText ?? ''
+            ),
             project,
             requestText ?? ''
           ),
           project,
-          requestText ?? ''
+          requestText ?? '',
+          attachments ?? []
         ),
         project,
-        requestText ?? '',
-        attachments ?? []
+        requestText ?? ''
       ),
       project,
       requestText ?? ''
