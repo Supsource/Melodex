@@ -2,17 +2,15 @@ import brandMark from '../../../../assets/images/icon.png';
 
 interface MelodexLogoProps {
   className?: string;
-  /** Kept for callers; both variants use the README lockup. */
+  /** Kept for callers; both variants use the square app mark. */
   variant?: 'full' | 'mark';
-  /** Height in pixels. Width follows the README artwork aspect ratio. */
+  /** Width and height in pixels. */
   size?: number;
 }
 
-const BRAND_ASPECT = 1672 / 941;
-
 export function MelodexLogo({ className, size = 32 }: MelodexLogoProps) {
   const height = size;
-  const width = Math.round(size * BRAND_ASPECT);
+  const width = size;
 
   return (
     <img
