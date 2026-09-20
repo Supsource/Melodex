@@ -53,6 +53,7 @@ export function DawShell({
   onMuteSoloChange,
 }: DawShellProps) {
   const aiPanelOpen = useProjectStore((state) => state.aiPanelOpen);
+  const pianoRollOpen = useProjectStore((state) => state.pianoRollOpen);
   const [trackWidth, setTrackWidth] = useState(TRACK_WIDTH_DEFAULT);
   const [copilotWidth, setCopilotWidth] = useState(COPILOT_WIDTH_DEFAULT);
   const [editorHeight, setEditorHeight] = useState<number | null>(null);
@@ -120,17 +121,24 @@ export function DawShell({
             />
             <ArrangementTimeline />
           </div>
-          <div
-            role="separator"
-            aria-orientation="horizontal"
-            className="h-1 shrink-0 cursor-row-resize bg-white/[0.04] hover:bg-[#4d9bff]/40"
-            onPointerDown={(event) =>
-              beginDrag("editor", event, editorHeight ?? Math.round((window.innerHeight - 40) * 0.38))
-            }
-          />
-          <div className="flex min-h-0 min-w-0 w-full shrink-0 flex-col overflow-hidden" style={{ height: editorHeight ?? "38%" }}>
-            <PianoRoll />
-          </div>
+          {pianoRollOpen ? (
+            <>
+              <div
+                role="separator"
+                aria-orientation="horizontal"
+                className="h-1 shrink-0 cursor-row-resize bg-white/[0.04] hover:bg-[#4d9bff]/40"
+                onPointerDown={(event) =>
+                  beginDrag("editor", event, editorHeight ?? Math.round((window.innerHeight - 40) * 0.38))
+                }
+              />
+              <div
+                className="flex min-h-0 min-w-0 w-full shrink-0 flex-col overflow-hidden"
+                style={{ height: editorHeight ?? "38%" }}
+              >
+                <PianoRoll playerStatus={playerStatus} />
+              </div>
+            </>
+          ) : null}
         </div>
         {aiPanelOpen ? (
           <>
