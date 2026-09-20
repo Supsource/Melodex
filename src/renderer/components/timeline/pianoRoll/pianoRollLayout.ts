@@ -1,6 +1,10 @@
 import { midiToY, PIANO_MIDI_MAX, PIANO_MIDI_MIN, quantizeStartTickToGrid } from '@common/midiViewLayout';
 import type { MidiNoteEvent } from '@common/types';
 
+import { adaptiveGridStepBars } from '../timelineMath';
+
+export { adaptiveGridCellsPerBar, adaptiveGridStepBars } from '../timelineMath';
+
 /** Vertical zoom stops: 50% … 200% → row pixels. 100% = 24px. */
 export const VERTICAL_ZOOM_PCTS = [50, 75, 100, 125, 150, 200] as const;
 export const VERTICAL_ZOOM_ROW_PX = [12, 18, 24, 30, 36, 48] as const;
@@ -9,14 +13,164 @@ export const RESIZE_HANDLE_PX = 12;
 export const MIN_NOTE_BODY_HIT_PX = 12;
 export const VISUAL_NOTE_MIN_PX = 4;
 export const FRAME_PAD_SEMITONES = 8;
+export const PIANO_HZOOM_MIN = 0.25;
+export const PIANO_HZOOM_MAX = 16;
+export const PIANO_HZOOM_STEP = 0.25;
+export const PIANO_RULER_HEIGHT_PX = 22;
 
-/** New-note placement uses 16ths (or finer) so a coarse 1/2 snap does not pin clicks to cell edges. */
-export function notePlacementSnapBars(moveSnapBars: number, sixteenthBars: number): number {
-  if (!(moveSnapBars > 0)) {
+/** Draw / move / resize all use the user snap. Grid off (`<= 0`) means no snap. */
+export function notePlacementSnapBars(moveSnapBars: number, _sixteenthBars?: number): number {
+  return moveSnapBars > 0 ? moveSnapBars : 0;
+}
+
+/**
+ * Visible-cell snap: follow the zoom-split boxes, but never finer than the
+ * user Snap control. Grid off stays off.
+ */
+export function adaptivePlacementSnapBars(userSnapBars: number, pixelsPerBar: number): number {
+  if (!(userSnapBars > 0)) {
     return 0;
   }
-  const fine = sixteenthBars > 0 ? sixteenthBars : moveSnapBars;
-  return Math.min(moveSnapBars, fine);
+  return Math.max(userSnapBars, adaptiveGridStepBars(pixelsPerBar));
+}
+
+export function clampPianoHorizontalZoom(zoom: number): number {
+  if (!Number.isFinite(zoom)) {
+    return 1;
+  }
+  return Math.max(PIANO_HZOOM_MIN, Math.min(PIANO_HZOOM_MAX, zoom));
+}
+
+export function steppedPianoHorizontalZoom(current: number, direction: 1 | -1, step = PIANO_HZOOM_STEP): number {
+  return clampPianoHorizontalZoom(Math.round((current + direction * step) * 100) / 100);
+}
+
+/** Keep the beat at `contentX` under the same viewport offset after a horizontal zoom. */
+export function scrollLeftAfterZoom(options: {
+  contentX: number;
+  viewportOffsetX: number;
+  oldPixelsPerBar: number;
+  newPixelsPerBar: number;
+}): number {
+  if (!(options.oldPixelsPerBar > 0)) {
+    return 0;
+  }
+  const bars = options.contentX / options.oldPixelsPerBar;
+  return bars * options.newPixelsPerBar - options.viewportOffsetX;
+}
+
+/** Keep the MIDI pitch at the viewport vertical center after a row-height change. */
+export function scrollTopPreservingMidiCenter(options: {
+  scrollTop: number;
+  viewportHeight: number;
+  oldRowHeight: number;
+  newRowHeight: number;
+  midiMax?: number;
+}): number {
+  const oldRh = Math.max(1, options.oldRowHeight);
+  const newRh = Math.max(1, options.newRowHeight);
+  const midiMax = options.midiMax ?? PIANO_MIDI_MAX;
+  const centerY = options.scrollTop + options.viewportHeight / 2;
+  const midiFloat = midiMax - centerY / oldRh;
+  const newCenterY = (midiMax - midiFloat) * newRh;
+  return newCenterY - options.viewportHeight / 2;
+}
+
+export type PianoRollRulerMark = {
+  x: number;
+  kind: 'bar' | 'beat' | 'sub';
+  label?: string;
+};
+
+export function pianoRollRulerMarks(options: {
+  clipLenBars: number;
+  pixelsPerBar: number;
+  beatsPerBar: number;
+  clipStartBar: number;
+}): PianoRollRulerMark[] {
+  const marks: PianoRollRulerMark[] = [];
+  const bpb = Math.max(1, options.beatsPerBar);
+  const bars = Math.max(0, options.clipLenBars);
+  const pxBar = Math.max(1e-6, options.pixelsPerBar);
+  const startBar = Math.max(1, Math.round(options.clipStartBar) || 1);
+  const beatBars = 1 / bpb;
+  const step = adaptiveGridStepBars(pxBar);
+  const showBeats = step <= beatBars + 1e-9;
+  const showSubs = step < 1 - 1e-9 && step * pxBar >= 6;
+  const endX = bars * pxBar;
+  const totalBarsCeil = Math.max(0, Math.ceil(bars - 1e-9));
+
+  for (let b = 0; b <= totalBarsCeil; b++) {
+    const x = b * pxBar;
+    if (x > endX + 0.5) {
+      break;
+    }
+    marks.push({ x, kind: 'bar', label: String(startBar + b) });
+    if (b >= totalBarsCeil) {
+      continue;
+    }
+    if (showBeats) {
+      for (let beat = 1; beat < bpb; beat++) {
+        const bx = (b + beat / bpb) * pxBar;
+        if (bx >= endX - 0.5) {
+          break;
+        }
+        marks.push({ x: bx, kind: 'beat' });
+      }
+    }
+    if (!showSubs) {
+      continue;
+    }
+    for (let t = step; t < 1 - 1e-9; t += step) {
+      const nearBeat = Math.abs(t / beatBars - Math.round(t / beatBars)) < 1e-6;
+      if (showBeats && nearBeat) {
+        continue;
+      }
+      const sx = (b + t) * pxBar;
+      if (sx >= endX - 0.5) {
+        break;
+      }
+      marks.push({ x: sx, kind: 'sub' });
+    }
+  }
+  return marks;
+}
+
+function gridLineLayer(periodPx: number, color: string): string {
+  return `repeating-linear-gradient(to right, ${color} 0, ${color} 1px, transparent 1px, transparent ${periodPx}px)`;
+}
+
+/** Zoom-adaptive time grid: one bar cell, then 2, 4, 8… as you zoom in. */
+export function pianoRollTimeGridCss(options: {
+  pixelsPerBar: number;
+  beatsPerBar: number;
+  rowHeight: number;
+}): string {
+  const pxBar = Math.max(1e-6, options.pixelsPerBar);
+  const bpb = Math.max(1, options.beatsPerBar);
+  const beatBars = 1 / bpb;
+  const step = adaptiveGridStepBars(pxBar);
+  const cellPx = step * pxBar;
+  const layers: string[] = [];
+
+  if (cellPx >= 8) {
+    layers.push(
+      `repeating-linear-gradient(to right, rgba(255,255,255,0.02) 0, rgba(255,255,255,0.02) ${cellPx}px, transparent ${cellPx}px, transparent ${cellPx * 2}px)`
+    );
+  }
+  if (step < 1 - 1e-9 && Math.abs(step - beatBars) > 1e-9 && cellPx >= 6) {
+    layers.push(gridLineLayer(cellPx, 'rgba(255,255,255,0.03)'));
+  }
+  if (step <= beatBars + 1e-9 && beatBars < 1 - 1e-9 && beatBars * pxBar >= 6) {
+    layers.push(gridLineLayer(beatBars * pxBar, 'rgba(255,255,255,0.055)'));
+  }
+  layers.push(gridLineLayer(pxBar, 'rgba(255,255,255,0.12)'));
+
+  const rh = Math.max(1, options.rowHeight);
+  layers.push(
+    `repeating-linear-gradient(to bottom, transparent 0, transparent ${12 * rh - 1}px, rgba(255,255,255,0.04) ${12 * rh - 1}px, rgba(255,255,255,0.04) ${12 * rh}px)`
+  );
+  return layers.join(', ');
 }
 
 /** Move snap matches the arrangement: grid off (`snapBars <= 0`) or Alt leaves the raw tick. */

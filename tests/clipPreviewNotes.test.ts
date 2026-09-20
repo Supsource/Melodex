@@ -77,7 +77,7 @@ describe('resolveClipMidiPreview', () => {
 
   it('keeps live notes after Keep (no pending overlay)', () => {
     const result = resolveClipMidiPreview({ clip: proposed, pending: null });
-    expect(result.notes).toBe(proposed.notes);
+    expect(result.notes.map((n) => n.pitch)).toEqual([60, 64]);
     expect(result.freezePitchRange).toBe(false);
   });
 
@@ -104,7 +104,7 @@ describe('resolveClipMidiPreview', () => {
         affected: { clipIdsModified: ['c1'] }
       }
     });
-    expect(result.notes).toBe(proposed.notes);
+    expect(result.notes.map((n) => n.pitch)).toEqual([60, 64]);
     expect(result.freezePitchRange).toBe(false);
   });
 

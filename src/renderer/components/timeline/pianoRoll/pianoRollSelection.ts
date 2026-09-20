@@ -19,11 +19,11 @@ export function normalizeMarquee(a: { x: number; y: number }, b: { x: number; y:
 
 const CLICK_DRAG_THRESHOLD_PX = 3;
 
-/** Select tool: click empty grid to place a note; drag to marquee. Shift-click does not place. */
+/** Select tool: empty click clears (or ignores if additive); drag marquees. Never creates notes. */
 export function emptyGridSelectReleaseAction(
   rect: Pick<MarqueeRect, 'w' | 'h'>,
   additive: boolean
-): 'create' | 'marquee' | 'ignore' {
+): 'clear' | 'marquee' | 'ignore' {
   const isClick = rect.w < CLICK_DRAG_THRESHOLD_PX && rect.h < CLICK_DRAG_THRESHOLD_PX;
   if (!isClick) {
     return 'marquee';
@@ -31,7 +31,7 @@ export function emptyGridSelectReleaseAction(
   if (additive) {
     return 'ignore';
   }
-  return 'create';
+  return 'clear';
 }
 
 function intersects(
