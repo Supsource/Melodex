@@ -7,8 +7,8 @@ import {
 } from '../src/renderer/components/timeline/pianoRoll/pianoRollSelection';
 
 describe('pianoRollSelection', () => {
-  it('places a note on a select-tool click and marquees on drag', () => {
-    expect(emptyGridSelectReleaseAction({ w: 1, h: 1 }, false)).toBe('create');
+  it('clears selection on a select-tool click and marquees on drag', () => {
+    expect(emptyGridSelectReleaseAction({ w: 1, h: 1 }, false)).toBe('clear');
     expect(emptyGridSelectReleaseAction({ w: 1, h: 1 }, true)).toBe('ignore');
     expect(emptyGridSelectReleaseAction({ w: 40, h: 12 }, false)).toBe('marquee');
   });
