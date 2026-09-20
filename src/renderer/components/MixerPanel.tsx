@@ -234,6 +234,15 @@ function ChannelStrip({
         >
           M
         </button>
+        <button
+          type="button"
+          className="rounded px-1.5 py-0.5 text-[9px] font-bold text-foreground/45 hover:bg-red-500/20 hover:text-red-200"
+          title={`Delete ${track.name}`}
+          aria-label={`Delete ${track.name}`}
+          onClick={() => void useAppStore.getState().removeTrack(track.id)}
+        >
+          X
+        </button>
       </div>
       <div className="relative">
         <button
