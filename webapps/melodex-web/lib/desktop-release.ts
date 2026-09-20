@@ -1,4 +1,4 @@
-export const CURRENT_DESKTOP_VERSION = "1.0.4";
+export const CURRENT_DESKTOP_VERSION = "1.1.0";
 
 export type DesktopArtifactId = "macArm64Dmg" | "macArm64Zip" | "winX64Nsis";
 
@@ -29,24 +29,24 @@ const ARTIFACT_SPECS: Record<
 > = {
   macArm64Dmg: {
     id: "macArm64Dmg",
-    objectKey: "Melodex-Studio-1.0.4-arm64.dmg",
-    downloadFilename: "Melodex Studio-1.0.4-arm64.dmg",
-    byteSize: 213444740,
-    sha256: "b8990adb068ec0ac19283a6f5a7718f85967c988547fa510d4be7d94d4b00134",
+    objectKey: "Melodex-Studio-1.1.0-arm64.dmg",
+    downloadFilename: "Melodex Studio-1.1.0-arm64.dmg",
+    byteSize: 214090381,
+    sha256: "70483676f18ddaf0b3242671a63097fb4dc9283257a1920fe5450a9ad564e0f3",
   },
   macArm64Zip: {
     id: "macArm64Zip",
-    objectKey: "Melodex-Studio-1.0.4-arm64-mac.zip",
-    downloadFilename: "Melodex Studio-1.0.4-arm64-mac.zip",
-    byteSize: 207318719,
-    sha256: "c0796948a5a5aa69a7cd3acc059c91e66e81d176f5d6deb23fa9de4a51a99593",
+    objectKey: "Melodex-Studio-1.1.0-arm64-mac.zip",
+    downloadFilename: "Melodex Studio-1.1.0-arm64-mac.zip",
+    byteSize: 208399308,
+    sha256: "ddb5fb1615bd095e34e853a6cab7ec6ca23b770bc53a283adbd445fb68039aae",
   },
   winX64Nsis: {
     id: "winX64Nsis",
-    objectKey: "Melodex-Studio-Setup-1.0.4.exe",
-    downloadFilename: "Melodex Studio Setup 1.0.4.exe",
-    byteSize: 189580281,
-    sha256: "cebf732d6b051a47e062c6caf7cdb668eee7ae5303d8b41cdd515b719356183b",
+    objectKey: "Melodex-Studio-Setup-1.1.0.exe",
+    downloadFilename: "Melodex Studio Setup 1.1.0.exe",
+    byteSize: 191734518,
+    sha256: "da5324b98d87e2545524afe638f295b45a9d42a092c8cd93c62bdcb3413f46b3",
   },
 };
 
