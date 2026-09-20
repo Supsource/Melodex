@@ -2474,9 +2474,11 @@ export const useAppStore = create<AppState>((set, get) => ({
         if (!('trackId' in mutation) || typeof mutation.trackId !== 'string') {
           continue;
         }
+        const existsBefore = before.tracks.some((track) => track.id === mutation.trackId);
         const creating = mutation.type === 'addTrack'
-          || (mutation.type === 'generatePattern' && Boolean(mutation.createTrack));
-        if (!creating && !before.tracks.some((track) => track.id === mutation.trackId)) {
+          || (mutation.type === 'generatePattern' && Boolean(mutation.createTrack))
+          || (!existsBefore && pendingEdit.proposedProject.tracks.some((track) => track.id === mutation.trackId));
+        if (!creating && !existsBefore) {
           failKeep('stale', 'This proposal references a track that no longer exists.');
           return;
         }
