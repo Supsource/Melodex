@@ -23,6 +23,11 @@ import type { SectionIntent, InstrumentRole } from '../types/song';
 import { PPQ, type TrackType } from '../../common/types';
 import { resolveRoleNotes } from '../composer/resolveRoleNotes';
 import { generateSitarMelodyForSection, isSitarTrack } from '../../music/generators/sitar';
+import {
+  generateAcousticGuitarPartForSection,
+  isAcousticGuitarTrack,
+  projectHasBassFloor,
+} from '../../music/generators/acousticGuitar';
 
 function shouldHumanizeRole(role: string): boolean {
   return role === 'rhythm' || role === 'bass' || !LAUNCH_GENERATION_BASELINE;
@@ -72,7 +77,7 @@ export function trackTypeToGenerationRole(trackType: string): GenerationRole {
 
 export interface GenerateClipsForProjectTrackParams {
   intent: SongIntent;
-  track: { id: string; type: string; activeIn?: string[]; instrumentId?: string; gmProgram?: number; name?: string };
+  track: { id: string; type: string; activeIn?: string[]; instrumentId?: string; gmProgram?: number; name?: string; role?: string };
   section: { id: string; type: string; startBar: number; length: number };
   densityMultiplier?: number;
   seed?: string | number;
@@ -159,13 +164,29 @@ export function generateClipsForProjectTrack(params: GenerateClipsForProjectTrac
     )
     : null;
 
+  const acousticResult = !sitarResult && isAcousticGuitarTrack(params.track)
+    ? generateAcousticGuitarPartForSection(
+      generationSection,
+      workingIntent,
+      harmonicPlan,
+      token,
+      generationTrack.densityMultiplier,
+      generationTrack.channel,
+      params.prompt ?? `${workingIntent.genre} ${workingIntent.mood}`,
+      {
+        bassPresent: projectHasBassFloor(workingIntent.instrumentRoles),
+        ...(params.track.role ? { role: params.track.role } : {}),
+      }
+    )
+    : null;
+
   const voicingOptions = ctx ? voicingOptionsFromContext(ctx) : undefined;
   const resolved = resolveRoleNotes({
     intent: workingIntent,
     section: generationSection,
     role,
     channel: generationTrack.channel,
-    generateAlgorithmic: () => sitarResult?.notes ?? generateAlgorithmicNotesForRole(
+    generateAlgorithmic: () => acousticResult?.notes ?? sitarResult?.notes ?? generateAlgorithmicNotesForRole(
       role,
       generationSection,
       workingIntent,
@@ -445,10 +466,21 @@ function generateAlgorithmicNotesForRole(
         track.channel, `${token}:bass-${section.id}-${track.id}`
       );
     case 'harmony': {
+      if (isAcousticGuitarTrack(track)) {
+        return generateAcousticGuitarPartForSection(
+          section,
+          intent,
+          harmonicPlan,
+          token,
+          track.densityMultiplier,
+          track.channel,
+          `${intent.genre} ${intent.mood}`,
+          { bassPresent: projectHasBassFloor(intent.instrumentRoles) }
+        ).notes;
+      }
       const matchGesture = Boolean(voicingOptions?.matchGesture?.events.length);
       const support = !matchGesture && (
         track.type === 'guitar'
-        || track.type === 'acoustic_guitar'
         || track.type === 'electric_guitar'
         || track.octave >= 4
       );
