@@ -10,8 +10,9 @@ const repoRoot = path.resolve(playgroundRoot, "../..");
 const playgroundModules = path.join(playgroundRoot, "node_modules");
 
 const nextConfig: NextConfig = {
-  // Repo root so ../../src and the SoundFont are visible. Production build uses
-  // webpack (--webpack) because Turbopack aliases zod relative to the wrong folder on Vercel.
+  // Repo root so ../../src and the SoundFont are visible. Dev and production
+  // use webpack (--webpack): Turbopack HMR panics with this root, and Vercel
+  // aliases zod relative to the wrong folder.
   turbopack: {
     root: repoRoot,
     resolveAlias: {
