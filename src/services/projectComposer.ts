@@ -1,4 +1,5 @@
 import { applyTrackInstrumentSelection, defaultInstrumentForTrackType, isAudioInstrumentId } from '../common/audio';
+import { isSitarTrack, promptMentionsSitar, stampSitarIdentity } from '../music/generators/sitar';
 import { isInstrumentId } from '../audio/instruments/instrumentRegistry';
 import { defaultDrumKitForGenre } from '../music/instrumentRegistry';
 import { shiftClipNotes, syncClipFields } from '../common/clips';
@@ -674,6 +675,31 @@ function normalizeTrackDirectives(value: unknown): TrackDirective[] {
   });
 }
 
+function applyResolvedInstrumentHint(track: Track, hint: string | undefined): void {
+  if (!hint) return;
+  if (isAudioInstrumentId(hint)) {
+    Object.assign(track, applyTrackInstrumentSelection(track, hint));
+    return;
+  }
+  track.instrumentId = hint as AudioInstrumentId;
+}
+
+function substituteMelodyWithSitar(project: MusicProject): void {
+  if (project.tracks.some((track) => isSitarTrack(track))) {
+    return;
+  }
+  const melody = project.tracks.find((track) => track.isPrimaryMelody)
+    ?? project.tracks.find((track) => track.type === 'lead' || track.type === 'synth_lead' || track.role === 'lead' || track.role === 'melody');
+  if (melody) {
+    Object.assign(melody, stampSitarIdentity(melody, 'Sitar'));
+    return;
+  }
+  const style = (typeof project.metadata?.style === 'string' ? project.metadata.style : 'hiphop') as MusicStyle;
+  const created = createDefaultTrack('sitar', style);
+  created.name = 'Sitar';
+  project.tracks = [...project.tracks, created];
+}
+
 function createDefaultTrack(type: TrackType = 'other', style: MusicStyle = 'lofi'): Track {
   const baseTemplate = coreStyleFor(style);
 
@@ -858,6 +884,18 @@ function createDefaultTrack(type: TrackType = 'other', style: MusicStyle = 'lofi
       solo: false,
       midiData: { clips: [], template: baseTemplate, noteDensity: 0.3, intensity: 0.5, registerHint: 'high', mood: 'focused', harmonicStyle: 'standard' }
     },
+    sitar: {
+      name: 'Sitar',
+      type: 'sitar',
+      role: 'lead',
+      color: '#968772',
+      volume: -9,
+      pan: 0.1,
+      muted: false,
+      solo: false,
+      gmProgram: 104,
+      midiData: { clips: [], template: baseTemplate, noteDensity: 0.32, intensity: 0.62, registerHint: 'high', mood: 'chill', harmonicStyle: 'standard' }
+    },
     other: {
       name: 'Track',
       type: 'other',
@@ -879,7 +917,7 @@ function createDefaultTrack(type: TrackType = 'other', style: MusicStyle = 'lofi
     }
   }
 
-  return {
+  const created: Track = {
     id: crypto.randomUUID(),
     clips: [],
     instrumentId,
@@ -888,6 +926,10 @@ function createDefaultTrack(type: TrackType = 'other', style: MusicStyle = 'lofi
     userCreated: false,
     name: trackMap[type]?.name ?? (type.charAt(0).toUpperCase() + type.slice(1).replace('_', ' '))
   };
+  if (type === 'sitar') {
+    return stampSitarIdentity(created, created.name);
+  }
+  return created;
 }
 
 function defaultCreateSections(project: MusicProject): Section[] {
@@ -1570,10 +1612,9 @@ function ensureTrack(
   }
 
   const nextTrack = createTrackWithName(project, trackType, resolvedName, style);
-  if (instrumentHint && isAudioInstrumentId(instrumentHint) && !nextTrack.instrumentId) {
-    Object.assign(nextTrack, applyTrackInstrumentSelection(nextTrack, instrumentHint));
-  } else if (instrumentHint && !nextTrack.instrumentId) {
-    nextTrack.instrumentId = instrumentHint as AudioInstrumentId;
+  applyResolvedInstrumentHint(nextTrack, instrumentHint);
+  if (trackType === 'sitar' || instrumentHint === 'sitar') {
+    Object.assign(nextTrack, stampSitarIdentity(nextTrack, resolvedName || 'Sitar'));
   }
   return nextTrack;
 }
@@ -2326,6 +2367,10 @@ export function applyActionsToProject(
         if (LAUNCH_GENERATION_BASELINE) {
           ensureLaunchCoreTracks(nextProject, projectState, targetTrackIds);
         }
+
+        if (promptMentionsSitar(options.userPrompt)) {
+          substituteMelodyWithSitar(nextProject);
+        }
         
         break;
       }
@@ -2426,10 +2471,18 @@ export function applyActionsToProject(
           }
           track = existing;
         }
-        if (resolved.instrumentHint && isAudioInstrumentId(resolved.instrumentHint) && !track.instrumentId) {
-          Object.assign(track, applyTrackInstrumentSelection(track, resolved.instrumentHint));
-        } else if (resolved.instrumentHint && !track.instrumentId) {
-          track.instrumentId = resolved.instrumentHint as AudioInstrumentId;
+        if (resolved.instrumentHint || resolved.trackType === 'sitar') {
+          applyResolvedInstrumentHint(track, resolved.instrumentHint ?? 'sitar');
+        }
+        if (resolved.trackType === 'sitar' || resolved.instrumentHint === 'sitar') {
+          Object.assign(track, stampSitarIdentity(track, requestedName ?? 'Sitar'));
+        }
+        const replaceMatch = String(options.userPrompt ?? '').match(/\breplace\s+(?:the\s+)?([a-z0-9 \-]+?)\s+with\s+sitar\b/i);
+        if (replaceMatch?.[1]) {
+          const victim = findTrack(nextProject, replaceMatch[1].trim());
+          if (victim && victim.id !== track.id) {
+            victim.muted = true;
+          }
         }
         const trackState = applyActionToState(stateFromTrack(track, projectState), parameters, track.type);
         persistStateIntoTrack(track, trackState);
