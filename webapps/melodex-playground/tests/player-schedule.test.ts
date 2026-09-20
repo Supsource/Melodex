@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 
+import { getTrackClips } from "../../../src/common/tracks";
 import { pianoNoteProject } from "../playback/minimal-project";
-import { collectProjectNoteEvents } from "../playback/schedule";
+import { clipDurationSeconds, collectClipNoteEvents, collectProjectNoteEvents } from "../playback/schedule";
 import { minimalMusicProject } from "./fixtures";
 
 describe("playground player schedule", () => {
@@ -20,6 +21,27 @@ describe("playground player schedule", () => {
     expect(events[0]?.pitch).toBe(60);
     expect(events[0]?.isDrum).toBe(false);
     expect(events[0]?.program).toBe(0);
+  });
+
+  it("schedules only the selected clip and rebases time to the clip start", () => {
+    const base = minimalMusicProject();
+    const source = getTrackClips(base.tracks[0]!)[0]!;
+    const moved = { ...source, startBar: 5, barStart: 5 };
+    const project = minimalMusicProject({
+      tracks: [
+        {
+          ...base.tracks[0]!,
+          clips: [moved],
+          midiData: { clips: [moved] },
+        },
+      ],
+    });
+    const clipEvents = collectClipNoteEvents(project, "track-drums", "clip-1");
+    const songEvents = collectProjectNoteEvents(project);
+    expect(clipEvents.length).toBeGreaterThan(0);
+    expect(clipEvents[0]?.time).toBeLessThan(0.05);
+    expect(songEvents[0]?.time).toBeGreaterThan(1);
+    expect(clipDurationSeconds(moved, project.bpm)).toBeCloseTo((8 * 4 * 60) / 85, 5);
   });
 
   it("omits muted tracks and respects solo", () => {
