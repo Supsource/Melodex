@@ -3,10 +3,8 @@ import { useMemo } from 'react';
 import type { GridSize } from '@/hooks/useTimelineStore';
 import type { Section } from '@common/types';
 import {
+  adaptiveGridStepBars,
   BEATS_PER_BAR,
-  gridResolutionBars,
-  gridResolutionFromZoom,
-  gridStepBars,
   LANE_INSET_PX,
   MAX_VISIBLE_GRID_LINES,
   pixelsPerBar,
@@ -38,8 +36,7 @@ const SECTION_HIGHLIGHT_COLORS: Record<string, string> = {
   break: 'var(--timeline-section-break)'
 };
 
-const MIN_PIXELS_PER_BEAT_FOR_BEAT_LINES = 18;
-const MIN_PIXEL_STEP_FOR_FINE_GRID = 7;
+const MIN_PIXEL_STEP_FOR_FINE_GRID = 6;
 
 const BAR_LINE = 'rgba(255,255,255,0.16)';
 const BEAT_LINE = 'rgba(255,255,255,0.065)';
@@ -49,25 +46,19 @@ const SECTION_DIVIDER = 'rgba(255,255,255,0.14)';
 export function TimelineGrid({
   totalBars,
   zoomLevel,
-  gridSize,
   focusedSectionId,
   arrangement,
-  beatsPerBar = BEATS_PER_BAR,
-  beatUnit = 4
+  beatsPerBar = BEATS_PER_BAR
 }: TimelineGridProps) {
   const pixelsPerBeat = pixelsPerBeatZoom(zoomLevel);
   const pxPerBar = pixelsPerBar(zoomLevel, beatsPerBar);
-  const zoomRes = gridResolutionFromZoom(pxPerBar);
-  const zoomStepBars = gridResolutionBars(zoomRes, beatsPerBar);
+  const zoomStepBars = adaptiveGridStepBars(pxPerBar);
   const zoomStepBeats = Math.max(1 / 1024, zoomStepBars * beatsPerBar);
+  const beatBars = 1 / Math.max(1, beatsPerBar);
 
   const pixelsPerBarLane = pxPerBar;
   const totalBeats = totalBars * beatsPerBar;
   const timelineWidth = pixelsPerBarLane * totalBars;
-
-  const userStepBars = gridStepBars(gridSize, beatsPerBar, beatUnit);
-  const userStepBeats = userStepBars > 0 ? userStepBars * beatsPerBar : Number.POSITIVE_INFINITY;
-  const userStepPx = userStepBeats * pixelsPerBeat;
 
   type Tier = 'bar' | 'beat' | 'fine';
   const rank: Record<Tier, number> = { bar: 3, beat: 2, fine: 1 };
@@ -87,7 +78,7 @@ export function TimelineGrid({
       mark(bt, 'bar');
     }
 
-    if (pixelsPerBeat >= MIN_PIXELS_PER_BEAT_FOR_BEAT_LINES) {
+    if (zoomStepBars <= beatBars + 1e-9) {
       for (let bt = 0; bt <= totalBeats + 1e-6; bt += 1) {
         const rounded = Math.round(bt * 10000) / 10000;
         const mod = ((rounded % beatsPerBar) + beatsPerBar) % beatsPerBar;
@@ -98,8 +89,7 @@ export function TimelineGrid({
     }
 
     const finePx = zoomStepBeats * pixelsPerBeat;
-    const minFinePx = Math.min(finePx, userStepPx);
-    if (minFinePx >= MIN_PIXEL_STEP_FOR_FINE_GRID) {
+    if (zoomStepBars < 1 - 1e-9 && finePx >= MIN_PIXEL_STEP_FOR_FINE_GRID) {
       const step = zoomStepBeats;
       const maxK = Math.min(Math.ceil(totalBeats / step) + 2, MAX_VISIBLE_GRID_LINES * 8);
       for (let k = 0; k < maxK; k += 1) {
@@ -120,7 +110,7 @@ export function TimelineGrid({
     }
 
     return lines;
-  }, [beatsPerBar, pixelsPerBeat, timelineWidth, totalBeats, userStepPx, zoomLevel, zoomStepBeats]);
+  }, [beatBars, beatsPerBar, pixelsPerBeat, timelineWidth, totalBeats, zoomLevel, zoomStepBars, zoomStepBeats]);
 
   const sectionBoundaries = useMemo(() => {
     const sorted = [...arrangement].sort((a, c) => a.startBar - c.startBar);
