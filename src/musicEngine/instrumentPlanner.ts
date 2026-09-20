@@ -73,11 +73,11 @@ const INSTRUMENT_LIBRARY: InstrumentEntry[] = [
     id: 'sitar',
     name: 'Sitar',
     category: 'indian',
-    trackType: 'lead',
+    trackType: 'sitar',
     instrumentId: 'sitar',
     roles: ['melody'],
-    genres: ['bollywood', 'world'],
-    aliases: ['sitar', 'sitar melody', 'indian sitar'],
+    genres: ['bollywood', 'world', 'hiphop', 'lofi'],
+    aliases: ['sitar', 'sitar melody', 'indian sitar', 'trap sitar', 'punjabi sitar', 'lofi sitar', 'sitar hook'],
     intensity: 'high'
   },
   {
