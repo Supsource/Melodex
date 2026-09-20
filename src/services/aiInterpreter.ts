@@ -128,7 +128,7 @@ IMPORTANT — EVERY create_song MUST set parameters.musicPlan (strict JSON valid
     { "type": "bass", optional "style" string, optional "sync" string (e.g. "kick"), optional "instrumentHint" e.g. "lofiSubBass"|"warmTapeBass"|"808Bass"|"uprightBass"|"sawBass" },
     { "type": "chords", optional "voicing" string, optional "instrumentHint" e.g. "rhodes"|"feltPiano"|"grandPiano"|"hiphopKeys"|"organ"|"guitar_jazz" },
     { "type": "pads", optional "instrumentHint" e.g. "warmPad"|"tapePad"|"darkTrapPad"|"sidechainPad"|"atmosPad", optional "density" 0–1 },
-    { "type": "melody", optional "presence" string, optional "target" string (e.g. "chord tones"), optional "instrumentHint" e.g. "softLead"|"bellLead"|"saxophone"|"supersawLead" }
+    { "type": "melody", optional "presence" string, optional "target" string (e.g. "chord tones"), optional "instrumentHint" e.g. "softLead"|"bellLead"|"saxophone"|"supersawLead"|"sitar" }
 Vary instrumentHint by genre — do NOT always pick rhodes+vinylKit. Lofi pool: vinylKit/dustyDrums/drum_lofi, lofiSubBass/warmTapeBass, rhodes/feltPiano/piano_neo/guitar_muted/guitar_jazz, warmPad/tapePad/analogPad. Hiphop: trapKit/boomBapKit, 808Bass, hiphopKeys, darkTrapPad. EDM: houseKit, sawBass, supersawLead, sidechainPad. Jazz: jazzBrushKit, uprightBass, jazzPiano/saxophone.
 Default lofi / chill beat orchestration: drums, bass, chords, pads — do NOT include melody/lead unless the user asks for a lead, melody, hook, solo, or named melodic instrument.
 For other genres, include melody when the musical intent needs a lead line.
@@ -269,6 +269,7 @@ interface InstrumentExclusivityResult {
 }
 
 const INSTRUMENT_SPECS: InstrumentSpec[] = [
+  { instrument: 'sitar', trackType: 'sitar', trackName: 'Sitar', role: 'melody', aliases: [/\bsitar\b/i] },
   { instrument: 'electric guitar', trackType: 'electric_guitar', trackName: 'Electric Guitar', role: 'rhythm', aliases: [/\belectric guitar\b/i] },
   { instrument: 'acoustic guitar', trackType: 'acoustic_guitar', trackName: 'Acoustic Guitar', role: 'rhythm', aliases: [/\bacoustic guitar\b/i] },
   { instrument: 'bass guitar', trackType: 'bass', trackName: 'Bass Guitar', role: 'rhythm', aliases: [/\bbass guitar\b/i] },
@@ -299,7 +300,7 @@ function detectRequestedInstrument(prompt: string): TrackType | undefined {
 }
 
 function detectInstrumentFromPrompt(prompt: string): TrackType | undefined {
-  const lowered = prompt.toLowerCase();
+  if (/\bsitar\b/i.test(prompt)) return 'sitar';
   if (/\bpiano\b/i.test(prompt)) return 'piano';
   if (/\bguitar\b/i.test(prompt)) return 'guitar';
   if (/\bviolin\b/i.test(prompt)) return 'violin';
@@ -360,6 +361,13 @@ function inferInstrumentStyle(prompt: string, instrument: string, role: Instrume
   if (instrument === 'lead') return 'dominant lead melody';
   if (instrument === 'pluck') return 'plucked melodic motif';
   if (instrument === 'organ') return 'warm organ chords';
+  if (instrument === 'sitar') {
+    if (lowered.includes('lofi') || lowered.includes('lo-fi') || lowered.includes('dusty')) return 'soft sparse lofi sitar';
+    if (lowered.includes('punjabi') || lowered.includes('desi')) return 'rhythmic punjabi hip-hop sitar';
+    if (lowered.includes('dark') || lowered.includes('trap')) return 'dark sparse trap sitar';
+    if (lowered.includes('catchy') || lowered.includes('melodic')) return 'catchy melodic rap sitar hook';
+    return 'smooth sparse modern sitar melody';
+  }
   if (instrument === 'bass guitar') return 'supportive bass guitar groove';
   return `${instrument} layer`;
 }
@@ -525,6 +533,7 @@ function detectSection(prompt: string): ArrangementSection | undefined {
 
 function detectTrackType(prompt: string): TrackType | undefined {
   const lowered = prompt.toLowerCase();
+  if (lowered.includes('sitar')) return 'sitar';
   if (lowered.includes('drum') || lowered.includes('beat') || lowered.includes('kick') || lowered.includes('snare')) return 'drums';
   if (lowered.includes('perc') || lowered.includes('shaker') || lowered.includes('rim') || lowered.includes('tamb')) return 'percussion';
   if (lowered.includes('bass guitar') || lowered.includes('bass')) return 'bass';
@@ -592,6 +601,10 @@ function instrumentExists(project: MusicProject, intent: InstrumentIntent): bool
   const targetName = intent.trackName?.toLowerCase();
 
   return project.tracks.some((track) => {
+    if (intent.trackType === 'sitar' || intent.instrument === 'sitar') {
+      return track.type === 'sitar' || track.instrumentId === 'sitar' || track.gmProgram === 104;
+    }
+
     if (track.type === intent.trackType) {
       if (intent.trackType === 'lead' && targetName && ['flute', 'brass', 'sax'].includes(targetName)) {
         return track.name.toLowerCase() === targetName;
@@ -668,14 +681,15 @@ function instrumentRecipeParameters(intent: InstrumentIntent): Record<string, Js
   return {
     trackType: intent.trackType,
     instrument: intent.instrument,
-    role: intent.role,
+    role: intent.instrument === 'sitar' ? 'lead' : intent.role,
     dominant: true,
     intensity,
-    noteDensity,
+    noteDensity: intent.instrument === 'sitar' ? 0.34 : noteDensity,
     registerHint,
     sections: intent.sections,
     texture: 'primary',
     instrumentStyle: intent.style,
+    ...(intent.instrument === 'sitar' || intent.trackType === 'sitar' ? { instrumentHint: 'sitar' } : {}),
     ...(intent.trackName ? { trackName: intent.trackName } : {}),
     ...(intent.role === 'melody'
       ? { melodyIdea: `${intent.style} with ${intent.instrument} as the primary melodic voice` }
@@ -683,6 +697,68 @@ function instrumentRecipeParameters(intent: InstrumentIntent): Record<string, Js
         ? { bassStyle: intent.style }
         : { chordStyle: `${intent.style} with ${intent.instrument} leading the harmony` })
   };
+}
+
+function applySitarMelodyHint(parameters: Record<string, unknown>): void {
+  const existingPlan = parameters.musicPlan;
+  const musicPlan: Record<string, unknown> = existingPlan && typeof existingPlan === 'object'
+    ? { ...(existingPlan as Record<string, unknown>) }
+    : {};
+  const tracks = Array.isArray(musicPlan.tracks)
+    ? (musicPlan.tracks as Array<Record<string, unknown>>).map((track) => ({ ...track }))
+    : [];
+  const melodyIndex = tracks.findIndex((track) => {
+    const type = String(track.type ?? '').toLowerCase();
+    return type === 'melody' || type === 'lead' || type === 'sitar';
+  });
+  if (melodyIndex >= 0) {
+    tracks[melodyIndex] = { ...tracks[melodyIndex], type: 'melody', instrumentHint: 'sitar' };
+  } else {
+    tracks.push({
+      type: 'melody',
+      instrumentHint: 'sitar',
+      presence: 'sparse modern sitar motif behind the beat',
+      density: 0.32,
+    });
+  }
+  musicPlan.tracks = tracks;
+  parameters.musicPlan = musicPlan;
+}
+
+function sitarEditAction(prompt: string, project: MusicProject): MusicAction | undefined {
+  if (!/\bsitar\b/i.test(prompt)) return undefined;
+  const hasSitar = project.tracks.some((track) => track.type === 'sitar' || track.instrumentId === 'sitar' || track.gmProgram === 104);
+  if (!hasSitar) return undefined;
+  const lowered = prompt.toLowerCase();
+  const section = detectSection(prompt);
+  if (/\bless busy|sparser|less dense|thin(ner)?\b/.test(lowered)) {
+    return {
+      type: 'adjust_track',
+      parameters: {
+        trackType: 'sitar',
+        trackName: 'Sitar',
+        instrument: 'sitar',
+        noteDensity: 0.28,
+        ...(section ? { section } : {}),
+      },
+      reasoning: 'Reduce Sitar density without rewriting other tracks.',
+    };
+  }
+  if (/\bmore catchy|more interesting|more emotional|more hooky\b/.test(lowered)) {
+    return {
+      type: 'adjust_track',
+      parameters: {
+        trackType: 'sitar',
+        trackName: 'Sitar',
+        instrument: 'sitar',
+        noteDensity: 0.55,
+        intensity: 0.82,
+        ...(section ? { section } : {}),
+      },
+      reasoning: 'Make the Sitar motif more memorable in the requested scope.',
+    };
+  }
+  return undefined;
 }
 
 export function enforceInstrumentIntent(prompt: string, currentProject: MusicProject, response: AIResponse): AIResponse {
@@ -781,6 +857,16 @@ export function enforceInstrumentIntent(prompt: string, currentProject: MusicPro
       console.log(`[InstrumentInterpreter] Detected instrument: ${intent.instrument}`);
       console.log(`[InstrumentInterpreter] Style: ${intent.style}`);
     });
+  }
+
+  if (createSongAction && instrumentIntent.some((intent) => intent.instrument === 'sitar' || intent.trackType === 'sitar')) {
+    applySitarMelodyHint(createSongAction.parameters);
+    actions = actions.map((action, index) => index === createSongIndex ? createSongAction! : action);
+  }
+
+  const sitarEdit = sitarEditAction(userFacingPromptForInstrumentIntent(prompt), currentProject);
+  if (sitarEdit && !actions.some((action) => action.type === 'adjust_track')) {
+    actions.push(sitarEdit);
   }
 
   if (instrumentIntent.length > 0 && !createSongAction) {
