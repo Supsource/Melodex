@@ -10,6 +10,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type UIEvent,
 } from "react";
+import { Loader2, Pause, Play, X } from "lucide-react";
 
 import { resolveEditableClipNotes } from "../../../../src/common/clipEditorNotes";
 import { midiToY, PIANO_MIDI_MAX, PIANO_MIDI_MIN } from "../../../../src/common/midiViewLayout";
@@ -22,11 +23,10 @@ import {
   playheadBarsFromSeconds,
   playheadXPx,
   projectBeatsPerBar,
-  type GridSize,
 } from "@/daw/math/timeline-math";
 import { isDrumTrack } from "@/lib/track-roles";
-import { cn } from "@/lib/utils";
-import { playgroundPlayer } from "@/playback/player";
+import { controlChipClass, EDIT_GRIDS } from "@/daw/control-chips";
+import { playgroundPlayer, type PlaygroundPlayerStatus } from "@/playback/player";
 import { useProjectStore } from "@/store/project-store";
 
 import { gridTicksFor, pointerDeltaToTicks, pointerToMidi, pointerToStartTick } from "./edit-math";
@@ -54,8 +54,6 @@ import { PianoNotes } from "./notes";
 import { frameNotesScrollTop, pianoRollGridWidth } from "./frame";
 import { emptyGridSelectReleaseAction, normalizeMarquee, noteIdsInMarquee, type MarqueeRect } from "./selection";
 import { VELOCITY_LANE_HEIGHT, VelocityLane } from "./velocity-lane";
-
-const EDIT_GRIDS: GridSize[] = ["1/4", "1/8", "1/16"];
 
 let pianoRollClipboard: MidiNoteEvent[] = [];
 
@@ -101,7 +99,7 @@ function isTypingTarget(target: EventTarget | null): boolean {
   return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable;
 }
 
-export function PianoRoll() {
+export function PianoRoll({ playerStatus }: { playerStatus: PlaygroundPlayerStatus }) {
   const project = useProjectStore((state) => state.project);
   const selectedTrackId = useProjectStore((state) => state.selectedTrackId);
   const selectedClipId = useProjectStore((state) => state.selectedClipId);
@@ -109,6 +107,7 @@ export function PianoRoll() {
   const zoomLevel = useProjectStore((state) => state.zoomLevel);
   const gridSize = useProjectStore((state) => state.gridSize);
   const setGridSize = useProjectStore((state) => state.setGridSize);
+  const setPianoRollOpen = useProjectStore((state) => state.setPianoRollOpen);
   const setPianoRollScroll = useProjectStore((state) => state.setPianoRollScroll);
   const selectClip = useProjectStore((state) => state.selectClip);
   const setSelectedNoteIds = useProjectStore((state) => state.setSelectedNoteIds);
@@ -156,8 +155,14 @@ export function PianoRoll() {
     const tick = () => {
       const node = playheadRef.current;
       if (node && project) {
+        const snapshot = playgroundPlayer.getSnapshot();
         const bars = playheadBarsFromSeconds(playgroundPlayer.getPosition(), project.bpm, beatsPerBar);
-        const local = clip ? bars - (getClipStartBar(clip) - 1) : bars;
+        const local =
+          clip && snapshot.scope === "clip" && snapshot.clipId === clip.id
+            ? bars
+            : clip
+              ? bars - (getClipStartBar(clip) - 1)
+              : bars;
         node.style.transform = `translateX(${playheadXPx(Math.max(0, local), zoomLevel, beatsPerBar)}px)`;
       }
       frame = window.requestAnimationFrame(tick);
@@ -513,33 +518,67 @@ export function PianoRoll() {
   const emptyMessage = !project
     ? "Generate a project from Copilot to edit MIDI."
     : "Select a MIDI clip on the timeline.";
+  const clipPreviewing = Boolean(
+    clip && playerStatus.scope === "clip" && playerStatus.clipId === clip.id
+  );
+  const clipPlaying = clipPreviewing && playerStatus.state === "playing";
+  const clipLoading = clipPreviewing && playerStatus.state === "loading";
+
+  function toggleClipPlayback() {
+    if (!project || !track || !clip || !editable) return;
+    if (clipPlaying) {
+      playgroundPlayer.pause();
+      return;
+    }
+    void playgroundPlayer.playClip(project, track.id, clip.id);
+  }
 
   return (
     <div className="flex h-full min-h-0 min-w-0 w-full flex-1 flex-col overflow-hidden bg-[#0b0c0e]">
       <div className="flex h-[var(--studio-panel-header-h)] shrink-0 items-center gap-2 border-b border-[var(--panel-divider)] bg-[#161618] px-2 text-[11px] text-white/45">
-        <span className="text-white/70">Editor</span>
-        <span className="truncate text-white/55">
+        <button
+          type="button"
+          aria-label={clipPlaying ? "Pause clip" : "Play clip"}
+          title={clipPlaying ? "Pause this clip" : "Play this clip"}
+          disabled={!editable}
+          onClick={toggleClipPlayback}
+          className="inline-flex size-7 items-center justify-center border border-white/[0.08] bg-white/[0.06] text-white hover:bg-white/[0.1] disabled:opacity-40"
+        >
+          {clipLoading ? (
+            <Loader2 className="size-3.5 animate-spin" />
+          ) : clipPlaying ? (
+            <Pause className="size-3.5 fill-current" />
+          ) : (
+            <Play className="size-3.5 fill-current" />
+          )}
+        </button>
+        <span className="text-white/80">Editor</span>
+        <span className="truncate text-white/60">
           {editable && track && clip ? `${track.name} · ${clip.name || clip.pattern || "clip"}` : "MIDI"}
         </span>
-        {editable ? (
-          <span className="ml-auto flex items-center gap-1">
+        <span className="ml-auto flex items-center gap-1">
+          <div className="flex h-7 items-center border border-white/[0.07] bg-black/20">
             {EDIT_GRIDS.map((size) => (
               <button
                 key={size}
                 type="button"
                 onClick={() => setGridSize(size)}
-                className={cn(
-                  "h-5 rounded-sm border px-1.5 font-mono text-[10px]",
-                  gridSize === size
-                    ? "border-[#4d9bff]/50 bg-[#4d9bff]/15 text-[#4d9bff]"
-                    : "border-white/10 text-white/45 hover:bg-white/[0.06]"
-                )}
+                className={controlChipClass(gridSize === size)}
               >
                 {size}
               </button>
             ))}
-          </span>
-        ) : null}
+          </div>
+          <button
+            type="button"
+            aria-label="Hide piano roll"
+            title="Hide piano roll"
+            onClick={() => setPianoRollOpen(false)}
+            className="ml-1 inline-flex size-6 items-center justify-center rounded-sm border border-white/30 bg-[#2c2c32] text-white hover:border-white/50 hover:bg-[#3d3d46]"
+          >
+            <X className="size-3.5" strokeWidth={2.5} />
+          </button>
+        </span>
       </div>
       {!editable ? (
         <p className="flex min-h-0 flex-1 items-center justify-center px-4 text-[12px] text-white/35">{emptyMessage}</p>
