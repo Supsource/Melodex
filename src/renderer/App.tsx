@@ -164,6 +164,7 @@ function ConnectedDrumMachinePanel(props: Omit<ComponentProps<typeof DrumMachine
 
 export default function App() {
   const addTrack = useAppStore((state) => state.addTrack);
+  const removeTrack = useAppStore((state) => state.removeTrack);
   const audioIsPlaying = useAppStore((state) => state.audioState.isPlaying);
   const currentProject = useAppStore((state) => state.currentProject);
   const draft = useAppStore((state) => state.draft);
@@ -984,6 +985,15 @@ export default function App() {
         return;
       }
 
+      if ((event.key === 'Backspace' || event.key === 'Delete') && arrangementClipKeys && selectedClipIds.size === 0 && currentProject) {
+        const selectedTrackId = useTimelineStore.getState().selectedTrackId;
+        if (selectedTrackId && currentProject.tracks.some((track) => track.id === selectedTrackId)) {
+          event.preventDefault();
+          void removeTrack(selectedTrackId);
+        }
+        return;
+      }
+
       if (event.key === 's' && arrangementClipKeys && !event.metaKey && !event.ctrlKey && selectedClipIds.size > 0 && currentProject) {
         event.preventDefault();
         void handleSplitSelectedAtPlayhead();
@@ -1050,6 +1060,7 @@ export default function App() {
     handleDeleteSelectedClips,
     handleSplitSelectedAtPlayhead,
     redo,
+    removeTrack,
     selectAllClips,
     selectedClipIds,
     toggleMixer,
