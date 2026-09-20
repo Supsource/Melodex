@@ -3,6 +3,7 @@ import { DEFAULT_DRUM_LANE_MIDIS } from '../common/midiViewLayout';
 import type { MidiNoteEvent, MusicProject, Track, TrackType } from '../common/types';
 import { PPQ } from '../common/types';
 import { generateBassLine } from '../core-music/generator/BassLine';
+import { generateSitarMelody, isSitarTrack } from '../music/generators/sitar';
 import { chordTonesAtBar, sectionHarmonyPlanForRange } from './harmonyAtBar';
 import { isBassTrackType } from './notes';
 import type { BarRange, MusicalMutation, PatternSubdivision } from './types';
@@ -136,6 +137,38 @@ function generateBassGroove(
   return phraseNotesToClipEvents(phrases, clipStartBar, mutation.barRange.startBar, beats, ticksPerBeat);
 }
 
+function generateSitarGroove(
+  project: MusicProject,
+  mutation: Extract<MusicalMutation, { type: 'generatePattern' }>,
+  clipStartBar: number,
+  beats: number,
+  ticksPerBeat: number
+): MidiNoteEvent[] {
+  const bars = Math.max(0, mutation.barRange.endBar - mutation.barRange.startBar);
+  if (bars === 0) {
+    return [];
+  }
+  const harmonicPlan = sectionHarmonyPlanForRange(project, mutation.barRange);
+  const chords = harmonicPlan.progression.chords.map((step) => step.chord);
+  const section = project.arrangement.find((entry) => (
+    mutation.barRange.startBar >= entry.startBar
+    && mutation.barRange.startBar < entry.startBar + entry.length
+  ));
+  const generated = generateSitarMelody({
+    key: project.key,
+    harmonicPlan,
+    ...(chords.length > 0 ? { chords } : {}),
+    sectionType: section?.type ?? 'verse',
+    genre: bassGenreFromProject(project),
+    mood: bassMoodFromProject(project),
+    bars,
+    seed: `${project.id}:sitar:${mutation.trackId}:${mutation.barRange.startBar}-${mutation.barRange.endBar}`,
+    bpm: project.bpm,
+    sectionStartBar: mutation.barRange.startBar,
+  });
+  return phraseNotesToClipEvents(generated.notes, clipStartBar, mutation.barRange.startBar, beats, ticksPerBeat);
+}
+
 function pushKitHit(
   notes: MidiNoteEvent[],
   args: {
@@ -221,7 +254,7 @@ export function generateScopedPattern(
   project: MusicProject,
   mutation: Extract<MusicalMutation, { type: 'generatePattern' }>,
   clipStartBar: number,
-  host?: Pick<Track, 'type'>
+  host?: Pick<Track, 'type' | 'instrumentId' | 'gmProgram'>
 ): MidiNoteEvent[] {
   const beats = beatsPerBar(project.timeSignature ?? '4/4');
   const ticksPerBar = barsToTicks(1);
@@ -231,6 +264,14 @@ export function generateScopedPattern(
   }
   if (isBassTrackType(host?.type) || isBassTrackType(mutation.createTrack?.trackType)) {
     return generateBassGroove(project, mutation, clipStartBar, beats, ticksPerBeat);
+  }
+  if (
+    (host ? isSitarTrack(host) : false)
+    || mutation.createTrack?.trackType === 'sitar'
+    || mutation.createTrack?.instrumentId === 'sitar'
+    || /\bsitar\b/i.test(mutation.createTrack?.name ?? '')
+  ) {
+    return generateSitarGroove(project, mutation, clipStartBar, beats, ticksPerBeat);
   }
   const divisor = divisorFor(mutation.subdivision);
   const stepTicks = Math.max(1, Math.round(ticksPerBeat / divisor));

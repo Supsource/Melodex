@@ -99,7 +99,7 @@ const INSTRUMENT_LIBRARY: InstrumentProfile[] = [
   { name: 'trap-lead', category: 'lead', instrumentId: 'trapLead', trackType: 'lead', genres: ['hiphop', 'edm'] },
   { name: 'soft-lead', category: 'lead', instrumentId: 'softLead', trackType: 'lead', genres: ['lofi', 'ambient'] },
   { name: 'bansuri', category: 'lead', instrumentId: 'bansuriFlute', trackType: 'lead', genres: ['bollywood', 'world', 'ambient'] },
-  { name: 'sitar', category: 'lead', instrumentId: 'sitar', trackType: 'lead', genres: ['bollywood', 'world'] },
+  { name: 'sitar', category: 'lead', instrumentId: 'sitar', trackType: 'sitar', genres: ['bollywood', 'world', 'hiphop', 'lofi'] },
   { name: 'jazz-sax', category: 'lead', instrumentId: 'saxophone', trackType: 'lead', genres: ['jazz'] },
   { name: 'jazz-trumpet', category: 'lead', instrumentId: 'trumpet', trackType: 'lead', genres: ['jazz'] },
   { name: 'cinematic-brass', category: 'lead', instrumentId: 'cinematicBrass', trackType: 'lead', genres: ['cinematic', 'rock'] },

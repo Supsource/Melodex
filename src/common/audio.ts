@@ -39,6 +39,7 @@ const DEFAULT_TRACK_INSTRUMENTS: Partial<Record<TrackType, InstrumentId>> = {
   riser: 'riser',
   impact: 'impactBoom',
   noise: 'fx_noise',
+  sitar: 'sitar',
   other: 'synth_poly'
 };
 

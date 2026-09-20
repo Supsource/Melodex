@@ -13,6 +13,7 @@ import { generateDrumTrack } from '../rhythm/GrooveEngine';
 import { generateBassLine } from './BassLine';
 import { generateChordVoicing } from './ChordVoicer';
 import { generateTexturePad } from './TexturePad';
+import { generateSitarMelodyForSection, isSitarTrack } from '../../music/generators/sitar';
 import { generateTransitionNotes } from '../transitions/TransitionEngine';
 import { buildArrangementPlan, getActiveTracksForSection } from '../arrangement/ArrangementEngine';
 import { applyPerformancePlan } from '../performance/applyPerformancePlan';
@@ -455,7 +456,17 @@ export function generateSong(options: GenerateOptions): GenSong {
           break;
         }
         case 'melody': {
-          notes = buildMelodyForSection(section, intent, track.channel, token, track.octave, track.densityMultiplier, harmonicPlan);
+          notes = isSitarTrack(track)
+            ? generateSitarMelodyForSection(
+              section,
+              intent,
+              harmonicPlan,
+              token,
+              track.densityMultiplier,
+              track.channel,
+              `${intent.genre} ${intent.mood}`
+            ).notes
+            : buildMelodyForSection(section, intent, track.channel, token, track.octave, track.densityMultiplier, harmonicPlan);
           break;
         }
         case 'texture': {
@@ -554,7 +565,17 @@ export function generateSongFromIntent(intent: SongIntent): GenSong {
             case 'harmony':
               return buildChordsForSection(section, energy, harmonicPlan, intent, track.octave, track.channel, token, track.id, track.type);
             case 'melody':
-              return buildMelodyForSection(section, intent, track.channel, token, track.octave, track.densityMultiplier, harmonicPlan);
+              return isSitarTrack(track)
+                ? generateSitarMelodyForSection(
+                  section,
+                  intent,
+                  harmonicPlan,
+                  token,
+                  track.densityMultiplier,
+                  track.channel,
+                  `${intent.genre} ${intent.mood}`
+                ).notes
+                : buildMelodyForSection(section, intent, track.channel, token, track.octave, track.densityMultiplier, harmonicPlan);
             case 'texture':
               return buildTextureForSection(section, energy, harmonicPlan, intent, track.channel, token, track.id);
             case 'fx':

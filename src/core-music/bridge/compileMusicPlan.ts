@@ -55,6 +55,7 @@ const PLAN_TYPE_TO_ROLE: Record<string, InstrumentRole['role']> = {
   melody: 'melody',
   guitar: 'harmony',
   lead: 'melody',
+  sitar: 'melody',
 };
 
 const PLAN_TYPE_TO_ENGINE_TYPE: Record<string, string> = {
@@ -65,6 +66,7 @@ const PLAN_TYPE_TO_ENGINE_TYPE: Record<string, string> = {
   melody: 'melody',
   guitar: 'guitar',
   lead: 'melody',
+  sitar: 'sitar',
 };
 
 const ROLE_OCTAVE: Record<InstrumentRole['role'], number> = {
@@ -102,6 +104,9 @@ export function trackTypeToPlanRole(trackType: string): InstrumentRole['role'] {
     case 'synth_lead':
     case 'pluck':
     case 'vocals':
+    case 'sitar':
+    case 'bansuri':
+    case 'flute':
       return 'melody';
     case 'fx':
     case 'riser':
@@ -189,7 +194,7 @@ const PLAN_TYPE_PREFERRED_TRACK_TYPES: Record<string, string[]> = {
   bass: ['bass', 'sub_bass', 'synth_bass'],
   chords: ['piano', 'electric_piano', 'organ'],
   pads: ['pads', 'ambient', 'ambient_pad', 'synth'],
-  melody: ['lead', 'synth_lead', 'pluck', 'vocals'],
+  melody: ['lead', 'synth_lead', 'pluck', 'vocals', 'sitar'],
   guitar: ['guitar', 'acoustic_guitar', 'electric_guitar'],
 };
 

@@ -1152,6 +1152,7 @@ export function createDefaultTrack(type: TrackType = 'other'): Track {
     ambient: { name: 'Ambient', type: 'ambient', color: '#62c8a7', volume: -11, pan: 0.14, midiData: createEmptyMidiData('cinematic') },
     vocals: { name: 'Vocals', type: 'vocals', color: '#ff9ecf', volume: -4, pan: 0, midiData: createEmptyMidiData('lofi') },
     fx: { name: 'FX', type: 'fx', color: '#45d483', volume: -10, pan: 0.2, midiData: createEmptyMidiData('lofi') },
+    sitar: { name: 'Sitar', type: 'sitar', color: '#968772', volume: -9, pan: 0.1, midiData: createEmptyMidiData('hiphop') },
     other: { name: 'Track', type: 'other', color: '#9aa3b2', volume: -6, pan: 0, midiData: createEmptyMidiData('lofi') }
   };
 

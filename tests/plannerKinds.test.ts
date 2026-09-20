@@ -137,6 +137,9 @@ describe('planner system prompt contract', () => {
     expect(PLANNER_SYSTEM_PROMPT).toMatch(/trackType "bass"/);
     expect(PLANNER_SYSTEM_PROMPT).toMatch(/Add a bassline to the chorus/);
     expect(PLANNER_SYSTEM_PROMPT).toMatch(/Replace the chorus bass/);
+    expect(PLANNER_SYSTEM_PROMPT).toMatch(/Add a smooth sitar melody/);
+    expect(PLANNER_SYSTEM_PROMPT).toMatch(/trackType": "sitar"/);
+    expect(PLANNER_SYSTEM_PROMPT).toMatch(/Never emit trackType "lead" for sitar/);
     expect(PLANNER_SYSTEM_PROMPT).not.toMatch(/drums punchier →/);
     expect(PLANNER_SYSTEM_PROMPT).not.toMatch(/vague \(for example "make this better"\)/);
   });

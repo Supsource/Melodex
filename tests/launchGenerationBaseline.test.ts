@@ -54,6 +54,26 @@ function noteCount(track: MusicProject['tracks'][number], project: MusicProject)
 }
 
 describe('launch generation baseline', () => {
+  it('injects sitar onto create_song melody instead of treating it as a generic lead', () => {
+    const response = enforceInstrumentIntent(
+      'create a dark trap beat with a subtle sitar',
+      emptyProject(),
+      {
+        actions: [{ type: 'create_song', parameters: { genre: 'hiphop', mood: 'dark', bpm: 140, key: 'A minor' }, reasoning: 'new song' }],
+        explanation: 'Created a song',
+        changes: [],
+        affectedTracks: [],
+        affectedBars: [],
+        provider: 'anthropic',
+        model: 'test',
+      },
+    );
+    const createSong = response.actions.find((action) => action.type === 'create_song');
+    const planTracks = (createSong?.parameters.musicPlan as { tracks?: Array<{ instrumentHint?: string; type?: string }> } | undefined)?.tracks ?? [];
+    expect(planTracks.some((track) => track.instrumentHint === 'sitar')).toBe(true);
+    expect(response.actions.filter((action) => action.type === 'add_instrument')).toHaveLength(0);
+  });
+
   it('does not stack extra instruments from STUDIO LIBRARY text onto create_song', () => {
     expect(
       userFacingPromptForInstrumentIntent(

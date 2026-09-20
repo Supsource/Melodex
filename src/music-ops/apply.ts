@@ -6,6 +6,7 @@ import type { ArrangementSection, Clip, MidiNoteEvent, MusicProject, Track } fro
 import { barsToTicks, syncClipFields } from '../common/clips';
 import { cloneProject, isCounterMelodyTrack, noteAbsStartBar, noteInBarRange, resolvedTrackRole } from './notes';
 import { generateDensityEchoes, generateScopedPattern } from './scopedGenerate';
+import { stampSitarIdentity } from '../music/generators/sitar';
 import type { BarRange, HarmonyIntent, MusicalMutation } from './types';
 
 function clipWithInlineNotes(clip: Clip, notes: MidiNoteEvent[]): Clip {
@@ -422,6 +423,13 @@ function applyAddTrack(
     ...(mutation.role ? { role: mutation.role } : {}),
     ...(mutation.instrumentId ? { instrumentId: mutation.instrumentId as NonNullable<Track['instrumentId']> } : {})
   };
+  if (mutation.trackType === 'sitar' || mutation.instrumentId === 'sitar' || /\bsitar\b/i.test(mutation.name)) {
+    return {
+      ...project,
+      tracks: [...project.tracks, stampSitarIdentity(track, mutation.name.trim() || 'Sitar')],
+      updatedAt: new Date().toISOString()
+    };
+  }
   return {
     ...project,
     tracks: [...project.tracks, track],
@@ -595,5 +603,8 @@ function emptyPatternTrack(
     midiData: { clips: [] },
     ...(create.instrumentId ? { instrumentId: create.instrumentId as NonNullable<Track['instrumentId']> } : {})
   };
+  if (create.trackType === 'sitar' || create.instrumentId === 'sitar' || /\bsitar\b/i.test(create.name)) {
+    return stampSitarIdentity(track, create.name.trim() || 'Sitar');
+  }
   return track;
 }

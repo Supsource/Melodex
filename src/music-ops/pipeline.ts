@@ -13,8 +13,10 @@ import { normalizePlannerChanges } from './normalizePlannerChanges';
 import { ensureFixNoteRewrite } from './ensureFixNoteRewrite';
 import { ensureClipResize } from './ensureClipResize';
 import { ensureAttachedClipReplace, ensureDrumKitSwap } from './ensureTrackReplace';
+import { ensureSitarProposal } from './ensureSitarProposal';
+import { isSitarTrack, promptMentionsSitar } from '../music/generators/sitar';
 import type { ResolvedMusicalAttachment } from '../common/musicalContext';
-import { currentUserRequestText, inferSectionTypeFromPrompt, unionConstraints, parseBarRangeFromPrompt, sectionBarRange } from './scope';
+import { currentUserRequestText, inferSectionTypeFromPrompt, unionConstraints, parseBarRangeFromPrompt, sectionBarRange, normalizeArrangementSection } from './scope';
 import { getClipLength, getClipStartBar } from '../common/project';
 import { getTrackClips } from '../common/tracks';
 import type { MusicProject } from '../common/types';
@@ -61,6 +63,39 @@ function mergePlannerConstraints(
   return unionConstraints(hard, extras);
 }
 
+function hydrateSectionConstraints(
+  constraints: MusicalConstraint[],
+  project: MusicProject,
+  prompt: string,
+  proposal: MusicalEditProposal
+): MusicalConstraint[] {
+  const promptSection = inferSectionTypeFromPrompt(prompt, project);
+  const scopeType = proposal.scope.sectionTypes?.[0];
+  const scopeId = proposal.scope.sectionIds?.[0];
+  return constraints.map((constraint) => {
+    if (constraint.type !== 'ONLY_CHANGE_SECTION' && constraint.type !== 'KEEP_SECTION') {
+      return constraint;
+    }
+    if (constraint.barRange && constraint.barRange.endBar > constraint.barRange.startBar) {
+      return constraint;
+    }
+    const sectionType = normalizeArrangementSection(
+      constraint.sectionType ?? promptSection ?? scopeType
+    );
+    const sectionId = constraint.sectionId ?? scopeId;
+    const range = sectionBarRange(project, sectionType, sectionId);
+    if (!range) {
+      return constraint;
+    }
+    return {
+      ...constraint,
+      barRange: range,
+      ...(sectionType ? { sectionType } : {}),
+      ...(sectionId ? { sectionId } : {}),
+    };
+  });
+}
+
 export function mergeProposalConstraints(
   prompt: string,
   project: MusicProject,
@@ -69,7 +104,12 @@ export function mergeProposalConstraints(
   const hard = extractConstraintsFromPrompt(prompt, project);
   const counterBars = counterMelodyOnlyBarRange(prompt);
   const wantsCounter = promptAsksForCounterMelody(prompt);
-  const constraints = mergePlannerConstraints(hard, proposal.constraints ?? [], Boolean(counterBars));
+  const constraints = hydrateSectionConstraints(
+    mergePlannerConstraints(hard, proposal.constraints ?? [], Boolean(counterBars)),
+    project,
+    prompt,
+    proposal
+  );
   const parsedBars = parseBarRangeFromPrompt(prompt);
   const sectionType = inferSectionTypeFromPrompt(prompt, project);
   const sectionRange = sectionType ? sectionBarRange(project, sectionType) : undefined;
@@ -121,8 +161,9 @@ export function mergeUiSelectionIntoProposal(
     || (proposal.scope.trackIds && proposal.scope.trackIds.length > 0)
   );
   const refersToThis = /\b(this|here|selection|selected)\b/i.test(text);
+  const addingSitar = /\bsitar\b/i.test(text) && /\b(add(?:ing)?|put|create|insert)\b/i.test(text);
   const hasUi = Boolean(
-    ui.selectedTrackId
+    (!addingSitar && ui.selectedTrackId)
     || (ui.selectedClipIds && ui.selectedClipIds.length > 0)
     || ui.focusedSectionId
     || ui.playbackLoop
@@ -180,7 +221,7 @@ export function mergeUiSelectionIntoProposal(
     }
   }
 
-  if ((!scope.trackIds || scope.trackIds.length === 0) && ui.selectedTrackId) {
+  if ((!scope.trackIds || scope.trackIds.length === 0) && ui.selectedTrackId && !addingSitar) {
     scope.trackIds = [ui.selectedTrackId];
     if (!constraints.some((constraint) => constraint.type === 'ONLY_CHANGE_TRACK')) {
       constraints.push({ type: 'ONLY_CHANGE_TRACK', trackId: ui.selectedTrackId });
@@ -207,20 +248,24 @@ export function previewMusicalEdit(
   requestText?: string,
   attachments?: readonly ResolvedMusicalAttachment[]
 ): EditPreview {
-  const normalized = ensureDrumKitSwap(
-    ensureAttachedClipReplace(
-      ensureClipResize(
-        ensureFixNoteRewrite(
-          normalizePlannerChanges(proposal),
+  const normalized = ensureSitarProposal(
+    ensureDrumKitSwap(
+      ensureAttachedClipReplace(
+        ensureClipResize(
+          ensureFixNoteRewrite(
+            normalizePlannerChanges(proposal),
+            project,
+            requestText ?? ''
+          ),
           project,
           requestText ?? ''
         ),
         project,
-        requestText ?? ''
+        requestText ?? '',
+        attachments ?? []
       ),
       project,
-      requestText ?? '',
-      attachments ?? []
+      requestText ?? ''
     ),
     project,
     requestText ?? ''
@@ -246,6 +291,34 @@ export function previewMusicalEdit(
   try {
     const mutations = compileProposal(normalized, isolated);
     const proposedProject = applyMutations(isolated, mutations);
+    if (promptMentionsSitar(requestText)) {
+      console.log('[SitarProposal] preview', JSON.stringify({
+        prompt: currentUserRequestText(requestText ?? ''),
+        changes: normalized.changes,
+        mutations: mutations.map((mutation) => ({
+          type: mutation.type,
+          ...('trackId' in mutation ? { trackId: mutation.trackId } : {}),
+          ...(mutation.type === 'generatePattern' ? {
+            createTrack: mutation.createTrack ?? null,
+            barRange: mutation.barRange,
+          } : {}),
+          ...(mutation.type === 'addTrack' ? {
+            name: mutation.name,
+            trackType: mutation.trackType,
+            instrumentId: mutation.instrumentId ?? null,
+            role: mutation.role ?? null,
+          } : {}),
+        })),
+        sitarTracks: proposedProject.tracks.filter((track) => isSitarTrack(track)).map((track) => ({
+          id: track.id,
+          name: track.name,
+          type: track.type,
+          role: track.role ?? null,
+          instrumentId: track.instrumentId ?? null,
+          gmProgram: track.gmProgram ?? null,
+        })),
+      }));
+    }
     const verification = [
       ...verifyConstraints(isolated, proposedProject, normalized.constraints),
       ...validatePatternApply(isolated, proposedProject, mutations)

@@ -15,6 +15,13 @@ export interface GenClip {
   length: number;
   notes: GenNote[];
   type: 'midi';
+  expressiveEvents?: Array<{
+    type: 'pitch_bend';
+    startBeat: number;
+    durationBeats: number;
+    fromPitch: number;
+    toPitch: number;
+  }>;
 }
 
 export interface GenTrack {

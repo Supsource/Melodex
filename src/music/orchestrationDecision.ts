@@ -130,6 +130,10 @@ const HINT_ALIASES: Record<string, string> = {
   lofikit: 'drum_lofi',
   rhodes: 'rhodes',
   electricpiano: 'rhodes',
+  sitar: 'sitar',
+  trapsitar: 'sitar',
+  punjabisitar: 'sitar',
+  lofisitar: 'sitar',
 };
 
 const RELATED_GENRES: Partial<Record<MusicStyle, MusicStyle[]>> = {
@@ -371,6 +375,7 @@ function coherentForGenre(role: OrchestrationRole, genre: MusicStyle, id: string
 }
 
 function trackTypeForDefinition(definition: InstrumentDefinition, role: OrchestrationRole): TrackType {
+  if (definition.id === 'sitar') return 'sitar';
   switch (definition.category) {
     case 'drums':
       return 'drums';
@@ -609,7 +614,7 @@ function mapPlanTypeToRole(type: string): OrchestrationRole | null {
   if (t === 'sub_bass' || t === 'synth_bass' || t === 'bass') return 'bass';
   if (t === 'chords' || t === 'piano' || t === 'electric_piano' || t === 'organ') return 'harmonicFoundation';
   if (t === 'pads' || t === 'ambient' || t === 'ambient_pad' || t === 'synth') return 'padTexture';
-  if (t === 'melody' || t === 'lead' || t === 'synth_lead') return 'lead';
+  if (t === 'melody' || t === 'lead' || t === 'synth_lead' || t === 'sitar') return 'lead';
   if (t === 'guitar' || t === 'acoustic_guitar' || t === 'electric_guitar' || t === 'strings') {
     return 'harmonicSupport';
   }

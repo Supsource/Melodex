@@ -30,5 +30,11 @@ export const INSTRUMENT_ID_ALIASES: Readonly<Record<string, InstrumentId>> = {
   acousticbass: 'gm-032',
   mutedtrumpet: 'gm-059',
   '808': '808Bass',
-  '808bass': '808Bass'
+  '808bass': '808Bass',
+  sitar: 'sitar',
+  indiansitar: 'sitar',
+  trapsitar: 'sitar',
+  punjabisitar: 'sitar',
+  lofisitar: 'sitar',
+  sitarhook: 'sitar'
 };

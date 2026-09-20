@@ -252,7 +252,7 @@ export function routeUserCommand(text: string, project: MusicProject | null): Ro
     return { kind: 'unknown', hint: 'solo_target' };
   }
 
-  if (/\b(remove|delete)\b/.test(t) && /\b(track|guitar|bass|piano|drum|flute|string)\b/.test(t)) {
+  if (/\b(remove|delete)\b/.test(t) && /\b(track|guitar|bass|piano|drum|flute|string|sitar)\b/.test(t)) {
     const phrase = extractTargetInstrumentPhrase(text) ?? inferFamilyWord(t);
     if (phrase) {
       return { kind: 'remove_track', query: phrase };

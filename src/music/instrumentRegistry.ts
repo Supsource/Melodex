@@ -536,16 +536,16 @@ export const INSTRUMENT_REGISTRY: Record<InstrumentCategory, InstrumentEntry[]> 
       displayName: 'Sitar',
       category: 'melody',
       subCategory: 'sitar',
-      trackType: 'lead',
+      trackType: 'sitar',
       instrumentId: 'sitar',
       register: 'high',
-      defaultDensity: 0.45,
-      defaultIntensity: 0.75,
-      genres: ['bollywood', 'world', 'cinematic'],
-      defaultVolume: 0,
+      defaultDensity: 0.32,
+      defaultIntensity: 0.62,
+      genres: ['bollywood', 'world', 'cinematic', 'hiphop', 'lofi'],
+      defaultVolume: -9,
       defaultPan: 0.1,
       midiRange: [55, 84],
-      aliases: ['sitar', 'sitar melody', 'indian sitar', 'classical sitar']
+      aliases: ['sitar', 'sitar melody', 'indian sitar', 'classical sitar', 'trap sitar', 'punjabi sitar', 'lofi sitar', 'sitar hook']
     },
     {
       id: 'violin',
