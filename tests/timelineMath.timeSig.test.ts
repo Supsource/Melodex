@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  adaptiveGridCellsPerBar,
   BEATS_PER_BAR,
   PX_PER_BEAT,
   barToX,
@@ -134,6 +135,23 @@ describe('musical snap and ruler labels', () => {
 
   it('converts 1/4 note to one third of a 3/4 bar', () => {
     expect(gridStepBars('1/4', 3, 4)).toBeCloseTo(1 / 3, 8);
+  });
+
+  it('splits arrangement grid cells 1 → 2 → 4 as zoom increases', () => {
+    expect(adaptiveGridCellsPerBar(40)).toBe(1);
+    expect(adaptiveGridCellsPerBar(80)).toBe(2);
+    expect(adaptiveGridCellsPerBar(160)).toBe(4);
+    expect(adaptiveGridCellsPerBar(320)).toBe(8);
+
+    const zoomedOut = musicalRulerMarks({ startBar: 1, endBar: 2 }, 0.25, 4);
+    expect(zoomedOut.some((m) => m.kind === 'beat' || m.kind === 'sub')).toBe(false);
+
+    const half = musicalRulerMarks({ startBar: 1, endBar: 1 }, 0.5, 4);
+    expect(half.some((m) => m.kind === 'beat')).toBe(false);
+    expect(half.filter((m) => m.kind === 'sub')).toHaveLength(1);
+
+    const defaultZoom = musicalRulerMarks({ startBar: 1, endBar: 1 }, 1, 4);
+    expect(defaultZoom.filter((m) => m.kind === 'beat')).toHaveLength(3);
   });
 
   it('never labels bars with wall-clock MM:SS', () => {
