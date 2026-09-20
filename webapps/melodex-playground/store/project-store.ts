@@ -30,6 +30,7 @@ type ProjectState = {
   pianoRollScrollX: number;
   pianoRollScrollY: number;
   aiPanelOpen: boolean;
+  pianoRollOpen: boolean;
   aiStatus: AiStatus;
   aiError: string | null;
   aiDraft: string;
@@ -55,6 +56,7 @@ type ProjectActions = {
   setTimelineScroll: (scroll: { x?: number; y?: number }) => void;
   setPianoRollScroll: (scroll: { x?: number; y?: number }) => void;
   setAiPanelOpen: (open: boolean) => void;
+  setPianoRollOpen: (open: boolean) => void;
   setAiStatus: (status: AiStatus) => void;
   setAiError: (error: string | null) => void;
   setAiDraft: (draft: string) => void;
@@ -84,6 +86,7 @@ const INITIAL_STATE: ProjectState = {
   pianoRollScrollX: 0,
   pianoRollScrollY: 0,
   aiPanelOpen: true,
+  pianoRollOpen: true,
   aiStatus: "idle",
   aiError: null,
   aiDraft: "Create a dark trap beat at 140 BPM with deep 808s",
@@ -185,6 +188,7 @@ export const useProjectStore = create<ProjectStore>((set) => ({
       pianoRollScrollY: scroll.y ?? state.pianoRollScrollY,
     })),
   setAiPanelOpen: (aiPanelOpen) => set({ aiPanelOpen }),
+  setPianoRollOpen: (pianoRollOpen) => set({ pianoRollOpen }),
   setAiStatus: (aiStatus) => set({ aiStatus }),
   setAiError: (aiError) => set({ aiError }),
   setAiDraft: (aiDraft) => set({ aiDraft }),
