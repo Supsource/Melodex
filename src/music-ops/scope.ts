@@ -2,15 +2,38 @@ import type { ArrangementSection, MusicProject, Track } from '../common/types';
 import { tracksMatchingRole } from './notes';
 import type { BarRange, EditScope, MusicalConstraint } from './types';
 
-export function sectionBarRange(project: MusicProject, sectionType?: string, sectionId?: string): BarRange | undefined {
-  const section = project.arrangement.find((entry) => (
-    (sectionId && entry.id === sectionId) ||
-    (sectionType && entry.type === sectionType)
-  ));
-  if (!section) {
+export function normalizeArrangementSection(value?: string): ArrangementSection | undefined {
+  if (!value) {
     return undefined;
   }
-  return { startBar: section.startBar, endBar: section.startBar + section.length };
+  const token = value.toLowerCase().replace(/[_-]+/g, ' ').replace(/^the\s+/, '').trim();
+  if (token === 'intro') return 'intro';
+  if (token === 'verse') return 'verse';
+  if (token === 'chorus' || token === 'hook' || token === 'drop') return 'chorus';
+  if (token === 'bridge') return 'bridge';
+  if (token === 'outro') return 'outro';
+  if (token === 'build') return 'build';
+  if (token === 'break') return 'break';
+  return undefined;
+}
+
+export function sectionBarRange(project: MusicProject, sectionType?: string, sectionId?: string): BarRange | undefined {
+  const wantedId = sectionId?.trim();
+  if (wantedId) {
+    const byId = project.arrangement.find((entry) => entry.id === wantedId);
+    if (byId) {
+      return { startBar: byId.startBar, endBar: byId.startBar + byId.length };
+    }
+  }
+  const wantedType = normalizeArrangementSection(sectionType);
+  if (!wantedType) {
+    return undefined;
+  }
+  const byType = project.arrangement.find((entry) => entry.type === wantedType);
+  if (!byType) {
+    return undefined;
+  }
+  return { startBar: byType.startBar, endBar: byType.startBar + byType.length };
 }
 
 export function resolveScopeBarRange(project: MusicProject, scope: EditScope): BarRange | undefined {
