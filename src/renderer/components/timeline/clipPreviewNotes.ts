@@ -1,6 +1,7 @@
-import { resolveClipNotes } from '@common/patterns';
+import { resolveEditableClipNotes } from '@common/clipEditorNotes';
+import { ticksToBars } from '@common/clips';
 import { getTrackClips } from '@common/tracks';
-import type { MidiClip, MidiNoteEvent, MusicProject, Track } from '@common/types';
+import { PPQ, type MidiClip, type MidiNoteEvent, type MusicProject, type Track } from '@common/types';
 
 export function noteMidi(note: MidiNoteEvent): number {
   if (typeof note.midi === 'number' && Number.isFinite(note.midi)) return note.midi;
@@ -65,15 +66,23 @@ export function notesForClipPreview(args: {
   liveProject?: MusicProject | null | undefined;
   isGhost?: boolean | undefined;
   pending?: PendingClipPreview | undefined;
+  beatsPerBar?: number;
 }): MidiNoteEvent[] {
   const { clip, liveProject, isGhost, pending } = args;
+  const beatsPerBar = args.beatsPerBar && args.beatsPerBar > 0 ? args.beatsPerBar : 4;
   if (pendingTouchesClip(pending, clip.id, isGhost)) {
     const proposed = findProposedClip(pending!.proposedProject, clip.id);
     if (proposed) {
-      return resolveClipNotes(proposed, pending!.proposedProject);
+      return resolveEditableClipNotes(proposed, pending!.proposedProject, beatsPerBar);
     }
   }
-  return resolveClipNotes(clip, liveProject);
+  return resolveEditableClipNotes(clip, liveProject, beatsPerBar);
+}
+
+/** Clip-relative start in bars, same meter as the piano roll. */
+export function clipPreviewStartBars(startTick: number, beatsPerBar: number): number {
+  const bpb = beatsPerBar > 0 ? beatsPerBar : 4;
+  return ticksToBars(startTick, PPQ, bpb);
 }
 
 /** Inline notes only so resolveClipNotes cannot fall back to a live pattern bank. */
@@ -103,7 +112,7 @@ export function buildAiPitchFreezeMap(
       if (!wanted.has(clip.id)) {
         continue;
       }
-      const fromNotes = midiRangeFromNotes(resolveClipNotes(clip, project));
+      const fromNotes = midiRangeFromNotes(resolveEditableClipNotes(clip, project));
       const range = fromNotes ?? trackRange;
       if (range) {
         out[clip.id] = range;
@@ -121,6 +130,7 @@ export function resolveClipMidiPreview(args: {
   sessionFreeze?: { min: number; max: number } | null | undefined;
   trackRange?: { min: number; max: number } | null | undefined;
   highlightActive?: boolean | undefined;
+  beatsPerBar?: number;
 }): {
   notes: MidiNoteEvent[];
   freezePitchRange: boolean;
@@ -128,9 +138,10 @@ export function resolveClipMidiPreview(args: {
   noteRangeMax?: number;
 } {
   const { clip, liveProject, isGhost, pending, sessionFreeze, trackRange, highlightActive } = args;
+  const beatsPerBar = args.beatsPerBar && args.beatsPerBar > 0 ? args.beatsPerBar : 4;
   const proposedSwap = pendingTouchesClip(pending, clip.id, isGhost);
-  const notes = notesForClipPreview({ clip, liveProject, isGhost, pending });
-  const liveRange = midiRangeFromNotes(resolveClipNotes(clip, liveProject));
+  const notes = notesForClipPreview({ clip, liveProject, isGhost, pending, beatsPerBar });
+  const liveRange = midiRangeFromNotes(resolveEditableClipNotes(clip, liveProject, beatsPerBar));
   const freeze = sessionFreeze
     ?? (proposedSwap ? liveRange : null)
     ?? (highlightActive ? trackRange : null)
