@@ -1,5 +1,5 @@
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
-import { Drum, Folder, Guitar, Library, ListMusic } from 'lucide-react';
+import { Drum, Folder, Guitar, Library, ListMusic, Trash2 } from 'lucide-react';
 
 import { getInstrumentDefinition } from '../../../audio/instruments/instrumentRegistry';
 import { sortTracksForTimeline } from '@common/timelineRoles';
@@ -70,16 +70,21 @@ function VolumeKnob({
 function TrackRow({
   track,
   selected,
-  onSelect
+  deleteArmed,
+  onSelect,
+  onArmDelete
 }: {
   track: Track;
   selected: boolean;
+  deleteArmed: boolean;
   onSelect: () => void;
+  onArmDelete: () => void;
 }) {
   const toggleTrackMute = useAppStore((s) => s.toggleTrackMute);
   const toggleTrackSolo = useAppStore((s) => s.toggleTrackSolo);
   const updateTrack = useAppStore((s) => s.updateTrack);
   const setTrackInstrument = useAppStore((s) => s.setTrackInstrument);
+  const removeTrack = useAppStore((s) => s.removeTrack);
   const armedTrackId = useAppStore((s) => s.armedTrackId);
   const setArmedTrackId = useAppStore((s) => s.setArmedTrackId);
   const instrumentLabel =
@@ -92,16 +97,24 @@ function TrackRow({
         selected ? 'bg-white/[0.06]' : 'hover:bg-white/[0.03]'
       }`}
       style={{ height: TRACK_ROW_HEIGHT_PX }}
-      onClick={onSelect}
+      onClick={(event) => {
+        if (event.detail > 1) {
+          return;
+        }
+        onSelect();
+      }}
     >
       <div className="w-1 shrink-0" style={{ backgroundColor: track.color || '#7C3AED' }} />
       <div className="flex min-w-0 flex-1 flex-col justify-center gap-1 px-2 py-1.5">
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1">
           <span className="min-w-0 flex-1 truncate text-[12px] font-medium text-white/90">{track.name}</span>
           <div className="shrink-0" onClick={(event) => event.stopPropagation()}>
             <InstrumentPicker
               mode="replace"
               triggerLabel={instrumentLabel}
+              onRemove={() => {
+                void removeTrack(track.id);
+              }}
               onSelect={(request) => {
                 if (request.instrumentId) {
                   void setTrackInstrument(track.id, request.instrumentId);
@@ -109,6 +122,35 @@ function TrackRow({
               }}
             />
           </div>
+          {deleteArmed ? (
+            <button
+              type="button"
+              data-track-delete-arm=""
+              className="flex size-5 shrink-0 items-center justify-center rounded bg-red-500/20 text-red-200 hover:bg-red-500/35"
+              title={`Delete ${track.name}`}
+              aria-label={`Delete ${track.name}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                void removeTrack(track.id);
+              }}
+            >
+              <Trash2 className="size-3.5" strokeWidth={1.75} />
+            </button>
+          ) : (
+            <button
+              type="button"
+              data-track-delete-arm=""
+              className="size-5 shrink-0 cursor-pointer rounded hover:bg-white/[0.06]"
+              title="Double-click to delete track"
+              aria-label={`Double-click to delete ${track.name}`}
+              onClick={(e) => e.stopPropagation()}
+              onDoubleClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                onArmDelete();
+              }}
+            />
+          )}
         </div>
         <div className="flex items-center gap-1">
           <button
@@ -203,6 +245,7 @@ export function TrackSidebar({
   onToggleDrum
 }: TrackSidebarProps) {
   const [listTab, setListTab] = useState<SidebarTab>('tracks');
+  const [deleteArmedTrackId, setDeleteArmedTrackId] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const isLibraryOpen = useLibraryStore((s) => s.isLibraryOpen);
   const toggleLibrary = useLibraryStore((s) => s.toggleLibrary);
@@ -228,6 +271,31 @@ export function TrackSidebar({
       el.scrollTop = scrollY;
     }
   }, [scrollY]);
+
+  useEffect(() => {
+    if (!deleteArmedTrackId) {
+      return;
+    }
+    const dismiss = (event: PointerEvent | KeyboardEvent) => {
+      if (event instanceof KeyboardEvent) {
+        if (event.key === 'Escape') {
+          setDeleteArmedTrackId(null);
+        }
+        return;
+      }
+      const target = event.target as HTMLElement | null;
+      if (target?.closest('[data-track-delete-arm]')) {
+        return;
+      }
+      setDeleteArmedTrackId(null);
+    };
+    window.addEventListener('pointerdown', dismiss);
+    window.addEventListener('keydown', dismiss);
+    return () => {
+      window.removeEventListener('pointerdown', dismiss);
+      window.removeEventListener('keydown', dismiss);
+    };
+  }, [deleteArmedTrackId]);
 
   return (
     <aside className="flex h-full w-full min-w-0 flex-col bg-[var(--studio-rail,#1a1a1e)]">
@@ -303,7 +371,12 @@ export function TrackSidebar({
                   key={track.id}
                   track={track}
                   selected={selectedTrack?.id === track.id}
+                  deleteArmed={deleteArmedTrackId === track.id}
+                  onArmDelete={() => setDeleteArmedTrackId(track.id)}
                   onSelect={() => {
+                    if (deleteArmedTrackId && deleteArmedTrackId !== track.id) {
+                      setDeleteArmedTrackId(null);
+                    }
                     if (selectedTrack?.id === track.id) {
                       clearArrangementSelection();
                       return;

@@ -42,6 +42,7 @@ export const TrackHeadersLayer = memo(function TrackHeadersLayer({
   const toggleTrackMute = useAppStore((state) => state.toggleTrackMute);
   const toggleTrackSolo = useAppStore((state) => state.toggleTrackSolo);
   const updateTrack = useAppStore((state) => state.updateTrack);
+  const removeTrack = useAppStore((state) => state.removeTrack);
   const [hoveredTrackId, setHoveredTrackId] = useState<string | null>(null);
 
   const handleVolumePercent = useCallback(
@@ -146,6 +147,18 @@ export const TrackHeadersLayer = memo(function TrackHeadersLayer({
                 title="Solo"
               >
                 S
+              </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  void removeTrack(track.id);
+                }}
+                className="flex h-[20px] w-[20px] items-center justify-center rounded text-[10px] font-bold text-white/40 transition-all duration-150 hover:bg-red-500/25 hover:text-red-200"
+                title={`Delete ${track.name}`}
+                aria-label={`Delete ${track.name}`}
+              >
+                ×
               </button>
 
               <div className="ml-auto flex min-w-0 flex-1 items-center gap-1 pl-1">

@@ -11,6 +11,7 @@ import { InstrumentBrowserList } from '@/components/LibraryPanel/InstrumentBrows
 interface InstrumentPickerProps {
   className?: string;
   onSelect: (request: AddTrackRequest) => void;
+  onRemove?: () => void;
   mode?: 'add' | 'replace';
   triggerLabel?: string;
 }
@@ -46,7 +47,7 @@ function positionMenu(rect: DOMRect, preferUp: boolean): { style: CSSProperties;
   return { style, listMaxHeight };
 }
 
-export function InstrumentPicker({ className, onSelect, mode = 'add', triggerLabel }: InstrumentPickerProps) {
+export function InstrumentPicker({ className, onSelect, onRemove, mode = 'add', triggerLabel }: InstrumentPickerProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [menuLayout, setMenuLayout] = useState<{ style: CSSProperties; listMaxHeight: number } | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
@@ -157,6 +158,21 @@ export function InstrumentPicker({ className, onSelect, mode = 'add', triggerLab
               <div className="overflow-auto p-2" style={{ maxHeight: menuLayout.listMaxHeight }}>
                 <InstrumentBrowserList onSelect={handleCatalogSelect} defaultExpandAll />
               </div>
+              {mode === 'replace' && onRemove ? (
+                <div className="border-t border-white/8 p-2">
+                  <button
+                    type="button"
+                    className="flex w-full items-center justify-center rounded-md px-3 py-2 text-sm text-red-300 transition hover:bg-red-500/15"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      setIsOpen(false);
+                      onRemove();
+                    }}
+                  >
+                    Delete track
+                  </button>
+                </div>
+              ) : null}
             </div>,
             document.body
           )

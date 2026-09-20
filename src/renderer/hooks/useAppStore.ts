@@ -2958,15 +2958,39 @@ export const useAppStore = create<AppState>((set, get) => ({
     });
   },
   async removeTrack(trackId) {
-    const trackName = get().currentProject?.tracks.find((track) => track.id === trackId)?.name ?? 'track';
+    const project = get().currentProject;
+    const track = project?.tracks.find((row) => row.id === trackId);
+    if (!project || !track) {
+      return;
+    }
 
-    await get().updateProject((project) => ({
-      ...project,
-      tracks: project.tracks.filter((track) => track.id !== trackId)
+    const trackName = track.name || 'track';
+    const removedClipIds = new Set(getTrackClips(track).map((clip) => clip.id));
+    const timeline = useTimelineStore.getState();
+    if (timeline.selectedTrackId === trackId || timeline.activeClipTrackId === trackId) {
+      timeline.clearArrangementFocus();
+    }
+
+    set({
+      selectedClipIds: new Set([...get().selectedClipIds].filter((clipId) => !removedClipIds.has(clipId))),
+      ...(get().armedTrackId === trackId ? { armedTrackId: null } : {}),
+      ...(get().pluginPanelTrackId === trackId ? { pluginPanelTrackId: null } : {}),
+      ...(get().automationLaneTrackId === trackId ? { automationLaneTrackId: null } : {})
+    });
+
+    const changed = await get().updateProject((next) => ({
+      ...next,
+      tracks: next.tracks.filter((row) => row.id !== trackId),
+      ...(next.sidechain && (next.sidechain.sourceTrackId === trackId || next.sidechain.destTrackId === trackId)
+        ? { sidechain: null }
+        : {})
     }), {
       historyLabel: `Removed ${trackName}`,
       statusLine: `Removed ${trackName}.`
     });
+    if (changed) {
+      useToastStore.getState().pushToast(`Removed ${trackName}`);
+    }
   },
   async moveTrack(trackId, direction) {
     const currentTracks = get().currentProject?.tracks ?? [];

@@ -15,6 +15,7 @@ export const SHORTCUT_CATALOG: ShortcutCatalogRow[] = [
   { action: 'Play / pause', keys: 'Space', context: 'Transport' },
   { action: 'Toggle mixer', keys: 'M', context: 'Studio' },
   { action: 'Delete selected clips', keys: 'Delete / Backspace', context: 'Arrangement' },
+  { action: 'Delete selected track', keys: 'Delete / Backspace', context: 'Arrangement' },
   { action: 'Split clips at playhead', keys: 'S', context: 'Arrangement' },
   { action: 'Duplicate clip', keys: 'D', context: 'Arrangement' },
   { action: 'Copy clips', keys: 'Cmd/Ctrl+C', context: 'Arrangement' },
