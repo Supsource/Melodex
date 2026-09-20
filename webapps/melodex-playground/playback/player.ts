@@ -1,6 +1,8 @@
 import { WorkletSynthesizer } from "spessasynth_lib";
 
 import type { MusicProject } from "../../../src/common/types";
+import { getClipStartBar } from "../../../src/common/project";
+import { getTrackClips } from "../../../src/common/tracks";
 
 import {
   IDLE_DIAGNOSTICS,
@@ -8,7 +10,7 @@ import {
   isPlaybackDev,
   type PlaybackDiagnostics,
 } from "./diagnostics";
-import { collectProjectNoteEvents, projectDurationSeconds, type ProjectNoteEvent } from "./schedule";
+import { barsToSeconds, clipDurationSeconds, collectClipNoteEvents, collectProjectNoteEvents, projectDurationSeconds, type ProjectNoteEvent } from "./schedule";
 
 export type PlayerState = "idle" | "loading" | "ready" | "playing" | "paused" | "error";
 
@@ -19,6 +21,8 @@ export type PlaygroundPlayerStatus = {
   message?: string;
   positionSeconds: number;
   durationSeconds: number;
+  scope: "song" | "clip";
+  clipId: string | null;
   bankBytesLoaded?: number;
   bankBytesTotal?: number;
   diagnostics: PlaybackDiagnostics;
@@ -66,6 +70,8 @@ function emptyStatus(patch: Partial<PlaygroundPlayerStatus> = {}): PlaygroundPla
     engine: null,
     positionSeconds: 0,
     durationSeconds: 0,
+    scope: "song",
+    clipId: null,
     bankBytesLoaded: 0,
     bankBytesTotal: 0,
     diagnostics: { ...IDLE_DIAGNOSTICS },
@@ -99,6 +105,11 @@ async function fetchWithTimeout(url: string, timeoutMs: number, signal?: AbortSi
 
 export class PlaygroundPlayer {
   private events: ProjectNoteEvent[] = [];
+  private songEvents: ProjectNoteEvent[] = [];
+  private songDuration = 0;
+  private playScope: "song" | "clip" = "song";
+  private activeClipId: string | null = null;
+  private clipStartSeconds = 0;
   private timers: number[] = [];
   private soundfont: SoundfontHandle | null = null;
   private bankLoaded = false;
@@ -152,6 +163,13 @@ export class PlaygroundPlayer {
     return this.durationSeconds;
   }
 
+  getArrangementPosition(): number {
+    if (this.playScope === "clip") {
+      return this.clipStartSeconds + this.getPosition();
+    }
+    return this.getPosition();
+  }
+
   getEventCount(): number {
     return this.events.length;
   }
@@ -186,8 +204,13 @@ export class PlaygroundPlayer {
 
   loadProject(project: MusicProject): void {
     this.haltPlayback({ keepOffset: false });
-    this.events = collectProjectNoteEvents(project);
-    this.durationSeconds = projectDurationSeconds(project);
+    this.songEvents = collectProjectNoteEvents(project);
+    this.songDuration = projectDurationSeconds(project);
+    this.events = this.songEvents;
+    this.durationSeconds = this.songDuration;
+    this.playScope = "song";
+    this.activeClipId = null;
+    this.clipStartSeconds = 0;
     this.offsetSeconds = 0;
     if (this.events.length === 0) {
       this.setStatus({
@@ -220,7 +243,56 @@ export class PlaygroundPlayer {
     });
   }
 
+  loadClip(project: MusicProject, trackId: string, clipId: string): void {
+    const track = project.tracks.find((item) => item.id === trackId);
+    const clip = track ? getTrackClips(track).find((item) => item.id === clipId) : undefined;
+    const events = collectClipNoteEvents(project, trackId, clipId);
+    const samePaused =
+      this.playScope === "clip" && this.activeClipId === clipId && this.status.state === "paused";
+    if (!samePaused) {
+      this.haltPlayback({ keepOffset: false });
+      this.offsetSeconds = 0;
+    }
+    this.events = events;
+    this.durationSeconds = clip ? clipDurationSeconds(clip, project.bpm) : 0;
+    this.playScope = "clip";
+    this.activeClipId = clipId;
+    this.clipStartSeconds = clip ? barsToSeconds(Math.max(0, getClipStartBar(clip) - 1), project.bpm) : 0;
+    if (this.events.length === 0) {
+      this.setStatus({
+        state: "error",
+        engine: null,
+        error: "This clip has no playable notes.",
+        message: undefined,
+        durationSeconds: this.durationSeconds,
+        diagnostics: {
+          ...IDLE_DIAGNOSTICS,
+          midiEvents: 0,
+          playback: "error",
+          detail: "No MIDI events in the selected clip.",
+        },
+      });
+      return;
+    }
+    this.setStatus({
+      state: samePaused ? "paused" : "ready",
+      engine: this.soundfont ? "soundfont" : null,
+      error: undefined,
+      message: undefined,
+      durationSeconds: this.durationSeconds,
+      diagnostics: {
+        ...this.status.diagnostics,
+        midiEvents: this.events.length,
+        playback: samePaused ? "paused" : "stopped",
+        detail: undefined,
+      },
+    });
+  }
+
   async play(): Promise<void> {
+    if (this.playScope === "clip") {
+      this.restoreSong();
+    }
     if (this.events.length === 0) {
       this.setStatus({
         state: "error",
@@ -234,13 +306,38 @@ export class PlaygroundPlayer {
     if (this.status.state !== "paused") {
       this.offsetSeconds = 0;
     }
+    await this.startEngine(resumeFrom);
+  }
+
+  async playClip(project: MusicProject, trackId: string, clipId: string): Promise<void> {
+    const resume =
+      this.playScope === "clip" && this.activeClipId === clipId && this.status.state === "paused";
+    if (!resume) {
+      this.loadClip(project, trackId, clipId);
+    }
+    if (this.events.length === 0 || this.playScope !== "clip") {
+      return;
+    }
+    await this.startEngine(resume ? this.offsetSeconds : 0);
+  }
+
+  private restoreSong(): void {
+    this.haltPlayback({ keepOffset: false });
+    this.events = this.songEvents;
+    this.durationSeconds = this.songDuration;
+    this.playScope = "song";
+    this.activeClipId = null;
+    this.clipStartSeconds = 0;
+    this.offsetSeconds = 0;
+  }
+
+  private async startEngine(resumeFrom: number): Promise<void> {
     this.clearTimers();
     this.stopPlayhead();
     this.soundfont?.stopAll();
     const generation = ++this.playGeneration;
     this.loadAbort?.abort();
     this.loadAbort = new AbortController();
-    const loadSignal = this.loadAbort.signal;
 
     const diagnostics: PlaybackDiagnostics = {
       audioContext: this.context?.state ?? "missing",
@@ -378,8 +475,16 @@ export class PlaygroundPlayer {
   }
 
   stop(): void {
+    const hadClip = this.playScope === "clip";
     this.haltPlayback({ keepOffset: false });
     this.offsetSeconds = 0;
+    if (hadClip) {
+      this.events = this.songEvents;
+      this.durationSeconds = this.songDuration;
+      this.playScope = "song";
+      this.activeClipId = null;
+      this.clipStartSeconds = 0;
+    }
     this.emitPosition();
     if (this.status.state === "error" && this.events.length === 0) {
       return;
@@ -755,6 +860,8 @@ export class PlaygroundPlayer {
     this.status = {
       ...this.status,
       ...patch,
+      scope: this.playScope,
+      clipId: this.activeClipId,
       positionSeconds: this.getPosition(),
       durationSeconds: this.durationSeconds,
       diagnostics: patch.diagnostics ?? this.status.diagnostics,
