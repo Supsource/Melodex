@@ -64,10 +64,11 @@ type ProjectActions = {
 
 export type ProjectStore = ProjectState & ProjectActions;
 
-function firstClipId(project: MusicProject, trackId: string): string | null {
+function firstMidiClipId(project: MusicProject, trackId: string): string | null {
   const track = project.tracks.find((item) => item.id === trackId);
   if (!track) return null;
-  return getTrackClips(track)[0]?.id ?? null;
+  const clips = getTrackClips(track);
+  return clips.find((clip) => clip.kind !== "audio")?.id ?? clips[0]?.id ?? null;
 }
 
 const INITIAL_STATE: ProjectState = {
@@ -93,7 +94,7 @@ export const useProjectStore = create<ProjectStore>((set) => ({
   ...INITIAL_STATE,
   setProject: (project) => {
     const trackId = project?.tracks[0]?.id ?? null;
-    const clipId = project && trackId ? firstClipId(project, trackId) : null;
+    const clipId = project && trackId ? firstMidiClipId(project, trackId) : null;
     set({
       project,
       selectedTrackId: trackId,
@@ -113,7 +114,7 @@ export const useProjectStore = create<ProjectStore>((set) => ({
       track && snapshot.selectedClipId && getTrackClips(track).some((clip) => clip.id === snapshot.selectedClipId)
         ? snapshot.selectedClipId
         : track
-          ? firstClipId(snapshot.project, track.id)
+          ? firstMidiClipId(snapshot.project, track.id)
           : null;
     set({
       project: snapshot.project,
@@ -128,7 +129,7 @@ export const useProjectStore = create<ProjectStore>((set) => ({
   },
   selectTrack: (trackId) =>
     set((state) => {
-      const clipId = state.project && trackId ? firstClipId(state.project, trackId) : null;
+      const clipId = state.project && trackId ? firstMidiClipId(state.project, trackId) : null;
       return {
         selectedTrackId: trackId,
         selectedClipId: clipId,
