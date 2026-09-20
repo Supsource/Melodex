@@ -3,6 +3,7 @@ import { getClipStartBar } from '../common/project';
 import { getTrackClips } from '../common/tracks';
 import type { MidiNoteEvent, MusicProject, Track } from '../common/types';
 import { inferTrackRole } from '../musicEngine/trackReference';
+import { isSitarTrack } from '../music/generators/sitar';
 import type { BarRange } from './types';
 
 export function noteAbsStartBar(startTick: number, clipStartBar: number): number {
@@ -37,6 +38,9 @@ export function isBassTrackType(type: string | undefined): boolean {
 }
 
 export function resolvedTrackRole(track: Track): string {
+  if (isSitarTrack(track)) {
+    return track.role || 'lead';
+  }
   if (track.role) {
     return track.role;
   }
