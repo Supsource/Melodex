@@ -49,6 +49,7 @@ export function PlaygroundApp() {
   const quotaLabel = `${quota?.generationsRemaining ?? "—"} gens · ${quota?.editsRemaining ?? "—"} edits`;
 
   useEffect(() => {
+    void playgroundPlayer.prefetchBank();
     const offStatus = playgroundPlayer.onStatus(setPlayerStatus);
     if (isPlaybackDev()) {
       const debug = window as unknown as {

@@ -20,7 +20,7 @@ export function ArrangementPlayhead({ bpm, beatsPerBar, zoomLevel, height }: Arr
     const tick = () => {
       const node = ref.current;
       if (node) {
-        const bars = playheadBarsFromSeconds(playgroundPlayer.getPosition(), bpm, beatsPerBar);
+        const bars = playheadBarsFromSeconds(playgroundPlayer.getArrangementPosition(), bpm, beatsPerBar);
         const x = playheadXPx(bars, zoomLevel, beatsPerBar);
         node.style.transform = `translateX(${x}px)`;
       }

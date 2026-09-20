@@ -122,4 +122,24 @@ describe("playground project store", () => {
     expect(useProjectStore.getState().project?.id).toBe("from-ai");
     expect(useProjectStore.getState().project?.tracks[0]?.midiData?.clips[0]?.startBar).toBe(1);
   });
+
+  it("hides and shows the piano roll", () => {
+    expect(useProjectStore.getState().pianoRollOpen).toBe(true);
+    useProjectStore.getState().setPianoRollOpen(false);
+    expect(useProjectStore.getState().pianoRollOpen).toBe(false);
+    useProjectStore.getState().reset();
+    expect(useProjectStore.getState().pianoRollOpen).toBe(true);
+  });
+
+  it("opens the piano roll onto a selected MIDI clip", () => {
+    const project = minimalMusicProject();
+    useProjectStore.getState().setProject(project);
+    useProjectStore.getState().setPianoRollOpen(false);
+    useProjectStore.getState().selectClip("clip-1", "track-drums");
+    useProjectStore.getState().setPianoRollOpen(true);
+    const state = useProjectStore.getState();
+    expect(state.selectedClipId).toBe("clip-1");
+    expect(state.selectedTrackId).toBe("track-drums");
+    expect(state.pianoRollOpen).toBe(true);
+  });
 });

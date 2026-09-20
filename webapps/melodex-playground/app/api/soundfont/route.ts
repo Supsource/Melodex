@@ -28,7 +28,7 @@ export async function GET() {
     headers: {
       "Content-Type": "application/octet-stream",
       "Content-Length": String(size),
-      "Cache-Control": "public, max-age=86400",
+      "Cache-Control": "public, max-age=86400, immutable",
     },
   });
 }

@@ -14,6 +14,7 @@ import {
   snapClipStartBar,
   TRACK_ROW_HEIGHT_PX,
 } from "@/daw/math/timeline-math";
+import { isEditableMidiClip } from "@/daw/piano-roll/edit-notes";
 import { cn } from "@/lib/utils";
 import { useProjectStore } from "@/store/project-store";
 
@@ -57,6 +58,7 @@ export function ArrangementClip({
   const selectedClipId = useProjectStore((state) => state.selectedClipId);
   const selectedClipIds = useProjectStore((state) => state.selectedClipIds);
   const selectClip = useProjectStore((state) => state.selectClip);
+  const setPianoRollOpen = useProjectStore((state) => state.setPianoRollOpen);
   const { preview, setPreview, contentRef } = useArrangementEdit();
   const sessionRef = useRef<DragSession | null>(null);
   const beatsRef = useRef(beatsPerBar);
@@ -219,9 +221,21 @@ export function ArrangementClip({
       data-arrangement-clip={clip.id}
       onPointerDown={(event) => {
         if ((event.target as HTMLElement).closest("[data-clip-resize]")) return;
+        if (event.detail > 1) {
+          event.preventDefault();
+          event.stopPropagation();
+          return;
+        }
         beginDrag(event, "move");
       }}
       onClick={(event) => event.stopPropagation()}
+      onDoubleClick={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        if (!isEditableMidiClip(clip)) return;
+        selectClip(clip.id, trackId);
+        setPianoRollOpen(true);
+      }}
       onKeyDown={(event) => {
         if (event.key === "Enter" || event.key === " ") {
           event.preventDefault();

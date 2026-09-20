@@ -1,7 +1,7 @@
 import { resolveClipNotes } from "../../../../src/common/patterns";
 import { getClipLength } from "../../../../src/common/project";
 import { getTrackClips } from "../../../../src/common/tracks";
-import type { Clip, MidiNoteEvent, MusicProject } from "../../../../src/common/types";
+import type { Clip, MidiNoteEvent, MusicProject, Track } from "../../../../src/common/types";
 import { barsToTick } from "../../../../src/common/midiViewLayout";
 import { updateClipNotesInProject } from "../../../../src/services/projectMutation";
 
@@ -22,6 +22,26 @@ export function findClip(project: MusicProject, trackId: string, clipId: string)
   const track = project.tracks.find((item) => item.id === trackId);
   if (!track) return undefined;
   return getTrackClips(track).find((clip) => clip.id === clipId);
+}
+
+export function locateClip(
+  project: MusicProject,
+  clipId: string | null | undefined,
+  preferredTrackId?: string | null
+): { track: Track; clip: Clip } | undefined {
+  if (!clipId) return undefined;
+  const preferred = preferredTrackId
+    ? project.tracks.find((item) => item.id === preferredTrackId)
+    : undefined;
+  if (preferred) {
+    const clip = getTrackClips(preferred).find((item) => item.id === clipId);
+    if (clip) return { track: preferred, clip };
+  }
+  for (const item of project.tracks) {
+    const clip = getTrackClips(item).find((candidate) => candidate.id === clipId);
+    if (clip) return { track: item, clip };
+  }
+  return undefined;
 }
 
 export function isEditableMidiClip(clip: Clip | undefined): clip is Clip {
@@ -174,6 +194,103 @@ export function previewResizedNotes(
       ),
     };
   });
+}
+
+export function resizeNoteLeftInClip(
+  project: MusicProject,
+  trackId: string,
+  clipId: string,
+  noteId: string,
+  nextStartTick: number,
+  gridSize: GridSize,
+  beatsPerBar: number
+): MusicProject {
+  const clip = findClip(project, trackId, clipId);
+  if (!isEditableMidiClip(clip)) return project;
+  const lengthTicks = clipLengthTicks(clip, beatsPerBar);
+  const minTicks = gridTicksFor(gridSize, beatsPerBar);
+  const next = sourceClipNotes(project, clip).map((note) => {
+    if (note.id !== noteId) return note;
+    return resizeNoteFromLeft(note, nextStartTick, gridSize, beatsPerBar, lengthTicks, minTicks);
+  });
+  return updateClipNotesInProject(project, trackId, clipId, next);
+}
+
+export function previewResizedLeftNotes(
+  notes: MidiNoteEvent[],
+  noteId: string,
+  nextStartTick: number,
+  gridSize: GridSize,
+  beatsPerBar: number,
+  lengthTicks: number
+): MidiNoteEvent[] {
+  const minTicks = gridTicksFor(gridSize, beatsPerBar);
+  return notes.map((note) => {
+    if (note.id !== noteId) return note;
+    return resizeNoteFromLeft(note, nextStartTick, gridSize, beatsPerBar, lengthTicks, minTicks);
+  });
+}
+
+function resizeNoteFromLeft(
+  note: MidiNoteEvent,
+  nextStartTick: number,
+  gridSize: GridSize,
+  beatsPerBar: number,
+  lengthTicks: number,
+  minTicks: number
+): MidiNoteEvent {
+  const endTick = note.startTick + Math.max(1, note.durationTicks);
+  const startTick = Math.max(0, Math.min(snapStartTick(nextStartTick, gridSize, beatsPerBar), endTick - minTicks));
+  const durationTicks = clampDurationTicks(endTick - startTick, startTick, lengthTicks, minTicks);
+  return { ...note, startTick, durationTicks };
+}
+
+export function setNotesVelocityInClip(
+  project: MusicProject,
+  trackId: string,
+  clipId: string,
+  noteIds: string[],
+  velocity: number
+): MusicProject {
+  const clip = findClip(project, trackId, clipId);
+  if (!isEditableMidiClip(clip)) return project;
+  const selected = new Set(noteIds);
+  const nextVelocity = Math.max(1, Math.min(127, Math.round(velocity)));
+  const next = sourceClipNotes(project, clip).map((note) =>
+    selected.has(note.id) ? { ...note, velocity: nextVelocity } : note
+  );
+  return updateClipNotesInProject(project, trackId, clipId, next);
+}
+
+export function previewVelocityNotes(notes: MidiNoteEvent[], noteIds: string[], velocity: number): MidiNoteEvent[] {
+  const selected = new Set(noteIds);
+  const nextVelocity = Math.max(1, Math.min(127, Math.round(velocity)));
+  return notes.map((note) => (selected.has(note.id) ? { ...note, velocity: nextVelocity } : note));
+}
+
+export function nudgeNotesInClip(
+  project: MusicProject,
+  trackId: string,
+  clipId: string,
+  noteIds: string[],
+  deltaTicks: number,
+  deltaPitch: number,
+  beatsPerBar: number
+): MusicProject {
+  const clip = findClip(project, trackId, clipId);
+  if (!isEditableMidiClip(clip)) return project;
+  const selected = new Set(noteIds);
+  const lengthTicks = clipLengthTicks(clip, beatsPerBar);
+  const next = sourceClipNotes(project, clip).map((note) => {
+    if (!selected.has(note.id)) return note;
+    const durationTicks = Math.max(1, note.durationTicks);
+    return {
+      ...note,
+      startTick: clampStartTick(note.startTick + deltaTicks, durationTicks, lengthTicks),
+      pitch: clampMidiPitch(note.pitch + deltaPitch),
+    };
+  });
+  return updateClipNotesInProject(project, trackId, clipId, next);
 }
 
 export function deleteNotesInClip(

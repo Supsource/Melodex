@@ -1,8 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { pianoNoteProject } from "../playback/minimal-project";
 import { PlaygroundPlayer } from "../playback/player";
-import { collectProjectNoteEvents } from "../playback/schedule";
+import { collectClipNoteEvents, collectProjectNoteEvents } from "../playback/schedule";
 import { minimalMusicProject } from "./fixtures";
 
 describe("PlaygroundPlayer", () => {
@@ -33,5 +33,36 @@ describe("PlaygroundPlayer", () => {
     expect(player.getSnapshot().state).toBe("ready");
     expect(player.getEventCount()).toBeGreaterThan(0);
     expect(player.getDuration()).toBeGreaterThan(0);
+  });
+
+  it("loads a clip preview without touching the song event list until restored", () => {
+    const player = new PlaygroundPlayer();
+    const project = minimalMusicProject();
+    player.loadProject(project);
+    const songCount = player.getEventCount();
+    expect(player.getSnapshot().scope).toBe("song");
+    player.loadClip(project, "track-drums", "clip-1");
+    const snapshot = player.getSnapshot();
+    expect(snapshot.scope).toBe("clip");
+    expect(snapshot.clipId).toBe("clip-1");
+    expect(player.getEventCount()).toBe(collectClipNoteEvents(project, "track-drums", "clip-1").length);
+    expect(player.getEventCount()).toBeLessThanOrEqual(songCount);
+    player.stop();
+    expect(player.getSnapshot().scope).toBe("song");
+    expect(player.getEventCount()).toBe(songCount);
+    player.dispose();
+  });
+
+  it("prefetchBank stores the bank and does not fetch again", async () => {
+    const bytes = new Uint8Array([1, 2, 3, 4]);
+    const fetchMock = vi.fn(async () => new Response(bytes, { headers: { "Content-Length": "4" } }));
+    vi.stubGlobal("fetch", fetchMock);
+    const player = new PlaygroundPlayer();
+    await player.prefetchBank();
+    expect(player.hasPrefetchedBank()).toBe(true);
+    await player.prefetchBank();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    player.dispose();
+    vi.unstubAllGlobals();
   });
 });

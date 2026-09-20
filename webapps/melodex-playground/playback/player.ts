@@ -1,6 +1,8 @@
 import { WorkletSynthesizer } from "spessasynth_lib";
 
 import type { MusicProject } from "../../../src/common/types";
+import { getClipStartBar } from "../../../src/common/project";
+import { getTrackClips } from "../../../src/common/tracks";
 
 import {
   IDLE_DIAGNOSTICS,
@@ -8,7 +10,7 @@ import {
   isPlaybackDev,
   type PlaybackDiagnostics,
 } from "./diagnostics";
-import { collectProjectNoteEvents, projectDurationSeconds, type ProjectNoteEvent } from "./schedule";
+import { barsToSeconds, clipDurationSeconds, collectClipNoteEvents, collectProjectNoteEvents, projectDurationSeconds, type ProjectNoteEvent } from "./schedule";
 
 export type PlayerState = "idle" | "loading" | "ready" | "playing" | "paused" | "error";
 
@@ -19,6 +21,10 @@ export type PlaygroundPlayerStatus = {
   message?: string;
   positionSeconds: number;
   durationSeconds: number;
+  scope: "song" | "clip";
+  clipId: string | null;
+  bankBytesLoaded?: number;
+  bankBytesTotal?: number;
   diagnostics: PlaybackDiagnostics;
 };
 
@@ -64,9 +70,24 @@ function emptyStatus(patch: Partial<PlaygroundPlayerStatus> = {}): PlaygroundPla
     engine: null,
     positionSeconds: 0,
     durationSeconds: 0,
+    scope: "song",
+    clipId: null,
+    bankBytesLoaded: 0,
+    bankBytesTotal: 0,
     diagnostics: { ...IDLE_DIAGNOSTICS },
     ...patch,
   };
+}
+
+function concatBytes(chunks: Uint8Array[]): ArrayBuffer {
+  const total = chunks.reduce((sum, chunk) => sum + chunk.byteLength, 0);
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out.buffer;
 }
 
 async function fetchWithTimeout(url: string, timeoutMs: number, signal?: AbortSignal): Promise<Response> {
@@ -84,9 +105,20 @@ async function fetchWithTimeout(url: string, timeoutMs: number, signal?: AbortSi
 
 export class PlaygroundPlayer {
   private events: ProjectNoteEvent[] = [];
+  private songEvents: ProjectNoteEvent[] = [];
+  private songDuration = 0;
+  private playScope: "song" | "clip" = "song";
+  private activeClipId: string | null = null;
+  private clipStartSeconds = 0;
   private timers: number[] = [];
   private soundfont: SoundfontHandle | null = null;
   private bankLoaded = false;
+  private bankBuffer: ArrayBuffer | null = null;
+  private prefetchPromise: Promise<ArrayBuffer> | null = null;
+  private prefetchAbort: AbortController | null = null;
+  private previewOsc: OscillatorNode | null = null;
+  private previewGain: GainNode | null = null;
+  private previewMidi: { pitch: number; channel: number } | null = null;
   private context: AudioContext | null = null;
   private output: GainNode | null = null;
   private workletLoaded = false;
@@ -131,14 +163,54 @@ export class PlaygroundPlayer {
     return this.durationSeconds;
   }
 
+  getArrangementPosition(): number {
+    if (this.playScope === "clip") {
+      return this.clipStartSeconds + this.getPosition();
+    }
+    return this.getPosition();
+  }
+
   getEventCount(): number {
     return this.events.length;
   }
 
+  hasPrefetchedBank(): boolean {
+    return Boolean(this.bankBuffer) || this.bankLoaded;
+  }
+
+  async prefetchBank(): Promise<void> {
+    if (this.bankBuffer || this.bankLoaded) {
+      return;
+    }
+    try {
+      const bank = await this.ensureBank();
+      if (this.status.state !== "playing" && this.status.state !== "loading") {
+        this.setStatus({
+          message: undefined,
+          bankBytesLoaded: bank.byteLength,
+          bankBytesTotal: bank.byteLength,
+          diagnostics: { ...this.status.diagnostics, soundfont: "loaded" },
+        });
+      }
+    } catch {
+      if (this.status.state !== "playing" && this.status.state !== "loading") {
+        this.setStatus({
+          message: undefined,
+          diagnostics: { ...this.status.diagnostics, soundfont: "idle" },
+        });
+      }
+    }
+  }
+
   loadProject(project: MusicProject): void {
     this.haltPlayback({ keepOffset: false });
-    this.events = collectProjectNoteEvents(project);
-    this.durationSeconds = projectDurationSeconds(project);
+    this.songEvents = collectProjectNoteEvents(project);
+    this.songDuration = projectDurationSeconds(project);
+    this.events = this.songEvents;
+    this.durationSeconds = this.songDuration;
+    this.playScope = "song";
+    this.activeClipId = null;
+    this.clipStartSeconds = 0;
     this.offsetSeconds = 0;
     if (this.events.length === 0) {
       this.setStatus({
@@ -171,7 +243,56 @@ export class PlaygroundPlayer {
     });
   }
 
+  loadClip(project: MusicProject, trackId: string, clipId: string): void {
+    const track = project.tracks.find((item) => item.id === trackId);
+    const clip = track ? getTrackClips(track).find((item) => item.id === clipId) : undefined;
+    const events = collectClipNoteEvents(project, trackId, clipId);
+    const samePaused =
+      this.playScope === "clip" && this.activeClipId === clipId && this.status.state === "paused";
+    if (!samePaused) {
+      this.haltPlayback({ keepOffset: false });
+      this.offsetSeconds = 0;
+    }
+    this.events = events;
+    this.durationSeconds = clip ? clipDurationSeconds(clip, project.bpm) : 0;
+    this.playScope = "clip";
+    this.activeClipId = clipId;
+    this.clipStartSeconds = clip ? barsToSeconds(Math.max(0, getClipStartBar(clip) - 1), project.bpm) : 0;
+    if (this.events.length === 0) {
+      this.setStatus({
+        state: "error",
+        engine: null,
+        error: "This clip has no playable notes.",
+        message: undefined,
+        durationSeconds: this.durationSeconds,
+        diagnostics: {
+          ...IDLE_DIAGNOSTICS,
+          midiEvents: 0,
+          playback: "error",
+          detail: "No MIDI events in the selected clip.",
+        },
+      });
+      return;
+    }
+    this.setStatus({
+      state: samePaused ? "paused" : "ready",
+      engine: this.soundfont ? "soundfont" : null,
+      error: undefined,
+      message: undefined,
+      durationSeconds: this.durationSeconds,
+      diagnostics: {
+        ...this.status.diagnostics,
+        midiEvents: this.events.length,
+        playback: samePaused ? "paused" : "stopped",
+        detail: undefined,
+      },
+    });
+  }
+
   async play(): Promise<void> {
+    if (this.playScope === "clip") {
+      this.restoreSong();
+    }
     if (this.events.length === 0) {
       this.setStatus({
         state: "error",
@@ -185,13 +306,38 @@ export class PlaygroundPlayer {
     if (this.status.state !== "paused") {
       this.offsetSeconds = 0;
     }
+    await this.startEngine(resumeFrom);
+  }
+
+  async playClip(project: MusicProject, trackId: string, clipId: string): Promise<void> {
+    const resume =
+      this.playScope === "clip" && this.activeClipId === clipId && this.status.state === "paused";
+    if (!resume) {
+      this.loadClip(project, trackId, clipId);
+    }
+    if (this.events.length === 0 || this.playScope !== "clip") {
+      return;
+    }
+    await this.startEngine(resume ? this.offsetSeconds : 0);
+  }
+
+  private restoreSong(): void {
+    this.haltPlayback({ keepOffset: false });
+    this.events = this.songEvents;
+    this.durationSeconds = this.songDuration;
+    this.playScope = "song";
+    this.activeClipId = null;
+    this.clipStartSeconds = 0;
+    this.offsetSeconds = 0;
+  }
+
+  private async startEngine(resumeFrom: number): Promise<void> {
     this.clearTimers();
     this.stopPlayhead();
     this.soundfont?.stopAll();
     const generation = ++this.playGeneration;
     this.loadAbort?.abort();
     this.loadAbort = new AbortController();
-    const loadSignal = this.loadAbort.signal;
 
     const diagnostics: PlaybackDiagnostics = {
       audioContext: this.context?.state ?? "missing",
@@ -227,20 +373,20 @@ export class PlaygroundPlayer {
       if (!this.bankLoaded) {
         this.setStatus({
           state: "loading",
-          message: "Loading SoundFont…",
+          message: this.bankBuffer ? "Preparing instruments…" : "Loading instruments…",
           error: undefined,
-          diagnostics: { ...diagnostics, soundfont: "loading" },
+          diagnostics: { ...diagnostics, soundfont: this.bankBuffer ? "loaded" : "loading" },
         });
-        diagnostics.soundfont = "loading";
-        const url = soundfontUrl();
-        const response = await fetchWithTimeout(url, SOUNDFONT_TIMEOUT_MS, loadSignal);
-        if (!response.ok) {
+        diagnostics.soundfont = this.bankBuffer ? "loaded" : "loading";
+        let bank: ArrayBuffer;
+        try {
+          bank = await this.ensureBank();
+        } catch (error) {
           diagnostics.soundfont = "error";
-          diagnostics.detail = `SoundFont HTTP ${response.status} from ${url}`;
+          diagnostics.detail = error instanceof Error ? error.message : `SoundFont failed from ${soundfontUrl()}`;
           this.fail(diagnostics, "Couldn't load the SoundFont.");
           return;
         }
-        const bank = await response.arrayBuffer();
         if (generation !== this.playGeneration) return;
         if (!(await this.ensureRunning(diagnostics, "after SoundFont fetch"))) return;
 
@@ -329,8 +475,16 @@ export class PlaygroundPlayer {
   }
 
   stop(): void {
+    const hadClip = this.playScope === "clip";
     this.haltPlayback({ keepOffset: false });
     this.offsetSeconds = 0;
+    if (hadClip) {
+      this.events = this.songEvents;
+      this.durationSeconds = this.songDuration;
+      this.playScope = "song";
+      this.activeClipId = null;
+      this.clipStartSeconds = 0;
+    }
     this.emitPosition();
     if (this.status.state === "error" && this.events.length === 0) {
       return;
@@ -360,8 +514,55 @@ export class PlaygroundPlayer {
     }
   }
 
+  previewPitch(pitch: number, channel = 0): void {
+    this.stopPreview();
+    const midi = Math.max(0, Math.min(127, Math.round(pitch)));
+    if (this.soundfont) {
+      this.soundfont.noteOn(channel, midi, 96);
+      this.previewMidi = { pitch: midi, channel };
+      return;
+    }
+    try {
+      this.primeAudioFromUserGesture();
+    } catch {
+      return;
+    }
+    const ctx = this.context;
+    if (!ctx) return;
+    void ctx.resume();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.frequency.value = 440 * 2 ** ((midi - 69) / 12);
+    gain.gain.value = 0.07;
+    osc.connect(gain);
+    gain.connect(this.output ?? ctx.destination);
+    osc.start();
+    this.previewOsc = osc;
+    this.previewGain = gain;
+  }
+
+  stopPreview(): void {
+    if (this.previewMidi && this.soundfont) {
+      this.soundfont.noteOff(this.previewMidi.channel, this.previewMidi.pitch);
+    }
+    this.previewMidi = null;
+    try {
+      this.previewOsc?.stop();
+    } catch {
+      // already stopped
+    }
+    this.previewOsc?.disconnect();
+    this.previewGain?.disconnect();
+    this.previewOsc = null;
+    this.previewGain = null;
+  }
+
   dispose(): void {
     this.stop();
+    this.stopPreview();
+    this.prefetchAbort?.abort();
+    this.prefetchPromise = null;
+    this.bankBuffer = null;
     this.soundfont?.dispose();
     this.soundfont = null;
     this.bankLoaded = false;
@@ -372,6 +573,70 @@ export class PlaygroundPlayer {
     this.workletLoaded = false;
     this.events = [];
     this.setStatus(emptyStatus());
+  }
+
+  private async ensureBank(): Promise<ArrayBuffer> {
+    if (this.bankBuffer) {
+      return this.bankBuffer;
+    }
+    if (!this.prefetchPromise) {
+      this.prefetchAbort ??= new AbortController();
+      this.prefetchPromise = this.downloadBank(this.prefetchAbort.signal)
+        .then((bank) => {
+          this.bankBuffer = bank;
+          return bank;
+        })
+        .finally(() => {
+          this.prefetchPromise = null;
+        });
+    }
+    return this.prefetchPromise;
+  }
+
+  private async downloadBank(signal?: AbortSignal): Promise<ArrayBuffer> {
+    const url = soundfontUrl();
+    const response = await fetchWithTimeout(url, SOUNDFONT_TIMEOUT_MS, signal);
+    if (!response.ok) {
+      throw new Error(`SoundFont HTTP ${response.status} from ${url}`);
+    }
+    const total = Number(response.headers.get("content-length")) || 0;
+    this.reportBankProgress(0, total);
+    if (!response.body) {
+      const bank = await response.arrayBuffer();
+      this.reportBankProgress(bank.byteLength, bank.byteLength);
+      return bank;
+    }
+    const reader = response.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let loaded = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) {
+        chunks.push(value);
+        loaded += value.byteLength;
+        this.reportBankProgress(loaded, total || loaded);
+      }
+    }
+    const bank = concatBytes(chunks);
+    this.reportBankProgress(bank.byteLength, bank.byteLength);
+    return bank;
+  }
+
+  private reportBankProgress(loaded: number, total: number) {
+    if (this.status.state === "playing" || this.status.state === "paused") {
+      return;
+    }
+    const pct = total > 0 ? Math.round((loaded / total) * 100) : 0;
+    this.setStatus({
+      message: total > 0 ? `Loading instruments ${pct}%…` : "Loading instruments…",
+      bankBytesLoaded: loaded,
+      bankBytesTotal: total,
+      diagnostics: {
+        ...this.status.diagnostics,
+        soundfont: total > 0 && loaded >= total ? "loaded" : "loading",
+      },
+    });
   }
 
   private fail(diagnostics: PlaybackDiagnostics, fallback: string) {
@@ -595,6 +860,8 @@ export class PlaygroundPlayer {
     this.status = {
       ...this.status,
       ...patch,
+      scope: this.playScope,
+      clipId: this.activeClipId,
       positionSeconds: this.getPosition(),
       durationSeconds: this.durationSeconds,
       diagnostics: patch.diagnostics ?? this.status.diagnostics,

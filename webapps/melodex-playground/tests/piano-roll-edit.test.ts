@@ -9,9 +9,13 @@ import {
   deleteNotesInClip,
   findClip,
   moveNotesInClip,
+  nudgeNotesInClip,
   resizeNoteInClip,
+  resizeNoteLeftInClip,
+  setNotesVelocityInClip,
   sourceClipNotes,
 } from "../daw/piano-roll/edit-notes";
+import { emptyGridSelectReleaseAction, noteIdsInMarquee } from "../daw/piano-roll/selection";
 import { collectProjectNoteEvents } from "../playback/schedule";
 import { minimalMusicProject } from "./fixtures";
 
@@ -158,5 +162,33 @@ describe("playground piano-roll mutations", () => {
     });
     expect(note).toBeNull();
     expect(next).toBe(project);
+  });
+
+  it("resizes a note from the left without moving the end", () => {
+    const next = resizeNoteLeftInClip(minimalMusicProject(), "track-drums", "clip-1", "n1", 120, "1/16", 4);
+    const note = sourceClipNotes(next, findClip(next, "track-drums", "clip-1")!).find((item) => item.id === "n1");
+    expect(note?.startTick).toBe(120);
+    expect((note?.startTick ?? 0) + (note?.durationTicks ?? 0)).toBe(240);
+  });
+
+  it("writes velocity onto selected notes", () => {
+    const next = setNotesVelocityInClip(minimalMusicProject(), "track-drums", "clip-1", ["n1"], 40);
+    const note = sourceClipNotes(next, findClip(next, "track-drums", "clip-1")!).find((item) => item.id === "n1");
+    expect(note?.velocity).toBe(40);
+  });
+
+  it("nudges notes by one tick without grid snap", () => {
+    const next = nudgeNotesInClip(minimalMusicProject(), "track-drums", "clip-1", ["n1"], 1, 0, 4);
+    const note = sourceClipNotes(next, findClip(next, "track-drums", "clip-1")!).find((item) => item.id === "n1");
+    expect(note?.startTick).toBe(1);
+  });
+
+  it("picks notes that intersect a marquee", () => {
+    expect(emptyGridSelectReleaseAction({ w: 0, h: 0 }, false)).toBe("create");
+    expect(emptyGridSelectReleaseAction({ w: 12, h: 12 }, false)).toBe("marquee");
+    const notes = sourceClipNotes(minimalMusicProject(), findClip(minimalMusicProject(), "track-drums", "clip-1")!);
+    const ids = noteIdsInMarquee(notes, { x: 0, y: 1260, w: 40, h: 30 }, 160, 4, 14);
+    expect(ids).toContain("n1");
+    expect(noteIdsInMarquee(notes, { x: 400, y: 0, w: 10, h: 10 }, 160, 4, 14)).toEqual([]);
   });
 });

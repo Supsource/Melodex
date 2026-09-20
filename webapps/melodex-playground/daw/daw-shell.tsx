@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useCallback, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 
 import { formatDiagnostics, isPlaybackDev } from "@/playback/diagnostics";
 import type { PlaygroundPlayerStatus } from "@/playback/player";
@@ -16,8 +16,8 @@ const TRACK_WIDTH_MIN = 180;
 const TRACK_WIDTH_MAX = 520;
 const TRACK_WIDTH_DEFAULT = 240;
 const COPILOT_WIDTH_MIN = 320;
-const COPILOT_WIDTH_MAX = 380;
-const COPILOT_WIDTH_DEFAULT = 340;
+const COPILOT_WIDTH_MAX = 420;
+const COPILOT_WIDTH_DEFAULT = 360;
 const EDITOR_HEIGHT_MIN = 180;
 const EDITOR_HEIGHT_MAX = 720;
 
@@ -53,21 +53,11 @@ export function DawShell({
   onMuteSoloChange,
 }: DawShellProps) {
   const aiPanelOpen = useProjectStore((state) => state.aiPanelOpen);
-  const setAiPanelOpen = useProjectStore((state) => state.setAiPanelOpen);
+  const pianoRollOpen = useProjectStore((state) => state.pianoRollOpen);
   const [trackWidth, setTrackWidth] = useState(TRACK_WIDTH_DEFAULT);
   const [copilotWidth, setCopilotWidth] = useState(COPILOT_WIDTH_DEFAULT);
   const [editorHeight, setEditorHeight] = useState<number | null>(null);
   const dragRef = useRef<{ kind: "track" | "copilot" | "editor"; start: number; value: number } | null>(null);
-
-  useEffect(() => {
-    const media = window.matchMedia("(max-width: 1279px)");
-    const apply = () => {
-      if (media.matches) setAiPanelOpen(false);
-    };
-    apply();
-    media.addEventListener("change", apply);
-    return () => media.removeEventListener("change", apply);
-  }, [setAiPanelOpen]);
 
   const onPointerMove = useCallback((event: PointerEvent) => {
     const drag = dragRef.current;
@@ -117,43 +107,52 @@ export function DawShell({
           {playerStatus.error}
         </p>
       ) : null}
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <div className="flex min-h-0 min-w-0 flex-1" data-daw-main="true">
-          <div className="min-h-0 shrink-0" style={{ width: trackWidth }}>
-            <TrackList onMuteSoloChange={onMuteSoloChange} />
+      <div className="flex min-h-0 min-w-0 flex-1">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          <div className="flex min-h-0 min-w-0 flex-1" data-daw-main="true">
+            <div className="min-h-0 shrink-0" style={{ width: trackWidth }}>
+              <TrackList onMuteSoloChange={onMuteSoloChange} />
+            </div>
+            <div
+              role="separator"
+              aria-orientation="vertical"
+              className="w-1 shrink-0 cursor-col-resize bg-white/[0.04] hover:bg-[#4d9bff]/40"
+              onPointerDown={(event) => beginDrag("track", event, trackWidth)}
+            />
+            <ArrangementTimeline />
           </div>
-          <div
-            role="separator"
-            aria-orientation="vertical"
-            className="w-1 shrink-0 cursor-col-resize bg-white/[0.04] hover:bg-[#4d9bff]/40"
-            onPointerDown={(event) => beginDrag("track", event, trackWidth)}
-          />
-          <ArrangementTimeline />
-          {aiPanelOpen ? (
+          {pianoRollOpen ? (
             <>
               <div
                 role="separator"
-                aria-orientation="vertical"
-                className="w-1 shrink-0 cursor-col-resize bg-white/[0.04] hover:bg-[#4d9bff]/40"
-                onPointerDown={(event) => beginDrag("copilot", event, copilotWidth)}
+                aria-orientation="horizontal"
+                className="h-1 shrink-0 cursor-row-resize bg-white/[0.04] hover:bg-[#4d9bff]/40"
+                onPointerDown={(event) =>
+                  beginDrag("editor", event, editorHeight ?? Math.round((window.innerHeight - 40) * 0.38))
+                }
               />
-              <div className="min-h-0 shrink-0" style={{ width: copilotWidth }}>
-                <AiPanel onSend={onSend} />
+              <div
+                className="flex min-h-0 min-w-0 w-full shrink-0 flex-col overflow-hidden"
+                style={{ height: editorHeight ?? "38%" }}
+              >
+                <PianoRoll playerStatus={playerStatus} />
               </div>
             </>
           ) : null}
         </div>
-          <div
-            role="separator"
-            aria-orientation="horizontal"
-            className="h-1 shrink-0 cursor-row-resize bg-white/[0.04] hover:bg-[#4d9bff]/40"
-            onPointerDown={(event) =>
-              beginDrag("editor", event, editorHeight ?? Math.round((window.innerHeight - 40) * 0.38))
-            }
-          />
-          <div className="min-h-0 shrink-0" style={{ height: editorHeight ?? "38%" }}>
-            <PianoRoll />
-          </div>
+        {aiPanelOpen ? (
+          <>
+            <div
+              role="separator"
+              aria-orientation="vertical"
+              className="w-1 shrink-0 cursor-col-resize bg-white/[0.04] hover:bg-[#4d9bff]/40"
+              onPointerDown={(event) => beginDrag("copilot", event, copilotWidth)}
+            />
+            <div className="min-h-0 shrink-0" style={{ width: copilotWidth }}>
+              <AiPanel onSend={onSend} />
+            </div>
+          </>
+        ) : null}
       </div>
     </div>
   );
