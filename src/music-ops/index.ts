@@ -15,6 +15,7 @@ export {
   promptWantsAttachedClipReplace,
   promptWantsDrumKitSwap
 } from './ensureTrackReplace';
+export { ensureSitarProposal } from './ensureSitarProposal';
 export { deriveAffectedRegions } from './affected';
 export { buildProposalCardSummary, describeExecutedMutation } from './proposalSummary';
 export {
@@ -24,7 +25,9 @@ export {
   matchTrackFromPrompt,
   unionConstraints,
   resolveScopeBarRange,
-  currentUserRequestText
+  currentUserRequestText,
+  normalizeArrangementSection,
+  sectionBarRange
 } from './scope';
 export type { ParsedBarExtent } from './scope';
 export { tracksMatchingRole, trackNoteSignature, resolvedTrackRole, isCounterMelodyTrack, isBassTrackType } from './notes';
