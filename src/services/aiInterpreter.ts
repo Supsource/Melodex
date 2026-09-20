@@ -271,7 +271,7 @@ interface InstrumentExclusivityResult {
 const INSTRUMENT_SPECS: InstrumentSpec[] = [
   { instrument: 'sitar', trackType: 'sitar', trackName: 'Sitar', role: 'melody', aliases: [/\bsitar\b/i] },
   { instrument: 'electric guitar', trackType: 'electric_guitar', trackName: 'Electric Guitar', role: 'rhythm', aliases: [/\belectric guitar\b/i] },
-  { instrument: 'acoustic guitar', trackType: 'acoustic_guitar', trackName: 'Acoustic Guitar', role: 'rhythm', aliases: [/\bacoustic guitar\b/i] },
+  { instrument: 'acoustic guitar', trackType: 'acoustic_guitar', trackName: 'Acoustic Guitar', role: 'harmony', aliases: [/\bacoustic guitar\b/i, /\bfingerpick(?:ed)? guitar\b/i] },
   { instrument: 'bass guitar', trackType: 'bass', trackName: 'Bass Guitar', role: 'rhythm', aliases: [/\bbass guitar\b/i] },
   { instrument: 'guitar', trackType: 'guitar', trackName: 'Guitar', role: 'rhythm', aliases: [/\bguitar\b/i] },
   { instrument: 'piano', trackType: 'piano', trackName: 'Piano', role: 'harmony', aliases: [/\bpiano\b/i] },
@@ -301,6 +301,10 @@ function detectRequestedInstrument(prompt: string): TrackType | undefined {
 
 function detectInstrumentFromPrompt(prompt: string): TrackType | undefined {
   if (/\bsitar\b/i.test(prompt)) return 'sitar';
+  if (/\belectric guitar\b/i.test(prompt)) return 'electric_guitar';
+  if (/\bacoustic guitar\b/i.test(prompt) || (/\bfingerpick(?:ed)? guitar\b/i.test(prompt) && !/\belectric\b/i.test(prompt))) {
+    return 'acoustic_guitar';
+  }
   if (/\bpiano\b/i.test(prompt)) return 'piano';
   if (/\bguitar\b/i.test(prompt)) return 'guitar';
   if (/\bviolin\b/i.test(prompt)) return 'violin';
@@ -376,8 +380,13 @@ function extractInstrumentIntent(prompt: string): InstrumentIntent[] {
   const explicitSection = detectSection(prompt);
   const claimedRanges: Array<{ start: number; end: number }> = [];
   const detected: InstrumentIntent[] = [];
+  const replacingWithAcoustic = /\breplace\b/i.test(prompt) && /\bacoustic guitar\b/i.test(prompt);
+  const acousticLead = /\b(solo|lead)\b/i.test(prompt) && !/\b(strum|chords?|rhythm|harmony)\b/i.test(prompt);
 
   for (const spec of INSTRUMENT_SPECS) {
+    if (replacingWithAcoustic && spec.trackType === 'piano') {
+      continue;
+    }
     let didMatch = false;
 
     for (const alias of spec.aliases) {
@@ -393,12 +402,15 @@ function extractInstrumentIntent(prompt: string): InstrumentIntent[] {
       }
 
       claimedRanges.push({ start, end });
+      const role = spec.trackType === 'acoustic_guitar'
+        ? (acousticLead ? 'melody' as const : 'harmony' as const)
+        : spec.role;
       detected.push({
         dominant: true,
         instrument: spec.instrument,
-        role: spec.role,
+        role,
         sections: explicitSection ? [explicitSection] : ['verse', 'chorus'],
-        style: inferInstrumentStyle(prompt, spec.instrument, spec.role),
+        style: inferInstrumentStyle(prompt, spec.instrument, role),
         ...(spec.trackName ? { trackName: spec.trackName } : {}),
         trackType: spec.trackType
       });
@@ -538,7 +550,9 @@ function detectTrackType(prompt: string): TrackType | undefined {
   if (lowered.includes('perc') || lowered.includes('shaker') || lowered.includes('rim') || lowered.includes('tamb')) return 'percussion';
   if (lowered.includes('bass guitar') || lowered.includes('bass')) return 'bass';
   if (lowered.includes('electric guitar')) return 'electric_guitar';
-  if (lowered.includes('acoustic guitar')) return 'acoustic_guitar';
+  if (lowered.includes('acoustic guitar') || (/\bfingerpick(?:ed)? guitar\b/.test(lowered) && !lowered.includes('electric'))) {
+    return 'acoustic_guitar';
+  }
   if (lowered.includes('violin')) return 'violin';
   if (lowered.includes('cello')) return 'cello';
   if (lowered.includes('organ')) return 'organ';
@@ -681,7 +695,11 @@ function instrumentRecipeParameters(intent: InstrumentIntent): Record<string, Js
   return {
     trackType: intent.trackType,
     instrument: intent.instrument,
-    role: intent.instrument === 'sitar' ? 'lead' : intent.role,
+    role: intent.instrument === 'sitar'
+      ? 'lead'
+      : intent.trackType === 'acoustic_guitar'
+        ? (intent.role === 'melody' ? 'lead' : 'harmony')
+        : intent.role,
     dominant: true,
     intensity,
     noteDensity: intent.instrument === 'sitar' ? 0.34 : noteDensity,
@@ -690,6 +708,9 @@ function instrumentRecipeParameters(intent: InstrumentIntent): Record<string, Js
     texture: 'primary',
     instrumentStyle: intent.style,
     ...(intent.instrument === 'sitar' || intent.trackType === 'sitar' ? { instrumentHint: 'sitar' } : {}),
+    ...(intent.trackType === 'acoustic_guitar' || intent.instrument === 'acoustic guitar'
+      ? { instrumentHint: 'guitar_acoustic' }
+      : {}),
     ...(intent.trackName ? { trackName: intent.trackName } : {}),
     ...(intent.role === 'melody'
       ? { melodyIdea: `${intent.style} with ${intent.instrument} as the primary melodic voice` }
