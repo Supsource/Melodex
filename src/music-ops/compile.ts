@@ -45,6 +45,29 @@ function uniqueTracks(tracks: Track[]): Track[] {
   });
 }
 
+function isSitarChange(change: { trackType?: string; instrumentId?: string; trackName?: string }): boolean {
+  return change.trackType === 'sitar'
+    || change.instrumentId === 'sitar'
+    || /\bsitar\b/i.test(change.trackType ?? '')
+    || /\bsitar\b/i.test(change.instrumentId ?? '')
+    || /\bsitar\b/i.test(change.trackName ?? '');
+}
+
+function sitarCreateIdentity(change: { trackName?: string }): {
+  trackType: TrackType;
+  name: string;
+  instrumentId: string;
+  role: TrackRole;
+} {
+  const requested = change.trackName?.trim();
+  return {
+    trackType: 'sitar',
+    name: requested && /\bsitar\b/i.test(requested) ? requested : 'Sitar',
+    instrumentId: 'sitar',
+    role: 'lead',
+  };
+}
+
 function harmonyTracks(project: MusicProject, specTrackId: string | undefined, scoped: Track[]): Track[] {
   if (specTrackId) {
     const found = project.tracks.find((track) => track.id === specTrackId);
@@ -326,18 +349,21 @@ function compileRemoveNotes(
 }
 
 function compileAddTrack(change: MusicalChangeSpec): MusicalMutation[] {
-  if (!change.trackType) {
+  const sitar = isSitarChange(change) ? sitarCreateIdentity(change) : undefined;
+  const trackType = sitar?.trackType ?? change.trackType;
+  if (!trackType) {
     throw new CompileProposalError('addTrack requires trackType.');
   }
-  const trackType = change.trackType;
   const trackId = change.trackId?.trim() || `tr-add-${trackType}`;
   return [{
     type: 'addTrack',
     trackId,
-    name: change.trackName?.trim() || defaultTrackDisplayName(trackType),
+    name: sitar?.name ?? (change.trackName?.trim() || defaultTrackDisplayName(trackType)),
     trackType,
-    ...(change.instrumentId ? { instrumentId: change.instrumentId } : {}),
-    role: patternRoleToTrackRole(change.role ?? 'accompaniment', change.trackType)
+    ...(sitar?.instrumentId || change.instrumentId
+      ? { instrumentId: sitar?.instrumentId ?? change.instrumentId }
+      : {}),
+    role: sitar?.role ?? patternRoleToTrackRole(change.role ?? 'accompaniment', trackType)
   }];
 }
 
@@ -401,14 +427,15 @@ function compileGeneratePattern(
       role
     };
   }
-  if (!change.trackType) {
+  if (!change.trackType && !isSitarChange(change)) {
     throw new CompileProposalError('generatePattern create requires trackType.');
   }
-  if (!isKnownTrackType(change.trackType)) {
-    throw new CompileProposalError(`generatePattern create requires a valid trackType, not ${change.trackType}.`);
+  const sitar = isSitarChange(change) ? sitarCreateIdentity(change) : undefined;
+  const trackType = sitar?.trackType ?? change.trackType;
+  if (!trackType || !isKnownTrackType(trackType)) {
+    throw new CompileProposalError(`generatePattern create requires a valid trackType, not ${trackType}.`);
   }
-  const trackType = change.trackType;
-  const name = defaultTrackDisplayName(trackType);
+  const name = sitar?.name ?? defaultTrackDisplayName(trackType);
   const trackId = `tr-pat-${trackType}-${barRange.startBar}-${barRange.endBar}`;
   return {
     type: 'generatePattern',
@@ -416,8 +443,8 @@ function compileGeneratePattern(
     createTrack: {
       name,
       trackType,
-      instrumentId: defaultInstrumentForTrackType(trackType),
-      role: patternRoleToTrackRole(role, trackType)
+      instrumentId: sitar?.instrumentId ?? change.instrumentId ?? defaultInstrumentForTrackType(trackType),
+      role: sitar?.role ?? patternRoleToTrackRole(role, trackType)
     },
     barRange,
     patternType,
@@ -432,6 +459,9 @@ function defaultSubdivision(patternType: PatternType): PatternSubdivision {
 }
 
 function patternRoleToTrackRole(role: PatternRole, trackType?: TrackType): TrackRole {
+  if (trackType === 'sitar') {
+    return 'lead';
+  }
   if (isBassTrackType(trackType)) {
     return 'bass';
   }
