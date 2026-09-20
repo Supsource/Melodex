@@ -54,11 +54,14 @@ export function ArrangementToolbar({
   const canRedo = useAppStore((s) => s.canRedo);
   const selectedClipIds = useAppStore((s) => s.selectedClipIds);
   const selectAllClips = useAppStore((s) => s.selectAllClips);
+  const removeTrack = useAppStore((s) => s.removeTrack);
   const clipboard = useTimelineStore((s) => s.clipboard);
   const editorTool = useTimelineStore((s) => s.editorTool);
   const setEditorTool = useTimelineStore((s) => s.setEditorTool);
+  const selectedTrackId = useTimelineStore((s) => s.selectedTrackId);
 
   const hasSelection = selectedClipIds.size > 0;
+  const canDelete = hasSelection || Boolean(selectedTrackId);
   const canPaste = Boolean(clipboard && clipboard.items.length > 0);
 
   const runOnSelection = (
@@ -125,9 +128,17 @@ export function ArrangementToolbar({
         <CopyPlus className="size-3.5" />
       </ToolButton>
       <ToolButton
-        title="Delete (Delete / Backspace)"
-        disabled={!hasSelection}
-        onClick={() => runOnSelection('delete')}
+        title={hasSelection ? 'Delete clips (Delete / Backspace)' : 'Delete track (Delete / Backspace)'}
+        disabled={!canDelete}
+        onClick={() => {
+          if (hasSelection) {
+            runOnSelection('delete');
+            return;
+          }
+          if (selectedTrackId) {
+            void removeTrack(selectedTrackId);
+          }
+        }}
       >
         <Trash2 className="size-3.5" />
       </ToolButton>
