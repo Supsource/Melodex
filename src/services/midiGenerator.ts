@@ -7,8 +7,8 @@
  * - applyMidiPatchWithStats → applies patch ops to existing clip notes
  */
 
-import type { MusicProject, MusicStyle, MidiNoteEvent, Track, Section, JsonValue } from '../common/types';
-import { rebaseNoteTicksToClip, syncClipFields } from '../common/clips';
+import type { MusicProject, MusicStyle, MidiNoteEvent, Track, Section, JsonValue, ClipExpressiveEvent } from '../common/types';
+import { barsToTicks, rebaseNoteTicksToClip, syncClipFields } from '../common/clips';
 import {
   generateSongFromParams,
   regenerateFromIntent,
@@ -278,6 +278,24 @@ function genNoteToMidiEvent(note: GenNote, clipStartBar: number, channel: number
   };
 }
 
+function genExpressiveEventsToClip(
+  events: Array<{ startBeat: number; durationBeats: number; fromPitch: number; toPitch: number }> | undefined,
+  clipStartBar: number
+): ClipExpressiveEvent[] | undefined {
+  if (!events || events.length === 0) return undefined;
+  const t0 = Math.max(0, Math.round(clipStartBar) - 1);
+  return events.map((event) => {
+    const localBars = event.startBeat / 4 - t0;
+    return {
+      type: 'pitch_bend' as const,
+      startTick: Math.max(0, barsToTicks(localBars)),
+      durationTicks: Math.max(1, barsToTicks(event.durationBeats / 4)),
+      fromPitch: event.fromPitch,
+      toPitch: event.toPitch,
+    };
+  });
+}
+
 /** Generate and merge clips for a newly added instrument via the core-music pipeline. */
 export function generateAddedInstrumentClips(
   project: MusicProject,
@@ -301,6 +319,7 @@ export function generateAddedInstrumentClips(
       },
       ...(densityMultiplier !== undefined ? { densityMultiplier } : {}),
       seed: options.generationToken ?? `${track.id}:${section.id}`,
+      ...(options.userPrompt ? { prompt: options.userPrompt } : {}),
       ...(options.contextualInput && options.contextualInput.targetSection.id === section.id
         ? { contextualInput: options.contextualInput }
         : options.contextualInput
@@ -317,6 +336,7 @@ export function generateAddedInstrumentClips(
       const notes = genClip.notes
         .map((note) => genNoteToMidiEvent(note, genClip.startBar, 0))
         .map((note) => rebaseNoteTicksToClip(note, genClip.startBar));
+      const expressiveEvents = genExpressiveEventsToClip(genClip.expressiveEvents, genClip.startBar);
       const existing = nextClips.find((clip) => clip.sectionId === section.id);
       const patchedClip = syncClipFields({
         ...(existing ?? {
@@ -334,6 +354,7 @@ export function generateAddedInstrumentClips(
         length: section.length,
         pattern: existing?.pattern ?? `generated-${section.type}-${track.type}`,
         notes,
+        ...(expressiveEvents ? { expressiveEvents } : {}),
         updatedAt: new Date().toISOString(),
       });
       nextClips = nextClips
