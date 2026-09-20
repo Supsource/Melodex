@@ -508,7 +508,24 @@ export const INSTRUMENT_REGISTRY: Record<InstrumentCategory, InstrumentEntry[]> 
       defaultVolume: -3,
       defaultPan: -0.15,
       midiRange: [52, 76],
-      aliases: ['guitar', 'acoustic guitar', 'nylon guitar', 'strumming']
+      aliases: ['guitar', 'nylon guitar', 'strumming']
+    },
+    {
+      id: 'acoustic_guitar',
+      name: 'Acoustic Guitar',
+      displayName: 'Acoustic Guitar',
+      category: 'harmony',
+      subCategory: 'acoustic_guitar',
+      trackType: 'acoustic_guitar',
+      instrumentId: 'guitar_acoustic',
+      register: 'mid',
+      defaultDensity: 0.52,
+      defaultIntensity: 0.7,
+      genres: ['lofi', 'rock', 'world', 'bollywood', 'jazz', 'hiphop'],
+      defaultVolume: -3,
+      defaultPan: -0.14,
+      midiRange: [52, 76],
+      aliases: ['acoustic guitar', 'steel guitar', 'fingerpicked guitar', 'fingerpick guitar']
     },
     {
       id: 'harmonium',
@@ -776,8 +793,12 @@ export function detectInstrumentFromPrompt(prompt: string): InstrumentEntry[] {
   const lowered = prompt.toLowerCase();
   const detected: InstrumentEntry[] = [];
   const detectedIds = new Set<string>();
+  const wantsAcoustic = /\bacoustic guitar\b/.test(lowered) || /\bfingerpick(?:ed)? guitar\b/.test(lowered);
 
   for (const instrument of getAllInstruments()) {
+    if (wantsAcoustic && instrument.id === 'guitar') {
+      continue;
+    }
     for (const alias of instrument.aliases) {
       if (lowered.includes(alias.toLowerCase())) {
         if (!detectedIds.has(instrument.id)) {
