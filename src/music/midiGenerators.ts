@@ -23,6 +23,7 @@ import {
   getPatternsForMood,
   type BansuriMood
 } from './generators/bansuriPatterns';
+import { generateSitarMelody } from './generators/sitar';
 
 export interface GenerateTrackMidiOptions {
   seed?: string;
@@ -362,6 +363,23 @@ function generateBansuriLead(section: ArrangementSection, genre: string, bars: n
   return notes.length > 0 ? notes : generateLead(section, genre, bars, key, options);
 }
 
+function generateSitarLead(section: ArrangementSection, genre: string, bars: number, key: string, options: GenerateTrackMidiOptions): RuleNote[] {
+  const result = generateSitarMelody({
+    key,
+    ...(options.progression ? { chords: options.progression } : {}),
+    sectionType: section,
+    genre,
+    energy: options.intensity ?? 0.6,
+    mood: options.mood ?? 'chill',
+    bars,
+    seed: `${options.seed ?? 'sitar'}:legacy`,
+    densityMul: options.noteDensity ?? 1,
+  });
+  return result.notes.map((note) =>
+    createNote(note.startBeat / 4, note.pitch, note.velocity, Math.max(0.04, note.duration / 4))
+  );
+}
+
 function generateLead(section: ArrangementSection, genre: string, bars: number, key: string, options: GenerateTrackMidiOptions): RuleNote[] {
   const isBansuriFlute = options.instrumentSubCategory === 'bansuri' || 
                         options.instrumentSubCategory === 'flute' ||
@@ -370,6 +388,12 @@ function generateLead(section: ArrangementSection, genre: string, bars: number, 
   
   if (isBansuriFlute && options.mood) {
     return generateBansuriLead(section, genre, bars, key, options);
+  }
+
+  const isSitar = options.instrumentSubCategory === 'sitar'
+    || (options.seed ?? '').includes('sitar');
+  if (isSitar) {
+    return generateSitarLead(section, genre, bars, key, options);
   }
   
   const notes: RuleNote[] = [];
@@ -545,6 +569,8 @@ export function generateTrackMidi(
                         ? generateStrings(section, genre, bars, key, generatorOptions)
                         : normalizedTrack === 'lead'
                           ? generateLead(section, genre, bars, key, generatorOptions)
+                          : normalizedTrack === 'sitar'
+                            ? generateSitarLead(section, genre, bars, key, generatorOptions)
                           : generateFx(section, bars, key);
 
   return humanize(rawNotes, seed);
