@@ -1,7 +1,6 @@
 import { memo, type MouseEvent, type PointerEvent } from 'react';
 import { Music } from 'lucide-react';
 
-import { ticksToBars } from '@common/clips';
 import { getClipLength, getClipStartBar } from '@common/project';
 import { defaultClipEnergyFromSection } from '@common/timelineRoles';
 import type { MidiClip } from '@common/types';
@@ -11,7 +10,7 @@ import { useMusicalDragStore } from '@/hooks/useMusicalDragStore';
 import { useAppStore } from '@/hooks/useAppStore';
 import { useTimelineStore } from '@/hooks/useTimelineStore';
 import { BEATS_PER_BAR, barToX, clipWidthPx } from './timelineMath';
-import { noteMidi, previewPitchBounds, resolveClipMidiPreview } from './clipPreviewNotes';
+import { clipPreviewStartBars, noteMidi, previewPitchBounds, resolveClipMidiPreview } from './clipPreviewNotes';
 
 function hexToRgb(hex: string | undefined): { r: number; g: number; b: number } {
   const fallback = { r: 124, g: 58, b: 237 };
@@ -63,9 +62,9 @@ const CLIP_PREVIEW_MAX_NOTES = 280;
 const PREVIEW_W = 1000;
 const PREVIEW_H = 100;
 
-function noteRelStartBars(note: MidiClip['notes'][number], clipStart0: number): number {
+function noteRelStartBars(note: MidiClip['notes'][number], clipStart0: number, beatsPerBar: number): number {
   if (typeof note.startTick === 'number' && Number.isFinite(note.startTick)) {
-    return ticksToBars(note.startTick);
+    return clipPreviewStartBars(note.startTick, beatsPerBar);
   }
   if (typeof note.time === 'number' && Number.isFinite(note.time)) {
     return note.time >= clipStart0 - 0.001 ? note.time - clipStart0 : note.time;
@@ -73,9 +72,9 @@ function noteRelStartBars(note: MidiClip['notes'][number], clipStart0: number): 
   return 0;
 }
 
-function noteDurationBars(note: MidiClip['notes'][number]): number {
+function noteDurationBars(note: MidiClip['notes'][number], beatsPerBar: number): number {
   if (typeof note.durationTicks === 'number' && Number.isFinite(note.durationTicks)) {
-    return ticksToBars(note.durationTicks);
+    return clipPreviewStartBars(note.durationTicks, beatsPerBar);
   }
   if (typeof note.duration === 'number' && Number.isFinite(note.duration)) {
     return note.duration;
@@ -103,7 +102,8 @@ const ClipMidiPreview = memo(function ClipMidiPreview({
   startBar,
   noteRangeMin,
   noteRangeMax,
-  freezePitchRange
+  freezePitchRange,
+  beatsPerBar
 }: {
   lengthBars: number;
   notes: MidiClip['notes'];
@@ -111,14 +111,19 @@ const ClipMidiPreview = memo(function ClipMidiPreview({
   noteRangeMin?: number;
   noteRangeMax?: number;
   freezePitchRange?: boolean;
+  beatsPerBar: number;
 }) {
   const span = Math.max(0.05, lengthBars);
   const clipStart0 = startBar - 1;
 
-  const inClip = notes.filter((note) => {
-    const t = noteRelStartBars(note, clipStart0);
-    return t >= -0.001 && t < span + 0.001;
-  });
+  const inClip = notes
+    .filter((note) => {
+      const t = noteRelStartBars(note, clipStart0, beatsPerBar);
+      return t >= -0.001 && t < span + 0.001;
+    })
+    .slice()
+    .sort((a, b) => a.startTick - b.startTick || a.pitch - b.pitch);
+
   const subset = inClip.slice(0, CLIP_PREVIEW_MAX_NOTES);
 
   if (subset.length === 0) {
@@ -145,8 +150,8 @@ const ClipMidiPreview = memo(function ClipMidiPreview({
       aria-hidden
     >
       {subset.map((note, index) => {
-        const relStart = noteRelStartBars(note, clipStart0) / span;
-        const dur = noteDurationBars(note) / span;
+        const relStart = noteRelStartBars(note, clipStart0, beatsPerBar) / span;
+        const dur = noteDurationBars(note, beatsPerBar) / span;
         const x = Math.max(0, relStart * PREVIEW_W);
         const w = Math.max(2.2, Math.min(PREVIEW_W - x, dur * PREVIEW_W));
         const midi = noteMidi(note);
@@ -277,25 +282,26 @@ export const TimelineClipBlock = memo(function TimelineClipBlock({
   const isProposalRemoved = Boolean(pendingEdit?.affected.clipIdsRemoved.includes(clip.id));
   const isProposalAdded = Boolean(pendingEdit?.affected.clipIdsAdded.includes(clip.id));
   const midiPreview = resolveClipMidiPreview({
-    clip,
-    liveProject,
-    isGhost,
-    pending: pendingEdit
-      ? {
-          status: pendingEdit.status,
-          proposedProject: pendingEdit.proposedProject,
-          affected: pendingEdit.affected
-        }
-      : null,
-    sessionFreeze: aiPitchFreezeByClipId[clip.id] ?? null,
-    trackRange:
-      typeof noteRangeMin === 'number' && typeof noteRangeMax === 'number'
-        ? { min: noteRangeMin, max: noteRangeMax }
+      clip,
+      liveProject,
+      isGhost,
+      pending: pendingEdit
+        ? {
+            status: pendingEdit.status,
+            proposedProject: pendingEdit.proposedProject,
+            affected: pendingEdit.affected
+          }
         : null,
-    highlightActive: Boolean(
-      pendingEdit?.status === 'preview' || (sessionActive && aiAffectedClipIds.includes(clip.id))
-    )
-  });
+      sessionFreeze: aiPitchFreezeByClipId[clip.id] ?? null,
+      trackRange:
+        typeof noteRangeMin === 'number' && typeof noteRangeMax === 'number'
+          ? { min: noteRangeMin, max: noteRangeMax }
+          : null,
+      highlightActive: Boolean(
+        pendingEdit?.status === 'preview' || (sessionActive && aiAffectedClipIds.includes(clip.id))
+      ),
+      beatsPerBar
+    });
   const previewRangeMin = midiPreview.freezePitchRange ? midiPreview.noteRangeMin : noteRangeMin;
   const previewRangeMax = midiPreview.freezePitchRange ? midiPreview.noteRangeMax : noteRangeMax;
 
@@ -382,6 +388,7 @@ export const TimelineClipBlock = memo(function TimelineClipBlock({
             notes={midiPreview.notes}
             startBar={startBar}
             freezePitchRange={midiPreview.freezePitchRange}
+            beatsPerBar={beatsPerBar}
             {...(typeof previewRangeMin === 'number' ? { noteRangeMin: previewRangeMin } : {})}
             {...(typeof previewRangeMax === 'number' ? { noteRangeMax: previewRangeMax } : {})}
           />
