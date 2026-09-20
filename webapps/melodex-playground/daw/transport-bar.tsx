@@ -2,8 +2,9 @@
 
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Download, Loader2, MessageSquare, Pause, Play, Square, User } from "lucide-react";
+import { Download, Loader2, MessageSquare, Music2, Pause, Play, Square, User } from "lucide-react";
 
+import { GridZoomControls } from "@/daw/grid-zoom-controls";
 import { formatClock } from "@/daw/math/timeline-math";
 import { playgroundPlayer, type PlaygroundPlayerStatus } from "@/playback/player";
 import { useProjectStore } from "@/store/project-store";
@@ -45,6 +46,8 @@ export function TransportBar({
   const project = useProjectStore((state) => state.project);
   const aiPanelOpen = useProjectStore((state) => state.aiPanelOpen);
   const setAiPanelOpen = useProjectStore((state) => state.setAiPanelOpen);
+  const pianoRollOpen = useProjectStore((state) => state.pianoRollOpen);
+  const setPianoRollOpen = useProjectStore((state) => state.setPianoRollOpen);
   const elapsedRef = useRef<HTMLSpanElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -156,6 +159,7 @@ export function TransportBar({
             <span className="text-[8px] font-medium uppercase tracking-[0.16em] text-white/40">Key</span>
             <span className="font-mono text-[12px] text-white/90">{keyLabel}</span>
           </label>
+          <GridZoomControls />
         </div>
       </div>
 
@@ -164,6 +168,20 @@ export function TransportBar({
       ) : null}
 
       <div className="relative z-30 ml-auto flex items-center gap-1">
+        <button
+          type="button"
+          onClick={() => setPianoRollOpen(!pianoRollOpen)}
+          aria-pressed={pianoRollOpen}
+          title="Piano roll"
+          className={cn(
+            "flex size-7 items-center justify-center rounded-none border",
+            pianoRollOpen
+              ? "border-[#4d9bff]/40 bg-[#4d9bff]/10 text-[#4d9bff]"
+              : "border-white/[0.08] bg-black/20 text-white/70 hover:bg-white/[0.06]"
+          )}
+        >
+          <Music2 className="size-3.5" />
+        </button>
         <button
           type="button"
           onClick={() => setAiPanelOpen(!aiPanelOpen)}
