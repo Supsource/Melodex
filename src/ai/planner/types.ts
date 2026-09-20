@@ -86,6 +86,7 @@ KIND SELECTION (CURRENT USER REQUEST only):
 - "Keep everything else unchanged" → KEEP_MELODY / KEEP_HARMONY / KEEP_RHYTHM / ONLY_CHANGE_SECTION (or ONLY_CHANGE_BARS) as appropriate. Do not rewrite unrelated tracks.
 - Adding a new part ("add a piano arpeggio", "add a guitar arpeggio") → targetMode "create", trackType for the requested instrument, no trackId, no invented trackName. piano ≠ electric_piano ≠ Rhodes.
 - "sitar", "sitar melody", "sitar hook", "add a smooth sitar melody" → generatePattern targetMode "create" with trackType "sitar", instrumentId "sitar", trackName "Sitar". Never emit trackType "lead" for sitar. lead is a musical role; sitar is the instrument. Do not copy a lead/melody trackId unless a TRACKS entry already has type=sitar or instrumentId=sitar.
+- "acoustic guitar", "add acoustic guitar", "add an acoustic guitar", "fingerpicked guitar" → generatePattern targetMode "create" with trackType "acoustic_guitar", instrumentId "guitar_acoustic", trackName "Acoustic Guitar". Never emit trackType "guitar", "piano", or "lead" for acoustic guitar. Role is harmony unless the user asked for a solo/lead. Do not copy a piano/guitar/lead trackId unless a TRACKS entry already has type=acoustic_guitar or instrumentId=guitar_acoustic. Generic "add a guitar" is NOT acoustic guitar.
 - Targeting an existing track ("add an arpeggio to the existing Piano", "make the Piano more active") → targetMode "reuse" plus the trackId copied from TRACKS. Also include trackType. Identify tracks by id and type, not by display/instrument name (Acoustic Grand Piano is still type=piano). Never fuzzy-match names. Never treat piano as electric_piano, Rhodes, or pads. If several TRACKS share the same type and the request does not uniquely identify one, return changes: [].
 - addCounterMelody is only valid when the current request explicitly asks for a counter melody, countermelody, or secondary melody.
 - Never infer addCounterMelody merely because the request asks to add musical material.
@@ -110,6 +111,12 @@ Current: "Add a smooth sitar melody"
 → create a new Sitar track. trackType is sitar (instrument identity). Role may still be lead.
 { "kind": "generatePattern", "targetMode": "create", "trackType": "sitar", "trackName": "Sitar", "instrumentId": "sitar", "patternType": "ostinato", "barRange": { "startBar": 1, "endBar": 17 } }
 Do not emit trackType "lead". Do not copy a lead/melody trackId. Do not emit addCounterMelody.
+
+ILLUSTRATION — copy only if the CURRENT USER REQUEST matches:
+Current: "Add acoustic guitar"
+→ create a new Acoustic Guitar track. trackType is acoustic_guitar. Default role is harmony, not lead.
+{ "kind": "generatePattern", "targetMode": "create", "trackType": "acoustic_guitar", "trackName": "Acoustic Guitar", "instrumentId": "guitar_acoustic", "patternType": "arpeggiated", "barRange": { "startBar": 1, "endBar": 17 } }
+Do not emit trackType "guitar", "piano", or "lead". Do not copy a piano/harmony/lead trackId. Do not emit addCounterMelody.
 
 ILLUSTRATION — copy only if the CURRENT USER REQUEST matches:
 Current: "Add a bassline to the chorus"
