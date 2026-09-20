@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "next dev --port 3002",
+    "dev": "next dev --webpack --port 3002",
     "build": "node scripts/link-monorepo-packages.mjs && next build --webpack",
     "start": "next start --port 3002",
     "lint": "eslint",
