@@ -7,6 +7,7 @@ import { barsToTicks, syncClipFields } from '../common/clips';
 import { cloneProject, isCounterMelodyTrack, noteAbsStartBar, noteInBarRange, resolvedTrackRole } from './notes';
 import { generateDensityEchoes, generateScopedPattern } from './scopedGenerate';
 import { stampSitarIdentity } from '../music/generators/sitar';
+import { stampAcousticGuitarIdentity } from '../music/generators/acousticGuitar';
 import type { BarRange, HarmonyIntent, MusicalMutation } from './types';
 
 function clipWithInlineNotes(clip: Clip, notes: MidiNoteEvent[]): Clip {
@@ -430,6 +431,17 @@ function applyAddTrack(
       updatedAt: new Date().toISOString()
     };
   }
+  if (
+    mutation.trackType === 'acoustic_guitar'
+    || mutation.instrumentId === 'guitar_acoustic'
+    || /\bacoustic guitar\b/i.test(mutation.name)
+  ) {
+    return {
+      ...project,
+      tracks: [...project.tracks, stampAcousticGuitarIdentity(track, mutation.name.trim() || 'Acoustic Guitar')],
+      updatedAt: new Date().toISOString()
+    };
+  }
   return {
     ...project,
     tracks: [...project.tracks, track],
@@ -605,6 +617,13 @@ function emptyPatternTrack(
   };
   if (create.trackType === 'sitar' || create.instrumentId === 'sitar' || /\bsitar\b/i.test(create.name)) {
     return stampSitarIdentity(track, create.name.trim() || 'Sitar');
+  }
+  if (
+    create.trackType === 'acoustic_guitar'
+    || create.instrumentId === 'guitar_acoustic'
+    || /\bacoustic guitar\b/i.test(create.name)
+  ) {
+    return stampAcousticGuitarIdentity(track, create.name.trim() || 'Acoustic Guitar');
   }
   return track;
 }
