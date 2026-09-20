@@ -10,9 +10,7 @@ import {
   clampZoom,
   projectBeatsPerBar,
   TRACK_ROW_HEIGHT_PX,
-  type GridSize,
 } from "@/daw/math/timeline-math";
-import { cn } from "@/lib/utils";
 import { useProjectStore } from "@/store/project-store";
 
 import { ArrangementGrid } from "./grid";
@@ -27,8 +25,6 @@ import {
 } from "./edit-clips";
 import { ArrangementEditContext, type ClipPreview } from "./edit-context";
 
-const EDIT_GRIDS: GridSize[] = ["1/4", "1/8", "1/16"];
-
 function isTypingTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
   const tag = target.tagName;
@@ -38,9 +34,7 @@ function isTypingTarget(target: EventTarget | null): boolean {
 export function ArrangementTimeline() {
   const project = useProjectStore((state) => state.project);
   const zoomLevel = useProjectStore((state) => state.zoomLevel);
-  const gridSize = useProjectStore((state) => state.gridSize);
   const setZoomLevel = useProjectStore((state) => state.setZoomLevel);
-  const setGridSize = useProjectStore((state) => state.setGridSize);
   const setTimelineScroll = useProjectStore((state) => state.setTimelineScroll);
   const clearClipSelection = useProjectStore((state) => state.clearClipSelection);
   const patchProject = useProjectStore((state) => state.patchProject);
@@ -191,38 +185,6 @@ export function ArrangementTimeline() {
               Generate a project from Copilot
             </p>
           ) : null}
-        </div>
-        <div className="pointer-events-none absolute right-2 top-1 z-20 flex items-center gap-1">
-          {EDIT_GRIDS.map((size) => (
-            <button
-              key={size}
-              type="button"
-              className={cn(
-                "pointer-events-auto h-5 border px-1.5 font-mono text-[10px]",
-                gridSize === size
-                  ? "border-[#4d9bff]/50 bg-[#4d9bff]/15 text-[#4d9bff]"
-                  : "border-white/10 bg-[#161618]/90 text-white/45 hover:bg-white/[0.06]"
-              )}
-              onClick={() => setGridSize(size)}
-            >
-              {size}
-            </button>
-          ))}
-          <button
-            type="button"
-            className="pointer-events-auto h-5 border border-white/10 bg-[#161618]/90 px-1.5 text-[10px] text-white/70 hover:bg-white/[0.06]"
-            onClick={() => setZoomLevel(zoomLevel / 1.2)}
-          >
-            −
-          </button>
-          <span className="font-mono text-[10px] text-white/45">{Math.round(zoomLevel * 100)}%</span>
-          <button
-            type="button"
-            className="pointer-events-auto h-5 border border-white/10 bg-[#161618]/90 px-1.5 text-[10px] text-white/70 hover:bg-white/[0.06]"
-            onClick={() => setZoomLevel(zoomLevel * 1.2)}
-          >
-            +
-          </button>
         </div>
       </div>
     </ArrangementEditContext.Provider>
