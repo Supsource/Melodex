@@ -16,6 +16,7 @@ import {
   duplicateSelectedClips,
   findClip,
   moveClipOnTrack,
+  moveClipsToAdjacentTrack,
   resizeClipRight,
 } from "../daw/arrangement/edit-clips";
 import { persistWorkspaceNow, loadWorkspace, memoryStorage } from "../lib/project-persist";
@@ -164,6 +165,27 @@ describe("arrangement clip mutations", () => {
     const next = deleteSelectedClips(project, ["clip-1"]);
     expect(next.tracks).toHaveLength(1);
     expect(getTrackClips(next.tracks[0]!).map((clip) => clip.id)).toEqual(["clip-2"]);
+  });
+
+  it("moves a clip onto the next track", () => {
+    const base = twoClipProject();
+    const project: MusicProject = {
+      ...base,
+      tracks: [
+        ...base.tracks,
+        {
+          ...base.tracks[0]!,
+          id: "track-bass",
+          name: "Bass",
+          type: "bass",
+          clips: [],
+          midiData: { clips: [] },
+        },
+      ],
+    };
+    const next = moveClipsToAdjacentTrack(project, ["clip-1"], 1);
+    expect(getTrackClips(next.tracks[0]!).map((clip) => clip.id)).toEqual(["clip-2"]);
+    expect(getTrackClips(next.tracks[1]!).some((clip) => clip.id === "clip-1")).toBe(true);
   });
 
   it("duplicates a clip to the next snapped position", () => {
