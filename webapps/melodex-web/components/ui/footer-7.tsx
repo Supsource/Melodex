@@ -47,6 +47,7 @@ const defaultSections: FooterSection[] = [
     title: "Company",
     links: [
       { name: "About", href: "/about" },
+      { name: "Careers", href: "/careers" },
       { name: "Blog", href: "/blog" },
     ],
   },
