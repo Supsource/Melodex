@@ -43,7 +43,6 @@ export function editHotkeyFromEvent(event: {
   if (mod && lower === "a") return { action: "selectAll" };
   if (key === "Delete" || key === "Backspace") return { action: "delete" };
   if (key === "Escape") return { action: "deselect" };
-  if (lower === "d" && !mod) return { action: "duplicate" };
 
   if (mod) return null;
   if (key === "ArrowLeft") return { action: "move", axis: "left", fine: event.shiftKey };
