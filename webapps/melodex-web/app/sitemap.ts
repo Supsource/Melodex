@@ -2,6 +2,7 @@ import type { MetadataRoute } from "next";
 
 import { comparePages } from "@/lib/compare/data";
 import { getAllBlogPosts } from "@/lib/blogs";
+import { careerJobs } from "@/lib/content/careers";
 import { productFeatures } from "@/lib/content/product-features";
 import { absoluteUrl } from "@/lib/seo";
 
@@ -15,6 +16,7 @@ const marketingRoutes = [
   "/compare",
   "/changelogs",
   "/contact",
+  "/careers",
   "/privacy",
   "/terms",
 ] as const;
@@ -37,6 +39,11 @@ export default function sitemap(): MetadataRoute.Sitemap {
       url: absoluteUrl(`/compare/${page.slug}`),
       changeFrequency: "monthly" as const,
       priority: 0.7,
+    })),
+    ...careerJobs.map((job) => ({
+      url: absoluteUrl(`/careers/${job.slug}`),
+      changeFrequency: "monthly" as const,
+      priority: 0.6,
     })),
     ...productFeatures.map((feature) => ({
       url: absoluteUrl(`/product/${feature.slug}`),
