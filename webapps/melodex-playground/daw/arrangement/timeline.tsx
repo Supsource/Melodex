@@ -1,9 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type UIEvent, type WheelEvent } from "react";
+import { useMemo, useRef, useState, type UIEvent, type WheelEvent } from "react";
 
-import { getClipLength, getClipStartBar } from "../../../../src/common/project";
-import { getTrackClips } from "../../../../src/common/tracks";
 import {
   arrangementBarCount,
   barLengthToWidth,
@@ -17,19 +15,7 @@ import { ArrangementGrid } from "./grid";
 import { ArrangementLane } from "./lane";
 import { ArrangementPlayhead } from "./playhead";
 import { ArrangementRuler } from "./ruler";
-import {
-  deleteSelectedClips,
-  duplicateSelectedClips,
-  findClipLocation,
-  selectionAfterDelete,
-} from "./edit-clips";
 import { ArrangementEditContext, type ClipPreview } from "./edit-context";
-
-function isTypingTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  const tag = target.tagName;
-  return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable;
-}
 
 export function ArrangementTimeline() {
   const project = useProjectStore((state) => state.project);
@@ -37,8 +23,7 @@ export function ArrangementTimeline() {
   const setZoomLevel = useProjectStore((state) => state.setZoomLevel);
   const setTimelineScroll = useProjectStore((state) => state.setTimelineScroll);
   const clearClipSelection = useProjectStore((state) => state.clearClipSelection);
-  const patchProject = useProjectStore((state) => state.patchProject);
-  const selectClip = useProjectStore((state) => state.selectClip);
+  const setEditorFocus = useProjectStore((state) => state.setEditorFocus);
   const scrollRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const [preview, setPreview] = useState<ClipPreview | null>(null);
@@ -51,54 +36,6 @@ export function ArrangementTimeline() {
     () => ({ preview, setPreview, contentRef }),
     [preview]
   );
-
-  useEffect(() => {
-    function onKeyDown(event: KeyboardEvent) {
-      if (isTypingTarget(event.target)) return;
-      const store = useProjectStore.getState();
-      const current = store.project;
-      if (!current) return;
-      const selected = store.selectedClipIds.length > 0 ? store.selectedClipIds : store.selectedClipId ? [store.selectedClipId] : [];
-      if (selected.length === 0) return;
-
-      if (event.key === "Delete" || event.key === "Backspace") {
-        if (store.selectedNoteIds.length > 0) return;
-        event.preventDefault();
-        const deleted = new Set(selected);
-        const next = deleteSelectedClips(current, selected);
-        const follow = selectionAfterDelete(next, deleted, store.selectedTrackId);
-        patchProject(next);
-        if (follow.clipId) {
-          selectClip(follow.clipId, follow.trackId ?? undefined);
-        } else {
-          selectClip(null, follow.trackId ?? undefined);
-        }
-        return;
-      }
-
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "d") {
-        event.preventDefault();
-        const specs = selected
-          .map((clipId) => findClipLocation(current, clipId))
-          .filter((item): item is NonNullable<typeof item> => Boolean(item))
-          .map((item) => ({ trackId: item.trackId, clipId: item.clip.id }));
-        if (specs.length === 0) return;
-        const before = new Set(current.tracks.flatMap((track) => getTrackClips(track).map((clip) => clip.id)));
-        const next = duplicateSelectedClips(current, specs, store.gridSize);
-        patchProject(next);
-        const created = next.tracks
-          .flatMap((track) => getTrackClips(track).map((clip) => ({ trackId: track.id, clip })))
-          .filter((item) => !before.has(item.clip.id))
-          .sort((left, right) => getClipStartBar(left.clip) - getClipStartBar(right.clip) || getClipLength(right.clip) - getClipLength(left.clip));
-        if (created[0]) {
-          selectClip(created[0].clip.id, created[0].trackId);
-        }
-      }
-    }
-
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [patchProject, selectClip]);
 
   function handleScroll(event: UIEvent<HTMLDivElement>) {
     const target = event.currentTarget;
@@ -124,6 +61,7 @@ export function ArrangementTimeline() {
           className="relative min-h-0 flex-1 overflow-auto"
           onScroll={handleScroll}
           onWheel={handleWheel}
+          onPointerDownCapture={() => setEditorFocus("arrangement")}
           data-arrangement-scroll="true"
         >
           <div
