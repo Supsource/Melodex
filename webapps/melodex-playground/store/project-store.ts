@@ -262,7 +262,8 @@ export const useProjectStore = create<ProjectStore>((set) => ({
     }),
   clearClipSelection: () => set({ selectedClipId: null, selectedClipIds: [], selectedNoteIds: [] }),
   setSelectedNoteIds: (selectedNoteIds) => set({ selectedNoteIds }),
-  setEditorFocus: (editorFocus) => set({ editorFocus }),
+  setEditorFocus: (editorFocus) =>
+    set((state) => (state.editorFocus === editorFocus ? state : { editorFocus })),
   undo: () =>
     set((state) => {
       const previous = state.past[state.past.length - 1];
