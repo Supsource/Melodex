@@ -161,12 +161,14 @@ export function ArrangementClip({
     function detach() {
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("pointerup", onPointerUp);
+      window.removeEventListener("pointercancel", onPointerUp);
     }
 
     function attach() {
       detach();
       window.addEventListener("pointermove", onPointerMove);
       window.addEventListener("pointerup", onPointerUp);
+      window.addEventListener("pointercancel", onPointerUp);
     }
 
     attachListenersRef.current = attach;
@@ -180,6 +182,11 @@ export function ArrangementClip({
     const content = contentRef.current;
     const store = useProjectStore.getState();
     if (!content || !store.project) return;
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    } catch {
+      // pointer capture is best-effort
+    }
     const additive = event.shiftKey;
     const alreadySelected = store.selectedClipIds.includes(clip.id);
     if (!additive && !alreadySelected) {
