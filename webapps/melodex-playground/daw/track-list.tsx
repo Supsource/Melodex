@@ -14,6 +14,7 @@ export function TrackList({ onMuteSoloChange }: TrackListProps) {
   const selectedTrackId = useProjectStore((state) => state.selectedTrackId);
   const selectTrack = useProjectStore((state) => state.selectTrack);
   const patchProject = useProjectStore((state) => state.patchProject);
+  const setEditorFocus = useProjectStore((state) => state.setEditorFocus);
   const tracks = project?.tracks ?? [];
 
   function patchTrack(trackId: string, patch: Partial<Pick<Track, "muted" | "solo">>) {
@@ -27,7 +28,10 @@ export function TrackList({ onMuteSoloChange }: TrackListProps) {
   }
 
   return (
-    <div className="flex h-full min-h-0 flex-col border-r border-[var(--panel-divider)] bg-[var(--studio-chrome)]">
+    <div
+      className="flex h-full min-h-0 flex-col border-r border-[var(--panel-divider)] bg-[var(--studio-chrome)]"
+      onPointerDownCapture={() => setEditorFocus("arrangement")}
+    >
       <div
         className="flex shrink-0 items-end border-b border-[var(--panel-divider)] px-2 pb-2 text-[9px] uppercase tracking-[0.14em] text-white/35"
         style={{ height: RULER_HEIGHT_PX }}
