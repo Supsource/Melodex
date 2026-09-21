@@ -18,7 +18,12 @@ import {
 } from "lucide-react";
 
 import { canCopy, canDelete, canMove, canPaste } from "@/daw/edit-commands";
-import { editHotkeyFromEvent, isInsideEditorDock, isTypingTarget } from "@/daw/edit-keymap";
+import {
+  editHotkeyFromEvent,
+  isInsideEditorDock,
+  isTypingTarget,
+  type EditHotkey,
+} from "@/daw/edit-keymap";
 import { playheadBarsFromSeconds, projectBeatsPerBar } from "@/daw/math/timeline-math";
 import { playgroundPlayer } from "@/playback/player";
 import { useProjectStore } from "@/store/project-store";
@@ -31,7 +36,7 @@ function pasteBarStart(): number {
   return Math.max(1, playheadBarsFromSeconds(playgroundPlayer.getArrangementPosition(), project.bpm, beats) + 1);
 }
 
-function workspaceCanRun(action: NonNullable<ReturnType<typeof editHotkeyFromEvent>>): boolean {
+function workspaceCanRun(action: EditHotkey): boolean {
   const state = useProjectStore.getState();
   switch (action.action) {
     case "undo":
@@ -53,7 +58,7 @@ function workspaceCanRun(action: NonNullable<ReturnType<typeof editHotkeyFromEve
   }
 }
 
-function dispatchHotkey(action: NonNullable<ReturnType<typeof editHotkeyFromEvent>>) {
+function dispatchHotkey(action: EditHotkey) {
   const store = useProjectStore.getState();
   switch (action.action) {
     case "undo":

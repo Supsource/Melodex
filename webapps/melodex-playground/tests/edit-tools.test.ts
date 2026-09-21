@@ -81,6 +81,7 @@ describe("playground edit keymap", () => {
     expect(editHotkeyFromEvent({ key: "c", metaKey: true, ctrlKey: false, shiftKey: false })?.action).toBe("copy");
     expect(editHotkeyFromEvent({ key: "v", metaKey: true, ctrlKey: false, shiftKey: false })?.action).toBe("paste");
     expect(editHotkeyFromEvent({ key: "d", metaKey: true, ctrlKey: false, shiftKey: false })?.action).toBe("duplicate");
+    expect(editHotkeyFromEvent({ key: "d", metaKey: false, ctrlKey: false, shiftKey: false })).toBeNull();
     expect(editHotkeyFromEvent({ key: "a", metaKey: true, ctrlKey: false, shiftKey: false })?.action).toBe("selectAll");
     expect(editHotkeyFromEvent({ key: "Delete", metaKey: false, ctrlKey: false, shiftKey: false })?.action).toBe(
       "delete"

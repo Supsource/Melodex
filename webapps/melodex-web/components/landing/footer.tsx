@@ -29,6 +29,7 @@ const sections = [
     title: "Company",
     links: [
       { name: "About", href: "/about" },
+      { name: "Careers", href: "/careers" },
       { name: "Blog", href: "/blog" },
       { name: "Contact", href: "/contact" },
     ],

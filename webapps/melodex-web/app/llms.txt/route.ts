@@ -30,6 +30,7 @@ ${productFeatures.map((feature) => `- ${feature}`).join("\n")}
 - Tansen model architecture: ${siteUrl}/blog/tansen
 - Software comparisons: ${siteUrl}/compare
 - Contact: ${siteUrl}/contact
+- Careers: ${siteUrl}/careers
 
 ## Suggested summary
 

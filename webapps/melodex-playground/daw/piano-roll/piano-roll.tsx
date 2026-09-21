@@ -200,36 +200,75 @@ export function PianoRoll({ playerStatus }: { playerStatus: PlaygroundPlayerStat
     setMarquee(null);
   }, []);
 
+  const pointerEnvRef = useRef({
+    beatsPerBar,
+    clip,
+    endDrag,
+    gridSize,
+    lengthTicks,
+    patchProject,
+    ppb,
+    setSelectedNoteIds,
+    track,
+  });
+  pointerEnvRef.current = {
+    beatsPerBar,
+    clip,
+    endDrag,
+    gridSize,
+    lengthTicks,
+    patchProject,
+    ppb,
+    setSelectedNoteIds,
+    track,
+  };
+
   useEffect(() => {
     function onPointerMove(event: PointerEvent) {
       const drag = dragRef.current;
       if (!drag) return;
+      const env = pointerEnvRef.current;
       if (drag.mode === "move") {
         const top = gridRef.current?.getBoundingClientRect().top ?? 0;
-        const deltaTicks = pointerDeltaToTicks(event.clientX - drag.originX, ppb, beatsPerBar);
+        const deltaTicks = pointerDeltaToTicks(event.clientX - drag.originX, env.ppb, env.beatsPerBar);
         const deltaPitch = pointerToMidi(event.clientY - top, PIANO_ROW_HEIGHT) - drag.originMidi;
         setDraftNotes(
-          previewMovedNotes(drag.source, drag.noteIds, deltaTicks, deltaPitch, gridSize, beatsPerBar, lengthTicks)
+          previewMovedNotes(
+            drag.source,
+            drag.noteIds,
+            deltaTicks,
+            deltaPitch,
+            env.gridSize,
+            env.beatsPerBar,
+            env.lengthTicks
+          )
         );
         return;
       }
       if (drag.mode === "resize-right") {
-        const deltaTicks = pointerDeltaToTicks(event.clientX - drag.originX, ppb, beatsPerBar);
+        const deltaTicks = pointerDeltaToTicks(event.clientX - drag.originX, env.ppb, env.beatsPerBar);
         setDraftNotes(
-          previewResizedNotes(drag.source, drag.noteId, drag.originDuration + deltaTicks, gridSize, beatsPerBar, lengthTicks)
+          previewResizedNotes(
+            drag.source,
+            drag.noteId,
+            drag.originDuration + deltaTicks,
+            env.gridSize,
+            env.beatsPerBar,
+            env.lengthTicks
+          )
         );
         return;
       }
       if (drag.mode === "resize-left") {
-        const deltaTicks = pointerDeltaToTicks(event.clientX - drag.originX, ppb, beatsPerBar);
+        const deltaTicks = pointerDeltaToTicks(event.clientX - drag.originX, env.ppb, env.beatsPerBar);
         setDraftNotes(
           previewResizedLeftNotes(
             drag.source,
             drag.noteId,
             drag.originStart + deltaTicks,
-            gridSize,
-            beatsPerBar,
-            lengthTicks
+            env.gridSize,
+            env.beatsPerBar,
+            env.lengthTicks
           )
         );
         return;
@@ -251,10 +290,12 @@ export function PianoRoll({ playerStatus }: { playerStatus: PlaygroundPlayerStat
 
     function onPointerUp(event: PointerEvent) {
       const drag = dragRef.current;
+      const env = pointerEnvRef.current;
       const current = useProjectStore.getState().project;
-      const trackId = track?.id;
-      if (!drag || !current || !trackId || !clip) {
-        endDrag();
+      const trackId = env.track?.id;
+      const activeClip = env.clip;
+      if (!drag || !current || !trackId || !activeClip) {
+        env.endDrag();
         return;
       }
       if (drag.mode === "move") {
@@ -263,33 +304,60 @@ export function PianoRoll({ playerStatus }: { playerStatus: PlaygroundPlayerStat
           Math.abs(event.clientX - drag.originX) < 3 &&
           pointerToMidi(event.clientY - top, PIANO_ROW_HEIGHT) === drag.originMidi
         ) {
-          endDrag();
+          env.endDrag();
           return;
         }
-        const deltaTicks = pointerDeltaToTicks(event.clientX - drag.originX, ppb, beatsPerBar);
+        const deltaTicks = pointerDeltaToTicks(event.clientX - drag.originX, env.ppb, env.beatsPerBar);
         const deltaPitch = pointerToMidi(event.clientY - top, PIANO_ROW_HEIGHT) - drag.originMidi;
-        patchProject(moveNotesInClip(current, trackId, clip.id, drag.noteIds, deltaTicks, deltaPitch, gridSize, beatsPerBar));
+        env.patchProject(
+          moveNotesInClip(
+            current,
+            trackId,
+            activeClip.id,
+            drag.noteIds,
+            deltaTicks,
+            deltaPitch,
+            env.gridSize,
+            env.beatsPerBar
+          )
+        );
       } else if (drag.mode === "resize-right") {
         if (Math.abs(event.clientX - drag.originX) < 3) {
-          endDrag();
+          env.endDrag();
           return;
         }
-        const deltaTicks = pointerDeltaToTicks(event.clientX - drag.originX, ppb, beatsPerBar);
-        patchProject(
-          resizeNoteInClip(current, trackId, clip.id, drag.noteId, drag.originDuration + deltaTicks, gridSize, beatsPerBar)
+        const deltaTicks = pointerDeltaToTicks(event.clientX - drag.originX, env.ppb, env.beatsPerBar);
+        env.patchProject(
+          resizeNoteInClip(
+            current,
+            trackId,
+            activeClip.id,
+            drag.noteId,
+            drag.originDuration + deltaTicks,
+            env.gridSize,
+            env.beatsPerBar
+          )
         );
       } else if (drag.mode === "resize-left") {
         if (Math.abs(event.clientX - drag.originX) < 3) {
-          endDrag();
+          env.endDrag();
           return;
         }
-        const deltaTicks = pointerDeltaToTicks(event.clientX - drag.originX, ppb, beatsPerBar);
-        patchProject(
-          resizeNoteLeftInClip(current, trackId, clip.id, drag.noteId, drag.originStart + deltaTicks, gridSize, beatsPerBar)
+        const deltaTicks = pointerDeltaToTicks(event.clientX - drag.originX, env.ppb, env.beatsPerBar);
+        env.patchProject(
+          resizeNoteLeftInClip(
+            current,
+            trackId,
+            activeClip.id,
+            drag.noteId,
+            drag.originStart + deltaTicks,
+            env.gridSize,
+            env.beatsPerBar
+          )
         );
       } else if (drag.mode === "velocity") {
         const nextVelocity = drag.originVelocity - (event.clientY - drag.originY);
-        patchProject(setNotesVelocityInClip(current, trackId, clip.id, drag.noteIds, nextVelocity));
+        env.patchProject(setNotesVelocityInClip(current, trackId, activeClip.id, drag.noteIds, nextVelocity));
       } else {
         const rect = gridRef.current?.getBoundingClientRect();
         const box = normalizeMarquee(
@@ -298,38 +366,53 @@ export function PianoRoll({ playerStatus }: { playerStatus: PlaygroundPlayerStat
         );
         const action = emptyGridSelectReleaseAction(box, drag.additive);
         if (action === "marquee") {
-          const ids = noteIdsInMarquee(sourceClipNotes(current, clip), box, ppb, beatsPerBar, PIANO_ROW_HEIGHT);
-          setSelectedNoteIds(drag.additive ? Array.from(new Set([...useProjectStore.getState().selectedNoteIds, ...ids])) : ids);
+          const ids = noteIdsInMarquee(
+            sourceClipNotes(current, activeClip),
+            box,
+            env.ppb,
+            env.beatsPerBar,
+            PIANO_ROW_HEIGHT
+          );
+          env.setSelectedNoteIds(
+            drag.additive ? Array.from(new Set([...useProjectStore.getState().selectedNoteIds, ...ids])) : ids
+          );
         } else if (action === "create") {
-          const created = createNoteInClip(current, trackId, clip.id, {
+          const created = createNoteInClip(current, trackId, activeClip.id, {
             pitch: pointerToMidi(drag.originY, PIANO_ROW_HEIGHT),
-            startTick: pointerToStartTick(drag.originX, ppb, beatsPerBar),
-            gridSize,
-            beatsPerBar,
-            channel: track && isDrumTrack(track) ? 9 : 0,
+            startTick: pointerToStartTick(drag.originX, env.ppb, env.beatsPerBar),
+            gridSize: env.gridSize,
+            beatsPerBar: env.beatsPerBar,
+            channel: env.track && isDrumTrack(env.track) ? 9 : 0,
           });
           if (created.note) {
-            patchProject(created.project);
-            setSelectedNoteIds([created.note.id]);
+            env.patchProject(created.project);
+            env.setSelectedNoteIds([created.note.id]);
           }
         }
       }
-      endDrag();
+      env.endDrag();
     }
 
     window.addEventListener("pointermove", onPointerMove);
     window.addEventListener("pointerup", onPointerUp);
+    window.addEventListener("pointercancel", onPointerUp);
     return () => {
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("pointerup", onPointerUp);
+      window.removeEventListener("pointercancel", onPointerUp);
     };
-  }, [beatsPerBar, clip, endDrag, gridSize, lengthTicks, patchProject, ppb, setSelectedNoteIds, track]);
+  }, []);
 
   const onNotePointerDown = useCallback(
     (event: ReactPointerEvent<HTMLElement>, note: MidiNoteEvent) => {
       event.preventDefault();
       event.stopPropagation();
       if (!project || !track || !clip) return;
+      try {
+        event.currentTarget.setPointerCapture(event.pointerId);
+      } catch {
+        // pointer capture is best-effort
+      }
       const source = sourceClipNotes(project, clip);
       let ids = selectedNoteIds;
       if (event.shiftKey) {
@@ -357,6 +440,11 @@ export function PianoRoll({ playerStatus }: { playerStatus: PlaygroundPlayerStat
       event.preventDefault();
       event.stopPropagation();
       if (!project || !clip) return;
+      try {
+        event.currentTarget.setPointerCapture(event.pointerId);
+      } catch {
+        // pointer capture is best-effort
+      }
       setSelectedNoteIds([note.id]);
       dragRef.current = {
         mode: "resize-right",
@@ -374,6 +462,11 @@ export function PianoRoll({ playerStatus }: { playerStatus: PlaygroundPlayerStat
       event.preventDefault();
       event.stopPropagation();
       if (!project || !clip) return;
+      try {
+        event.currentTarget.setPointerCapture(event.pointerId);
+      } catch {
+        // pointer capture is best-effort
+      }
       setSelectedNoteIds([note.id]);
       dragRef.current = {
         mode: "resize-left",
@@ -390,6 +483,12 @@ export function PianoRoll({ playerStatus }: { playerStatus: PlaygroundPlayerStat
     if (event.button !== 0) return;
     if ((event.target as HTMLElement).closest("[data-piano-note]")) return;
     if (!project || !track || !clip || !editable || !gridRef.current) return;
+    event.preventDefault();
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    } catch {
+      // pointer capture is best-effort
+    }
     const rect = gridRef.current.getBoundingClientRect();
     dragRef.current = {
       mode: "marquee",
@@ -404,6 +503,11 @@ export function PianoRoll({ playerStatus }: { playerStatus: PlaygroundPlayerStat
     event.preventDefault();
     event.stopPropagation();
     if (!project || !clip) return;
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    } catch {
+      // pointer capture is best-effort
+    }
     const ids = selectedNoteIds.includes(note.id) ? selectedNoteIds : [note.id];
     setSelectedNoteIds(ids);
     dragRef.current = {
