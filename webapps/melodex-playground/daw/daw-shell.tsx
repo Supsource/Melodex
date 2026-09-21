@@ -8,6 +8,7 @@ import { useProjectStore } from "@/store/project-store";
 
 import { AiPanel } from "./ai-panel";
 import { ArrangementTimeline } from "./arrangement/timeline";
+import { EditToolbar } from "./edit-toolbar";
 import { PianoRoll } from "./piano-roll/piano-roll";
 import { TrackList } from "./track-list";
 import { TransportBar } from "./transport-bar";
@@ -97,6 +98,7 @@ export function DawShell({
         onNewProject={onNewProject}
         onSignOut={onSignOut}
       />
+      <EditToolbar />
       {isPlaybackDev() ? (
         <p className="shrink-0 border-b border-white/10 px-2 py-0.5 font-mono text-[10px] text-white/35">
           {formatDiagnostics(playerStatus.diagnostics)}

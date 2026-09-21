@@ -142,4 +142,10 @@ describe("playground project store", () => {
     expect(state.selectedTrackId).toBe("track-drums");
     expect(state.pianoRollOpen).toBe(true);
   });
+
+  it("starts in arrangement focus with empty history", () => {
+    expect(useProjectStore.getState().editorFocus).toBe("arrangement");
+    expect(useProjectStore.getState().past).toEqual([]);
+    expect(useProjectStore.getState().future).toEqual([]);
+  });
 });

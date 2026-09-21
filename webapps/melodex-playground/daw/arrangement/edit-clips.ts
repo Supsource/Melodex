@@ -1,11 +1,12 @@
 import { getClipLength, getClipStartBar, getProjectLength } from "../../../../src/common/project";
-import { getTrackClips } from "../../../../src/common/tracks";
+import { getTrackClips, setTrackClips } from "../../../../src/common/tracks";
 import type { Clip, MusicProject } from "../../../../src/common/types";
 import {
   deleteClipsInProject,
   duplicateClipsDeltaInProject,
   moveClipGroupInProject,
   moveOneClipInProject,
+  pasteClipsBundleInProject,
   resizeClipInProject,
 } from "../../../../src/services/projectMutation";
 import {
@@ -165,4 +166,79 @@ export function selectionAfterDelete(
 export function clipIdsOnTrack(project: MusicProject, trackId: string): string[] {
   const track = project.tracks.find((item) => item.id === trackId);
   return track ? getTrackClips(track).map((clip) => clip.id) : [];
+}
+
+export function allClipIds(project: MusicProject): string[] {
+  return project.tracks.flatMap((track) => getTrackClips(track).map((clip) => clip.id));
+}
+
+export function cloneClip(clip: Clip): Clip {
+  return {
+    ...clip,
+    notes: clip.notes.map((note) => ({ ...note })),
+  };
+}
+
+export function pasteClipsAtBar(
+  project: MusicProject,
+  items: Array<{ trackId: string; clip: Clip }>,
+  pasteBarStart: number,
+  fallbackTrackId: string,
+  gridSize: GridSize = "1/4"
+): MusicProject {
+  if (items.length === 0) return project;
+  const snapped = snapClipStartBar(pasteBarStart, gridSize);
+  return coverAllClips(
+    pasteClipsBundleInProject(
+      project,
+      items.map((item) => ({ trackId: item.trackId, clip: item.clip })),
+      snapped,
+      fallbackTrackId
+    )
+  );
+}
+
+export function moveClipToTrack(
+  project: MusicProject,
+  fromTrackId: string,
+  toTrackId: string,
+  clipId: string
+): MusicProject {
+  if (fromTrackId === toTrackId) return project;
+  const clip = findClip(project, fromTrackId, clipId);
+  const dest = project.tracks.find((track) => track.id === toTrackId);
+  if (!clip || !dest) return project;
+  return {
+    ...project,
+    tracks: project.tracks.map((track) => {
+      if (track.id === fromTrackId) {
+        return setTrackClips(
+          track,
+          getTrackClips(track).filter((item) => item.id !== clipId)
+        );
+      }
+      if (track.id === toTrackId) {
+        return setTrackClips(track, [...getTrackClips(track), { ...clip, trackId: toTrackId }]);
+      }
+      return track;
+    }),
+  };
+}
+
+export function moveClipsToAdjacentTrack(
+  project: MusicProject,
+  clipIds: string[],
+  deltaTrack: -1 | 1
+): MusicProject {
+  if (clipIds.length === 0) return project;
+  let next = project;
+  for (const clipId of clipIds) {
+    const location = findClipLocation(next, clipId);
+    if (!location) continue;
+    const index = next.tracks.findIndex((track) => track.id === location.trackId);
+    const dest = next.tracks[index + deltaTrack];
+    if (!dest) continue;
+    next = moveClipToTrack(next, location.trackId, dest.id, clipId);
+  }
+  return next;
 }

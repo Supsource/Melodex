@@ -3,8 +3,21 @@
 import { create } from "zustand";
 
 import { getTrackClips } from "../../../src/common/tracks";
-import type { MusicProject } from "../../../src/common/types";
+import type { MidiNoteEvent, MusicProject } from "../../../src/common/types";
 
+import {
+  clearSelection as runClearSelection,
+  copySelection as runCopySelection,
+  cutSelection as runCutSelection,
+  deleteSelection as runDeleteSelection,
+  duplicateSelection as runDuplicateSelection,
+  type ClipClipboardItem,
+  type EditPatch,
+  type EditorFocus,
+  pasteSelection as runPasteSelection,
+  selectAll as runSelectAll,
+  moveSelection as runMoveSelection,
+} from "../daw/edit-commands";
 import { clampZoom, type GridSize } from "../daw/math/timeline-math";
 
 export type ChatRole = "user" | "assistant";
@@ -17,12 +30,27 @@ export type PlaygroundChatMessage = {
 
 export type AiStatus = "idle" | "generating" | "editing" | "error";
 
+export const PROJECT_HISTORY_LIMIT = 50;
+
+type HistorySnapshot = {
+  project: MusicProject;
+  selectedTrackId: string | null;
+  selectedClipId: string | null;
+  selectedClipIds: string[];
+  selectedNoteIds: string[];
+};
+
 type ProjectState = {
   project: MusicProject | null;
   selectedTrackId: string | null;
   selectedClipId: string | null;
   selectedClipIds: string[];
   selectedNoteIds: string[];
+  editorFocus: EditorFocus;
+  clipClipboard: ClipClipboardItem[];
+  noteClipboard: MidiNoteEvent[];
+  past: HistorySnapshot[];
+  future: HistorySnapshot[];
   zoomLevel: number;
   gridSize: GridSize;
   timelineScrollX: number;
@@ -51,6 +79,17 @@ type ProjectActions = {
   selectClip: (clipId: string | null, trackId?: string, options?: { additive?: boolean }) => void;
   clearClipSelection: () => void;
   setSelectedNoteIds: (noteIds: string[]) => void;
+  setEditorFocus: (focus: EditorFocus) => void;
+  undo: () => void;
+  redo: () => void;
+  copySelection: () => void;
+  cutSelection: () => void;
+  pasteSelection: (pasteBarStart?: number) => void;
+  duplicateSelection: () => void;
+  deleteSelection: () => void;
+  selectAll: () => void;
+  clearEditSelection: () => void;
+  moveSelection: (axis: "left" | "right" | "up" | "down", fine?: boolean) => void;
   setZoomLevel: (zoomLevel: number) => void;
   setGridSize: (gridSize: GridSize) => void;
   setTimelineScroll: (scroll: { x?: number; y?: number }) => void;
@@ -79,6 +118,11 @@ const INITIAL_STATE: ProjectState = {
   selectedClipId: null,
   selectedClipIds: [],
   selectedNoteIds: [],
+  editorFocus: "arrangement",
+  clipClipboard: [],
+  noteClipboard: [],
+  past: [],
+  future: [],
   zoomLevel: 1.5,
   gridSize: "1/4",
   timelineScrollX: 0,
@@ -93,21 +137,59 @@ const INITIAL_STATE: ProjectState = {
   messages: [],
 };
 
+function snapshotFrom(state: ProjectState): HistorySnapshot | null {
+  if (!state.project) return null;
+  return {
+    project: state.project,
+    selectedTrackId: state.selectedTrackId,
+    selectedClipId: state.selectedClipId,
+    selectedClipIds: [...state.selectedClipIds],
+    selectedNoteIds: [...state.selectedNoteIds],
+  };
+}
+
+function pushHistory(state: ProjectState, patch: EditPatch): Partial<ProjectState> {
+  if (Object.keys(patch).length === 0) return {};
+  if (!patch.project || patch.project === state.project) {
+    return patch;
+  }
+  const snap = snapshotFrom(state);
+  return {
+    ...patch,
+    past: snap ? [...state.past, snap].slice(-PROJECT_HISTORY_LIMIT) : state.past,
+    future: [],
+  };
+}
+
 export const useProjectStore = create<ProjectStore>((set) => ({
   ...INITIAL_STATE,
-  setProject: (project) => {
-    const trackId = project?.tracks[0]?.id ?? null;
-    const clipId = project && trackId ? firstMidiClipId(project, trackId) : null;
-    set({
-      project,
-      selectedTrackId: trackId,
-      selectedClipId: clipId,
-      selectedClipIds: clipId ? [clipId] : [],
-      selectedNoteIds: [],
-      aiError: null,
-    });
-  },
-  patchProject: (project) => set({ project }),
+  setProject: (project) =>
+    set((state) => {
+      const trackId = project?.tracks[0]?.id ?? null;
+      const clipId = project && trackId ? firstMidiClipId(project, trackId) : null;
+      const next = {
+        project,
+        selectedTrackId: trackId,
+        selectedClipId: clipId,
+        selectedClipIds: clipId ? [clipId] : [],
+        selectedNoteIds: [],
+        aiError: null,
+      };
+      if (!state.project || !project || project === state.project) {
+        return { ...next, past: [], future: [] };
+      }
+      const snap = snapshotFrom(state);
+      return {
+        ...next,
+        past: snap ? [...state.past, snap].slice(-PROJECT_HISTORY_LIMIT) : state.past,
+        future: [],
+      };
+    }),
+  patchProject: (project) =>
+    set((state) => {
+      if (project === state.project) return state;
+      return pushHistory(state, { project });
+    }),
   hydrateWorkspace: (snapshot) => {
     const track =
       (snapshot.selectedTrackId
@@ -125,6 +207,11 @@ export const useProjectStore = create<ProjectStore>((set) => ({
       selectedClipId: clipId,
       selectedClipIds: clipId ? [clipId] : [],
       selectedNoteIds: [],
+      editorFocus: "arrangement",
+      clipClipboard: [],
+      noteClipboard: [],
+      past: [],
+      future: [],
       zoomLevel: clampZoom(snapshot.zoom),
       aiStatus: "idle",
       aiError: null,
@@ -175,6 +262,43 @@ export const useProjectStore = create<ProjectStore>((set) => ({
     }),
   clearClipSelection: () => set({ selectedClipId: null, selectedClipIds: [], selectedNoteIds: [] }),
   setSelectedNoteIds: (selectedNoteIds) => set({ selectedNoteIds }),
+  setEditorFocus: (editorFocus) => set({ editorFocus }),
+  undo: () =>
+    set((state) => {
+      const previous = state.past[state.past.length - 1];
+      if (!previous) return state;
+      const current = snapshotFrom(state);
+      return {
+        ...state,
+        ...previous,
+        selectedClipIds: [...previous.selectedClipIds],
+        selectedNoteIds: [...previous.selectedNoteIds],
+        past: state.past.slice(0, -1),
+        future: current ? [...state.future, current] : state.future,
+      };
+    }),
+  redo: () =>
+    set((state) => {
+      const next = state.future[state.future.length - 1];
+      if (!next) return state;
+      const current = snapshotFrom(state);
+      return {
+        ...state,
+        ...next,
+        selectedClipIds: [...next.selectedClipIds],
+        selectedNoteIds: [...next.selectedNoteIds],
+        future: state.future.slice(0, -1),
+        past: current ? [...state.past, current] : state.past,
+      };
+    }),
+  copySelection: () => set((state) => pushHistory(state, runCopySelection(state))),
+  cutSelection: () => set((state) => pushHistory(state, runCutSelection(state))),
+  pasteSelection: (pasteBarStart = 1) => set((state) => pushHistory(state, runPasteSelection(state, pasteBarStart))),
+  duplicateSelection: () => set((state) => pushHistory(state, runDuplicateSelection(state))),
+  deleteSelection: () => set((state) => pushHistory(state, runDeleteSelection(state))),
+  selectAll: () => set((state) => pushHistory(state, runSelectAll(state))),
+  clearEditSelection: () => set((state) => pushHistory(state, runClearSelection(state))),
+  moveSelection: (axis, fine = false) => set((state) => pushHistory(state, runMoveSelection(state, axis, fine))),
   setZoomLevel: (zoomLevel) => set({ zoomLevel: clampZoom(zoomLevel) }),
   setGridSize: (gridSize) => set({ gridSize }),
   setTimelineScroll: (scroll) =>
@@ -188,7 +312,11 @@ export const useProjectStore = create<ProjectStore>((set) => ({
       pianoRollScrollY: scroll.y ?? state.pianoRollScrollY,
     })),
   setAiPanelOpen: (aiPanelOpen) => set({ aiPanelOpen }),
-  setPianoRollOpen: (pianoRollOpen) => set({ pianoRollOpen }),
+  setPianoRollOpen: (pianoRollOpen) =>
+    set((state) => ({
+      pianoRollOpen,
+      editorFocus: pianoRollOpen ? state.editorFocus : "arrangement",
+    })),
   setAiStatus: (aiStatus) => set({ aiStatus }),
   setAiError: (aiError) => set({ aiError }),
   setAiDraft: (aiDraft) => set({ aiDraft }),

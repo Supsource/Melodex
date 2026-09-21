@@ -29,17 +29,14 @@ import { controlChipClass, EDIT_GRIDS } from "@/daw/control-chips";
 import { playgroundPlayer, type PlaygroundPlayerStatus } from "@/playback/player";
 import { useProjectStore } from "@/store/project-store";
 
-import { gridTicksFor, pointerDeltaToTicks, pointerToMidi, pointerToStartTick } from "./edit-math";
+import { pointerDeltaToTicks, pointerToMidi, pointerToStartTick } from "./edit-math";
 import {
   clipLengthTicks,
   createNoteInClip,
-  deleteNotesInClip,
   firstEditableMidiClip,
   isEditableMidiClip,
   locateClip,
   moveNotesInClip,
-  nudgeNotesInClip,
-  pasteNotesToClip,
   previewMovedNotes,
   previewResizedLeftNotes,
   previewResizedNotes,
@@ -54,8 +51,6 @@ import { PianoNotes } from "./notes";
 import { frameNotesScrollTop, pianoRollGridWidth } from "./frame";
 import { emptyGridSelectReleaseAction, normalizeMarquee, noteIdsInMarquee, type MarqueeRect } from "./selection";
 import { VELOCITY_LANE_HEIGHT, VelocityLane } from "./velocity-lane";
-
-let pianoRollClipboard: MidiNoteEvent[] = [];
 
 type DragSession =
   | {
@@ -93,12 +88,6 @@ type DragSession =
       source: MidiNoteEvent[];
     };
 
-function isTypingTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  const tag = target.tagName;
-  return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable;
-}
-
 export function PianoRoll({ playerStatus }: { playerStatus: PlaygroundPlayerStatus }) {
   const project = useProjectStore((state) => state.project);
   const selectedTrackId = useProjectStore((state) => state.selectedTrackId);
@@ -111,6 +100,7 @@ export function PianoRoll({ playerStatus }: { playerStatus: PlaygroundPlayerStat
   const setPianoRollScroll = useProjectStore((state) => state.setPianoRollScroll);
   const selectClip = useProjectStore((state) => state.selectClip);
   const setSelectedNoteIds = useProjectStore((state) => state.setSelectedNoteIds);
+  const setEditorFocus = useProjectStore((state) => state.setEditorFocus);
   const patchProject = useProjectStore((state) => state.patchProject);
   const playheadRef = useRef<HTMLDivElement>(null);
   const gridRef = useRef<HTMLDivElement>(null);
@@ -335,83 +325,6 @@ export function PianoRoll({ playerStatus }: { playerStatus: PlaygroundPlayerStat
     };
   }, [beatsPerBar, clip, endDrag, gridSize, lengthTicks, patchProject, ppb, setSelectedNoteIds, track]);
 
-  useEffect(() => {
-    function onKeyDown(event: KeyboardEvent) {
-      if (isTypingTarget(event.target)) return;
-      const store = useProjectStore.getState();
-      const current = store.project;
-      const trackId = store.selectedTrackId;
-      const clipId = store.selectedClipId;
-      if (!current || !trackId || !clipId) return;
-      const activeClip = findActiveClip();
-      if (!activeClip) return;
-
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "a") {
-        event.preventDefault();
-        setSelectedNoteIds(sourceClipNotes(current, activeClip).map((note) => note.id));
-        return;
-      }
-
-      if (event.key === "Delete" || event.key === "Backspace") {
-        if (store.selectedNoteIds.length === 0) return;
-        event.preventDefault();
-        patchProject(deleteNotesInClip(current, trackId, clipId, store.selectedNoteIds));
-        setSelectedNoteIds([]);
-        return;
-      }
-
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "c") {
-        const selected = sourceClipNotes(current, activeClip).filter((note) => store.selectedNoteIds.includes(note.id));
-        pianoRollClipboard = selected.map((note) => ({ ...note }));
-        return;
-      }
-
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "v" && pianoRollClipboard.length > 0) {
-        event.preventDefault();
-        const pasted = pasteNotesToClip(
-          current,
-          trackId,
-          clipId,
-          pianoRollClipboard,
-          gridTicksFor(store.gridSize, beatsPerBar),
-          beatsPerBar
-        );
-        patchProject(pasted.project);
-        setSelectedNoteIds(pasted.noteIds);
-        return;
-      }
-
-      if (store.selectedNoteIds.length === 0) return;
-      if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
-        event.preventDefault();
-        const step = event.shiftKey ? 1 : gridTicksFor(store.gridSize, beatsPerBar);
-        const delta = event.key === "ArrowLeft" ? -step : step;
-        if (event.shiftKey) {
-          patchProject(nudgeNotesInClip(current, trackId, clipId, store.selectedNoteIds, delta, 0, beatsPerBar));
-        } else {
-          patchProject(
-            moveNotesInClip(current, trackId, clipId, store.selectedNoteIds, delta, 0, store.gridSize, beatsPerBar)
-          );
-        }
-        return;
-      }
-      if (event.key === "ArrowUp" || event.key === "ArrowDown") {
-        event.preventDefault();
-        const delta = event.key === "ArrowUp" ? 1 : -1;
-        patchProject(nudgeNotesInClip(current, trackId, clipId, store.selectedNoteIds, 0, delta, beatsPerBar));
-      }
-    }
-
-    function findActiveClip() {
-      const store = useProjectStore.getState();
-      if (!store.project) return undefined;
-      return locateClip(store.project, store.selectedClipId, store.selectedTrackId)?.clip;
-    }
-
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [beatsPerBar, patchProject, setSelectedNoteIds]);
-
   const onNotePointerDown = useCallback(
     (event: ReactPointerEvent<HTMLElement>, note: MidiNoteEvent) => {
       event.preventDefault();
@@ -534,7 +447,11 @@ export function PianoRoll({ playerStatus }: { playerStatus: PlaygroundPlayerStat
   }
 
   return (
-    <div className="flex h-full min-h-0 min-w-0 w-full flex-1 flex-col overflow-hidden bg-[#0b0c0e]">
+    <div
+      className="flex h-full min-h-0 min-w-0 w-full flex-1 flex-col overflow-hidden bg-[#0b0c0e]"
+      data-editor-dock="true"
+      onPointerDownCapture={() => setEditorFocus("piano-roll")}
+    >
       <div className="flex h-[var(--studio-panel-header-h)] shrink-0 items-center gap-2 border-b border-[var(--panel-divider)] bg-[#161618] px-2 text-[11px] text-white/45">
         <button
           type="button"
