@@ -28,12 +28,25 @@ function stamp(
   change: MusicalChangeSpec,
   mutation: MusicalMutation
 ): MusicalMutation {
+  const withClip =
+    change.clipId && mutationAcceptsClipId(mutation)
+      ? { ...mutation, clipId: change.clipId }
+      : mutation;
   return {
-    ...mutation,
+    ...withClip,
     source: 'ai',
     ...(proposal.id ? { proposalId: proposal.id } : {}),
     ...(change.operationId ? { operationId: change.operationId } : {})
   };
+}
+
+function mutationAcceptsClipId(mutation: MusicalMutation): boolean {
+  return mutation.type !== 'setTempo'
+    && mutation.type !== 'setKey'
+    && mutation.type !== 'addTrack'
+    && mutation.type !== 'removeTrack'
+    && mutation.type !== 'setInstrumentation'
+    && mutation.type !== 'addCounterMelody';
 }
 
 function uniqueTracks(tracks: Track[]): Track[] {
@@ -450,7 +463,8 @@ function compileGeneratePattern(
       patternType,
       subdivision,
       octave,
-      role
+      role,
+      ...(change.clipId ? { clipId: change.clipId } : {})
     };
   }
   if (!change.trackType && !isSitarChange(change) && !isAcousticGuitarChange(change)) {
@@ -559,10 +573,7 @@ function resolveResizeHostClip(track: Track, clipId: string | undefined, range?:
     return undefined;
   }
   if (clipId) {
-    const named = clips.find((clip) => clip.id === clipId);
-    if (named) {
-      return named;
-    }
+    return clips.find((clip) => clip.id === clipId);
   }
   if (!range) {
     return clips[0];
