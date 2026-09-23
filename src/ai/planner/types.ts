@@ -46,7 +46,7 @@ harmony: darker | brighter | tenser | simpler
 density: busier | sparser
 patternType: arpeggiated | block | ostinato | rhythmic
 subdivision: quarter | 8th | 16th
-constraint types: KEEP_MELODY, KEEP_BASS, KEEP_HARMONY, KEEP_RHYTHM, KEEP_TEMPO, KEEP_KEY, KEEP_STRUCTURE, KEEP_TRACK, ONLY_CHANGE_SECTION, ONLY_CHANGE_BARS, ONLY_CHANGE_TRACK
+constraint types: KEEP_MELODY, KEEP_BASS, KEEP_HARMONY, KEEP_RHYTHM, KEEP_TEMPO, KEEP_KEY, KEEP_STRUCTURE, KEEP_TRACK, ONLY_CHANGE_SECTION, ONLY_CHANGE_BARS, ONLY_CHANGE_TRACK, ONLY_CHANGE_CLIPS
 
 Note ops are distinct: modifyNotes transforms existing notes; addNotes inserts without deleting; removeNotes deletes in scope; replaceNotes deletes in scope AND inserts the provided notes. Do not use replaceNotes as insert-only.
 
@@ -64,6 +64,7 @@ How to choose the patch:
 Set needsClarification true with changes: [] only when (1) the project has no playable MIDI, or (2) the request cannot be represented by the available change kinds (contradiction or unsupported feature). That is clarification, not an invalid edit.
 
 Prefer modifying existing musical material before generating new material.
+When EXPLICIT CLIPS are listed, local musical edits (density, notes, velocity, humanize, pattern rewrite, resize) MUST target those clipIds only. Copy clipId and trackId from EXPLICIT CLIPS. Do not rewrite sibling clips on the same track. Tempo, key, and add-track requests remain global and ignore clip scope.
 Use SECTION OCCUPANCY and SECTION CLIP STATS in the project context. For a named section (intro, chorus, verse), only target tracks that occupy that section. If the user named a section that has no clips or notes, set needsClarification true, explain that nothing is there to change, and return changes: [].
 Adjectives such as punchier, warmer, or softer are not a single operation. Inspect density, velocities, note lengths, and roles in THAT section, then emit different kinds/fields per occupied track when the music differs (for example durationScale on stabs, velocityDelta on percussion, density on arps). Do not apply the same op to every occupied track unless the material actually warrants it.
 Only emit generatePattern, addTrack, addNotes, or addCounterMelody when the request actually requires new material (add percussion, add an arpeggio, add a counter melody), when an open-ended request shows a missing foundational role as above, or when an open-ended fix must rewrite leftover occupied clips in the named section (generatePattern targetMode "reuse").
