@@ -191,6 +191,7 @@ export const TrackLane = memo(function TrackLane({
             ? { noteRangeMax: track.midiData.noteRangeMax }
             : {})}
           trackColor={track.color}
+          trackName={track.name}
           isMoving={activeClipId === clip.id}
           isSelected={selectedClipIds?.has(clip.id) ?? false}
           isSectionDimmed={clipSectionDimmed(clip)}
@@ -208,6 +209,7 @@ export const TrackLane = memo(function TrackLane({
           clip={clip}
           beatsPerBar={beatsPerBar}
           trackColor={track.color}
+          trackName={track.name}
           isGhost={true}
           isMoving={false}
           isSelected={false}
@@ -225,6 +227,7 @@ export const TrackLane = memo(function TrackLane({
           clip={ghostClip}
           beatsPerBar={beatsPerBar}
           trackColor={track.color}
+          trackName={track.name}
           isGhost={true}
           isMoving={false}
           isSelected={false}

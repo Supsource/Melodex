@@ -19,13 +19,18 @@ function mapNotesInRange(
   project: MusicProject,
   trackId: string,
   range: BarRange | undefined,
-  mapper: (note: MidiNoteEvent, clip: Clip) => MidiNoteEvent | MidiNoteEvent[] | null
+  mapper: (note: MidiNoteEvent, clip: Clip) => MidiNoteEvent | MidiNoteEvent[] | null,
+  clipIds?: string[]
 ): MusicProject {
   const track = project.tracks.find((entry) => entry.id === trackId);
   if (!track) {
     return project;
   }
+  const allowed = clipIds && clipIds.length > 0 ? new Set(clipIds) : null;
   const clips = getTrackClips(track).map((clip) => {
+    if (allowed && !allowed.has(clip.id)) {
+      return clip;
+    }
     const sourceNotes = resolveClipNotes(clip, project);
     const nextNotes: MidiNoteEvent[] = [];
     let mappedAny = false;
@@ -158,18 +163,22 @@ export function applyMutations(project: MusicProject, mutations: MusicalMutation
   return next;
 }
 
+function mutationClipIds(mutation: { clipId?: string }): string[] | undefined {
+  return mutation.clipId ? [mutation.clipId] : undefined;
+}
+
 function applyOne(project: MusicProject, mutation: MusicalMutation): MusicProject {
   switch (mutation.type) {
     case 'transpose':
       return mapNotesInRange(project, mutation.trackId, mutation.barRange, (note) => ({
         ...note,
         pitch: clampPitch(note.pitch + mutation.semitones)
-      }));
+      }), mutationClipIds(mutation));
     case 'changeVelocity':
       return mapNotesInRange(project, mutation.trackId, mutation.barRange, (note) => ({
         ...note,
         velocity: Math.max(1, Math.min(127, note.velocity + mutation.delta))
-      }));
+      }), mutationClipIds(mutation));
     case 'changeDensity':
       if (mutation.mode === 'sparser') {
         let index = 0;
@@ -177,14 +186,14 @@ function applyOne(project: MusicProject, mutation: MusicalMutation): MusicProjec
           const keep = index % 2 === 0;
           index += 1;
           return keep ? note : null;
-        });
+        }, mutationClipIds(mutation));
       }
-      return mapNotesInRange(project, mutation.trackId, mutation.barRange, (note) => generateDensityEchoes([note]));
+      return mapNotesInRange(project, mutation.trackId, mutation.barRange, (note) => generateDensityEchoes([note]), mutationClipIds(mutation));
     case 'changeHarmony':
       return mapNotesInRange(project, mutation.trackId, mutation.barRange, (note) => ({
         ...note,
         pitch: applyHarmonyIntent(note.pitch, mutation.intent)
-      }));
+      }), mutationClipIds(mutation));
     case 'addCounterMelody': {
       const source = project.tracks.find((track) => track.id === mutation.sourceTrackId);
       if (!source) {
@@ -214,19 +223,19 @@ function applyOne(project: MusicProject, mutation: MusicalMutation): MusicProjec
           startTick = Math.max(0, note.startTick + hashTickOffset(note.id, mutation.timingHumanizeTicks));
         }
         return { ...note, pitch, velocity, durationTicks, startTick };
-      });
+      }, mutationClipIds(mutation));
     case 'removeNotes':
       return mapNotesInRange(project, mutation.trackId, mutation.barRange, (note) => {
         if (mutation.noteIds && mutation.noteIds.length > 0) {
           return mutation.noteIds.includes(note.id) ? null : note;
         }
         return null;
-      });
+      }, mutationClipIds(mutation));
     case 'addNotes':
-      return applyInsertNotes(project, mutation.trackId, mutation.barRange, mutation.notes);
+      return applyInsertNotes(project, mutation.trackId, mutation.barRange, mutation.notes, mutation.clipId);
     case 'replaceNotes': {
-      const cleared = mapNotesInRange(project, mutation.trackId, mutation.barRange, () => null);
-      return applyInsertNotes(cleared, mutation.trackId, mutation.barRange, mutation.notes);
+      const cleared = mapNotesInRange(project, mutation.trackId, mutation.barRange, () => null, mutationClipIds(mutation));
+      return applyInsertNotes(cleared, mutation.trackId, mutation.barRange, mutation.notes, mutation.clipId);
     }
     case 'addTrack':
       return applyAddTrack(project, mutation);
@@ -321,6 +330,9 @@ function applyResizeClip(
       const end = start + getClipLength(clip);
       return start < mutation.barRange.endBar && end > mutation.barRange.startBar;
     });
+  if (mutation.clipId && idx < 0) {
+    return project;
+  }
   const hostIndex = idx >= 0 ? idx : 0;
   const host = clips[hostIndex];
   if (!host) {
@@ -371,7 +383,8 @@ function applyInsertNotes(
   project: MusicProject,
   trackId: string,
   range: BarRange | undefined,
-  notes: MidiNoteEvent[]
+  notes: MidiNoteEvent[],
+  clipId?: string
 ): MusicProject {
   const track = project.tracks.find((entry) => entry.id === trackId);
   if (!track) {
@@ -387,8 +400,12 @@ function applyInsertNotes(
     hostRange,
     track.id,
     sectionAtBar(project, hostRange.startBar),
-    true
+    !clipId,
+    clipId
   );
+  if (!host) {
+    return project;
+  }
   const filled = clips.map((clip) => (
     clip.id === host.id
       ? clipWithInlineNotes(clip, [...resolveClipNotes(clip, project), ...notes])
@@ -467,6 +484,9 @@ function applyGeneratePattern(
     return next;
   }
   const stripped = getTrackClips(track).map((clip) => {
+    if (mutation.clipId && clip.id !== mutation.clipId) {
+      return clip;
+    }
     const clipStart = getClipStartBar(clip);
     const sourceNotes = resolveClipNotes(clip, next);
     const kept = sourceNotes.filter((note) => !noteInBarRange(note.startTick, clipStart, mutation.barRange));
@@ -480,8 +500,12 @@ function applyGeneratePattern(
     mutation.barRange,
     track.id,
     sectionAtBar(next, mutation.barRange.startBar),
-    Boolean(mutation.createTrack)
+    Boolean(mutation.createTrack) && !mutation.clipId,
+    mutation.clipId
   );
+  if (!host) {
+    return next;
+  }
   const hostStart = getClipStartBar(host);
   const hostEnd = hostStart + getClipLength(host);
   const genRange = {
@@ -540,8 +564,13 @@ function resolvePatternHostClip(
   range: BarRange,
   trackId: string,
   section: { id?: string; type: ArrangementSection },
-  allowResize: boolean
-): { clips: Clip[]; host: Clip } {
+  allowResize: boolean,
+  clipId?: string
+): { clips: Clip[]; host: Clip | undefined } {
+  if (clipId) {
+    const host = clips.find((clip) => clip.id === clipId);
+    return { clips, host };
+  }
   const covering = clips.find((clip) => clipFullyCoversRange(clip, range));
   if (covering) {
     return { clips, host: covering };

@@ -534,6 +534,7 @@ const fallbackBridge: DesktopBridge = {
       model?: string;
       selectedTrackIds?: string[];
       selectedClipIds?: string[];
+      explicitClips?: import('../../common/musicalContext').ExplicitClipContext[];
       focusedSectionId?: string | null;
       playbackLoop?: { startBar: number; endBar: number } | null;
       playheadBar?: number;

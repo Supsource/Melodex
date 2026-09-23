@@ -39,8 +39,11 @@ import { desktopCloudLlmEnabled } from '@common/desktopRelease';
 import { buildPromptWithWebResults, parseAtWebDirective } from '@common/webSearchTrigger';
 import {
   addMusicalAttachment as mergeMusicalAttachment,
+  CLIP_NO_LONGER_AVAILABLE,
+  explicitClipsFromResolved,
   formatAttachedObjectsBlock,
   promptAttachmentIdentity,
+  pruneStaleMusicalAttachments,
   type MusicalPromptAttachment
 } from '@common/musicalContext';
 import { getDesktopApi, hasElectronBridge } from '@/lib/ipc';
@@ -1312,17 +1315,24 @@ async function executePrompt(
   }
   const snapshotEarly = useAppStore.getState().currentProject;
   const { resolved, failed } = await resolveMusicalAttachments(identities, snapshotEarly);
-  if (failed.length > 0) {
-    useToastStore.getState().pushToast('Could not resolve a musical attachment.');
+  const timelineIdentities = identities.filter((item) => item.source === 'timeline');
+  const timelineResolved = resolved.filter((item): item is Extract<typeof item, { source: 'timeline' }> => item.source === 'timeline');
+  const libraryResolved = resolved.filter((item) => item.source === 'library');
+  if (timelineIdentities.length > 0 && timelineResolved.length === 0) {
+    useToastStore.getState().pushToast(CLIP_NO_LONGER_AVAILABLE);
+    return;
   }
-  const attachedBlock = formatAttachedObjectsBlock(resolved);
+  if (failed.length > 0) {
+    useToastStore.getState().pushToast(
+      timelineIdentities.length > 0 ? CLIP_NO_LONGER_AVAILABLE : 'Could not resolve a musical attachment.'
+    );
+  }
+  const attachedBlock = formatAttachedObjectsBlock(libraryResolved);
   if (attachedBlock) {
     augmentedPromptForLlm = `${augmentedPromptForLlm}\n\n${attachedBlock}`;
   }
   const storedIdentities = resolved.map((item) => promptAttachmentIdentity(item));
-  const timelineClipIds = resolved
-    .filter((item): item is Extract<typeof item, { source: 'timeline' }> => item.source === 'timeline')
-    .map((item) => item.id);
+  const explicitClips = explicitClipsFromResolved(timelineResolved);
 
   const nextMessages = [
     ...useAppStore.getState().messages.map((message) => (
@@ -1351,8 +1361,7 @@ async function executePrompt(
     generationStage: 'interpreting',
     statusLine: 'Understanding your project...',
     pendingAIPlan: null,
-    pendingEdit: null,
-    ...(timelineClipIds.length > 0 ? { selectedClipIds: new Set(timelineClipIds) } : {})
+    pendingEdit: null
   });
 
   try {
@@ -1558,7 +1567,8 @@ async function executePrompt(
         provider: prefs.plannerProvider,
         ...(prefs.plannerModel ? { model: prefs.plannerModel } : {}),
         selectedTrackIds: timeline.selectedTrackId ? [timeline.selectedTrackId] : [],
-        selectedClipIds: [...liveState.selectedClipIds],
+        selectedClipIds: explicitClips.length > 0 ? explicitClips.map((clip) => clip.clipId) : [...liveState.selectedClipIds],
+        ...(explicitClips.length > 0 ? { explicitClips } : {}),
         focusedSectionId: timeline.focusedSectionId,
         playbackLoop: timeline.playbackLoop,
         playheadBar: liveState.audioState.currentPlayhead
@@ -2802,6 +2812,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({
       currentProject: structuredClone(normalizedProject) as MusicProject,
       selectedClipIds: new Set(),
+      musicalAttachments: [],
     });
     
     console.log('[AppStore] Final state verification:');
@@ -2885,6 +2896,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({
       currentProject: nextProject,
       isDirty: true,
+      musicalAttachments: pruneStaleMusicalAttachments(get().musicalAttachments, nextProject),
       ...(options?.preserveStatusLine
         ? {}
         : { statusLine: options?.statusLine ?? 'Project updated.' })
@@ -2973,6 +2985,10 @@ export const useAppStore = create<AppState>((set, get) => ({
 
     set({
       selectedClipIds: new Set([...get().selectedClipIds].filter((clipId) => !removedClipIds.has(clipId))),
+      musicalAttachments: pruneStaleMusicalAttachments(
+        get().musicalAttachments.filter((item) => item.source !== 'timeline' || item.trackId !== trackId),
+        project
+      ),
       ...(get().armedTrackId === trackId ? { armedTrackId: null } : {}),
       ...(get().pluginPanelTrackId === trackId ? { pluginPanelTrackId: null } : {}),
       ...(get().automationLaneTrackId === trackId ? { automationLaneTrackId: null } : {})

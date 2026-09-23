@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowUp } from 'lucide-react';
 
-import { parseMusicalDragPayload, promptAttachmentFromDrag } from '@common/musicalContext';
+import { parseMusicalDragPayload, promptAttachmentFromDrag, attachmentKey } from '@common/musicalContext';
+import { readMusicalDragPayload } from '@/lib/dragPayload';
 import { MusicalAttachmentChip } from '@/components/copilot/MusicalAttachmentChip';
 import { useAppStore } from '@/hooks/useAppStore';
 import { useMusicalDragStore } from '@/hooks/useMusicalDragStore';
@@ -100,7 +101,8 @@ export function CopilotComposer({
           event.preventDefault();
           setDropActive(false);
           const payload =
-            parseMusicalDragPayload(
+            readMusicalDragPayload(event.dataTransfer)
+            ?? parseMusicalDragPayload(
               (() => {
                 try {
                   const raw =
@@ -110,7 +112,8 @@ export function CopilotComposer({
                   return null;
                 }
               })()
-            ) ?? useMusicalDragStore.getState().payload;
+            )
+            ?? useMusicalDragStore.getState().payload;
           if (!payload || payload.kind !== 'midi_clip') {
             return;
           }
@@ -118,13 +121,19 @@ export function CopilotComposer({
         }}
       >
         {dropActive ? (
-          <p className="mb-2 text-[11px] text-white/40">Drop to use as musical context</p>
+          <div className="pointer-events-none absolute inset-0 z-20 flex items-center justify-center bg-[#1c1c1f]/88">
+            <p className="px-4 text-center text-[12px] leading-5 text-white/55">
+              Drop clip here to edit
+              <br />
+              with AI
+            </p>
+          </div>
         ) : null}
         {musicalAttachments.length > 0 ? (
           <div className="mb-2 flex flex-wrap gap-1">
             {musicalAttachments.map((attachment, index) => (
               <MusicalAttachmentChip
-                key={`${attachment.source}:${attachment.id}:${index}`}
+                key={attachmentKey(attachment)}
                 attachment={attachment}
                 onRemove={() => removeMusicalAttachment(index)}
               />
