@@ -1141,6 +1141,7 @@ export interface DesktopBridge {
       model?: string;
       selectedTrackIds?: string[];
       selectedClipIds?: string[];
+      explicitClips?: import('./musicalContext').ExplicitClipContext[];
       focusedSectionId?: string | null;
       playbackLoop?: { startBar: number; endBar: number } | null;
       playheadBar?: number;
