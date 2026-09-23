@@ -6,6 +6,7 @@ export { verifyConstraints, previewStatus, harmonyChangedInRange } from './verif
 export { diffProjects, diffSummaries } from './diff';
 export { buildEditContext, formatEditContextForPlanner } from './context';
 export { mergeProposalConstraints, mergeUiSelectionIntoProposal, previewMusicalEdit } from './pipeline';
+export { bindProposalToExplicitClips, liveExplicitClips, promptIsGlobalCommand } from './explicitClips';
 export { fingerprintProject } from './fingerprint';
 export { ensureFixNoteRewrite, isFixLikeRequest } from './ensureFixNoteRewrite';
 export { ensureClipResize, isClipExtendRequest } from './ensureClipResize';
