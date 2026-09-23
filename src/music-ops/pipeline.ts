@@ -18,6 +18,7 @@ import { ensureAcousticGuitarProposal } from './ensureAcousticGuitarProposal';
 import { isSitarTrack, promptMentionsSitar } from '../music/generators/sitar';
 import { promptMentionsAcousticGuitar } from '../music/generators/acousticGuitar';
 import type { ResolvedMusicalAttachment } from '../common/musicalContext';
+import { CLIP_NO_LONGER_AVAILABLE, explicitClipsFromResolved } from '../common/musicalContext';
 import { currentUserRequestText, inferSectionTypeFromPrompt, unionConstraints, parseBarRangeFromPrompt, sectionBarRange, normalizeArrangementSection } from './scope';
 import { getClipLength, getClipStartBar } from '../common/project';
 import { getTrackClips } from '../common/tracks';
@@ -25,6 +26,7 @@ import type { MusicProject } from '../common/types';
 import type { AffectedEditRegions, MusicalConstraint, EditPreview, MusicalEditProposal } from './types';
 import { previewStatus, verifyConstraints } from './verify';
 import { validatePatternApply } from './validatePatternApply';
+import { bindProposalToExplicitClips, liveExplicitClips } from './explicitClips';
 
 const EMPTY_AFFECTED: AffectedEditRegions = {
   trackIds: [],
@@ -252,6 +254,28 @@ export function previewMusicalEdit(
   requestText?: string,
   attachments?: readonly ResolvedMusicalAttachment[]
 ): EditPreview {
+  const timelineExplicit = liveExplicitClips(project, explicitClipsFromResolved(attachments ?? []));
+  const timelineRequested = (attachments ?? []).some((item) => item.source === 'timeline');
+  if (timelineRequested && timelineExplicit.length === 0) {
+    const isolatedMissing = cloneProject(project);
+    return {
+      proposal,
+      proposalId: proposal.id ?? 'proposal',
+      mutations: [],
+      proposedProject: isolatedMissing,
+      diff: { entries: [] },
+      verification: [{
+        constraint: { type: 'ONLY_CHANGE_CLIPS', clipIds: [] },
+        status: 'FAILED',
+        summary: CLIP_NO_LONGER_AVAILABLE
+      }],
+      status: 'invalid',
+      compileError: CLIP_NO_LONGER_AVAILABLE,
+      baseFingerprint: fingerprintProject(project),
+      affected: EMPTY_AFFECTED
+    };
+  }
+
   const normalized = ensureAcousticGuitarProposal(
     ensureSitarProposal(
       ensureDrumKitSwap(
@@ -278,13 +302,14 @@ export function previewMusicalEdit(
     project,
     requestText ?? ''
   );
-  const proposalId = normalized.id ?? 'proposal';
+  const bound = bindProposalToExplicitClips(requestText ?? '', normalized, timelineExplicit, project);
+  const proposalId = bound.id ?? 'proposal';
   const baseFingerprint = fingerprintProject(project);
   const isolated = cloneProject(project);
 
-  if (normalized.needsClarification || normalized.changes.length === 0) {
+  if (bound.needsClarification || bound.changes.length === 0) {
     return {
-      proposal: normalized,
+      proposal: bound,
       proposalId,
       mutations: [],
       proposedProject: isolated,
@@ -297,12 +322,12 @@ export function previewMusicalEdit(
   }
 
   try {
-    const mutations = compileProposal(normalized, isolated);
+    const mutations = compileProposal(bound, isolated);
     const proposedProject = applyMutations(isolated, mutations);
     if (promptMentionsSitar(requestText)) {
       console.log('[SitarProposal] preview', JSON.stringify({
         prompt: currentUserRequestText(requestText ?? ''),
-        changes: normalized.changes,
+        changes: bound.changes,
         mutations: mutations.map((mutation) => ({
           type: mutation.type,
           ...('trackId' in mutation ? { trackId: mutation.trackId } : {}),
@@ -328,14 +353,14 @@ export function previewMusicalEdit(
       }));
     }
     const verification = [
-      ...verifyConstraints(isolated, proposedProject, normalized.constraints),
+      ...verifyConstraints(isolated, proposedProject, bound.constraints),
       ...validatePatternApply(isolated, proposedProject, mutations)
     ];
     const diff = diffProjects(isolated, proposedProject, mutations);
     const status = previewStatus(verification);
     if (status === 'invalid') {
       return {
-        proposal: normalized,
+        proposal: bound,
         proposalId,
         mutations,
         proposedProject,
@@ -346,14 +371,14 @@ export function previewMusicalEdit(
         affected: EMPTY_AFFECTED
       };
     }
-    const affected = deriveAffectedRegions(isolated, proposedProject, mutations, normalized);
+    const affected = deriveAffectedRegions(isolated, proposedProject, mutations, bound);
     if (!hasMeasuredMusicalChange(isolated, proposedProject, affected)) {
       return {
         proposal: {
-          ...normalized,
+          ...bound,
           needsClarification: true,
           clarificationQuestion:
-            normalized.clarificationQuestion
+            bound.clarificationQuestion
             ?? 'Nothing in that range changed. Select clips or describe a different section or track.'
         },
         proposalId,
@@ -367,7 +392,7 @@ export function previewMusicalEdit(
       };
     }
     return {
-      proposal: normalized,
+      proposal: bound,
       proposalId,
       mutations,
       proposedProject,
@@ -380,7 +405,7 @@ export function previewMusicalEdit(
   } catch (error) {
     const message = error instanceof CompileProposalError ? error.message : error instanceof Error ? error.message : 'Compile failed';
     return {
-      proposal: normalized,
+      proposal: bound,
       proposalId,
       mutations: [],
       proposedProject: isolated,
