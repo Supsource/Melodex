@@ -204,7 +204,8 @@ export function unionConstraints(base: MusicalConstraint[], extra: MusicalConstr
       candidate.sectionId === item.sectionId &&
       candidate.sectionType === item.sectionType &&
       candidate.role === item.role &&
-      JSON.stringify(candidate.barRange) === JSON.stringify(item.barRange)
+      JSON.stringify(candidate.barRange) === JSON.stringify(item.barRange) &&
+      JSON.stringify(candidate.clipIds ?? []) === JSON.stringify(item.clipIds ?? [])
     ));
     if (!exists) {
       out.push(item);
