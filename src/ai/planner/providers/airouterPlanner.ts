@@ -1,6 +1,12 @@
 import type { AiPlannerProvider } from '../../../common/types';
 import { completeChat } from '../../airouter/client';
-import { isAirouterConfigured, modelForProvider, PLANNER_MAX_TOKENS } from '../../airouter/config';
+import { isAirouterConfigured, modelForProvider, PLANNER_MAX_TOKENS, plannerModelAttempts } from '../../airouter/config';
+import {
+  formatPlannerAttemptFailures,
+  isRetryablePlannerFailure,
+  normalizePlannerFailure,
+  type PlannerAttemptFailure
+} from '../../airouter/plannerAttempt';
 import { formatEditContextForPlanner } from '../../../music-ops/context';
 import { proposalFromPlannerText } from '../parse';
 import { PLANNER_SYSTEM_PROMPT, type PlannerProvider, type PlannerRequest, type PlannerResult } from '../types';
@@ -16,28 +22,46 @@ export function createAirouterPlanner(id: AiPlannerProvider, label: string): Pla
     isConfigured() {
       return isAirouterConfigured();
     },
-    async plan(request: PlannerRequest, model?: string): Promise<PlannerResult> {
+    async plan(request: PlannerRequest): Promise<PlannerResult> {
       if (!isAirouterConfigured()) {
         throw new Error(`${label} is not configured.`);
       }
-      const chosen = model && model.trim().length > 0 ? model.trim() : modelForProvider(id);
+      const attempts = plannerModelAttempts();
       const userText = `${formatEditContextForPlanner(request.context)}\n\n${request.prompt}`;
-      const result = await completeChat({
-        provider: id,
-        model: chosen,
-        maxTokens: PLANNER_MAX_TOKENS,
-        jsonObject: true,
-        temperature: 0.2,
-        messages: [
-          { role: 'system', content: PLANNER_SYSTEM_PROMPT },
-          { role: 'user', content: userText }
-        ]
-      });
-      const text = result.text.trim();
-      if (!text) {
-        throw new Error(`${label} planner returned an empty response.`);
+      const messages = [
+        { role: 'system' as const, content: PLANNER_SYSTEM_PROMPT },
+        { role: 'user' as const, content: userText }
+      ];
+      const failures: PlannerAttemptFailure[] = [];
+      for (let index = 0; index < attempts.length; index += 1) {
+        const attempt = attempts[index]!;
+        try {
+          const result = await completeChat({
+            provider: attempt.provider,
+            model: attempt.model,
+            maxTokens: PLANNER_MAX_TOKENS,
+            jsonObject: true,
+            temperature: 0.2,
+            maxAttempts: 1,
+            planAttempt: index + 1,
+            messages
+          });
+          const text = result.text.trim();
+          if (!text) {
+            throw new Error(`${label} planner returned an empty response.`);
+          }
+          return proposalFromPlannerText(text);
+        } catch (error) {
+          const info = normalizePlannerFailure(error);
+          failures.push({ model: attempt.model, label: attempt.label, ...info });
+          const retryable = isRetryablePlannerFailure(info) && index < attempts.length - 1;
+          if (retryable) {
+            continue;
+          }
+          throw new Error(formatPlannerAttemptFailures(failures));
+        }
       }
-      return proposalFromPlannerText(text);
+      throw new Error(formatPlannerAttemptFailures(failures));
     }
   };
 }

@@ -7,6 +7,7 @@ import {
   getAirouterFetch,
   isAirouterRuntimeActive
 } from './config';
+import { safePlannerErrorText } from './plannerAttempt';
 import {
   AirouterRequestError,
   type AirouterChatMessage,
@@ -357,18 +358,34 @@ export function createAirouterClient(deps: AirouterClientDeps = {}) {
   const getKey = deps.getKey ?? getAirouterApiKey;
   const getBaseUrl = deps.getBaseUrl ?? getAirouterBaseUrl;
 
+  function logPlan(line: string): void {
+    if (requestPlanAttempt === undefined) {
+      return;
+    }
+    console.log(line);
+  }
+
+  let requestPlanAttempt: number | undefined;
+
   async function send(request: AirouterCompleteRequest, stream: boolean): Promise<AirouterCompleteResult> {
     const apiKey = getKey();
     if (!apiKey) {
       throw new AirouterRequestError(airouterNotConfiguredMessage(), 401);
     }
 
+    requestPlanAttempt = request.planAttempt;
     const started = nowMs();
     let useJsonObject = Boolean(request.jsonObject) && !(request.tools && request.tools.length > 0);
     let lastStatus: number | null = null;
     let lastDetail = '';
 
-    for (let attempt = 1; attempt <= AIROUTER_MAX_ATTEMPTS; attempt += 1) {
+    if (request.planAttempt !== undefined) {
+      console.log(`[AI PLAN] attempt=${request.planAttempt} model=${request.model}`);
+      console.log('[AI PLAN] request started');
+    }
+
+    const maxAttempts = Math.max(1, request.maxAttempts ?? AIROUTER_MAX_ATTEMPTS);
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
       let response: Response;
       try {
         response = await fetchImpl(`${getBaseUrl()}/chat/completions`, {
@@ -379,10 +396,12 @@ export function createAirouterClient(deps: AirouterClientDeps = {}) {
           },
           body: JSON.stringify(buildRequestBody(request, useJsonObject, stream))
         });
-      } catch {
+      } catch (error) {
         lastStatus = 504;
         lastDetail = '';
-        if (attempt < AIROUTER_MAX_ATTEMPTS) {
+        const reason = safePlannerErrorText(error instanceof Error ? error.message : 'network');
+        logPlan(`[AI PLAN] request failed status=504 error=${reason || 'network'}`);
+        if (attempt < maxAttempts) {
           await sleep(backoffMs(attempt));
           continue;
         }
@@ -393,6 +412,7 @@ export function createAirouterClient(deps: AirouterClientDeps = {}) {
       }
 
       lastStatus = response.status;
+      logPlan(`[AI PLAN] response status=${response.status}`);
 
       if (response.ok) {
         const result = stream
@@ -429,10 +449,12 @@ export function createAirouterClient(deps: AirouterClientDeps = {}) {
           latencyMs: nowMs() - started,
           retryCount: attempt - 1
         });
-        throw new AirouterRequestError(errorMessageForStatus(response.status, detail), response.status);
+        const authError = new AirouterRequestError(errorMessageForStatus(response.status, detail), response.status);
+        logPlan(`[AI PLAN] request failed status=${response.status} error=${safePlannerErrorText(authError.message)}`);
+        throw authError;
       }
 
-      if (TRANSIENT_STATUS.has(response.status) && attempt < AIROUTER_MAX_ATTEMPTS) {
+      if (TRANSIENT_STATUS.has(response.status) && attempt < maxAttempts) {
         const retryAfterMs = parseRetryAfterMs(response.headers.get('retry-after'));
         await sleep(backoffMs(attempt, retryAfterMs));
         continue;
@@ -446,7 +468,9 @@ export function createAirouterClient(deps: AirouterClientDeps = {}) {
         latencyMs: nowMs() - started,
         retryCount: attempt - 1
       });
-      throw new AirouterRequestError(errorMessageForStatus(response.status, detail), response.status);
+      const failed = new AirouterRequestError(errorMessageForStatus(response.status, detail), response.status);
+      logPlan(`[AI PLAN] request failed status=${response.status} error=${safePlannerErrorText(failed.message)}`);
+      throw failed;
     }
 
     log({
@@ -455,7 +479,7 @@ export function createAirouterClient(deps: AirouterClientDeps = {}) {
       ok: false,
       status: lastStatus,
       latencyMs: nowMs() - started,
-      retryCount: AIROUTER_MAX_ATTEMPTS - 1
+      retryCount: maxAttempts - 1
     });
     throw new AirouterRequestError(
       errorMessageForStatus(lastStatus ?? 500, lastDetail),
