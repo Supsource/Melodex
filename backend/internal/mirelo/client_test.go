@@ -325,3 +325,28 @@ func TestTranscribeTimeoutAndErroredAndInvalid(t *testing.T) {
 		}
 	})
 }
+
+func TestArrangementPartsKeepsLabelsAndDropsVocals(t *testing.T) {
+	parts := ArrangementParts([]rawNote{
+		{Pitch: 40, Start: 0, End: 0.4, Instrument: "electric_bass", Velocity: 80},
+		{Pitch: 60, Start: 0, End: 0.5, Instrument: "acoustic_piano", Velocity: 70},
+		{Pitch: 36, Start: 0, End: 0.2, Instrument: "drums", Velocity: 90},
+		{Pitch: 64, Start: 0, End: 0.3, Instrument: "voice", Velocity: 80},
+		{Pitch: 67, Start: 0, End: 0.3, Instrument: "unknown", Velocity: 80},
+	})
+	if len(parts) != 4 {
+		t.Fatalf("parts=%d", len(parts))
+	}
+	got := map[string]int{}
+	for _, part := range parts {
+		got[part.Instrument] = len(part.Notes)
+	}
+	for _, key := range []string{"acoustic_piano", "drums", "electric_bass", "unknown"} {
+		if got[key] != 1 {
+			t.Fatalf("missing %s in %+v", key, got)
+		}
+	}
+	if _, vocal := got["voice"]; vocal {
+		t.Fatal("vocals must not be returned")
+	}
+}
