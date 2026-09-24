@@ -29,16 +29,18 @@ type TranscribeInput struct {
 	DurationMS     int
 	BPM            float64
 	InstrumentHint string
+	AllParts       bool
 }
 
 type Result struct {
-	Notes              []Note  `json:"notes"`
-	MIDIFailed         bool    `json:"midiFailed"`
-	SkipReason         string  `json:"skipReason,omitempty"`
-	TranscriptionJobID string  `json:"transcriptionJobId,omitempty"`
-	TimingApplied      string  `json:"timingApplied,omitempty"`
-	TempoBPM           float64 `json:"tempoBpm,omitempty"`
-	HintMatched        bool    `json:"-"`
+	Notes              []Note            `json:"notes"`
+	Parts              []ArrangementPart `json:"parts,omitempty"`
+	MIDIFailed         bool              `json:"midiFailed"`
+	SkipReason         string            `json:"skipReason,omitempty"`
+	TranscriptionJobID string            `json:"transcriptionJobId,omitempty"`
+	TimingApplied      string            `json:"timingApplied,omitempty"`
+	TempoBPM           float64           `json:"tempoBpm,omitempty"`
+	HintMatched        bool              `json:"-"`
 }
 
 type assetCreateResponse struct {
@@ -196,6 +198,29 @@ func (c *Client) Transcribe(ctx context.Context, input TranscribeInput) (Result,
 	if job.Result == nil {
 		return failed(SkipInvalid), nil
 	}
+	timingApplied := ""
+	tempoBPM := job.Result.TempoBPM
+	if job.Result.Timing != nil {
+		timingApplied = job.Result.Timing.Applied
+	}
+	if input.AllParts {
+		parts := ArrangementParts(job.Result.Notes)
+		if len(parts) == 0 {
+			out := failed(SkipEmpty)
+			out.TranscriptionJobID = strings.TrimSpace(job.JobID)
+			out.TimingApplied = timingApplied
+			out.TempoBPM = tempoBPM
+			return out, nil
+		}
+		return Result{
+			Notes:              []Note{},
+			Parts:              parts,
+			MIDIFailed:         false,
+			TranscriptionJobID: strings.TrimSpace(job.JobID),
+			TimingApplied:      timingApplied,
+			TempoBPM:           tempoBPM,
+		}, nil
+	}
 	selected, _, ok := SelectPart(job.Result.Notes, input.InstrumentHint)
 	if !ok || len(selected) == 0 {
 		out := failed(SkipEmpty)
@@ -203,11 +228,6 @@ func (c *Client) Transcribe(ctx context.Context, input TranscribeInput) (Result,
 		return out, nil
 	}
 
-	timingApplied := ""
-	tempoBPM := job.Result.TempoBPM
-	if job.Result.Timing != nil {
-		timingApplied = job.Result.Timing.Applied
-	}
 	return Result{
 		Notes:              toPublicNotes(selected),
 		MIDIFailed:         false,
