@@ -12,6 +12,14 @@ import {
   timedNotesToTranscriptionNotes,
   transcriptionNotesToMidiEvents
 } from '../../common/generateInstrument';
+import {
+  barsCoveringDuration,
+  planTranscriptionChunks,
+  stitchArrangementChunks,
+  transcriptionCoverageSec,
+  transcribeChunksWithRetry,
+  type ChunkInstrumentPart
+} from '../../common/transcriptionChunks';
 import type {
   GenerateInstrumentRequest,
   GenerateInstrumentResult,
@@ -77,19 +85,18 @@ async function writeWavCopy(sourcePath: string, destPath: string): Promise<strin
   return destPath;
 }
 
-async function writeTranscriptionSlice(sourcePath: string, destPath: string, durationSec: number): Promise<string> {
-  const result = await runFfmpegArgv([
-    '-y',
-    '-i',
-    sourcePath,
-    '-t',
-    durationSec.toFixed(6),
-    '-ac',
-    '2',
-    '-ar',
-    '44100',
-    destPath
-  ]);
+async function writeTranscriptionSlice(
+  sourcePath: string,
+  destPath: string,
+  durationSec: number,
+  startSec = 0
+): Promise<string> {
+  const args = ['-y', '-i', sourcePath];
+  if (startSec > 0.001) {
+    args.push('-ss', startSec.toFixed(3));
+  }
+  args.push('-t', durationSec.toFixed(3), '-ac', '2', '-ar', '44100', destPath);
+  const result = await runFfmpegArgv(args);
   if (result.exitCode !== 0 || !existsSync(destPath)) {
     throw new Error('Unable to prepare the transcription window.');
   }
@@ -103,7 +110,9 @@ export class InstrumentGenerationService {
     const arrangement = request.mode === 'arrangement';
     const spec = arrangement ? undefined : GENERATE_INSTRUMENT_SPECS[request.instrument];
     const beatsPerBar = request.beatsPerBar ?? 4;
-    const playbackDurationSec = exactBarsDurationSec(request.bars, request.bpm, beatsPerBar);
+    const playbackDurationSec = request.useSourceDuration
+      ? 0
+      : exactBarsDurationSec(request.bars, request.bpm, beatsPerBar);
     this.emit('preparing_prompt', 'Preparing prompt');
 
     const isolatedPrompt = request.isolatedPrompt.trim() || request.prompt;
@@ -136,9 +145,133 @@ export class InstrumentGenerationService {
     });
     const metadata = await mm.parseFile(originalPath);
     const measured = metadata.format.duration ?? 0;
-    if (!Number.isFinite(measured) || measured + 0.08 < playbackDurationSec) {
+    const requestedMusicalSec = request.useSourceDuration
+      ? measured
+      : Math.min(
+        measured,
+        typeof request.requestedDurationSec === 'number'
+          ? request.requestedDurationSec
+          : playbackDurationSec
+      );
+    if (!request.useSourceDuration && request.requestedDurationSec == null && (
+      !Number.isFinite(measured) || measured + 0.08 < playbackDurationSec
+    )) {
       console.error('[instrument-generation] failed', { stage: 'audio', reason: 'audio shorter than requested duration' });
       throw new Error('Generated audio is shorter than the requested musical duration.');
+    }
+    if (!Number.isFinite(measured) || measured <= 0) {
+      throw new Error('Generated audio is shorter than the requested musical duration.');
+    }
+
+    if (arrangement) {
+      const transcribeSec = request.useSourceDuration || request.requestedDurationSec != null
+        ? requestedMusicalSec
+        : Math.min(measured, playbackDurationSec + 0.5);
+      const chunks = planTranscriptionChunks(transcribeSec);
+      console.info('[instrument-generation] transcription plan', {
+        sourceSec: Number(measured.toFixed(2)),
+        spanSec: Number(transcribeSec.toFixed(2)),
+        chunks: chunks.length,
+        coverageSec: transcriptionCoverageSec(chunks),
+        boundaries: chunks.map((chunk) => `${chunk.startSec.toFixed(2)}-${chunk.endSec.toFixed(2)}`).join(',')
+      });
+      const transcriber = new MireloAudioToMidiService();
+      const chunkResults = await transcribeChunksWithRetry(chunks, async (chunk, attempt) => {
+        const lengthSec = Math.max(0.1, chunk.endSec - chunk.startSec);
+        const needsSlice = chunk.startSec > 0.02 || measured - chunk.endSec > 0.05;
+        const slicePath = needsSlice
+          ? uniquePath(dir, `${stem}_transcribe_${chunk.index}.wav`)
+          : originalPath;
+        this.emit('extracting_midi', chunks.length > 1
+          ? `Extracting MIDI ${chunk.index + 1} of ${chunks.length}`
+          : 'Extracting MIDI');
+        console.info('[instrument-generation] transcription started', {
+          chunk: chunk.index + 1,
+          chunks: chunks.length,
+          attempt,
+          startSec: chunk.startSec,
+          endSec: chunk.endSec,
+          instrument: 'arrangement'
+        });
+        try {
+          if (needsSlice) {
+            await writeTranscriptionSlice(originalPath, slicePath, lengthSec, chunk.startSec);
+          }
+          const transcribed = await transcriber.transcribe({
+            filePath: slicePath,
+            durationMs: Math.max(1, Math.round(lengthSec * 1000)),
+            expectedDurationMs: Math.max(1, Math.round(lengthSec * 1000)),
+            bars: Math.max(1, request.bars),
+            bpm: request.bpm,
+            beatsPerBar,
+            instrumentHint: '',
+            allParts: true
+          });
+          console.info('[instrument-generation] transcription completed', {
+            chunk: chunk.index + 1,
+            attempt,
+            parts: transcribed.parts?.length ?? 0,
+            midiFailed: transcribed.midiFailed,
+            skipReason: transcribed.skipReason ?? ''
+          });
+          if (transcribed.midiFailed || !(transcribed.parts?.length)) {
+            return null;
+          }
+          return {
+            startSec: chunk.startSec,
+            endSec: chunk.endSec,
+            jobId: transcribed.transcriptionJobId,
+            parts: transcribed.parts.map((part): ChunkInstrumentPart => ({
+              instrument: part.instrument,
+              notes: part.notes.map((note) => ({
+                pitch: note.pitch,
+                start: note.start,
+                end: note.end,
+                ...(typeof note.velocity === 'number' ? { velocity: note.velocity } : {})
+              }))
+            }))
+          };
+        } catch (error) {
+          console.error('[instrument-generation] transcription failed', {
+            chunk: chunk.index + 1,
+            attempt,
+            reason: error instanceof Error ? error.message : 'transcription failed'
+          });
+          return null;
+        } finally {
+          if (slicePath !== originalPath) {
+            await unlink(slicePath).catch(() => undefined);
+          }
+        }
+      });
+      const stitched = stitchArrangementChunks(chunkResults);
+      const arrangementBars = request.useSourceDuration || request.requestedDurationSec != null
+        ? barsCoveringDuration(requestedMusicalSec, request.bpm, beatsPerBar)
+        : request.bars;
+      this.emit('creating_track', 'Creating editable track');
+      return {
+        audio: {
+          filePath: originalPath,
+          durationSec: requestedMusicalSec,
+          sampleRate: metadata.format.sampleRate ?? 44100,
+          originalDurationSec: measured
+        },
+        notes: [],
+        arrangementParts: stitched,
+        arrangementBars,
+        transcriptionChunks: chunkResults.map((chunk) => ({
+          startSec: chunk.startSec,
+          endSec: chunk.endSec
+        })),
+        midiFailed: stitched.length === 0,
+        generationGroupId: request.generationGroupId || randomUUID(),
+        alignedDurationSec: requestedMusicalSec,
+        transcriptionProvider: 'mirelo',
+        ...(stitched.length === 0 ? { midiSkipReason: 'empty' as const } : {}),
+        ...(chunkResults.some((chunk) => chunk.jobId)
+          ? { transcriptionJobId: chunkResults.map((chunk) => chunk.jobId).filter(Boolean).join(',') }
+          : {})
+      };
     }
 
     const plan = resolveTranscriptionPlan({
@@ -149,7 +282,6 @@ export class InstrumentGenerationService {
     });
 
     let notes: GenerateInstrumentResult['notes'] = [];
-    let arrangementParts: GenerateInstrumentResult['arrangementParts'];
     let midiFailed = false;
     let midiSkipReason: MidiSkipReason | undefined;
     let transcriptionJobId: string | undefined;
@@ -166,7 +298,7 @@ export class InstrumentGenerationService {
         measuredSec: measured,
         bars: request.bars,
         bpm: request.bpm,
-        instrument: arrangement ? 'arrangement' : request.instrument
+        instrument: request.instrument
       });
       let slicePath = originalPath;
       if (plan.needsSlice) {
@@ -182,8 +314,7 @@ export class InstrumentGenerationService {
           bars: request.bars,
           bpm: request.bpm,
           beatsPerBar,
-          instrumentHint: arrangement ? '' : request.instrument,
-          ...(arrangement ? { allParts: true } : {})
+          instrumentHint: request.instrument
         });
         midiFailed = transcribed.midiFailed;
         midiSkipReason = transcribed.skipReason;
@@ -191,25 +322,11 @@ export class InstrumentGenerationService {
         timingApplied = transcribed.timingApplied;
         tempoBpm = transcribed.tempoBpm;
         console.info('[instrument-generation] transcription completed', {
-          notes: arrangement ? (transcribed.parts?.length ?? 0) : transcribed.notes.length,
+          notes: transcribed.notes.length,
           midiFailed: transcribed.midiFailed,
           skipReason: transcribed.skipReason ?? ''
         });
-        if (arrangement) {
-          arrangementParts = (transcribed.parts ?? []).map((part) => ({
-            instrument: part.instrument,
-            notes: part.notes.map((note) => ({
-              pitch: note.pitch,
-              start: note.start,
-              end: note.end,
-              ...(typeof note.velocity === 'number' ? { velocity: note.velocity } : {})
-            }))
-          }));
-          if (!arrangementParts.length) {
-            midiFailed = true;
-            midiSkipReason = midiSkipReason ?? 'empty';
-          }
-        } else if (!transcribed.midiFailed && transcribed.notes.length > 0 && spec) {
+        if (!transcribed.midiFailed && transcribed.notes.length > 0 && spec) {
           notes = transcriptionNotesToMidiEvents(
             timedNotesToTranscriptionNotes(transcribed.notes),
             request.bpm,
@@ -250,7 +367,6 @@ export class InstrumentGenerationService {
         originalDurationSec: measured
       },
       notes,
-      ...(arrangementParts ? { arrangementParts } : {}),
       midiFailed,
       generationGroupId: request.generationGroupId || randomUUID(),
       alignedDurationSec: playbackDurationSec,
