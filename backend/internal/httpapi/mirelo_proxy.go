@@ -22,15 +22,17 @@ type instrumentTranscribeRequest struct {
 	BPM                float64 `json:"bpm"`
 	BeatsPerBar        int     `json:"beatsPerBar"`
 	InstrumentHint     string  `json:"instrumentHint"`
+	AllParts           bool    `json:"allParts"`
 }
 
 type instrumentTranscribeResponse struct {
-	Notes              []mirelo.Note `json:"notes"`
-	MIDIFailed         bool          `json:"midiFailed"`
-	SkipReason         string        `json:"skipReason,omitempty"`
-	TranscriptionJobID string        `json:"transcriptionJobId,omitempty"`
-	TimingApplied      string        `json:"timingApplied,omitempty"`
-	TempoBPM           float64       `json:"tempoBpm,omitempty"`
+	Notes              []mirelo.Note            `json:"notes"`
+	Parts              []mirelo.ArrangementPart `json:"parts,omitempty"`
+	MIDIFailed         bool                     `json:"midiFailed"`
+	SkipReason         string                   `json:"skipReason,omitempty"`
+	TranscriptionJobID string                   `json:"transcriptionJobId,omitempty"`
+	TimingApplied      string                   `json:"timingApplied,omitempty"`
+	TempoBPM           float64                  `json:"tempoBpm,omitempty"`
 }
 
 func (s *Server) handleInstrumentTranscribe(w http.ResponseWriter, r *http.Request) {
@@ -84,6 +86,7 @@ func (s *Server) handleInstrumentTranscribe(w http.ResponseWriter, r *http.Reque
 		DurationMS:     body.DurationMS,
 		BPM:            body.BPM,
 		InstrumentHint: strings.TrimSpace(body.InstrumentHint),
+		AllParts:       body.AllParts,
 	})
 	if err != nil {
 		s.log.Error("transcription_failed",
@@ -98,14 +101,21 @@ func (s *Server) handleInstrumentTranscribe(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
+	partNotes := 0
+	for _, part := range result.Parts {
+		partNotes += len(part.Notes)
+	}
 	s.log.Info("transcription_completed",
 		"request_id", requestID,
 		"notes", len(result.Notes),
+		"parts", len(result.Parts),
+		"part_notes", partNotes,
 		"midi_failed", result.MIDIFailed,
 		"skip_reason", result.SkipReason,
 	)
 	writeJSON(w, r, http.StatusOK, instrumentTranscribeResponse{
 		Notes:              result.Notes,
+		Parts:              result.Parts,
 		MIDIFailed:         result.MIDIFailed,
 		SkipReason:         result.SkipReason,
 		TranscriptionJobID: result.TranscriptionJobID,
