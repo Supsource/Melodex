@@ -10,7 +10,7 @@ import {
 } from './generateInstrument';
 import type { GenerateInstrumentId, MidiNoteEvent, MusicAction, MusicProject } from './types';
 
-const GENERATE_VERB = /\b(generate|create|make|compose|produce|build|sketch)\b/i;
+const GENERATE_VERB = /\b(generate|create|make|compose|produce|build|sketch|give)\b/i;
 
 const INSTRUMENT_PATTERNS: ReadonlyArray<{ id: GenerateInstrumentId; pattern: RegExp }> = [
   { id: 'analog_synth_pad', pattern: /\b(?:warm\s+)?(?:analog\s+)?synth\s+pads?\b|\banalog\s+pads?\b/gi },
