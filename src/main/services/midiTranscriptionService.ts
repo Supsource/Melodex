@@ -73,6 +73,24 @@ export class MidiTranscriptionService {
     };
   }
 
+  async transcribeFile(filePath: string, stemKey: 'bass' | 'other' | 'vocals' | 'drums'): Promise<MidiNote[]> {
+    const resolved = this.resolvePath(filePath);
+    if (!existsSync(resolved)) {
+      throw new Error(`Audio file not found: ${resolved}`);
+    }
+    const pythonResult = await this.runPythonTranscription({ [stemKey]: resolved });
+    if (stemKey === 'bass') {
+      return pythonResult.bass ?? [];
+    }
+    if (stemKey === 'vocals') {
+      return pythonResult.vocals ?? [];
+    }
+    if (stemKey === 'drums') {
+      return pythonResult.drums ?? [];
+    }
+    return pythonResult.other ?? [];
+  }
+
   private resolvePath(stemPath: string): string {
     if (!stemPath) return stemPath;
     if (stemPath.startsWith('/')) return stemPath;
