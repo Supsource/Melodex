@@ -294,15 +294,18 @@ describe('duration and cost guard', () => {
     expect(transcriptionWindowSec({ bars: 128, bpm: 60 })).toBe(DEFAULT_MAX_TRANSCRIPTION_SECONDS);
   });
 
-  it('skips MIDI when measured audio exceeds the transcription cap', () => {
+  it('slices the requested window when the full file exceeds the transcription cap', () => {
+    const expected = exactBarsDurationSec(8, 120);
     const plan = resolveTranscriptionPlan({
       measuredSec: 90,
       bars: 8,
       bpm: 120
     });
-    expect(plan.skip).toBe(true);
-    expect(plan.skipReason).toBe('cap');
-    expect(plan.needsSlice).toBe(false);
+    expect(plan.skip).toBe(false);
+    expect(plan.needsSlice).toBe(true);
+    expect(plan.windowSec).toBeCloseTo(expected + 0.5, 10);
+    expect(plan.windowSec).toBeLessThanOrEqual(DEFAULT_MAX_TRANSCRIPTION_SECONDS);
+    expect(plan.windowSec).toBeLessThan(90);
     expect(midiExtractionFailMessage('cap')).toBe(TRANSCRIPTION_CAP_MESSAGE);
   });
 
