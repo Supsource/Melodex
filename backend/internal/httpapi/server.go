@@ -99,6 +99,8 @@ func (s *Server) routes() http.Handler {
 		r.Post("/generations/{id}/complete", s.handleCompleteGeneration)
 		r.Post("/generations/{id}/fail", s.handleFailGeneration)
 		r.Post("/ai/chat/completions", s.handleAIChatCompletions)
+		r.Post("/ai/instruments/generate", s.handleInstrumentGenerate)
+		r.Post("/ai/instruments/transcribe", s.handleInstrumentTranscribe)
 		r.Get("/projects", s.handleListProjects)
 		r.Post("/projects", s.handleCreateProject)
 		r.Get("/projects/{id}", s.handleGetProject)
