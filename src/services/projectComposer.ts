@@ -2475,6 +2475,9 @@ export function applyActionsToProject(
         scopeActive = true;
         break;
       }
+      case 'generate_instrument': {
+        break;
+      }
       case 'modify_section': {
         const track = parameters.trackType || parameters.trackName ? findTrack(nextProject, parameters.trackType ?? parameters.trackName) : undefined;
         if (track) {
