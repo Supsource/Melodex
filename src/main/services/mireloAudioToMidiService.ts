@@ -15,10 +15,17 @@ export interface InstrumentAudioTranscriptionInput {
   bpm: number;
   beatsPerBar?: number;
   instrumentHint: string;
+  allParts?: boolean;
+}
+
+export interface TranscribedArrangementPart {
+  instrument: string;
+  notes: TimedTranscriptionNote[];
 }
 
 export interface InstrumentAudioTranscriptionResult {
   notes: TimedTranscriptionNote[];
+  parts?: TranscribedArrangementPart[];
   midiFailed: boolean;
   skipReason?: MidiSkipReason;
   transcriptionJobId?: string;
@@ -79,10 +86,38 @@ export class MireloAudioToMidiService {
       bars: input.bars,
       bpm: input.bpm,
       ...(typeof input.beatsPerBar === 'number' ? { beatsPerBar: input.beatsPerBar } : {}),
-      instrumentHint: input.instrumentHint
+      instrumentHint: input.instrumentHint,
+      ...(input.allParts ? { allParts: true } : {})
     });
     if (!result.ok) {
       return { notes: [], midiFailed: true, skipReason: 'upstream' };
+    }
+    if (input.allParts) {
+      const parts = Array.isArray(result.data?.parts)
+        ? result.data.parts.flatMap((part) => {
+          const instrument = typeof part?.instrument === 'string' ? part.instrument.trim() : '';
+          const notes = readTimedNotes(part?.notes);
+          if (!instrument || notes.length === 0) {
+            return [];
+          }
+          return [{ instrument, notes }];
+        })
+        : [];
+      const midiFailed = result.data?.midiFailed === true || parts.length === 0;
+      const skipReason = asSkipReason(result.data?.skipReason) ?? (midiFailed ? 'empty' : undefined);
+      return {
+        notes: [],
+        parts,
+        midiFailed,
+        ...(skipReason ? { skipReason } : {}),
+        ...(typeof result.data?.transcriptionJobId === 'string' && result.data.transcriptionJobId
+          ? { transcriptionJobId: result.data.transcriptionJobId }
+          : {}),
+        ...(typeof result.data?.timingApplied === 'string' && result.data.timingApplied
+          ? { timingApplied: result.data.timingApplied }
+          : {}),
+        ...(typeof result.data?.tempoBpm === 'number' ? { tempoBpm: result.data.tempoBpm } : {})
+      };
     }
     const selected = selectTranscriptionPart(
       readTimedNotes(result.data?.notes),
