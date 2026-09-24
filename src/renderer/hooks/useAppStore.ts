@@ -1364,13 +1364,17 @@ async function executePrompt(
     let project = snapshot;
 
     let preparedLibrary: Awaited<ReturnType<typeof prepareStudioLibrary>> | undefined;
-    try {
-      preparedLibrary = await prepareStudioLibrary(prompt, snapshot);
-      if (preparedLibrary.promptBlock) {
-        augmentedPromptForLlm = `${augmentedPromptForLlm}\n\n${preparedLibrary.promptBlock}`;
+    // Catalog text ("groove", "drums", …) must not be part of the user request.
+    // Intent checks treat that appendix as the prompt and skip generate_instrument.
+    if (!isGenerateInstrumentPrompt(prompt)) {
+      try {
+        preparedLibrary = await prepareStudioLibrary(prompt, snapshot);
+        if (preparedLibrary.promptBlock) {
+          augmentedPromptForLlm = `${augmentedPromptForLlm}\n\n${preparedLibrary.promptBlock}`;
+        }
+      } catch {
+        preparedLibrary = undefined;
       }
-    } catch {
-      preparedLibrary = undefined;
     }
     const studioLibraryOption = preparedLibrary?.hydration.clips.length
       ? { studioLibrary: preparedLibrary.hydration }
