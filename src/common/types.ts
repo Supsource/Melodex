@@ -278,6 +278,7 @@ export type ActionType =
   | 'create_song'
   | 'add_instrument'
   | 'generate_instrument'
+  | 'generate_instrument_group'
   | 'add_section'
   | 'duplicate_section'
   | 'extend_section'
@@ -800,7 +801,7 @@ export type GenerationStage =
   | 'ready'
   | 'error';
 
-export type GenerateInstrumentId = 'electric_bass' | 'synth_lead' | 'piano' | 'pluck';
+export type GenerateInstrumentId = 'electric_bass' | 'synth_lead' | 'piano' | 'pluck' | 'sitar' | 'analog_synth_pad';
 
 export type InstrumentGenerationStage =
   | 'preparing_prompt'
