@@ -169,14 +169,13 @@ export function resolveTranscriptionPlan(input: {
   windowSec: number;
   needsSlice: boolean;
 } {
-  const maxSeconds = input.maxSeconds ?? DEFAULT_MAX_TRANSCRIPTION_SECONDS;
   const windowSec = transcriptionWindowSec({
     bars: input.bars,
     bpm: input.bpm,
     ...(typeof input.beatsPerBar === 'number' ? { beatsPerBar: input.beatsPerBar } : {}),
     ...(typeof input.maxSeconds === 'number' ? { maxSeconds: input.maxSeconds } : {})
   });
-  if (input.measuredSec > maxSeconds) {
+  if (!Number.isFinite(input.measuredSec) || input.measuredSec <= 0) {
     return { skip: true, skipReason: 'cap', windowSec, needsSlice: false };
   }
   return {
