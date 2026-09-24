@@ -66,6 +66,7 @@ import {
 } from '@common/generateInstrumentGroup';
 import {
   arrangementPartToMidi,
+  mergeArrangementTracks,
   isFullArrangementPrompt,
   planFullArrangement,
   toFullArrangementRequest,
@@ -1316,12 +1317,13 @@ async function commitFullArrangement(input: {
     if (!result.success || result.data === null) {
       throw new Error(result.error ?? result.message);
     }
-    const parts = (result.data.arrangementParts ?? []).flatMap((part) => {
+    const arrangementBars = result.data.arrangementBars ?? input.plan.bars ?? 0;
+    const parts = mergeArrangementTracks((result.data.arrangementParts ?? []).flatMap((part) => {
       const converted = arrangementPartToMidi({
         detectedInstrument: part.instrument,
         notes: part.notes,
         bpm: input.plan.bpm,
-        bars: input.plan.bars
+        bars: arrangementBars
       });
       if (!converted) {
         return [];
@@ -1333,14 +1335,14 @@ async function commitFullArrangement(input: {
         displayName: converted.mapped.displayName,
         notes: converted.notes
       }];
-    });
+    }));
     if (result.data.midiFailed || parts.length === 0) {
-      throw new Error(midiExtractionFailMessage(result.data.midiSkipReason));
+      throw new Error('I generated the arrangement, but couldn\'t convert it completely into editable MIDI.');
     }
     const inserted = insertFullArrangementMidi(input.snapshot, {
       parts,
       prompt: input.plan.prompt,
-      bars: input.plan.bars,
+      bars: arrangementBars,
       bpm: input.plan.bpm,
       key: input.plan.key,
       startBar: input.plan.startBar,
@@ -1354,7 +1356,8 @@ async function commitFullArrangement(input: {
       ...(result.data.transcriptionProvider
         ? { transcriptionProvider: result.data.transcriptionProvider }
         : {}),
-      ...(result.data.transcriptionJobId ? { transcriptionJobId: result.data.transcriptionJobId } : {})
+      ...(result.data.transcriptionJobId ? { transcriptionJobId: result.data.transcriptionJobId } : {}),
+      ...(result.data.transcriptionChunks ? { transcriptionChunks: result.data.transcriptionChunks } : {})
     });
     if (!inserted.committed) {
       throw new Error(midiExtractionFailMessage(result.data.midiSkipReason));
