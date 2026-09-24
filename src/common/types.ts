@@ -832,6 +832,10 @@ export interface GenerateInstrumentRequest {
   beatsPerBar?: number;
   /** Full arrangement uses one Lyria call and keeps every transcribed part. */
   mode?: 'arrangement';
+  /** Transcribe the full Lyria source instead of a requested bar count. */
+  useSourceDuration?: boolean;
+  /** User asked for a wall-clock length, such as 2 minutes. */
+  requestedDurationSec?: number;
 }
 
 export interface GenerateInstrumentAudioMeta {
@@ -857,6 +861,8 @@ export interface GenerateInstrumentResult {
     instrument: string;
     notes: Array<{ pitch: number; start: number; end: number; velocity?: number }>;
   }>;
+  arrangementBars?: number;
+  transcriptionChunks?: Array<{ startSec: number; endSec: number }>;
 }
 
 export interface IpcResult<T> {
