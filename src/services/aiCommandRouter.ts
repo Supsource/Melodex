@@ -11,6 +11,7 @@ import {
 } from './createSongPrompt';
 import { isGenerateInstrumentPrompt } from '../common/generateInstrument';
 import { isGenerateInstrumentGroupPrompt } from '../common/generateInstrumentGroup';
+import { isFullArrangementPrompt } from '../common/fullArrangement';
 import { looksLikeContextualMusicalEdit } from './musicalEditContext';
 import { looksLikeModifyExistingAdd } from './editPlan';
 
@@ -165,7 +166,8 @@ export function shouldRunEmptyProjectCopilotTools(
     !looksLikeContextualMusicalEdit(prompt) &&
     !skipFollowUp &&
     !isEmptyProjectCreateSongPrompt(prompt) &&
-    !isGenerateInstrumentPrompt(prompt)
+    !isGenerateInstrumentPrompt(prompt) &&
+    !isFullArrangementPrompt(prompt)
   );
 }
 
@@ -196,7 +198,7 @@ export function routeUserCommand(text: string, project: MusicProject | null): Ro
     return { kind: 'unknown', hint: 'empty' };
   }
 
-  if (isGenerateInstrumentPrompt(text) || isGenerateInstrumentGroupPrompt(text)) {
+  if (isGenerateInstrumentPrompt(text) || isGenerateInstrumentGroupPrompt(text) || isFullArrangementPrompt(text)) {
     return { kind: 'delegate_llm' };
   }
 
