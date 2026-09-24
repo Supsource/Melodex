@@ -186,8 +186,13 @@ export async function transcribeInstrumentAudio(input: {
   bpm: number;
   beatsPerBar?: number;
   instrumentHint: string;
+  allParts?: boolean;
 }): Promise<ControlRequestResult<{
   notes: Array<{ pitch: number; start: number; end: number; velocity: number }>;
+  parts?: Array<{
+    instrument: string;
+    notes: Array<{ pitch: number; start: number; end: number; velocity: number }>;
+  }>;
   midiFailed: boolean;
   skipReason?: string;
   transcriptionJobId?: string;
@@ -202,6 +207,7 @@ export async function transcribeInstrumentAudio(input: {
     bars: input.bars,
     bpm: input.bpm,
     instrumentHint: input.instrumentHint,
+    ...(input.allParts ? { allParts: true } : {}),
     ...(typeof input.beatsPerBar === 'number' ? { beatsPerBar: input.beatsPerBar } : {})
   });
 }
