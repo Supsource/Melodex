@@ -21,13 +21,14 @@ const PIECE_NOUN = /\b(beat|song|music|arrangement|instrumental|soundtrack|groov
 export const INSTRUMENTAL_ONLY_CONSTRAINT =
   'Instrumental only. No vocals, no lyrics, no spoken words, no vocal chops.';
 
-/** Unspecified full arrangements stay inside the 60s Mirelo window at typical tempos. */
-export const FULL_ARRANGEMENT_DEFAULT_BARS = 16;
-
 export interface FullArrangementPlan {
   mode: 'full_arrangement';
   lyriaCalls: 1;
-  bars: number;
+  /** Set when the user asked for a bar count. Omitted lengths use the full Lyria source. */
+  bars: number | null;
+  /** Wall-clock cap when the user asked for minutes or seconds. */
+  requestedDurationSec: number | null;
+  useSourceDuration: boolean;
   bpm: number;
   key: string;
   startBar: number;
@@ -189,15 +190,30 @@ export function isFullArrangementPrompt(prompt: string): boolean {
   return requestedInstrumentParts(text).length >= 2 || PIECE_NOUN.test(text);
 }
 
+export function extractRequestedDurationSec(prompt: string): number | null {
+  const minutes = prompt.match(/\b(\d+(?:\.\d+)?)\s*-?\s*(?:minutes?|mins?)\b/i);
+  if (minutes?.[1]) {
+    const value = Number.parseFloat(minutes[1]);
+    if (Number.isFinite(value) && value > 0 && value <= 15) {
+      return value * 60;
+    }
+  }
+  const seconds = prompt.match(/\b(\d+(?:\.\d+)?)\s*-?\s*(?:seconds?|secs?)\b/i);
+  if (seconds?.[1]) {
+    const value = Number.parseFloat(seconds[1]);
+    if (Number.isFinite(value) && value > 0 && value <= 900) {
+      return value;
+    }
+  }
+  return null;
+}
+
 export function buildFullArrangementLyriaPrompt(
   userPrompt: string,
-  musical?: { bars?: number; bpm?: number; key?: string }
+  musical?: { bpm?: number; key?: string }
 ): string {
   const request = userPrompt.trim().replace(/\s+/g, ' ');
   const lines = [request];
-  if (typeof musical?.bars === 'number' && musical.bars > 0 && extractBarsFromText(request) == null) {
-    lines.push(`${musical.bars}-bar arrangement.`);
-  }
   if (typeof musical?.bpm === 'number' && Number.isFinite(musical.bpm) && !/\bbpm\b/i.test(request)) {
     lines.push(`${musical.bpm} BPM.`);
   }
@@ -215,7 +231,8 @@ export function planFullArrangement(
   if (!isFullArrangementPrompt(prompt)) {
     return null;
   }
-  const bars = extractBarsFromText(prompt) ?? FULL_ARRANGEMENT_DEFAULT_BARS;
+  const bars = extractBarsFromText(prompt);
+  const requestedDurationSec = bars == null ? extractRequestedDurationSec(prompt) : null;
   const requestedBpm = extractBpmFromGeneratePrompt(prompt);
   const requestedKey = extractKeyFromText(prompt);
   const empty = project.tracks.length === 0;
@@ -223,13 +240,14 @@ export function planFullArrangement(
     mode: 'full_arrangement',
     lyriaCalls: 1,
     bars,
+    requestedDurationSec,
+    useSourceDuration: bars == null && requestedDurationSec == null,
     bpm: requestedBpm ?? project.bpm,
     key: requestedKey ?? project.key,
     startBar: 1,
     applyProjectBpmKey: empty && (requestedBpm != null || requestedKey != null),
     prompt: prompt.trim(),
     isolatedPrompt: buildFullArrangementLyriaPrompt(prompt, {
-      bars,
       bpm: requestedBpm ?? project.bpm,
       key: requestedKey ?? project.key
     })
@@ -246,6 +264,19 @@ export function mapDetectedArrangementInstrument(label: string): MappedArrangeme
     return null;
   }
   return { detectedInstrument: key, ...target };
+}
+
+export function mergeArrangementTracks<T extends { instrumentId: string; notes: MidiNoteEvent[] }>(parts: T[]): T[] {
+  const merged = new Map<string, T>();
+  for (const part of parts) {
+    const existing = merged.get(part.instrumentId);
+    if (!existing) {
+      merged.set(part.instrumentId, { ...part, notes: [...part.notes] });
+      continue;
+    }
+    existing.notes.push(...part.notes);
+  }
+  return [...merged.values()];
 }
 
 export function arrangementPartToMidi(input: {
@@ -283,10 +314,12 @@ export function toFullArrangementRequest(
     instrument: 'piano',
     key: plan.key,
     bpm: plan.bpm,
-    bars: plan.bars,
+    bars: plan.bars ?? 0,
     monophonic: false,
     generationGroupId,
     mode: 'arrangement',
+    ...(plan.useSourceDuration ? { useSourceDuration: true } : {}),
+    ...(plan.requestedDurationSec != null ? { requestedDurationSec: plan.requestedDurationSec } : {}),
     ...(options?.projectFilePath ? { projectFilePath: options.projectFilePath } : {}),
     ...(beats !== 4 ? { beatsPerBar: beats } : {})
   };
