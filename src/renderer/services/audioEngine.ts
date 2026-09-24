@@ -115,6 +115,8 @@ class AudioEngine {
   private playheadInterval: number | null = null;
 
   private playheadRafId: number | null = null;
+
+  private contentEndEventId: number | null = null;
   private playheadPublishAt = 0;
 
   private lastClockAnchor: TransportClockAnchor | null = null;
@@ -230,10 +232,30 @@ class AudioEngine {
     return this.buildTrackVoices(project);
   }
 
+  private clearContentEndEvent(): void {
+    if (this.contentEndEventId !== null) {
+      this.transport.clear(this.contentEndEventId);
+      this.contentEndEventId = null;
+    }
+  }
+
   private syncPlayhead(project: MusicProject): void {
     this.clearPlayheadInterval();
+    this.clearContentEndEvent();
     const endBar = this.clipPreviewEndBars ?? getProjectContentEndBar0(project);
-
+    // RAF can miss the end when the first frame runs before Tone reports "started".
+    // The transport event uses the same content-end coordinate and stops playback there.
+    this.contentEndEventId = this.transport.scheduleOnce(() => {
+      this.contentEndEventId = null;
+      if (this.transport.state !== 'started') {
+        return;
+      }
+      if (this.clipPreview) {
+        void this.finishClipPreviewNaturalEnd();
+      } else {
+        void this.stop();
+      }
+    }, barsToTransportTime(endBar));
     const tick = () => {
       if (this.transport.state !== 'started') {
         // Clip preview calls syncPlayhead before transport.start(); poll only while the transport
@@ -1169,6 +1191,7 @@ class AudioEngine {
   async stop(): Promise<void> {
     this.logVoiceLifecycle('stop:enter');
     this.clearPlayheadInterval();
+    this.clearContentEndEvent();
     this.unscheduleMetronome();
     this.silenceTrackVoices();
     this.logTransportStop('stop');
