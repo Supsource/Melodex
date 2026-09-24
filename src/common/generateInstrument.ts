@@ -1,9 +1,10 @@
 import { applyTrackInstrumentSelection, defaultInstrumentForTrackType } from './audio';
+import type { InstrumentId } from '../audio/instruments/instrumentRegistry';
 import { barsToTicks, syncClipFields } from './clips';
 import { secondsToTicks } from './midiRecord';
 import { findSectionAtBar, findSectionById, getProjectLength } from './project';
 import { TRACK_COLORS } from './trackColors';
-import { setTrackClips } from './tracks';
+import { getTrackClips, setTrackClips } from './tracks';
 import type {
   ArrangementSection,
   GenerateInstrumentId,
@@ -32,7 +33,9 @@ export const GENERATE_INSTRUMENT_IDS: readonly GenerateInstrumentId[] = [
   'electric_bass',
   'synth_lead',
   'piano',
-  'pluck'
+  'pluck',
+  'sitar',
+  'analog_synth_pad'
 ] as const;
 
 export interface GenerateInstrumentSpec {
@@ -42,6 +45,8 @@ export interface GenerateInstrumentSpec {
   stemKey: 'bass' | 'other';
   defaultMonophonic: boolean;
   pitchPick: 'lowest' | 'highest';
+  /** Registry id when the track type's default patch is a different instrument. */
+  instrumentId?: InstrumentId;
 }
 
 export const GENERATE_INSTRUMENT_SPECS: Record<GenerateInstrumentId, GenerateInstrumentSpec> = {
@@ -76,6 +81,24 @@ export const GENERATE_INSTRUMENT_SPECS: Record<GenerateInstrumentId, GenerateIns
     stemKey: 'other',
     defaultMonophonic: true,
     pitchPick: 'highest'
+  },
+  sitar: {
+    id: 'sitar',
+    trackType: 'sitar',
+    displayName: 'Sitar',
+    stemKey: 'other',
+    defaultMonophonic: true,
+    pitchPick: 'highest',
+    instrumentId: 'sitar'
+  },
+  analog_synth_pad: {
+    id: 'analog_synth_pad',
+    trackType: 'pads',
+    displayName: 'Analog Synth Pad',
+    stemKey: 'other',
+    defaultMonophonic: false,
+    pitchPick: 'highest',
+    instrumentId: 'analogPad'
   }
 };
 
@@ -97,7 +120,7 @@ export interface NormalizedGenerateInstrumentAction {
   sectionId?: string;
   trackId?: string;
   monophonic: boolean;
-  outputMode: 'audio_and_midi';
+  outputMode: 'midi';
   startBar: number;
   applyProjectBpmKey: boolean;
   requestedBpm?: number;
@@ -118,12 +141,13 @@ export interface InsertGeneratedInstrumentInput {
   midiSkipReason?: MidiSkipReason;
   timingApplied?: string;
   tempoBpm?: number;
+  generationChildId?: string;
 }
 
 export interface InsertGeneratedInstrumentResult {
   project: MusicProject;
-  audioTrackId: string;
-  audioClipId: string;
+  /** False when MIDI could not be produced. The project is unchanged. */
+  midiInserted: boolean;
   midiTrackId?: string;
   midiClipId?: string;
 }
@@ -215,6 +239,8 @@ function hintAliases(hint: string): string[] {
       return ['acoustic_piano', 'electric_piano', 'piano'];
     case 'pluck':
       return ['pluck'];
+    case 'analog_synth_pad':
+      return ['analog_synth_pad', 'synth_pad', 'pad', 'pads'];
     default:
       return hint ? [hint] : [];
   }
@@ -296,25 +322,51 @@ export function playheadToStartBar(playheadBars0: number): number {
 }
 
 export function isGenerateInstrumentId(value: unknown): value is GenerateInstrumentId {
-  return value === 'electric_bass' || value === 'synth_lead' || value === 'piano' || value === 'pluck';
+  return typeof value === 'string' && (GENERATE_INSTRUMENT_IDS as readonly string[]).includes(value);
 }
 
+function mentionIsNegated(text: string, index: number): boolean {
+  const before = text.slice(0, index);
+  const clause = before.split(/[.,;:!?|—–]/).pop() ?? before;
+  return /\b(?:no|without|not|except|excluding)\b/i.test(clause);
+}
+
+function firstPositiveMatch(text: string, pattern: RegExp): number | null {
+  const re = new RegExp(pattern.source, pattern.flags.includes('g') ? pattern.flags : `${pattern.flags}g`);
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(text)) !== null) {
+    if (!mentionIsNegated(text, match.index)) {
+      return match.index;
+    }
+  }
+  return null;
+}
+
+const INSTRUMENT_DETECTORS: ReadonlyArray<{ id: GenerateInstrumentId; pattern: RegExp }> = [
+  { id: 'sitar', pattern: /\bsitars?\b/i },
+  { id: 'pluck', pattern: /\bplucks?\b/i },
+  { id: 'synth_lead', pattern: /\b(?:synth leads?|lead lines?|lead synths?|lead melodies|lead riffs?)\b/i },
+  { id: 'piano', pattern: /\bpianos?\b/i },
+  { id: 'electric_bass', pattern: /\b(?:basslines?|bass lines?|sub[- ]?basses|sub[- ]?bass|electric basses|electric bass|basses|bass)\b/i }
+];
+
 export function detectGenerateInstrumentId(prompt: string): GenerateInstrumentId | null {
-  const t = prompt.toLowerCase();
-  if (/\b(basslines?|bass line|sub[- ]?bass|electric bass|bass)\b/.test(t) && !/\b(drum|kick)\b/.test(t)) {
-    return 'electric_bass';
-  }
-  if (/\b(synth lead|lead line|lead synth|lead melody|lead riff)\b/.test(t)) {
-    return 'synth_lead';
-  }
-  if (/\bpluck\b/.test(t)) {
-    return 'pluck';
-  }
-  if (/\bpiano\b/.test(t) && /\b(line|part|riff|melody|clip|phrase|figure)\b/.test(t)) {
-    return 'piano';
-  }
-  if (/\bpiano\b/.test(t) && GENERATE_VERB.test(t) && !FULL_SONG_NOUN.test(t)) {
-    return 'piano';
+  const text = prompt.toLowerCase();
+  for (const detector of INSTRUMENT_DETECTORS) {
+    if (firstPositiveMatch(text, detector.pattern) === null) {
+      continue;
+    }
+    if (detector.id === 'electric_bass' && firstPositiveMatch(text, /\b(?:drums?|kicks?)\b/i) !== null) {
+      continue;
+    }
+    if (detector.id === 'piano') {
+      const pianoContext = /\b(?:line|part|riff|melody|clip|phrase|figure)\b/.test(text)
+        || (GENERATE_VERB.test(text) && !FULL_SONG_NOUN.test(text));
+      if (!pianoContext) {
+        continue;
+      }
+    }
+    return detector.id;
   }
   return null;
 }
@@ -412,7 +464,9 @@ export function buildIsolatedLyriaPrompt(input: {
     ? spec.pitchPick === 'lowest'
       ? 'Strictly monophonic. One note at a time. No chords, no doubles.'
       : 'Strictly monophonic lead. One note at a time. No chords, no stacked voices.'
-    : 'Piano may be harmonic/polyphonic. Keep the part isolated.';
+    : spec.id === 'analog_synth_pad'
+      ? 'Sustained harmonic pad. Slow chords are allowed. No drums, no vocals, no other instruments.'
+      : 'Piano may be harmonic/polyphonic. Keep the part isolated.';
   const requested: string[] = [];
   if (input.requestedKey && input.requestedKey !== input.key) {
     requested.push(`User-requested key: ${input.requestedKey}.`);
@@ -447,9 +501,10 @@ export function normalizeGenerateInstrumentAction(
   options?: { playheadBars0?: number }
 ): NormalizedGenerateInstrumentAction {
   const detected = detectGenerateInstrumentId(prompt);
-  const instrument = isGenerateInstrumentId(parameters.instrument)
+  const parameterInstrument = isGenerateInstrumentId(parameters.instrument)
     ? parameters.instrument
-    : detected ?? 'electric_bass';
+    : null;
+  const instrument = detected ?? parameterInstrument ?? 'electric_bass';
   const spec = GENERATE_INSTRUMENT_SPECS[instrument];
   const promptBpm = typeof parameters.bpm === 'number' && Number.isFinite(parameters.bpm)
     ? parameters.bpm
@@ -457,9 +512,12 @@ export function normalizeGenerateInstrumentAction(
   const promptKey = typeof parameters.key === 'string' && parameters.key.trim().length > 0
     ? parameters.key.trim()
     : extractKeyFromText(prompt);
-  const bars = typeof parameters.bars === 'number' && Number.isFinite(parameters.bars)
-    ? Math.max(1, Math.round(parameters.bars))
-    : extractBarsFromText(prompt) ?? 8;
+  const promptBars = extractBarsFromText(prompt);
+  const bars = promptBars ?? (
+    typeof parameters.bars === 'number' && Number.isFinite(parameters.bars)
+      ? Math.max(1, Math.round(parameters.bars))
+      : 8
+  );
   const empty = project.tracks.length === 0;
   const bpm = empty
     ? (promptBpm ?? project.bpm)
@@ -476,9 +534,15 @@ export function normalizeGenerateInstrumentAction(
   const sectionId = typeof parameters.sectionId === 'string' && parameters.sectionId.trim().length > 0
     ? parameters.sectionId.trim()
     : undefined;
-  const trackId = typeof parameters.trackId === 'string' && parameters.trackId.trim().length > 0
+  const requestedTrackId = typeof parameters.trackId === 'string' && parameters.trackId.trim().length > 0
     ? parameters.trackId.trim()
     : undefined;
+  const requestedTrack = requestedTrackId
+    ? project.tracks.find((track) => track.id === requestedTrackId)
+    : undefined;
+  const trackId = requestedTrack && requestedTrack.type !== spec.trackType
+    ? undefined
+    : requestedTrackId;
   const section = sectionId ? findSectionById(project, sectionId) : undefined;
   const startBar = section
     ? section.startBar
@@ -496,7 +560,7 @@ export function normalizeGenerateInstrumentAction(
     ...(sectionId ? { sectionId } : {}),
     ...(trackId ? { trackId } : {}),
     monophonic,
-    outputMode: 'audio_and_midi',
+    outputMode: 'midi',
     startBar,
     applyProjectBpmKey: empty && (promptBpm != null || promptKey != null),
     ...(promptBpm != null ? { requestedBpm: promptBpm } : {}),
@@ -522,7 +586,7 @@ export function toGenerateInstrumentMusicAction(
       ...(normalized.sectionId ? { sectionId: normalized.sectionId } : {}),
       ...(normalized.trackId ? { trackId: normalized.trackId } : {})
     },
-    reasoning: `Generate an isolated ${GENERATE_INSTRUMENT_SPECS[normalized.instrument].displayName} clip with audio and MIDI.`
+    reasoning: `Generate an editable ${GENERATE_INSTRUMENT_SPECS[normalized.instrument].displayName} MIDI part.`
   };
 }
 
@@ -652,6 +716,35 @@ function sectionForBar(project: MusicProject, startBar: number): { id: string; t
   };
 }
 
+function projectHasTimelineClips(project: MusicProject): boolean {
+  return project.tracks.some((track) => getTrackClips(track).length > 0);
+}
+
+/**
+ * An empty template's arrangement is not musical content. When the generated
+ * section is the only material in the project, it is the playback boundary.
+ * Projects that already contain clips keep their longer arrangement.
+ */
+function boundEmptyProjectToGeneratedSection(
+  project: MusicProject,
+  startBar: number,
+  bars: number
+): MusicProject {
+  const start = Math.max(1, Math.round(startBar));
+  const length = Math.max(1, Math.round(bars));
+  const section = findSectionAtBar(project, start) ?? project.arrangement[0];
+  return {
+    ...project,
+    arrangement: [{
+      id: section?.id ?? 'section-1-verse',
+      type: section?.type ?? 'verse',
+      startBar: start,
+      length
+    }],
+    durationBars: start + length - 1
+  };
+}
+
 function ensureProjectSpan(project: MusicProject, startBar: number, bars: number): MusicProject {
   const endBar = startBar + bars;
   const currentEnd = getProjectLength(project);
@@ -687,7 +780,8 @@ function createInstrumentTrack(
   project: MusicProject,
   type: TrackType,
   name: string,
-  muted: boolean
+  muted: boolean,
+  instrumentId?: InstrumentId
 ): Track {
   const display = nextUniqueName(project, name);
   const base: Track = {
@@ -713,7 +807,7 @@ function createInstrumentTrack(
   if (type === 'audio') {
     return base;
   }
-  return applyTrackInstrumentSelection(base, defaultInstrumentForTrackType(type));
+  return applyTrackInstrumentSelection(base, instrumentId ?? defaultInstrumentForTrackType(type));
 }
 
 function appendInstrumentGenerationMeta(
@@ -736,8 +830,14 @@ export function insertGeneratedInstrumentClips(
   project: MusicProject,
   input: InsertGeneratedInstrumentInput
 ): InsertGeneratedInstrumentResult {
+  if (input.midiFailed || input.notes.length === 0) {
+    return { project, midiInserted: false };
+  }
+
   const spec = GENERATE_INSTRUMENT_SPECS[input.action.instrument];
-  let next = ensureProjectSpan(project, input.action.startBar, input.action.bars);
+  let next = projectHasTimelineClips(project)
+    ? ensureProjectSpan(project, input.action.startBar, input.action.bars)
+    : boundEmptyProjectToGeneratedSection(project, input.action.startBar, input.action.bars);
   if (input.action.applyProjectBpmKey) {
     next = {
       ...next,
@@ -747,81 +847,45 @@ export function insertGeneratedInstrumentClips(
   }
 
   const section = sectionForBar(next, input.action.startBar);
-  const audioTrack = createInstrumentTrack(next, 'audio', spec.displayName, false);
-  audioTrack.source = input.audioFilePath;
-  next = { ...next, tracks: [...next.tracks, audioTrack] };
-
-  const audioClip = syncClipFields({
+  const existing = input.action.trackId
+    ? next.tracks.find((track) => track.id === input.action.trackId)
+    : undefined;
+  const reuseExisting = Boolean(existing && existing.type !== 'audio' && existing.type === spec.trackType);
+  const midiTrack = reuseExisting
+    ? existing!
+    : createInstrumentTrack(next, spec.trackType, spec.displayName, false, spec.instrumentId);
+  if (!reuseExisting) {
+    next = { ...next, tracks: [...next.tracks, midiTrack] };
+  }
+  const midiClip = syncClipFields({
     id: crypto.randomUUID(),
-    trackId: audioTrack.id,
+    trackId: midiTrack.id,
     sectionId: section.id,
     section: section.type,
     startBar: input.action.startBar,
     length: input.action.bars,
-    pattern: 'audio',
+    pattern: 'lyria-midi',
     name: spec.displayName,
-    notes: [],
-    kind: 'audio' as const,
-    audioSource: input.audioFilePath,
-    audioOffsetSec: 0,
-    audioDurationSec: input.alignedDurationSec,
+    notes: input.notes,
+    kind: 'midi' as const,
+    muted: false,
     generationGroupId: input.generationGroupId,
-    generationRole: 'lyria_audio' as const,
+    generationRole: 'lyria_midi' as const,
+    generatedFromAudio: true,
+    ...(input.transcriptionProvider ? { transcriptionProvider: input.transcriptionProvider } : {}),
     updatedAt: new Date().toISOString()
   });
+  const previous = reuseExisting
+    ? (existing!.midiData?.clips ?? existing!.clips ?? [])
+    : [];
   next = {
     ...next,
     tracks: next.tracks.map((track) => (
-      track.id === audioTrack.id ? setTrackClips(track, [audioClip]) : track
+      track.id === midiTrack.id
+        ? setTrackClips({ ...track, muted: false }, [...previous, midiClip])
+        : track
     ))
   };
-
-  let midiTrackId: string | undefined;
-  let midiClipId: string | undefined;
-  if (!input.midiFailed && input.notes.length > 0) {
-    const existing = input.action.trackId
-      ? next.tracks.find((track) => track.id === input.action.trackId)
-      : undefined;
-    const reuseExisting = Boolean(existing && existing.type !== 'audio' && existing.type === spec.trackType);
-    const midiTrack = reuseExisting
-      ? existing!
-      : createInstrumentTrack(next, spec.trackType, `${spec.displayName} MIDI`, true);
-    if (!reuseExisting) {
-      next = { ...next, tracks: [...next.tracks, midiTrack] };
-    }
-    const midiClip = syncClipFields({
-      id: crypto.randomUUID(),
-      trackId: midiTrack.id,
-      sectionId: section.id,
-      section: section.type,
-      startBar: input.action.startBar,
-      length: input.action.bars,
-      pattern: 'lyria-midi',
-      name: `${spec.displayName} MIDI`,
-      notes: input.notes,
-      kind: 'midi' as const,
-      muted: true,
-      generationGroupId: input.generationGroupId,
-      generationRole: 'lyria_midi' as const,
-      generatedFromAudio: true,
-      sourceAudioClipId: audioClip.id,
-      ...(input.transcriptionProvider ? { transcriptionProvider: input.transcriptionProvider } : {}),
-      updatedAt: new Date().toISOString()
-    });
-    const previous = reuseExisting
-      ? (existing!.midiData?.clips ?? existing!.clips ?? [])
-      : [];
-    next = {
-      ...next,
-      tracks: next.tracks.map((track) => (
-        track.id === midiTrack.id
-          ? setTrackClips(reuseExisting ? track : { ...track, muted: true }, [...previous, midiClip])
-          : track
-      ))
-    };
-    midiTrackId = midiTrack.id;
-    midiClipId = midiClip.id;
-  }
 
   next = appendInstrumentGenerationMeta(next, {
     id: input.generationGroupId,
@@ -832,11 +896,10 @@ export function insertGeneratedInstrumentClips(
     bpm: input.action.bpm,
     bars: input.action.bars,
     startBar: input.action.startBar,
-    audioTrackId: audioTrack.id,
-    audioClipId: audioClip.id,
-    ...(midiTrackId ? { midiTrackId } : {}),
-    ...(midiClipId ? { midiClipId } : {}),
-    midiFailed: input.midiFailed,
+    audioAssetPath: input.audioFilePath,
+    midiTrackId: midiTrack.id,
+    midiClipId: midiClip.id,
+    midiFailed: false,
     alignedDurationSec: input.alignedDurationSec,
     ...(typeof input.originalDurationSec === 'number' ? { originalDurationSec: input.originalDurationSec } : {}),
     ...(input.transcriptionProvider ? { transcriptionProvider: input.transcriptionProvider } : {}),
@@ -844,15 +907,15 @@ export function insertGeneratedInstrumentClips(
     ...(input.midiSkipReason ? { midiSkipReason: input.midiSkipReason } : {}),
     ...(input.timingApplied ? { timingApplied: input.timingApplied } : {}),
     ...(typeof input.tempoBpm === 'number' ? { tempoBpm: input.tempoBpm } : {}),
+    ...(input.generationChildId ? { generationChildId: input.generationChildId } : {}),
     createdAt: new Date().toISOString()
   });
 
   return {
     project: next,
-    audioTrackId: audioTrack.id,
-    audioClipId: audioClip.id,
-    ...(midiTrackId ? { midiTrackId } : {}),
-    ...(midiClipId ? { midiClipId } : {})
+    midiInserted: true,
+    midiTrackId: midiTrack.id,
+    midiClipId: midiClip.id
   };
 }
 
@@ -878,11 +941,10 @@ export function toGenerateInstrumentRequest(
 }
 
 export const LYRIA_MIDI_FAIL_MESSAGE =
-  'Audio generated successfully, but MIDI extraction failed.';
+  "I generated the part, but couldn't convert it into editable MIDI. Try generating it again.";
 
-export const TRANSCRIPTION_CAP_MESSAGE =
-  'Audio generated successfully, but MIDI extraction was skipped because the clip exceeded the transcription time limit.';
+export const TRANSCRIPTION_CAP_MESSAGE = LYRIA_MIDI_FAIL_MESSAGE;
 
-export function midiExtractionFailMessage(reason?: MidiSkipReason | string): string {
-  return reason === 'cap' ? TRANSCRIPTION_CAP_MESSAGE : LYRIA_MIDI_FAIL_MESSAGE;
+export function midiExtractionFailMessage(_reason?: MidiSkipReason | string): string {
+  return LYRIA_MIDI_FAIL_MESSAGE;
 }
