@@ -2,12 +2,16 @@ import { getDesktopApi, hasElectronBridge } from './ipc';
 import { projectTrackTypes } from '../../common/aiUsageClassify';
 import { isBillableAiRoute } from '../../common/billableRoutes';
 import type { MusicProject } from '../../common/types';
+import { isGenerateInstrumentPrompt } from '../../common/generateInstrument';
 import { isExplicitNewSongGenerationPrompt } from '../../services/aiCommandRouter';
 
 export { isBillableAiRoute };
 
 /** Empty-project Copilot/metadata turns must not begin a generation job. */
 export function shouldBillAiTurn(routeKind: string, trackCount: number, prompt: string): boolean {
+  if (isGenerateInstrumentPrompt(prompt)) {
+    return true;
+  }
   if (!isBillableAiRoute(routeKind)) {
     return false;
   }
@@ -38,7 +42,7 @@ export async function withServerGenerationJob(
   const started = await api.controlPlane.beginGeneration({
     prompt: input.prompt,
     trackTypes: projectTrackTypes(input.project),
-    provider: 'local',
+    provider: isGenerateInstrumentPrompt(input.prompt) ? 'lyria' : 'local',
     idempotencyKey: input.idempotencyKey
   });
   if (!started.ok) {
