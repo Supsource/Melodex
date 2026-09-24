@@ -943,6 +943,7 @@ export function insertFullArrangementMidi(
     originalDurationSec?: number;
     transcriptionProvider?: 'mirelo';
     transcriptionJobId?: string;
+    transcriptionChunks?: Array<{ startSec: number; endSec: number }>;
   }
 ): { project: MusicProject; committed: boolean; trackIds: string[]; clipIds: string[] } {
   const parts = input.parts.filter((part) => part.notes.length > 0);
@@ -1018,6 +1019,7 @@ export function insertFullArrangementMidi(
     ...(typeof input.originalDurationSec === 'number' ? { originalDurationSec: input.originalDurationSec } : {}),
     ...(input.transcriptionProvider ? { transcriptionProvider: input.transcriptionProvider } : {}),
     ...(input.transcriptionJobId ? { transcriptionJobId: input.transcriptionJobId } : {}),
+    ...(input.transcriptionChunks ? { transcriptionChunks: input.transcriptionChunks } : {}),
     createdAt: new Date().toISOString()
   });
 
