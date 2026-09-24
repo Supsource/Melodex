@@ -10,6 +10,7 @@ import {
   promptWantsCreateSong
 } from './createSongPrompt';
 import { isGenerateInstrumentPrompt } from '../common/generateInstrument';
+import { isGenerateInstrumentGroupPrompt } from '../common/generateInstrumentGroup';
 import { looksLikeContextualMusicalEdit } from './musicalEditContext';
 import { looksLikeModifyExistingAdd } from './editPlan';
 
@@ -195,7 +196,7 @@ export function routeUserCommand(text: string, project: MusicProject | null): Ro
     return { kind: 'unknown', hint: 'empty' };
   }
 
-  if (isGenerateInstrumentPrompt(text)) {
+  if (isGenerateInstrumentPrompt(text) || isGenerateInstrumentGroupPrompt(text)) {
     return { kind: 'delegate_llm' };
   }
 
