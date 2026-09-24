@@ -6,11 +6,9 @@ vi.mock('electron', () => ({
 
 import {
   coerceGenerateInstrumentResponse,
-  exactBarsDurationSec,
   insertGeneratedInstrumentClips,
   isGenerateInstrumentPrompt,
-  normalizeGenerateInstrumentAction,
-  resolveTranscriptionPlan
+  normalizeGenerateInstrumentAction
 } from '../src/common/generateInstrument';
 import {
   arrangementPartToMidi,
@@ -25,6 +23,14 @@ import { insertFullArrangementMidi } from '../src/common/generateInstrument';
 import { getTrackClips } from '../src/common/tracks';
 import { PROJECT_VERSION, type MidiNoteEvent, type MusicProject } from '../src/common/types';
 import { CommandHistory, snapshotCommand } from '../src/services/projectHistory';
+import {
+  ChunkTranscriptionError,
+  barsCoveringDuration,
+  planTranscriptionChunks,
+  stitchArrangementChunks,
+  transcriptionCoverageSec,
+  transcribeChunksWithRetry
+} from '../src/common/transcriptionChunks';
 
 const SITAR_PROMPT = 'Generate a solo sitar melody in F minor at 95 BPM. Sitar only — no drums, no bass, no vocals.';
 const BASS_PROMPT = 'Generate a bassline in F minor at 90 BPM.';
@@ -104,7 +110,7 @@ describe('full arrangement Lyria request', () => {
     expect(request.bars).toBe(16);
     expect(request.bpm).toBe(95);
     expect(request.key).toBe('F minor');
-    const prompt = buildFullArrangementLyriaPrompt(BARS_16, { bars: 16, bpm: 95, key: 'F minor' });
+    const prompt = buildFullArrangementLyriaPrompt(BARS_16, { bpm: 95, key: 'F minor' });
     expect(request.isolatedPrompt).toBe(prompt);
     expect(prompt).toContain('16-bar dark cinematic hip-hop');
     expect(prompt).toContain('Instrumental only.');
@@ -227,44 +233,123 @@ describe('arrangement MIDI tracks', () => {
   });
 });
 
-describe('unspecified full arrangement duration', () => {
-  it('plans one 16-bar instrumental Lyria request for a chill lofi beat', () => {
+describe('full song transcription', () => {
+  it('keeps an unspecified lofi beat on one Lyria request and the full source', () => {
     const project = emptyProject();
     const prompt = 'generate a chill lofi beat';
-    expect(isFullArrangementPrompt(prompt)).toBe(true);
-    expect(isExplicitSingleInstrumentPrompt(prompt)).toBe(false);
     const plan = planFullArrangement(prompt, project);
     expect(plan?.lyriaCalls).toBe(1);
-    expect(plan?.bars).toBe(16);
-    expect(plan?.bpm).toBe(85);
-    expect(plan?.isolatedPrompt).toContain('16-bar arrangement.');
-    expect(plan?.isolatedPrompt).toContain('85 BPM.');
+    expect(plan?.useSourceDuration).toBe(true);
+    expect(plan?.bars).toBeNull();
+    expect(plan?.isolatedPrompt).not.toContain('16-bar');
     expect(plan?.isolatedPrompt).toContain('Instrumental only.');
     expect(plan?.isolatedPrompt).toContain('No vocals');
-    const window = resolveTranscriptionPlan({
-      measuredSec: 79,
-      bars: plan!.bars,
-      bpm: plan!.bpm
-    });
-    expect(window.skip).toBe(false);
-    expect(window.needsSlice).toBe(true);
-    expect(window.windowSec).toBeLessThanOrEqual(60);
-    expect(window.windowSec).toBeCloseTo(exactBarsDurationSec(16, 85) + 0.5, 5);
+    expect(plan?.isolatedPrompt).toContain('no lyrics');
+    expect(plan?.isolatedPrompt).toContain('no spoken words');
+    expect(plan?.isolatedPrompt).toContain('no vocal chops');
+    const sourceSec = 79;
+    const chunks = planTranscriptionChunks(sourceSec);
+    expect(chunks.length).toBeGreaterThan(1);
+    expect(chunks[0]).toMatchObject({ startSec: 0 });
+    expect(chunks[chunks.length - 1]?.endSec).toBe(sourceSec);
+    expect(transcriptionCoverageSec(chunks)).toBeGreaterThan(sourceSec);
+    expect(transcriptionCoverageSec(chunks)).toBeLessThan(sourceSec + chunks.length);
+    expect(barsCoveringDuration(sourceSec, 85)).toBeGreaterThan(16);
   });
 
-  it('keeps a long Lyria source and transcribes only the editable window', () => {
-    const sixteen = resolveTranscriptionPlan({ measuredSec: 79, bars: 16, bpm: 85 });
-    expect(sixteen.skip).toBe(false);
-    expect(sixteen.skipReason).toBeUndefined();
-    expect(sixteen.needsSlice).toBe(true);
-    expect(sixteen.windowSec).toBeCloseTo(45.6764705882353, 4);
-    const capped = resolveTranscriptionPlan({ measuredSec: 120, bars: 32, bpm: 85 });
-    expect(capped.skip).toBe(false);
-    expect(capped.windowSec).toBe(60);
-    expect(capped.needsSlice).toBe(true);
+  it('offsets a later chunk and drops the shorter boundary duplicate', () => {
+    const shifted = stitchArrangementChunks([
+      {
+        startSec: 60,
+        parts: [{ instrument: 'electric_bass', notes: [{ pitch: 40, start: 1.2, end: 2.0, velocity: 90 }] }]
+      }
+    ]);
+    expect(shifted[0]?.notes).toEqual([
+      { pitch: 40, start: 61.2, end: 62, velocity: 90 }
+    ]);
+    const stitched = stitchArrangementChunks([
+      {
+        startSec: 0,
+        parts: [{ instrument: 'electric_bass', notes: [{ pitch: 40, start: 58.2, end: 59.1, velocity: 80 }] }]
+      },
+      {
+        startSec: 58,
+        parts: [{ instrument: 'electric_bass', notes: [{ pitch: 40, start: 0.2, end: 3.0, velocity: 90 }] }]
+      }
+    ]);
+    expect(stitched).toHaveLength(1);
+    expect(stitched[0]?.notes).toEqual([
+      { pitch: 40, start: 58.2, end: 61, velocity: 90 }
+    ]);
   });
 
-  it('keeps a dark sitar melody on one instrument and one requested length', () => {
+  it('chunks a two-minute source and keeps both instruments on one track each', () => {
+    const chunks = planTranscriptionChunks(120);
+    expect(chunks.map((chunk) => [chunk.startSec, chunk.endSec])).toEqual([
+      [0, 59],
+      [58, 117],
+      [116, 120]
+    ]);
+    const stitched = stitchArrangementChunks([
+      {
+        startSec: 0,
+        parts: [
+          { instrument: 'electric_bass', notes: [{ pitch: 40, start: 1, end: 1.5, velocity: 80 }] },
+          { instrument: 'acoustic_piano', notes: [{ pitch: 60, start: 2, end: 2.5, velocity: 70 }] }
+        ]
+      },
+      {
+        startSec: 58,
+        parts: [
+          { instrument: 'electric_bass', notes: [{ pitch: 41, start: 2, end: 2.4, velocity: 80 }] }
+        ]
+      },
+      {
+        startSec: 116,
+        parts: [
+          { instrument: 'acoustic_piano', notes: [{ pitch: 64, start: 1, end: 1.4, velocity: 70 }] }
+        ]
+      }
+    ]);
+    const bass = stitched.find((part) => part.instrument === 'electric_bass');
+    const piano = stitched.find((part) => part.instrument === 'acoustic_piano');
+    expect(bass?.notes.map((note) => note.start)).toEqual([1, 60]);
+    expect(piano?.notes.map((note) => note.start)).toEqual([2, 117]);
+    expect(stitched.filter((part) => part.instrument.includes('bass'))).toHaveLength(1);
+  });
+
+  it('retries a failed chunk once and then reports that section', async () => {
+    const chunks = planTranscriptionChunks(79);
+    const attempts: number[] = [];
+    await expect(transcribeChunksWithRetry(chunks, async (chunk, attempt) => {
+      attempts.push(attempt);
+      if (chunk.index === 0) {
+        return 'ok';
+      }
+      return null;
+    })).rejects.toBeInstanceOf(ChunkTranscriptionError);
+    expect(attempts.filter((attempt) => attempt === 1)).toHaveLength(2);
+    expect(attempts.filter((attempt) => attempt === 2)).toHaveLength(1);
+    try {
+      await transcribeChunksWithRetry([chunks[1]!], async () => null);
+    } catch (error) {
+      expect(error).toBeInstanceOf(ChunkTranscriptionError);
+      expect((error as Error).message).toContain('into editable MIDI');
+      expect((error as Error).message).not.toContain('full song generated');
+    }
+  });
+
+  it('treats an explicit two-minute track as a 120-second span', () => {
+    const plan = planFullArrangement('make a 2 minute cinematic track', emptyProject());
+    expect(plan?.lyriaCalls).toBe(1);
+    expect(plan?.useSourceDuration).toBe(false);
+    expect(plan?.requestedDurationSec).toBe(120);
+    expect(plan?.bars).toBeNull();
+    expect(plan?.isolatedPrompt).not.toContain('16-bar');
+    expect(planTranscriptionChunks(plan!.requestedDurationSec!)).toHaveLength(3);
+  });
+
+  it('keeps a dark sitar melody on one instrument', () => {
     const project = emptyProject();
     const prompt = 'generate a dark sitar melody';
     expect(isExplicitSingleInstrumentPrompt(prompt)).toBe(true);
@@ -280,7 +365,8 @@ describe('duration and undo', () => {
     const project = emptyProject();
     expect(planFullArrangement(BARS_16, project)?.bars).toBe(16);
     expect(planFullArrangement(BARS_4, project)?.bars).toBe(4);
-    expect(planFullArrangement(HIPHOP_PROMPT, project)?.bars).toBe(16);
+    expect(planFullArrangement(HIPHOP_PROMPT, project)?.useSourceDuration).toBe(true);
+    expect(planFullArrangement(HIPHOP_PROMPT, project)?.bars).toBeNull();
     const single = normalizeGenerateInstrumentAction({}, BARS_16.replace('arrangement', 'sitar melody').replace('hip-hop arrangement', 'sitar melody'), project, {
       playheadBars0: 0
     });
