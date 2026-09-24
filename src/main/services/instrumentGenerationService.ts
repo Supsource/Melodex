@@ -100,7 +100,8 @@ export class InstrumentGenerationService {
   constructor(private readonly onProgress: InstrumentGenerationProgressListener) {}
 
   async generate(request: GenerateInstrumentRequest): Promise<GenerateInstrumentResult> {
-    const spec = GENERATE_INSTRUMENT_SPECS[request.instrument];
+    const arrangement = request.mode === 'arrangement';
+    const spec = arrangement ? undefined : GENERATE_INSTRUMENT_SPECS[request.instrument];
     const beatsPerBar = request.beatsPerBar ?? 4;
     const playbackDurationSec = exactBarsDurationSec(request.bars, request.bpm, beatsPerBar);
     this.emit('preparing_prompt', 'Preparing prompt');
@@ -121,7 +122,7 @@ export class InstrumentGenerationService {
     const bytes = Buffer.from(audioBase64, 'base64');
     const dir = await projectAudioDir(request.projectFilePath);
     await mkdir(dir, { recursive: true });
-    const stem = `lyria-${request.instrument}-${request.generationGroupId.slice(0, 8)}`;
+    const stem = `lyria-${arrangement ? 'arrangement' : request.instrument}-${request.generationGroupId.slice(0, 8)}`;
     const rawPath = uniquePath(dir, `${stem}${extensionForMime(generated.data.mimeType ?? '')}`);
     await writeFile(rawPath, bytes);
     const originalPath = uniquePath(dir, `${stem}.wav`);
@@ -148,6 +149,7 @@ export class InstrumentGenerationService {
     });
 
     let notes: GenerateInstrumentResult['notes'] = [];
+    let arrangementParts: GenerateInstrumentResult['arrangementParts'];
     let midiFailed = false;
     let midiSkipReason: MidiSkipReason | undefined;
     let transcriptionJobId: string | undefined;
@@ -161,7 +163,10 @@ export class InstrumentGenerationService {
       this.emit('extracting_midi', 'Extracting MIDI');
       console.info('[instrument-generation] transcription started', {
         windowSec: plan.windowSec,
-        instrument: request.instrument
+        measuredSec: measured,
+        bars: request.bars,
+        bpm: request.bpm,
+        instrument: arrangement ? 'arrangement' : request.instrument
       });
       let slicePath = originalPath;
       if (plan.needsSlice) {
@@ -177,7 +182,8 @@ export class InstrumentGenerationService {
           bars: request.bars,
           bpm: request.bpm,
           beatsPerBar,
-          instrumentHint: request.instrument
+          instrumentHint: arrangement ? '' : request.instrument,
+          ...(arrangement ? { allParts: true } : {})
         });
         midiFailed = transcribed.midiFailed;
         midiSkipReason = transcribed.skipReason;
@@ -185,11 +191,25 @@ export class InstrumentGenerationService {
         timingApplied = transcribed.timingApplied;
         tempoBpm = transcribed.tempoBpm;
         console.info('[instrument-generation] transcription completed', {
-          notes: transcribed.notes.length,
+          notes: arrangement ? (transcribed.parts?.length ?? 0) : transcribed.notes.length,
           midiFailed: transcribed.midiFailed,
           skipReason: transcribed.skipReason ?? ''
         });
-        if (!transcribed.midiFailed && transcribed.notes.length > 0) {
+        if (arrangement) {
+          arrangementParts = (transcribed.parts ?? []).map((part) => ({
+            instrument: part.instrument,
+            notes: part.notes.map((note) => ({
+              pitch: note.pitch,
+              start: note.start,
+              end: note.end,
+              ...(typeof note.velocity === 'number' ? { velocity: note.velocity } : {})
+            }))
+          }));
+          if (!arrangementParts.length) {
+            midiFailed = true;
+            midiSkipReason = midiSkipReason ?? 'empty';
+          }
+        } else if (!transcribed.midiFailed && transcribed.notes.length > 0 && spec) {
           notes = transcriptionNotesToMidiEvents(
             timedNotesToTranscriptionNotes(transcribed.notes),
             request.bpm,
@@ -230,6 +250,7 @@ export class InstrumentGenerationService {
         originalDurationSec: measured
       },
       notes,
+      ...(arrangementParts ? { arrangementParts } : {}),
       midiFailed,
       generationGroupId: request.generationGroupId || randomUUID(),
       alignedDurationSec: playbackDurationSec,
