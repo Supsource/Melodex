@@ -2478,6 +2478,9 @@ export function applyActionsToProject(
       case 'generate_instrument': {
         break;
       }
+      case 'generate_instrument_group': {
+        break;
+      }
       case 'modify_section': {
         const track = parameters.trackType || parameters.trackName ? findTrack(nextProject, parameters.trackType ?? parameters.trackName) : undefined;
         if (track) {
