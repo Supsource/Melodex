@@ -23,7 +23,7 @@ export const DEFAULT_MAX_TRANSCRIPTION_SECONDS = 60;
 export const TRANSCRIPTION_PADDING_SECONDS = 0.5;
 const FULL_SONG_NOUN =
   /\b(beat|song|music|arrangement|instrumental|soundtrack|groove|demo|project)\b/i;
-const GENERATE_VERB = /\b(generate|create|make|compose|produce|build|sketch)\b/i;
+const GENERATE_VERB = /\b(generate|create|make|compose|produce|build|sketch|give)\b/i;
 const ADD_LAYER = /\badd\b/i;
 const FOLLOW_EXISTING =
   /\b(follow(?:ing)?|match(?:ing)?|complement(?:ing)?|like|based on|inspired by)\b/i;
@@ -917,6 +917,111 @@ export function insertGeneratedInstrumentClips(
     midiTrackId: midiTrack.id,
     midiClipId: midiClip.id
   };
+}
+
+export interface FullArrangementMidiPart {
+  detectedInstrument: string;
+  trackType: TrackType;
+  instrumentId: InstrumentId;
+  displayName: string;
+  notes: MidiNoteEvent[];
+}
+
+export function insertFullArrangementMidi(
+  project: MusicProject,
+  input: {
+    parts: FullArrangementMidiPart[];
+    prompt: string;
+    bars: number;
+    bpm: number;
+    key: string;
+    startBar: number;
+    applyProjectBpmKey: boolean;
+    generationGroupId: string;
+    audioFilePath: string;
+    alignedDurationSec: number;
+    originalDurationSec?: number;
+    transcriptionProvider?: 'mirelo';
+    transcriptionJobId?: string;
+  }
+): { project: MusicProject; committed: boolean; trackIds: string[]; clipIds: string[] } {
+  const parts = input.parts.filter((part) => part.notes.length > 0);
+  if (parts.length === 0) {
+    return { project, committed: false, trackIds: [], clipIds: [] };
+  }
+
+  let next = project;
+  const trackIds: string[] = [];
+  const clipIds: string[] = [];
+  const recorded: Array<Record<string, JsonValue>> = [];
+  parts.forEach((part, index) => {
+    next = projectHasTimelineClips(next)
+      ? ensureProjectSpan(next, input.startBar, input.bars)
+      : boundEmptyProjectToGeneratedSection(next, input.startBar, input.bars);
+    if (index === 0 && input.applyProjectBpmKey) {
+      next = { ...next, bpm: input.bpm, key: input.key };
+    }
+    const section = sectionForBar(next, input.startBar);
+    const midiTrack = createInstrumentTrack(next, part.trackType, part.displayName, false, part.instrumentId);
+    const midiClip = syncClipFields({
+      id: crypto.randomUUID(),
+      trackId: midiTrack.id,
+      sectionId: section.id,
+      section: section.type,
+      startBar: input.startBar,
+      length: input.bars,
+      pattern: 'lyria-midi',
+      name: part.displayName,
+      notes: part.notes,
+      kind: 'midi' as const,
+      muted: false,
+      generationGroupId: input.generationGroupId,
+      generationRole: 'lyria_midi' as const,
+      generatedFromAudio: true,
+      ...(input.transcriptionProvider ? { transcriptionProvider: input.transcriptionProvider } : {}),
+      updatedAt: new Date().toISOString()
+    });
+    next = {
+      ...next,
+      tracks: [
+        ...next.tracks,
+        setTrackClips({ ...midiTrack, muted: false }, [midiClip])
+      ]
+    };
+    trackIds.push(midiTrack.id);
+    clipIds.push(midiClip.id);
+    recorded.push({
+      detectedInstrument: part.detectedInstrument,
+      trackType: part.trackType,
+      instrumentId: part.instrumentId,
+      displayName: part.displayName,
+      midiTrackId: midiTrack.id,
+      midiClipId: midiClip.id
+    });
+  });
+
+  next = appendInstrumentGenerationMeta(next, {
+    id: input.generationGroupId,
+    provider: 'lyria',
+    mode: 'full_arrangement',
+    prompt: input.prompt,
+    key: input.key,
+    bpm: input.bpm,
+    bars: input.bars,
+    startBar: input.startBar,
+    audioAssetPath: input.audioFilePath,
+    midiTrackIds: trackIds,
+    midiClipIds: clipIds,
+    parts: recorded,
+    midiFailed: false,
+    alignedDurationSec: input.alignedDurationSec,
+    ...(typeof input.originalDurationSec === 'number' ? { originalDurationSec: input.originalDurationSec } : {}),
+    ...(input.transcriptionProvider ? { transcriptionProvider: input.transcriptionProvider } : {}),
+    ...(input.transcriptionJobId ? { transcriptionJobId: input.transcriptionJobId } : {}),
+    createdAt: new Date().toISOString()
+  });
+
+  return { project: next, committed: true, trackIds, clipIds };
 }
 
 export function toGenerateInstrumentRequest(
