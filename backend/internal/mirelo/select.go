@@ -1,6 +1,7 @@
 package mirelo
 
 import (
+	"sort"
 	"strings"
 )
 
@@ -21,6 +22,43 @@ type Note struct {
 
 func normalizeInstrumentLabel(label string) string {
 	return strings.ToLower(strings.TrimSpace(strings.ReplaceAll(label, "-", "_")))
+}
+
+func isVocal(label string) bool {
+	n := normalizeInstrumentLabel(label)
+	switch n {
+	case "voice", "vocal", "vocals":
+		return true
+	}
+	return strings.Contains(n, "vocal")
+}
+
+// ArrangementPart is one labeled instrument group from a mixed transcription.
+// Vocal groups are omitted. Unrecognized labels are kept so the client can
+// refuse to invent a Melodex instrument for them.
+type ArrangementPart struct {
+	Instrument string `json:"instrument"`
+	Notes      []Note `json:"notes"`
+}
+
+func ArrangementParts(notes []rawNote) []ArrangementPart {
+	groups := groupByInstrument(notes)
+	keys := make([]string, 0, len(groups))
+	for key := range groups {
+		if isVocal(key) {
+			continue
+		}
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	out := make([]ArrangementPart, 0, len(keys))
+	for _, key := range keys {
+		out = append(out, ArrangementPart{
+			Instrument: key,
+			Notes:      toPublicNotes(groups[key]),
+		})
+	}
+	return out
 }
 
 func isDrumOrVocal(label string) bool {
