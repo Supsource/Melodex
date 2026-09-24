@@ -830,6 +830,8 @@ export interface GenerateInstrumentRequest {
   generationGroupId: string;
   projectFilePath?: string;
   beatsPerBar?: number;
+  /** Full arrangement uses one Lyria call and keeps every transcribed part. */
+  mode?: 'arrangement';
 }
 
 export interface GenerateInstrumentAudioMeta {
@@ -850,6 +852,11 @@ export interface GenerateInstrumentResult {
   transcriptionJobId?: string;
   timingApplied?: string;
   tempoBpm?: number;
+  /** Present for mode "arrangement". Notes stay in seconds so the renderer maps instruments. */
+  arrangementParts?: Array<{
+    instrument: string;
+    notes: Array<{ pitch: number; start: number; end: number; velocity?: number }>;
+  }>;
 }
 
 export interface IpcResult<T> {
