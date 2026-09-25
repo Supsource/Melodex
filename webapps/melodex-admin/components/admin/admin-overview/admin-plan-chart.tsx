@@ -9,7 +9,8 @@ const LABELS: Record<string, string> = {
   free: "Free",
   hobby: "Hobby",
   creator: "Creator",
-  label: "Label",
+  label: "Producer",
+  producer: "Producer",
 };
 
 export function AdminPlanChart({
