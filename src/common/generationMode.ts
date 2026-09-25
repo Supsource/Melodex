@@ -117,9 +117,32 @@ export function isNewLyriaGeneration(prompt: string): boolean {
   return true;
 }
 
+/**
+ * A multi-sentence song brief ("a Bollywood song with Hindi lyrics…") is a generation
+ * request even when it never says "generate". Short mix commands stay edits.
+ */
+export function isSongDescription(prompt: string): boolean {
+  const text = prompt.trim();
+  if (text.length < 80 || isClearProjectEdit(text)) {
+    return false;
+  }
+  if (!/\b(song|lyrics|lyric|vocal|vocals|melody|beat|hook|chorus|verse|instrumental|ballad)\b/i.test(text)) {
+    return false;
+  }
+  const sentences = text.split(/[.!?\n]+/).filter((part) => part.trim().length > 0);
+  return sentences.length >= 2 || text.length >= 160;
+}
+
 /** MIDI mode stays on the native Melodex generator. The other three modes call Lyria. */
 export function shouldUseLyriaGeneration(prompt: string, generationMode: GenerationMode): boolean {
-  return generationMode !== 'midi' && isNewLyriaGeneration(prompt);
+  if (generationMode === 'midi') {
+    return false;
+  }
+  const text = prompt.trim();
+  if (!text || isClearProjectEdit(text)) {
+    return false;
+  }
+  return isNewLyriaGeneration(text) || isSongDescription(text);
 }
 
 export interface LyriaRequestPlan {
