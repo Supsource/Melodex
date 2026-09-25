@@ -11,6 +11,7 @@ vi.mock('electron', () => ({
   }
 }));
 
+import { trackHasExportableMixContent } from '../src/common/playback';
 import type { Clip } from '../src/common/types';
 import {
   createDefaultTrack,
@@ -105,5 +106,38 @@ describe('audio clip packaging', () => {
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
+  });
+
+  it('treats a generated audio clip as exportable mix content', async () => {
+    const base = await createNewProject('Song');
+    let track = createDefaultTrack('fx');
+    track = { ...track, name: 'Song', type: 'audio', muted: false };
+    const clip: Clip = {
+      id: randomUUID(),
+      trackId: track.id,
+      section: 'verse',
+      startBar: 1,
+      lengthBars: 64,
+      pattern: 'lyria-audio',
+      name: 'Song',
+      notes: [],
+      kind: 'audio',
+      audioSource: '/tmp/song.wav',
+      audioDurationSec: 183,
+      updatedAt: new Date().toISOString()
+    };
+    track = { ...track, clips: [clip], midiData: { clips: [clip], template: 'lofi' } };
+    const project = { ...base, tracks: [track] };
+
+    expect(trackHasExportableMixContent(track, project)).toBe(true);
+
+    const silent = {
+      ...clip,
+      id: randomUUID(),
+      audioSource: undefined,
+      kind: 'audio' as const
+    };
+    const emptyTrack = { ...track, clips: [silent], midiData: { clips: [silent], template: 'lofi' as const } };
+    expect(trackHasExportableMixContent(emptyTrack, project)).toBe(false);
   });
 });
