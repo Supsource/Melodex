@@ -154,6 +154,38 @@ func TestInstrumentGenerateRejectsUpstreamError(t *testing.T) {
 	}
 }
 
+func TestInstrumentGenerateRetriesMissingAudio(t *testing.T) {
+	audio := []byte("FAKEAUDIO")
+	encoded := base64.StdEncoding.EncodeToString(audio)
+	var hits int
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		w.Header().Set("Content-Type", "text/event-stream")
+		if hits < 3 {
+			_, _ = io.WriteString(w, "data: {\"choices\":[{\"delta\":{\"content\":\"\"}}]}\n\ndata: [DONE]\n")
+			return
+		}
+		_, _ = io.WriteString(w, "data: {\"choices\":[{\"delta\":{\"audio\":{\"data\":\""+encoded+"\"}}}]}\n\ndata: [DONE]\n")
+	}))
+	t.Cleanup(upstream.Close)
+	cfg := testCfg()
+	cfg.OpenRouterAPIKey = "sk-openrouter-secret-never-return"
+	cfg.OpenRouterBaseURL = upstream.URL
+	cfg.OpenRouterLyriaModel = lyria.DefaultModel
+	cfg.OpenRouterLyriaTimeout = 5 * time.Second
+	h := NewHandler(cfg, stubVerifier{user: authn.User{ID: "user-1"}}, stubPing{}, silentLog())
+	req := httptest.NewRequest(http.MethodPost, "/v1/ai/instruments/generate", strings.NewReader(`{"prompt":"a sad beat","generationMode":"midi"}`))
+	req.Header.Set("Authorization", "Bearer client-jwt")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if hits != 3 {
+		t.Fatalf("hits=%d", hits)
+	}
+}
+
 func TestInstrumentGenerateMalformedStream(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
