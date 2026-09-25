@@ -50,6 +50,7 @@ import {
   upsertLocalProjectMetadata
 } from './services/controlPlaneClient';
 import {
+  FREE_ENTITLEMENT,
   clearEntitlementCache,
   fetchEntitlements,
   getEntitlements
@@ -1242,6 +1243,13 @@ export function registerIpcHandlers(browserWindow: BrowserWindow): void {
           ...(projectFilePath ? { projectFilePath } : {})
         };
         const result: GenerateInstrumentResult = await service.generate(payload);
+        void fetchEntitlements().then((snapshot) => {
+          for (const win of BrowserWindow.getAllWindows()) {
+            if (!win.isDestroyed()) {
+              win.webContents.send(IPC_CHANNELS.entitlementsChanged, snapshot);
+            }
+          }
+        });
         return ok(result, 'Instrument generated.');
       } catch (error) {
         return failure(null, error, 'Unable to generate instrument audio.');
@@ -1316,16 +1324,7 @@ export function registerIpcHandlers(browserWindow: BrowserWindow): void {
     for (const win of BrowserWindow.getAllWindows()) {
       if (!win.isDestroyed()) {
         win.webContents.send(IPC_CHANNELS.authStateChanged, session);
-        win.webContents.send(IPC_CHANNELS.entitlementsChanged, {
-          planId: 'free',
-          entitled: false,
-          status: 'none',
-          currentPeriodEnd: null,
-          cancelAtPeriodEnd: false,
-          generationLimit: 10,
-          editLimit: 30,
-          maxTracks: 8
-        } satisfies EntitlementSnapshot);
+        win.webContents.send(IPC_CHANNELS.entitlementsChanged, FREE_ENTITLEMENT);
       }
     }
   });
@@ -1343,7 +1342,7 @@ export function registerIpcHandlers(browserWindow: BrowserWindow): void {
     IPC_CHANNELS.generationBegin,
     async (
       _event,
-      input: { prompt?: string; trackTypes?: string[]; provider?: string; idempotencyKey?: string; kind?: string }
+      input: { prompt?: string; trackTypes?: string[]; provider?: string; idempotencyKey?: string; kind?: string; generationMode?: string }
     ): Promise<ControlPlaneResult<GenerationJobStart>> => {
       const prompt = typeof input?.prompt === 'string' ? input.prompt : '';
       const trackTypes = Array.isArray(input?.trackTypes)
@@ -1353,10 +1352,12 @@ export function registerIpcHandlers(browserWindow: BrowserWindow): void {
         typeof input?.idempotencyKey === 'string' && input.idempotencyKey.trim().length > 0
           ? input.idempotencyKey.trim()
           : crypto.randomUUID();
+      const generationMode = typeof input?.generationMode === 'string' ? input.generationMode : undefined;
       const result = await beginGenerationJob({
         prompt,
         trackTypes,
         provider: typeof input?.provider === 'string' ? input.provider : 'local',
+        ...(generationMode ? { generationMode } : {}),
         idempotencyKey
       });
       if (!result.ok) {
