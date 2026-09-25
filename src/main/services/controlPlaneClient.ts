@@ -149,6 +149,7 @@ export async function beginGenerationJob(input: {
   prompt: string;
   trackTypes?: string[];
   provider?: string;
+  generationMode?: string;
   idempotencyKey: string;
 }): Promise<ControlRequestResult<{ id: string; status: string; meter?: string }>> {
   return controlSend(
@@ -157,7 +158,8 @@ export async function beginGenerationJob(input: {
     {
       prompt: input.prompt,
       trackTypes: input.trackTypes ?? [],
-      provider: input.provider ?? 'local'
+      provider: input.provider ?? 'local',
+      ...(input.generationMode ? { generationMode: input.generationMode } : {})
     },
     { 'Idempotency-Key': input.idempotencyKey }
   );
