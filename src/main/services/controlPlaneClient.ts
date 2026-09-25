@@ -21,7 +21,7 @@ export type ControlRequestResult<T> =
 
 export { parseEntitlementSnapshot, userFacingControlMessage } from './controlPlaneMessages';
 
-function controlFailure(response: Response, body: unknown): ControlRequestResult<never> {
+function controlFailure(response: Response, body: unknown): { ok: false; status: number; message: string } {
   if (response.status === 401 && authorizationHeaderRecord().Authorization) {
     return { ok: false, status: 503, message: userFacingControlMessage(503) };
   }
@@ -98,7 +98,14 @@ export async function controlSend<T>(
     });
     const parsed = await readJson(response);
     if (!response.ok) {
-      return controlFailure(response, parsed);
+      const failure = controlFailure(response, parsed);
+      console.error('[control] request failed', {
+        path,
+        status: response.status,
+        body: parsed,
+        message: failure.message
+      });
+      return failure;
     }
     return { ok: true, status: response.status, data: parsed as T };
   } catch {
