@@ -26,6 +26,7 @@ import {
   extractCurrentUserRequest,
   type FollowUpContext,
 } from './chatSession';
+import { AiJobAbortError, isAbortError } from './aiJob';
 import {
   applyClarificationResponse,
   barsFromRange,
@@ -1196,14 +1197,16 @@ function normalizeParsedResponse(
 async function completePlannerTurn(
   provider: AiPlannerProvider,
   model: string,
-  messages: AirouterChatMessage[]
+  messages: AirouterChatMessage[],
+  signal?: AbortSignal
 ): Promise<{ parsed: z.infer<typeof AI_RESPONSE_SCHEMA>; model: string; text: string }> {
   const result = await completeChat({
     provider,
     model,
     maxTokens: INTERPRETER_MAX_TOKENS,
     jsonObject: true,
-    messages
+    messages,
+    ...(signal ? { signal } : {})
   });
   const text = result.text.trim();
   if (!text) {
@@ -1235,7 +1238,8 @@ async function trySelectedProvider(
   prompt: string,
   currentProject: MusicProject,
   provider: AiPlannerProvider,
-  modelOverride?: string | null
+  modelOverride?: string | null,
+  signal?: AbortSignal
 ): Promise<ProviderResult> {
   if (!isAirouterConfigured()) {
     throw new Error(airouterNotConfiguredMessage());
@@ -1247,7 +1251,7 @@ async function trySelectedProvider(
     { role: 'system', content: SYSTEM_PROMPT },
     { role: 'user', content: userContext }
   ];
-  const first = await completePlannerTurn(provider, model, firstMessages);
+  const first = await completePlannerTurn(provider, model, firstMessages, signal);
   let parsed = first.parsed;
   let resolvedModel = first.model;
 
@@ -1257,7 +1261,7 @@ async function trySelectedProvider(
       ...firstMessages,
       { role: 'assistant', content: first.text },
       { role: 'user', content: EMPTY_PROJECT_CREATE_SONG_RETRY_USER }
-    ]);
+    ], signal);
     parsed = retry.parsed;
     resolvedModel = retry.model;
     if (!hasValidCreateSongPlan(parsedActionsForPlanCheck(parsed))) {
@@ -1276,7 +1280,7 @@ export async function interpretPrompt(
   followUp?: FollowUpContext,
   provider: AiPlannerProvider = 'anthropic',
   model?: string | null,
-  options?: { requireCloud?: boolean }
+  options?: { requireCloud?: boolean; signal?: AbortSignal }
 ): Promise<AIResponse> {
   const requireCloud = options?.requireCloud === true;
   if (!isAirouterConfigured()) {
@@ -1293,9 +1297,15 @@ export async function interpretPrompt(
   }
 
   try {
-    const { response } = await trySelectedProvider(prompt, currentProject, provider, model);
+    const { response } = await trySelectedProvider(prompt, currentProject, provider, model, options?.signal);
+    if (options?.signal?.aborted) {
+      throw new AiJobAbortError();
+    }
     return finalizeInterpreterIntent(prompt, currentProject, followUp, response);
   } catch (error) {
+    if (isAbortError(error) || options?.signal?.aborted) {
+      throw isAbortError(error) ? error : new AiJobAbortError();
+    }
     if (requireCloud) {
       throw error;
     }
