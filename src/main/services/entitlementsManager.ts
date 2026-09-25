@@ -4,14 +4,21 @@ import { authorizationHeaderRecord } from './authManager';
 import { controlGet } from './controlPlaneClient';
 import { parseEntitlementSnapshot } from './controlPlaneMessages';
 
-const FREE_ENTITLEMENT: EntitlementSnapshot = {
+export const FREE_ENTITLEMENT: EntitlementSnapshot = {
   planId: 'free',
   entitled: false,
   status: 'none',
   currentPeriodEnd: null,
   cancelAtPeriodEnd: false,
   generationLimit: PLAN_CATALOG.free.generationLimit,
+  generationsRemaining: PLAN_CATALOG.free.generationLimit,
+  generationsUsed: 0,
+  midiGenerationLimit: PLAN_CATALOG.free.midiGenerationLimit,
+  midiGenerationsRemaining: PLAN_CATALOG.free.midiGenerationLimit,
+  midiGenerationsUsed: 0,
   editLimit: PLAN_CATALOG.free.editLimit,
+  editsRemaining: PLAN_CATALOG.free.editLimit,
+  editsUsed: 0,
   maxTracks: PLAN_CATALOG.free.maxTracks
 };
 
