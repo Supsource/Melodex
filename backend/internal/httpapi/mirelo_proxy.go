@@ -23,6 +23,7 @@ type instrumentTranscribeRequest struct {
 	BeatsPerBar        int     `json:"beatsPerBar"`
 	InstrumentHint     string  `json:"instrumentHint"`
 	AllParts           bool    `json:"allParts"`
+	PerformanceTiming  bool    `json:"performanceTiming"`
 }
 
 type instrumentTranscribeResponse struct {
@@ -74,19 +75,25 @@ func (s *Server) handleInstrumentTranscribe(w http.ResponseWriter, r *http.Reque
 	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	defer cancel()
 	requestID := RequestIDFromContext(r.Context())
+	timingMode := "quantized"
+	if body.PerformanceTiming {
+		timingMode = "performance"
+	}
 	s.log.Info("transcription_started",
 		"request_id", requestID,
 		"audio_bytes", len(audio),
 		"instrument", strings.TrimSpace(body.InstrumentHint),
+		"timing", timingMode,
 	)
 
 	result, err := client.Transcribe(ctx, mirelo.TranscribeInput{
-		Audio:          audio,
-		ContentType:    strings.TrimSpace(body.MimeType),
-		DurationMS:     body.DurationMS,
-		BPM:            body.BPM,
-		InstrumentHint: strings.TrimSpace(body.InstrumentHint),
-		AllParts:       body.AllParts,
+		Audio:             audio,
+		ContentType:       strings.TrimSpace(body.MimeType),
+		DurationMS:        body.DurationMS,
+		BPM:               body.BPM,
+		InstrumentHint:    strings.TrimSpace(body.InstrumentHint),
+		AllParts:          body.AllParts,
+		PerformanceTiming: body.PerformanceTiming,
 	})
 	if err != nil {
 		s.log.Error("transcription_failed",
