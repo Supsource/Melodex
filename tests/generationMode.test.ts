@@ -112,6 +112,14 @@ describe('explicit Lyria modes', () => {
     expect(shouldUseLyriaGeneration(bollywood, 'wav')).toBe(true);
     expect(shouldUseLyriaGeneration(bollywood, 'midi')).toBe(false);
     expect(isSongDescription('make the chorus more intense')).toBe(false);
+
+    const stems = buildLyriaRequest('generate a chill lofi beat', 'stems');
+    expect(stems.output).toBe('audio');
+    expect(stems.generationMode).toBe('stems');
+    expect(stems.lyriaPrompt).toBe('generate a chill lofi beat');
+    expect(shouldUseLyriaGeneration('generate a chill lofi beat', 'stems')).toBe(true);
+    expect(shouldUseLyriaGeneration('make the bass quieter', 'stems')).toBe(false);
+    expect(lyriaSuccessMessage('stems')).toContain('Drums');
   });
 
   it('inserts visible audio and no MIDI for an audio mode', () => {
