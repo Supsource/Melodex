@@ -522,11 +522,17 @@ const fallbackBridge: DesktopBridge = {
     }
   },
   ai: {
-    async interpretPrompt(_prompt: string, _project?: MusicProject): Promise<IpcResult<AIResponse | null>> {
+    async interpretPrompt(_prompt: string, _project?: MusicProject, _options?: { jobId?: string }): Promise<IpcResult<AIResponse | null>> {
       return createFallbackResult(
         'AI interpreter unavailable. Launch the Electron shell to use project actions.',
         null
       );
+    },
+    async cancelJob(): Promise<void> {
+      return undefined;
+    },
+    async finishJob(): Promise<void> {
+      return undefined;
     },
     async planMusicalEdit(_input: {
       prompt: string;
@@ -539,13 +545,14 @@ const fallbackBridge: DesktopBridge = {
       focusedSectionId?: string | null;
       playbackLoop?: { startBar: number; endBar: number } | null;
       playheadBar?: number;
+      jobId?: string;
     }) {
       return createFallbackResult(
         'Musical edit planner requires the Electron shell.',
         null
       );
     },
-    async copilotRound(): Promise<
+    async copilotRound(_project?: MusicProject, _messages?: CopilotApiMessage[], _options?: { jobId?: string }): Promise<
       IpcResult<{
         stopReason: string | null;
         content: CopilotApiMessage;
@@ -559,13 +566,13 @@ const fallbackBridge: DesktopBridge = {
     onCopilotStream(_listener: (event: CopilotStreamEvent) => void) {
       return () => undefined;
     },
-    async generateProjectFoundation() {
+    async generateProjectFoundation(_request?: unknown, _options?: { jobId?: string }) {
       return createFallbackResult(
         'Project Foundation Model requires the Electron shell.',
         null
       );
     },
-    async generateInstrument() {
+    async generateInstrument(_request?: unknown, _options?: { jobId?: string }) {
       return createFallbackResult('Instrument generation requires the Electron shell.', null);
     },
     onGenerateInstrumentProgress() {
