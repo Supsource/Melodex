@@ -2,6 +2,8 @@ package billing
 
 import (
 	"context"
+	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -26,13 +28,16 @@ func New(db store.Store, usageSvc *usage.Service, products ProductMap) *Service 
 	return &Service{db: db, usage: usageSvc, products: products, now: time.Now}
 }
 
-func (s *Service) PlanIDFromProduct(productID string) domain.PlanID {
-	if s.products != nil {
-		if p, ok := s.products[productID]; ok {
-			return p
-		}
+func (s *Service) PlanIDFromProduct(productID string) (domain.PlanID, bool) {
+	productID = strings.TrimSpace(productID)
+	if productID == "" || s.products == nil {
+		return "", false
 	}
-	return domain.PlanFree
+	p, ok := s.products[productID]
+	if !ok || p == "" {
+		return "", false
+	}
+	return domain.CanonicalPlanID(p), true
 }
 
 type DodoSubscription struct {
@@ -69,7 +74,15 @@ func (s *Service) ResolveUserID(ctx context.Context, meta map[string]string, dod
 }
 
 func (s *Service) PersistSubscription(ctx context.Context, userID uuid.UUID, sub DodoSubscription) error {
-	planID := s.PlanIDFromProduct(sub.ProductID)
+	planID, ok := s.PlanIDFromProduct(sub.ProductID)
+	if !ok {
+		slog.Error("unmapped dodo product; subscription not assigned a plan",
+			"product_id", sub.ProductID,
+			"subscription_id", sub.SubscriptionID,
+			"user_id", userID.String(),
+		)
+		return fmt.Errorf("unmapped dodo product %s", sub.ProductID)
+	}
 	now := s.now()
 	snap := entitlements.Derive(&entitlements.Input{
 		PlanID:                  planID,
@@ -168,8 +181,9 @@ func (s *Service) EffectiveEntitlement(ctx context.Context, userID uuid.UUID) (d
 	plan, err := s.db.GetPlan(ctx, ent.PlanID)
 	if err != nil {
 		plan = domain.Plan{ID: ent.PlanID}
-		if lim, ok := domain.Catalog[ent.PlanID]; ok {
+		if lim, ok := domain.Catalog[domain.CanonicalPlanID(ent.PlanID)]; ok {
 			plan.MonthlyGenerations = lim.Generations
+			plan.MonthlyMidi = lim.MidiGenerations
 			plan.MonthlyEdits = lim.Edits
 			plan.MaxTracks = lim.MaxTracks
 		}
