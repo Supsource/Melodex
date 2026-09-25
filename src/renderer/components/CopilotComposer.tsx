@@ -88,7 +88,9 @@ export function CopilotComposer({
       ? 'Instrument Only'
       : generationMode === 'instrument_vocals'
         ? 'Instrument + Vocals'
-        : 'Standard';
+        : generationMode === 'stems'
+          ? 'Stems'
+          : 'Standard';
 
   useEffect(() => {
     if (!contentOpen) {
@@ -246,7 +248,7 @@ export function CopilotComposer({
             </button>
           </div>
         ) : null}
-        <div className="mt-1.5 flex h-8 items-center gap-2">
+        <div className="mt-1.5 flex h-8 items-center gap-2" data-generation-mode={generationMode}>
           <div className="flex h-7 items-stretch border border-white/12">
             <button
               type="button"
@@ -295,7 +297,8 @@ export function CopilotComposer({
               >
                 <button
                   type="button"
-                  role="menuitem"
+                  role="menuitemradio"
+                  aria-checked={(outputIsMidi && generationMode === 'midi') || (!outputIsMidi && generationMode === 'wav')}
                   className="block w-full px-2.5 py-1.5 text-left text-[11px] text-white/80 hover:bg-white/8"
                   onClick={() => chooseContent(outputIsMidi ? 'midi' : 'wav')}
                 >
@@ -303,7 +306,8 @@ export function CopilotComposer({
                 </button>
                 <button
                   type="button"
-                  role="menuitem"
+                  role="menuitemradio"
+                  aria-checked={generationMode === 'instrument_only'}
                   className="block w-full px-2.5 py-1.5 text-left text-[11px] text-white/80 hover:bg-white/8"
                   onClick={() => chooseContent('instrument_only')}
                 >
@@ -311,7 +315,8 @@ export function CopilotComposer({
                 </button>
                 <button
                   type="button"
-                  role="menuitem"
+                  role="menuitemradio"
+                  aria-checked={generationMode === 'instrument_vocals'}
                   aria-disabled={outputIsMidi}
                   disabled={outputIsMidi}
                   title={outputIsMidi ? 'Vocals are not available in MIDI mode' : undefined}
@@ -323,6 +328,17 @@ export function CopilotComposer({
                   onClick={() => chooseContent('instrument_vocals')}
                 >
                   Instrument + Vocals
+                </button>
+                <button
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={generationMode === 'stems'}
+                  className={`block w-full px-2.5 py-1.5 text-left text-[11px] hover:bg-white/8 ${
+                    generationMode === 'stems' ? 'text-white' : 'text-white/80'
+                  }`}
+                  onClick={() => chooseContent('stems')}
+                >
+                  Stems
                 </button>
               </div>
             ) : null}
