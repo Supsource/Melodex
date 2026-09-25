@@ -15,7 +15,7 @@ vi.mock('@/lib/ipc', () => ({
   })
 }));
 
-import { shouldBillAiTurn, withServerGenerationJob } from '../src/renderer/lib/billableGeneration';
+import { shouldBillAiTurn, shouldReserveServerGeneration, withServerGenerationJob, generationJobProvider } from '../src/renderer/lib/billableGeneration';
 import { GENERATION_NO_MUSIC_ERROR } from '../src/services/generationOutput';
 import { PROJECT_VERSION, type MusicProject } from '../src/common/types';
 
@@ -90,5 +90,16 @@ describe('generation job consume vs release', () => {
       prompt,
       provider: 'lyria'
     }));
+  });
+
+  it('does not contact the control API for MIDI mode', async () => {
+    const prompt = 'generate a chill lofi beat';
+    expect(shouldReserveServerGeneration('delegate_llm', 0, prompt, 'midi')).toBe(false);
+    expect(shouldReserveServerGeneration('delegate_llm', 0, prompt, 'wav')).toBe(true);
+    expect(shouldReserveServerGeneration('delegate_llm', 0, prompt, 'instrument_only')).toBe(true);
+    expect(shouldReserveServerGeneration('delegate_llm', 0, prompt, 'instrument_vocals')).toBe(true);
+    expect(shouldReserveServerGeneration('delegate_llm', 1, 'make the bass quieter', 'wav')).toBe(true);
+    expect(generationJobProvider(prompt, 'wav')).toBe('lyria');
+    expect(beginGeneration).not.toHaveBeenCalled();
   });
 });
