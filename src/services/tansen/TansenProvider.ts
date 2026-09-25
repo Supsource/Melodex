@@ -8,7 +8,7 @@ export const TANSEN_TES_VERSION = '1.0.0';
 
 export interface TansenProvider {
   readonly kind: 'local' | 'remote';
-  generate(request: ProjectFoundationGenerateRequest): Promise<ProjectFoundationGenerateResult>;
+  generate(request: ProjectFoundationGenerateRequest, signal?: AbortSignal): Promise<ProjectFoundationGenerateResult>;
 }
 
 export function emptyTansenMetrics(
