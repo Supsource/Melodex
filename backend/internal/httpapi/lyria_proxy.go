@@ -1,13 +1,17 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"io"
 	"net/http"
 	"strings"
 
+	"github.com/google/uuid"
+
 	"github.com/Supsource/Melodex/backend/internal/lyria"
+	"github.com/Supsource/Melodex/backend/internal/usage"
 )
 
 const instrumentGenerateBodyLimit = 1 << 20
@@ -18,7 +22,8 @@ type instrumentGenerateRequest struct {
 }
 
 func (s *Server) handleInstrumentGenerate(w http.ResponseWriter, r *http.Request) {
-	if _, ok := UserFromContext(r.Context()); !ok {
+	user, ok := UserFromContext(r.Context())
+	if !ok {
 		writeError(w, r, http.StatusUnauthorized, "Unauthorized")
 		return
 	}
@@ -50,6 +55,15 @@ func (s *Server) handleInstrumentGenerate(w http.ResponseWriter, r *http.Request
 		writeError(w, r, http.StatusBadRequest, "invalid generation mode")
 		return
 	}
+	if s.svc.Usage == nil || s.svc.Billing == nil {
+		writeError(w, r, http.StatusServiceUnavailable, "not ready")
+		return
+	}
+	userID, err := uuid.Parse(user.ID)
+	if err != nil {
+		writeError(w, r, http.StatusUnauthorized, "Unauthorized")
+		return
+	}
 
 	model := s.cfg.OpenRouterLyriaModel
 	if strings.TrimSpace(model) == "" {
@@ -62,6 +76,23 @@ func (s *Server) handleInstrumentGenerate(w http.ResponseWriter, r *http.Request
 		"generation_mode", generationMode,
 	)
 
+	if _, err := s.svc.Billing.EffectiveEntitlement(r.Context(), userID); err != nil {
+		writeError(w, r, http.StatusInternalServerError, "internal server error")
+		return
+	}
+	hold := uuid.New()
+	if err := s.svc.Usage.Transact(r.Context(), func(ctx context.Context) error {
+		return s.svc.Usage.Reserve(ctx, userID, uuid.Nil, usage.MeterSong, "reserve:song:"+hold.String())
+	}); err != nil {
+		s.writeDomainError(w, r, err)
+		return
+	}
+	release := func() {
+		_ = s.svc.Usage.Transact(r.Context(), func(ctx context.Context) error {
+			return s.svc.Usage.Release(ctx, userID, uuid.Nil, usage.MeterSong, "release:song:"+hold.String())
+		})
+	}
+
 	provider := lyria.NewOpenRouterLyriaProvider(
 		s.cfg.OpenRouterBaseURL,
 		s.cfg.OpenRouterAPIKey,
@@ -70,6 +101,7 @@ func (s *Server) handleInstrumentGenerate(w http.ResponseWriter, r *http.Request
 	)
 	result, err := provider.Generate(r.Context(), prompt)
 	if err != nil {
+		release()
 		failure := lyria.FailureReason(err)
 		s.log.Error("lyria_generation_failed",
 			"request_id", requestID,
@@ -82,6 +114,13 @@ func (s *Server) handleInstrumentGenerate(w http.ResponseWriter, r *http.Request
 			message = "The music model didn't return audio. Try again."
 		}
 		writeError(w, r, http.StatusBadGateway, message)
+		return
+	}
+	if err := s.svc.Usage.Transact(r.Context(), func(ctx context.Context) error {
+		return s.svc.Usage.Commit(ctx, userID, uuid.Nil, usage.MeterSong, "commit:song:"+hold.String())
+	}); err != nil {
+		release()
+		writeError(w, r, http.StatusInternalServerError, "internal server error")
 		return
 	}
 
