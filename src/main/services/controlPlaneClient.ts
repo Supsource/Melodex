@@ -82,8 +82,12 @@ export async function controlSend<T>(
   method: string,
   path: string,
   body?: unknown,
-  extraHeaders?: Record<string, string>
+  extraHeaders?: Record<string, string>,
+  signal?: AbortSignal
 ): Promise<ControlRequestResult<T>> {
+  if (signal?.aborted) {
+    throw new DOMException('The operation was aborted.', 'AbortError');
+  }
   try {
     const headers: Record<string, string> = { ...(extraHeaders ?? {}) };
     let payload: string | undefined;
@@ -94,7 +98,8 @@ export async function controlSend<T>(
     const response = await authorizedFetch(path, {
       method,
       headers,
-      ...(payload ? { body: payload } : {})
+      ...(payload ? { body: payload } : {}),
+      ...(signal ? { signal } : {})
     });
     const parsed = await readJson(response);
     if (!response.ok) {
@@ -108,7 +113,10 @@ export async function controlSend<T>(
       return failure;
     }
     return { ok: true, status: response.status, data: parsed as T };
-  } catch {
+  } catch (error) {
+    if (signal?.aborted || (error instanceof Error && error.name === 'AbortError')) {
+      throw error instanceof Error ? error : new DOMException('The operation was aborted.', 'AbortError');
+    }
     return { ok: false, status: 503, message: userFacingControlMessage(503) };
   }
 }
@@ -179,11 +187,18 @@ export async function failGenerationJob(
 export async function generateLyriaInstrumentAudio(input: {
   prompt: string;
   generationMode?: string;
+  signal?: AbortSignal;
 }): Promise<ControlRequestResult<{ mimeType: string; audioBase64: string; taskId?: string }>> {
-  return controlSend('POST', '/v1/ai/instruments/generate', {
-    prompt: input.prompt,
-    ...(input.generationMode ? { generationMode: input.generationMode } : {})
-  });
+  return controlSend(
+    'POST',
+    '/v1/ai/instruments/generate',
+    {
+      prompt: input.prompt,
+      ...(input.generationMode ? { generationMode: input.generationMode } : {})
+    },
+    undefined,
+    input.signal
+  );
 }
 
 export async function transcribeInstrumentAudio(input: {
