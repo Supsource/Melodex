@@ -30,6 +30,7 @@ import type {
   Track,
   TrackMidiData,
   TrackType,
+  UpdateStatus,
   WebSearchResponse,
   ZipHistoryEntry
 } from '@common/types';
@@ -777,6 +778,20 @@ const fallbackBridge: DesktopBridge = {
     async failGeneration(): Promise<ControlPlaneResult<GenerationJobStart>> {
       return { ok: false, status: 503, message: 'Melodex is temporarily unavailable. Try again in a moment.' };
     }
+  },
+  updater: {
+    async getStatus() {
+      return { status: 'idle' as const };
+    },
+    async download() {
+      return undefined;
+    },
+    async install() {
+      return undefined;
+    },
+    onStatus(_listener: (status: UpdateStatus) => void) {
+      return () => undefined;
+    }
   }
 };
 
@@ -829,7 +844,8 @@ function adaptElectronBridge(bridge: ElectronBridge): DesktopBridge {
       manageBilling: bridge.entitlements?.manageBilling ?? fallbackBridge.entitlements.manageBilling,
       getCredits: bridge.entitlements?.getCredits ?? fallbackBridge.entitlements.getCredits
     },
-    controlPlane: bridge.controlPlane ?? fallbackBridge.controlPlane
+    controlPlane: bridge.controlPlane ?? fallbackBridge.controlPlane,
+    updater: bridge.updater ?? fallbackBridge.updater
   };
 }
 
