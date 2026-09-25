@@ -119,6 +119,10 @@ describe('entitlement parse', () => {
   it('rejects invalid plan ids', () => {
     expect(parseEntitlementSnapshot({ planId: 'gold', entitled: true })).toBeNull();
   });
+
+  it('maps a legacy label subscription to producer', () => {
+    expect(parseEntitlementSnapshot({ planId: 'label', entitled: true, status: 'active', currentPeriodEnd: null, cancelAtPeriodEnd: false })?.planId).toBe('producer');
+  });
 });
 
 describe('control-plane errors', () => {
