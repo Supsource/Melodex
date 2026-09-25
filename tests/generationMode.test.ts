@@ -7,6 +7,7 @@ import {
   buildLyriaRequest,
   isClearProjectEdit,
   isNewLyriaGeneration,
+  isSongDescription,
   lyriaSuccessMessage,
   shouldUseLyriaGeneration
 } from '../src/common/generationMode';
@@ -98,6 +99,19 @@ describe('explicit Lyria modes', () => {
     expect(shouldUseLyriaGeneration('make the bass quieter', 'wav')).toBe(false);
     expect(shouldUseLyriaGeneration('remove the piano', 'instrument_only')).toBe(false);
     expect(shouldUseLyriaGeneration('add reverb to the guitar', 'instrument_vocals')).toBe(false);
+
+    const bollywood = [
+      'A fun, energetic Bollywood song with a playful, feel-good romantic vibe.',
+      'Catchy Hindi lyrics about two people falling in love.',
+      'Male and female vocals trading playful lines, with both joining together in the chorus.',
+      'Joyful, cheeky, romantic and high-energy.'
+    ].join(' ');
+    expect(isSongDescription(bollywood)).toBe(true);
+    expect(isClearProjectEdit(bollywood)).toBe(false);
+    expect(shouldUseLyriaGeneration(bollywood, 'instrument_vocals')).toBe(true);
+    expect(shouldUseLyriaGeneration(bollywood, 'wav')).toBe(true);
+    expect(shouldUseLyriaGeneration(bollywood, 'midi')).toBe(false);
+    expect(isSongDescription('make the chorus more intense')).toBe(false);
   });
 
   it('inserts visible audio and no MIDI for an audio mode', () => {
