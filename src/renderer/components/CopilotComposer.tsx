@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowUp } from 'lucide-react';
+import { ArrowUp, ChevronDown } from 'lucide-react';
 
 import { parseMusicalDragPayload, promptAttachmentFromDrag } from '@common/musicalContext';
 import { MusicalAttachmentChip } from '@/components/copilot/MusicalAttachmentChip';
 import { useAppStore } from '@/hooks/useAppStore';
 import { useMusicalDragStore } from '@/hooks/useMusicalDragStore';
 import { latestArrangementSourcePath, playArrangementMidi, playArrangementSource } from '@/lib/referencePreview';
-import { GENERATION_MODES, GENERATION_MODE_LABELS } from '@common/generationMode';
+import type { GenerationMode } from '@common/generationMode';
 
 const HEIGHT_STORAGE_KEY = 'melodex-studio.copilot.composer-height.v1';
 const HEIGHT_MIN = 72;
@@ -80,6 +80,49 @@ export function CopilotComposer({
   const sourcePath = useAppStore((state) => latestArrangementSourcePath(state.currentProject));
   const generationMode = useAppStore((state) => state.generationMode);
   const setGenerationMode = useAppStore((state) => state.setGenerationMode);
+  const [contentOpen, setContentOpen] = useState(false);
+  const contentMenuRef = useRef<HTMLDivElement>(null);
+  const outputIsMidi = generationMode === 'midi';
+  const contentLabel =
+    generationMode === 'instrument_only'
+      ? 'Instrument Only'
+      : generationMode === 'instrument_vocals'
+        ? 'Instrument + Vocals'
+        : 'Standard';
+
+  useEffect(() => {
+    if (!contentOpen) {
+      return;
+    }
+    const onPointerDown = (event: PointerEvent) => {
+      if (!contentMenuRef.current?.contains(event.target as Node)) {
+        setContentOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setContentOpen(false);
+      }
+    };
+    window.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [contentOpen]);
+
+  const chooseContent = (mode: GenerationMode) => {
+    if (mode === 'instrument_vocals' && outputIsMidi) {
+      return;
+    }
+    if (mode === 'wav' && outputIsMidi) {
+      setGenerationMode('midi');
+    } else {
+      setGenerationMode(mode);
+    }
+    setContentOpen(false);
+  };
 
   return (
     <div className="px-3 pb-3 pt-0">
@@ -185,24 +228,6 @@ export function CopilotComposer({
           style={{ minHeight: Math.max(32, composerHeight - 52) }}
         />
 
-        <div className="mt-1.5 flex flex-wrap gap-1">
-          {GENERATION_MODES.map((mode) => {
-            const selected = generationMode === mode;
-            return (
-              <button
-                key={mode}
-                type="button"
-                aria-pressed={selected}
-                className={`px-2 py-1 text-[11px] ${
-                  selected ? 'bg-white text-black' : 'text-white/55 hover:text-white/85'
-                }`}
-                onClick={() => setGenerationMode(mode)}
-              >
-                {GENERATION_MODE_LABELS[mode]}
-              </button>
-            );
-          })}
-        </div>
         {sourcePath ? (
           <div className="mt-1.5 flex h-7 items-center gap-3">
             <button
@@ -221,13 +246,93 @@ export function CopilotComposer({
             </button>
           </div>
         ) : null}
-        <div className="mt-1.5 flex h-7 items-center justify-end">
+        <div className="mt-1.5 flex h-8 items-center gap-2">
+          <div className="flex h-7 items-stretch border border-white/12">
+            <button
+              type="button"
+              aria-pressed={outputIsMidi}
+              className={`px-2.5 text-[11px] ${
+                outputIsMidi ? 'bg-white text-black' : 'text-white/55 hover:text-white/85'
+              }`}
+              onClick={() => {
+                setGenerationMode('midi');
+                setContentOpen(false);
+              }}
+            >
+              MIDI
+            </button>
+            <button
+              type="button"
+              aria-pressed={!outputIsMidi}
+              className={`border-l border-white/12 px-2.5 text-[11px] ${
+                !outputIsMidi ? 'bg-white text-black' : 'text-white/55 hover:text-white/85'
+              }`}
+              onClick={() => {
+                if (outputIsMidi) {
+                  setGenerationMode('wav');
+                }
+                setContentOpen(false);
+              }}
+            >
+              WAV
+            </button>
+          </div>
+          <div className="relative" ref={contentMenuRef}>
+            <button
+              type="button"
+              aria-haspopup="menu"
+              aria-expanded={contentOpen}
+              className="flex h-7 items-center gap-1 border border-white/12 px-2 text-[11px] text-white/70 hover:text-white/90"
+              onClick={() => setContentOpen((open) => !open)}
+            >
+              {contentLabel}
+              <ChevronDown className="size-3 opacity-70" strokeWidth={2} />
+            </button>
+            {contentOpen ? (
+              <div
+                role="menu"
+                className="absolute bottom-8 left-0 z-20 min-w-[180px] border border-white/12 bg-[#141416] py-1"
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="block w-full px-2.5 py-1.5 text-left text-[11px] text-white/80 hover:bg-white/8"
+                  onClick={() => chooseContent(outputIsMidi ? 'midi' : 'wav')}
+                >
+                  Standard
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="block w-full px-2.5 py-1.5 text-left text-[11px] text-white/80 hover:bg-white/8"
+                  onClick={() => chooseContent('instrument_only')}
+                >
+                  Instrument Only
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  aria-disabled={outputIsMidi}
+                  disabled={outputIsMidi}
+                  title={outputIsMidi ? 'Vocals are not available in MIDI mode' : undefined}
+                  className={`block w-full px-2.5 py-1.5 text-left text-[11px] ${
+                    outputIsMidi
+                      ? 'cursor-not-allowed text-white/25'
+                      : 'text-white/80 hover:bg-white/8'
+                  }`}
+                  onClick={() => chooseContent('instrument_vocals')}
+                >
+                  Instrument + Vocals
+                </button>
+              </div>
+            ) : null}
+          </div>
           <button
             type="button"
             disabled={!canSend}
             title="Send"
             onClick={() => void onSend()}
-            className={`flex size-7 shrink-0 items-center justify-center rounded-none transition ${
+            className={`ml-auto flex size-7 shrink-0 items-center justify-center rounded-none transition ${
               canSend ? 'bg-white text-black hover:bg-white/90' : 'bg-white/10 text-white/35'
             }`}
           >
