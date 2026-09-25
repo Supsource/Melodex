@@ -39,19 +39,21 @@ export type PlatformMetrics = {
   signups_by_day: { date: string; count: number }[];
 };
 
-export type PlanName = "free" | "hobby" | "creator" | "label";
+export type PlanName = "free" | "hobby" | "creator" | "producer";
 
 export const PLAN_PRICES: Record<string, number> = {
   free: 0,
-  hobby: 15,
-  creator: 35,
-  label: 80,
+  hobby: 20,
+  creator: 45,
+  producer: 100,
+  label: 100,
 };
 
 export const PLAN_COLORS: Record<string, string> = {
   free: "#5c5954",
   hobby: "#c4a574",
   creator: "#6b8a6b",
+  producer: "#7a6b8a",
   label: "#7a6b8a",
 };
 
