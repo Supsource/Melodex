@@ -386,6 +386,9 @@ export function createAirouterClient(deps: AirouterClientDeps = {}) {
 
     const maxAttempts = Math.max(1, request.maxAttempts ?? AIROUTER_MAX_ATTEMPTS);
     for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      if (request.signal?.aborted) {
+        throw new DOMException('The operation was aborted.', 'AbortError');
+      }
       let response: Response;
       try {
         response = await fetchImpl(`${getBaseUrl()}/chat/completions`, {
@@ -394,9 +397,13 @@ export function createAirouterClient(deps: AirouterClientDeps = {}) {
             'Content-Type': 'application/json',
             Authorization: `Bearer ${apiKey}`
           },
-          body: JSON.stringify(buildRequestBody(request, useJsonObject, stream))
+          body: JSON.stringify(buildRequestBody(request, useJsonObject, stream)),
+          ...(request.signal ? { signal: request.signal } : {})
         });
       } catch (error) {
+        if (request.signal?.aborted || (error instanceof Error && error.name === 'AbortError')) {
+          throw error instanceof Error ? error : new DOMException('The operation was aborted.', 'AbortError');
+        }
         lastStatus = 504;
         lastDetail = '';
         const reason = safePlannerErrorText(error instanceof Error ? error.message : 'network');
