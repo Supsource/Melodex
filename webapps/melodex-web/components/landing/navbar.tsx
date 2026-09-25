@@ -14,13 +14,12 @@ import {
   MobileNavToggle,
   MobileNavMenu,
 } from "@/components/ui/resizable-navbar";
+import { headerNav } from "@/lib/site-nav";
 
-const navItems = [
-  { name: "Product", link: "/product" },
-  { name: "Download", link: "/download" },
-  { name: "Pricing", link: "/pricing" },
-  { name: "About", link: "/about" },
-];
+const navItems = headerNav.map((item) => ({
+  name: item.name,
+  link: item.href,
+}));
 
 function AuthSlot() {
   return (
