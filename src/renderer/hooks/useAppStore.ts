@@ -54,6 +54,7 @@ import {
   midiExtractionFailMessage,
   beatsPerBarFromTimeSignature,
   insertGeneratedAudioClip,
+  insertGeneratedStemTracks,
   normalizeGenerateInstrumentAction,
   toGenerateInstrumentRequest
 } from '@common/generateInstrument';
@@ -1327,6 +1328,7 @@ async function commitSelectedLyriaGeneration(input: {
   });
   try {
     const beatsPerBar = beatsPerBarFromTimeSignature(input.snapshot.timeSignature);
+    console.info('Stem generation mode:', plan.generationMode);
     const result = await api.ai.generateInstrument({
       prompt: plan.userPrompt,
       isolatedPrompt: plan.lyriaPrompt,
@@ -1347,6 +1349,57 @@ async function commitSelectedLyriaGeneration(input: {
       throw new Error(result.error ?? result.message);
     }
     const spanBars = result.data.arrangementBars ?? plan.bars ?? 0;
+    if (plan.generationMode === 'stems') {
+      console.info('[STEMS] Inserting 6 tracks');
+      const stems = result.data.stems;
+      if (!stems) {
+        throw new Error('Stem separation did not return all six stems.');
+      }
+      const inserted = insertGeneratedStemTracks(input.snapshot, {
+        prompt: plan.userPrompt,
+        bars: spanBars,
+        bpm,
+        key,
+        startBar: 1,
+        applyProjectBpmKey,
+        generationGroupId,
+        sourceWavPath: result.data.audio.filePath,
+        stems
+      });
+      if (!inserted.committed || inserted.trackIds.length !== 6) {
+        throw new Error('Stem separation did not return all six stems.');
+      }
+      const capped = applyEntitlementTrackCap(input.snapshot, inserted.project);
+      if (capped.tracks.length !== inserted.project.tracks.length) {
+        throw new Error('This plan cannot fit six stem tracks. Remove tracks or upgrade, then try again.');
+      }
+      await useAppStore.getState().setCurrentProject(capped);
+      projectHistory.execute(
+        snapshotCommand(createHistoryLabelFromPrompt(input.prompt), input.snapshot, capped),
+        input.snapshot
+      );
+      useAppStore.setState({ selectedClipIds: new Set(inserted.clipIds) });
+      const explanation = lyriaSuccessMessage('stems');
+      const finalizedResponse = finalizeAIResponse({
+        actions: [],
+        affectedBars: [],
+        affectedTracks: inserted.trackIds,
+        changes: [explanation],
+        explanation,
+        provider: 'anthropic'
+      }, capped, '');
+      pushAssistantMessage(finalizedResponse, [explanation]);
+      useTimelineStore.getState().endAiHighlight();
+      useAppStore.setState({
+        isDirty: true,
+        generationStage: 'ready',
+        lastAIResponse: finalizedResponse,
+        lastPrompt: input.prompt,
+        statusLine: 'Done'
+      });
+      console.info('[STEMS] Commit complete');
+      return;
+    }
     if (plan.output === 'audio') {
       const inserted = insertGeneratedAudioClip(input.snapshot, {
         prompt: plan.userPrompt,
