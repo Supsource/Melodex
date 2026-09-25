@@ -14,7 +14,67 @@ export const GENERATION_MODE_LABELS: Record<GenerationMode, string> = {
   instrument_vocals: 'Instrument + Vocals'
 };
 
-const NEW_MUSIC_VERB = /\b(generate|create|make|compose|produce|build|sketch|give)\b/i;
+const NEW_MUSIC_VERBS = ['generate', 'create', 'make', 'compose', 'produce', 'build', 'sketch', 'give'] as const;
+
+/** One insertion, deletion, substitution, or adjacent transposition. */
+function editDistanceAtMostOne(left: string, right: string): boolean {
+  if (left === right) {
+    return true;
+  }
+  const lengthGap = Math.abs(left.length - right.length);
+  if (lengthGap > 1) {
+    return false;
+  }
+  let mismatches = 0;
+  let i = 0;
+  let j = 0;
+  while (i < left.length && j < right.length) {
+    if (left[i] === right[j]) {
+      i += 1;
+      j += 1;
+      continue;
+    }
+    mismatches += 1;
+    if (mismatches > 1) {
+      return false;
+    }
+    if (
+      i + 1 < left.length
+      && j + 1 < right.length
+      && left[i] === right[j + 1]
+      && left[i + 1] === right[j]
+    ) {
+      i += 2;
+      j += 2;
+      continue;
+    }
+    if (left.length > right.length) {
+      i += 1;
+    } else if (right.length > left.length) {
+      j += 1;
+    } else {
+      i += 1;
+      j += 1;
+    }
+  }
+  if (i < left.length || j < right.length) {
+    mismatches += 1;
+  }
+  return mismatches <= 1;
+}
+
+function hasNewMusicVerb(text: string): boolean {
+  const tokens = text.toLowerCase().split(/[^a-z]+/).filter((token) => token.length > 0);
+  return tokens.some((token) => {
+    if ((NEW_MUSIC_VERBS as readonly string[]).includes(token)) {
+      return true;
+    }
+    if (token.length < 6) {
+      return false;
+    }
+    return NEW_MUSIC_VERBS.some((verb) => verb.length >= 6 && editDistanceAtMostOne(token, verb));
+  });
+}
 const STRUCTURAL_EDIT_RE = /\b(remove|delete|mute|solo|unmute|reverb|delay|eq|filter)\b/i;
 const COMPARATIVE_EDIT_RE = /\b(quieter|louder|softer|harder|darker|brighter)\b/i;
 const EXISTING_TARGET_RE = /\b(this|the|my|that)\b/i;
@@ -37,10 +97,10 @@ export function isClearProjectEdit(prompt: string): boolean {
   if (STRUCTURAL_EDIT_RE.test(text) || BAR_RANGE_RE.test(text)) {
     return true;
   }
-  if (COMPARATIVE_EDIT_RE.test(text) && !(NEW_MUSIC_VERB.test(text) && !EXISTING_TARGET_RE.test(text))) {
+  if (COMPARATIVE_EDIT_RE.test(text) && !(hasNewMusicVerb(text) && !EXISTING_TARGET_RE.test(text))) {
     return true;
   }
-  if (CHANGE_EDIT_RE.test(text) && !NEW_MUSIC_VERB.test(text)) {
+  if (CHANGE_EDIT_RE.test(text) && !hasNewMusicVerb(text)) {
     return true;
   }
   if (/\badd\b/i.test(text) && !/\b(generate|create|compose|produce)\b/i.test(text)) {
@@ -51,10 +111,15 @@ export function isClearProjectEdit(prompt: string): boolean {
 
 export function isNewLyriaGeneration(prompt: string): boolean {
   const text = prompt.trim();
-  if (!text || isClearProjectEdit(text) || !NEW_MUSIC_VERB.test(text)) {
+  if (!text || isClearProjectEdit(text) || !hasNewMusicVerb(text)) {
     return false;
   }
   return true;
+}
+
+/** MIDI mode stays on the native Melodex generator. The other three modes call Lyria. */
+export function shouldUseLyriaGeneration(prompt: string, generationMode: GenerationMode): boolean {
+  return generationMode !== 'midi' && isNewLyriaGeneration(prompt);
 }
 
 export interface LyriaRequestPlan {
