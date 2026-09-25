@@ -1026,6 +1026,82 @@ export function insertFullArrangementMidi(
   return { project: next, committed: true, trackIds, clipIds };
 }
 
+export function insertGeneratedAudioClip(
+  project: MusicProject,
+  input: {
+    prompt: string;
+    bars: number;
+    bpm: number;
+    key: string;
+    startBar: number;
+    applyProjectBpmKey: boolean;
+    generationGroupId: string;
+    audioFilePath: string;
+    alignedDurationSec: number;
+    originalDurationSec?: number;
+    generationMode: 'wav' | 'instrument_only' | 'instrument_vocals';
+    trackName: string;
+  }
+): { project: MusicProject; committed: boolean; trackId?: string; clipId?: string } {
+  if (!input.audioFilePath || input.bars < 1) {
+    return { project, committed: false };
+  }
+  let next = projectHasTimelineClips(project)
+    ? ensureProjectSpan(project, input.startBar, input.bars)
+    : boundEmptyProjectToGeneratedSection(project, input.startBar, input.bars);
+  if (input.applyProjectBpmKey) {
+    next = { ...next, bpm: input.bpm, key: input.key };
+  }
+  const section = sectionForBar(next, input.startBar);
+  const audioTrack = createInstrumentTrack(next, 'audio', input.trackName, false);
+  const clipId = crypto.randomUUID();
+  const audioClip = syncClipFields({
+    id: clipId,
+    trackId: audioTrack.id,
+    sectionId: section.id,
+    section: section.type,
+    startBar: input.startBar,
+    length: input.bars,
+    pattern: 'lyria-audio',
+    name: input.trackName,
+    notes: [],
+    kind: 'audio' as const,
+    audioSource: input.audioFilePath,
+    audioOffsetSec: 0,
+    audioDurationSec: input.alignedDurationSec,
+    muted: false,
+    generationGroupId: input.generationGroupId,
+    generationRole: 'lyria_audio' as const,
+    updatedAt: new Date().toISOString()
+  });
+  next = {
+    ...next,
+    tracks: [
+      ...next.tracks,
+      setTrackClips({ ...audioTrack, muted: false }, [audioClip])
+    ]
+  };
+  next = appendInstrumentGenerationMeta(next, {
+    id: input.generationGroupId,
+    provider: 'lyria',
+    mode: input.generationMode,
+    prompt: input.prompt,
+    key: input.key,
+    bpm: input.bpm,
+    bars: input.bars,
+    startBar: input.startBar,
+    audioAssetPath: input.audioFilePath,
+    midiTrackIds: [],
+    midiClipIds: [clipId],
+    parts: [],
+    midiFailed: false,
+    alignedDurationSec: input.alignedDurationSec,
+    ...(typeof input.originalDurationSec === 'number' ? { originalDurationSec: input.originalDurationSec } : {}),
+    createdAt: new Date().toISOString()
+  });
+  return { project: next, committed: true, trackId: audioTrack.id, clipId };
+}
+
 export function toGenerateInstrumentRequest(
   action: NormalizedGenerateInstrumentAction,
   isolatedPrompt: string,
