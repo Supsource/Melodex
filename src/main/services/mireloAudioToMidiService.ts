@@ -1,10 +1,26 @@
-import { readFile } from 'node:fs/promises';
+import { readFile, unlink } from 'node:fs/promises';
 
 import {
   selectTranscriptionPart,
   type TimedTranscriptionNote
 } from '../../common/generateInstrument';
+import {
+  barsCoveringDuration,
+  planTranscriptionChunks,
+  stitchArrangementChunks,
+  transcriptionCoverageSec,
+  transcribeChunksWithRetry,
+  type ChunkInstrumentPart
+} from '../../common/transcriptionChunks';
 import type { MidiSkipReason } from '../../common/types';
+import type {
+  ArrangementTranscriptionRequest,
+  ArrangementTranscriptionResult,
+  AudioToMidiProvider,
+  StemTranscriptionRequest,
+  StemTranscriptionResult
+} from './audioToMidiProvider';
+import { uniquePath, writeTranscriptionSlice } from './audioFiles';
 import { transcribeInstrumentAudio } from './controlPlaneClient';
 
 export interface InstrumentAudioTranscriptionInput {
@@ -16,6 +32,7 @@ export interface InstrumentAudioTranscriptionInput {
   beatsPerBar?: number;
   instrumentHint: string;
   allParts?: boolean;
+  performanceTiming?: boolean;
 }
 
 export interface TranscribedArrangementPart {
@@ -75,7 +92,7 @@ function readTimedNotes(value: unknown): TimedTranscriptionNote[] {
   return notes;
 }
 
-export class MireloAudioToMidiService {
+export class MireloAudioToMidiService implements AudioToMidiProvider {
   async transcribe(input: InstrumentAudioTranscriptionInput): Promise<InstrumentAudioTranscriptionResult> {
     const bytes = await readFile(input.filePath);
     const result = await transcribeInstrumentAudio({
@@ -87,7 +104,8 @@ export class MireloAudioToMidiService {
       bpm: input.bpm,
       ...(typeof input.beatsPerBar === 'number' ? { beatsPerBar: input.beatsPerBar } : {}),
       instrumentHint: input.instrumentHint,
-      ...(input.allParts ? { allParts: true } : {})
+      ...(input.allParts ? { allParts: true } : {}),
+      ...(input.performanceTiming ? { performanceTiming: true } : {})
     });
     if (!result.ok) {
       return { notes: [], midiFailed: true, skipReason: 'upstream' };
@@ -136,6 +154,148 @@ export class MireloAudioToMidiService {
         ? { timingApplied: result.data.timingApplied }
         : {}),
       ...(typeof result.data?.tempoBpm === 'number' ? { tempoBpm: result.data.tempoBpm } : {})
+    };
+  }
+
+  async transcribeStem(request: StemTranscriptionRequest): Promise<StemTranscriptionResult> {
+    let slicePath = request.filePath;
+    if (request.needsSlice) {
+      slicePath = uniquePath(request.outputDir, `${request.fileStem}_transcribe.wav`);
+      await writeTranscriptionSlice(request.filePath, slicePath, request.windowSec);
+    }
+    try {
+      const transcribed = await this.transcribe({
+        filePath: slicePath,
+        durationMs: Math.max(1, Math.round(Math.min(request.sourceDurationSec, request.windowSec) * 1000)),
+        expectedDurationMs: Math.max(1, Math.round(request.expectedDurationSec * 1000)),
+        bars: request.bars,
+        bpm: request.bpm,
+        beatsPerBar: request.beatsPerBar,
+        instrumentHint: request.instrumentHint
+      });
+      return {
+        notes: transcribed.notes,
+        midiFailed: transcribed.midiFailed,
+        ...(transcribed.skipReason ? { skipReason: transcribed.skipReason } : {}),
+        ...(transcribed.transcriptionJobId ? { transcriptionJobId: transcribed.transcriptionJobId } : {}),
+        ...(transcribed.timingApplied ? { timingApplied: transcribed.timingApplied } : {}),
+        ...(typeof transcribed.tempoBpm === 'number' ? { tempoBpm: transcribed.tempoBpm } : {}),
+        providerId: 'mirelo'
+      };
+    } finally {
+      if (slicePath !== request.filePath) {
+        await unlink(slicePath).catch(() => undefined);
+      }
+    }
+  }
+
+  async transcribeArrangement(
+    request: ArrangementTranscriptionRequest,
+    onProgress: (message: string) => void
+  ): Promise<ArrangementTranscriptionResult> {
+    const chunks = planTranscriptionChunks(request.spanSec);
+    console.info('[audio-to-midi] transcription plan', {
+      sourceSec: Number(request.sourceDurationSec.toFixed(2)),
+      spanSec: Number(request.spanSec.toFixed(2)),
+      chunks: chunks.length,
+      coverageSec: transcriptionCoverageSec(chunks),
+      boundaries: chunks.map((chunk) => `${chunk.startSec.toFixed(2)}-${chunk.endSec.toFixed(2)}`).join(',')
+    });
+    const chunkResults = await transcribeChunksWithRetry(chunks, async (chunk, attempt) => {
+      const lengthSec = Math.max(0.1, chunk.endSec - chunk.startSec);
+      const needsSlice = chunk.startSec > 0.02 || request.sourceDurationSec - chunk.endSec > 0.05;
+      const slicePath = needsSlice
+        ? uniquePath(request.outputDir, `${request.fileStem}_transcribe_${chunk.index}.wav`)
+        : request.filePath;
+      onProgress(chunks.length > 1
+        ? `Extracting MIDI ${chunk.index + 1} of ${chunks.length}`
+        : 'Extracting MIDI');
+      console.info('[audio-to-midi] transcription started', {
+        chunk: chunk.index + 1,
+        chunks: chunks.length,
+        attempt,
+        startSec: chunk.startSec,
+        endSec: chunk.endSec
+      });
+      try {
+        if (needsSlice) {
+          await writeTranscriptionSlice(request.filePath, slicePath, lengthSec, chunk.startSec);
+        }
+        const transcribed = await this.transcribe({
+          filePath: slicePath,
+          durationMs: Math.max(1, Math.round(lengthSec * 1000)),
+          expectedDurationMs: Math.max(1, Math.round(lengthSec * 1000)),
+          bars: Math.max(1, barsCoveringDuration(lengthSec, request.bpm, request.beatsPerBar)),
+          bpm: request.bpm,
+          beatsPerBar: request.beatsPerBar,
+          instrumentHint: '',
+          allParts: true,
+          performanceTiming: true
+        });
+        console.info('[audio-to-midi] transcription completed', {
+          chunk: chunk.index + 1,
+          attempt,
+          parts: transcribed.parts?.length ?? 0,
+          midiFailed: transcribed.midiFailed,
+          skipReason: transcribed.skipReason ?? ''
+        });
+        if (transcribed.midiFailed || !(transcribed.parts?.length)) {
+          return null;
+        }
+        return {
+          startSec: chunk.startSec,
+          endSec: chunk.endSec,
+          jobId: transcribed.transcriptionJobId,
+          timingApplied: transcribed.timingApplied,
+          parts: transcribed.parts.map((part): ChunkInstrumentPart => ({
+            instrument: part.instrument,
+            notes: part.notes.map((note) => ({
+              pitch: note.pitch,
+              start: note.start,
+              end: note.end,
+              ...(typeof note.velocity === 'number' ? { velocity: note.velocity } : {})
+            }))
+          }))
+        };
+      } catch (error) {
+        console.error('[audio-to-midi] transcription failed', {
+          chunk: chunk.index + 1,
+          attempt,
+          reason: error instanceof Error ? error.message : 'transcription failed'
+        });
+        return null;
+      } finally {
+        if (slicePath !== request.filePath) {
+          await unlink(slicePath).catch(() => undefined);
+        }
+      }
+    });
+    const stitched = stitchArrangementChunks(chunkResults);
+    const appliedTimings = [...new Set(chunkResults.flatMap((chunk) => (
+      chunk.timingApplied ? [chunk.timingApplied] : []
+    )))];
+    const timingApplied = appliedTimings.join(',') || undefined;
+    console.info('[audio-to-midi] transcription fidelity', {
+      timingRequested: 'performance',
+      timingApplied: timingApplied ?? '',
+      removedDuringStitch: stitched.removedNotes,
+      instruments: stitched.instruments
+    });
+    return {
+      parts: stitched.parts,
+      midiFailed: stitched.parts.length === 0,
+      providerId: 'mirelo',
+      chunks: chunkResults.map((chunk) => ({ startSec: chunk.startSec, endSec: chunk.endSec })),
+      fidelity: {
+        timingRequested: 'performance',
+        removedDuringStitch: stitched.removedNotes,
+        instruments: stitched.instruments
+      },
+      ...(timingApplied ? { timingApplied } : {}),
+      ...(stitched.parts.length === 0 ? { skipReason: 'empty' as const } : {}),
+      ...(chunkResults.some((chunk) => chunk.jobId)
+        ? { transcriptionJobId: chunkResults.map((chunk) => chunk.jobId).filter(Boolean).join(',') }
+        : {})
     };
   }
 }
