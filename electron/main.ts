@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 
 import { IPC_CHANNELS, type AuthHandoffEvent } from '../src/common/types';
 import { registerIpcHandlers } from '../src/main/ipcHandlers';
+import { startDesktopUpdater } from './services/updater';
 import {
   ensureFreshSession,
   getPublicSession,
@@ -222,6 +223,7 @@ async function bootstrap(): Promise<void> {
 
   mainWindow = createMainWindow();
   registerIpcHandlers(mainWindow);
+  startDesktopUpdater();
   registerAppCloseIpc();
   registerBeforeQuitGuard();
   createAppMenu(() => mainWindow);
@@ -230,6 +232,7 @@ async function bootstrap(): Promise<void> {
     if (BrowserWindow.getAllWindows().length === 0) {
       mainWindow = createMainWindow();
       registerIpcHandlers(mainWindow);
+      startDesktopUpdater();
       createAppMenu(() => mainWindow);
       sendAuthState(mainWindow);
     }
