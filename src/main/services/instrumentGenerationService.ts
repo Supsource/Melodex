@@ -143,7 +143,8 @@ export class InstrumentGenerationService {
         ...(transcribed.fidelity ? { transcriptionFidelity: transcribed.fidelity } : {}),
         ...(transcribed.timingApplied ? { timingApplied: transcribed.timingApplied } : {}),
         ...(transcribed.skipReason ? { midiSkipReason: transcribed.skipReason } : {}),
-        ...(transcribed.transcriptionJobId ? { transcriptionJobId: transcribed.transcriptionJobId } : {})
+        ...(transcribed.transcriptionJobId ? { transcriptionJobId: transcribed.transcriptionJobId } : {}),
+        ...(transcribed.gaps?.length ? { transcriptionGaps: transcribed.gaps } : {})
       };
     }
 
