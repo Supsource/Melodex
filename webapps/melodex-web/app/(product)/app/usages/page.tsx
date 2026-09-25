@@ -6,8 +6,8 @@ import { loadCurrentEntitlement } from "@/lib/billing/load-current";
 import {
   PLAN_CATALOG,
   PLAN_LABELS,
-  formatMeterFraction,
   formatTrackCap,
+  formatUsedAllowance,
 } from "@/lib/billing/plans";
 import { controlFetch } from "@/lib/control-plane/client";
 
@@ -34,6 +34,7 @@ export default async function UsagesPage() {
     : "—";
 
   let generationsRemaining = entitlement.generationsRemaining ?? null;
+  let midiRemaining = entitlement.midiGenerationsRemaining ?? null;
   let editsRemaining = entitlement.editsRemaining ?? null;
   let events: UsageEvent[] = [];
 
@@ -45,10 +46,14 @@ export default async function UsagesPage() {
     if (creditsRes.ok) {
       const credits = (await creditsRes.json()) as {
         generationAvailable?: number;
+        midiAvailable?: number;
         editAvailable?: number;
       };
       if (typeof credits.generationAvailable === "number") {
         generationsRemaining = credits.generationAvailable;
+      }
+      if (typeof credits.midiAvailable === "number") {
+        midiRemaining = credits.midiAvailable;
       }
       if (typeof credits.editAvailable === "number") {
         editsRemaining = credits.editAvailable;
@@ -63,18 +68,25 @@ export default async function UsagesPage() {
   }
 
   const generationLimit = entitlement.generationLimit ?? catalog.generationLimit;
+  const midiLimit = entitlement.midiGenerationLimit ?? catalog.midiGenerationLimit;
   const editLimit = entitlement.editLimit ?? catalog.editLimit;
+  const used = (remaining: number | null, limit: number) =>
+    typeof remaining === "number" ? Math.max(0, limit - remaining) : null;
   const rows = [
     { label: "Plan", value: PLAN_LABELS[entitlement.planId] },
     { label: "Status", value: entitlement.status },
     { label: "Studio", value: "Always included" },
     {
-      label: "Generations",
-      value: formatMeterFraction(generationsRemaining, generationLimit),
+      label: "AI Songs",
+      value: formatUsedAllowance(used(generationsRemaining, generationLimit), generationLimit),
     },
     {
-      label: "Edits",
-      value: formatMeterFraction(editsRemaining, editLimit),
+      label: "MIDI Generations",
+      value: formatUsedAllowance(used(midiRemaining, midiLimit), midiLimit),
+    },
+    {
+      label: "AI MIDI Edits",
+      value: formatUsedAllowance(used(editsRemaining, editLimit), editLimit),
     },
     { label: "Tracks", value: formatTrackCap(catalog.maxTracks) },
     { label: "Period ends", value: period },
@@ -84,7 +96,7 @@ export default async function UsagesPage() {
     <>
       <ProductPageHeader
         title="Usage"
-        description="Independent generation and edit meters for the current period. Unused usage does not roll over."
+        description="AI song generations, MIDI generations, and AI MIDI edits for the current period. Unused usage does not roll over."
       />
 
       <ProductPanel>
