@@ -1,10 +1,10 @@
-# Melodex Studio v1.1.0 desktop release
+# Melodex Studio v1.1.1 desktop release
 
 This is the production packaging checklist for the public macOS and Windows desktop build. It does **not** claim the installer is fully validated until someone has installed the artifacts **outside this repository** and walked the core flow below.
 
 ## What this release ships
 
-- Version **1.1.0**
+- Version **1.1.1**
 - macOS **Apple Silicon (arm64)** DMG + ZIP
 - Windows **x64** NSIS installer and portable ZIP
 - Bundled `MuseScore_General.sf3`, one-shot samples, impulse responses, synth presets, app icons
@@ -44,8 +44,8 @@ npm run package:mac
 
 Artifacts land in `release/`:
 
-- `Melodex Studio-1.1.0-arm64.dmg`
-- `Melodex Studio-1.1.0-arm64-mac.zip`
+- `Melodex Studio-1.1.1-arm64.dmg`
+- `Melodex Studio-1.1.1-arm64-mac.zip`
 
 Do not claim Intel Mac support from this command.
 
@@ -59,8 +59,8 @@ npm run package:win
 
 Artifacts under `release/`:
 
-- `Melodex Studio Setup 1.1.0.exe` (NSIS)
-- `Melodex Studio-1.1.0-win.zip` (portable)
+- `Melodex Studio Setup 1.1.1.exe` (NSIS)
+- `Melodex Studio-1.1.1-win.zip` (portable)
 
 Cross-packing Windows from macOS uses electron-builder’s cached Wine/NSIS toolchain.
 
@@ -69,7 +69,7 @@ Cross-packing Windows from macOS uses electron-builder’s cached Wine/NSIS tool
 Install the DMG/NSIS **without** the git repo present (copy the artifact to another folder/user account).
 
 1. Launch Melodex Studio.
-2. Confirm the in-app version is **1.1.0**.
+2. Confirm the in-app version is **1.1.1**.
 3. Confirm login against production (`https://www.melodexstudio.com` / `https://api.melodexstudio.com`).
 4. Sign in, submit a create-song prompt, and confirm MIDI appears on the timeline (Cloud AI, not a silent deterministic substitute).
 5. Play back using the bundled SoundFont.
@@ -108,4 +108,4 @@ NSIS signing is then handled by electron-builder. Without it, SmartScreen will w
 
 ## License note (FFmpeg)
 
-v1.1.0 does **not** bundle FFmpeg, so there is no GPL-3 `ffmpeg-static` obligation in the installer. WAV export is encoded in-process. The main process resolves `ffmpeg-static` lazily so omitting that package from the installer does not crash launch.
+v1.1.1 does **not** bundle FFmpeg, so there is no GPL-3 `ffmpeg-static` obligation in the installer. WAV export is encoded in-process. The main process resolves `ffmpeg-static` lazily so omitting that package from the installer does not crash launch.
