@@ -173,6 +173,9 @@ export default function App() {
   const initializeApp = useAppStore((state) => state.initializeApp);
   const isExporting = useAppStore((state) => state.isExporting);
   const isGenerating = useAppStore((state) => state.isGenerating);
+  const aiJob = useAppStore((state) => state.aiJob);
+  const cancelActiveAiJob = useAppStore((state) => state.cancelActiveAiJob);
+  const aiRunning = aiJob?.status === 'running' || aiJob?.status === 'cancelling';
   const isInitializing = useAppStore((state) => state.isInitializing);
   const isLoading = useAppStore((state) => state.isLoading);
   const isSaving = useAppStore((state) => state.isSaving);
@@ -1382,6 +1385,8 @@ export default function App() {
                   generationStage={generationStage}
                   isBusy={isBusy}
                   isGenerating={isGenerating}
+                  aiRunning={aiRunning}
+                  onStop={cancelActiveAiJob}
                   lastAIResponse={lastAIResponse}
                   messages={messages}
                   currentProject={currentProject}
