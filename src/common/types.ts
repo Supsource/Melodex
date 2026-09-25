@@ -836,6 +836,8 @@ export interface GenerateInstrumentRequest {
   useSourceDuration?: boolean;
   /** User asked for a wall-clock length, such as 2 minutes. */
   requestedDurationSec?: number;
+  /** Explicit prompt-bar mode. Absent for older single-instrument requests. */
+  generationMode?: 'midi' | 'wav' | 'instrument_only' | 'instrument_vocals';
 }
 
 export interface GenerateInstrumentAudioMeta {
@@ -863,6 +865,12 @@ export interface GenerateInstrumentResult {
   }>;
   arrangementBars?: number;
   transcriptionChunks?: Array<{ startSec: number; endSec: number }>;
+  transcriptionFidelity?: {
+    timingRequested: 'performance';
+    removedDuringStitch: number;
+    instruments: Array<{ instrument: string; rawNotes: number; stitchedNotes: number }>;
+  };
+  generationMode?: 'midi' | 'wav' | 'instrument_only' | 'instrument_vocals';
 }
 
 export interface IpcResult<T> {
