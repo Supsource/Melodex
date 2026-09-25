@@ -56,7 +56,7 @@ export class RemoteTansenProvider implements TansenProvider {
     private readonly fetchImpl: typeof fetch = fetch,
   ) {}
 
-  async generate(request: ProjectFoundationGenerateRequest): Promise<ProjectFoundationGenerateResult> {
+  async generate(request: ProjectFoundationGenerateRequest, signal?: AbortSignal): Promise<ProjectFoundationGenerateResult> {
     console.log('[ProducerBrain] Tansen provider: remote');
     if (!this.apiUrl) {
       return fail('remote_misconfigured: set MELODEX_TANSEN_API_URL', this.apiKey);
@@ -67,6 +67,12 @@ export class RemoteTansenProvider implements TansenProvider {
 
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), REMOTE_TIMEOUT_MS);
+    const onExternalAbort = () => controller.abort();
+    if (signal?.aborted) {
+      controller.abort();
+    } else {
+      signal?.addEventListener('abort', onExternalAbort, { once: true });
+    }
     try {
       const res = await this.fetchImpl(`${this.apiUrl}/v1/generate`, {
         method: 'POST',
@@ -144,6 +150,9 @@ export class RemoteTansenProvider implements TansenProvider {
       }
       return result;
     } catch (error) {
+      if (signal?.aborted) {
+        throw error instanceof Error ? error : new DOMException('The operation was aborted.', 'AbortError');
+      }
       const aborted = error instanceof Error && error.name === 'AbortError';
       if (aborted) {
         return fail('timeout', this.apiKey, { inferenceMs: REMOTE_TIMEOUT_MS });
@@ -157,6 +166,7 @@ export class RemoteTansenProvider implements TansenProvider {
       );
     } finally {
       clearTimeout(timer);
+      signal?.removeEventListener('abort', onExternalAbort);
     }
   }
 }
