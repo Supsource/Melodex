@@ -5,13 +5,14 @@ import type { MusicProject } from '../../common/types';
 import { isGenerateInstrumentPrompt } from '../../common/generateInstrument';
 import { isGenerateInstrumentGroupPrompt } from '../../common/generateInstrumentGroup';
 import { isFullArrangementPrompt } from '../../common/fullArrangement';
+import { isClearProjectEdit, isNewLyriaGeneration } from '../../common/generationMode';
 import { isExplicitNewSongGenerationPrompt } from '../../services/aiCommandRouter';
 
 export { isBillableAiRoute };
 
 /** Empty-project Copilot/metadata turns must not begin a generation job. */
 export function shouldBillAiTurn(routeKind: string, trackCount: number, prompt: string): boolean {
-  if (isGenerateInstrumentPrompt(prompt) || isGenerateInstrumentGroupPrompt(prompt) || isFullArrangementPrompt(prompt)) {
+  if (!isClearProjectEdit(prompt) && (isNewLyriaGeneration(prompt) || isGenerateInstrumentPrompt(prompt) || isGenerateInstrumentGroupPrompt(prompt) || isFullArrangementPrompt(prompt))) {
     return true;
   }
   if (!isBillableAiRoute(routeKind)) {
@@ -44,7 +45,7 @@ export async function withServerGenerationJob(
   const started = await api.controlPlane.beginGeneration({
     prompt: input.prompt,
     trackTypes: projectTrackTypes(input.project),
-    provider: (isGenerateInstrumentPrompt(input.prompt) || isGenerateInstrumentGroupPrompt(input.prompt) || isFullArrangementPrompt(input.prompt)) ? 'lyria' : 'local',
+    provider: (!isClearProjectEdit(input.prompt) && (isNewLyriaGeneration(input.prompt) || isGenerateInstrumentPrompt(input.prompt) || isGenerateInstrumentGroupPrompt(input.prompt) || isFullArrangementPrompt(input.prompt))) ? 'lyria' : 'local',
     idempotencyKey: input.idempotencyKey
   });
   if (!started.ok) {
