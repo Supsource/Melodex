@@ -322,7 +322,7 @@ function transcriptionFailureDetail(skipReason?: string): string {
     case 'invalid':
       return ' The audio slice was rejected.';
     case 'preflight':
-      return ' The transcription service declined the request.';
+      return ' The transcription service ran out of credits for the rest of the song.';
     case 'cap':
       return ' The section exceeded the transcription limit.';
     default:
