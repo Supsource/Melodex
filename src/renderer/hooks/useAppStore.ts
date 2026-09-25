@@ -44,7 +44,7 @@ import {
   type MusicalPromptAttachment
 } from '@common/musicalContext';
 import { getDesktopApi, hasElectronBridge } from '@/lib/ipc';
-import { ReportedGenerationError, shouldBillAiTurn, withServerGenerationJob } from '@/lib/billableGeneration';
+import { ReportedGenerationError, shouldReserveServerGeneration, withServerGenerationJob } from '@/lib/billableGeneration';
 import {
   buildIsolatedLyriaPrompt,
   GENERATE_INSTRUMENT_SPECS,
@@ -78,10 +78,9 @@ import {
 import {
   buildLyriaRequest,
   DEFAULT_GENERATION_MODE,
-  isClearProjectEdit,
-  isNewLyriaGeneration,
   lyriaAudioTrackName,
   lyriaSuccessMessage,
+  shouldUseLyriaGeneration,
   type GenerationMode
 } from '@common/generationMode';
 import { partialMidiMessage } from '@common/transcriptionChunks';
@@ -176,8 +175,7 @@ function applyEntitlementTrackCap(previous: MusicProject | null, next: MusicProj
 function isEmptyNewSongGeneration(prompt: string, trackCount: number): boolean {
   return trackCount === 0
     && isEmptyProjectCreateSongPrompt(prompt)
-    && !isGenerateInstrumentPrompt(prompt)
-    && !isFullArrangementPrompt(prompt);
+    && !isGenerateInstrumentPrompt(prompt);
 }
 
 function assertEmptyNewSongOutput(prompt: string, before: MusicProject, after: MusicProject): void {
@@ -1824,7 +1822,8 @@ async function executePrompt(
     let preparedLibrary: Awaited<ReturnType<typeof prepareStudioLibrary>> | undefined;
     // Catalog text ("groove", "drums", …) must not be part of the user request.
     // Intent checks treat that appendix as the prompt and skip generate_instrument.
-    if (!isGenerateInstrumentPrompt(prompt) && !isGenerateInstrumentGroupPrompt(prompt) && !isFullArrangementPrompt(prompt)) {
+    const nativeMidi = useAppStore.getState().generationMode === 'midi';
+    if (nativeMidi || (!isGenerateInstrumentPrompt(prompt) && !isGenerateInstrumentGroupPrompt(prompt) && !isFullArrangementPrompt(prompt))) {
       try {
         preparedLibrary = await prepareStudioLibrary(prompt, snapshot);
         if (preparedLibrary.promptBlock) {
@@ -1885,22 +1884,24 @@ async function executePrompt(
     }
 
     const runStudioWork = async () => {
+    const generationMode = useAppStore.getState().generationMode;
     if (
       route.kind === 'delegate_llm' &&
-      !isClearProjectEdit(prompt) &&
-      isNewLyriaGeneration(prompt)
+      shouldUseLyriaGeneration(prompt, generationMode)
     ) {
       await commitSelectedLyriaGeneration({
         prompt,
         snapshot,
-        generationMode: useAppStore.getState().generationMode
+        generationMode
       });
       return;
     }
-    const arrangementPlan = planFullArrangement(prompt, snapshot);
-    if (arrangementPlan) {
-      await commitFullArrangement({ prompt, snapshot, plan: arrangementPlan });
-      return;
+    if (generationMode !== 'midi') {
+      const arrangementPlan = planFullArrangement(prompt, snapshot);
+      if (arrangementPlan) {
+        await commitFullArrangement({ prompt, snapshot, plan: arrangementPlan });
+        return;
+      }
     }
     if (route.kind !== 'delegate_llm') {
       useTimelineStore.getState().beginAiHighlight();
@@ -2185,7 +2186,7 @@ async function executePrompt(
     }
 
     const generateInstrumentAction = validated.actions.find((action) => action.type === 'generate_instrument');
-    if (generateInstrumentAction) {
+    if (generateInstrumentAction && useAppStore.getState().generationMode !== 'midi') {
       await commitGenerateInstrumentAction({
         prompt,
         snapshot: liveProject,
@@ -2391,13 +2392,14 @@ async function executePrompt(
     });
     };
 
-    if (shouldBillAiTurn(route.kind, snapshot.tracks.length, prompt)) {
+    if (shouldReserveServerGeneration(route.kind, snapshot.tracks.length, prompt, useAppStore.getState().generationMode)) {
       const userMessage = nextMessages[nextMessages.length - 1];
       await withServerGenerationJob(
         {
           prompt,
           project: snapshot,
-          idempotencyKey: `ai-turn:${userMessage?.id ?? crypto.randomUUID()}`
+          idempotencyKey: `ai-turn:${userMessage?.id ?? crypto.randomUUID()}`,
+          generationMode: useAppStore.getState().generationMode
         },
         runStudioWork
       );
