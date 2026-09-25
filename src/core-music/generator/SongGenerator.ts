@@ -28,6 +28,7 @@ import { LAUNCH_GENERATION_BASELINE } from '../../services/launchGenerationBasel
 import { createGenToken } from '../prng';
 import { prefersSustainedHarmony } from '../taste/genreFamily';
 import { resolveRoleNotes } from '../composer/resolveRoleNotes';
+import { throwIfAborted } from '../../services/aiJob';
 
 export interface GenerateOptions {
   tempo: number;
@@ -36,6 +37,7 @@ export interface GenerateOptions {
   mood: string;
   seed?: number | undefined;
   durationBars?: number | undefined;
+  signal?: AbortSignal;
 }
 
 function humanizeRoleNotes(
@@ -401,6 +403,7 @@ function collectTransitions(
 // ---------------------------------------------------------------------------
 
 export function generateSong(options: GenerateOptions): GenSong {
+  throwIfAborted(options.signal);
   const token = createGenToken(options.seed?.toString());
 
   // Phase 1: Planning Stage — Create SongDNA master blueprint
@@ -437,6 +440,7 @@ export function generateSong(options: GenerateOptions): GenSong {
   const sectionClips = new Map<string, Map<string, GenNote[]>>();
 
   for (const section of intent.sections) {
+    throwIfAborted(options.signal);
     const energy = section.energy;
     const harmonicPlan = harmonicPlans.find(p => p.sectionId === section.id);
     if (!harmonicPlan) continue;
@@ -549,7 +553,8 @@ export function generateSong(options: GenerateOptions): GenSong {
 // Generate from existing intent (for edit workflows)
 // ---------------------------------------------------------------------------
 
-export function generateSongFromIntent(intent: SongIntent): GenSong {
+export function generateSongFromIntent(intent: SongIntent, signal?: AbortSignal): GenSong {
+  throwIfAborted(signal);
   ensureCompositionBrains(intent);
   const token = createGenToken(intent.seed.toString());
   const harmonicPlans = buildFullSongHarmonicPlan(intent, token);
@@ -559,6 +564,7 @@ export function generateSongFromIntent(intent: SongIntent): GenSong {
   const sectionClips = new Map<string, Map<string, GenNote[]>>();
 
   for (const section of intent.sections) {
+    throwIfAborted(signal);
     const energy = section.energy;
     const harmonicPlan = harmonicPlans.find(p => p.sectionId === section.id);
     if (!harmonicPlan) continue;
