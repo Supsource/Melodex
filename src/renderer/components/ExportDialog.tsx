@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Check, CircleAlert, Copy, Download, FileAudio, FolderOpen, Loader2, X } from 'lucide-react';
 
 import { getAudibleTracks } from '@common/audioRender';
+import { trackHasExportableMixContent } from '@common/playback';
 import { getTrackClips } from '@common/tracks';
 import { resolveClipNotes } from '@common/patterns';
 import type {
@@ -85,19 +86,18 @@ function isMixFile(filePath: string): boolean {
   return /(?:^|[_-])mix\.[^.]+$/i.test(fileNameOf(filePath));
 }
 
-/** True if the track has MIDI notes the P0 exporter will actually render. */
-function hasExportableContent(track: Track, project: MusicProject): boolean {
+function hasMidiNotes(track: Track, project: MusicProject): boolean {
   return getTrackClips(track).some(
-    (clip) => clip.kind !== 'audio' && resolveClipNotes(clip, project).length > 0
+    (clip) => !clip.muted && clip.kind !== 'audio' && resolveClipNotes(clip, project).length > 0
   );
 }
 
 function exportableTracks(project: MusicProject): Track[] {
-  return getAudibleTracks(project).filter((track) => hasExportableContent(track, project));
+  return getAudibleTracks(project).filter((track) => trackHasExportableMixContent(track, project));
 }
 
 function midiExportableTracks(project: MusicProject): Track[] {
-  return getAudibleTracks(project).filter((track) => hasExportableContent(track, project));
+  return getAudibleTracks(project).filter((track) => hasMidiNotes(track, project));
 }
 
 function mapStemFmt(ui: AudioCodecUi): ExportStemFormat {
