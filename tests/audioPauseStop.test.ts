@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { createFallbackSynthForTests, instrumentManager } from '../src/audio/engine/instrumentManager';
-import { createSampledSynthForTests } from '../src/audio/engine/sampledInstrumentEngine';
+import { createSampledSynthForTests, sampledPalettePlaysMonophonic } from '../src/audio/engine/sampledInstrumentEngine';
 import { soundfontEngine } from '../src/audio/engine/soundfontEngine';
 import {
   rampTrackVoiceGainsToSilence,
@@ -158,6 +158,25 @@ describe('pause/stop voice cleanup', () => {
     expect(synth.activeVoiceCount()).toBe(0);
     synth.noteOn(36, 0.9, 0);
     expect(synth.activeVoiceCount()).toBe(1);
+  });
+
+  it('chokes the previous electric-bass sample when the next note starts', () => {
+    const { ctx, sources } = fakeContext();
+    const buffer = (ctx as unknown as AudioContext).createBuffer(1, 8, 44100);
+    const bass = createSampledSynthForTests(ctx, buffer, { mono: true });
+    bass.noteOn(40, 100, 0);
+    bass.noteOn(43, 100, 0.12);
+    expect(bass.activeVoiceCount()).toBe(1);
+    expect(sources[0]?.stopped).toBe(true);
+    expect(sources[1]?.stopped).toBe(false);
+    expect(sampledPalettePlaysMonophonic('bass_round')).toBe(true);
+    expect(sampledPalettePlaysMonophonic('guitar_electric')).toBe(false);
+    expect(sampledPalettePlaysMonophonic('piano_grand_studio')).toBe(false);
+
+    const guitar = createSampledSynthForTests(ctx, buffer);
+    guitar.noteOn(64, 100, 0);
+    guitar.noteOn(67, 100, 0.12);
+    expect(guitar.activeVoiceCount()).toBe(2);
   });
 
   it('stops sampled looping sources on stopAll', () => {
