@@ -5,12 +5,14 @@ import { parseMusicalDragPayload, promptAttachmentFromDrag } from '@common/music
 import { MusicalAttachmentChip } from '@/components/copilot/MusicalAttachmentChip';
 import { useAppStore } from '@/hooks/useAppStore';
 import { useMusicalDragStore } from '@/hooks/useMusicalDragStore';
+import { latestArrangementSourcePath, playArrangementMidi, playArrangementSource } from '@/lib/referencePreview';
+import { GENERATION_MODES, GENERATION_MODE_LABELS } from '@common/generationMode';
 
 const HEIGHT_STORAGE_KEY = 'melodex-studio.copilot.composer-height.v1';
 const HEIGHT_MIN = 72;
 const HEIGHT_MAX = 320;
 const HEIGHT_DEFAULT = 96;
-const PLACEHOLDER = 'Plan, produce @ for context';
+const PLACEHOLDER = 'Describe what you want to make...';
 
 function persist(key: string, value: string): void {
   try {
@@ -75,6 +77,9 @@ export function CopilotComposer({
     const next = Math.min(composerHeight - 48, Math.max(fieldMin, el.scrollHeight));
     el.style.height = `${next}px`;
   }, [draft, composerHeight]);
+  const sourcePath = useAppStore((state) => latestArrangementSourcePath(state.currentProject));
+  const generationMode = useAppStore((state) => state.generationMode);
+  const setGenerationMode = useAppStore((state) => state.setGenerationMode);
 
   return (
     <div className="px-3 pb-3 pt-0">
@@ -180,6 +185,42 @@ export function CopilotComposer({
           style={{ minHeight: Math.max(32, composerHeight - 52) }}
         />
 
+        <div className="mt-1.5 flex flex-wrap gap-1">
+          {GENERATION_MODES.map((mode) => {
+            const selected = generationMode === mode;
+            return (
+              <button
+                key={mode}
+                type="button"
+                aria-pressed={selected}
+                className={`px-2 py-1 text-[11px] ${
+                  selected ? 'bg-white text-black' : 'text-white/55 hover:text-white/85'
+                }`}
+                onClick={() => setGenerationMode(mode)}
+              >
+                {GENERATION_MODE_LABELS[mode]}
+              </button>
+            );
+          })}
+        </div>
+        {sourcePath ? (
+          <div className="mt-1.5 flex h-7 items-center gap-3">
+            <button
+              type="button"
+              className="text-[11px] text-white/55 hover:text-white/85"
+              onClick={() => void playArrangementSource(sourcePath)}
+            >
+              Play source
+            </button>
+            <button
+              type="button"
+              className="text-[11px] text-white/55 hover:text-white/85"
+              onClick={() => void playArrangementMidi()}
+            >
+              Play MIDI
+            </button>
+          </div>
+        ) : null}
         <div className="mt-1.5 flex h-7 items-center justify-end">
           <button
             type="button"
