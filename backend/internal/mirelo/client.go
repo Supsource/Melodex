@@ -24,12 +24,13 @@ type Client struct {
 }
 
 type TranscribeInput struct {
-	Audio          []byte
-	ContentType    string
-	DurationMS     int
-	BPM            float64
-	InstrumentHint string
-	AllParts       bool
+	Audio             []byte
+	ContentType       string
+	DurationMS        int
+	BPM               float64
+	InstrumentHint    string
+	AllParts          bool
+	PerformanceTiming bool
 }
 
 type Result struct {
@@ -335,12 +336,16 @@ func (c *Client) createJob(ctx context.Context, assetID string, input Transcribe
 			"type":     sourceTypeAsset,
 			"asset_id": assetID,
 		},
-		"timing": timingQuantized,
 	}
-	if input.BPM >= 30 && input.BPM <= 300 {
-		payload["tempo"] = map[string]any{
-			"mode": tempoModeFixed,
-			"bpm":  input.BPM,
+	if input.PerformanceTiming {
+		payload["timing"] = timingPerformance
+	} else {
+		payload["timing"] = timingQuantized
+		if input.BPM >= 30 && input.BPM <= 300 {
+			payload["tempo"] = map[string]any{
+				"mode": tempoModeFixed,
+				"bpm":  input.BPM,
+			}
 		}
 	}
 	if instruments := requestInstrumentsForHint(input.InstrumentHint); len(instruments) > 0 {
