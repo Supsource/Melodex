@@ -281,7 +281,7 @@ describe('MIDI chunk recovery', () => {
       transcribeStem: vi.fn()
     };
     const service = new InstrumentGenerationService(() => undefined, transcriber);
-    const midi = await service.generate({
+    await expect(service.generate({
       prompt: 'generate a chill lofi beat',
       isolatedPrompt: buildLyriaRequest('generate a chill lofi beat', 'midi').lyriaPrompt,
       instrument: 'piano',
@@ -293,11 +293,9 @@ describe('MIDI chunk recovery', () => {
       generationMode: 'midi',
       mode: 'arrangement',
       useSourceDuration: true
-    });
-    expect(generateLyria).toHaveBeenCalledTimes(1);
-    expect(transcriber.transcribeArrangement).toHaveBeenCalledTimes(1);
-    expect(midi.transcriptionGaps).toEqual([{ startSec: 174, endSec: 179.2, skipReason: 'empty' }]);
-    expect(midi.arrangementParts?.[0]?.notes).toHaveLength(1);
+    })).rejects.toThrow(/native Melodex/);
+    expect(generateLyria).not.toHaveBeenCalled();
+    expect(transcriber.transcribeArrangement).not.toHaveBeenCalled();
 
     for (const mode of ['wav', 'instrument_only', 'instrument_vocals'] as const) {
       generateLyria.mockClear();
@@ -315,7 +313,7 @@ describe('MIDI chunk recovery', () => {
         useSourceDuration: true
       });
       expect(generateLyria).toHaveBeenCalledTimes(1);
-      expect(transcriber.transcribeArrangement).toHaveBeenCalledTimes(1);
+      expect(transcriber.transcribeArrangement).not.toHaveBeenCalled();
       expect(audio.notes).toEqual([]);
       expect(audio.arrangementParts).toBeUndefined();
       expect(audio.generationMode).toBe(mode);
