@@ -51,9 +51,9 @@ const solutions: Record<string, Solution> = {
         features:
           "Describe the track, get drums, bass, chords, and structure, then edit notes, mixer, and FX yourself. Piano roll and drum grid included.",
         pricing:
-          "Hobby, Creator, or Label. The writing engine is included on every plan, no higher SKU needed to arrange a song.",
+          "Hobby, Creator, or Producer. The writing engine is included on every plan, no higher SKU needed to arrange a song.",
         support:
-          "Ask the copilot inside the session. Docs plus human help on Creator and Label.",
+          "Ask the copilot inside the session. Docs plus human help on Creator and Producer.",
       },
     },
   },
@@ -85,7 +85,7 @@ const solutions: Record<string, Solution> = {
         pricing:
           "Pay for the writing and editing, not new hardware. The composition engine is on every plan.",
         support:
-          "Ask the copilot in the session. Human help on Creator and Label.",
+          "Ask the copilot in the session. Human help on Creator and Producer.",
       },
     },
   },
@@ -150,7 +150,7 @@ const solutions: Record<string, Solution> = {
         pricing:
           "Simple Creator pricing for people making records. No hardware or certification needed to hear an idea.",
         support:
-          "The copilot answers first inside the session. Human help on Creator and Label.",
+          "The copilot answers first inside the session. Human help on Creator and Producer.",
       },
     },
   },
