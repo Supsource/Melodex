@@ -162,6 +162,69 @@ describe('AIRouter client retries', () => {
     expect(fetchImpl).toHaveBeenCalledTimes(2);
   });
 
+  it('aborts the provider request without retrying or wrapping it as a failure', async () => {
+    const fetchImpl = vi.fn(async () => {
+      throw new DOMException('The operation was aborted.', 'AbortError');
+    });
+    const sleep = vi.fn(async () => undefined);
+    const client = createAirouterClient({
+      fetchImpl,
+      sleep,
+      getKey: () => 'sk-air-v1-test',
+      getBaseUrl: () => AIROUTER_DEFAULT_BASE_URL,
+      log: () => undefined
+    });
+
+    await expect(
+      client.complete({
+        provider: 'anthropic',
+        model: 'anthropic/claude-sonnet-4',
+        maxTokens: 128,
+        messages: [{ role: 'user', content: 'hi' }],
+        signal: AbortSignal.abort()
+      })
+    ).rejects.toMatchObject({ name: 'AbortError' });
+
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(sleep).not.toHaveBeenCalled();
+  });
+
+  it('does not retry when the in-flight provider request is aborted', async () => {
+    const fetchImpl = vi.fn(async () => {
+      throw new DOMException('The operation was aborted.', 'AbortError');
+    });
+    const sleep = vi.fn(async () => undefined);
+    const client = createAirouterClient({
+      fetchImpl,
+      sleep,
+      getKey: () => 'sk-air-v1-test',
+      getBaseUrl: () => AIROUTER_DEFAULT_BASE_URL,
+      log: () => undefined
+    });
+    const controller = new AbortController();
+    await expect(
+      client.complete({
+        provider: 'anthropic',
+        model: 'anthropic/claude-sonnet-4',
+        maxTokens: 128,
+        messages: [{ role: 'user', content: 'hi' }],
+        signal: controller.signal
+      })
+    ).rejects.toMatchObject({ name: 'AbortError' });
+    await expect(
+      client.complete({
+        provider: 'anthropic',
+        model: 'anthropic/claude-sonnet-4',
+        maxTokens: 128,
+        messages: [{ role: 'user', content: 'hi' }],
+        signal: controller.signal
+      })
+    ).rejects.not.toBeInstanceOf(AirouterRequestError);
+
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect(sleep).not.toHaveBeenCalled();
+  });
+
   it('retries once without json_object after a response_format 400', async () => {
     const fetchImpl = vi.fn()
       .mockResolvedValueOnce(errorResponse(400, 'response_format json_object is not supported'))
