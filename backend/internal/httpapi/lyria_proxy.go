@@ -13,7 +13,8 @@ import (
 const instrumentGenerateBodyLimit = 1 << 20
 
 type instrumentGenerateRequest struct {
-	Prompt string `json:"prompt"`
+	Prompt         string `json:"prompt"`
+	GenerationMode string `json:"generationMode"`
 }
 
 func (s *Server) handleInstrumentGenerate(w http.ResponseWriter, r *http.Request) {
@@ -42,13 +43,24 @@ func (s *Server) handleInstrumentGenerate(w http.ResponseWriter, r *http.Request
 		writeError(w, r, http.StatusBadRequest, "prompt is required")
 		return
 	}
+	generationMode := strings.TrimSpace(body.GenerationMode)
+	switch generationMode {
+	case "", "midi", "wav", "instrument_only", "instrument_vocals":
+	default:
+		writeError(w, r, http.StatusBadRequest, "invalid generation mode")
+		return
+	}
 
 	model := s.cfg.OpenRouterLyriaModel
 	if strings.TrimSpace(model) == "" {
 		model = lyria.DefaultModel
 	}
 	requestID := RequestIDFromContext(r.Context())
-	s.log.Info("lyria_request_started", "request_id", requestID, "model", model)
+	s.log.Info("lyria_request_started",
+		"request_id", requestID,
+		"model", model,
+		"generation_mode", generationMode,
+	)
 
 	provider := lyria.NewOpenRouterLyriaProvider(
 		s.cfg.OpenRouterBaseURL,
