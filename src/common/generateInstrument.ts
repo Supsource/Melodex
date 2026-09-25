@@ -1,6 +1,7 @@
 import { applyTrackInstrumentSelection, defaultInstrumentForTrackType } from './audio';
 import type { InstrumentId } from '../audio/instruments/instrumentRegistry';
 import { barsToTicks, syncClipFields } from './clips';
+import { PPQ } from './types';
 import { secondsToTicks } from './midiRecord';
 import { findSectionAtBar, findSectionById, getProjectLength } from './project';
 import { TRACK_COLORS } from './trackColors';
@@ -927,6 +928,41 @@ export interface FullArrangementMidiPart {
   notes: MidiNoteEvent[];
 }
 
+/**
+ * Arrangement notes are ticks from the generated section start. The clip should
+ * cover only the sounding notes; ticks are rebased so timeline positions stay put.
+ */
+export function tightArrangementClipBounds(
+  notes: readonly MidiNoteEvent[],
+  arrangementStartBar: number,
+  beatsPerBar: number
+): { startBar: number; length: number; notes: MidiNoteEvent[] } | null {
+  const playable = notes.filter((note) => (
+    Number.isFinite(note.startTick)
+    && Number.isFinite(note.durationTicks)
+    && note.durationTicks > 0
+  ));
+  if (playable.length === 0) {
+    return null;
+  }
+  const ticksPerBar = Math.max(1, beatsPerBar) * PPQ;
+  let minStart = playable[0]!.startTick;
+  let maxEnd = playable[0]!.startTick + playable[0]!.durationTicks;
+  for (const note of playable) {
+    minStart = Math.min(minStart, note.startTick);
+    maxEnd = Math.max(maxEnd, note.startTick + note.durationTicks);
+  }
+  const spanTicks = Math.max(1, maxEnd - minStart);
+  return {
+    startBar: arrangementStartBar + minStart / ticksPerBar,
+    length: spanTicks / ticksPerBar,
+    notes: playable.map((note) => ({
+      ...note,
+      startTick: note.startTick - minStart
+    }))
+  };
+}
+
 export function insertFullArrangementMidi(
   project: MusicProject,
   input: {
@@ -946,8 +982,12 @@ export function insertFullArrangementMidi(
     transcriptionChunks?: Array<{ startSec: number; endSec: number }>;
   }
 ): { project: MusicProject; committed: boolean; trackIds: string[]; clipIds: string[] } {
-  const parts = input.parts.filter((part) => part.notes.length > 0);
-  if (parts.length === 0) {
+  const beatsPerBar = beatsPerBarFromTimeSignature(project.timeSignature);
+  const placed = input.parts.flatMap((part) => {
+    const bounds = tightArrangementClipBounds(part.notes, input.startBar, beatsPerBar);
+    return bounds ? [{ part, bounds }] : [];
+  });
+  if (placed.length === 0) {
     return { project, committed: false, trackIds: [], clipIds: [] };
   }
 
@@ -955,25 +995,25 @@ export function insertFullArrangementMidi(
   const trackIds: string[] = [];
   const clipIds: string[] = [];
   const recorded: Array<Record<string, JsonValue>> = [];
-  parts.forEach((part, index) => {
+  placed.forEach(({ part, bounds }, index) => {
     next = projectHasTimelineClips(next)
       ? ensureProjectSpan(next, input.startBar, input.bars)
       : boundEmptyProjectToGeneratedSection(next, input.startBar, input.bars);
     if (index === 0 && input.applyProjectBpmKey) {
       next = { ...next, bpm: input.bpm, key: input.key };
     }
-    const section = sectionForBar(next, input.startBar);
+    const section = sectionForBar(next, bounds.startBar);
     const midiTrack = createInstrumentTrack(next, part.trackType, part.displayName, false, part.instrumentId);
     const midiClip = syncClipFields({
       id: crypto.randomUUID(),
       trackId: midiTrack.id,
       sectionId: section.id,
       section: section.type,
-      startBar: input.startBar,
-      length: input.bars,
+      startBar: bounds.startBar,
+      length: bounds.length,
       pattern: 'lyria-midi',
       name: part.displayName,
-      notes: part.notes,
+      notes: bounds.notes,
       kind: 'midi' as const,
       muted: false,
       generationGroupId: input.generationGroupId,
