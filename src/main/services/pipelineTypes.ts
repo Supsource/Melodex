@@ -33,6 +33,8 @@ export interface PythonSeparationResult {
   bass: string;
   vocals: string;
   other: string;
+  piano?: string;
+  guitar?: string;
 }
 
 export interface Stem {
