@@ -90,32 +90,80 @@ function normalizeInstrument(label: string): string {
   return label.trim().toLowerCase().replace(/-/g, '_');
 }
 
-function dedupeBoundaryNotes(notes: ChunkNote[], toleranceSec: number): ChunkNote[] {
-  const sorted = [...notes].sort((left, right) => left.start - right.start || left.pitch - right.pitch);
+export interface StitchInstrumentStats {
+  instrument: string;
+  rawNotes: number;
+  stitchedNotes: number;
+}
+
+export interface StitchedArrangement {
+  parts: ChunkInstrumentPart[];
+  removedNotes: number;
+  instruments: StitchInstrumentStats[];
+}
+
+function overlapRegions(
+  chunks: ReadonlyArray<{ startSec: number; endSec: number }>
+): Array<{ start: number; end: number }> {
+  const sorted = [...chunks].sort((left, right) => left.startSec - right.startSec || left.endSec - right.endSec);
+  const regions: Array<{ start: number; end: number }> = [];
+  for (let index = 0; index < sorted.length - 1; index += 1) {
+    const current = sorted[index]!;
+    const next = sorted[index + 1]!;
+    if (next.startSec < current.endSec) {
+      regions.push({ start: next.startSec, end: current.endSec });
+    }
+  }
+  return regions;
+}
+
+function startsInOverlap(
+  start: number,
+  regions: ReadonlyArray<{ start: number; end: number }>,
+  toleranceSec: number
+): boolean {
+  return regions.some((region) => start >= region.start - toleranceSec && start <= region.end + toleranceSec);
+}
+
+function dedupeOverlapNotes(
+  notes: ChunkNote[],
+  regions: ReadonlyArray<{ start: number; end: number }>,
+  toleranceSec: number
+): ChunkNote[] {
   const kept: ChunkNote[] = [];
-  for (const note of sorted) {
+  const boundary: ChunkNote[] = [];
+  for (const note of notes) {
     if (!(note.end > note.start)) {
       continue;
     }
-    const match = kept.findIndex((existing) => (
+    if (startsInOverlap(note.start, regions, toleranceSec)) {
+      boundary.push(note);
+      continue;
+    }
+    kept.push(note);
+  }
+  const deduped: ChunkNote[] = [];
+  for (const note of boundary.sort((left, right) => left.start - right.start || left.pitch - right.pitch)) {
+    const match = deduped.findIndex((existing) => (
       existing.pitch === note.pitch && Math.abs(existing.start - note.start) <= toleranceSec
     ));
     if (match < 0) {
-      kept.push(note);
+      deduped.push(note);
       continue;
     }
-    const existing = kept[match]!;
+    const existing = deduped[match]!;
     if (note.end - note.start > existing.end - existing.start) {
-      kept[match] = note;
+      deduped[match] = note;
     }
   }
-  return kept.sort((left, right) => left.start - right.start || left.pitch - right.pitch);
+  return [...kept, ...deduped].sort((left, right) => left.start - right.start || left.pitch - right.pitch);
 }
 
 export function stitchArrangementChunks(
-  chunks: ReadonlyArray<{ startSec: number; parts: readonly ChunkInstrumentPart[] }>,
+  chunks: ReadonlyArray<{ startSec: number; endSec: number; parts: readonly ChunkInstrumentPart[] }>,
   toleranceSec = 0.12
-): ChunkInstrumentPart[] {
+): StitchedArrangement {
+  const regions = overlapRegions(chunks);
   const grouped = new Map<string, ChunkNote[]>();
   for (const chunk of chunks) {
     for (const part of chunk.parts) {
@@ -135,12 +183,25 @@ export function stitchArrangementChunks(
       grouped.set(instrument, list);
     }
   }
-  return [...grouped.entries()]
+  const instruments: StitchInstrumentStats[] = [];
+  const parts = [...grouped.entries()]
     .sort(([left], [right]) => left.localeCompare(right))
-    .map(([instrument, notes]) => ({
-      instrument,
-      notes: dedupeBoundaryNotes(notes, toleranceSec)
-    }));
+    .map(([instrument, notes]) => {
+      const stitched = dedupeOverlapNotes(notes, regions, toleranceSec);
+      instruments.push({
+        instrument,
+        rawNotes: notes.length,
+        stitchedNotes: stitched.length
+      });
+      return { instrument, notes: stitched };
+    });
+  const rawNotes = instruments.reduce((sum, instrument) => sum + instrument.rawNotes, 0);
+  const stitchedNotes = instruments.reduce((sum, instrument) => sum + instrument.stitchedNotes, 0);
+  return {
+    parts,
+    removedNotes: rawNotes - stitchedNotes,
+    instruments
+  };
 }
 
 export async function transcribeChunksWithRetry<T>(
