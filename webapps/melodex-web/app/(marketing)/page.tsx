@@ -19,6 +19,7 @@ import {
   productFeatures,
   siteUrl,
 } from "@/lib/seo";
+import { primaryNav } from "@/lib/site-nav";
 
 export default function Home() {
   const changelog = getChangelogEntries().slice(0, 4);
@@ -81,12 +82,29 @@ export default function Home() {
     publisher: {
       "@id": `${siteUrl}/#organization`,
     },
+    hasPart: primaryNav.map((item) => ({
+      "@type": "WebPage",
+      name: item.name,
+      url: absoluteUrl(item.href),
+    })),
+  };
+  const navigationSchema = {
+    "@context": "https://schema.org",
+    "@type": "ItemList",
+    name: "Melodex Studio",
+    itemListElement: primaryNav.map((item, index) => ({
+      "@type": "ListItem",
+      position: index + 1,
+      name: item.name,
+      url: absoluteUrl(item.href),
+    })),
   };
 
   return (
     <>
       <JsonLd data={organizationSchema} />
       <JsonLd data={websiteSchema} />
+      <JsonLd data={navigationSchema} />
       <JsonLd data={productSchema} />
       <JsonLd data={faqSchema} />
       <main className="flex-1 bg-mdx-canvas">
