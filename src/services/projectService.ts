@@ -12,7 +12,7 @@ import { defaultAuxBuses } from '../common/mixerSends';
 import { ensureProjectArrangement } from '../common/project';
 import { cleanupProjectTracks, getTrackClips, syncTrackClips } from '../common/tracks';
 import { coreStyleFor } from '../musicEngine/generationVariation';
-import { normalizeProjectVersion, isLegacyProject } from '../lib/normalizeProjectVersion';
+import { isReadableProjectVersion, normalizeProjectVersion } from '../lib/normalizeProjectVersion';
 import {
   PROJECT_VERSION,
   type Clip,
@@ -1022,8 +1022,8 @@ export async function loadProject(filePath: string): Promise<MusicProject> {
 
   const version = assertString(coreRaw.version, 'version');
 
-  if (version !== PROJECT_VERSION && !isLegacyProject({ version } as MusicProject)) {
-    throw new Error(`Unsupported project version "${version}". Expected "${PROJECT_VERSION}".`);
+  if (!isReadableProjectVersion(version)) {
+    throw new Error(`Unsupported project version "${version}". Expected "${PROJECT_VERSION}" or an older project.`);
   }
 
   const project = coreRaw as unknown as MusicProject;

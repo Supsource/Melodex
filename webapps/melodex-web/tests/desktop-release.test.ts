@@ -19,31 +19,31 @@ describe("desktop release catalog", () => {
     process.env.MELODEX_CONTENT_BASE_URL = "https://cdn.example.com";
     const release = getDesktopRelease();
 
-    expect(CURRENT_DESKTOP_VERSION).toBe("1.1.0");
-    expect(release.version).toBe("1.1.0");
+    expect(CURRENT_DESKTOP_VERSION).toBe("1.1.1");
+    expect(release.version).toBe("1.1.1");
     expect(release.macArm64).toBe(true);
     expect(release.macIntel).toBe(false);
     expect(release.winX64).toBe(true);
     expect(release.linux).toBe(false);
 
     expect(release.artifacts.macArm64Dmg.url).toBe(
-      "https://cdn.example.com/desktop/v1.1.0/Melodex-Studio-1.1.0-arm64.dmg"
+      "https://cdn.example.com/desktop/v1.1.1/Melodex-Studio-1.1.1-arm64.dmg"
     );
     expect(release.artifacts.macArm64Zip.url).toBe(
-      "https://cdn.example.com/desktop/v1.1.0/Melodex-Studio-1.1.0-arm64-mac.zip"
+      "https://cdn.example.com/desktop/v1.1.1/Melodex-Studio-1.1.1-arm64-mac.zip"
     );
     expect(release.artifacts.winX64Nsis.url).toBe(
-      "https://cdn.example.com/desktop/v1.1.0/Melodex-Studio-Setup-1.1.0.exe"
+      "https://cdn.example.com/desktop/v1.1.1/Melodex-Studio-Setup-1.1.1.exe"
     );
     expect(release.checksumsUrl).toBe(
-      "https://cdn.example.com/desktop/v1.1.0/SHA256SUMS"
+      "https://cdn.example.com/desktop/v1.1.1/SHA256SUMS"
     );
-    expect(release.artifacts.macArm64Dmg.byteSize).toBe(214090381);
+    expect(release.artifacts.macArm64Dmg.byteSize).toBe(214476611);
     expect(release.artifacts.macArm64Dmg.sha256).toBe(
-      "70483676f18ddaf0b3242671a63097fb4dc9283257a1920fe5450a9ad564e0f3"
+      "73c339de5082026bf35b48cc9ee69447a1de0524f7ac9354678c80c7d3693ff7"
     );
-    expect(release.artifacts.macArm64Zip.byteSize).toBe(208399308);
-    expect(release.artifacts.winX64Nsis.byteSize).toBe(191734518);
+    expect(release.artifacts.macArm64Zip.byteSize).toBe(208770209);
+    expect(release.artifacts.winX64Nsis.byteSize).toBe(192113354);
   });
 
   it("does not give Intel Mac or Linux an installer href", () => {
@@ -59,16 +59,16 @@ describe("desktop release catalog", () => {
 
   it("strips trailing slashes from the content origin", () => {
     expect(
-      desktopObjectUrl("Melodex-Studio-1.1.0-arm64.dmg", {
+      desktopObjectUrl("Melodex-Studio-1.1.1-arm64.dmg", {
         MELODEX_CONTENT_BASE_URL: "https://cdn.example.com/",
       })
-    ).toBe("https://cdn.example.com/desktop/v1.1.0/Melodex-Studio-1.1.0-arm64.dmg");
+    ).toBe("https://cdn.example.com/desktop/v1.1.1/Melodex-Studio-1.1.1-arm64.dmg");
   });
 
   it("formats installer sizes in MB", () => {
-    expect(formatDesktopBytes(214090381)).toBe("204.17 MB");
-    expect(formatDesktopBytes(208399308)).toBe("198.75 MB");
-    expect(formatDesktopBytes(191734518)).toBe("182.85 MB");
+    expect(formatDesktopBytes(214476611)).toBe("204.54 MB");
+    expect(formatDesktopBytes(208770209)).toBe("199.10 MB");
+    expect(formatDesktopBytes(192113354)).toBe("183.21 MB");
   });
 });
 

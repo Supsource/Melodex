@@ -70,3 +70,5 @@ pnpm-debug.log*
 /assets/soundfonts/FluidR3_GM.sf3
 /assets/soundfonts/GeneralUserGS.sf2
 /assets/soundfonts/GeneralUserGS.sf3
+.vercel
+.env*

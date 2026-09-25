@@ -1,0 +1,12 @@
+.next
+node_modules
+release
+training
+dist
+outputs
+.git
+*.safetensors
+*.pt
+*.wav
+*.mp3
+*.flac

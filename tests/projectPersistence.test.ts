@@ -1,8 +1,9 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
+import JSZip from 'jszip';
 import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('electron', () => ({
@@ -14,6 +15,7 @@ vi.mock('electron', () => ({
 import type { ProjectMeta } from '../src/common/types';
 import { resolveRecentProjectPath, RecentProjectOpenError } from '../src/main/recentProjects';
 import {
+  PROJECT_JSON,
   createAndSaveNewProject,
   createDefaultTrack,
   createNewProject,
@@ -63,6 +65,26 @@ describe('project persistence', () => {
 
   it('rejects an empty project name', async () => {
     await expect(createAndSaveNewProject('/tmp/.musicproj')).rejects.toThrow(/name cannot be empty/i);
+  });
+
+  it('opens a project saved by an older app version', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'melodex-old-'));
+    try {
+      const outPath = join(dir, 'Older.musicproj');
+      await createAndSaveNewProject(outPath, { bpm: 100, key: 'C Major' });
+      const archive = await JSZip.loadAsync(await readFile(outPath));
+      const raw = JSON.parse(await archive.file(PROJECT_JSON)!.async('string')) as { version: string };
+      raw.version = '1.0.4';
+      archive.file(PROJECT_JSON, JSON.stringify(raw));
+      await writeFile(outPath, await archive.generateAsync({ type: 'nodebuffer' }));
+
+      const loaded = await loadProject(outPath);
+      expect(loaded.name).toBe('Older');
+      expect(loaded.bpm).toBe(100);
+      expect(loaded.version).toBe('1.1.1');
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 
   it('loadProject fails on a missing file instead of returning an empty project', async () => {
