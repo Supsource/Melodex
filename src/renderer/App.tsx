@@ -31,6 +31,7 @@ import { DrumMachinePanel } from '@/components/DrumMachinePanel';
 import { SettingsScreen } from '@/components/settings/SettingsScreen';
 import { STUDIO_LAYOUT_RESET_EVENT } from '@/components/settings/pages/AppearanceSettingsPage';
 import { ToastHost } from '@/components/ToastHost';
+import { UpdateBanner } from '@/components/UpdateBanner';
 import { useAppStore } from '@/hooks/useAppStore';
 import { useTimelineStore } from '@/hooks/useTimelineStore';
 import { useToastStore } from '@/hooks/useToastStore';
@@ -1075,6 +1076,7 @@ export default function App() {
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-background text-foreground">
       <ToastHost />
+      <UpdateBanner />
       <ConnectedTransportBar
         project={currentProject}
         canPlay={canPlayProject}
