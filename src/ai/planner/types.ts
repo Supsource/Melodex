@@ -1,6 +1,9 @@
 import type { AiPlannerProvider } from '../../common/types';
 import type { EditContext, MusicalEditProposal } from '../../music-ops/types';
 
+/** Musical-edit planner only. Copilot and the interpreter keep their own provider preference. */
+export const MUSICAL_EDIT_PLANNER_PROVIDER = 'gemini' as const satisfies AiPlannerProvider;
+
 export interface PlannerRequest {
   prompt: string;
   context: EditContext;
