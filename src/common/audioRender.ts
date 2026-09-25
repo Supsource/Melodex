@@ -52,6 +52,16 @@ export function dbToGain(db: number): number {
   return Math.pow(10, db / 20);
 }
 
+/**
+ * File-backed clip gain. `volumeDb` is a fader, not a linear amplitude.
+ * `routeGain` is 0 when the track is muted or excluded by solo, otherwise 1.
+ */
+export function audioClipPlaybackGain(volumeDb: number, routeGain: number, clipGainDb?: number): number {
+  const volumeGain = dbToGain(volumeDb);
+  const clipGain = clipGainDb != null ? dbToGain(clipGainDb) : 1;
+  return routeGain * volumeGain * clipGain;
+}
+
 export function gainToDb(linear: number): number {
   const g = Math.max(1e-8, linear);
   return (20 * Math.log10(g));
