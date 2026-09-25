@@ -207,6 +207,45 @@ func TestInstrumentGenerateMalformedStream(t *testing.T) {
 	}
 }
 
+func TestInstrumentGenerateAcceptsStemsMode(t *testing.T) {
+	var hits int
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, "data: not-json\n\n")
+	}))
+	t.Cleanup(upstream.Close)
+	cfg := testCfg()
+	cfg.OpenRouterAPIKey = "sk-openrouter-secret-never-return"
+	cfg.OpenRouterBaseURL = upstream.URL
+	cfg.OpenRouterLyriaModel = lyria.DefaultModel
+	cfg.OpenRouterLyriaTimeout = 5 * time.Second
+	h := NewHandler(cfg, stubVerifier{user: authn.User{ID: "user-1"}}, stubPing{}, silentLog())
+	req := httptest.NewRequest(http.MethodPost, "/v1/ai/instruments/generate", strings.NewReader(`{"prompt":"a short song","generationMode":"stems"}`))
+	req.Header.Set("Authorization", "Bearer client-jwt")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code == http.StatusBadRequest {
+		t.Fatalf("stems mode rejected: %s", rec.Body.String())
+	}
+	if hits != 1 {
+		t.Fatalf("hits=%d", hits)
+	}
+}
+
+func TestInstrumentGenerateRejectsUnknownMode(t *testing.T) {
+	cfg := testCfg()
+	cfg.OpenRouterAPIKey = "sk-openrouter-secret-never-return"
+	h := NewHandler(cfg, stubVerifier{user: authn.User{ID: "user-1"}}, stubPing{}, silentLog())
+	req := httptest.NewRequest(http.MethodPost, "/v1/ai/instruments/generate", strings.NewReader(`{"prompt":"a short song","generationMode":"karaoke"}`))
+	req.Header.Set("Authorization", "Bearer client-jwt")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
 func TestInstrumentGenerateConfig(t *testing.T) {
 	cfg := config.Config{}
 	if cfg.OpenRouterAPIKey != "" {
