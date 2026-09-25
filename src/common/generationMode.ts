@@ -1,7 +1,7 @@
 import { extractBarsFromText, extractBpmFromGeneratePrompt, extractKeyFromText } from './generateInstrument';
 import { extractRequestedDurationSec, INSTRUMENTAL_ONLY_CONSTRAINT } from './fullArrangement';
 
-export const GENERATION_MODES = ['midi', 'wav', 'instrument_only', 'instrument_vocals'] as const;
+export const GENERATION_MODES = ['midi', 'wav', 'instrument_only', 'instrument_vocals', 'stems'] as const;
 
 export type GenerationMode = (typeof GENERATION_MODES)[number];
 
@@ -11,7 +11,8 @@ export const GENERATION_MODE_LABELS: Record<GenerationMode, string> = {
   midi: 'MIDI',
   wav: 'WAV',
   instrument_only: 'Instrument Only',
-  instrument_vocals: 'Instrument + Vocals'
+  instrument_vocals: 'Instrument + Vocals',
+  stems: 'Stems'
 };
 
 const NEW_MUSIC_VERBS = ['generate', 'create', 'make', 'compose', 'produce', 'build', 'sketch', 'give'] as const;
@@ -188,6 +189,8 @@ export function lyriaSuccessMessage(mode: GenerationMode): string {
       return 'Generated the instrumental.';
     case 'instrument_vocals':
       return 'Generated the song with vocals and instrumentation.';
+    case 'stems':
+      return 'Separated the song into Drums, Bass, Piano, Guitar, Other, and Vocals.';
   }
 }
 
