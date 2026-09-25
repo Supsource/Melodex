@@ -40,6 +40,7 @@ export interface AirouterCompleteRequest {
   maxAttempts?: number;
   /** 1-based musical-planner attempt. Present only for [AI PLAN] logs. */
   planAttempt?: number;
+  signal?: AbortSignal;
 }
 
 export interface AirouterToolCall {
