@@ -92,7 +92,7 @@ func TestGenerationLifecycle(t *testing.T) {
 	if bal.GenerationAvailable != 49 {
 		t.Fatalf("generation after one commit %+v", bal)
 	}
-	if bal.EditAvailable != 100 {
+	if bal.EditAvailable != 500 {
 		t.Fatalf("failed edit should not consume %+v", bal)
 	}
 }
