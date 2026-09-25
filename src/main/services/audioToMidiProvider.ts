@@ -31,6 +31,8 @@ export interface ArrangementTranscriptionResult {
   timingApplied?: string;
   providerId?: string;
   chunks: Array<{ startSec: number; endSec: number }>;
+  /** Sections that stayed without notes after retry. Successful sections are still returned. */
+  gaps?: Array<{ startSec: number; endSec: number; skipReason?: MidiSkipReason }>;
   fidelity?: {
     timingRequested: 'performance';
     removedDuringStitch: number;
