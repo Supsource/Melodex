@@ -128,7 +128,7 @@ export type AuthHandoffEvent =
   | { status: 'error'; message: string }
   | { status: 'idle' };
 
-export type PlanId = 'free' | 'hobby' | 'creator' | 'label';
+export type PlanId = 'free' | 'hobby' | 'creator' | 'producer';
 
 export type BillingStatus =
   | 'none'
@@ -148,11 +148,15 @@ export type EntitlementSnapshot = {
   creditsAvailable?: number;
   creditsReserved?: number;
   generationLimit?: number;
+  midiGenerationLimit?: number;
   editLimit?: number;
   maxTracks?: number | null;
   generationsUsed?: number;
   generationsRemaining?: number;
   generationsReserved?: number;
+  midiGenerationsUsed?: number;
+  midiGenerationsRemaining?: number;
+  midiGenerationsReserved?: number;
   editsUsed?: number;
   editsRemaining?: number;
   editsReserved?: number;
@@ -1279,6 +1283,7 @@ export interface DesktopBridge {
       prompt: string;
       trackTypes?: string[];
       provider?: string;
+      generationMode?: string;
       idempotencyKey: string;
     }) => Promise<ControlPlaneResult<GenerationJobStart>>;
     completeGeneration: (id: string) => Promise<ControlPlaneResult<GenerationJobStart>>;
