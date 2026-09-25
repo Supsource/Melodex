@@ -163,7 +163,7 @@ describe('composer drop target', () => {
         onRegenerate={async () => undefined}
       />
     );
-    const composer = screen.getByPlaceholderText(/Plan, produce/i).parentElement as HTMLElement;
+    const composer = screen.getByPlaceholderText(/Describe what you want to make/i).parentElement as HTMLElement;
     fireEvent.dragOver(composer, { dataTransfer: dataTransfer(dragStore.payload) });
     expect(screen.getByText(/Drop clip here to edit/i)).toBeTruthy();
 
@@ -195,7 +195,7 @@ describe('composer drop target', () => {
     );
     expect(store.musicalAttachments).toHaveLength(0);
     expect(screen.queryByText(/Dusty Drums · Verse · Bars 12–22/)).toBeNull();
-    expect(screen.getByPlaceholderText(/Plan, produce/i)).toHaveProperty('value', 'make this groove harder');
+    expect(screen.getByPlaceholderText(/Describe what you want to make/i)).toHaveProperty('value', 'make this groove harder');
   });
 
   it('does not attach a clip when the payload is empty', () => {
@@ -211,9 +211,37 @@ describe('composer drop target', () => {
         onRegenerate={async () => undefined}
       />
     );
-    const composer = screen.getByPlaceholderText(/Plan, produce/i).parentElement as HTMLElement;
+    const composer = screen.getByPlaceholderText(/Describe what you want to make/i).parentElement as HTMLElement;
     fireEvent.drop(composer, { dataTransfer: dataTransfer(null) });
     expect(store.musicalAttachments).toHaveLength(0);
+    expect(onSend).not.toHaveBeenCalled();
+  });
+
+  it('keeps the prompt editable and exposes Stop while a job is running', () => {
+    const onDraftChange = vi.fn();
+    const onSend = vi.fn(async () => undefined);
+    const onStop = vi.fn();
+    render(
+      <CopilotComposer
+        draft="first idea"
+        isBusy
+        aiRunning
+        statusText="Understanding your project"
+        onDraftChange={onDraftChange}
+        onSend={onSend}
+        onStop={onStop}
+        onRegenerate={async () => undefined}
+      />
+    );
+    const field = screen.getByPlaceholderText(/Describe what you want to make/i) as HTMLTextAreaElement;
+    expect(field.disabled).toBe(false);
+    fireEvent.change(field, { target: { value: 'first idea, but softer' } });
+    expect(onDraftChange).toHaveBeenCalledWith('first idea, but softer');
+    expect(screen.queryByRole('button', { name: 'Send' })).toBeNull();
+    const stop = screen.getByRole('button', { name: 'Stop generation' });
+    expect(stop.getAttribute('title')).toBe('Stop generation');
+    fireEvent.click(stop);
+    expect(onStop).toHaveBeenCalledTimes(1);
     expect(onSend).not.toHaveBeenCalled();
   });
 });
