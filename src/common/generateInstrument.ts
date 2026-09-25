@@ -8,6 +8,7 @@ import { TRACK_COLORS } from './trackColors';
 import { getTrackClips, setTrackClips } from './tracks';
 import type {
   ArrangementSection,
+  GeneratedStemSet,
   GenerateInstrumentId,
   GenerateInstrumentRequest,
   JsonValue,
@@ -1140,6 +1141,101 @@ export function insertGeneratedAudioClip(
     createdAt: new Date().toISOString()
   });
   return { project: next, committed: true, trackId: audioTrack.id, clipId };
+}
+
+export const GENERATED_STEM_TRACKS = [
+  { key: 'drums', name: 'Drums', type: 'drums' },
+  { key: 'bass', name: 'Bass', type: 'bass' },
+  { key: 'piano', name: 'Piano', type: 'piano' },
+  { key: 'guitar', name: 'Guitar', type: 'guitar' },
+  { key: 'other', name: 'Other', type: 'other' },
+  { key: 'vocals', name: 'Vocals', type: 'vocals' }
+] as const satisfies ReadonlyArray<{ key: keyof GeneratedStemSet; name: string; type: TrackType }>;
+
+export function insertGeneratedStemTracks(
+  project: MusicProject,
+  input: {
+    prompt: string;
+    bars: number;
+    bpm: number;
+    key: string;
+    startBar: number;
+    applyProjectBpmKey: boolean;
+    generationGroupId: string;
+    sourceWavPath: string;
+    stems: GeneratedStemSet;
+  }
+): { project: MusicProject; committed: boolean; trackIds: string[]; clipIds: string[] } {
+  if (!input.sourceWavPath || input.bars < 1) {
+    return { project, committed: false, trackIds: [], clipIds: [] };
+  }
+  for (const spec of GENERATED_STEM_TRACKS) {
+    const stem = input.stems[spec.key];
+    if (!stem?.filePath || !(stem.durationSec > 0) || !Number.isFinite(stem.durationSec)) {
+      return { project, committed: false, trackIds: [], clipIds: [] };
+    }
+  }
+
+  let next = projectHasTimelineClips(project)
+    ? ensureProjectSpan(project, input.startBar, input.bars)
+    : boundEmptyProjectToGeneratedSection(project, input.startBar, input.bars);
+  if (input.applyProjectBpmKey) {
+    next = { ...next, bpm: input.bpm, key: input.key };
+  }
+
+  const section = sectionForBar(next, input.startBar);
+  const trackIds: string[] = [];
+  const clipIds: string[] = [];
+  for (const spec of GENERATED_STEM_TRACKS) {
+    const stem = input.stems[spec.key];
+    const audioTrack = createInstrumentTrack(next, spec.type, spec.name, false);
+    const clipId = crypto.randomUUID();
+    const audioClip = syncClipFields({
+      id: clipId,
+      trackId: audioTrack.id,
+      sectionId: section.id,
+      section: section.type,
+      startBar: input.startBar,
+      length: input.bars,
+      pattern: 'lyria-stem',
+      name: spec.name,
+      notes: [],
+      kind: 'audio' as const,
+      audioSource: stem.filePath,
+      audioOffsetSec: 0,
+      audioDurationSec: stem.durationSec,
+      muted: false,
+      generationGroupId: input.generationGroupId,
+      generationRole: 'lyria_stem' as const,
+      updatedAt: new Date().toISOString()
+    });
+    next = {
+      ...next,
+      tracks: [...next.tracks, setTrackClips({ ...audioTrack, muted: false }, [audioClip])]
+    };
+    trackIds.push(audioTrack.id);
+    clipIds.push(clipId);
+  }
+
+  next = appendInstrumentGenerationMeta(next, {
+    id: input.generationGroupId,
+    provider: 'lyria',
+    mode: 'stems',
+    prompt: input.prompt,
+    key: input.key,
+    bpm: input.bpm,
+    bars: input.bars,
+    startBar: input.startBar,
+    audioAssetPath: input.sourceWavPath,
+    midiTrackIds: trackIds,
+    midiClipIds: clipIds,
+    parts: [],
+    midiFailed: false,
+    alignedDurationSec: Math.max(...GENERATED_STEM_TRACKS.map((spec) => input.stems[spec.key].durationSec)),
+    createdAt: new Date().toISOString()
+  });
+
+  return { project: next, committed: true, trackIds, clipIds };
 }
 
 export function toGenerateInstrumentRequest(
