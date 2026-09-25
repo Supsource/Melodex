@@ -36,6 +36,7 @@ import type {
   AiProviderStatus
 } from '@common/types';
 import { desktopCloudLlmEnabled } from '@common/desktopRelease';
+import { MUSICAL_EDIT_PLANNER_PROVIDER } from '../../ai/planner/types';
 import { buildPromptWithWebResults, parseAtWebDirective } from '@common/webSearchTrigger';
 import {
   addMusicalAttachment as mergeMusicalAttachment,
@@ -2080,14 +2081,12 @@ async function executePrompt(
       !isGenerateInstrumentPrompt(prompt) &&
       !isFullArrangementPrompt(prompt)
     ) {
-      const prefs = useAppStore.getState().userPreferences;
       const timeline = useTimelineStore.getState();
       const liveState = useAppStore.getState();
       const planResult = await api.ai.planMusicalEdit({
         prompt: composeInterpreterUserPrompt(augmentedPromptForLlm, followUp),
         project: liveProject,
-        provider: prefs.plannerProvider,
-        ...(prefs.plannerModel ? { model: prefs.plannerModel } : {}),
+        provider: MUSICAL_EDIT_PLANNER_PROVIDER,
         selectedTrackIds: timeline.selectedTrackId ? [timeline.selectedTrackId] : [],
         selectedClipIds: [...liveState.selectedClipIds],
         focusedSectionId: timeline.focusedSectionId,
@@ -2139,6 +2138,10 @@ async function executePrompt(
         : preview.status === 'clarification'
           ? 'Need a bit more detail before proposing an edit.'
           : 'Review the proposed edit, then Keep.';
+      const actionType = proposal.changes.map((change) => change.kind).join(', ') || '(none)';
+      console.info(`action type: ${actionType}`);
+      console.info(`schema validation: ${preview.status === 'invalid' ? 'FAIL' : 'PASS'}`);
+      console.info('project mutation: PENDING');
       useAppStore.setState((state) => ({
         messages: [...state.messages, pendingMessage],
         pendingEdit: { ...preview, messageId, prompt, ...(rawPlannerJson !== undefined ? { rawPlannerJson } : {}) },
@@ -2972,6 +2975,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const pendingEdit = get().pendingEdit;
     if (pendingEdit) {
       const failKeep = (status: 'stale' | 'invalid', commitFailure: string) => {
+        console.info('project mutation: FAIL');
         haltProposalPlayback();
         set({
           pendingEdit: { ...pendingEdit, status, commitFailure },
@@ -3031,6 +3035,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         }
         const proposed = applyEntitlementTrackCap(before, pendingEdit.proposedProject);
         await get().setCurrentProject(proposed);
+        console.info('project mutation: PASS');
         projectHistory.execute(
           snapshotCommand(createHistoryLabelFromPrompt(pendingEdit.prompt), before, proposed),
           before
