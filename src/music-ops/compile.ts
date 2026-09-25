@@ -1,5 +1,6 @@
+import { getInstrumentDefinition, isInstrumentId } from '../audio/instruments/instrumentRegistry';
 import { defaultInstrumentForTrackType } from '../common/audio';
-import { defaultTrackDisplayName, isKnownTrackType } from '../common/trackDisplay';
+import { defaultTrackDisplayName, isKnownTrackType, trackTypeFromLabel } from '../common/trackDisplay';
 import { getClipLength, getClipStartBar } from '../common/project';
 import { getTrackClips } from '../common/tracks';
 import type { Clip, MusicProject, Track, TrackRole, TrackType } from '../common/types';
@@ -368,6 +369,21 @@ function compileModifySection(
   return mutations;
 }
 
+function isGenericTrackTypeToken(value: string | undefined): boolean {
+  return value?.trim().toLowerCase() === 'string';
+}
+
+/** Registry id when the track type is itself an instrument (sitar). Otherwise the track-type default. */
+function patternInstrumentId(trackType: TrackType, resolvedFromName: boolean): string {
+  if (resolvedFromName && isInstrumentId(trackType)) {
+    const definition = getInstrumentDefinition(trackType);
+    if (definition) {
+      return definition.id;
+    }
+  }
+  return defaultInstrumentForTrackType(trackType);
+}
+
 function compileGeneratePattern(
   change: GeneratePatternChangeSpec,
   project: MusicProject,
@@ -375,6 +391,13 @@ function compileGeneratePattern(
 ): MusicalMutation {
   if (!barRange) {
     throw new CompileProposalError('generatePattern requires a bar range.');
+  }
+  const rawTrackType = change.trackType as string | undefined;
+  const resolvedFromName = isGenericTrackTypeToken(rawTrackType)
+    ? trackTypeFromLabel(change.trackName)
+    : undefined;
+  if (resolvedFromName) {
+    change = { ...change, trackType: resolvedFromName };
   }
   const createType = change.trackType;
   if (createType && !isKnownTrackType(createType)) {
@@ -408,7 +431,7 @@ function compileGeneratePattern(
     throw new CompileProposalError(`generatePattern create requires a valid trackType, not ${change.trackType}.`);
   }
   const trackType = change.trackType;
-  const name = defaultTrackDisplayName(trackType);
+  const name = (resolvedFromName ? change.trackName?.trim() : undefined) || defaultTrackDisplayName(trackType);
   const trackId = `tr-pat-${trackType}-${barRange.startBar}-${barRange.endBar}`;
   return {
     type: 'generatePattern',
@@ -416,7 +439,7 @@ function compileGeneratePattern(
     createTrack: {
       name,
       trackType,
-      instrumentId: defaultInstrumentForTrackType(trackType),
+      instrumentId: patternInstrumentId(trackType, Boolean(resolvedFromName)),
       role: patternRoleToTrackRole(role, trackType)
     },
     barRange,
