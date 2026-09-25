@@ -8,7 +8,8 @@ import {
   coerceGenerateInstrumentResponse,
   insertGeneratedInstrumentClips,
   isGenerateInstrumentPrompt,
-  normalizeGenerateInstrumentAction
+  normalizeGenerateInstrumentAction,
+  transcriptionNotesToMidiEvents
 } from '../src/common/generateInstrument';
 import {
   arrangementPartToMidi,
@@ -261,26 +262,55 @@ describe('full song transcription', () => {
     const shifted = stitchArrangementChunks([
       {
         startSec: 60,
+        endSec: 80,
         parts: [{ instrument: 'electric_bass', notes: [{ pitch: 40, start: 1.2, end: 2.0, velocity: 90 }] }]
       }
     ]);
-    expect(shifted[0]?.notes).toEqual([
+    expect(shifted.removedNotes).toBe(0);
+    expect(shifted.parts[0]?.notes).toEqual([
       { pitch: 40, start: 61.2, end: 62, velocity: 90 }
     ]);
     const stitched = stitchArrangementChunks([
       {
         startSec: 0,
+        endSec: 59,
         parts: [{ instrument: 'electric_bass', notes: [{ pitch: 40, start: 58.2, end: 59.1, velocity: 80 }] }]
       },
       {
         startSec: 58,
+        endSec: 79,
         parts: [{ instrument: 'electric_bass', notes: [{ pitch: 40, start: 0.2, end: 3.0, velocity: 90 }] }]
       }
     ]);
-    expect(stitched).toHaveLength(1);
-    expect(stitched[0]?.notes).toEqual([
+    expect(stitched.parts).toHaveLength(1);
+    expect(stitched.removedNotes).toBe(1);
+    expect(stitched.parts[0]?.notes).toEqual([
       { pitch: 40, start: 58.2, end: 61, velocity: 90 }
     ]);
+  });
+
+  it('keeps close repeats that sit outside a chunk overlap', () => {
+    const stitched = stitchArrangementChunks([
+      {
+        startSec: 0,
+        endSec: 59,
+        parts: [{
+          instrument: 'drums',
+          notes: [
+            { pitch: 36, start: 10, end: 10.12, velocity: 110 },
+            { pitch: 36, start: 10.08, end: 10.2, velocity: 90 }
+          ]
+        }]
+      },
+      {
+        startSec: 58,
+        endSec: 79,
+        parts: [{ instrument: 'drums', notes: [{ pitch: 42, start: 2, end: 2.1, velocity: 80 }] }]
+      }
+    ]);
+    const kicks = stitched.parts[0]?.notes.filter((note) => note.pitch === 36) ?? [];
+    expect(kicks).toHaveLength(2);
+    expect(stitched.removedNotes).toBe(0);
   });
 
   it('chunks a two-minute source and keeps both instruments on one track each', () => {
@@ -293,6 +323,7 @@ describe('full song transcription', () => {
     const stitched = stitchArrangementChunks([
       {
         startSec: 0,
+        endSec: 59,
         parts: [
           { instrument: 'electric_bass', notes: [{ pitch: 40, start: 1, end: 1.5, velocity: 80 }] },
           { instrument: 'acoustic_piano', notes: [{ pitch: 60, start: 2, end: 2.5, velocity: 70 }] }
@@ -300,22 +331,25 @@ describe('full song transcription', () => {
       },
       {
         startSec: 58,
+        endSec: 117,
         parts: [
           { instrument: 'electric_bass', notes: [{ pitch: 41, start: 2, end: 2.4, velocity: 80 }] }
         ]
       },
       {
         startSec: 116,
+        endSec: 120,
         parts: [
           { instrument: 'acoustic_piano', notes: [{ pitch: 64, start: 1, end: 1.4, velocity: 70 }] }
         ]
       }
     ]);
-    const bass = stitched.find((part) => part.instrument === 'electric_bass');
-    const piano = stitched.find((part) => part.instrument === 'acoustic_piano');
+    const bass = stitched.parts.find((part) => part.instrument === 'electric_bass');
+    const piano = stitched.parts.find((part) => part.instrument === 'acoustic_piano');
     expect(bass?.notes.map((note) => note.start)).toEqual([1, 60]);
     expect(piano?.notes.map((note) => note.start)).toEqual([2, 117]);
-    expect(stitched.filter((part) => part.instrument.includes('bass'))).toHaveLength(1);
+    expect(stitched.parts.filter((part) => part.instrument.includes('bass'))).toHaveLength(1);
+    expect(stitched.removedNotes).toBe(0);
   });
 
   it('retries a failed chunk once and then reports that section', async () => {
@@ -382,6 +416,31 @@ describe('duration and undo', () => {
     });
     expect(bass.bars).toBe(4);
     expect(single.instrument).toBe('sitar');
+  });
+
+  it('preserves overlapping arrangement notes and their velocities', () => {
+    const converted = arrangementPartToMidi({
+      detectedInstrument: 'electric_bass',
+      notes: [
+        { pitch: 40, start: 0, end: 0.5, velocity: 35, instrument: 'electric_bass' },
+        { pitch: 40, start: 0.1, end: 0.45, velocity: 105, instrument: 'electric_bass' }
+      ],
+      bpm: 85,
+      bars: 8
+    });
+    expect(converted?.notes).toHaveLength(2);
+    expect(converted?.notes.map((note) => note.velocity).sort((left, right) => left - right)).toEqual([35, 105]);
+    const collapsed = transcriptionNotesToMidiEvents(
+      [
+        { pitch: 40, time: 0, duration: 0.5, velocity: 35 },
+        { pitch: 43, time: 0.1, duration: 0.4, velocity: 105 }
+      ],
+      85,
+      8,
+      { monophonic: true, pitchPick: 'lowest', bars: 8 }
+    );
+    expect(collapsed).toHaveLength(1);
+    expect(collapsed[0]?.pitch).toBe(40);
   });
 
   it('commits a full arrangement as one undo transaction', () => {
