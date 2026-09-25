@@ -104,8 +104,10 @@ const bridge: ElectronBridge = {
       ipcRenderer.invoke(IPC_CHANNELS.dialogOpenDirectory, defaultPath ?? null) as Promise<string | null>
   },
   ai: {
-    interpretPrompt: (prompt: string, project?: MusicProject) =>
-      ipcRenderer.invoke(IPC_CHANNELS.aiInterpretPrompt, prompt, project),
+    interpretPrompt: (prompt: string, project?: MusicProject, options?: { jobId?: string }) =>
+      ipcRenderer.invoke(IPC_CHANNELS.aiInterpretPrompt, prompt, project, options),
+    cancelJob: (jobId: string) => ipcRenderer.invoke(IPC_CHANNELS.aiCancelJob, jobId) as Promise<void>,
+    finishJob: (jobId: string) => ipcRenderer.invoke(IPC_CHANNELS.aiFinishJob, jobId) as Promise<void>,
     planMusicalEdit: (input: {
       prompt: string;
       project: MusicProject;
@@ -117,9 +119,10 @@ const bridge: ElectronBridge = {
       focusedSectionId?: string | null;
       playbackLoop?: { startBar: number; endBar: number } | null;
       playheadBar?: number;
+      jobId?: string;
     }) => ipcRenderer.invoke(IPC_CHANNELS.aiPlanMusicalEdit, input),
-    copilotRound: (project: MusicProject, messages: CopilotApiMessage[]) =>
-      ipcRenderer.invoke(IPC_CHANNELS.aiCopilotRound, project, messages),
+    copilotRound: (project: MusicProject, messages: CopilotApiMessage[], options?: { jobId?: string }) =>
+      ipcRenderer.invoke(IPC_CHANNELS.aiCopilotRound, project, messages, options?.jobId ?? null),
     onCopilotStream: (listener: (event: CopilotStreamEvent) => void) => {
       const handler = (_event: Electron.IpcRendererEvent, payload: CopilotStreamEvent) => {
         listener(payload);
@@ -129,12 +132,18 @@ const bridge: ElectronBridge = {
         ipcRenderer.removeListener(IPC_CHANNELS.aiCopilotStream, handler);
       };
     },
-    generateProjectFoundation: (request: ProjectFoundationGenerateRequest) =>
-      ipcRenderer.invoke(IPC_CHANNELS.projectFoundationGenerate, request) as Promise<
+    generateProjectFoundation: (
+      request: ProjectFoundationGenerateRequest,
+      options?: { jobId?: string }
+    ) =>
+      ipcRenderer.invoke(IPC_CHANNELS.projectFoundationGenerate, request, options?.jobId ?? null) as Promise<
         import('../src/common/types').IpcResult<ProjectFoundationGenerateResult | null>
       >,
-    generateInstrument: (request: import('../src/common/types').GenerateInstrumentRequest) =>
-      ipcRenderer.invoke(IPC_CHANNELS.aiGenerateInstrument, request) as Promise<
+    generateInstrument: (
+      request: import('../src/common/types').GenerateInstrumentRequest,
+      options?: { jobId?: string }
+    ) =>
+      ipcRenderer.invoke(IPC_CHANNELS.aiGenerateInstrument, request, options?.jobId ?? null) as Promise<
         import('../src/common/types').IpcResult<import('../src/common/types').GenerateInstrumentResult | null>
       >,
     onGenerateInstrumentProgress: (listener: (event: import('../src/common/types').InstrumentGenerationProgress) => void) => {
