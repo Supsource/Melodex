@@ -84,6 +84,7 @@ import {
   lyriaSuccessMessage,
   type GenerationMode
 } from '@common/generationMode';
+import { partialMidiMessage } from '@common/transcriptionChunks';
 import { resolveMusicalAttachments } from '@/lib/resolveMusicalAttachments';
 import { applyPreparedStudioLibrary, prepareStudioLibrary, prepareStudioLibraryForPlan } from '@/lib/prepareStudioLibrary';
 import { useToastStore } from '@/hooks/useToastStore';
@@ -1412,7 +1413,8 @@ async function commitSelectedLyriaGeneration(input: {
     });
     console.info('[arrangement] transcription fidelity', built.fidelity);
     const parts = mergeArrangementTracks(built.parts);
-    if (result.data.midiFailed || parts.length === 0) {
+    const gaps = result.data.transcriptionGaps ?? [];
+    if (parts.length === 0) {
       throw new Error('I generated the arrangement, but couldn\'t convert it completely into editable MIDI.');
     }
     const inserted = insertFullArrangementMidi(input.snapshot, {
@@ -1450,7 +1452,10 @@ async function commitSelectedLyriaGeneration(input: {
       useTimelineStore.getState().openClipEditor(clipId, trackId);
       useAppStore.setState({ selectedClipIds: new Set(inserted.clipIds) });
     }
-    const explanation = lyriaSuccessMessage('midi');
+    const sourceSec = result.data.audio.originalDurationSec ?? result.data.alignedDurationSec;
+    const explanation = gaps.length > 0
+      ? partialMidiMessage(gaps, sourceSec)
+      : lyriaSuccessMessage('midi');
     const finalizedResponse = finalizeAIResponse({
       actions: [],
       affectedBars: [],
@@ -1524,7 +1529,8 @@ async function commitFullArrangement(input: {
     });
     console.info('[arrangement] transcription fidelity', built.fidelity);
     const parts = mergeArrangementTracks(built.parts);
-    if (result.data.midiFailed || parts.length === 0) {
+    const legacyGaps = result.data.transcriptionGaps ?? [];
+    if (parts.length === 0) {
       throw new Error('I generated the arrangement, but couldn\'t convert it completely into editable MIDI.');
     }
     const inserted = insertFullArrangementMidi(input.snapshot, {
@@ -1563,9 +1569,12 @@ async function commitFullArrangement(input: {
       useAppStore.setState({ selectedClipIds: new Set(inserted.clipIds) });
     }
     const names = parts.map((part) => part.displayName);
-    const explanation = names.length === 1
-      ? `Added ${names[0]}.`
-      : `Added ${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}.`;
+    const legacySourceSec = result.data.audio.originalDurationSec ?? result.data.alignedDurationSec;
+    const explanation = legacyGaps.length > 0
+      ? partialMidiMessage(legacyGaps, legacySourceSec)
+      : names.length === 1
+        ? `Added ${names[0]}.`
+        : `Added ${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}.`;
     const finalizedResponse = finalizeAIResponse({
       actions: [],
       affectedBars: [],
