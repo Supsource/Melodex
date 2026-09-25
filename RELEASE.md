@@ -17,9 +17,11 @@ This is the production packaging checklist for the public macOS and Windows desk
 - `.env` files or AIRouter / Tansen / Anthropic / Gemini / OpenAI keys
 - `ffmpeg-static` (no MP3, FLAC, or loudnorm in the installed app)
 - Python, local Tansen checkpoints, remix/Demucs, JUCE VST hosting
-- Intel Mac, universal Mac, auto-update
+- Intel Mac, universal Mac
+- Forced or silent auto-install (the in-app banner downloads only after Update, and relaunches only after Restart)
 
 Development (`npm run dev`) still loads `.env` from the repo and can use host `ffmpeg-static` for MP3/FLAC/loudnorm, and can call AIRouter directly with a local `AIROUTER_API_KEY`.
+The unpackaged app does not check for updates. Packaged builds read `desktop/updates/latest-mac.yml` (macOS ZIP) and `latest.yml` (Windows NSIS) from the content bucket. After `npm run package:mac` / `package:win`, `npm run content:upload-desktop-release` publishes those yml/blockmap files alongside the versioned website installers. macOS Restart needs Developer ID signing and notarization; ad-hoc signatures will not apply the update.
 
 Packaged Cloud AI requires the production Go API to be deployed with **server-only** `AIROUTER_API_KEY` (and optional `AIROUTER_BASE_URL`). The installer must not contain that key. This patch does not change the Cloud AI proxy transport.
 
