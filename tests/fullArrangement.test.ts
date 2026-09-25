@@ -21,8 +21,9 @@ import {
   toFullArrangementRequest
 } from '../src/common/fullArrangement';
 import { insertFullArrangementMidi } from '../src/common/generateInstrument';
+import { noteTimelineStartBars } from '../src/common/clips';
 import { getTrackClips } from '../src/common/tracks';
-import { PROJECT_VERSION, type MidiNoteEvent, type MusicProject } from '../src/common/types';
+import { PPQ, PROJECT_VERSION, type MidiNoteEvent, type MusicProject } from '../src/common/types';
 import { CommandHistory, snapshotCommand } from '../src/services/projectHistory';
 import {
   ChunkTranscriptionError,
@@ -186,7 +187,8 @@ describe('arrangement MIDI tracks', () => {
     for (const track of inserted.project.tracks) {
       const clip = getTrackClips(track)[0];
       expect(clip?.kind).toBe('midi');
-      expect(clip?.length).toBe(16);
+      expect(clip?.startBar).toBe(1);
+      expect(clip?.length).toBeLessThan(16);
       expect(clip?.muted).toBe(false);
       expect(clip?.notes?.length).toBeGreaterThan(0);
     }
@@ -394,6 +396,88 @@ describe('full song transcription', () => {
   });
 });
 
+describe('arrangement clip bounds', () => {
+  it('starts and ends each clip on its own notes and skips empty parts', () => {
+    const project = emptyProject();
+    const ticksPerBar = 4 * PPQ;
+    const note = (
+      id: string,
+      pitch: number,
+      startBar: number,
+      endBar: number,
+      velocity: number
+    ): MidiNoteEvent => ({
+      id,
+      pitch,
+      startTick: (startBar - 1) * ticksPerBar,
+      durationTicks: (endBar - startBar) * ticksPerBar,
+      velocity,
+      channel: 0
+    });
+    const drums = [
+      note('d1', 36, 5, 8, 100),
+      note('d2', 38, 13, 16, 90),
+      note('d3', 42, 39, 40, 80)
+    ];
+    const bass = [note('b1', 40, 6, 45, 70)];
+    const inserted = insertFullArrangementMidi(project, {
+      parts: [
+        {
+          detectedInstrument: 'drums',
+          trackType: 'drums',
+          instrumentId: 'kit_lofi',
+          displayName: 'Drums',
+          notes: drums
+        },
+        {
+          detectedInstrument: 'electric_bass',
+          trackType: 'bass',
+          instrumentId: 'bass_round',
+          displayName: 'Electric Bass',
+          notes: bass
+        },
+        {
+          detectedInstrument: 'acoustic_piano',
+          trackType: 'piano',
+          instrumentId: 'grandPiano',
+          displayName: 'Piano',
+          notes: []
+        }
+      ],
+      prompt: 'generate a chill lofi beat',
+      bars: 46,
+      bpm: 85,
+      key: 'A Minor',
+      startBar: 1,
+      applyProjectBpmKey: false,
+      generationGroupId: 'bounds-1',
+      audioFilePath: '/tmp/hidden.wav',
+      alignedDurationSec: 130
+    });
+    expect(inserted.committed).toBe(true);
+    expect(inserted.project.tracks.map((track) => track.type)).toEqual(['drums', 'bass']);
+    const drumClip = getTrackClips(inserted.project.tracks[0]!)[0]!;
+    const bassClip = getTrackClips(inserted.project.tracks[1]!)[0]!;
+    expect(drumClip.startBar).toBeCloseTo(5);
+    expect(drumClip.startBar + drumClip.length).toBeCloseTo(40);
+    expect(drumClip.startBar).not.toBe(1);
+    expect(drumClip.startBar + drumClip.length).not.toBe(46);
+    expect(bassClip.startBar).toBeCloseTo(6);
+    expect(bassClip.startBar + bassClip.length).toBeCloseTo(45);
+    expect(drumClip.notes).toHaveLength(3);
+    expect(drumClip.notes.map((item) => noteTimelineStartBars(drumClip, item))).toEqual([4, 12, 38]);
+    expect(drumClip.notes.map((item) => item.pitch)).toEqual([36, 38, 42]);
+    expect(drumClip.notes.map((item) => item.velocity)).toEqual([100, 90, 80]);
+    expect(drumClip.notes.map((item) => item.durationTicks)).toEqual([
+      3 * ticksPerBar,
+      3 * ticksPerBar,
+      ticksPerBar
+    ]);
+    const gap = drumClip.notes[1]!.startTick - (drumClip.notes[0]!.startTick + drumClip.notes[0]!.durationTicks);
+    expect(gap).toBe(5 * ticksPerBar);
+  });
+});
+
 describe('duration and undo', () => {
   it('respects requested duration in both modes', () => {
     const project = emptyProject();
@@ -483,7 +567,7 @@ describe('duration and undo', () => {
     const redone = history.redo();
     expect(redone?.tracks).toHaveLength(2);
     expect(redone?.bpm).toBe(100);
-    expect(getTrackClips(redone!.tracks[0]!)[0]?.length).toBe(4);
+    expect(getTrackClips(redone!.tracks[0]!)[0]?.length).toBeLessThan(4);
   });
 
   it('still produces exactly one MIDI track in single-instrument mode', () => {
