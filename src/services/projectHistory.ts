@@ -139,6 +139,18 @@ export class CommandHistory {
     this.notify();
   }
 
+  /** Cursor before an AI job, so a cancel can drop history entries that job added. */
+  mark(): number {
+    return this.cursor;
+  }
+
+  revertTo(cursor: number): void {
+    const nextCursor = Math.max(-1, Math.min(cursor, this.stack.length - 1));
+    this.stack = this.stack.slice(0, nextCursor + 1);
+    this.cursor = this.stack.length - 1;
+    this.notify();
+  }
+
   discardLastUndoPointIfUnchanged(): void {
     if (this.cursor < 0) {
       return;
