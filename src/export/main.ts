@@ -1,5 +1,5 @@
 import { defaultInstrumentForTrackType } from '@common/audio';
-import { clamp, dbToGain, exportStemFileBase, getAudibleTracks, transportTimeToSeconds } from '@common/audioRender';
+import { barsToSeconds, clamp, dbToGain, exportStemFileBase, getAudibleTracks, transportTimeToSeconds } from '@common/audioRender';
 import { resolveClipNotes } from '@common/patterns';
 import {
   DEFAULT_MASTER_TARGET_LUFS,
@@ -11,7 +11,7 @@ import { buildRenderSchedule, getProjectContentDurationSeconds } from '@common/r
 import { getTrackClips } from '@common/tracks';
 import { PACKAGED_EXPORT_WAV_ONLY } from '@common/desktopRelease';
 import type { ExportProjectOptions, ExportProjectResult, ExportRendererRequest, ExportRunFffmpegRequest, MusicProject, Track } from '@common/types';
-import { hasPlayableContent } from '@common/playback';
+import { hasPlayableContent, trackHasExportableMixContent } from '@common/playback';
 import {
   buildVoiceMap,
   scaleVoiceNoteVelocity,
@@ -130,9 +130,64 @@ function activeTracksForExport(project: MusicProject): Track[] {
 function tracksWithMidi(tracks: Track[], project: MusicProject): Track[] {
   return tracks.filter((track) =>
     getTrackClips(track).some(
-      (clip) => clip.kind !== 'audio' && resolveClipNotes(clip, project).length > 0
+      (clip) => !clip.muted && clip.kind !== 'audio' && resolveClipNotes(clip, project).length > 0
     )
   );
+}
+
+function toArrayBuffer(data: Uint8Array): ArrayBuffer {
+  return data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer;
+}
+
+/** Place `kind: 'audio'` clips on the offline mix at their timeline position. */
+async function scheduleAudioClips(
+  offlineCtx: OfflineAudioContext,
+  project: MusicProject,
+  tracks: Track[],
+  destination: AudioNode
+): Promise<number> {
+  let scheduled = 0;
+
+  for (const track of tracks) {
+    const clips = getTrackClips(track).filter(
+      (clip) => clip.kind === 'audio' && Boolean(clip.audioSource) && !clip.muted
+    );
+    if (clips.length === 0) {
+      continue;
+    }
+
+    const trackGain = offlineCtx.createGain();
+    trackGain.gain.value = clamp(dbToGain(track.volume), 0, 4);
+    const panner = offlineCtx.createStereoPanner();
+    panner.pan.value = clamp(track.pan, -1, 1);
+    trackGain.connect(panner);
+    panner.connect(destination);
+
+    for (const clip of clips) {
+      const bytes = await window.electron?.audio.readAudioFile(clip.audioSource!);
+      if (!bytes || bytes.byteLength === 0) {
+        throw new Error(`Could not read audio for "${track.name}".`);
+      }
+      const decoded = await offlineCtx.decodeAudioData(toArrayBuffer(bytes));
+      const source = offlineCtx.createBufferSource();
+      source.buffer = decoded;
+      const clipGain = offlineCtx.createGain();
+      clipGain.gain.value = clip.gainDb != null ? dbToGain(clip.gainDb) : 1;
+      source.connect(clipGain);
+      clipGain.connect(trackGain);
+
+      const startSec = barsToSeconds(Math.max(0, clip.startBar - 1), project.bpm);
+      const offsetSec = Math.max(0, clip.audioOffsetSec ?? 0);
+      const durationSec =
+        clip.audioDurationSec != null && clip.audioDurationSec > 0
+          ? clip.audioDurationSec
+          : barsToSeconds(Math.max(clip.lengthBars, clip.length ?? 0), project.bpm);
+      source.start(startSec, offsetSec, durationSec);
+      scheduled += 1;
+    }
+  }
+
+  return scheduled;
 }
 
 function siblingExportPath(absPath: string, fileName: string): string {
@@ -377,6 +432,9 @@ async function renderOfflineBuffer(project: MusicProject, tracks: Track[]): Prom
     const trackIds = new Set(tracks.map((track) => track.id));
 
     for (const track of tracks) {
+      if (!tracksWithMidi([track], project).length) {
+        continue;
+      }
       const voice = voices.get(track.id);
       if (!voice) {
         continue;
@@ -479,6 +537,16 @@ async function renderOfflineBuffer(project: MusicProject, tracks: Track[]): Prom
       }
     }
 
+    const scheduledAudioClips = await scheduleAudioClips(
+      offlineCtx,
+      project,
+      tracks,
+      exportMaster.input
+    );
+    if (soundfontTracks.length === 0 && scheduledAudioClips === 0) {
+      throw new Error('No audible track data is available for export.');
+    }
+
     for (const event of schedule.notes) {
       if (!trackIds.has(event.trackId)) {
         continue;
@@ -537,7 +605,7 @@ async function runExport(request: ExportRendererRequest): Promise<ExportProjectR
   }
 
   const audible = activeTracksForExport(project);
-  const mixTracks = tracksWithMidi(audible, project);
+  const mixTracks = audible.filter((track) => trackHasExportableMixContent(track, project));
 
   if (!options.master && !options.stems) {
     throw new Error('Choose stems, stereo mix, or both.');
