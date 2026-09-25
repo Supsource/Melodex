@@ -10,6 +10,7 @@ import {
 import { formatEditContextForPlanner } from '../../../music-ops/context';
 import { proposalFromPlannerText } from '../parse';
 import { safeParseMusicalEditProposal } from '../../../music-ops/schema';
+import { isAbortError } from '../../../services/aiJob';
 import { PLANNER_SYSTEM_PROMPT, type PlannerProvider, type PlannerRequest, type PlannerResult } from '../types';
 
 export function createAirouterPlanner(id: AiPlannerProvider, label: string): PlannerProvider {
@@ -46,7 +47,8 @@ export function createAirouterPlanner(id: AiPlannerProvider, label: string): Pla
             temperature: 0.2,
             maxAttempts: 1,
             planAttempt: index + 1,
-            messages
+            messages,
+            ...(request.signal ? { signal: request.signal } : {})
           });
           const text = result.text.trim();
           const plannerModel = result.model || attempt.model;
@@ -70,6 +72,9 @@ export function createAirouterPlanner(id: AiPlannerProvider, label: string): Pla
           console.info('project mutation: PENDING');
           return planned;
         } catch (error) {
+          if (isAbortError(error) || request.signal?.aborted) {
+            throw error;
+          }
           const info = normalizePlannerFailure(error);
           failures.push({ model: attempt.model, label: attempt.label, ...info });
           const retryable = isRetryablePlannerFailure(info) && index < attempts.length - 1;
