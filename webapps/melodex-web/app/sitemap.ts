@@ -29,11 +29,16 @@ export default function sitemap(): MetadataRoute.Sitemap {
       priority:
         route === ""
           ? 1
-          : route === "/product" || route === "/download" || route === "/pricing"
+          : route === "/product" ||
+              route === "/download" ||
+              route === "/pricing" ||
+              route === "/changelogs" ||
+              route === "/blog" ||
+              route === "/about" ||
+              route === "/careers" ||
+              route === "/contact"
             ? 0.9
-            : route === "/blog"
-              ? 0.8
-              : 0.5,
+            : 0.6,
     })),
     ...comparePages.map((page) => ({
       url: absoluteUrl(`/compare/${page.slug}`),
