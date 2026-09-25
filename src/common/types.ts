@@ -10,6 +10,7 @@ import type {
   MidiContentClipMeta,
   MidiLibraryClipDetail
 } from './midiContentPack';
+import type { UpdateStatus } from './updateNotice';
 export type {
   MidiContentDownloadProgress,
   MidiContentInstallStatus,
@@ -18,6 +19,7 @@ export type {
   MidiLibraryClipDetail
 };
 export type { UserPreferences };
+export type { UpdateStatus };
 
 export { APP_VERSION };
 export const PROJECT_VERSION = APP_VERSION;
@@ -104,7 +106,11 @@ export const IPC_CHANNELS = {
   contentMidiSearch: 'content:midi:search',
   contentMidiGetClip: 'content:midi:get-clip',
   aiGenerateInstrument: 'ai:generate-instrument',
-  aiGenerateInstrumentProgress: 'ai:generate-instrument-progress'
+  aiGenerateInstrumentProgress: 'ai:generate-instrument-progress',
+  updaterGetStatus: 'updater:get-status',
+  updaterDownload: 'updater:download',
+  updaterInstall: 'updater:install',
+  updaterStatus: 'updater:status'
 } as const;
 
 export interface AuthUser {
@@ -1277,6 +1283,12 @@ export interface DesktopBridge {
     }) => Promise<ControlPlaneResult<GenerationJobStart>>;
     completeGeneration: (id: string) => Promise<ControlPlaneResult<GenerationJobStart>>;
     failGeneration: (id: string, error?: string) => Promise<ControlPlaneResult<GenerationJobStart>>;
+  };
+  updater: {
+    getStatus: () => Promise<UpdateStatus>;
+    download: () => Promise<void>;
+    install: () => Promise<void>;
+    onStatus: (listener: (status: UpdateStatus) => void) => () => void;
   };
 };
 
