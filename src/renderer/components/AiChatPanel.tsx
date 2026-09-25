@@ -23,6 +23,8 @@ interface AiChatPanelProps {
   onClose: () => void;
   onRegenerate: () => Promise<void>;
   onSend: () => Promise<void>;
+  aiRunning?: boolean;
+  onStop?: () => void;
   onRetryPrompt: (prompt: string) => Promise<void>;
   onApply: () => Promise<void>;
   onDismiss: () => void;
@@ -101,6 +103,8 @@ export function AiChatPanel({
   onClose,
   onRegenerate,
   onSend,
+  aiRunning = false,
+  onStop,
   onRetryPrompt,
   onApply,
   onDismiss,
@@ -160,18 +164,23 @@ export function AiChatPanel({
         {visibleMessages.map((message) => (
           <div key={message.id} className="w-full">
             {message.role === 'user' ? (
-              <div className="ml-6 rounded-none bg-white/[0.06] px-3.5 py-2.5 text-[13px] leading-relaxed text-white/90">
-                {message.musicalAttachments && message.musicalAttachments.length > 0 ? (
-                  <div className="mb-2 flex flex-wrap gap-1">
-                    {message.musicalAttachments.map((attachment, index) => (
-                      <MusicalAttachmentChip
-                        key={`${attachment.source}:${attachment.id}:${index}`}
-                        attachment={attachment}
-                      />
-                    ))}
-                  </div>
+              <div className="ml-6">
+                <div className="rounded-none bg-white/[0.06] px-3.5 py-2.5 text-[13px] leading-relaxed text-white/90">
+                  {message.musicalAttachments && message.musicalAttachments.length > 0 ? (
+                    <div className="mb-2 flex flex-wrap gap-1">
+                      {message.musicalAttachments.map((attachment, index) => (
+                        <MusicalAttachmentChip
+                          key={`${attachment.source}:${attachment.id}:${index}`}
+                          attachment={attachment}
+                        />
+                      ))}
+                    </div>
+                  ) : null}
+                  <div className="whitespace-pre-wrap">{renderInlineBold(message.content)}</div>
+                </div>
+                {message.cancelled ? (
+                  <div className="mt-1 text-right text-[10px] leading-none text-white/25">Cancelled</div>
                 ) : null}
-                <div className="whitespace-pre-wrap">{renderInlineBold(message.content)}</div>
               </div>
             ) : (
               <div className="space-y-2 text-[13px] leading-relaxed text-white/78">
@@ -393,9 +402,11 @@ export function AiChatPanel({
         <CopilotComposer
           draft={draft}
           isBusy={isBusy}
+          aiRunning={aiRunning}
           statusText={`${statusLabel(generationStage, isBusy)}${providerLabel !== 'AUTO' ? ` · ${providerLabel}` : ''}`}
           onDraftChange={onDraftChange}
           onSend={onSend}
+          {...(onStop ? { onStop } : {})}
           onRegenerate={onRegenerate}
         />
       </div>
