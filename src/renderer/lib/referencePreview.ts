@@ -68,7 +68,7 @@ export async function playArrangementSource(path: string): Promise<void> {
   };
   source.start();
   previewSource = source;
-  useAppStore.setState({ statusLine: 'Playing Lyria source audio.' });
+  useAppStore.setState({ statusLine: 'Playing source audio.' });
 }
 
 export async function playArrangementMidi(): Promise<void> {
