@@ -118,6 +118,14 @@ import {
   restoreProjectFromSnapshot,
 } from '../../services/chatSession';
 import { runLocalAiCommand } from '../../services/aiLocalCommandRunner';
+import {
+  AiJobAbortError,
+  assertAiJobCurrent,
+  canCommitAiJob,
+  createAiJob,
+  isAbortError,
+  type AiJob
+} from '../../services/aiJob';
 import { createProject, executeAIPlan } from '../../services/aiPlan';
 import { applyClarificationResponse, clarificationExplanation, isAmbiguousEditPrompt, planAffectedBars, readStringList } from '../../services/editPlan';
 import { copilotTrace } from '../../services/copilotTrace';
@@ -365,6 +373,8 @@ interface AppState {
   isDirty: boolean;
   isExporting: boolean;
   isGenerating: boolean;
+  aiJob: AiJob | null;
+  cancelActiveAiJob: () => void;
   isInitializing: boolean;
   isLoading: boolean;
   isSaving: boolean;
@@ -988,8 +998,20 @@ function formatCopilotToolLabel(
 function buildDawToolContext(): DawToolContext {
   return {
     getProject: () => useAppStore.getState().currentProject,
-    updateProject: (updater, options) => useAppStore.getState().updateProject(updater, options),
-    addTrack: (request) => useAppStore.getState().addTrack(request),
+    updateProject: (updater, options) => {
+      assertPromptStillActive();
+      if (promptSession) {
+        promptSession.mutated = true;
+      }
+      return useAppStore.getState().updateProject(updater, options);
+    },
+    addTrack: (request) => {
+      assertPromptStillActive();
+      if (promptSession) {
+        promptSession.mutated = true;
+      }
+      return useAppStore.getState().addTrack(request);
+    },
     exportStems: async (format) => {
       const project = useAppStore.getState().currentProject;
       if (!project) return 'No project loaded.';
@@ -1026,6 +1048,7 @@ async function tryAnthropicCopilotWithTools(
   }
 
   const userIdx = copilotAnthropicMessages.length;
+  const ownerJobId = promptSession?.jobId;
   copilotAnthropicMessages.push({ role: 'user', content: copilotFirstUserTurn });
 
   let streamUnsub: (() => void) | undefined;
@@ -1070,7 +1093,15 @@ async function tryAnthropicCopilotWithTools(
         statusLine: round === 0 ? 'Copilot is thinking…' : 'Copilot is continuing…'
       });
 
-      const roundResult = await api.ai.copilotRound(enrichedProject, copilotAnthropicMessages);
+      const roundResult = await api.ai.copilotRound(
+        enrichedProject,
+        copilotAnthropicMessages,
+        promptRequestOptions()
+      );
+      if (roundResult.cancelled) {
+        throw new AiJobAbortError();
+      }
+      assertPromptStillActive();
 
       if (!roundResult.success || !roundResult.data) {
         copilotAnthropicMessages.splice(userIdx);
@@ -1113,6 +1144,9 @@ async function tryAnthropicCopilotWithTools(
             const card = allToolCards.find((c) => c.id === tu.id);
             if (card) card.status = 'done';
           } catch (err) {
+            if (isAbortError(err)) {
+              throw err;
+            }
             strings.push(err instanceof Error ? err.message : 'Tool error');
             const card = allToolCards.find((c) => c.id === tu.id);
             if (card) card.status = 'error';
@@ -1175,17 +1209,23 @@ async function tryAnthropicCopilotWithTools(
     }));
 
     return true;
-  } catch {
+  } catch (error) {
+    if (isAbortError(error)) {
+      throw error;
+    }
     copilotAnthropicMessages.splice(userIdx);
     return false;
   } finally {
     streamUnsub?.();
-    useAppStore.setState({
-      copilotStreamText: null,
-      copilotAwaitingFirstToken: false,
-      copilotToolsWorking: false,
-      copilotActiveToolCards: []
-    });
+    const current = useAppStore.getState().aiJob;
+    if (!ownerJobId || !current || current.id === ownerJobId) {
+      useAppStore.setState({
+        copilotStreamText: null,
+        copilotAwaitingFirstToken: false,
+        copilotToolsWorking: false,
+        copilotActiveToolCards: []
+      });
+    }
   }
 }
 
@@ -1235,12 +1275,13 @@ async function commitGenerateInstrumentAction(input: {
   });
 
   try {
-    const result = await api.ai.generateInstrument(
+    const result = ensureAiResult(await api.ai.generateInstrument(
       toGenerateInstrumentRequest(normalized, isolatedPrompt, generationGroupId, {
         ...(input.snapshot.filePath ? { projectFilePath: input.snapshot.filePath } : {}),
         timeSignature: input.snapshot.timeSignature
-      })
-    );
+      }),
+      promptRequestOptions()
+    ));
     if (!result.success || result.data === null) {
       throw new Error(result.error ?? result.message);
     }
@@ -1272,7 +1313,7 @@ async function commitGenerateInstrumentAction(input: {
       ...(typeof result.data.tempoBpm === 'number' ? { tempoBpm: result.data.tempoBpm } : {})
     });
     const nextProject = applyEntitlementTrackCap(input.snapshot, inserted.project);
-    await useAppStore.getState().setCurrentProject(nextProject);
+    await commitPromptProject(nextProject);
     projectHistory.execute(
       snapshotCommand(createHistoryLabelFromPrompt(input.prompt), input.snapshot, nextProject),
       input.snapshot
@@ -1333,7 +1374,7 @@ async function commitSelectedLyriaGeneration(input: {
   try {
     const beatsPerBar = beatsPerBarFromTimeSignature(input.snapshot.timeSignature);
     console.info('Stem generation mode:', plan.generationMode);
-    const result = await api.ai.generateInstrument({
+    const result = ensureAiResult(await api.ai.generateInstrument({
       prompt: plan.userPrompt,
       isolatedPrompt: plan.lyriaPrompt,
       instrument: 'piano',
@@ -1348,7 +1389,7 @@ async function commitSelectedLyriaGeneration(input: {
       ...(plan.requestedDurationSec != null ? { requestedDurationSec: plan.requestedDurationSec } : {}),
       ...(input.snapshot.filePath ? { projectFilePath: input.snapshot.filePath } : {}),
       ...(beatsPerBar !== 4 ? { beatsPerBar } : {})
-    });
+    }, promptRequestOptions()));
     if (!result.success || result.data === null) {
       throw new Error(result.error ?? result.message);
     }
@@ -1377,7 +1418,7 @@ async function commitSelectedLyriaGeneration(input: {
       if (capped.tracks.length !== inserted.project.tracks.length) {
         throw new Error('This plan cannot fit six stem tracks. Remove tracks or upgrade, then try again.');
       }
-      await useAppStore.getState().setCurrentProject(capped);
+      await commitPromptProject(capped);
       projectHistory.execute(
         snapshotCommand(createHistoryLabelFromPrompt(input.prompt), input.snapshot, capped),
         input.snapshot
@@ -1425,7 +1466,7 @@ async function commitSelectedLyriaGeneration(input: {
         throw new Error('I generated the audio, but couldn\'t add it to the timeline.');
       }
       const nextProject = applyEntitlementTrackCap(input.snapshot, inserted.project);
-      await useAppStore.getState().setCurrentProject(nextProject);
+      await commitPromptProject(nextProject);
       projectHistory.execute(
         snapshotCommand(createHistoryLabelFromPrompt(input.prompt), input.snapshot, nextProject),
         input.snapshot
@@ -1496,7 +1537,7 @@ async function commitSelectedLyriaGeneration(input: {
       throw new Error(midiExtractionFailMessage(result.data.midiSkipReason));
     }
     const nextProject = applyEntitlementTrackCap(input.snapshot, inserted.project);
-    await useAppStore.getState().setCurrentProject(nextProject);
+    await commitPromptProject(nextProject);
     projectHistory.execute(
       snapshotCommand(createHistoryLabelFromPrompt(input.prompt), input.snapshot, nextProject),
       input.snapshot
@@ -1558,12 +1599,13 @@ async function commitFullArrangement(input: {
     statusLine: 'Generating arrangement'
   });
   try {
-    const result = await api.ai.generateInstrument(
+    const result = ensureAiResult(await api.ai.generateInstrument(
       toFullArrangementRequest(input.plan, generationGroupId, {
         ...(input.snapshot.filePath ? { projectFilePath: input.snapshot.filePath } : {}),
         timeSignature: input.snapshot.timeSignature
-      })
-    );
+      }),
+      promptRequestOptions()
+    ));
     if (!result.success || result.data === null) {
       throw new Error(result.error ?? result.message);
     }
@@ -1612,7 +1654,7 @@ async function commitFullArrangement(input: {
       throw new Error(midiExtractionFailMessage(result.data.midiSkipReason));
     }
     const nextProject = applyEntitlementTrackCap(input.snapshot, inserted.project);
-    await useAppStore.getState().setCurrentProject(nextProject);
+    await commitPromptProject(nextProject);
     projectHistory.execute(
       snapshotCommand(createHistoryLabelFromPrompt(input.prompt), input.snapshot, nextProject),
       input.snapshot
@@ -1672,6 +1714,7 @@ async function commitGenerateInstrumentGroup(input: {
 
   try {
     for (const part of input.plan.instruments) {
+      assertPromptStillActive();
       const displayName = GENERATE_INSTRUMENT_SPECS[part.instrument].displayName;
       try {
         const action = normalizeGroupChild(input.plan, part, input.snapshot);
@@ -1688,12 +1731,13 @@ async function commitGenerateInstrumentGroup(input: {
           generationStage: 'generating_audio',
           statusLine: `Generating ${displayName}`
         });
-        const result = await api.ai.generateInstrument(
+        const result = ensureAiResult(await api.ai.generateInstrument(
           toGenerateInstrumentRequest(action, isolatedPrompt, parentGroupId, {
             ...(input.snapshot.filePath ? { projectFilePath: input.snapshot.filePath } : {}),
             timeSignature: input.snapshot.timeSignature
-          })
-        );
+          }),
+          promptRequestOptions()
+        ));
         if (!result.success || result.data === null || result.data.midiFailed || result.data.notes.length === 0) {
           attempts.push({
             instrument: part.instrument,
@@ -1721,6 +1765,9 @@ async function commitGenerateInstrumentGroup(input: {
           ...(result.data.transcriptionJobId ? { transcriptionJobId: result.data.transcriptionJobId } : {})
         });
       } catch (error) {
+        if (isAbortError(error)) {
+          throw error;
+        }
         attempts.push({
           instrument: part.instrument,
           failed: true,
@@ -1736,7 +1783,7 @@ async function commitGenerateInstrumentGroup(input: {
       throw new Error(summary);
     }
     const nextProject = applyEntitlementTrackCap(input.snapshot, settled.project);
-    await useAppStore.getState().setCurrentProject(nextProject);
+    await commitPromptProject(nextProject);
     projectHistory.execute(
       snapshotCommand(createHistoryLabelFromPrompt(input.prompt), input.snapshot, nextProject),
       input.snapshot
@@ -1783,6 +1830,74 @@ async function commitGenerateInstrumentGroup(input: {
     useTimelineStore.getState().clearAiHighlight();
     throw error;
   }
+}
+
+type PromptSession = {
+  jobId: string;
+  before: MusicProject | null;
+  projectWasAbsent: boolean;
+  historyCursor: number;
+  mutated: boolean;
+  reverted: boolean;
+};
+
+let promptSession: PromptSession | null = null;
+
+function assertPromptStillActive(): void {
+  if (!promptSession) {
+    return;
+  }
+  assertAiJobCurrent(useAppStore.getState().aiJob, promptSession.jobId);
+}
+
+function promptRequestOptions(): { jobId: string } | undefined {
+  return promptSession ? { jobId: promptSession.jobId } : undefined;
+}
+
+function revertPromptMutation(jobId: string): void {
+  const session = promptSession;
+  if (!session || session.jobId !== jobId || session.reverted || !session.mutated) {
+    return;
+  }
+  const current = useAppStore.getState().aiJob;
+  if (current && current.id !== jobId) {
+    return;
+  }
+  session.reverted = true;
+  projectHistory.revertTo(session.historyCursor);
+  if (session.before) {
+    void useAppStore.getState().setCurrentProject(restoreProjectFromSnapshot(session.before));
+  } else if (session.projectWasAbsent) {
+    useAppStore.setState({ currentProject: null });
+  }
+}
+
+async function commitPromptProject(next: MusicProject): Promise<void> {
+  const session = promptSession;
+  if (session) {
+    assertPromptStillActive();
+    session.mutated = true;
+  }
+  await useAppStore.getState().setCurrentProject(next);
+  if (!session) {
+    return;
+  }
+  if (canCommitAiJob(useAppStore.getState().aiJob, session.jobId)) {
+    return;
+  }
+  if (useAppStore.getState().aiJob?.id !== session.jobId) {
+    throw new AiJobAbortError();
+  }
+  revertPromptMutation(session.jobId);
+  throw new AiJobAbortError();
+}
+
+function ensureAiResult<T extends { cancelled?: boolean }>(result: T): T {
+  if (result.cancelled) {
+    throw new AiJobAbortError();
+  }
+  assertPromptStillActive();
+  return result;
 }
 
 async function executePrompt(
@@ -1862,11 +1977,24 @@ async function executePrompt(
   }
   useTimelineStore.getState().clearAiHighlight();
 
+  const beforeProject = useAppStore.getState().currentProject;
+  const aiJob = createAiJob(prompt);
+  promptSession = {
+    jobId: aiJob.id,
+    before: beforeProject ? cloneProjectSnapshot(beforeProject) : null,
+    projectWasAbsent: beforeProject === null,
+    historyCursor: projectHistory.mark(),
+    mutated: false,
+    reverted: false
+  };
+  let settled: 'completed' | 'failed' | 'cancelled' = 'completed';
+
   useAppStore.setState({
     draft: '',
     musicalAttachments: [],
     lastMusicalAttachments: storedIdentities,
     messages: nextMessages,
+    aiJob,
     isGenerating: true,
     generationStage: 'interpreting',
     statusLine: 'Understanding your project...',
@@ -1970,7 +2098,9 @@ async function executePrompt(
         statusLine: 'Applying command...'
       });
       try {
-        const result = await runLocalAiCommand(route, snapshot, prompt);
+        assertPromptStillActive();
+        const result = await runLocalAiCommand(route, snapshot, prompt, aiJob.controller.signal);
+        assertPromptStillActive();
         const diffLines = summarizeProjectDelta(snapshot, result.project);
 
         if (result.transport === 'stop') {
@@ -1985,7 +2115,7 @@ async function executePrompt(
           statusLine: 'Loading instruments and audio preview...'
         });
 
-        await useAppStore.getState().setCurrentProject(result.project);
+        await commitPromptProject(result.project);
         useTimelineStore.getState().endAiHighlight();
 
         if (result.transport === 'play' && !useAppStore.getState().audioState.isPlaying) {
@@ -2009,6 +2139,9 @@ async function executePrompt(
         });
         return;
       } catch (localErr) {
+        if (isAbortError(localErr)) {
+          throw localErr;
+        }
         useTimelineStore.getState().clearAiHighlight();
         if (snapshotForUndo !== null) {
           await useAppStore.getState().setCurrentProject(restoreProjectFromSnapshot(snapshotForUndo));
@@ -2092,9 +2225,10 @@ async function executePrompt(
     ) {
       const timeline = useTimelineStore.getState();
       const liveState = useAppStore.getState();
-      const planResult = await api.ai.planMusicalEdit({
+      const planResult = ensureAiResult(await api.ai.planMusicalEdit({
         prompt: composeInterpreterUserPrompt(augmentedPromptForLlm, followUp),
         project: liveProject,
+        ...(promptRequestOptions() ?? {}),
         provider: MUSICAL_EDIT_PLANNER_PROVIDER,
         selectedTrackIds: timeline.selectedTrackId ? [timeline.selectedTrackId] : [],
         selectedClipIds: explicitClips.length > 0 ? explicitClips.map((clip) => clip.clipId) : [...liveState.selectedClipIds],
@@ -2102,7 +2236,7 @@ async function executePrompt(
         focusedSectionId: timeline.focusedSectionId,
         playbackLoop: timeline.playbackLoop,
         playheadBar: liveState.audioState.currentPlayhead
-      });
+      }));
       if (!planResult.success || planResult.data === null) {
         throw new Error(planResult.error ?? planResult.message);
       }
@@ -2162,10 +2296,11 @@ async function executePrompt(
       return;
     }
 
-    const interpretation = await api.ai.interpretPrompt(
+    const interpretation = ensureAiResult(await api.ai.interpretPrompt(
       composeInterpreterUserPrompt(augmentedPromptForLlm, followUp),
-      liveProject
-    );
+      liveProject,
+      promptRequestOptions()
+    ));
 
     if (!interpretation.success || interpretation.data === null) {
       projectHistory.discardLastUndoPointIfUnchanged();
@@ -2335,7 +2470,7 @@ async function executePrompt(
           id: plannerId,
           ...(interpretation.data.model ? { model: interpretation.data.model } : {})
         },
-        generate: (request) => api.ai.generateProjectFoundation(request)
+        generate: (request) => api.ai.generateProjectFoundation(request, promptRequestOptions())
       });
 
       if (pfmResult.source === 'pfm' && pfmResult.project) {
@@ -2352,6 +2487,7 @@ async function executePrompt(
             historyLabel: createHistoryLabelFromPrompt(prompt),
             userPrompt: prompt,
             recordHistory: false,
+            signal: aiJob.controller.signal,
             ...studioLibraryForSong
           });
           projectFromPfm = follow.project;
@@ -2392,6 +2528,7 @@ async function executePrompt(
           historyLabel: createHistoryLabelFromPrompt(prompt),
           userPrompt: prompt,
           recordHistory: false,
+          signal: aiJob.controller.signal,
           ...studioLibraryForSong
         });
         nextProject = applyEntitlementTrackCap(snapshot, execution.project);
@@ -2402,6 +2539,7 @@ async function executePrompt(
         historyLabel: createHistoryLabelFromPrompt(prompt),
         userPrompt: prompt,
         recordHistory: false,
+        signal: aiJob.controller.signal,
         ...studioLibraryOption
       });
       nextProject = applyEntitlementTrackCap(snapshot, execution.project);
@@ -2422,7 +2560,7 @@ async function executePrompt(
       statusLine: 'Loading instruments and audio preview...'
     });
 
-    await useAppStore.getState().setCurrentProject(nextProject);
+    await commitPromptProject(nextProject);
     projectHistory.execute(
       snapshotCommand(createHistoryLabelFromPrompt(prompt), snapshot, nextProject),
       snapshot
@@ -2471,12 +2609,34 @@ async function executePrompt(
     }
   } catch (error) {
     useTimelineStore.getState().clearAiHighlight();
-    if (snapshotForUndo !== null && !(error instanceof ReportedGenerationError)) {
+    if (isAbortError(error)) {
+      settled = 'cancelled';
+      revertPromptMutation(aiJob.id);
+      const current = useAppStore.getState().aiJob;
+      if (current?.id === aiJob.id && current.status === 'running') {
+        useAppStore.setState({
+          aiJob: { ...current, status: 'cancelled' },
+          isGenerating: false,
+          generationStage: 'ready',
+          statusLine: 'Cancelled',
+          copilotStreamText: null,
+          copilotAwaitingFirstToken: false,
+          copilotToolsWorking: false,
+          copilotActiveToolCards: []
+        });
+      }
+      return;
+    }
+
+    settled = 'failed';
+    const currentJob = useAppStore.getState().aiJob;
+    const ownsFailure = !currentJob || currentJob.id === aiJob.id;
+    if (snapshotForUndo !== null && ownsFailure && !(error instanceof ReportedGenerationError)) {
       await useAppStore.getState().setCurrentProject(restoreProjectFromSnapshot(snapshotForUndo));
       projectHistory.discardLastUndoPointIfUnchanged();
     }
 
-    if (error instanceof ReportedGenerationError) {
+    if (error instanceof ReportedGenerationError || !ownsFailure) {
       return;
     }
 
@@ -2488,13 +2648,21 @@ async function executePrompt(
       statusLine: errMsg
     });
   } finally {
-    useAppStore.setState({
-      isGenerating: false,
-      copilotStreamText: null,
-      copilotAwaitingFirstToken: false,
-      copilotToolsWorking: false,
-      copilotActiveToolCards: []
-    });
+    const current = useAppStore.getState().aiJob;
+    if (current?.id === aiJob.id) {
+      useAppStore.setState({
+        isGenerating: false,
+        aiJob: current.status === 'running' ? { ...current, status: settled } : current,
+        copilotStreamText: null,
+        copilotAwaitingFirstToken: false,
+        copilotToolsWorking: false,
+        copilotActiveToolCards: []
+      });
+    }
+    if (promptSession?.jobId === aiJob.id) {
+      promptSession = null;
+    }
+    void getDesktopApi().ai.finishJob(aiJob.id);
   }
 }
 
@@ -2522,6 +2690,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   isDirty: false,
   isExporting: false,
   isGenerating: false,
+  aiJob: null,
   isInitializing: false,
   isLoading: false,
   isSaving: false,
@@ -2974,12 +3143,46 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
   async sendChatMessage() {
     const draft = get().draft.trim();
+    const job = get().aiJob;
 
-    if (draft.length === 0) {
+    if (draft.length === 0 || (job && (job.status === 'running' || job.status === 'cancelling'))) {
       return;
     }
 
     await executePrompt(draft);
+  },
+  cancelActiveAiJob() {
+    const job = get().aiJob;
+    if (!job || (job.status !== 'running' && job.status !== 'cancelling')) {
+      return;
+    }
+    set({ aiJob: { ...job, status: 'cancelling' } });
+    job.controller.abort();
+    void getDesktopApi().ai.cancelJob(job.id);
+    revertPromptMutation(job.id);
+    set((state) => {
+      let lastUser = -1;
+      state.messages.forEach((message, index) => {
+        if (message.role === 'user') {
+          lastUser = index;
+        }
+      });
+      return {
+        aiJob: state.aiJob?.id === job.id ? { ...state.aiJob, status: 'cancelled' as const } : state.aiJob,
+        isGenerating: state.aiJob?.id === job.id ? false : state.isGenerating,
+        generationStage: state.aiJob?.id === job.id ? 'ready' as const : state.generationStage,
+        statusLine: state.aiJob?.id === job.id ? 'Cancelled' : state.statusLine,
+        copilotStreamText: null,
+        copilotAwaitingFirstToken: false,
+        copilotToolsWorking: false,
+        copilotActiveToolCards: [],
+        messages: state.messages.map((message, index) => (
+          index === lastUser && message.content === job.prompt
+            ? { ...message, cancelled: true }
+            : message
+        ))
+      };
+    });
   },
   async applyPendingAIPlan() {
     const pendingEdit = get().pendingEdit;
@@ -3287,7 +3490,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
   async sendMutationPrompt(prompt) {
-    if (get().isGenerating || !prompt.trim()) {
+    const job = get().aiJob;
+    if (get().isGenerating || (job && (job.status === 'running' || job.status === 'cancelling')) || !prompt.trim()) {
       return;
     }
 
@@ -3296,7 +3500,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   async regenerateLastPrompt() {
     const lastPrompt = get().lastPrompt;
 
-    if (!lastPrompt || get().isGenerating) {
+    const job = get().aiJob;
+    if (!lastPrompt || get().isGenerating || (job && (job.status === 'running' || job.status === 'cancelling'))) {
       return;
     }
 
