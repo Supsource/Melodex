@@ -45,7 +45,7 @@ func (s *Server) handleInstrumentGenerate(w http.ResponseWriter, r *http.Request
 	}
 	generationMode := strings.TrimSpace(body.GenerationMode)
 	switch generationMode {
-	case "", "midi", "wav", "instrument_only", "instrument_vocals":
+	case "", "midi", "wav", "instrument_only", "instrument_vocals", "stems":
 	default:
 		writeError(w, r, http.StatusBadRequest, "invalid generation mode")
 		return
