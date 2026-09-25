@@ -33,17 +33,19 @@ type SubscriptionRow struct {
 }
 
 type CreditAccount struct {
-	UserID               uuid.UUID
-	Available            int64
-	Reserved             int64
-	LifetimeGranted      int64
-	PeriodStart          *time.Time
-	PeriodEnd            *time.Time
-	GenerationAvailable  int64
-	GenerationReserved   int64
-	EditAvailable        int64
-	EditReserved         int64
-	PlanIDAtPeriod       string
+	UserID              uuid.UUID
+	Available           int64
+	Reserved            int64
+	LifetimeGranted     int64
+	PeriodStart         *time.Time
+	PeriodEnd           *time.Time
+	GenerationAvailable int64
+	GenerationReserved  int64
+	MidiAvailable       int64
+	MidiReserved        int64
+	EditAvailable       int64
+	EditReserved        int64
+	PlanIDAtPeriod      string
 }
 
 type CreditTx struct {
