@@ -52,6 +52,8 @@ function statusLabel(stage: GenerationStage, isBusy: boolean): string {
         return 'Downloading audio';
       case 'extracting_midi':
         return 'Extracting MIDI';
+      case 'separating_stems':
+        return 'Separating stems...';
       case 'creating_track':
         return 'Creating editable track';
       default:
