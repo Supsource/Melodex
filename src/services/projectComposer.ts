@@ -10,6 +10,7 @@ import { shiftClipNotes, syncClipFields } from '../common/clips';
 import { arrangementFromUnknown, ensureProjectArrangement, getClipLength } from '../common/project';
 import { cleanupProjectTracks, getTrackClips, setTrackClips, syncProjectTracks } from '../common/tracks';
 import type { ArrangementSection, AudioInstrumentId, JsonValue, MusicAction, MusicProject, MusicStyle, Section, Track, TrackMidiData, TrackType } from '../common/types';
+import { throwIfAborted } from './aiJob';
 import { applyMidiPatchWithStats, ensureArrangement, generateAddedInstrumentClips, generateMidiPatch, generateProjectMidi } from './midiGenerator';
 import { polishGeneratedProject } from './mixBrain/polish';
 import {
@@ -129,6 +130,7 @@ export interface ApplyActionsOptions {
   userPrompt?: string;
   /** Resolved MIDI Core clips to place instead of synthesized notes. */
   studioLibrary?: StudioLibraryHydrationInput;
+  signal?: AbortSignal;
 }
 
 interface TrackDirective {
@@ -2149,6 +2151,7 @@ export function applyActionsToProject(
   actions: MusicAction[],
   options: ApplyActionsOptions = {}
 ): MusicProject {
+  throwIfAborted(options.signal);
   const shouldRecordHistory = options.recordHistory ?? true;
   const historyBefore = shouldRecordHistory ? cloneProject(project) : null;
 
@@ -2204,6 +2207,7 @@ export function applyActionsToProject(
       : actions;
 
   for (const action of liveActions) {
+    throwIfAborted(options.signal);
     const parameters = action.parameters as Record<string, unknown>;
 
     switch (action.type) {
@@ -2680,6 +2684,7 @@ export function applyActionsToProject(
     clearMidiForTracks(normalizedProject, affectedTrackIds);
   }
 
+  throwIfAborted(options.signal);
   const baseProject = shouldGenerateMidi
     ? generateProjectMidi(normalizedProject, {
       style: projectState.style,
@@ -2690,6 +2695,7 @@ export function applyActionsToProject(
       drumComplexity: projectState.drumComplexity,
       recipe: projectState.recipe,
       generationToken,
+      ...(options.signal ? { signal: options.signal } : {}),
       ...(options.userPrompt !== undefined ? { userPrompt: options.userPrompt } : {}),
       ...(regenerateAll ? {} : targetTrackIds.size > 0 ? { targetTrackIds: [...targetTrackIds] } : {}),
       ...(regenerateAll ? {} : targetSections.size > 0 ? { targetSections: [...targetSections] } : {})
@@ -2710,6 +2716,7 @@ export function applyActionsToProject(
 
   let instrumentProject = baseProject;
   for (const target of addInstrumentTargets) {
+    throwIfAborted(options.signal);
     const track = instrumentProject.tracks.find((entry) => entry.id === target.trackId);
     if (!track || target.sections.length === 0) {
       continue;
