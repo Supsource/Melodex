@@ -471,7 +471,7 @@ export interface Clip {
   patternRef?: string;
   /** Links Lyria audio + transcribed MIDI sibling clips from one generation. */
   generationGroupId?: string;
-  generationRole?: 'lyria_audio' | 'lyria_midi';
+  generationRole?: 'lyria_audio' | 'lyria_midi' | 'lyria_stem';
   /** True on the MIDI sibling transcribed from the audible generated audio clip. */
   generatedFromAudio?: boolean;
   sourceAudioClipId?: string;
@@ -797,6 +797,7 @@ export type GenerationStage =
   | 'generating_audio'
   | 'downloading_audio'
   | 'extracting_midi'
+  | 'separating_stems'
   | 'creating_track'
   | 'ready'
   | 'error';
@@ -808,6 +809,7 @@ export type InstrumentGenerationStage =
   | 'generating_audio'
   | 'downloading_audio'
   | 'extracting_midi'
+  | 'separating_stems'
   | 'creating_track'
   | 'complete'
   | 'error';
@@ -837,7 +839,22 @@ export interface GenerateInstrumentRequest {
   /** User asked for a wall-clock length, such as 2 minutes. */
   requestedDurationSec?: number;
   /** Explicit prompt-bar mode. Absent for older single-instrument requests. */
-  generationMode?: 'midi' | 'wav' | 'instrument_only' | 'instrument_vocals';
+  generationMode?: 'midi' | 'wav' | 'instrument_only' | 'instrument_vocals' | 'stems';
+}
+
+export interface GeneratedStemFile {
+  filePath: string;
+  /** Seconds from the decoded stem WAV, not from the Lyria sample rate. */
+  durationSec: number;
+}
+
+export interface GeneratedStemSet {
+  drums: GeneratedStemFile;
+  bass: GeneratedStemFile;
+  piano: GeneratedStemFile;
+  guitar: GeneratedStemFile;
+  other: GeneratedStemFile;
+  vocals: GeneratedStemFile;
 }
 
 export interface GenerateInstrumentAudioMeta {
@@ -872,7 +889,9 @@ export interface GenerateInstrumentResult {
     removedDuringStitch: number;
     instruments: Array<{ instrument: string; rawNotes: number; stitchedNotes: number }>;
   };
-  generationMode?: 'midi' | 'wav' | 'instrument_only' | 'instrument_vocals';
+  generationMode?: 'midi' | 'wav' | 'instrument_only' | 'instrument_vocals' | 'stems';
+  /** Present for Stems mode. The mix WAV stays on `audio.filePath`. */
+  stems?: GeneratedStemSet;
 }
 
 export interface IpcResult<T> {
