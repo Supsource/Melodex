@@ -865,6 +865,8 @@ export interface GenerateInstrumentResult {
   }>;
   arrangementBars?: number;
   transcriptionChunks?: Array<{ startSec: number; endSec: number }>;
+  /** Time ranges that stayed without MIDI after the failed section was retried. */
+  transcriptionGaps?: Array<{ startSec: number; endSec: number; skipReason?: MidiSkipReason }>;
   transcriptionFidelity?: {
     timingRequested: 'performance';
     removedDuringStitch: number;
