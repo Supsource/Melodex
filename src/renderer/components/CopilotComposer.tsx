@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowUp, ChevronDown } from 'lucide-react';
+import { ArrowUp, ChevronDown, Square } from 'lucide-react';
 
 import { parseMusicalDragPayload, promptAttachmentFromDrag, attachmentKey } from '@common/musicalContext';
 import { readMusicalDragPayload } from '@/lib/dragPayload';
@@ -43,8 +43,10 @@ interface CopilotComposerProps {
   draft: string;
   isBusy: boolean;
   statusText: string;
+  aiRunning?: boolean;
   onDraftChange: (value: string) => void;
   onSend: () => Promise<void>;
+  onStop?: () => void;
   onRegenerate: () => Promise<void>;
 }
 
@@ -52,8 +54,10 @@ export function CopilotComposer({
   draft,
   isBusy,
   statusText,
+  aiRunning = false,
   onDraftChange,
-  onSend
+  onSend,
+  onStop
 }: CopilotComposerProps) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const heightDragRef = useRef<{ startY: number; startHeight: number } | null>(null);
@@ -352,17 +356,30 @@ export function CopilotComposer({
               </div>
             ) : null}
           </div>
-          <button
-            type="button"
-            disabled={!canSend}
-            title="Send"
-            onClick={() => void onSend()}
-            className={`ml-auto flex size-7 shrink-0 items-center justify-center rounded-none transition ${
-              canSend ? 'bg-white text-black hover:bg-white/90' : 'bg-white/10 text-white/35'
-            }`}
-          >
-            <ArrowUp className="size-3.5" strokeWidth={2.4} />
-          </button>
+          {aiRunning ? (
+            <button
+              type="button"
+              title="Stop generation"
+              aria-label="Stop generation"
+              onClick={() => onStop?.()}
+              className="ml-auto flex size-7 shrink-0 items-center justify-center rounded-none bg-white text-black transition hover:bg-white/90"
+            >
+              <Square className="size-3 fill-current" strokeWidth={2.4} />
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={!canSend}
+              title="Send"
+              aria-label="Send"
+              onClick={() => void onSend()}
+              className={`ml-auto flex size-7 shrink-0 items-center justify-center rounded-none transition ${
+                canSend ? 'bg-white text-black hover:bg-white/90' : 'bg-white/10 text-white/35'
+              }`}
+            >
+              <ArrowUp className="size-3.5" strokeWidth={2.4} />
+            </button>
+          )}
         </div>
       </div>
     </div>
