@@ -42,8 +42,8 @@ export function resolveProjectFoundationScript(): string {
 export class LocalTansenProvider implements TansenProvider {
   readonly kind = 'local' as const;
 
-  generate(request: ProjectFoundationGenerateRequest): Promise<ProjectFoundationGenerateResult> {
-    return new Promise((resolve) => {
+  generate(request: ProjectFoundationGenerateRequest, signal?: AbortSignal): Promise<ProjectFoundationGenerateResult> {
+    return new Promise((resolve, reject) => {
       const scriptPath = resolveProjectFoundationScript();
       if (!existsSync(scriptPath)) {
         console.error('[ProducerBrain] Missing generate script:', scriptPath);
@@ -120,8 +120,27 @@ export class LocalTansenProvider implements TansenProvider {
       let out = '';
       let errChunk = '';
       let settled = false;
+      let timer: ReturnType<typeof setTimeout> | undefined;
 
-      const timer = setTimeout(() => {
+      const abortLocal = () => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        if (timer) {
+          clearTimeout(timer);
+        }
+        signal?.removeEventListener('abort', abortLocal);
+        proc.kill('SIGTERM');
+        reject(new DOMException('The operation was aborted.', 'AbortError'));
+      };
+      if (signal?.aborted) {
+        abortLocal();
+        return;
+      }
+      signal?.addEventListener('abort', abortLocal, { once: true });
+
+      timer = setTimeout(() => {
         if (settled) return;
         settled = true;
         proc.kill('SIGTERM');
@@ -139,7 +158,10 @@ export class LocalTansenProvider implements TansenProvider {
       const finish = (result: ProjectFoundationGenerateResult) => {
         if (settled) return;
         settled = true;
-        clearTimeout(timer);
+        if (timer) {
+          clearTimeout(timer);
+        }
+        signal?.removeEventListener('abort', abortLocal);
         resolve(result);
       };
 
