@@ -10,10 +10,25 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/Supsource/Melodex/backend/internal/authn"
+	"github.com/Supsource/Melodex/backend/internal/billing"
 	"github.com/Supsource/Melodex/backend/internal/config"
 	"github.com/Supsource/Melodex/backend/internal/lyria"
+	"github.com/Supsource/Melodex/backend/internal/store/memory"
+	"github.com/Supsource/Melodex/backend/internal/usage"
 )
+
+func lyriaHandler(cfg config.Config) http.Handler {
+	db := memory.New()
+	usageSvc := usage.New(db)
+	bill := billing.New(db, usageSvc, nil)
+	return NewHandlerWithServices(cfg, stubVerifier{user: authn.User{ID: uuid.NewString()}}, stubPing{}, silentLog(), Services{
+		Billing: bill,
+		Usage:   usageSvc,
+	})
+}
 
 func TestInstrumentGenerateUnauthorized(t *testing.T) {
 	h := NewHandler(testCfg(), stubVerifier{err: authn.ErrInvalidToken}, stubPing{}, silentLog())
@@ -27,7 +42,7 @@ func TestInstrumentGenerateUnauthorized(t *testing.T) {
 
 func TestInstrumentGenerateUnavailableWithoutKey(t *testing.T) {
 	cfg := testCfg()
-	h := NewHandler(cfg, stubVerifier{user: authn.User{ID: "user-1"}}, stubPing{}, silentLog())
+	h := lyriaHandler(cfg)
 	req := httptest.NewRequest(http.MethodPost, "/v1/ai/instruments/generate", strings.NewReader(`{"prompt":"isolated bass"}`))
 	req.Header.Set("Authorization", "Bearer client-jwt")
 	rec := httptest.NewRecorder()
@@ -82,7 +97,7 @@ func TestInstrumentGenerateOpenRouterAudio(t *testing.T) {
 	cfg.OpenRouterBaseURL = upstream.URL
 	cfg.OpenRouterLyriaModel = lyria.DefaultModel
 	cfg.OpenRouterLyriaTimeout = 5 * time.Second
-	h := NewHandler(cfg, stubVerifier{user: authn.User{ID: "user-1"}}, stubPing{}, silentLog())
+	h := lyriaHandler(cfg)
 	req := httptest.NewRequest(http.MethodPost, "/v1/ai/instruments/generate", strings.NewReader(`{"prompt":"isolated electric bass","model":"client-selected-model"}`))
 	req.Header.Set("Authorization", "Bearer client-jwt")
 	rec := httptest.NewRecorder()
@@ -141,7 +156,7 @@ func TestInstrumentGenerateRejectsUpstreamError(t *testing.T) {
 	cfg.OpenRouterBaseURL = upstream.URL
 	cfg.OpenRouterLyriaModel = lyria.DefaultModel
 	cfg.OpenRouterLyriaTimeout = 5 * time.Second
-	h := NewHandler(cfg, stubVerifier{user: authn.User{ID: "user-1"}}, stubPing{}, silentLog())
+	h := lyriaHandler(cfg)
 	req := httptest.NewRequest(http.MethodPost, "/v1/ai/instruments/generate", strings.NewReader(`{"prompt":"isolated bass"}`))
 	req.Header.Set("Authorization", "Bearer client-jwt")
 	rec := httptest.NewRecorder()
@@ -173,7 +188,7 @@ func TestInstrumentGenerateRetriesMissingAudio(t *testing.T) {
 	cfg.OpenRouterBaseURL = upstream.URL
 	cfg.OpenRouterLyriaModel = lyria.DefaultModel
 	cfg.OpenRouterLyriaTimeout = 5 * time.Second
-	h := NewHandler(cfg, stubVerifier{user: authn.User{ID: "user-1"}}, stubPing{}, silentLog())
+	h := lyriaHandler(cfg)
 	req := httptest.NewRequest(http.MethodPost, "/v1/ai/instruments/generate", strings.NewReader(`{"prompt":"a sad beat","generationMode":"midi"}`))
 	req.Header.Set("Authorization", "Bearer client-jwt")
 	rec := httptest.NewRecorder()
@@ -197,7 +212,7 @@ func TestInstrumentGenerateMalformedStream(t *testing.T) {
 	cfg.OpenRouterBaseURL = upstream.URL
 	cfg.OpenRouterLyriaModel = lyria.DefaultModel
 	cfg.OpenRouterLyriaTimeout = 5 * time.Second
-	h := NewHandler(cfg, stubVerifier{user: authn.User{ID: "user-1"}}, stubPing{}, silentLog())
+	h := lyriaHandler(cfg)
 	req := httptest.NewRequest(http.MethodPost, "/v1/ai/instruments/generate", strings.NewReader(`{"prompt":"isolated bass"}`))
 	req.Header.Set("Authorization", "Bearer client-jwt")
 	rec := httptest.NewRecorder()
@@ -220,7 +235,7 @@ func TestInstrumentGenerateAcceptsStemsMode(t *testing.T) {
 	cfg.OpenRouterBaseURL = upstream.URL
 	cfg.OpenRouterLyriaModel = lyria.DefaultModel
 	cfg.OpenRouterLyriaTimeout = 5 * time.Second
-	h := NewHandler(cfg, stubVerifier{user: authn.User{ID: "user-1"}}, stubPing{}, silentLog())
+	h := lyriaHandler(cfg)
 	req := httptest.NewRequest(http.MethodPost, "/v1/ai/instruments/generate", strings.NewReader(`{"prompt":"a short song","generationMode":"stems"}`))
 	req.Header.Set("Authorization", "Bearer client-jwt")
 	rec := httptest.NewRecorder()
@@ -236,7 +251,7 @@ func TestInstrumentGenerateAcceptsStemsMode(t *testing.T) {
 func TestInstrumentGenerateRejectsUnknownMode(t *testing.T) {
 	cfg := testCfg()
 	cfg.OpenRouterAPIKey = "sk-openrouter-secret-never-return"
-	h := NewHandler(cfg, stubVerifier{user: authn.User{ID: "user-1"}}, stubPing{}, silentLog())
+	h := lyriaHandler(cfg)
 	req := httptest.NewRequest(http.MethodPost, "/v1/ai/instruments/generate", strings.NewReader(`{"prompt":"a short song","generationMode":"karaoke"}`))
 	req.Header.Set("Authorization", "Bearer client-jwt")
 	rec := httptest.NewRecorder()
