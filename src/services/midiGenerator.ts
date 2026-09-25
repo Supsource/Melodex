@@ -59,6 +59,11 @@ export interface GenerateMidiOptions {
   targetSections?: string[];
   musicPlan?: MusicPlanCompileInput;
   contextualInput?: ContextualGenerationInput;
+  signal?: AbortSignal;
+}
+
+function generationSignal(options: GenerateMidiOptions): { signal: AbortSignal } | undefined {
+  return options.signal ? { signal: options.signal } : undefined;
 }
 
 function resolveStyle(project: MusicProject): MusicStyle {
@@ -395,6 +400,7 @@ export function generateProjectMidi(
       durationBars: options.durationBars ?? project.durationBars,
       musicPlan,
       existingTracks: existingTrackRefs(project),
+      ...generationSignal(options),
     });
     const targetTrackIds = intent.instrumentRoles.map((role) => role.trackId);
     const merged = mergeGeneratedClipsIntoProject(
@@ -426,7 +432,10 @@ export function generateProjectMidi(
 
   const storedIntent = getStoredIntent(project);
   if (hasTargets && storedIntent) {
-    const regenParams: Parameters<typeof regenerateFromIntent>[0] = { intent: storedIntent };
+    const regenParams: Parameters<typeof regenerateFromIntent>[0] = {
+      intent: storedIntent,
+      ...generationSignal(options)
+    };
     if (options.targetTrackIds) regenParams.targetTrackIds = options.targetTrackIds;
     if (options.targetSections) regenParams.targetSectionIds = options.targetSections;
     const { project: genResult } = regenerateFromIntent(regenParams);
@@ -446,6 +455,7 @@ export function generateProjectMidi(
     mood,
     seed: options.seed,
     durationBars: options.durationBars ?? project.durationBars,
+    ...generationSignal(options),
   });
 
   const fullResult = {
@@ -488,6 +498,7 @@ export function generateSongStructure(
     mood,
     seed: options.seed ?? Date.now(),
     durationBars: options.durationBars ?? project.durationBars,
+    ...generationSignal(options),
   });
 
   const fullResult = {
