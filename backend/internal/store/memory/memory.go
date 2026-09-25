@@ -40,6 +40,7 @@ func catalogPlan(id domain.PlanID) domain.Plan {
 		Active:             true,
 		MonthlyCredits:     lim.Generations,
 		MonthlyGenerations: lim.Generations,
+		MonthlyMidi:        lim.MidiGenerations,
 		MonthlyEdits:       lim.Edits,
 		MaxTracks:          lim.MaxTracks,
 	}
@@ -48,10 +49,10 @@ func catalogPlan(id domain.PlanID) domain.Plan {
 func New() *Store {
 	return &Store{
 		plans: map[domain.PlanID]domain.Plan{
-			domain.PlanFree:    catalogPlan(domain.PlanFree),
-			domain.PlanHobby:   catalogPlan(domain.PlanHobby),
-			domain.PlanCreator: catalogPlan(domain.PlanCreator),
-			domain.PlanLabel:   catalogPlan(domain.PlanLabel),
+			domain.PlanFree:     catalogPlan(domain.PlanFree),
+			domain.PlanHobby:    catalogPlan(domain.PlanHobby),
+			domain.PlanCreator:  catalogPlan(domain.PlanCreator),
+			domain.PlanProducer: catalogPlan(domain.PlanProducer),
 		},
 		customers:    map[uuid.UUID]string{},
 		subs:         map[uuid.UUID]store.SubscriptionRow{},
