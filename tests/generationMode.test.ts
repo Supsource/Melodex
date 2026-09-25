@@ -7,7 +7,8 @@ import {
   buildLyriaRequest,
   isClearProjectEdit,
   isNewLyriaGeneration,
-  lyriaSuccessMessage
+  lyriaSuccessMessage,
+  shouldUseLyriaGeneration
 } from '../src/common/generationMode';
 
 function emptyProject(): MusicProject {
@@ -79,8 +80,24 @@ describe('explicit Lyria modes', () => {
     expect(isClearProjectEdit('change the chords in bars 8-16')).toBe(true);
     expect(isClearProjectEdit('add reverb to the guitar')).toBe(true);
     expect(isNewLyriaGeneration('generate a chill lofi beat')).toBe(true);
+    expect(isNewLyriaGeneration('geneate a sad beat')).toBe(true);
+    expect(isClearProjectEdit('geneate a sad beat')).toBe(false);
+    expect(isNewLyriaGeneration('genrate a sad beat')).toBe(true);
     expect(isNewLyriaGeneration('generate a darker lofi beat')).toBe(true);
     expect(isNewLyriaGeneration('Generate a dark emotional sitar melody')).toBe(true);
+  });
+
+  it('sends MIDI mode to native generation and the audio modes to Lyria', () => {
+    const prompt = 'generate a chill lofi beat';
+    expect(shouldUseLyriaGeneration(prompt, 'midi')).toBe(false);
+    expect(shouldUseLyriaGeneration(prompt, 'wav')).toBe(true);
+    expect(shouldUseLyriaGeneration(prompt, 'instrument_only')).toBe(true);
+    expect(shouldUseLyriaGeneration(prompt, 'instrument_vocals')).toBe(true);
+    expect(shouldUseLyriaGeneration('make a 16 bar beat', 'midi')).toBe(false);
+    expect(shouldUseLyriaGeneration('make the bass quieter', 'midi')).toBe(false);
+    expect(shouldUseLyriaGeneration('make the bass quieter', 'wav')).toBe(false);
+    expect(shouldUseLyriaGeneration('remove the piano', 'instrument_only')).toBe(false);
+    expect(shouldUseLyriaGeneration('add reverb to the guitar', 'instrument_vocals')).toBe(false);
   });
 
   it('inserts visible audio and no MIDI for an audio mode', () => {
