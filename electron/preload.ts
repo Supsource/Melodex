@@ -48,7 +48,8 @@ import {
   type MidiContentInstallStatus,
   type MidiContentPackLatest,
   type MidiContentClipMeta,
-  type MidiLibraryClipDetail
+  type MidiLibraryClipDetail,
+  type UpdateStatus
 } from '../src/common/types';
 
 const PRELOAD_DIR = dirname(fileURLToPath(import.meta.url));
@@ -398,6 +399,20 @@ const bridge: ElectronBridge = {
       ipcRenderer.invoke(IPC_CHANNELS.generationComplete, id) as Promise<ControlPlaneResult<GenerationJobStart>>,
     failGeneration: (id: string, error?: string) =>
       ipcRenderer.invoke(IPC_CHANNELS.generationFail, id, error) as Promise<ControlPlaneResult<GenerationJobStart>>
+  },
+  updater: {
+    getStatus: () => ipcRenderer.invoke(IPC_CHANNELS.updaterGetStatus) as Promise<UpdateStatus>,
+    download: () => ipcRenderer.invoke(IPC_CHANNELS.updaterDownload) as Promise<void>,
+    install: () => ipcRenderer.invoke(IPC_CHANNELS.updaterInstall) as Promise<void>,
+    onStatus: (listener: (status: UpdateStatus) => void) => {
+      const handler = (_event: Electron.IpcRendererEvent, status: UpdateStatus) => {
+        listener(status);
+      };
+      ipcRenderer.on(IPC_CHANNELS.updaterStatus, handler);
+      return () => {
+        ipcRenderer.removeListener(IPC_CHANNELS.updaterStatus, handler);
+      };
+    }
   }
 };
 
