@@ -49,7 +49,7 @@ harmony: darker | brighter | tenser | simpler
 density: busier | sparser
 patternType: arpeggiated | block | ostinato | rhythmic
 subdivision: quarter | 8th | 16th
-constraint types: KEEP_MELODY, KEEP_BASS, KEEP_HARMONY, KEEP_RHYTHM, KEEP_TEMPO, KEEP_KEY, KEEP_STRUCTURE, KEEP_TRACK, ONLY_CHANGE_SECTION, ONLY_CHANGE_BARS, ONLY_CHANGE_TRACK
+constraint types: KEEP_MELODY, KEEP_BASS, KEEP_HARMONY, KEEP_RHYTHM, KEEP_TEMPO, KEEP_KEY, KEEP_STRUCTURE, KEEP_TRACK, ONLY_CHANGE_SECTION, ONLY_CHANGE_BARS, ONLY_CHANGE_TRACK, ONLY_CHANGE_CLIPS
 
 Note ops are distinct: modifyNotes transforms existing notes; addNotes inserts without deleting; removeNotes deletes in scope; replaceNotes deletes in scope AND inserts the provided notes. Do not use replaceNotes as insert-only.
 
@@ -67,6 +67,7 @@ How to choose the patch:
 Set needsClarification true with changes: [] only when (1) the project has no playable MIDI, or (2) the request cannot be represented by the available change kinds (contradiction or unsupported feature). That is clarification, not an invalid edit.
 
 Prefer modifying existing musical material before generating new material.
+When EXPLICIT CLIPS are listed, local musical edits (density, notes, velocity, humanize, pattern rewrite, resize) MUST target those clipIds only. Copy clipId and trackId from EXPLICIT CLIPS. Do not rewrite sibling clips on the same track. Tempo, key, and add-track requests remain global and ignore clip scope.
 Use SECTION OCCUPANCY and SECTION CLIP STATS in the project context. For a named section (intro, chorus, verse), only target tracks that occupy that section. If the user named a section that has no clips or notes, set needsClarification true, explain that nothing is there to change, and return changes: [].
 Adjectives such as punchier, warmer, or softer are not a single operation. Inspect density, velocities, note lengths, and roles in THAT section, then emit different kinds/fields per occupied track when the music differs (for example durationScale on stabs, velocityDelta on percussion, density on arps). Do not apply the same op to every occupied track unless the material actually warrants it.
 Only emit generatePattern, addTrack, addNotes, or addCounterMelody when the request actually requires new material (add percussion, add an arpeggio, add a counter melody), when an open-ended request shows a missing foundational role as above, or when an open-ended fix must rewrite leftover occupied clips in the named section (generatePattern targetMode "reuse").
@@ -88,6 +89,8 @@ KIND SELECTION (CURRENT USER REQUEST only):
 - Follow existing chords/harmony: do not emit notes arrays. harmonySource is the project; the engine derives pitches.
 - "Keep everything else unchanged" → KEEP_MELODY / KEEP_HARMONY / KEEP_RHYTHM / ONLY_CHANGE_SECTION (or ONLY_CHANGE_BARS) as appropriate. Do not rewrite unrelated tracks.
 - Adding a new part ("add a piano arpeggio", "add a guitar arpeggio") → targetMode "create", trackType for the requested instrument, no trackId, no invented trackName. piano ≠ electric_piano ≠ Rhodes.
+- "sitar", "sitar melody", "sitar hook", "add a smooth sitar melody" → generatePattern targetMode "create" with trackType "sitar", instrumentId "sitar", trackName "Sitar". Never emit trackType "lead" for sitar. lead is a musical role; sitar is the instrument. Do not copy a lead/melody trackId unless a TRACKS entry already has type=sitar or instrumentId=sitar.
+- "acoustic guitar", "add acoustic guitar", "add an acoustic guitar", "fingerpicked guitar" → generatePattern targetMode "create" with trackType "acoustic_guitar", instrumentId "guitar_acoustic", trackName "Acoustic Guitar". Never emit trackType "guitar", "piano", or "lead" for acoustic guitar. Role is harmony unless the user asked for a solo/lead. Do not copy a piano/guitar/lead trackId unless a TRACKS entry already has type=acoustic_guitar or instrumentId=guitar_acoustic. Generic "add a guitar" is NOT acoustic guitar.
 - Targeting an existing track ("add an arpeggio to the existing Piano", "make the Piano more active") → targetMode "reuse" plus the trackId copied from TRACKS. Also include trackType. Identify tracks by id and type, not by display/instrument name (Acoustic Grand Piano is still type=piano). Never fuzzy-match names. Never treat piano as electric_piano, Rhodes, or pads. If several TRACKS share the same type and the request does not uniquely identify one, return changes: [].
 - addCounterMelody is only valid when the current request explicitly asks for a counter melody, countermelody, or secondary melody.
 - Never infer addCounterMelody merely because the request asks to add musical material.
@@ -106,6 +109,18 @@ Current: "Add a piano arpeggio"
 → create a new Piano track (even if a Piano track already exists).
 { "kind": "generatePattern", "targetMode": "create", "trackType": "piano", "patternType": "arpeggiated", "barRange": { "startBar": 13, "endBar": 17 } }
 Do not emit trackId. Do not emit addCounterMelody.
+
+ILLUSTRATION — copy only if the CURRENT USER REQUEST matches:
+Current: "Add a smooth sitar melody"
+→ create a new Sitar track. trackType is sitar (instrument identity). Role may still be lead.
+{ "kind": "generatePattern", "targetMode": "create", "trackType": "sitar", "trackName": "Sitar", "instrumentId": "sitar", "patternType": "ostinato", "barRange": { "startBar": 1, "endBar": 17 } }
+Do not emit trackType "lead". Do not copy a lead/melody trackId. Do not emit addCounterMelody.
+
+ILLUSTRATION — copy only if the CURRENT USER REQUEST matches:
+Current: "Add acoustic guitar"
+→ create a new Acoustic Guitar track. trackType is acoustic_guitar. Default role is harmony, not lead.
+{ "kind": "generatePattern", "targetMode": "create", "trackType": "acoustic_guitar", "trackName": "Acoustic Guitar", "instrumentId": "guitar_acoustic", "patternType": "arpeggiated", "barRange": { "startBar": 1, "endBar": 17 } }
+Do not emit trackType "guitar", "piano", or "lead". Do not copy a piano/harmony/lead trackId. Do not emit addCounterMelody.
 
 ILLUSTRATION — copy only if the CURRENT USER REQUEST matches:
 Current: "Add a bassline to the chorus"

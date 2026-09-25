@@ -1,7 +1,6 @@
-import { memo, type MouseEvent, type PointerEvent } from 'react';
-import { Music } from 'lucide-react';
+import { memo, useState, type MouseEvent, type PointerEvent } from 'react';
+import { GripVertical } from 'lucide-react';
 
-import { ticksToBars } from '@common/clips';
 import { getClipLength, getClipStartBar } from '@common/project';
 import { defaultClipEnergyFromSection } from '@common/timelineRoles';
 import type { MidiClip } from '@common/types';
@@ -10,8 +9,9 @@ import { setDragPayload } from '@/lib/dragPayload';
 import { useMusicalDragStore } from '@/hooks/useMusicalDragStore';
 import { useAppStore } from '@/hooks/useAppStore';
 import { useTimelineStore } from '@/hooks/useTimelineStore';
+import { buildTimelineClipDragPayload } from '@common/musicalContext';
 import { BEATS_PER_BAR, barToX, clipWidthPx } from './timelineMath';
-import { noteMidi, previewPitchBounds, resolveClipMidiPreview } from './clipPreviewNotes';
+import { clipPreviewStartBars, noteMidi, previewPitchBounds, resolveClipMidiPreview } from './clipPreviewNotes';
 
 function hexToRgb(hex: string | undefined): { r: number; g: number; b: number } {
   const fallback = { r: 124, g: 58, b: 237 };
@@ -37,6 +37,7 @@ const useWaveformData = (trackId: string | undefined): number[] | undefined => {
 interface TimelineClipBlockProps {
   clip: MidiClip;
   trackColor?: string;
+  trackName?: string;
   beatsPerBar?: number;
   noteRangeMin?: number;
   noteRangeMax?: number;
@@ -63,9 +64,9 @@ const CLIP_PREVIEW_MAX_NOTES = 280;
 const PREVIEW_W = 1000;
 const PREVIEW_H = 100;
 
-function noteRelStartBars(note: MidiClip['notes'][number], clipStart0: number): number {
+function noteRelStartBars(note: MidiClip['notes'][number], clipStart0: number, beatsPerBar: number): number {
   if (typeof note.startTick === 'number' && Number.isFinite(note.startTick)) {
-    return ticksToBars(note.startTick);
+    return clipPreviewStartBars(note.startTick, beatsPerBar);
   }
   if (typeof note.time === 'number' && Number.isFinite(note.time)) {
     return note.time >= clipStart0 - 0.001 ? note.time - clipStart0 : note.time;
@@ -73,9 +74,9 @@ function noteRelStartBars(note: MidiClip['notes'][number], clipStart0: number): 
   return 0;
 }
 
-function noteDurationBars(note: MidiClip['notes'][number]): number {
+function noteDurationBars(note: MidiClip['notes'][number], beatsPerBar: number): number {
   if (typeof note.durationTicks === 'number' && Number.isFinite(note.durationTicks)) {
-    return ticksToBars(note.durationTicks);
+    return clipPreviewStartBars(note.durationTicks, beatsPerBar);
   }
   if (typeof note.duration === 'number' && Number.isFinite(note.duration)) {
     return note.duration;
@@ -103,7 +104,8 @@ const ClipMidiPreview = memo(function ClipMidiPreview({
   startBar,
   noteRangeMin,
   noteRangeMax,
-  freezePitchRange
+  freezePitchRange,
+  beatsPerBar
 }: {
   lengthBars: number;
   notes: MidiClip['notes'];
@@ -111,14 +113,19 @@ const ClipMidiPreview = memo(function ClipMidiPreview({
   noteRangeMin?: number;
   noteRangeMax?: number;
   freezePitchRange?: boolean;
+  beatsPerBar: number;
 }) {
   const span = Math.max(0.05, lengthBars);
   const clipStart0 = startBar - 1;
 
-  const inClip = notes.filter((note) => {
-    const t = noteRelStartBars(note, clipStart0);
-    return t >= -0.001 && t < span + 0.001;
-  });
+  const inClip = notes
+    .filter((note) => {
+      const t = noteRelStartBars(note, clipStart0, beatsPerBar);
+      return t >= -0.001 && t < span + 0.001;
+    })
+    .slice()
+    .sort((a, b) => a.startTick - b.startTick || a.pitch - b.pitch);
+
   const subset = inClip.slice(0, CLIP_PREVIEW_MAX_NOTES);
 
   if (subset.length === 0) {
@@ -145,8 +152,8 @@ const ClipMidiPreview = memo(function ClipMidiPreview({
       aria-hidden
     >
       {subset.map((note, index) => {
-        const relStart = noteRelStartBars(note, clipStart0) / span;
-        const dur = noteDurationBars(note) / span;
+        const relStart = noteRelStartBars(note, clipStart0, beatsPerBar) / span;
+        const dur = noteDurationBars(note, beatsPerBar) / span;
         const x = Math.max(0, relStart * PREVIEW_W);
         const w = Math.max(2.2, Math.min(PREVIEW_W - x, dur * PREVIEW_W));
         const midi = noteMidi(note);
@@ -235,6 +242,7 @@ const AudioWaveformPreviewWithData = memo(function AudioWaveformPreviewWithData(
 export const TimelineClipBlock = memo(function TimelineClipBlock({
   clip,
   trackColor,
+  trackName,
   beatsPerBar = BEATS_PER_BAR,
   isGhost = false,
   isMoving,
@@ -274,28 +282,34 @@ export const TimelineClipBlock = memo(function TimelineClipBlock({
 
   const pendingEdit = useAppStore((s) => s.pendingEdit);
   const liveProject = useAppStore((s) => s.currentProject);
+  const musicalAttachments = useAppStore((s) => s.musicalAttachments);
+  const [headerDragging, setHeaderDragging] = useState(false);
+  const isAiContextAttached = musicalAttachments.some(
+    (attachment) => attachment.source === 'timeline' && attachment.id === clip.id && attachment.trackId === clip.trackId
+  );
   const isProposalRemoved = Boolean(pendingEdit?.affected.clipIdsRemoved.includes(clip.id));
   const isProposalAdded = Boolean(pendingEdit?.affected.clipIdsAdded.includes(clip.id));
   const midiPreview = resolveClipMidiPreview({
-    clip,
-    liveProject,
-    isGhost,
-    pending: pendingEdit
-      ? {
-          status: pendingEdit.status,
-          proposedProject: pendingEdit.proposedProject,
-          affected: pendingEdit.affected
-        }
-      : null,
-    sessionFreeze: aiPitchFreezeByClipId[clip.id] ?? null,
-    trackRange:
-      typeof noteRangeMin === 'number' && typeof noteRangeMax === 'number'
-        ? { min: noteRangeMin, max: noteRangeMax }
+      clip,
+      liveProject,
+      isGhost,
+      pending: pendingEdit
+        ? {
+            status: pendingEdit.status,
+            proposedProject: pendingEdit.proposedProject,
+            affected: pendingEdit.affected
+          }
         : null,
-    highlightActive: Boolean(
-      pendingEdit?.status === 'preview' || (sessionActive && aiAffectedClipIds.includes(clip.id))
-    )
-  });
+      sessionFreeze: aiPitchFreezeByClipId[clip.id] ?? null,
+      trackRange:
+        typeof noteRangeMin === 'number' && typeof noteRangeMax === 'number'
+          ? { min: noteRangeMin, max: noteRangeMax }
+          : null,
+      highlightActive: Boolean(
+        pendingEdit?.status === 'preview' || (sessionActive && aiAffectedClipIds.includes(clip.id))
+      ),
+      beatsPerBar
+    });
   const previewRangeMin = midiPreview.freezePitchRange ? midiPreview.noteRangeMin : noteRangeMin;
   const previewRangeMax = midiPreview.freezePitchRange ? midiPreview.noteRangeMax : noteRangeMax;
 
@@ -324,6 +338,7 @@ export const TimelineClipBlock = memo(function TimelineClipBlock({
     <div
       data-clip-block="true"
       data-clip-id={clip.id}
+      data-ai-clip-context={isAiContextAttached ? 'true' : undefined}
       onClick={(event) => {
         event.stopPropagation();
         if (isGhost) {
@@ -355,9 +370,11 @@ export const TimelineClipBlock = memo(function TimelineClipBlock({
             : `1px solid rgba(${r},${g},${b},0.55)`,
         boxShadow: isGhost
           ? undefined
-          : isSelected
+          : `${isSelected
             ? `inset 0 1px 0 rgba(255,255,255,0.28), 0 0 0 1px rgba(${r},${g},${b},0.35)`
-            : 'inset 0 1px 0 rgba(255,255,255,0.16), 0 1px 2px rgba(0,0,0,0.35)',
+            : 'inset 0 1px 0 rgba(255,255,255,0.16), 0 1px 2px rgba(0,0,0,0.35)'}${
+            isAiContextAttached ? ', 0 0 0 1px rgba(255,255,255,0.5)' : ''
+          }`,
         opacity: isGhost ? 0.4 : clipOpacity,
         filter: isGhost ? undefined : energyFilter,
         transition: transitionStyle
@@ -369,7 +386,7 @@ export const TimelineClipBlock = memo(function TimelineClipBlock({
         style={{ backgroundColor: baseColor }}
         aria-hidden
       />
-      <div className="pointer-events-none absolute inset-0 pl-[5px] pr-[3px] pt-[15px] pb-[3px]">
+      <div className="pointer-events-none absolute inset-0 pl-[5px] pr-[3px] pt-[18px] pb-[3px]">
         {isAudio ? (
           <AudioWaveformPreviewWithData
             lengthBars={lengthBars}
@@ -382,12 +399,13 @@ export const TimelineClipBlock = memo(function TimelineClipBlock({
             notes={midiPreview.notes}
             startBar={startBar}
             freezePitchRange={midiPreview.freezePitchRange}
+            beatsPerBar={beatsPerBar}
             {...(typeof previewRangeMin === 'number' ? { noteRangeMin: previewRangeMin } : {})}
             {...(typeof previewRangeMax === 'number' ? { noteRangeMax: previewRangeMax } : {})}
           />
         )}
       </div>
-      {showTitle ? (
+      {showTitle && (isGhost || isAudio) ? (
         <div className="pointer-events-none absolute inset-x-0 top-0 z-[1] flex h-[15px] items-center pl-[7px] pr-2">
           <span
             className="truncate text-[10px] font-semibold leading-none tracking-[0.02em] text-black/75"
@@ -401,9 +419,12 @@ export const TimelineClipBlock = memo(function TimelineClipBlock({
         <button
           type="button"
           draggable
-          aria-label={`Use ${title} in Copilot`}
+          data-clip-drag-header="true"
+          aria-label={`Drag ${trackName || title} to Copilot`}
           title="Drag to Copilot"
-          className="absolute left-1.5 top-0 z-[3] flex h-[15px] w-3.5 items-center justify-center text-black/50 hover:text-black/80"
+          className={`absolute inset-x-[6px] top-0 z-[3] flex h-[18px] items-center gap-0.5 pl-0.5 pr-1 ${
+            headerDragging ? 'cursor-grabbing' : 'cursor-grab'
+          }`}
           onPointerDown={(event) => {
             event.stopPropagation();
           }}
@@ -412,26 +433,33 @@ export const TimelineClipBlock = memo(function TimelineClipBlock({
           }}
           onDragStart={(event) => {
             event.stopPropagation();
-            const payload = {
-              version: 1 as const,
-              kind: 'midi_clip' as const,
-              source: 'timeline' as const,
-              id: clip.id,
+            setHeaderDragging(true);
+            const payload = buildTimelineClipDragPayload({
+              clipId: clip.id,
               trackId: clip.trackId,
-              name: title,
-              metadata: {
-                bars: clip.lengthBars,
-                noteCount: clip.notes?.length ?? 0
-              }
-            };
+              trackName: trackName?.trim() || title,
+              startBar,
+              lengthBars,
+              section: clip.section,
+              noteCount: clip.notes?.length ?? 0
+            });
             setDragPayload(event.dataTransfer, payload);
             useMusicalDragStore.getState().setPayload(payload);
           }}
           onDragEnd={() => {
+            setHeaderDragging(false);
             useMusicalDragStore.getState().setPayload(null);
           }}
         >
-          <Music className="size-2.5" />
+          <GripVertical className="size-2.5 shrink-0 text-black/50" aria-hidden />
+          {showTitle ? (
+            <span
+              className="min-w-0 truncate text-[10px] font-semibold leading-none tracking-[0.02em] text-black/75"
+              style={{ textShadow: '0 1px 0 rgba(255,255,255,0.25)' }}
+            >
+              {title}
+            </span>
+          ) : null}
         </button>
       ) : null}
       {!isGhost ? (
@@ -442,7 +470,7 @@ export const TimelineClipBlock = memo(function TimelineClipBlock({
               event.stopPropagation();
               onResizeStart('start', event);
             }}
-            className="absolute inset-y-0 left-0 z-[2] w-1.5 cursor-ew-resize bg-transparent"
+            className="absolute inset-y-0 left-0 z-[4] w-1.5 cursor-ew-resize bg-transparent"
             aria-label={`Resize ${title} from start`}
           />
           <button
@@ -451,7 +479,7 @@ export const TimelineClipBlock = memo(function TimelineClipBlock({
               event.stopPropagation();
               onResizeStart('end', event);
             }}
-            className="absolute inset-y-0 right-0 z-[2] w-1.5 cursor-ew-resize bg-transparent"
+            className="absolute inset-y-0 right-0 z-[4] w-1.5 cursor-ew-resize bg-transparent"
             aria-label={`Resize ${title} from end`}
           />
         </>

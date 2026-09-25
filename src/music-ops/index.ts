@@ -6,6 +6,7 @@ export { verifyConstraints, previewStatus, harmonyChangedInRange } from './verif
 export { diffProjects, diffSummaries } from './diff';
 export { buildEditContext, formatEditContextForPlanner } from './context';
 export { mergeProposalConstraints, mergeUiSelectionIntoProposal, previewMusicalEdit } from './pipeline';
+export { bindProposalToExplicitClips, liveExplicitClips, promptIsGlobalCommand } from './explicitClips';
 export { fingerprintProject } from './fingerprint';
 export { ensureFixNoteRewrite, isFixLikeRequest } from './ensureFixNoteRewrite';
 export { ensureClipResize, isClipExtendRequest } from './ensureClipResize';
@@ -15,6 +16,7 @@ export {
   promptWantsAttachedClipReplace,
   promptWantsDrumKitSwap
 } from './ensureTrackReplace';
+export { ensureSitarProposal } from './ensureSitarProposal';
 export { deriveAffectedRegions } from './affected';
 export { buildProposalCardSummary, describeExecutedMutation } from './proposalSummary';
 export {
@@ -24,7 +26,9 @@ export {
   matchTrackFromPrompt,
   unionConstraints,
   resolveScopeBarRange,
-  currentUserRequestText
+  currentUserRequestText,
+  normalizeArrangementSection,
+  sectionBarRange
 } from './scope';
 export type { ParsedBarExtent } from './scope';
 export { tracksMatchingRole, trackNoteSignature, resolvedTrackRole, isCounterMelodyTrack, isBassTrackType } from './notes';

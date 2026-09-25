@@ -4,6 +4,8 @@ import { isDrumFamilyTrack } from '../neuralRender/drumStem';
 import { DEFAULT_AUX_REVERB_ID, defaultAuxBuses } from '../../common/mixerSends';
 import { getMasterReference } from '../../renderer/audio/masterReferences';
 import { isElectronicAdjacentGenre, prefersKickBassSidechain } from '../../core-music/taste/genreFamily';
+import { isSitarTrack } from '../../music/generators/sitar';
+import { isAcousticGuitarTrack } from '../../music/generators/acousticGuitar';
 
 export interface MixFinding {
   code: string;
@@ -39,7 +41,7 @@ function isPadType(type: TrackType): boolean {
 }
 
 function isLeadType(type: TrackType): boolean {
-  return type === 'lead' || type === 'synth_lead' || type === 'pluck';
+  return type === 'lead' || type === 'synth_lead' || type === 'pluck' || type === 'sitar';
 }
 
 function noteCount(track: Track): number {
@@ -120,6 +122,7 @@ function volumeForRole(track: Track, genre: string): number {
   if (type === 'sub_bass') return -5;
   if (isBassType(type)) return lofi ? -4 : -5;
   if (isPadType(type) || type === 'strings') return lofi ? -8 : -9;
+  if (isSitarTrack(track)) return lofi ? -12 : -9;
   if (isLeadType(type)) return lofi ? -12 : -7;
   if (type === 'fx' || type === 'riser' || type === 'noise') return -12;
   if (type === 'piano' || type === 'electric_piano') return lofi ? -9 : -7;
@@ -135,6 +138,8 @@ function sendLevelForRole(track: Track, genre: string): number {
     if (genre === 'cinematic') return 0.28;
     return electronic ? 0.35 : 0.18;
   }
+  if (isSitarTrack(track)) return genre === 'lofi' || genre === 'ambient' ? 0.14 : 0.12;
+  if (isAcousticGuitarTrack(track)) return genre === 'lofi' || genre === 'ambient' ? 0.14 : 0.11;
   if (isLeadType(type)) return 0.08;
   if (isBassType(type)) return 0.02;
   return 0.08;
@@ -192,7 +197,30 @@ function fxForTrack(track: Track, analysis: MixAnalysis, genre: string): FxSlotS
     slots = upsertSlot(slots, `mix:${tid}:chorus`, 'chorus', { rate: 0.22, depth: 0.0025, wet: 0.22 });
   }
 
-  if (track.type === 'guitar' || track.type === 'acoustic_guitar' || track.type === 'electric_guitar') {
+  if (isAcousticGuitarTrack(track)) {
+    slots = upsertSlot(slots, `mix:${tid}:eq`, 'eq', {
+      lowGain: genre === 'lofi' ? -4.5 : -3.5,
+      lowFreq: 160,
+      midGain: 0.8,
+      midFreq: 1600,
+      midQ: 0.85,
+      highGain: genre === 'lofi' ? -1.2 : 0.6,
+      highFreq: genre === 'lofi' ? 4800 : 6200
+    });
+    slots = upsertSlot(slots, `mix:${tid}:comp`, 'compressor', {
+      threshold: -18,
+      ratio: 2.4,
+      attack: 0.018,
+      release: 0.16
+    });
+    slots = upsertSlot(slots, `mix:${tid}:drive`, 'distortion', {
+      drive: genre === 'lofi' ? 0.1 : 0.08,
+      tone: genre === 'lofi' ? 2400 : 2800
+    });
+    return slots;
+  }
+
+  if (track.type === 'guitar' || track.type === 'electric_guitar') {
     slots = upsertSlot(slots, `mix:${tid}:eq`, 'eq', {
       lowGain: -1.5,
       lowFreq: 140,
@@ -206,6 +234,28 @@ function fxForTrack(track: Track, analysis: MixAnalysis, genre: string): FxSlotS
       drive: track.type === 'electric_guitar' ? 0.32 : 0.16,
       tone: 3200
     });
+  }
+
+  if (isSitarTrack(track)) {
+    slots = upsertSlot(slots, `mix:${tid}:eq`, 'eq', {
+      lowGain: -5,
+      lowFreq: 160,
+      midGain: 1.2,
+      midFreq: 2400,
+      midQ: 0.9,
+      highGain: 0.8,
+      highFreq: 6800
+    });
+    slots = upsertSlot(slots, `mix:${tid}:drive`, 'distortion', {
+      drive: genre === 'lofi' ? 0.1 : 0.12,
+      tone: 2800
+    });
+    slots = upsertSlot(slots, `mix:${tid}:delay`, 'delay', {
+      timeBeats: 0.375,
+      feedback: 0.18,
+      wet: genre === 'lofi' ? 0.12 : 0.16
+    });
+    return slots;
   }
 
   if (isLeadType(track.type) || track.type === 'piano' || track.type === 'electric_piano') {

@@ -112,6 +112,7 @@ const bridge: ElectronBridge = {
       model?: string;
       selectedTrackIds?: string[];
       selectedClipIds?: string[];
+      explicitClips?: import('../src/common/musicalContext').ExplicitClipContext[];
       focusedSectionId?: string | null;
       playbackLoop?: { startBar: number; endBar: number } | null;
       playheadBar?: number;

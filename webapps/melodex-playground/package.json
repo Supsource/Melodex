@@ -1,0 +1,43 @@
+{
+  "name": "melodex-playground",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "next dev --webpack --port 3002",
+    "build": "node scripts/link-monorepo-packages.mjs && next build --webpack",
+    "start": "next start --port 3002",
+    "lint": "eslint",
+    "test": "vitest run",
+    "test:bundle": "node scripts/inspect-next-server-graph.mjs",
+    "typecheck": "tsc --noEmit",
+    "postinstall": "node scripts/copy-worklet.mjs && node scripts/link-monorepo-packages.mjs"
+  },
+  "dependencies": {
+    "@supabase/ssr": "^0.12.4",
+    "@supabase/supabase-js": "^2.112.3",
+    "clsx": "^2.1.1",
+    "lucide-react": "^1.33.0",
+    "next": "16.3.2",
+    "react": "19.2.8",
+    "react-dom": "19.2.8",
+    "server-only": "^0.0.1",
+    "spessasynth_core": "^4.2.8",
+    "spessasynth_lib": "^4.2.10",
+    "tailwind-merge": "^3.6.0",
+    "tone": "^15.1.22",
+    "zod": "^4.3.6",
+    "zustand": "^5.0.15"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "^4",
+    "@types/node": "^20",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "eslint": "^9",
+    "eslint-config-next": "16.3.2",
+    "tailwindcss": "^4",
+    "typescript": "^5",
+    "vitest": "^4.1.11"
+  }
+}

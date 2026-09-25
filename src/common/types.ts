@@ -427,6 +427,15 @@ export interface MidiTransitionSummary {
   type: 'drum_fill' | 'silence' | 'riser';
 }
 
+/** Stored for future CC/pitch-bend playback. Current SoundFont + MIDI export ignore these. */
+export interface ClipExpressiveEvent {
+  type: 'pitch_bend';
+  startTick: number;
+  durationTicks: number;
+  fromPitch: number;
+  toPitch: number;
+}
+
 export type ClipKind = 'midi' | 'audio';
 
 export interface Clip {
@@ -452,6 +461,11 @@ export interface Clip {
   /** Semitone transpose applied in the editor / playback path when set. */
   transpose?: number;
   notes: MidiNoteEvent[];
+  /**
+   * Optional expressive MIDI (pitch bend, etc.). Playback and export ignore this today;
+   * generators may persist events for a future SoundFont articulation pass.
+   */
+  expressiveEvents?: ClipExpressiveEvent[];
   updatedAt: string;
   /** 0–1 visual energy; when omitted, UI derives from section */
   energy?: number;
@@ -1170,6 +1184,7 @@ export interface DesktopBridge {
       model?: string;
       selectedTrackIds?: string[];
       selectedClipIds?: string[];
+      explicitClips?: import('./musicalContext').ExplicitClipContext[];
       focusedSectionId?: string | null;
       playbackLoop?: { startBar: number; endBar: number } | null;
       playheadBar?: number;

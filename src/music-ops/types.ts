@@ -1,4 +1,5 @@
 import type { ArrangementSection, MidiNoteEvent, MusicProject, TrackRole, TrackType } from '../common/types';
+import type { ExplicitClipContext } from '../common/musicalContext';
 
 /** Inclusive startBar, exclusive endBar — same convention as editPlan.BarRange. */
 export interface BarRange {
@@ -19,7 +20,8 @@ export type MusicalConstraintType =
   | 'KEEP_STRUCTURE'
   | 'ONLY_CHANGE_SECTION'
   | 'ONLY_CHANGE_BARS'
-  | 'ONLY_CHANGE_TRACK';
+  | 'ONLY_CHANGE_TRACK'
+  | 'ONLY_CHANGE_CLIPS';
 
 export interface MusicalConstraint {
   type: MusicalConstraintType;
@@ -28,6 +30,7 @@ export interface MusicalConstraint {
   sectionType?: ArrangementSection;
   role?: TrackRole | 'melody' | 'bass' | 'harmony' | 'drums';
   barRange?: BarRange;
+  clipIds?: string[];
 }
 
 export interface EditScope {
@@ -130,24 +133,28 @@ export type MusicalMutation = AiOpProvenance &
     | {
         type: 'transpose';
         trackId: string;
+        clipId?: string;
         barRange?: BarRange;
         semitones: number;
       }
     | {
         type: 'changeVelocity';
         trackId: string;
+        clipId?: string;
         barRange?: BarRange;
         delta: number;
       }
     | {
         type: 'changeDensity';
         trackId: string;
+        clipId?: string;
         barRange?: BarRange;
         mode: DensityIntent;
       }
     | {
         type: 'changeHarmony';
         trackId: string;
+        clipId?: string;
         barRange?: BarRange;
         intent: HarmonyIntent;
       }
@@ -160,6 +167,7 @@ export type MusicalMutation = AiOpProvenance &
     | {
         type: 'modifyNotes';
         trackId: string;
+        clipId?: string;
         barRange?: BarRange;
         velocityDelta?: number;
         semitones?: number;
@@ -169,18 +177,21 @@ export type MusicalMutation = AiOpProvenance &
     | {
         type: 'addNotes';
         trackId: string;
+        clipId?: string;
         barRange?: BarRange;
         notes: MidiNoteEvent[];
       }
     | {
         type: 'removeNotes';
         trackId: string;
+        clipId?: string;
         barRange?: BarRange;
         noteIds?: string[];
       }
     | {
         type: 'replaceNotes';
         trackId: string;
+        clipId?: string;
         barRange?: BarRange;
         notes: MidiNoteEvent[];
       }
@@ -204,6 +215,7 @@ export type MusicalMutation = AiOpProvenance &
     | {
         type: 'generatePattern';
         trackId: string;
+        clipId?: string;
         createTrack?: {
           name: string;
           trackType: TrackType;
@@ -311,6 +323,7 @@ export interface EditContext {
   tracks: EditContextTrack[];
   selectedTrackIds: string[];
   selectedClipIds: string[];
+  explicitClips?: ExplicitClipContext[];
   focusedSectionId?: string | null;
   playbackLoop?: { startBar: number; endBar: number } | null;
   playheadBar?: number;

@@ -23,7 +23,7 @@ import {
   tickToBars,
   tickToX
 } from '@common/midiViewLayout';
-import { getClipLength } from '@common/project';
+import { getClipLength, getClipStartBar } from '@common/project';
 import { clipLocalPlayheadBar } from '@common/midiSchedule';
 import { splitMidiNoteAtTick, attachNoteBarTimesFromTicks } from '@common/clips';
 import { formatBbt } from '@common/timeCoordinates';
@@ -42,13 +42,19 @@ import { isInsideEditorDock } from '@/lib/arrangementShortcuts';
 import { clampMidi, midiRowTop, pointerDeltaToTicks, pointerToMidi, pointerToStartTick } from './pianoRollCoords';
 import {
   DEFAULT_VERTICAL_ZOOM_PCT,
+  PIANO_RULER_HEIGHT_PX,
+  adaptivePlacementSnapBars,
   duplicateNoteStartTick,
   frameNotesScrollTop,
   noteHitGeometry,
+  pianoRollRulerMarks,
+  pianoRollTimeGridCss,
   pitchesFromNotes,
   resizeNoteLeft,
   resizeNoteRight,
   rowHeightForZoomPct,
+  scrollLeftAfterZoom,
+  scrollTopPreservingMidiCenter,
   snapMoveStartTick,
   type VerticalZoomPct
 } from './pianoRollLayout';
@@ -115,6 +121,7 @@ export interface PianoRollProps {
   chordProgression?: string[] | undefined;
   verticalZoomPct: VerticalZoomPct;
   frameToken: number;
+  onHorizontalZoom?: (direction: 1 | -1) => void;
 }
 
 export const PianoRoll = memo(function PianoRoll({
@@ -135,7 +142,8 @@ export const PianoRoll = memo(function PianoRoll({
   copilotEnabled,
   chordProgression,
   verticalZoomPct = DEFAULT_VERTICAL_ZOOM_PCT,
-  frameToken = 0
+  frameToken = 0,
+  onHorizontalZoom
 }: PianoRollProps) {
   const [selectedNoteIds, setSelectedNoteIds] = useState<string[]>([]);
   const [hoveredNoteId, setHoveredNoteId] = useState<string | null>(null);
@@ -171,10 +179,18 @@ export const PianoRoll = memo(function PianoRoll({
   );
   const maxStartTick = Math.max(0, barsToTick(clipLen, beatsPerBar) - 1);
   const clipLengthTicks = Math.max(1, barsToTick(clipLen, beatsPerBar));
-  const placeSnapBars = placeSnapBarsProp > 0 ? placeSnapBarsProp : snapBars;
+  const placeSnapBars = adaptivePlacementSnapBars(
+    placeSnapBarsProp > 0 ? placeSnapBarsProp : snapBars,
+    pixelsPerBar
+  );
   const placeGridTicks = placeSnapBars > 0 ? Math.max(1, barsToTick(placeSnapBars, beatsPerBar)) : 1;
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const gridRef = useRef<HTMLDivElement | null>(null);
+  const zoomAnchorRef = useRef<{ contentX: number; viewportOffsetX: number } | null>(null);
+  const prevPixelsPerBarRef = useRef(pixelsPerBar);
+  const prevRowHeightRef = useRef(rowHeight);
+  const rowHeightRef = useRef(rowHeight);
+  rowHeightRef.current = rowHeight;
 
   const scalePitchClasses = useMemo(() => {
     const key = currentKey?.trim();
@@ -214,16 +230,78 @@ export const PianoRoll = memo(function PianoRoll({
       if (!el || el.clientHeight < 32) {
         return;
       }
+      el.scrollLeft = 0;
       el.scrollTop = frameNotesScrollTop({
         pitches: pitchesFromNotes(committedNotesRef.current),
-        rowHeight,
+        rowHeight: rowHeightRef.current,
         viewportHeight: el.clientHeight
       });
     };
     apply();
     const t = window.setTimeout(apply, 50);
     return () => window.clearTimeout(t);
-  }, [clip.id, frameToken, rowHeight]);
+  }, [clip.id, frameToken]);
+
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    const old = prevPixelsPerBarRef.current;
+    prevPixelsPerBarRef.current = pixelsPerBar;
+    if (!el || !(old > 0) || old === pixelsPerBar) {
+      return;
+    }
+    const anchor = zoomAnchorRef.current;
+    zoomAnchorRef.current = null;
+    const gridViewport = Math.max(0, el.clientWidth - PIANO_KEY_WIDTH);
+    const viewportOffsetX = anchor?.viewportOffsetX ?? gridViewport / 2;
+    const contentX = anchor?.contentX ?? el.scrollLeft + viewportOffsetX;
+    el.scrollLeft = Math.max(
+      0,
+      scrollLeftAfterZoom({
+        contentX,
+        viewportOffsetX,
+        oldPixelsPerBar: old,
+        newPixelsPerBar: pixelsPerBar
+      })
+    );
+  }, [pixelsPerBar]);
+
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    const old = prevRowHeightRef.current;
+    prevRowHeightRef.current = rowHeight;
+    if (!el || old === rowHeight) {
+      return;
+    }
+    el.scrollTop = scrollTopPreservingMidiCenter({
+      scrollTop: el.scrollTop,
+      viewportHeight: el.clientHeight,
+      oldRowHeight: old,
+      newRowHeight: rowHeight
+    });
+  }, [rowHeight]);
+
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el || !onHorizontalZoom) {
+      return;
+    }
+    const onWheel = (event: WheelEvent) => {
+      if (!(event.ctrlKey || event.metaKey)) {
+        return;
+      }
+      event.preventDefault();
+      const rect = el.getBoundingClientRect();
+      const xInViewport = event.clientX - rect.left;
+      const gridOffset = Math.max(0, xInViewport - PIANO_KEY_WIDTH);
+      zoomAnchorRef.current = {
+        contentX: el.scrollLeft + gridOffset,
+        viewportOffsetX: gridOffset
+      };
+      onHorizontalZoom(event.deltaY < 0 ? 1 : -1);
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, [onHorizontalZoom]);
 
   const commitNotes = useCallback(
     (notes: MidiNoteEvent[], historyLabel: string) => {
@@ -582,9 +660,22 @@ export const PianoRoll = memo(function PianoRoll({
     window.addEventListener('pointerup', handlePointerUp);
   };
 
-  const gridW = Math.max(2400, widthPx);
-  const beatPx = pixelsPerBar / Math.max(1, beatsPerBar);
-  const subPx = Math.max(1, (placeSnapBars > 0 ? placeSnapBars : 1 / (beatsPerBar * 4)) * pixelsPerBar);
+  const gridW = Math.max(1, widthPx);
+  const clipStartBar = getClipStartBar(clip);
+  const rulerMarks = useMemo(
+    () =>
+      pianoRollRulerMarks({
+        clipLenBars: clipLen,
+        pixelsPerBar,
+        beatsPerBar,
+        clipStartBar
+      }),
+    [beatsPerBar, clipLen, clipStartBar, pixelsPerBar]
+  );
+  const timeGridCss = useMemo(
+    () => pianoRollTimeGridCss({ pixelsPerBar, beatsPerBar, rowHeight }),
+    [beatsPerBar, pixelsPerBar, rowHeight]
+  );
 
   const isPlaying = useAppStore((s) => s.audioState.isPlaying);
   const clipPreviewClipId = useAppStore((s) => s.audioState.clipPreviewClipId ?? null);
@@ -735,8 +826,8 @@ export const PianoRoll = memo(function PianoRoll({
         const rect = normalizeMarquee(origin, cur);
         setMarquee(null);
         const action = emptyGridSelectReleaseAction(rect, additive);
-        if (action === 'create') {
-          commitCreated(clickDur);
+        if (action === 'clear') {
+          setSelectedNoteIds([]);
           return;
         }
         if (action === 'ignore') {
@@ -754,6 +845,45 @@ export const PianoRoll = memo(function PianoRoll({
     <>
       <div ref={scrollRef} className="h-full min-h-0 w-full overflow-auto bg-[#1A2233]">
         <div className="flex flex-col" style={{ width: PIANO_KEY_WIDTH + gridW, minWidth: '100%' }}>
+          <div className="sticky top-0 z-30 flex" style={{ width: PIANO_KEY_WIDTH + gridW }}>
+            <div
+              className="sticky left-0 z-40 flex shrink-0 items-center justify-end border-b border-r border-white/10 bg-[#12161c] pr-1.5"
+              style={{ width: PIANO_KEY_WIDTH, height: PIANO_RULER_HEIGHT_PX }}
+            >
+              <span className="font-mono text-[9px] uppercase tracking-wide text-white/35">Bar</span>
+            </div>
+            <div
+              className="relative shrink-0 border-b border-white/10 bg-[#141820]"
+              style={{ width: gridW, height: PIANO_RULER_HEIGHT_PX }}
+            >
+              {rulerMarks.map((mark, index) => (
+                <div
+                  key={`${mark.kind}-${mark.x}-${index}`}
+                  className="absolute top-0"
+                  style={{
+                    left: mark.x,
+                    height: PIANO_RULER_HEIGHT_PX,
+                    width: 1,
+                    background:
+                      mark.kind === 'bar'
+                        ? 'rgba(255,255,255,0.22)'
+                        : mark.kind === 'beat'
+                          ? 'rgba(255,255,255,0.10)'
+                          : 'rgba(255,255,255,0.05)'
+                  }}
+                >
+                  {mark.label ? (
+                    <span
+                      className="absolute left-1 top-0.5 font-mono text-[9px] tabular-nums text-white/55"
+                      style={{ whiteSpace: 'nowrap' }}
+                    >
+                      {mark.label}
+                    </span>
+                  ) : null}
+                </div>
+              ))}
+            </div>
+          </div>
           <div className="flex">
             <div
               className="sticky left-0 z-20 shrink-0 border-r border-white/10 shadow-[2px_0_8px_rgba(0,0,0,0.25)]"
@@ -824,12 +954,7 @@ export const PianoRoll = memo(function PianoRoll({
                       : editorTool === 'split'
                         ? 'col-resize'
                         : 'default',
-                backgroundImage: `
-                  repeating-linear-gradient(to right, rgba(255,255,255,0.10) 0, rgba(255,255,255,0.10) 1px, transparent 1px, transparent ${pixelsPerBar}px),
-                  repeating-linear-gradient(to right, rgba(255,255,255,0.05) 0, rgba(255,255,255,0.05) 1px, transparent 1px, transparent ${beatPx}px),
-                  repeating-linear-gradient(to right, rgba(255,255,255,0.025) 0, rgba(255,255,255,0.025) 1px, transparent 1px, transparent ${subPx}px),
-                  repeating-linear-gradient(to bottom, transparent 0, transparent ${12 * rowHeight - 1}px, rgba(255,255,255,0.04) ${12 * rowHeight - 1}px, rgba(255,255,255,0.04) ${12 * rowHeight}px)
-                `
+                backgroundImage: timeGridCss
               }}
               onPointerDown={startDrawOrMarquee}
             >

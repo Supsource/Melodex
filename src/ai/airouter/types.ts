@@ -36,6 +36,10 @@ export interface AirouterCompleteRequest {
   tools?: AirouterTool[];
   temperature?: number;
   onTextDelta?: (text: string) => void;
+  /** Defaults to AIROUTER_MAX_ATTEMPTS. Planner fallback sets this to 1. */
+  maxAttempts?: number;
+  /** 1-based musical-planner attempt. Present only for [AI PLAN] logs. */
+  planAttempt?: number;
 }
 
 export interface AirouterToolCall {

@@ -1,13 +1,14 @@
-import type { Metadata } from "next";
 import Link from "next/link";
 
 import { Footer } from "@/components/landing";
+import { createPageMetadata } from "@/lib/seo";
 
-export const metadata: Metadata = {
-  title: "Contact Us — Melodex Studio",
+export const metadata = createPageMetadata({
+  title: "Contact the Melodex Team",
   description:
     "Contact the Melodex Studio team for product questions, partnerships, support, and press.",
-};
+  path: "/contact",
+});
 
 const contactLinks = [
   {

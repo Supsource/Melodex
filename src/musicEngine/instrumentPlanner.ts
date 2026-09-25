@@ -73,11 +73,11 @@ const INSTRUMENT_LIBRARY: InstrumentEntry[] = [
     id: 'sitar',
     name: 'Sitar',
     category: 'indian',
-    trackType: 'lead',
+    trackType: 'sitar',
     instrumentId: 'sitar',
     roles: ['melody'],
-    genres: ['bollywood', 'world'],
-    aliases: ['sitar', 'sitar melody', 'indian sitar'],
+    genres: ['bollywood', 'world', 'hiphop', 'lofi'],
+    aliases: ['sitar', 'sitar melody', 'indian sitar', 'trap sitar', 'punjabi sitar', 'lofi sitar', 'sitar hook'],
     intensity: 'high'
   },
   {
@@ -268,7 +268,7 @@ const INSTRUMENT_LIBRARY: InstrumentEntry[] = [
     instrumentId: 'guitar_acoustic',
     roles: ['harmony', 'rhythm'],
     genres: ['lofi', 'rock', 'world', 'bollywood', 'jazz'],
-    aliases: ['acoustic guitar', 'acoustic', 'nylon guitar', 'spanish guitar'],
+    aliases: ['acoustic guitar', 'steel guitar', 'fingerpicked guitar', 'fingerpick guitar', 'spanish guitar'],
     intensity: 'medium'
   },
   {
@@ -810,8 +810,12 @@ export function detectInstrumentsFromPrompt(prompt: string): InstrumentEntry[] {
   const lowered = prompt.toLowerCase();
   const detected: InstrumentEntry[] = [];
   const detectedIds = new Set<string>();
+  const wantsAcoustic = /\bacoustic guitar\b/.test(lowered) || /\bfingerpick(?:ed)? guitar\b/.test(lowered);
 
   for (const instrument of INSTRUMENT_LIBRARY) {
+    if (wantsAcoustic && (instrument.id === 'electric_guitar' || instrument.id === 'jazz_guitar')) {
+      continue;
+    }
     for (const alias of instrument.aliases) {
       if (lowered.includes(alias.toLowerCase())) {
         if (!detectedIds.has(instrument.id)) {

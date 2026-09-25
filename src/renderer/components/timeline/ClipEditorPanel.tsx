@@ -10,7 +10,7 @@ import { Pause, Play } from 'lucide-react';
 import * as Tone from 'tone';
 import type { MidiClip, MidiNoteEvent, Track } from '@common/types';
 import { resolveEditableClipNotes } from '@common/clipEditorNotes';
-import { notePlacementSnapBars, type VerticalZoomPct } from '@/components/timeline/pianoRoll/pianoRollLayout';
+import { notePlacementSnapBars, type VerticalZoomPct, steppedPianoHorizontalZoom } from '@/components/timeline/pianoRoll/pianoRollLayout';
 
 import {
   DRUM_ROW_HEIGHT,
@@ -27,7 +27,7 @@ import { getClipLength } from '@common/project';
 import { clipLocalPlayheadBar } from '@common/midiSchedule';
 import { midiChannelForTrackType } from '@common/clips';
 import { clipWithPreviewNotes, noteMidi, notesForClipPreview } from '@/components/timeline/clipPreviewNotes';
-import { parseTimeSignature, PX_PER_BEAT, gridStepBars, minClipLengthBars } from '@/components/timeline/timelineMath';
+import { parseTimeSignature, PX_PER_BEAT, gridStepBars } from '@/components/timeline/timelineMath';
 import { resumeNativeAudioContext } from '../../../audio/engine/audioContext';
 import { getDesktopApi, hasElectronBridge } from '@/lib/ipc';
 import { useAppStore } from '@/hooks/useAppStore';
@@ -39,9 +39,6 @@ import { ClipLocalPlayhead } from '@/components/timeline/TimelinePlayhead';
 import { audioEngine } from '@/services/audioEngine';
 
 const DRUM_STEP_LABEL_W = 80;
-const ZOOM_MIN = 0.25;
-const ZOOM_MAX = 2.5;
-const ZOOM_STEP = 0.25;
 
 function scaleTypeForMidiCopilot(scale: ScaleType): string {
   if (scale === 'phrygian') {
@@ -111,7 +108,7 @@ const DrumRoll = memo(function DrumRoll({
   const widthPx = useMemo(() => barToX(clipLenDrum, pixelsPerBar), [clipLenDrum, pixelsPerBar]);
   const stepsPerBar = Math.max(4, Math.round(beatsPerBar * 4));
   const numBars = Math.max(1, Math.ceil(clipLenDrum));
-  const gridWDrum = Math.max(2400, widthPx);
+  const gridWDrum = Math.max(1, widthPx);
   const scrollRefDrum = useRef<HTMLDivElement | null>(null);
   const drumNotes = useMemo(
     () => resolveEditableClipNotes(clip, project, beatsPerBar, 9),
@@ -362,18 +359,15 @@ export const ClipEditorPanel = memo(function ClipEditorPanel({
   const beatsPerBar = tsBeats > 0 ? tsBeats : 4;
   const gridSize = useTimelineStore((state) => state.gridSize);
   const [editorZoom, setEditorZoom] = useState(1);
+  const stepEditorZoom = useCallback((direction: 1 | -1) => {
+    setEditorZoom((z) => steppedPianoHorizontalZoom(z, direction));
+  }, []);
   const pixelsPerBar = beatsPerBar * PX_PER_BEAT * editorZoom;
   const hasMidi = Boolean(clip) || Boolean(track.midiData?.clips?.length);
   const pickable = useMemo(() => trackPickerList(track, tracksForPicker), [track, tracksForPicker]);
   const instrumentLabel = String(track.instrumentId ?? track.type).replace(/_/g, ' ');
-  const userSnapBars =
-    gridSize === 'off' ? 0 : gridStepBars(gridSize, beatsPerBar, beatUnit);
-  const snapBars =
-    userSnapBars > 0 ? Math.max(minClipLengthBars(beatsPerBar, beatUnit), userSnapBars) : 0;
-  const placeSnapBars = notePlacementSnapBars(
-    snapBars,
-    gridStepBars('1/16', beatsPerBar, beatUnit)
-  );
+  const snapBars = gridSize === 'off' ? 0 : gridStepBars(gridSize, beatsPerBar, beatUnit);
+  const placeSnapBars = notePlacementSnapBars(snapBars);
   const highlightScale =
     currentKey?.trim().length ? currentScale ?? inferScaleTypeFromKey(currentKey) : undefined;
 
@@ -400,9 +394,10 @@ export const ClipEditorPanel = memo(function ClipEditorPanel({
     return notesForClipPreview({
       clip,
       liveProject: currentProject,
-      pending: pendingPreview
+      pending: pendingPreview,
+      beatsPerBar
     });
-  }, [clip, currentProject, pendingPreview, previewThisClip]);
+  }, [beatsPerBar, clip, currentProject, pendingPreview, previewThisClip]);
   const editorNotes = useMemo(
     () =>
       previewThisClip
@@ -577,7 +572,7 @@ export const ClipEditorPanel = memo(function ClipEditorPanel({
           <button
             type="button"
             className="flex h-9 w-9 items-center justify-center rounded-md border border-white/12 bg-white/[0.05] text-lg font-medium text-white/90 transition hover:bg-white/[0.1]"
-            onClick={() => setEditorZoom((z) => Math.max(ZOOM_MIN, z - ZOOM_STEP))}
+            onClick={() => stepEditorZoom(-1)}
             aria-label="Zoom out"
           >
             −
@@ -604,7 +599,7 @@ export const ClipEditorPanel = memo(function ClipEditorPanel({
           <button
             type="button"
             className="flex h-9 w-9 items-center justify-center rounded-md border border-white/12 bg-white/[0.05] text-lg font-medium text-white/90 transition hover:bg-white/[0.1]"
-            onClick={() => setEditorZoom((z) => Math.min(ZOOM_MAX, z + ZOOM_STEP))}
+            onClick={() => stepEditorZoom(1)}
             aria-label="Zoom in"
           >
             +
@@ -648,6 +643,7 @@ export const ClipEditorPanel = memo(function ClipEditorPanel({
             beatsPerBar={beatsPerBar}
             snapBars={snapBars}
             placeSnapBars={placeSnapBars}
+            onHorizontalZoom={stepEditorZoom}
             quantizeStrength={quantizeStrength}
             currentKey={currentKey}
             currentScale={highlightScale}

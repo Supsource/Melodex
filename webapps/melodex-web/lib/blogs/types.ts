@@ -3,6 +3,7 @@ export type BlogPostMeta = {
   title: string;
   subtitle: string | null;
   author: string;
+  publishedLabel: string | null;
   excerpt: string;
   category: string;
   filename: string;

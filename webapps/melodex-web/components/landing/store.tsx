@@ -3,7 +3,22 @@ import type { ComponentProps, ReactNode } from "react";
 
 import { cn } from "@/lib/utils";
 
+function isMelodexHref(href: string): boolean {
+  if (href.startsWith("/") && !href.startsWith("//")) {
+    return true;
+  }
+  try {
+    const host = new URL(href).hostname.toLowerCase();
+    return host === "melodexstudio.com" || host.endsWith(".melodexstudio.com");
+  } catch {
+    return false;
+  }
+}
+
 function externalLinkProps(href: string): Pick<ComponentProps<typeof Link>, "target" | "rel"> {
+  if (isMelodexHref(href)) {
+    return {};
+  }
   if (href.startsWith("http://") || href.startsWith("https://")) {
     return { target: "_blank", rel: "noopener noreferrer" };
   }

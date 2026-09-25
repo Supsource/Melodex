@@ -1519,6 +1519,16 @@ export function TimelinePanel({
               >
                 Paste Clip
               </button>
+              <button
+                type="button"
+                className="flex w-full items-center rounded-md px-3 py-2 text-left text-sm text-red-300 transition hover:bg-red-500/15"
+                onClick={() => {
+                  void useAppStore.getState().removeTrack(contextMenu.trackId);
+                  setContextMenu(null);
+                }}
+              >
+                Delete Track
+              </button>
             </>
           )}
         </div>

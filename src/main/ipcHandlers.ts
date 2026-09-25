@@ -686,6 +686,7 @@ async function handlePlanMusicalEdit(input: {
   model?: string;
   selectedTrackIds?: string[];
   selectedClipIds?: string[];
+  explicitClips?: import('../common/musicalContext').ExplicitClipContext[];
   focusedSectionId?: string | null;
   playbackLoop?: { startBar: number; endBar: number } | null;
   playheadBar?: number;
@@ -699,6 +700,7 @@ async function handlePlanMusicalEdit(input: {
     const context = buildEditContext(input.project, {
       selectedTrackIds: input.selectedTrackIds ?? [],
       selectedClipIds: input.selectedClipIds ?? [],
+      ...(input.explicitClips && input.explicitClips.length > 0 ? { explicitClips: input.explicitClips } : {}),
       constraints: hard,
       ...(input.focusedSectionId !== undefined ? { focusedSectionId: input.focusedSectionId } : {}),
       ...(input.playbackLoop !== undefined ? { playbackLoop: input.playbackLoop } : {}),

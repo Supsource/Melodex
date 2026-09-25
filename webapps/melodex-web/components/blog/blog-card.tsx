@@ -21,7 +21,9 @@ export function BlogCard({
   featured?: boolean;
 }) {
   const shot = post.coverImage ?? STORY_SHOTS[index % STORY_SHOTS.length];
-  const imageAlt = post.coverImage ? (post.coverAlt ?? "") : "";
+  const imageAlt = post.coverImage
+    ? (post.coverAlt ?? `Cover image for ${post.title}`)
+    : `Melodex Studio project view illustrating ${post.title}`;
 
   if (featured) {
     return (

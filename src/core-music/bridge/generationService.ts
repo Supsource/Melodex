@@ -22,6 +22,12 @@ import type { SongIntent, GenNote, GenClip, GenSong, SectionHarmonyPlan } from '
 import type { SectionIntent, InstrumentRole } from '../types/song';
 import { PPQ, type TrackType } from '../../common/types';
 import { resolveRoleNotes } from '../composer/resolveRoleNotes';
+import { generateSitarMelodyForSection, isSitarTrack } from '../../music/generators/sitar';
+import {
+  generateAcousticGuitarPartForSection,
+  isAcousticGuitarTrack,
+  projectHasBassFloor,
+} from '../../music/generators/acousticGuitar';
 
 function shouldHumanizeRole(role: string): boolean {
   return role === 'rhythm' || role === 'bass' || !LAUNCH_GENERATION_BASELINE;
@@ -53,6 +59,9 @@ export function trackTypeToGenerationRole(trackType: string): GenerationRole {
       return 'harmony';
     case 'lead':
     case 'vocals':
+    case 'sitar':
+    case 'bansuri':
+    case 'flute':
       return 'melody';
     case 'pads':
     case 'ambient':
@@ -68,11 +77,12 @@ export function trackTypeToGenerationRole(trackType: string): GenerationRole {
 
 export interface GenerateClipsForProjectTrackParams {
   intent: SongIntent;
-  track: { id: string; type: string; activeIn?: string[] };
+  track: { id: string; type: string; activeIn?: string[]; instrumentId?: string; gmProgram?: number; name?: string; role?: string };
   section: { id: string; type: string; startBar: number; length: number };
   densityMultiplier?: number;
   seed?: string | number;
   contextualInput?: ContextualGenerationInput;
+  prompt?: string;
 }
 
 function kindsAllowSection(activeIn: string[] | undefined, sectionType: string): boolean {
@@ -138,7 +148,37 @@ export function generateClipsForProjectTrack(params: GenerateClipsForProjectTrac
     octave: ctx ? octaveFromRegister(ctx.register.median, role) : role === 'bass' ? 2 : role === 'melody' ? 4 : 3,
     densityMultiplier: params.densityMultiplier ?? (ctx ? densityMultiplierFromContext(ctx) : 1),
     type: params.track.type,
+    ...(params.track.instrumentId !== undefined ? { instrumentId: params.track.instrumentId } : {}),
+    ...(params.track.gmProgram !== undefined ? { gmProgram: params.track.gmProgram } : {}),
   };
+
+  const sitarResult = isSitarTrack(params.track)
+    ? generateSitarMelodyForSection(
+      generationSection,
+      workingIntent,
+      harmonicPlan,
+      token,
+      generationTrack.densityMultiplier,
+      generationTrack.channel,
+      params.prompt ?? `${workingIntent.genre} ${workingIntent.mood}`
+    )
+    : null;
+
+  const acousticResult = !sitarResult && isAcousticGuitarTrack(params.track)
+    ? generateAcousticGuitarPartForSection(
+      generationSection,
+      workingIntent,
+      harmonicPlan,
+      token,
+      generationTrack.densityMultiplier,
+      generationTrack.channel,
+      params.prompt ?? `${workingIntent.genre} ${workingIntent.mood}`,
+      {
+        bassPresent: projectHasBassFloor(workingIntent.instrumentRoles),
+        ...(params.track.role ? { role: params.track.role } : {}),
+      }
+    )
+    : null;
 
   const voicingOptions = ctx ? voicingOptionsFromContext(ctx) : undefined;
   const resolved = resolveRoleNotes({
@@ -146,7 +186,7 @@ export function generateClipsForProjectTrack(params: GenerateClipsForProjectTrac
     section: generationSection,
     role,
     channel: generationTrack.channel,
-    generateAlgorithmic: () => generateAlgorithmicNotesForRole(
+    generateAlgorithmic: () => acousticResult?.notes ?? sitarResult?.notes ?? generateAlgorithmicNotesForRole(
       role,
       generationSection,
       workingIntent,
@@ -193,6 +233,11 @@ export function generateClipsForProjectTrack(params: GenerateClipsForProjectTrac
     startBeat: note.startBeat + (params.section.startBar - 1) * 4,
   })).sort((left, right) => left.startBeat - right.startBeat);
 
+  const offsetEvents = (sitarResult?.expressiveEvents ?? []).map((event) => ({
+    ...event,
+    startBeat: event.startBeat + (params.section.startBar - 1) * 4,
+  }));
+
   return [{
     trackId: params.track.id,
     sectionId: params.section.id,
@@ -200,6 +245,7 @@ export function generateClipsForProjectTrack(params: GenerateClipsForProjectTrac
     length: params.section.length,
     notes: offsetNotes,
     type: 'midi',
+    ...(offsetEvents.length > 0 ? { expressiveEvents: offsetEvents } : {}),
   }];
 }
 
@@ -378,7 +424,7 @@ function generateAlgorithmicNotesForRole(
   section: SongIntent['sections'][number],
   intent: SongIntent,
   harmonicPlan: SectionHarmonyPlan,
-  track: { id: string; channel: number; octave: number; densityMultiplier: number; type?: string },
+  track: { id: string; channel: number; octave: number; densityMultiplier: number; type?: string; instrumentId?: string; gmProgram?: number },
   token: string,
   voicingOptions?: ChordVoicingOptions
 ): GenNote[] {
@@ -420,10 +466,21 @@ function generateAlgorithmicNotesForRole(
         track.channel, `${token}:bass-${section.id}-${track.id}`
       );
     case 'harmony': {
+      if (isAcousticGuitarTrack(track)) {
+        return generateAcousticGuitarPartForSection(
+          section,
+          intent,
+          harmonicPlan,
+          token,
+          track.densityMultiplier,
+          track.channel,
+          `${intent.genre} ${intent.mood}`,
+          { bassPresent: projectHasBassFloor(intent.instrumentRoles) }
+        ).notes;
+      }
       const matchGesture = Boolean(voicingOptions?.matchGesture?.events.length);
       const support = !matchGesture && (
         track.type === 'guitar'
-        || track.type === 'acoustic_guitar'
         || track.type === 'electric_guitar'
         || track.octave >= 4
       );
@@ -443,6 +500,17 @@ function generateAlgorithmicNotesForRole(
       );
     }
     case 'melody': {
+      if (isSitarTrack(track)) {
+        return generateSitarMelodyForSection(
+          section,
+          intent,
+          harmonicPlan,
+          token,
+          track.densityMultiplier,
+          track.channel,
+          `${intent.genre} ${intent.mood}`
+        ).notes;
+      }
       return buildMelodyForSection(
         section,
         intent,

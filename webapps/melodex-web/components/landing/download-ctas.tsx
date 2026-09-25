@@ -1,13 +1,12 @@
 "use client";
 
 import { ArrowDown } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 
 import { StoreGhost, StorePill } from "@/components/landing/store";
-import { detectDownloadOs } from "@/lib/desktop-release";
 
 export function DownloadCtas({
-  secondaryHref = "/product",
+  secondaryHref,
   secondaryLabel = "Get started →",
   tertiary,
 }: {
@@ -15,23 +14,17 @@ export function DownloadCtas({
   secondaryLabel?: string;
   tertiary?: ReactNode;
 }) {
-  const [downloadLabel, setDownloadLabel] = useState("Download");
-
-  useEffect(() => {
-    const os = detectDownloadOs(navigator.userAgent, navigator.platform);
-    if (os === "mac") setDownloadLabel("Download for macOS");
-    else if (os === "win") setDownloadLabel("Download for Windows");
-  }, []);
-
   return (
     <div className="flex flex-wrap items-center gap-3">
       <StorePill href="/download" className="h-11 gap-1.5 px-5 text-[15px]">
-        {downloadLabel}
+        Download for Mac or Windows
         <ArrowDown className="size-3.5" aria-hidden />
       </StorePill>
-      <StoreGhost href={secondaryHref} className="h-11 px-5 text-[15px]">
-        {secondaryLabel}
-      </StoreGhost>
+      {secondaryHref ? (
+        <StoreGhost href={secondaryHref} className="h-11 px-5 text-[15px]">
+          {secondaryLabel}
+        </StoreGhost>
+      ) : null}
       {tertiary}
     </div>
   );

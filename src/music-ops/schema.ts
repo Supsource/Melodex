@@ -20,7 +20,8 @@ const constraintTypeSchema = z.enum([
   'KEEP_STRUCTURE',
   'ONLY_CHANGE_SECTION',
   'ONLY_CHANGE_BARS',
-  'ONLY_CHANGE_TRACK'
+  'ONLY_CHANGE_TRACK',
+  'ONLY_CHANGE_CLIPS'
 ]);
 
 const constraintSchema = z.object({
@@ -29,7 +30,8 @@ const constraintSchema = z.object({
   sectionId: z.string().optional(),
   sectionType: z.string().optional(),
   role: z.string().optional(),
-  barRange: barRangeSchema.optional()
+  barRange: barRangeSchema.optional(),
+  clipIds: z.array(z.string()).optional()
 });
 
 const scopeSchema = z.object({

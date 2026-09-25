@@ -1,7 +1,7 @@
 {
   "name": "melodex-studio",
   "productName": "Melodex Studio",
-  "version": "1.0.4",
+  "version": "1.1.0",
   "description": "AI-native desktop workstation for music production and arrangement.",
   "private": true,
   "type": "module",

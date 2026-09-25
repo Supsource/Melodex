@@ -1,14 +1,14 @@
-import type { Metadata } from "next";
-
 import { ContentPage } from "@/components/content/content-page";
 import { getPrivacyPolicy } from "@/lib/content/legal";
+import { createPageMetadata } from "@/lib/seo";
 
 const policy = getPrivacyPolicy();
 
-export const metadata: Metadata = {
-  title: "Privacy Policy — Melodex Studio",
+export const metadata = createPageMetadata({
+  title: "Privacy Policy",
   description: policy.description,
-};
+  path: "/privacy",
+});
 
 export default function PrivacyPage() {
   const subtitle = [

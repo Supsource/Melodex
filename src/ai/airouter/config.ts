@@ -37,6 +37,18 @@ export const AIROUTER_DEFAULT_MODELS: Record<AiPlannerProvider, string> = {
   anthropic: 'anthropic/claude-sonnet-4'
 };
 
+/** Musical planner only. Ids from GET /v1/models, one network call each. */
+export const PLANNER_MODEL_CHAIN: ReadonlyArray<{ provider: AiPlannerProvider; model: string; label: string }> = [
+  { provider: 'anthropic', model: 'anthropic/claude-sonnet-4.5', label: 'Sonnet' },
+  { provider: 'gemini', model: 'google/gemini-3.6-flash', label: 'Gemini' },
+  { provider: 'anthropic', model: 'anthropic/claude-haiku-4.5', label: 'Haiku' }
+];
+
+/** Always these three models. A preference model must not drop Haiku from the chain. */
+export function plannerModelAttempts(): Array<{ provider: AiPlannerProvider; model: string; label: string }> {
+  return PLANNER_MODEL_CHAIN.map((item) => ({ ...item }));
+}
+
 const MODEL_ENV: Record<AiPlannerProvider, string> = {
   gemini: 'AIROUTER_GEMINI_MODEL',
   openai: 'AIROUTER_OPENAI_MODEL',

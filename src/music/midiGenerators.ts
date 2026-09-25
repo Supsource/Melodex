@@ -23,6 +23,8 @@ import {
   getPatternsForMood,
   type BansuriMood
 } from './generators/bansuriPatterns';
+import { generateSitarMelody } from './generators/sitar';
+import { generateAcousticGuitarPart } from './generators/acousticGuitar';
 
 export interface GenerateTrackMidiOptions {
   seed?: string;
@@ -362,6 +364,40 @@ function generateBansuriLead(section: ArrangementSection, genre: string, bars: n
   return notes.length > 0 ? notes : generateLead(section, genre, bars, key, options);
 }
 
+function generateSitarLead(section: ArrangementSection, genre: string, bars: number, key: string, options: GenerateTrackMidiOptions): RuleNote[] {
+  const result = generateSitarMelody({
+    key,
+    ...(options.progression ? { chords: options.progression } : {}),
+    sectionType: section,
+    genre,
+    energy: options.intensity ?? 0.6,
+    mood: options.mood ?? 'chill',
+    bars,
+    seed: `${options.seed ?? 'sitar'}:legacy`,
+    densityMul: options.noteDensity ?? 1,
+  });
+  return result.notes.map((note) =>
+    createNote(note.startBeat / 4, note.pitch, note.velocity, Math.max(0.04, note.duration / 4))
+  );
+}
+
+function generateAcousticGuitarPartLegacy(section: ArrangementSection, genre: string, bars: number, key: string, options: GenerateTrackMidiOptions): RuleNote[] {
+  const result = generateAcousticGuitarPart({
+    key,
+    ...(options.progression ? { chords: options.progression } : {}),
+    sectionType: section,
+    genre,
+    energy: options.intensity ?? 0.6,
+    mood: options.mood ?? 'chill',
+    bars,
+    seed: `${options.seed ?? 'acoustic'}:legacy`,
+    densityMul: options.noteDensity ?? 1,
+  });
+  return result.notes.map((note) =>
+    createNote(note.startBeat / 4, note.pitch, note.velocity, Math.max(0.04, note.duration / 4))
+  );
+}
+
 function generateLead(section: ArrangementSection, genre: string, bars: number, key: string, options: GenerateTrackMidiOptions): RuleNote[] {
   const isBansuriFlute = options.instrumentSubCategory === 'bansuri' || 
                         options.instrumentSubCategory === 'flute' ||
@@ -370,6 +406,12 @@ function generateLead(section: ArrangementSection, genre: string, bars: number, 
   
   if (isBansuriFlute && options.mood) {
     return generateBansuriLead(section, genre, bars, key, options);
+  }
+
+  const isSitar = options.instrumentSubCategory === 'sitar'
+    || (options.seed ?? '').includes('sitar');
+  if (isSitar) {
+    return generateSitarLead(section, genre, bars, key, options);
   }
   
   const notes: RuleNote[] = [];
@@ -506,6 +548,22 @@ export function generateTrackMidi(
   bars: number,
   options: GenerateTrackMidiOptions = {}
 ): RuleNote[] {
+  if (trackType === 'acoustic_guitar') {
+    const seed = options.seed ?? `acoustic_guitar:${section}:${key}:${genre}:${bars}`;
+    const baseProgression = resolvedProgression(key, genre, { ...options, seed });
+    const progressionSymbols = chordSymbolsFromProgression(baseProgression);
+    const { intensity, density } = sectionDensity(section, options.intensity ?? 0.74, options.noteDensity ?? 0.6);
+    return humanize(
+      generateAcousticGuitarPartLegacy(section, genre, bars, key, {
+        ...options,
+        seed,
+        progression: options.progression ?? progressionSymbols,
+        intensity,
+        noteDensity: density
+      }),
+      seed
+    );
+  }
   const normalizedTrack = normalizeTrackType(trackType);
   const seed = options.seed ?? `${normalizedTrack}:${section}:${key}:${genre}:${bars}`;
   const baseProgression = resolvedProgression(key, genre, { ...options, seed });
@@ -545,6 +603,8 @@ export function generateTrackMidi(
                         ? generateStrings(section, genre, bars, key, generatorOptions)
                         : normalizedTrack === 'lead'
                           ? generateLead(section, genre, bars, key, generatorOptions)
+                          : normalizedTrack === 'sitar'
+                            ? generateSitarLead(section, genre, bars, key, generatorOptions)
                           : generateFx(section, bars, key);
 
   return humanize(rawNotes, seed);
@@ -566,6 +626,21 @@ export function generateTrackMidiFromBrain(
   options: GenerateTrackMidiFromBrainOptions
 ): RuleNote[] {
   const { brain, section, bars, intensity = 0.74, noteDensity = 0.6, drumComplexity = 0.58 } = options;
+
+  if (trackType === 'acoustic_guitar') {
+    const seed = `acoustic_guitar:${section}:${brain.seed}`;
+    const { intensity: adjIntensity, density } = sectionDensity(section, intensity, noteDensity);
+    return humanize(
+      generateAcousticGuitarPartLegacy(section, brain.groove.feel, bars, brain.key, {
+        seed,
+        progression: brain.chordProgression,
+        intensity: adjIntensity,
+        noteDensity: density,
+        drumComplexity
+      }),
+      seed
+    );
+  }
   
   const normalizedTrack = normalizeTrackType(trackType);
   const seed = `${normalizedTrack}:${section}:${brain.seed}`;

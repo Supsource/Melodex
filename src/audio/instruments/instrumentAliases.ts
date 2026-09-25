@@ -25,10 +25,20 @@ export const INSTRUMENT_ID_ALIASES: Readonly<Record<string, InstrumentId>> = {
   jazzguitargm26: 'jazzGuitar',
   rockguitar: 'guitar_electric',
   electricguitar: 'guitar_electric',
+  acousticguitar: 'guitar_acoustic',
+  steelguitar: 'guitar_acoustic',
+  fingerpickedguitar: 'guitar_acoustic',
+  fingerpickguitar: 'guitar_acoustic',
   uprightbass: 'gm-032',
   doublebass: 'gm-032',
   acousticbass: 'gm-032',
   mutedtrumpet: 'gm-059',
   '808': '808Bass',
-  '808bass': '808Bass'
+  '808bass': '808Bass',
+  sitar: 'sitar',
+  indiansitar: 'sitar',
+  trapsitar: 'sitar',
+  punjabisitar: 'sitar',
+  lofisitar: 'sitar',
+  sitarhook: 'sitar'
 };

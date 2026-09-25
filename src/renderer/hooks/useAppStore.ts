@@ -40,8 +40,11 @@ import { MUSICAL_EDIT_PLANNER_PROVIDER } from '../../ai/planner/types';
 import { buildPromptWithWebResults, parseAtWebDirective } from '@common/webSearchTrigger';
 import {
   addMusicalAttachment as mergeMusicalAttachment,
+  CLIP_NO_LONGER_AVAILABLE,
+  explicitClipsFromResolved,
   formatAttachedObjectsBlock,
   promptAttachmentIdentity,
+  pruneStaleMusicalAttachments,
   type MusicalPromptAttachment
 } from '@common/musicalContext';
 import { getDesktopApi, hasElectronBridge } from '@/lib/ipc';
@@ -1822,17 +1825,24 @@ async function executePrompt(
   }
   const snapshotEarly = useAppStore.getState().currentProject;
   const { resolved, failed } = await resolveMusicalAttachments(identities, snapshotEarly);
-  if (failed.length > 0) {
-    useToastStore.getState().pushToast('Could not resolve a musical attachment.');
+  const timelineIdentities = identities.filter((item) => item.source === 'timeline');
+  const timelineResolved = resolved.filter((item): item is Extract<typeof item, { source: 'timeline' }> => item.source === 'timeline');
+  const libraryResolved = resolved.filter((item) => item.source === 'library');
+  if (timelineIdentities.length > 0 && timelineResolved.length === 0) {
+    useToastStore.getState().pushToast(CLIP_NO_LONGER_AVAILABLE);
+    return;
   }
-  const attachedBlock = formatAttachedObjectsBlock(resolved);
+  if (failed.length > 0) {
+    useToastStore.getState().pushToast(
+      timelineIdentities.length > 0 ? CLIP_NO_LONGER_AVAILABLE : 'Could not resolve a musical attachment.'
+    );
+  }
+  const attachedBlock = formatAttachedObjectsBlock(libraryResolved);
   if (attachedBlock) {
     augmentedPromptForLlm = `${augmentedPromptForLlm}\n\n${attachedBlock}`;
   }
   const storedIdentities = resolved.map((item) => promptAttachmentIdentity(item));
-  const timelineClipIds = resolved
-    .filter((item): item is Extract<typeof item, { source: 'timeline' }> => item.source === 'timeline')
-    .map((item) => item.id);
+  const explicitClips = explicitClipsFromResolved(timelineResolved);
 
   const nextMessages = [
     ...useAppStore.getState().messages.map((message) => (
@@ -1861,8 +1871,7 @@ async function executePrompt(
     generationStage: 'interpreting',
     statusLine: 'Understanding your project...',
     pendingAIPlan: null,
-    pendingEdit: null,
-    ...(timelineClipIds.length > 0 ? { selectedClipIds: new Set(timelineClipIds) } : {})
+    pendingEdit: null
   });
 
   try {
@@ -2088,7 +2097,8 @@ async function executePrompt(
         project: liveProject,
         provider: MUSICAL_EDIT_PLANNER_PROVIDER,
         selectedTrackIds: timeline.selectedTrackId ? [timeline.selectedTrackId] : [],
-        selectedClipIds: [...liveState.selectedClipIds],
+        selectedClipIds: explicitClips.length > 0 ? explicitClips.map((clip) => clip.clipId) : [...liveState.selectedClipIds],
+        ...(explicitClips.length > 0 ? { explicitClips } : {}),
         focusedSectionId: timeline.focusedSectionId,
         playbackLoop: timeline.playbackLoop,
         playheadBar: liveState.audioState.currentPlayhead
@@ -3012,9 +3022,11 @@ export const useAppStore = create<AppState>((set, get) => ({
         if (!('trackId' in mutation) || typeof mutation.trackId !== 'string') {
           continue;
         }
+        const existsBefore = before.tracks.some((track) => track.id === mutation.trackId);
         const creating = mutation.type === 'addTrack'
-          || (mutation.type === 'generatePattern' && Boolean(mutation.createTrack));
-        if (!creating && !before.tracks.some((track) => track.id === mutation.trackId)) {
+          || (mutation.type === 'generatePattern' && Boolean(mutation.createTrack))
+          || (!existsBefore && pendingEdit.proposedProject.tracks.some((track) => track.id === mutation.trackId));
+        if (!creating && !existsBefore) {
           failKeep('stale', 'This proposal references a track that no longer exists.');
           return;
         }
@@ -3342,6 +3354,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({
       currentProject: structuredClone(normalizedProject) as MusicProject,
       selectedClipIds: new Set(),
+      musicalAttachments: [],
     });
     
     console.log('[AppStore] Final state verification:');
@@ -3425,6 +3438,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({
       currentProject: nextProject,
       isDirty: true,
+      musicalAttachments: pruneStaleMusicalAttachments(get().musicalAttachments, nextProject),
       ...(options?.preserveStatusLine
         ? {}
         : { statusLine: options?.statusLine ?? 'Project updated.' })
@@ -3498,15 +3512,43 @@ export const useAppStore = create<AppState>((set, get) => ({
     });
   },
   async removeTrack(trackId) {
-    const trackName = get().currentProject?.tracks.find((track) => track.id === trackId)?.name ?? 'track';
+    const project = get().currentProject;
+    const track = project?.tracks.find((row) => row.id === trackId);
+    if (!project || !track) {
+      return;
+    }
 
-    await get().updateProject((project) => ({
-      ...project,
-      tracks: project.tracks.filter((track) => track.id !== trackId)
+    const trackName = track.name || 'track';
+    const removedClipIds = new Set(getTrackClips(track).map((clip) => clip.id));
+    const timeline = useTimelineStore.getState();
+    if (timeline.selectedTrackId === trackId || timeline.activeClipTrackId === trackId) {
+      timeline.clearArrangementFocus();
+    }
+
+    set({
+      selectedClipIds: new Set([...get().selectedClipIds].filter((clipId) => !removedClipIds.has(clipId))),
+      musicalAttachments: pruneStaleMusicalAttachments(
+        get().musicalAttachments.filter((item) => item.source !== 'timeline' || item.trackId !== trackId),
+        project
+      ),
+      ...(get().armedTrackId === trackId ? { armedTrackId: null } : {}),
+      ...(get().pluginPanelTrackId === trackId ? { pluginPanelTrackId: null } : {}),
+      ...(get().automationLaneTrackId === trackId ? { automationLaneTrackId: null } : {})
+    });
+
+    const changed = await get().updateProject((next) => ({
+      ...next,
+      tracks: next.tracks.filter((row) => row.id !== trackId),
+      ...(next.sidechain && (next.sidechain.sourceTrackId === trackId || next.sidechain.destTrackId === trackId)
+        ? { sidechain: null }
+        : {})
     }), {
       historyLabel: `Removed ${trackName}`,
       statusLine: `Removed ${trackName}.`
     });
+    if (changed) {
+      useToastStore.getState().pushToast(`Removed ${trackName}`);
+    }
   },
   async moveTrack(trackId, direction) {
     const currentTracks = get().currentProject?.tracks ?? [];

@@ -47,6 +47,7 @@ const defaultSections: FooterSection[] = [
     title: "Company",
     links: [
       { name: "About", href: "/about" },
+      { name: "Careers", href: "/careers" },
       { name: "Blog", href: "/blog" },
     ],
   },
@@ -118,9 +119,9 @@ export const Footer7 = ({
                 src={logo.src}
                 alt={logo.alt}
                 title={logo.title}
-                width={80}
-                height={45}
-                className="h-8 w-auto"
+                width={32}
+                height={32}
+                className="size-8 rounded-[22%] object-contain"
               />
               <span className="text-xl font-semibold text-[#1c2b33]">
                 {logo.title}

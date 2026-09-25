@@ -1,0 +1,55 @@
+@import "tailwindcss";
+
+:root {
+  --background: #121214;
+  --foreground: #eceef0;
+  --surface: #1e1e22;
+  --surface-elevated: #26262b;
+  --border: rgba(255, 255, 255, 0.08);
+  --muted: rgba(255, 255, 255, 0.04);
+  --muted-foreground: rgba(255, 255, 255, 0.45);
+  --accent: #4d9bff;
+  --danger: #e25555;
+  --studio-chrome: #161618;
+  --studio-chrome-h: 40px;
+  --studio-panel-header-h: 36px;
+  --panel-divider: rgba(255, 255, 255, 0.07);
+  --timeline-arrangement-bg: #101114;
+  --timeline-track-well: #0b0c0e;
+  --timeline-grid-bg: #0b0c0e;
+}
+
+html {
+  font-size: 13px;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  background: #121214;
+  color: var(--foreground);
+}
+
+body {
+  font-family: var(--font-space-grotesk), ui-sans-serif, system-ui, sans-serif;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+}
+
+.font-mono,
+.tabular-nums {
+  font-family: var(--font-jetbrains-mono), ui-monospace, monospace;
+}
+
+button,
+input,
+textarea,
+select {
+  font: inherit;
+}
+
+* {
+  box-sizing: border-box;
+}

@@ -1,9 +1,26 @@
-import type { MusicProject, Track } from '../common/types';
+import type { Clip, MusicProject, Track } from '../common/types';
 import { noteAbsStartBar, trackNoteSignature, tracksMatchingRole } from './notes';
 import { getClipStartBar } from '../common/project';
 import { getTrackClips } from '../common/tracks';
 import { sectionBarRange } from './scope';
 import type { BarRange, ConstraintReport, MusicalConstraint } from './types';
+
+function clipNoteSignature(clip: Clip): string {
+  return clip.notes
+    .map((note) => `${note.pitch}:${note.startTick}:${note.durationTicks}:${note.velocity}:${note.id}`)
+    .sort()
+    .join('|');
+}
+
+function collectClips(project: MusicProject): Map<string, Clip> {
+  const clips = new Map<string, Clip>();
+  for (const track of project.tracks) {
+    for (const clip of getTrackClips(track)) {
+      clips.set(clip.id, clip);
+    }
+  }
+  return clips;
+}
 
 function outsideRangeSignature(track: Track, range: BarRange): string {
   const keys: string[] = [];
@@ -132,6 +149,30 @@ function verifyOne(before: MusicProject, after: MusicProject, constraint: Musica
         return trackNoteSignature(track) === trackNoteSignature(afterTrack);
       });
       return report(constraint, ok, ok ? 'Other tracks preserved' : 'A non-target track changed');
+    }
+    case 'ONLY_CHANGE_CLIPS': {
+      const ids = constraint.clipIds ?? [];
+      if (ids.length === 0) {
+        return { constraint, status: 'FAILED', summary: 'ONLY_CHANGE_CLIPS missing clipIds' };
+      }
+      const allowed = new Set(ids);
+      const beforeClips = collectClips(before);
+      const afterClips = collectClips(after);
+      const ok = [...beforeClips.entries()].every(([clipId, beforeClip]) => {
+        if (allowed.has(clipId)) {
+          return true;
+        }
+        const afterClip = afterClips.get(clipId);
+        if (!afterClip) {
+          return false;
+        }
+        return clipNoteSignature(beforeClip) === clipNoteSignature(afterClip);
+      }) && [...afterClips.keys()].every((clipId) => allowed.has(clipId) || beforeClips.has(clipId));
+      return report(
+        constraint,
+        ok,
+        ok ? 'Changes limited to the selected clips' : 'A clip outside the selected context changed'
+      );
     }
     default:
       return { constraint, status: 'WARNING', summary: `Unhandled constraint ${String((constraint as MusicalConstraint).type)}` };

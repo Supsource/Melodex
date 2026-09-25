@@ -1,10 +1,12 @@
 import { isDrumLibraryCategory, trackTypeForMidiLibraryCategory } from './libraryMidiInsert';
-import { getPrimaryClipsUnmerged } from './project';
-import type { MidiNoteEvent, MusicProject, TrackType } from './types';
+import { getClipLength, getClipStartBar, getPrimaryClipsUnmerged } from './project';
+import type { ArrangementSection, MidiNoteEvent, MusicProject, TrackType } from './types';
 
 export const MAX_MUSICAL_ATTACHMENTS = 4;
 
 export const MELODEX_MUSICAL_MIME = 'application/x-melodex-musical+json';
+
+export const CLIP_NO_LONGER_AVAILABLE = 'That clip is no longer available.';
 
 export type MusicalObjectKind = 'midi_clip';
 
@@ -34,6 +36,9 @@ export type MusicalDragPayload =
         noteCount?: number;
         trackName?: string;
         trackType?: string;
+        startBar?: number;
+        endBar?: number;
+        section?: string;
       };
     };
 
@@ -50,11 +55,28 @@ export type MusicalPromptAttachment =
       id: string;
       trackId: string;
       name: string;
+      startBar?: number;
+      endBar?: number;
+      section?: string;
+      trackName?: string;
     };
+
+export interface ExplicitClipContext {
+  clipId: string;
+  trackId: string;
+  trackName: string;
+  startBar: number;
+  endBar: number;
+  section?: ArrangementSection;
+}
 
 export type ResolvedMusicalAttachment = MusicalPromptAttachment & {
   bars: number;
   notes: MidiNoteEvent[];
+  startBar?: number;
+  endBar?: number;
+  trackName?: string;
+  section?: ArrangementSection;
 };
 
 export interface TrackCompatibilityResult {
@@ -89,6 +111,12 @@ function parseMetadata(raw: unknown): Record<string, string | number> | undefine
   if (trackName) metadata.trackName = trackName;
   const libraryCategory = asString(raw.libraryCategory);
   if (libraryCategory) metadata.libraryCategory = libraryCategory;
+  const startBar = asFiniteNumber(raw.startBar);
+  if (startBar !== undefined) metadata.startBar = startBar;
+  const endBar = asFiniteNumber(raw.endBar);
+  if (endBar !== undefined) metadata.endBar = endBar;
+  const section = asString(raw.section);
+  if (section) metadata.section = section;
   return Object.keys(metadata).length > 0 ? metadata : undefined;
 }
 
@@ -190,26 +218,146 @@ export function resolveTimelineClipAttachment(
 ): ResolvedMusicalAttachment | null {
   const track = project?.tracks.find((row) => row.id === attachment.trackId);
   const clip = track ? getPrimaryClipsUnmerged(track).find((row) => row.id === attachment.id) : undefined;
-  if (!clip) {
+  if (!track || !clip) {
     return null;
   }
+  const startBar = getClipStartBar(clip);
+  const lengthBars = getClipLength(clip);
   return {
     ...promptAttachmentIdentity(attachment),
     source: 'timeline',
     trackId: attachment.trackId,
-    bars: clip.lengthBars,
-    notes: (clip.notes ?? []).map((note) => ({ ...note }))
+    name: track.name,
+    bars: lengthBars,
+    notes: (clip.notes ?? []).map((note) => ({ ...note })),
+    startBar,
+    endBar: startBar + lengthBars,
+    section: clip.section,
+    trackName: track.name
   };
+}
+
+export function buildTimelineClipDragPayload(input: {
+  clipId: string;
+  trackId: string;
+  trackName: string;
+  startBar: number;
+  lengthBars: number;
+  section?: string;
+  noteCount?: number;
+}): Extract<MusicalDragPayload, { source: 'timeline' }> {
+  const lengthBars = Math.max(1, input.lengthBars);
+  const startBar = Math.max(1, input.startBar);
+  const trackName = input.trackName.trim() || 'Clip';
+  return {
+    version: 1,
+    kind: 'midi_clip',
+    source: 'timeline',
+    id: input.clipId,
+    trackId: input.trackId,
+    name: trackName,
+    metadata: {
+      bars: lengthBars,
+      noteCount: input.noteCount ?? 0,
+      trackName,
+      startBar,
+      endBar: startBar + lengthBars,
+      ...(input.section ? { section: input.section } : {})
+    }
+  };
+}
+
+export function formatTimelineClipChipLabel(input: {
+  trackName: string;
+  startBar: number;
+  endBarInclusive: number;
+  section?: string;
+}): string {
+  const trackName = input.trackName.trim() || 'Clip';
+  const startBar = Math.max(1, Math.round(input.startBar));
+  const endBar = Math.max(startBar, Math.round(input.endBarInclusive));
+  const bars = `Bars ${startBar}–${endBar}`;
+  const section = input.section?.trim();
+  if (section) {
+    const pretty = section.charAt(0).toUpperCase() + section.slice(1);
+    return `${trackName} · ${pretty} · ${bars}`;
+  }
+  return `${trackName} · ${bars}`;
+}
+
+export function timelineAttachmentChipLabel(
+  attachment: Extract<MusicalPromptAttachment, { source: 'timeline' }>,
+  project: MusicProject | null
+): string {
+  const live = resolveTimelineClipAttachment(attachment, project);
+  if (live) {
+    return formatTimelineClipChipLabel({
+      trackName: live.trackName ?? live.name,
+      startBar: live.startBar ?? 1,
+      endBarInclusive: Math.max(live.startBar ?? 1, (live.endBar ?? ((live.startBar ?? 1) + live.bars)) - 1),
+      ...(live.section ? { section: live.section } : {})
+    });
+  }
+  const startBar = attachment.startBar ?? 1;
+  const endExclusive = attachment.endBar ?? startBar + 1;
+  return formatTimelineClipChipLabel({
+    trackName: attachment.trackName ?? attachment.name,
+    startBar,
+    endBarInclusive: Math.max(startBar, endExclusive - 1),
+    ...(attachment.section ? { section: attachment.section } : {})
+  });
+}
+
+export function pruneStaleMusicalAttachments(
+  attachments: readonly MusicalPromptAttachment[],
+  project: MusicProject | null
+): MusicalPromptAttachment[] {
+  return attachments.filter((item) => {
+    if (item.source !== 'timeline') {
+      return true;
+    }
+    return resolveTimelineClipAttachment(item, project) !== null;
+  });
+}
+
+export function explicitClipsFromResolved(
+  resolved: readonly ResolvedMusicalAttachment[]
+): ExplicitClipContext[] {
+  const clips: ExplicitClipContext[] = [];
+  for (const item of resolved) {
+    if (item.source !== 'timeline') {
+      continue;
+    }
+    const startBar = item.startBar ?? 1;
+    const endBar = item.endBar ?? startBar + Math.max(1, item.bars);
+    clips.push({
+      clipId: item.id,
+      trackId: item.trackId,
+      trackName: item.trackName ?? item.name,
+      startBar,
+      endBar,
+      ...(item.section ? { section: item.section as ArrangementSection } : {})
+    });
+  }
+  return clips;
 }
 
 export function promptAttachmentFromDrag(payload: MusicalDragPayload): MusicalPromptAttachment {
   if (payload.source === 'timeline') {
+    const startBar = payload.metadata?.startBar;
+    const endBar = payload.metadata?.endBar;
+    const section = payload.metadata?.section;
+    const trackName = payload.metadata?.trackName ?? payload.name;
     return {
       kind: 'midi_clip',
       source: 'timeline',
       id: payload.id,
       trackId: payload.trackId,
-      name: payload.name
+      name: trackName,
+      ...(typeof startBar === 'number' ? { startBar } : {}),
+      ...(typeof endBar === 'number' ? { endBar } : {}),
+      ...(section ? { section } : {}),
+      ...(trackName ? { trackName } : {})
     };
   }
   return {

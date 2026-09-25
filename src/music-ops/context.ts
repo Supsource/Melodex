@@ -2,9 +2,11 @@ import { getClipLength, getClipStartBar } from '../common/project';
 import { getTrackClips } from '../common/tracks';
 import { buildInterpreterProjectContext } from '../services/interpreterProjectContext';
 import type { Clip, MusicProject } from '../common/types';
+import type { ExplicitClipContext } from '../common/musicalContext';
 import { explicitProgression } from './harmonyAtBar';
 import { resolvedTrackRole } from './notes';
 import type { EditContext, MusicalConstraint } from './types';
+import { liveExplicitClips } from './explicitClips';
 
 function mean(values: number[]): number {
   if (values.length === 0) {
@@ -38,6 +40,7 @@ export function buildEditContext(
   options?: {
     selectedTrackIds?: string[];
     selectedClipIds?: string[];
+    explicitClips?: ExplicitClipContext[];
     focusedSectionId?: string | null;
     playbackLoop?: { startBar: number; endBar: number } | null;
     playheadBar?: number;
@@ -47,6 +50,7 @@ export function buildEditContext(
   const snapshot = buildInterpreterProjectContext(project);
   const harmonyProgression = explicitProgression(project);
   const selectedClipIds = options?.selectedClipIds ?? [];
+  const explicitClips = options?.explicitClips ? liveExplicitClips(project, options.explicitClips) : [];
   const clipSummaries: string[] = [];
   if (selectedClipIds.length > 0) {
     for (const track of project.tracks) {
@@ -99,6 +103,7 @@ export function buildEditContext(
     })),
     selectedTrackIds: options?.selectedTrackIds ?? [],
     selectedClipIds: options?.selectedClipIds ?? [],
+    ...(explicitClips.length > 0 ? { explicitClips } : {}),
     ...(options?.focusedSectionId ? { focusedSectionId: options.focusedSectionId } : {}),
     ...(options?.playbackLoop ? { playbackLoop: options.playbackLoop } : {}),
     ...(typeof options?.playheadBar === 'number' ? { playheadBar: options.playheadBar } : {}),
@@ -139,6 +144,10 @@ export function formatEditContextForPlanner(context: EditContext): string {
       }
     }
   }
+  const explicitClipLines = (context.explicitClips ?? []).map(
+    (clip) =>
+      `  clipId=${clip.clipId} trackId=${clip.trackId} ${clip.trackName} bars ${clip.startBar}–${clip.endBar - 1}${clip.section ? ` section=${clip.section}` : ''}`
+  );
   return [
     `PROJECT: ${context.name}`,
     `BPM ${context.bpm} | Key ${context.key} | ${context.timeSignature} | ${context.durationBars} bars`,
@@ -153,6 +162,12 @@ export function formatEditContextForPlanner(context: EditContext): string {
       : []),
     `SELECTED TRACKS: ${context.selectedTrackIds.join(', ') || '(none)'}`,
     `SELECTED CLIPS: ${context.selectedClipIds.join(', ') || '(none)'}`,
+    ...(explicitClipLines.length > 0
+      ? [
+          'EXPLICIT CLIPS (authoritative ids for local musical edits; do not target sibling clips or other tracks):',
+          ...explicitClipLines
+        ]
+      : []),
     `FOCUSED SECTION: ${context.focusedSectionId || '(none)'}`,
     `PLAYBACK LOOP: ${context.playbackLoop ? `bars ${context.playbackLoop.startBar}–${context.playbackLoop.endBar - 1}` : '(none)'}`,
     `PLAYHEAD BAR: ${typeof context.playheadBar === 'number' ? context.playheadBar : '(none)'}`,

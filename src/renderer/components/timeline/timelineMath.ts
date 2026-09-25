@@ -26,16 +26,44 @@ export const TIMELINE_BASE_PIXELS_PER_BAR = PX_PER_BEAT * BEATS_PER_BAR;
 const MIN_RULER_LABEL_PX = 40;
 const MIN_RULER_SUB_PX = 7;
 
+/**
+ * A grid cell must stay at least this wide. When a cell is twice as wide,
+ * it splits in half (1 box → 2 → 4 → 8), like a DAW adaptive grid.
+ */
+export const ADAPTIVE_GRID_MIN_CELL_PX = 28;
+
 /** Zoom-driven grid / snap resolution (pulse subdivisions of the current meter). */
 export type GridResolution = 'bar' | 'beat' | '1/4' | '1/8' | '1/16' | '1/32';
 
+/** Finest grid cell in bars: 1, then 1/2, 1/4, 1/8… as pixels-per-bar grows. */
+export function adaptiveGridStepBars(
+  pixelsPerBar: number,
+  minCellPx: number = ADAPTIVE_GRID_MIN_CELL_PX
+): number {
+  const px = Math.max(1e-6, pixelsPerBar);
+  const minPx = Math.max(4, minCellPx);
+  let cellsPerBar = 1;
+  while (px / (cellsPerBar * 2) >= minPx && cellsPerBar < 256) {
+    cellsPerBar *= 2;
+  }
+  return 1 / cellsPerBar;
+}
+
+export function adaptiveGridCellsPerBar(
+  pixelsPerBar: number,
+  minCellPx: number = ADAPTIVE_GRID_MIN_CELL_PX
+): number {
+  return Math.round(1 / adaptiveGridStepBars(pixelsPerBar, minCellPx));
+}
+
 export function gridResolutionFromZoom(pxPerBar: number): GridResolution {
-  if (pxPerBar >= 1024) return '1/32';
-  if (pxPerBar >= 512) return '1/16';
-  if (pxPerBar >= 256) return '1/8';
-  if (pxPerBar >= 128) return '1/4';
-  if (pxPerBar >= 64) return 'beat';
-  return 'bar';
+  const cells = adaptiveGridCellsPerBar(pxPerBar);
+  if (cells <= 1) return 'bar';
+  if (cells <= 2) return 'beat';
+  if (cells <= 4) return '1/4';
+  if (cells <= 8) return '1/8';
+  if (cells <= 16) return '1/16';
+  return '1/32';
 }
 
 export function gridResolutionBars(res: GridResolution, beatsPerBar: number = BEATS_PER_BAR): number {
@@ -309,12 +337,13 @@ export function musicalRulerMarks(
   const pxBar = pixelsPerBar(zoomLevel, bpb);
   const pxBeat = pixelsPerBeatZoom(zoomLevel);
   const barEvery = Math.max(1, Math.ceil(MIN_RULER_LABEL_PX / Math.max(pxBar, 1)));
-  const showBeatTicks = pxBeat >= 18;
-  const showBeatLabels = pxBeat >= 40;
-  const showBbtLabels = pxBeat >= 88;
-  const subDiv = pxBeat >= 160 ? 4 : pxBeat >= 80 ? 2 : 1;
-  const subPx = pxBeat / subDiv;
-  const showSubs = subDiv > 1 && subPx >= MIN_RULER_SUB_PX;
+  const step = adaptiveGridStepBars(pxBar);
+  const beatBars = 1 / bpb;
+  const showBeatTicks = step <= beatBars + 1e-9;
+  const showBeatLabels = showBeatTicks && pxBeat >= 40;
+  const showBbtLabels = showBeatTicks && pxBeat >= 88;
+  const showSubs = step < 1 - 1e-9 && step * pxBar >= MIN_RULER_SUB_PX;
+  const subPx = step * pxBar;
 
   const marks: MusicalRulerMark[] = [];
   const startBar = Math.max(1, visible.startBar);
@@ -328,32 +357,32 @@ export function musicalRulerMarks(
       label: onMajor ? formatMusicalRulerLabel(bar, bpb, 'barNumber') : null
     });
 
-    if (!showBeatTicks) {
-      continue;
-    }
-
-    for (let beat = 1; beat < bpb; beat += 1) {
-      const pos = bar + beat / bpb;
-      marks.push({
-        barPosition: pos,
-        kind: 'beat',
-        label: showBeatLabels ? formatMusicalRulerLabel(pos, bpb, showBbtLabels ? 'bbt' : 'barBeat') : null
-      });
-    }
-
     if (!showSubs) {
       continue;
     }
 
-    for (let beat = 0; beat < bpb; beat += 1) {
-      for (let s = 1; s < subDiv; s += 1) {
-        const pos = bar + (beat + s / subDiv) / bpb;
+    if (showBeatTicks) {
+      for (let beat = 1; beat < bpb; beat += 1) {
+        const pos = bar + beat / bpb;
         marks.push({
           barPosition: pos,
-          kind: 'sub',
-          label: showBbtLabels && subPx >= 28 ? formatMusicalRulerLabel(pos, bpb, 'bbt') : null
+          kind: 'beat',
+          label: showBeatLabels ? formatMusicalRulerLabel(pos, bpb, showBbtLabels ? 'bbt' : 'barBeat') : null
         });
       }
+    }
+
+    for (let t = step; t < 1 - 1e-9; t += step) {
+      const nearBeat = Math.abs(t / beatBars - Math.round(t / beatBars)) < 1e-6;
+      if (showBeatTicks && nearBeat) {
+        continue;
+      }
+      const pos = bar + t;
+      marks.push({
+        barPosition: pos,
+        kind: 'sub',
+        label: showBbtLabels && subPx >= 28 ? formatMusicalRulerLabel(pos, bpb, 'bbt') : null
+      });
     }
   }
 

@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import { DownloadCtas } from "@/components/landing/download-ctas";
+// import { getPlaygroundLoginHref } from "@/lib/site-url";
 
 export function Hero() {
   return (
@@ -18,12 +19,17 @@ export function Hero() {
         >
           Melodex is your studio for turning ideas into music you can edit.
         </h1>
+        {/* <p className="mt-6 max-w-2xl text-[17px] leading-relaxed text-mdx-muted md:text-[18px]">
+          An AI-native desktop DAW for producers. Describe a direction, get a
+          structured multitrack project, then edit the MIDI, arrangement,
+          instruments, and mix.
+        </p> */}
         <div className="mt-8">
           <DownloadCtas
-            secondaryHref="https://calendly.com/iamsupriyomal/intro-melodex-studio"
-            secondaryLabel="Book a demo"
+            // secondaryHref={getPlaygroundLoginHref()}
+            // secondaryLabel="Playground"
           />
-        </div>
+        </div> 
       </div>
 
       <div className="mx-auto mt-12 max-w-[1400px] md:mt-16">
@@ -40,7 +46,8 @@ function HeroDemo() {
   useEffect(() => {
     const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
     if (motion.matches) return;
-    setLoadVideo(true);
+    const timer = window.setTimeout(() => setLoadVideo(true), 0);
+    return () => window.clearTimeout(timer);
   }, []);
 
   useEffect(() => {

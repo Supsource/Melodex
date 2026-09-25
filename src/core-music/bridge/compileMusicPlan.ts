@@ -54,7 +54,9 @@ const PLAN_TYPE_TO_ROLE: Record<string, InstrumentRole['role']> = {
   pads: 'texture',
   melody: 'melody',
   guitar: 'harmony',
+  acoustic_guitar: 'harmony',
   lead: 'melody',
+  sitar: 'melody',
 };
 
 const PLAN_TYPE_TO_ENGINE_TYPE: Record<string, string> = {
@@ -64,7 +66,9 @@ const PLAN_TYPE_TO_ENGINE_TYPE: Record<string, string> = {
   pads: 'pad',
   melody: 'melody',
   guitar: 'guitar',
+  acoustic_guitar: 'acoustic_guitar',
   lead: 'melody',
+  sitar: 'sitar',
 };
 
 const ROLE_OCTAVE: Record<InstrumentRole['role'], number> = {
@@ -102,6 +106,9 @@ export function trackTypeToPlanRole(trackType: string): InstrumentRole['role'] {
     case 'synth_lead':
     case 'pluck':
     case 'vocals':
+    case 'sitar':
+    case 'bansuri':
+    case 'flute':
       return 'melody';
     case 'fx':
     case 'riser':
@@ -169,8 +176,8 @@ function defaultRoleForPlanTrack(
     planTrack.instrumentHint,
     planTrack.type === 'chords' ? 'piano' : planTrack.type === 'melody' ? 'lead' : planTrack.type === 'pads' ? 'pads' : planTrack.type as TrackType
   );
-  const gmFallback = role === 'rhythm' ? 0 : role === 'bass' ? 33 : role === 'melody' ? 81 : 0;
   const engineType = PLAN_TYPE_TO_ENGINE_TYPE[planTrack.type] ?? planTrack.type;
+  const gmFallback = role === 'rhythm' ? 0 : role === 'bass' ? 33 : role === 'melody' ? 81 : engineType === 'acoustic_guitar' ? 25 : 0;
   const isSupportHarmony = engineType === 'guitar';
   return {
     trackId: `plan-track-${index}`,
@@ -189,8 +196,9 @@ const PLAN_TYPE_PREFERRED_TRACK_TYPES: Record<string, string[]> = {
   bass: ['bass', 'sub_bass', 'synth_bass'],
   chords: ['piano', 'electric_piano', 'organ'],
   pads: ['pads', 'ambient', 'ambient_pad', 'synth'],
-  melody: ['lead', 'synth_lead', 'pluck', 'vocals'],
+  melody: ['lead', 'synth_lead', 'pluck', 'vocals', 'sitar'],
   guitar: ['guitar', 'acoustic_guitar', 'electric_guitar'],
+  acoustic_guitar: ['acoustic_guitar'],
 };
 
 function findExistingTrackForPlan(
