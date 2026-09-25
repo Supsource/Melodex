@@ -73,6 +73,8 @@ import {
 } from './services/pluginHostService';
 import * as mm from 'music-metadata';
 import { interpretPrompt } from '../services/aiInterpreter';
+import { isAbortError } from '../services/aiJob';
+import { cancelMainAiJob, endMainAiJob, signalForAiJob } from './services/aiRequestAbort';
 import { attachLlmComposerToCreateSong, parseComposerDirective } from '../core-music/composer/composeScore';
 import { airouterProviderStatus, isAirouterConfigured, modelForProvider } from '../ai/airouter/config';
 import { planMusicalEdit } from '../ai/planner/registry';
@@ -262,7 +264,8 @@ function getTansenProvider(): TansenProvider {
 }
 
 function runProjectFoundationGenerate(
-  request: ProjectFoundationGenerateRequest
+  request: ProjectFoundationGenerateRequest,
+  signal?: AbortSignal
 ): Promise<ProjectFoundationGenerateResult> {
   if (app.isPackaged) {
     return Promise.resolve({
@@ -271,7 +274,7 @@ function runProjectFoundationGenerate(
       metrics: emptyTansenMetrics()
     });
   }
-  return getTansenProvider().generate(request);
+  return getTansenProvider().generate(request, signal);
 }
 
 let currentProject: MusicProject | null = null;
@@ -570,7 +573,8 @@ async function handleExportStems(
 async function handleCopilotRound(
   event: IpcMainInvokeEvent,
   project: MusicProject | null,
-  messages: CopilotApiMessage[] | undefined
+  messages: CopilotApiMessage[] | undefined,
+  jobId?: string | null
 ): Promise<
   IpcResult<{
     stopReason: string | null;
@@ -594,6 +598,11 @@ async function handleCopilotRound(
     return failure(null, new Error('auth_required'), PACKAGED_CLOUD_AI_SIGN_IN);
   }
 
+  const signal = typeof jobId === 'string' && jobId.length > 0 ? signalForAiJob(jobId) : undefined;
+  if (signal?.aborted) {
+    return cancelled(null, 'Cancelled.');
+  }
+
   try {
     const wc = event.sender;
     const prefs = mergeUserPreferences(getMelodexSettingsStore().get('preferences'));
@@ -602,10 +611,14 @@ async function handleCopilotRound(
       messages,
       provider: prefs.plannerProvider,
       model: prefs.plannerModel,
+      ...(signal ? { signal } : {}),
       onStream: (chunk) => {
         wc.send(IPC_CHANNELS.aiCopilotStream, chunk);
       }
     });
+    if (signal?.aborted) {
+      return cancelled(null, 'Cancelled.');
+    }
 
     return ok(
       {
@@ -618,6 +631,9 @@ async function handleCopilotRound(
       'Copilot round complete.'
     );
   } catch (error) {
+    if (isAbortError(error) || signal?.aborted) {
+      return cancelled(null, 'Cancelled.');
+    }
     return failure(
       null,
       error,
@@ -628,12 +644,18 @@ async function handleCopilotRound(
 
 async function handleInterpretPrompt(
   prompt: string,
-  project: MusicProject | null
+  project: MusicProject | null,
+  options?: { jobId?: string }
 ): Promise<IpcResult<AIResponse | null>> {
   const targetProject = project ?? currentProject;
 
   if (!targetProject) {
     return cancelled(null, 'Create or open a project before using AI composition.');
+  }
+
+  const signal = options?.jobId ? signalForAiJob(options.jobId) : undefined;
+  if (signal?.aborted) {
+    return cancelled(null, 'Cancelled.');
   }
 
   try {
@@ -645,8 +667,11 @@ async function handleInterpretPrompt(
       undefined,
       prefs.plannerProvider,
       prefs.plannerModel,
-      { requireCloud: app.isPackaged }
+      signal ? { requireCloud: app.isPackaged, signal } : { requireCloud: app.isPackaged }
     );
+    if (signal?.aborted) {
+      return cancelled(null, 'Cancelled.');
+    }
     const composerEnabled = prefs.llmComposerEnabled || directive.enabled;
     if (composerEnabled) {
       await attachLlmComposerToCreateSong(response, {
@@ -671,6 +696,9 @@ async function handleInterpretPrompt(
     const providerLabel = `${providerNames[response.provider]} (${response.model ?? 'model unknown'})`;
     return ok(response, `Interpreted with ${providerLabel}.`);
   } catch (error) {
+    if (isAbortError(error) || signal?.aborted) {
+      return cancelled(null, 'Cancelled.');
+    }
     return failure(
       null,
       error,
@@ -690,9 +718,15 @@ async function handlePlanMusicalEdit(input: {
   focusedSectionId?: string | null;
   playbackLoop?: { startBar: number; endBar: number } | null;
   playheadBar?: number;
+  jobId?: string;
 }): Promise<IpcResult<(MusicalEditProposal & { rawPlannerJson?: unknown }) | null>> {
   if (app.isPackaged && !isAirouterConfigured()) {
     return failure(null, new Error('auth_required'), PACKAGED_CLOUD_AI_SIGN_IN);
+  }
+
+  const signal = input.jobId ? signalForAiJob(input.jobId) : undefined;
+  if (signal?.aborted) {
+    return cancelled(null, 'Cancelled.');
   }
 
   try {
@@ -706,13 +740,24 @@ async function handlePlanMusicalEdit(input: {
       ...(input.playbackLoop !== undefined ? { playbackLoop: input.playbackLoop } : {}),
       ...(input.playheadBar !== undefined ? { playheadBar: input.playheadBar } : {})
     });
-    const { proposal, rawPlannerJson } = await planMusicalEdit(input.provider, buildPlannerRequest(input.prompt, context), input.model);
+    const plannerRequest = buildPlannerRequest(input.prompt, context);
+    const { proposal, rawPlannerJson } = await planMusicalEdit(
+      input.provider,
+      signal ? { ...plannerRequest, signal } : plannerRequest,
+      input.model
+    );
+    if (signal?.aborted) {
+      return cancelled(null, 'Cancelled.');
+    }
     const merged = mergeProposalConstraints(input.prompt, input.project, proposal);
     return ok(
       rawPlannerJson !== undefined ? { ...merged, rawPlannerJson } : merged,
       'Musical edit planned.'
     );
   } catch (error) {
+    if (isAbortError(error) || signal?.aborted) {
+      return cancelled(null, 'Cancelled.');
+    }
     return failure(
       null,
       error,
@@ -974,6 +1019,8 @@ export function registerIpcHandlers(browserWindow: BrowserWindow): void {
   ipcMain.removeHandler(IPC_CHANNELS.projectRemoveRecent);
   ipcMain.removeHandler(IPC_CHANNELS.projectOpenPath);
   ipcMain.removeHandler(IPC_CHANNELS.aiInterpretPrompt);
+  ipcMain.removeHandler(IPC_CHANNELS.aiCancelJob);
+  ipcMain.removeHandler(IPC_CHANNELS.aiFinishJob);
   ipcMain.removeHandler(IPC_CHANNELS.aiPlanMusicalEdit);
   ipcMain.removeHandler(IPC_CHANNELS.aiCopilotRound);
   ipcMain.removeHandler(IPC_CHANNELS.audioImportFile);
@@ -1135,16 +1182,28 @@ export function registerIpcHandlers(browserWindow: BrowserWindow): void {
   ipcMain.handle(IPC_CHANNELS.projectRestoreAutosave, async (_event, projectPath: string) =>
     handleRestoreAutosave(projectPath)
   );
-  ipcMain.handle(IPC_CHANNELS.aiInterpretPrompt, async (_event, prompt: string, project: MusicProject | null) =>
-    handleInterpretPrompt(prompt, project)
+  ipcMain.handle(
+    IPC_CHANNELS.aiInterpretPrompt,
+    async (_event, prompt: string, project: MusicProject | null, options?: { jobId?: string }) =>
+      handleInterpretPrompt(prompt, project, options)
   );
+  ipcMain.handle(IPC_CHANNELS.aiCancelJob, async (_event, jobId: string) => {
+    if (typeof jobId === 'string' && jobId.length > 0) {
+      cancelMainAiJob(jobId);
+    }
+  });
+  ipcMain.handle(IPC_CHANNELS.aiFinishJob, async (_event, jobId: string) => {
+    if (typeof jobId === 'string' && jobId.length > 0) {
+      endMainAiJob(jobId);
+    }
+  });
   ipcMain.handle(IPC_CHANNELS.aiPlanMusicalEdit, async (_event, input: Parameters<typeof handlePlanMusicalEdit>[0]) =>
     handlePlanMusicalEdit(input)
   );
   ipcMain.handle(
     IPC_CHANNELS.aiCopilotRound,
-    async (event, project: MusicProject | null, messages: CopilotApiMessage[]) =>
-      handleCopilotRound(event, project, messages)
+    async (event, project: MusicProject | null, messages: CopilotApiMessage[], jobId?: string | null) =>
+      handleCopilotRound(event, project, messages, jobId)
   );
   ipcMain.handle(IPC_CHANNELS.audioImportFile, async () => handleAudioImport(browserWindow));
   ipcMain.handle(IPC_CHANNELS.audioStartRemixAnalysis, async (_event, result: AudioImportResult) => {
@@ -1212,9 +1271,16 @@ export function registerIpcHandlers(browserWindow: BrowserWindow): void {
 
   ipcMain.handle(
     IPC_CHANNELS.projectFoundationGenerate,
-    async (_event, request: ProjectFoundationGenerateRequest) => {
+    async (_event, request: ProjectFoundationGenerateRequest, jobId?: string | null) => {
+      const signal = typeof jobId === 'string' && jobId.length > 0 ? signalForAiJob(jobId) : undefined;
       try {
-        const result = await runProjectFoundationGenerate(request);
+        if (signal?.aborted) {
+          return cancelled(null, 'Cancelled.');
+        }
+        const result = await runProjectFoundationGenerate(request, signal);
+        if (signal?.aborted) {
+          return cancelled(null, 'Cancelled.');
+        }
         return ok(
           result,
           result.ok
@@ -1222,6 +1288,9 @@ export function registerIpcHandlers(browserWindow: BrowserWindow): void {
             : 'PFM generation failed.'
         );
       } catch (error) {
+        if (isAbortError(error) || signal?.aborted) {
+          return cancelled(null, 'Cancelled.');
+        }
         return failure(null, error, 'Unable to run Project Foundation Model.');
       }
     }
@@ -1229,8 +1298,12 @@ export function registerIpcHandlers(browserWindow: BrowserWindow): void {
 
   ipcMain.handle(
     IPC_CHANNELS.aiGenerateInstrument,
-    async (event, request: GenerateInstrumentRequest) => {
+    async (event, request: GenerateInstrumentRequest, jobId?: string | null) => {
+      const signal = typeof jobId === 'string' && jobId.length > 0 ? signalForAiJob(jobId) : undefined;
       try {
+        if (signal?.aborted) {
+          return cancelled(null, 'Cancelled.');
+        }
         const service = new InstrumentGenerationService((progress: InstrumentGenerationProgress) => {
           if (!event.sender.isDestroyed()) {
             event.sender.send(IPC_CHANNELS.aiGenerateInstrumentProgress, progress);
@@ -1241,9 +1314,15 @@ export function registerIpcHandlers(browserWindow: BrowserWindow): void {
           ...request,
           ...(projectFilePath ? { projectFilePath } : {})
         };
-        const result: GenerateInstrumentResult = await service.generate(payload);
+        const result: GenerateInstrumentResult = await service.generate(payload, signal);
+        if (signal?.aborted) {
+          return cancelled(null, 'Cancelled.');
+        }
         return ok(result, 'Instrument generated.');
       } catch (error) {
+        if (isAbortError(error) || signal?.aborted) {
+          return cancelled(null, 'Cancelled.');
+        }
         return failure(null, error, 'Unable to generate instrument audio.');
       }
     }
