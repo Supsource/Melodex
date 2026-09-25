@@ -14,7 +14,8 @@ from typing import Generator
 class StemSeparator:
     """Separates audio files into instrument stems using Demucs."""
 
-    STEM_NAMES = ["drums", "bass", "vocals", "other"]
+    FOUR_STEMS = ["drums", "bass", "vocals", "other"]
+    SIX_STEMS = ["drums", "bass", "guitar", "piano", "vocals", "other"]
 
     def __init__(self, model: str = "htdemucs"):
         """
@@ -27,6 +28,7 @@ class StemSeparator:
                 - 'htdemucs_6s': 6-stem model (drums, bass, guitar, piano, vocals, other)
         """
         self.model = model
+        self.stem_names = self.SIX_STEMS if model == "htdemucs_6s" else self.FOUR_STEMS
 
     def separate(
         self, input_path: str, output_dir: str, progress_callback=None
@@ -268,15 +270,15 @@ class StemSeparator:
 
         if not found_dir:
             print(f"Stems directory not found. Searched: {potential_dirs}", flush=True)
-            for stem_name in self.STEM_NAMES:
+            for stem_name in self.stem_names:
                 stems[stem_name] = ""
             return stems
 
-        for stem_name in self.STEM_NAMES:
+        for stem_name in self.stem_names:
             stem_path = os.path.join(found_dir, f"{stem_name}.wav")
             if os.path.exists(stem_path):
                 stems[stem_name] = os.path.abspath(stem_path)
-                print(f"Found stem: {stem_name} at {stem_path}", flush=True)
+                print(f"Found stem: {stem_name}", flush=True)
             else:
                 stems[stem_name] = ""
                 print(f"Missing stem: {stem_name} at {stem_path}", flush=True)
