@@ -30,7 +30,10 @@ export class InstrumentGenerationService {
   ) {}
 
   async generate(request: GenerateInstrumentRequest): Promise<GenerateInstrumentResult> {
-    const arrangement = request.mode === 'arrangement' || request.generationMode === 'midi';
+    if (request.generationMode === 'midi') {
+      throw new Error('MIDI mode uses native Melodex generation.');
+    }
+    const arrangement = request.mode === 'arrangement';
     const spec = arrangement ? undefined : GENERATE_INSTRUMENT_SPECS[request.instrument];
     const beatsPerBar = request.beatsPerBar ?? 4;
     const playbackDurationSec = request.useSourceDuration
@@ -112,7 +115,7 @@ export class InstrumentGenerationService {
       };
     }
 
-    if (arrangement || request.generationMode === 'midi') {
+    if (arrangement) {
       const transcribeSec = request.useSourceDuration || request.requestedDurationSec != null
         ? requestedMusicalSec
         : Math.min(measured, playbackDurationSec + 0.5);
