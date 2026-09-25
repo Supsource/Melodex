@@ -36,6 +36,7 @@ import type {
   AiProviderStatus
 } from '@common/types';
 import { desktopCloudLlmEnabled } from '@common/desktopRelease';
+import { MUSICAL_EDIT_PLANNER_PROVIDER } from '../../ai/planner/types';
 import { buildPromptWithWebResults, parseAtWebDirective } from '@common/webSearchTrigger';
 import {
   addMusicalAttachment as mergeMusicalAttachment,
@@ -47,15 +48,47 @@ import {
   type MusicalPromptAttachment
 } from '@common/musicalContext';
 import { getDesktopApi, hasElectronBridge } from '@/lib/ipc';
-import { ReportedGenerationError, shouldBillAiTurn, withServerGenerationJob } from '@/lib/billableGeneration';
+import { ReportedGenerationError, shouldReserveServerGeneration, withServerGenerationJob } from '@/lib/billableGeneration';
 import {
   buildIsolatedLyriaPrompt,
+  GENERATE_INSTRUMENT_SPECS,
+  insertFullArrangementMidi,
   insertGeneratedInstrumentClips,
   isGenerateInstrumentPrompt,
   midiExtractionFailMessage,
+  beatsPerBarFromTimeSignature,
+  insertGeneratedAudioClip,
+  insertGeneratedStemTracks,
   normalizeGenerateInstrumentAction,
   toGenerateInstrumentRequest
 } from '@common/generateInstrument';
+import {
+  describeInstrumentGroupResults,
+  isGenerateInstrumentGroupPrompt,
+  normalizeGroupChild,
+  settleGeneratedInstrumentGroup,
+  type GenerateInstrumentGroupPlan,
+  type InstrumentGroupAttempt,
+  InstrumentGroupPartError
+} from '@common/generateInstrumentGroup';
+import {
+  buildArrangementMidi,
+  mergeArrangementTracks,
+  isFullArrangementPrompt,
+  planFullArrangement,
+  toFullArrangementRequest,
+  type ArrangementFidelityReport,
+  type FullArrangementPlan
+} from '@common/fullArrangement';
+import {
+  buildLyriaRequest,
+  DEFAULT_GENERATION_MODE,
+  lyriaAudioTrackName,
+  lyriaSuccessMessage,
+  shouldUseLyriaGeneration,
+  type GenerationMode
+} from '@common/generationMode';
+import { partialMidiMessage } from '@common/transcriptionChunks';
 import { resolveMusicalAttachments } from '@/lib/resolveMusicalAttachments';
 import { applyPreparedStudioLibrary, prepareStudioLibrary, prepareStudioLibraryForPlan } from '@/lib/prepareStudioLibrary';
 import { useToastStore } from '@/hooks/useToastStore';
@@ -145,7 +178,9 @@ function applyEntitlementTrackCap(previous: MusicProject | null, next: MusicProj
 }
 
 function isEmptyNewSongGeneration(prompt: string, trackCount: number): boolean {
-  return trackCount === 0 && isEmptyProjectCreateSongPrompt(prompt) && !isGenerateInstrumentPrompt(prompt);
+  return trackCount === 0
+    && isEmptyProjectCreateSongPrompt(prompt)
+    && !isGenerateInstrumentPrompt(prompt);
 }
 
 function assertEmptyNewSongOutput(prompt: string, before: MusicProject, after: MusicProject): void {
@@ -321,6 +356,7 @@ interface AppState {
   canUndo: boolean;
   currentProject: MusicProject | null;
   draft: string;
+  generationMode: GenerationMode;
   musicalAttachments: MusicalPromptAttachment[];
   lastMusicalAttachments: MusicalPromptAttachment[];
   generationStage: GenerationStage;
@@ -347,6 +383,7 @@ interface AppState {
   plannerStatus: AiProviderStatus;
   messages: ChatMessage[];
   statusLine: string;
+  lastArrangementFidelity: ArrangementFidelityReport | null;
   waveformCache: Record<string, number[]>;
   missingAssets: MissingAssetRef[] | null;
   versionHistoryOpen: boolean;
@@ -361,6 +398,7 @@ interface AppState {
   sendMutationPrompt: (prompt: string) => Promise<void>;
   regenerateLastPrompt: () => Promise<void>;
   setDraft: (value: string) => void;
+  setGenerationMode: (mode: GenerationMode) => void;
   addMusicalAttachment: (attachment: MusicalPromptAttachment) => void;
   removeMusicalAttachment: (index: number) => void;
   clearMusicalAttachments: () => void;
@@ -1211,7 +1249,9 @@ async function commitGenerateInstrumentAction(input: {
       generationStage: 'creating_track',
       statusLine: 'Creating editable track'
     });
-    const failMessage = midiExtractionFailMessage(result.data.midiSkipReason);
+    if (result.data.midiFailed || result.data.notes.length === 0) {
+      throw new Error(midiExtractionFailMessage(result.data.midiSkipReason));
+    }
     const inserted = insertGeneratedInstrumentClips(input.snapshot, {
       generationGroupId: result.data.generationGroupId,
       audioFilePath: result.data.audio.filePath,
@@ -1237,22 +1277,15 @@ async function commitGenerateInstrumentAction(input: {
       snapshotCommand(createHistoryLabelFromPrompt(input.prompt), input.snapshot, nextProject),
       input.snapshot
     );
-    if (inserted.midiClipId && inserted.midiTrackId) {
+    if (inserted.midiInserted && inserted.midiClipId && inserted.midiTrackId) {
       useTimelineStore.getState().openClipEditor(inserted.midiClipId, inserted.midiTrackId);
       useAppStore.setState({ selectedClipIds: new Set([inserted.midiClipId]) });
     }
-    if (result.data.midiFailed) {
-      useToastStore.getState().pushToast(failMessage);
-    }
     const diffLines = summarizeProjectDelta(input.snapshot, nextProject);
-    const warning = result.data.midiFailed ? `\n\n${failMessage}` : '';
     const finalizedResponse = finalizeAIResponse({
       ...input.aiResponse,
       actions: [input.action],
-      explanation: `${(diffLines.length > 0 ? diffLines.join(' ') : input.aiResponse.explanation)}${warning}`,
-      ...(result.data.midiFailed
-        ? { warnings: [...(input.aiResponse.warnings ?? []), failMessage] }
-        : {})
+      explanation: diffLines.length > 0 ? diffLines.join(' ') : input.aiResponse.explanation
     }, nextProject, '');
     if (input.recordChat !== false) {
       pushAssistantMessage(finalizedResponse, diffLines);
@@ -1263,15 +1296,492 @@ async function commitGenerateInstrumentAction(input: {
       generationStage: 'ready',
       lastAIResponse: finalizedResponse,
       lastPrompt: input.prompt,
-      statusLine: result.data.midiFailed
-        ? failMessage
-        : 'Playback ready. Instrument clip committed.'
+      statusLine: 'Playback ready. Editable MIDI part committed.'
     });
   } catch (error) {
     useTimelineStore.getState().clearAiHighlight();
     throw error;
   } finally {
     unsub?.();
+  }
+}
+
+async function commitSelectedLyriaGeneration(input: {
+  prompt: string;
+  snapshot: MusicProject;
+  generationMode: GenerationMode;
+}): Promise<void> {
+  const plan = buildLyriaRequest(input.prompt, input.generationMode);
+  const bpm = plan.statedBpm ?? input.snapshot.bpm;
+  const key = plan.statedKey ?? input.snapshot.key;
+  const applyProjectBpmKey = input.snapshot.tracks.length === 0 && (plan.statedBpm != null || plan.statedKey != null);
+  const api = getDesktopApi();
+  const generationGroupId = crypto.randomUUID();
+  const unsub = api.ai.onGenerateInstrumentProgress?.((event) => {
+    const stage: GenerationStage =
+      event.stage === 'complete' ? 'ready' : event.stage === 'error' ? 'error' : event.stage;
+    useAppStore.setState({
+      generationStage: stage,
+      statusLine: event.message
+    });
+  });
+  useTimelineStore.getState().beginAiHighlight();
+  useAppStore.setState({
+    generationStage: 'generating_audio',
+    statusLine: plan.output === 'midi' ? 'Generating arrangement' : 'Generating audio'
+  });
+  try {
+    const beatsPerBar = beatsPerBarFromTimeSignature(input.snapshot.timeSignature);
+    console.info('Stem generation mode:', plan.generationMode);
+    const result = await api.ai.generateInstrument({
+      prompt: plan.userPrompt,
+      isolatedPrompt: plan.lyriaPrompt,
+      instrument: 'piano',
+      key,
+      bpm,
+      bars: plan.bars ?? 0,
+      monophonic: false,
+      generationGroupId,
+      generationMode: plan.generationMode,
+      ...(plan.output === 'midi' ? { mode: 'arrangement' as const } : {}),
+      ...(plan.useSourceDuration ? { useSourceDuration: true } : {}),
+      ...(plan.requestedDurationSec != null ? { requestedDurationSec: plan.requestedDurationSec } : {}),
+      ...(input.snapshot.filePath ? { projectFilePath: input.snapshot.filePath } : {}),
+      ...(beatsPerBar !== 4 ? { beatsPerBar } : {})
+    });
+    if (!result.success || result.data === null) {
+      throw new Error(result.error ?? result.message);
+    }
+    const spanBars = result.data.arrangementBars ?? plan.bars ?? 0;
+    if (plan.generationMode === 'stems') {
+      console.info('[STEMS] Inserting 6 tracks');
+      const stems = result.data.stems;
+      if (!stems) {
+        throw new Error('Stem separation did not return all six stems.');
+      }
+      const inserted = insertGeneratedStemTracks(input.snapshot, {
+        prompt: plan.userPrompt,
+        bars: spanBars,
+        bpm,
+        key,
+        startBar: 1,
+        applyProjectBpmKey,
+        generationGroupId,
+        sourceWavPath: result.data.audio.filePath,
+        stems
+      });
+      if (!inserted.committed || inserted.trackIds.length !== 6) {
+        throw new Error('Stem separation did not return all six stems.');
+      }
+      const capped = applyEntitlementTrackCap(input.snapshot, inserted.project);
+      if (capped.tracks.length !== inserted.project.tracks.length) {
+        throw new Error('This plan cannot fit six stem tracks. Remove tracks or upgrade, then try again.');
+      }
+      await useAppStore.getState().setCurrentProject(capped);
+      projectHistory.execute(
+        snapshotCommand(createHistoryLabelFromPrompt(input.prompt), input.snapshot, capped),
+        input.snapshot
+      );
+      useAppStore.setState({ selectedClipIds: new Set(inserted.clipIds) });
+      const explanation = lyriaSuccessMessage('stems');
+      const finalizedResponse = finalizeAIResponse({
+        actions: [],
+        affectedBars: [],
+        affectedTracks: inserted.trackIds,
+        changes: [explanation],
+        explanation,
+        provider: 'anthropic'
+      }, capped, '');
+      pushAssistantMessage(finalizedResponse, [explanation]);
+      useTimelineStore.getState().endAiHighlight();
+      useAppStore.setState({
+        isDirty: true,
+        generationStage: 'ready',
+        lastAIResponse: finalizedResponse,
+        lastPrompt: input.prompt,
+        statusLine: 'Done'
+      });
+      console.info('[STEMS] Commit complete');
+      return;
+    }
+    if (plan.output === 'audio') {
+      const inserted = insertGeneratedAudioClip(input.snapshot, {
+        prompt: plan.userPrompt,
+        bars: spanBars,
+        bpm,
+        key,
+        startBar: 1,
+        applyProjectBpmKey,
+        generationGroupId,
+        audioFilePath: result.data.audio.filePath,
+        alignedDurationSec: result.data.alignedDurationSec,
+        ...(typeof result.data.audio.originalDurationSec === 'number'
+          ? { originalDurationSec: result.data.audio.originalDurationSec }
+          : {}),
+        generationMode: plan.generationMode === 'midi' ? 'wav' : plan.generationMode,
+        trackName: lyriaAudioTrackName(plan.generationMode)
+      });
+      if (!inserted.committed || !inserted.trackId || !inserted.clipId) {
+        throw new Error('I generated the audio, but couldn\'t add it to the timeline.');
+      }
+      const nextProject = applyEntitlementTrackCap(input.snapshot, inserted.project);
+      await useAppStore.getState().setCurrentProject(nextProject);
+      projectHistory.execute(
+        snapshotCommand(createHistoryLabelFromPrompt(input.prompt), input.snapshot, nextProject),
+        input.snapshot
+      );
+      useAppStore.setState({ selectedClipIds: new Set([inserted.clipId]) });
+      const explanation = lyriaSuccessMessage(plan.generationMode);
+      const finalizedResponse = finalizeAIResponse({
+        actions: [],
+        affectedBars: [],
+        affectedTracks: [inserted.trackId],
+        changes: [explanation],
+        explanation,
+        provider: 'anthropic'
+      }, nextProject, '');
+      pushAssistantMessage(finalizedResponse, [explanation]);
+      useTimelineStore.getState().endAiHighlight();
+      useAppStore.setState({
+        isDirty: true,
+        generationStage: 'ready',
+        lastAIResponse: finalizedResponse,
+        lastPrompt: input.prompt,
+        statusLine: explanation
+      });
+      return;
+    }
+
+    const built = buildArrangementMidi({
+      parts: result.data.arrangementParts ?? [],
+      bpm,
+      bars: spanBars,
+      ...(result.data.timingApplied ? { timingApplied: result.data.timingApplied } : {}),
+      ...(result.data.transcriptionFidelity
+        ? {
+          stitch: {
+            removedDuringStitch: result.data.transcriptionFidelity.removedDuringStitch,
+            instruments: result.data.transcriptionFidelity.instruments
+          }
+        }
+        : {})
+    });
+    console.info('[arrangement] transcription fidelity', built.fidelity);
+    const parts = mergeArrangementTracks(built.parts);
+    const gaps = result.data.transcriptionGaps ?? [];
+    if (parts.length === 0) {
+      throw new Error('I generated the arrangement, but couldn\'t convert it completely into editable MIDI.');
+    }
+    const inserted = insertFullArrangementMidi(input.snapshot, {
+      parts,
+      prompt: plan.userPrompt,
+      bars: spanBars,
+      bpm,
+      key,
+      startBar: 1,
+      applyProjectBpmKey,
+      generationGroupId,
+      audioFilePath: result.data.audio.filePath,
+      alignedDurationSec: result.data.alignedDurationSec,
+      ...(typeof result.data.audio.originalDurationSec === 'number'
+        ? { originalDurationSec: result.data.audio.originalDurationSec }
+        : {}),
+      ...(result.data.transcriptionProvider
+        ? { transcriptionProvider: result.data.transcriptionProvider }
+        : {}),
+      ...(result.data.transcriptionJobId ? { transcriptionJobId: result.data.transcriptionJobId } : {}),
+      ...(result.data.transcriptionChunks ? { transcriptionChunks: result.data.transcriptionChunks } : {})
+    });
+    if (!inserted.committed) {
+      throw new Error(midiExtractionFailMessage(result.data.midiSkipReason));
+    }
+    const nextProject = applyEntitlementTrackCap(input.snapshot, inserted.project);
+    await useAppStore.getState().setCurrentProject(nextProject);
+    projectHistory.execute(
+      snapshotCommand(createHistoryLabelFromPrompt(input.prompt), input.snapshot, nextProject),
+      input.snapshot
+    );
+    const clipId = inserted.clipIds[0];
+    const trackId = inserted.trackIds[0];
+    if (clipId && trackId) {
+      useTimelineStore.getState().openClipEditor(clipId, trackId);
+      useAppStore.setState({ selectedClipIds: new Set(inserted.clipIds) });
+    }
+    const sourceSec = result.data.audio.originalDurationSec ?? result.data.alignedDurationSec;
+    const explanation = gaps.length > 0
+      ? partialMidiMessage(gaps, sourceSec)
+      : lyriaSuccessMessage('midi');
+    const finalizedResponse = finalizeAIResponse({
+      actions: [],
+      affectedBars: [],
+      affectedTracks: inserted.trackIds,
+      changes: [explanation],
+      explanation,
+      provider: 'anthropic'
+    }, nextProject, '');
+    pushAssistantMessage(finalizedResponse, [explanation]);
+    useTimelineStore.getState().endAiHighlight();
+    useAppStore.setState({
+      isDirty: true,
+      generationStage: 'ready',
+      lastAIResponse: finalizedResponse,
+      lastPrompt: input.prompt,
+      lastArrangementFidelity: built.fidelity,
+      statusLine: explanation
+    });
+  } catch (error) {
+    useTimelineStore.getState().clearAiHighlight();
+    throw error;
+  } finally {
+    unsub?.();
+  }
+}
+
+async function commitFullArrangement(input: {
+  prompt: string;
+  snapshot: MusicProject;
+  plan: FullArrangementPlan;
+}): Promise<void> {
+  const api = getDesktopApi();
+  const generationGroupId = crypto.randomUUID();
+  const unsub = api.ai.onGenerateInstrumentProgress?.((event) => {
+    const stage: GenerationStage =
+      event.stage === 'complete' ? 'ready' : event.stage === 'error' ? 'error' : event.stage;
+    useAppStore.setState({
+      generationStage: stage,
+      statusLine: event.message
+    });
+  });
+  useTimelineStore.getState().beginAiHighlight();
+  useAppStore.setState({
+    generationStage: 'generating_audio',
+    statusLine: 'Generating arrangement'
+  });
+  try {
+    const result = await api.ai.generateInstrument(
+      toFullArrangementRequest(input.plan, generationGroupId, {
+        ...(input.snapshot.filePath ? { projectFilePath: input.snapshot.filePath } : {}),
+        timeSignature: input.snapshot.timeSignature
+      })
+    );
+    if (!result.success || result.data === null) {
+      throw new Error(result.error ?? result.message);
+    }
+    const arrangementBars = result.data.arrangementBars ?? input.plan.bars ?? 0;
+    const built = buildArrangementMidi({
+      parts: result.data.arrangementParts ?? [],
+      bpm: input.plan.bpm,
+      bars: arrangementBars,
+      ...(result.data.timingApplied ? { timingApplied: result.data.timingApplied } : {}),
+      ...(result.data.transcriptionFidelity
+        ? {
+          stitch: {
+            removedDuringStitch: result.data.transcriptionFidelity.removedDuringStitch,
+            instruments: result.data.transcriptionFidelity.instruments
+          }
+        }
+        : {})
+    });
+    console.info('[arrangement] transcription fidelity', built.fidelity);
+    const parts = mergeArrangementTracks(built.parts);
+    const legacyGaps = result.data.transcriptionGaps ?? [];
+    if (parts.length === 0) {
+      throw new Error('I generated the arrangement, but couldn\'t convert it completely into editable MIDI.');
+    }
+    const inserted = insertFullArrangementMidi(input.snapshot, {
+      parts,
+      prompt: input.plan.prompt,
+      bars: arrangementBars,
+      bpm: input.plan.bpm,
+      key: input.plan.key,
+      startBar: input.plan.startBar,
+      applyProjectBpmKey: input.plan.applyProjectBpmKey,
+      generationGroupId,
+      audioFilePath: result.data.audio.filePath,
+      alignedDurationSec: result.data.alignedDurationSec,
+      ...(typeof result.data.audio.originalDurationSec === 'number'
+        ? { originalDurationSec: result.data.audio.originalDurationSec }
+        : {}),
+      ...(result.data.transcriptionProvider
+        ? { transcriptionProvider: result.data.transcriptionProvider }
+        : {}),
+      ...(result.data.transcriptionJobId ? { transcriptionJobId: result.data.transcriptionJobId } : {}),
+      ...(result.data.transcriptionChunks ? { transcriptionChunks: result.data.transcriptionChunks } : {})
+    });
+    if (!inserted.committed) {
+      throw new Error(midiExtractionFailMessage(result.data.midiSkipReason));
+    }
+    const nextProject = applyEntitlementTrackCap(input.snapshot, inserted.project);
+    await useAppStore.getState().setCurrentProject(nextProject);
+    projectHistory.execute(
+      snapshotCommand(createHistoryLabelFromPrompt(input.prompt), input.snapshot, nextProject),
+      input.snapshot
+    );
+    const clipId = inserted.clipIds[0];
+    const trackId = inserted.trackIds[0];
+    if (clipId && trackId) {
+      useTimelineStore.getState().openClipEditor(clipId, trackId);
+      useAppStore.setState({ selectedClipIds: new Set(inserted.clipIds) });
+    }
+    const names = parts.map((part) => part.displayName);
+    const legacySourceSec = result.data.audio.originalDurationSec ?? result.data.alignedDurationSec;
+    const explanation = legacyGaps.length > 0
+      ? partialMidiMessage(legacyGaps, legacySourceSec)
+      : names.length === 1
+        ? `Added ${names[0]}.`
+        : `Added ${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}.`;
+    const finalizedResponse = finalizeAIResponse({
+      actions: [],
+      affectedBars: [],
+      affectedTracks: inserted.trackIds,
+      changes: [explanation],
+      explanation,
+      provider: 'anthropic'
+    }, nextProject, '');
+    pushAssistantMessage(finalizedResponse, [explanation]);
+    useTimelineStore.getState().endAiHighlight();
+    useAppStore.setState({
+      isDirty: true,
+      generationStage: 'ready',
+      lastAIResponse: finalizedResponse,
+      lastPrompt: input.prompt,
+      lastArrangementFidelity: built.fidelity,
+      statusLine: 'Playback ready. Editable MIDI arrangement committed.'
+    });
+  } catch (error) {
+    useTimelineStore.getState().clearAiHighlight();
+    throw error;
+  } finally {
+    unsub?.();
+  }
+}
+
+async function commitGenerateInstrumentGroup(input: {
+  prompt: string;
+  snapshot: MusicProject;
+  plan: GenerateInstrumentGroupPlan;
+}): Promise<void> {
+  const api = getDesktopApi();
+  const parentGroupId = crypto.randomUUID();
+  const attempts: InstrumentGroupAttempt[] = [];
+  useTimelineStore.getState().beginAiHighlight();
+  useAppStore.setState({
+    generationStage: 'preparing_prompt',
+    statusLine: 'Preparing instrument parts'
+  });
+
+  try {
+    for (const part of input.plan.instruments) {
+      const displayName = GENERATE_INSTRUMENT_SPECS[part.instrument].displayName;
+      try {
+        const action = normalizeGroupChild(input.plan, part, input.snapshot);
+        const isolatedPrompt = buildIsolatedLyriaPrompt({
+          instrument: action.instrument,
+          stylePrompt: action.prompt,
+          key: action.key,
+          bpm: action.bpm,
+          bars: action.bars,
+          monophonic: action.monophonic
+        });
+        const childId = crypto.randomUUID();
+        useAppStore.setState({
+          generationStage: 'generating_audio',
+          statusLine: `Generating ${displayName}`
+        });
+        const result = await api.ai.generateInstrument(
+          toGenerateInstrumentRequest(action, isolatedPrompt, parentGroupId, {
+            ...(input.snapshot.filePath ? { projectFilePath: input.snapshot.filePath } : {}),
+            timeSignature: input.snapshot.timeSignature
+          })
+        );
+        if (!result.success || result.data === null || result.data.midiFailed || result.data.notes.length === 0) {
+          attempts.push({
+            instrument: part.instrument,
+            failed: true,
+            reason: result.success ? 'mirelo_conversion_failed' : 'generation_failed',
+            notes: []
+          });
+          continue;
+        }
+        attempts.push({
+          instrument: part.instrument,
+          action,
+          notes: result.data.notes,
+          audioFilePath: result.data.audio.filePath,
+          alignedDurationSec: result.data.alignedDurationSec,
+          sampleRate: result.data.audio.sampleRate,
+          generationGroupId: parentGroupId,
+          generationChildId: childId,
+          ...(typeof result.data.audio.originalDurationSec === 'number'
+            ? { originalDurationSec: result.data.audio.originalDurationSec }
+            : {}),
+          ...(result.data.transcriptionProvider
+            ? { transcriptionProvider: result.data.transcriptionProvider }
+            : {}),
+          ...(result.data.transcriptionJobId ? { transcriptionJobId: result.data.transcriptionJobId } : {})
+        });
+      } catch (error) {
+        attempts.push({
+          instrument: part.instrument,
+          failed: true,
+          reason: error instanceof InstrumentGroupPartError ? 'instrument_mismatch' : 'generation_failed',
+          notes: []
+        });
+      }
+    }
+
+    const settled = settleGeneratedInstrumentGroup(input.snapshot, input.plan, attempts);
+    const summary = describeInstrumentGroupResults(settled.results);
+    if (!settled.committed) {
+      throw new Error(summary);
+    }
+    const nextProject = applyEntitlementTrackCap(input.snapshot, settled.project);
+    await useAppStore.getState().setCurrentProject(nextProject);
+    projectHistory.execute(
+      snapshotCommand(createHistoryLabelFromPrompt(input.prompt), input.snapshot, nextProject),
+      input.snapshot
+    );
+    const groupedClips = nextProject.tracks.flatMap((track) => (
+      getTrackClips(track).filter((clip) => clip.generationGroupId === parentGroupId)
+    ));
+    const lastClip = groupedClips[groupedClips.length - 1];
+    if (lastClip) {
+      useTimelineStore.getState().openClipEditor(lastClip.id, lastClip.trackId);
+      useAppStore.setState({ selectedClipIds: new Set([lastClip.id]) });
+    }
+    const diffLines = summarizeProjectDelta(input.snapshot, nextProject);
+    const action = {
+      type: 'generate_instrument_group' as const,
+      parameters: {
+        bars: input.plan.bars,
+        bpm: input.plan.bpm,
+        key: input.plan.key,
+        instruments: input.plan.instruments.map((part) => ({
+          instrument: part.instrument,
+          prompt: part.prompt
+        }))
+      }
+    };
+    const finalizedResponse = finalizeAIResponse({
+      actions: [action],
+      affectedBars: [],
+      affectedTracks: [],
+      changes: [],
+      explanation: summary,
+      provider: 'anthropic'
+    }, nextProject, '');
+    pushAssistantMessage(finalizedResponse, diffLines);
+    useTimelineStore.getState().endAiHighlight();
+    useAppStore.setState({
+      isDirty: true,
+      generationStage: 'ready',
+      lastAIResponse: finalizedResponse,
+      lastPrompt: input.prompt,
+      statusLine: summary
+    });
+  } catch (error) {
+    useTimelineStore.getState().clearAiHighlight();
+    throw error;
   }
 }
 
@@ -1373,13 +1883,18 @@ async function executePrompt(
     let project = snapshot;
 
     let preparedLibrary: Awaited<ReturnType<typeof prepareStudioLibrary>> | undefined;
-    try {
-      preparedLibrary = await prepareStudioLibrary(prompt, snapshot);
-      if (preparedLibrary.promptBlock) {
-        augmentedPromptForLlm = `${augmentedPromptForLlm}\n\n${preparedLibrary.promptBlock}`;
+    // Catalog text ("groove", "drums", …) must not be part of the user request.
+    // Intent checks treat that appendix as the prompt and skip generate_instrument.
+    const nativeMidi = useAppStore.getState().generationMode === 'midi';
+    if (nativeMidi || (!isGenerateInstrumentPrompt(prompt) && !isGenerateInstrumentGroupPrompt(prompt) && !isFullArrangementPrompt(prompt))) {
+      try {
+        preparedLibrary = await prepareStudioLibrary(prompt, snapshot);
+        if (preparedLibrary.promptBlock) {
+          augmentedPromptForLlm = `${augmentedPromptForLlm}\n\n${preparedLibrary.promptBlock}`;
+        }
+      } catch {
+        preparedLibrary = undefined;
       }
-    } catch {
-      preparedLibrary = undefined;
     }
     const studioLibraryOption = preparedLibrary?.hydration.clips.length
       ? { studioLibrary: preparedLibrary.hydration }
@@ -1432,6 +1947,22 @@ async function executePrompt(
     }
 
     const runStudioWork = async () => {
+    const generationMode = useAppStore.getState().generationMode;
+    if (shouldUseLyriaGeneration(prompt, generationMode)) {
+      await commitSelectedLyriaGeneration({
+        prompt,
+        snapshot,
+        generationMode
+      });
+      return;
+    }
+    if (generationMode !== 'midi') {
+      const arrangementPlan = planFullArrangement(prompt, snapshot);
+      if (arrangementPlan) {
+        await commitFullArrangement({ prompt, snapshot, plan: arrangementPlan });
+        return;
+      }
+    }
     if (route.kind !== 'delegate_llm') {
       useTimelineStore.getState().beginAiHighlight();
       useAppStore.setState({
@@ -1556,16 +2087,15 @@ async function executePrompt(
       desktopCloudLlmEnabled(useAppStore.getState().appInfo) &&
       liveProject.tracks.length > 0 &&
       !isExplicitNewSongPrompt(prompt) &&
-      !isGenerateInstrumentPrompt(prompt)
+      !isGenerateInstrumentPrompt(prompt) &&
+      !isFullArrangementPrompt(prompt)
     ) {
-      const prefs = useAppStore.getState().userPreferences;
       const timeline = useTimelineStore.getState();
       const liveState = useAppStore.getState();
       const planResult = await api.ai.planMusicalEdit({
         prompt: composeInterpreterUserPrompt(augmentedPromptForLlm, followUp),
         project: liveProject,
-        provider: prefs.plannerProvider,
-        ...(prefs.plannerModel ? { model: prefs.plannerModel } : {}),
+        provider: MUSICAL_EDIT_PLANNER_PROVIDER,
         selectedTrackIds: timeline.selectedTrackId ? [timeline.selectedTrackId] : [],
         selectedClipIds: explicitClips.length > 0 ? explicitClips.map((clip) => clip.clipId) : [...liveState.selectedClipIds],
         ...(explicitClips.length > 0 ? { explicitClips } : {}),
@@ -1618,6 +2148,10 @@ async function executePrompt(
         : preview.status === 'clarification'
           ? 'Need a bit more detail before proposing an edit.'
           : 'Review the proposed edit, then Keep.';
+      const actionType = proposal.changes.map((change) => change.kind).join(', ') || '(none)';
+      console.info(`action type: ${actionType}`);
+      console.info(`schema validation: ${preview.status === 'invalid' ? 'FAIL' : 'PASS'}`);
+      console.info('project mutation: PENDING');
       useAppStore.setState((state) => ({
         messages: [...state.messages, pendingMessage],
         pendingEdit: { ...preview, messageId, prompt, ...(rawPlannerJson !== undefined ? { rawPlannerJson } : {}) },
@@ -1715,7 +2249,7 @@ async function executePrompt(
     }
 
     const generateInstrumentAction = validated.actions.find((action) => action.type === 'generate_instrument');
-    if (generateInstrumentAction) {
+    if (generateInstrumentAction && useAppStore.getState().generationMode !== 'midi') {
       await commitGenerateInstrumentAction({
         prompt,
         snapshot: liveProject,
@@ -1921,13 +2455,14 @@ async function executePrompt(
     });
     };
 
-    if (shouldBillAiTurn(route.kind, snapshot.tracks.length, prompt)) {
+    if (shouldReserveServerGeneration(route.kind, snapshot.tracks.length, prompt, useAppStore.getState().generationMode)) {
       const userMessage = nextMessages[nextMessages.length - 1];
       await withServerGenerationJob(
         {
           prompt,
           project: snapshot,
-          idempotencyKey: `ai-turn:${userMessage?.id ?? crypto.randomUUID()}`
+          idempotencyKey: `ai-turn:${userMessage?.id ?? crypto.randomUUID()}`,
+          generationMode: useAppStore.getState().generationMode
         },
         runStudioWork
       );
@@ -1978,6 +2513,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   canUndo: false,
   currentProject: null,
   draft: '',
+  generationMode: DEFAULT_GENERATION_MODE,
   musicalAttachments: [],
   lastMusicalAttachments: [],
   generationStage: 'idle',
@@ -1999,6 +2535,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   messages: INITIAL_MESSAGES,
   selectedClipIds: new Set<string>(),
   statusLine: 'Ready for the first prompt.',
+  lastArrangementFidelity: null,
   waveformCache: {},
   missingAssets: null,
   versionHistoryOpen: false,
@@ -2448,6 +2985,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const pendingEdit = get().pendingEdit;
     if (pendingEdit) {
       const failKeep = (status: 'stale' | 'invalid', commitFailure: string) => {
+        console.info('project mutation: FAIL');
         haltProposalPlayback();
         set({
           pendingEdit: { ...pendingEdit, status, commitFailure },
@@ -2509,6 +3047,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         }
         const proposed = applyEntitlementTrackCap(before, pendingEdit.proposedProject);
         await get().setCurrentProject(proposed);
+        console.info('project mutation: PASS');
         projectHistory.execute(
           snapshotCommand(createHistoryLabelFromPrompt(pendingEdit.prompt), before, proposed),
           before
@@ -2765,6 +3304,9 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
   setDraft(value) {
     set({ draft: value });
+  },
+  setGenerationMode(mode) {
+    set({ generationMode: mode });
   },
   addMusicalAttachment(attachment) {
     set((s) => ({

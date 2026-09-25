@@ -29,6 +29,19 @@ export function trackHasAudioClips(track: Track): boolean {
   return getTrackClips(track).some((clip) => clip.kind === 'audio' && Boolean(clip.audioSource));
 }
 
+/** MIDI notes or a generated/imported audio file the mix bounce can render. */
+export function trackHasExportableMixContent(track: Track, project?: MusicProject | null): boolean {
+  return getTrackClips(track).some((clip) => {
+    if (clip.muted) {
+      return false;
+    }
+    if (clip.kind === 'audio') {
+      return Boolean(clip.audioSource);
+    }
+    return resolveClipNotes(clip, project).length > 0;
+  });
+}
+
 /** Legacy remix stem: file path on the track, no per-clip `audioSource`. */
 export function isLegacyStemAudioTrack(track: Track): boolean {
   return isFileAudioSource(track.source) && !trackHasAudioClips(track);

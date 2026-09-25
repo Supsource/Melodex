@@ -213,6 +213,9 @@ func TestTranscribeHappyPathAndIgnoresProcessingNotes(t *testing.T) {
 	if strings.Contains(gotJobBody, "midi_url") {
 		t.Fatal("request must not invent output fields")
 	}
+	if !strings.Contains(gotJobBody, `"timing":"quantized"`) || !strings.Contains(gotJobBody, `"mode":"fixed"`) {
+		t.Fatalf("single-instrument job body=%s", gotJobBody)
+	}
 }
 
 func TestTranscribePreflightShortfallDoesNotCreateJob(t *testing.T) {
@@ -324,4 +327,54 @@ func TestTranscribeTimeoutAndErroredAndInvalid(t *testing.T) {
 			t.Fatalf("result=%+v", result)
 		}
 	})
+}
+
+func TestArrangementJobRequestsPerformanceTiming(t *testing.T) {
+	var got string
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		got = string(raw)
+		w.WriteHeader(http.StatusAccepted)
+		_ = json.NewEncoder(w).Encode(jobCreateResponse{
+			JobID:  "22222222-2222-2222-2222-222222222222",
+			JobURL: PathJobs + "/22222222-2222-2222-2222-222222222222",
+		})
+	}))
+	t.Cleanup(upstream.Close)
+	client := New(upstream.URL, "sk-test", time.Second, 60, time.Second)
+	if _, _, err := client.createJob(t.Context(), "11111111-1111-1111-1111-111111111111", TranscribeInput{
+		BPM:               85,
+		AllParts:          true,
+		PerformanceTiming: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(got, `"timing":"performance"`) || strings.Contains(got, "quantized") || strings.Contains(got, "tempo") {
+		t.Fatalf("job body=%s", got)
+	}
+}
+
+func TestArrangementPartsKeepsLabelsAndDropsVocals(t *testing.T) {
+	parts := ArrangementParts([]rawNote{
+		{Pitch: 40, Start: 0, End: 0.4, Instrument: "electric_bass", Velocity: 80},
+		{Pitch: 60, Start: 0, End: 0.5, Instrument: "acoustic_piano", Velocity: 70},
+		{Pitch: 36, Start: 0, End: 0.2, Instrument: "drums", Velocity: 90},
+		{Pitch: 64, Start: 0, End: 0.3, Instrument: "voice", Velocity: 80},
+		{Pitch: 67, Start: 0, End: 0.3, Instrument: "unknown", Velocity: 80},
+	})
+	if len(parts) != 4 {
+		t.Fatalf("parts=%d", len(parts))
+	}
+	got := map[string]int{}
+	for _, part := range parts {
+		got[part.Instrument] = len(part.Notes)
+	}
+	for _, key := range []string{"acoustic_piano", "drums", "electric_bass", "unknown"} {
+		if got[key] != 1 {
+			t.Fatalf("missing %s in %+v", key, got)
+		}
+	}
+	if _, vocal := got["voice"]; vocal {
+		t.Fatal("vocals must not be returned")
+	}
 }

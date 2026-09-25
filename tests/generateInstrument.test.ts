@@ -1,4 +1,14 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
 import { describe, expect, it, vi } from 'vitest';
+
+vi.mock('electron', () => ({
+  app: {
+    getPath: (name: string) => join(tmpdir(), `melodex-gen-persist-${name}`)
+  }
+}));
 
 vi.mock('@/lib/ipc', () => ({
   hasElectronBridge: () => false,
@@ -29,8 +39,11 @@ import {
   transcriptionNotesToMidiEvents,
   transcriptionWindowSec
 } from '../src/common/generateInstrument';
+import { getProjectContentEndBar0 } from '../src/common/project';
 import { getTrackClips } from '../src/common/tracks';
 import { PROJECT_VERSION, type MidiNoteEvent, type MusicAction, type MusicProject, type Track } from '../src/common/types';
+import { loadProject, saveProject } from '../src/services/projectService';
+import { CommandHistory, snapshotCommand } from '../src/services/projectHistory';
 import { validateActions } from '../src/musicEngine/actionValidator';
 import {
   routeUserCommand,
@@ -200,9 +213,11 @@ describe('exact duration and MIDI alignment', () => {
 });
 
 describe('insertGeneratedInstrumentClips', () => {
-  it('inserts audible audio and muted MIDI siblings with shared generationGroupId', () => {
+  it('inserts an unmuted editable MIDI track and keeps the Lyria file off the timeline', () => {
     const project = emptyProject({ bpm: 95, key: 'F minor' });
     const action = normalizeGenerateInstrumentAction({}, BASSLINE_PROMPT, project);
+    expect(action.outputMode).toBe('midi');
+    expect(action.bars).toBe(8);
     const durationSec = exactBarsDurationSec(action.bars, action.bpm);
     const notes = transcriptionNotesToMidiEvents(
       [{ midi: 40, time: 0, duration: 0.5, velocity: 0.9 }],
@@ -222,32 +237,31 @@ describe('insertGeneratedInstrumentClips', () => {
       transcriptionProvider: 'mirelo',
       transcriptionJobId: 'job-opaque'
     });
-    expect(inserted.audioTrackId).toBeTruthy();
+    expect(inserted.midiInserted).toBe(true);
     expect(inserted.midiTrackId).toBeTruthy();
-    const audioTrack = inserted.project.tracks.find((track) => track.id === inserted.audioTrackId);
+    expect(inserted.project.tracks.some((track) => track.type === 'audio')).toBe(false);
     const midiTrack = inserted.project.tracks.find((track) => track.id === inserted.midiTrackId);
-    expect(audioTrack?.type).toBe('audio');
-    expect(audioTrack?.muted).toBe(false);
-    expect(midiTrack?.muted).toBe(true);
-    const audioClip = getTrackClips(audioTrack!)[0];
+    expect(midiTrack?.type).toBe('bass');
+    expect(midiTrack?.muted).toBe(false);
     const midiClip = getTrackClips(midiTrack!)[0];
-    expect(audioClip?.kind).toBe('audio');
-    expect(audioClip?.audioDurationSec).toBe(durationSec);
-    expect(audioClip?.lengthBars).toBe(8);
-    expect(midiClip?.muted).toBe(true);
-    expect(audioClip?.generationGroupId).toBe('gen-1');
+    expect(midiClip?.kind).toBe('midi');
+    expect(midiClip?.muted).toBe(false);
+    expect(midiClip?.lengthBars).toBe(8);
     expect(midiClip?.generationGroupId).toBe('gen-1');
     expect(midiClip?.generatedFromAudio).toBe(true);
-    expect(midiClip?.sourceAudioClipId).toBe(audioClip?.id);
+    expect(midiClip?.sourceAudioClipId).toBeUndefined();
     expect(midiClip?.transcriptionProvider).toBe('mirelo');
+    expect(midiClip?.notes.length).toBeGreaterThan(0);
     const record = (inserted.project.metadata.instrumentGenerations as Array<Record<string, unknown>>)[0];
+    expect(record?.audioAssetPath).toBe('/tmp/lyria-bass.wav');
+    expect(record?.audioTrackId).toBeUndefined();
     expect(record?.transcriptionProvider).toBe('mirelo');
     expect(record?.transcriptionJobId).toBe('job-opaque');
     expect(record?.originalDurationSec).toBe(durationSec + 12);
     expect((midiClip?.notes[0]?.startTick ?? 0) + (midiClip?.notes[0]?.durationTicks ?? 0)).toBeLessThanOrEqual(barsToTicks(8));
   });
 
-  it('keeps audio and records a MIDI failure without a sibling track', () => {
+  it('inserts nothing when MIDI conversion fails', () => {
     const project = emptyProject();
     const action = normalizeGenerateInstrumentAction({}, BASSLINE_PROMPT, project);
     const inserted = insertGeneratedInstrumentClips(project, {
@@ -259,31 +273,209 @@ describe('insertGeneratedInstrumentClips', () => {
       midiFailed: true,
       action
     });
+    expect(inserted.midiInserted).toBe(false);
     expect(inserted.midiTrackId).toBeUndefined();
-    expect(inserted.project.tracks).toHaveLength(1);
-    expect(inserted.project.tracks[0]?.type).toBe('audio');
-    expect(LYRIA_MIDI_FAIL_MESSAGE).toContain('MIDI extraction failed');
+    expect(inserted.project.tracks).toHaveLength(0);
+    expect(inserted.project).toBe(project);
+    expect(LYRIA_MIDI_FAIL_MESSAGE).toBe(
+      "I generated the part, but couldn't convert it into editable MIDI. Try generating it again."
+    );
   });
 
-  it('keeps the requested playback duration when the original asset is longer', () => {
-    const project = emptyProject({ bpm: 120 });
-    const action = normalizeGenerateInstrumentAction({}, 'generate a synth lead', project);
-    const requested = exactBarsDurationSec(action.bars, action.bpm);
-    const inserted = insertGeneratedInstrumentClips(project, {
-      generationGroupId: 'gen-long',
-      audioFilePath: '/tmp/lyria-long.wav',
-      alignedDurationSec: requested,
+  it('matches the requested bar count for 4, 16, and 32 bar parts', () => {
+    for (const bars of [4, 16, 32]) {
+      const prompt = `Generate a ${bars}-bar monophonic dark trap bassline in F minor at 95 BPM.`;
+      const project = emptyProject({ bpm: 85, durationBars: 32 });
+      const action = normalizeGenerateInstrumentAction({}, prompt, project);
+      expect(action.bars).toBe(bars);
+      const inserted = insertGeneratedInstrumentClips(project, {
+        generationGroupId: `gen-${bars}`,
+        audioFilePath: '/tmp/lyria-bass.wav',
+        alignedDurationSec: exactBarsDurationSec(bars, 95),
+        originalDurationSec: 90,
+        sampleRate: 44100,
+        notes: [midiNote(40)],
+        midiFailed: false,
+        action
+      });
+      const clip = getTrackClips(inserted.project.tracks.find((track) => track.id === inserted.midiTrackId)!)[0];
+      expect(clip?.lengthBars).toBe(bars);
+      expect(getProjectContentEndBar0(inserted.project)).toBe(bars);
+      expect(inserted.project.tracks.some((track) => track.type === 'audio')).toBe(false);
+    }
+  });
+
+  it('stops playback at the generated section when that section is the whole project', () => {
+    const bass = insertGeneratedInstrumentClips(
+      emptyProject({
+        bpm: 85,
+        durationBars: 32,
+        arrangement: [
+          { id: 'section-1-intro', type: 'intro', startBar: 1, length: 4 },
+          { id: 'section-2-verse', type: 'verse', startBar: 5, length: 8 },
+          { id: 'section-3-chorus', type: 'chorus', startBar: 13, length: 8 },
+          { id: 'section-4-outro', type: 'outro', startBar: 21, length: 4 }
+        ]
+      }),
+      {
+        generationGroupId: 'gen-bass-span',
+        audioFilePath: '/tmp/lyria-bass.wav',
+        alignedDurationSec: exactBarsDurationSec(8, 95),
+        originalDurationSec: 90,
+        sampleRate: 44100,
+        notes: [midiNote(40)],
+        midiFailed: false,
+        action: normalizeGenerateInstrumentAction({}, BASSLINE_PROMPT, emptyProject())
+      }
+    );
+    expect(bass.project.bpm).toBe(95);
+    expect(getProjectContentEndBar0(bass.project)).toBe(8);
+    expect(exactBarsDurationSec(getProjectContentEndBar0(bass.project), bass.project.bpm)).toBeCloseTo(20.210526315789473, 6);
+    const bassMidi = getTrackClips(bass.project.tracks.find((track) => track.id === bass.midiTrackId)!)[0];
+    expect(bassMidi?.lengthBars).toBe(8);
+    expect(bassMidi?.kind).toBe('midi');
+    expect(bass.project.tracks.some((track) => track.type === 'audio')).toBe(false);
+    expect(bass.project.metadata.instrumentGenerations).toEqual(
+      expect.arrayContaining([expect.objectContaining({ originalDurationSec: 90 })])
+    );
+
+    const pianoProject = emptyProject({ bpm: 85, durationBars: 32 });
+    const piano = insertGeneratedInstrumentClips(pianoProject, {
+      generationGroupId: 'gen-piano-span',
+      audioFilePath: '/tmp/lyria-piano.wav',
+      alignedDurationSec: exactBarsDurationSec(8, 80),
+      originalDurationSec: 70,
       sampleRate: 44100,
-      notes: [],
-      midiFailed: true,
-      midiSkipReason: 'cap',
-      originalDurationSec: 90,
-      action
+      notes: [midiNote(60)],
+      midiFailed: false,
+      action: normalizeGenerateInstrumentAction(
+        {},
+        'Generate an 8-bar melancholic solo piano progression in A minor at 80 BPM',
+        pianoProject
+      )
     });
-    const audioClip = getTrackClips(inserted.project.tracks[0]!)[0];
-    expect(audioClip?.audioDurationSec).toBe(requested);
-    expect(audioClip?.audioDurationSec).toBeLessThan(90);
-    expect(audioClip?.lengthBars).toBe(action.bars);
+    expect(piano.project.bpm).toBe(80);
+    expect(getProjectContentEndBar0(piano.project)).toBe(8);
+    expect(exactBarsDurationSec(getProjectContentEndBar0(piano.project), piano.project.bpm)).toBe(24);
+
+    const longer = emptyProject({ tracks: [drumTrack()] });
+    const beforeEnd = getProjectContentEndBar0(longer);
+    const kept = insertGeneratedInstrumentClips(longer, {
+      generationGroupId: 'gen-kept-span',
+      audioFilePath: '/tmp/lyria-bass.wav',
+      alignedDurationSec: exactBarsDurationSec(8, 95),
+      sampleRate: 44100,
+      notes: [midiNote(40)],
+      midiFailed: false,
+      action: normalizeGenerateInstrumentAction({}, BASSLINE_PROMPT, longer)
+    });
+    expect(beforeEnd).toBeGreaterThan(8);
+    expect(getProjectContentEndBar0(kept.project)).toBeGreaterThanOrEqual(beforeEnd);
+    expect(getTrackClips(kept.project.tracks.find((track) => track.id === kept.midiTrackId)!)[0]?.lengthBars).toBe(8);
+  });
+
+  it('keeps the generated MIDI track audible across generation, undo, redo, and reload', async () => {
+    const before = emptyProject({ bpm: 95, key: 'F minor' });
+    const action = normalizeGenerateInstrumentAction({}, BASSLINE_PROMPT, before);
+    const inserted = insertGeneratedInstrumentClips(before, {
+      generationGroupId: 'gen-mute',
+      audioFilePath: join(tmpdir(), 'lyria-mute-missing.wav'),
+      alignedDurationSec: exactBarsDurationSec(action.bars, action.bpm),
+      sampleRate: 44100,
+      notes: [midiNote(40)],
+      midiFailed: false,
+      action,
+      transcriptionProvider: 'mirelo'
+    });
+
+    const midiAudible = (project: MusicProject) => {
+      const track = project.tracks.find((item) => item.id === inserted.midiTrackId);
+      const clip = track ? getTrackClips(track)[0] : undefined;
+      return {
+        trackMuted: track?.muted,
+        clipMuted: clip?.muted,
+        present: Boolean(track),
+        audioTracks: project.tracks.filter((item) => item.type === 'audio').length
+      };
+    };
+
+    expect(midiAudible(inserted.project)).toEqual({
+      trackMuted: false,
+      clipMuted: false,
+      present: true,
+      audioTracks: 0
+    });
+
+    const reused = emptyProject({
+      tracks: [{
+        id: 't-piano',
+        name: 'Piano',
+        type: 'piano',
+        color: '#888',
+        volume: 0,
+        pan: 0,
+        muted: false,
+        solo: false,
+        clips: [],
+        midiData: { clips: [] }
+      }]
+    });
+    const reusedInsert = insertGeneratedInstrumentClips(reused, {
+      generationGroupId: 'gen-reuse',
+      audioFilePath: '/tmp/lyria-piano.wav',
+      alignedDurationSec: 24,
+      sampleRate: 44100,
+      notes: [midiNote(60)],
+      midiFailed: false,
+      action: normalizeGenerateInstrumentAction(
+        { trackId: 't-piano' },
+        'Generate an 8-bar piano progression in A minor at 80 BPM',
+        reused
+      )
+    });
+    const reusedMidi = reusedInsert.project.tracks.find((track) => track.id === reusedInsert.midiTrackId);
+    expect(reusedInsert.midiTrackId).toBe('t-piano');
+    expect(reusedMidi?.muted).toBe(false);
+    expect(getTrackClips(reusedMidi!)[0]?.muted).toBe(false);
+    expect(reusedInsert.project.tracks.filter((track) => track.type === 'audio')).toHaveLength(0);
+
+    const history = new CommandHistory();
+    const generated = history.execute(
+      snapshotCommand('Generate instrument', before, inserted.project),
+      before
+    );
+    expect(midiAudible(generated)).toEqual({
+      trackMuted: false,
+      clipMuted: false,
+      present: true,
+      audioTracks: 0
+    });
+
+    const undone = history.undo(generated);
+    expect(undone?.tracks.some((track) => track.id === inserted.midiTrackId)).toBe(false);
+
+    const redone = history.redo(undone!);
+    expect(midiAudible(redone!)).toEqual({
+      trackMuted: false,
+      clipMuted: false,
+      present: true,
+      audioTracks: 0
+    });
+
+    const dir = await mkdtemp(join(tmpdir(), 'melodex-gen-mute-'));
+    try {
+      const outPath = join(dir, 'Generated.musicproj');
+      await saveProject(redone!, outPath, { appendHistorySnapshot: false });
+      const loaded = await loadProject(outPath);
+      const loadedMidi = loaded.tracks.find((track) => track.id === inserted.midiTrackId);
+      expect(loaded.tracks.some((track) => track.type === 'audio')).toBe(false);
+      expect(loadedMidi?.muted).toBe(false);
+      expect(getTrackClips(loadedMidi!)[0]?.muted).toBe(false);
+      expect(getTrackClips(loadedMidi!)[0]?.notes.length).toBeGreaterThan(0);
+      expect(getProjectContentEndBar0(loaded)).toBe(8);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });
 
@@ -294,15 +486,18 @@ describe('duration and cost guard', () => {
     expect(transcriptionWindowSec({ bars: 128, bpm: 60 })).toBe(DEFAULT_MAX_TRANSCRIPTION_SECONDS);
   });
 
-  it('skips MIDI when measured audio exceeds the transcription cap', () => {
+  it('slices the requested window when the full file exceeds the transcription cap', () => {
+    const expected = exactBarsDurationSec(8, 120);
     const plan = resolveTranscriptionPlan({
       measuredSec: 90,
       bars: 8,
       bpm: 120
     });
-    expect(plan.skip).toBe(true);
-    expect(plan.skipReason).toBe('cap');
-    expect(plan.needsSlice).toBe(false);
+    expect(plan.skip).toBe(false);
+    expect(plan.needsSlice).toBe(true);
+    expect(plan.windowSec).toBeCloseTo(expected + 0.5, 10);
+    expect(plan.windowSec).toBeLessThanOrEqual(DEFAULT_MAX_TRANSCRIPTION_SECONDS);
+    expect(plan.windowSec).toBeLessThan(90);
     expect(midiExtractionFailMessage('cap')).toBe(TRANSCRIPTION_CAP_MESSAGE);
   });
 
@@ -373,5 +568,84 @@ describe('native generation path stays intact', () => {
     expect(coerced.actions[0]?.parameters.instrument).toBe('electric_bass');
     expect(coerced.actions[0]?.parameters.bars).toBe(8);
     expect(coerced.actions[0]?.parameters.bpm).toBe(95);
+  });
+});
+
+const SITAR_PROMPT = 'Generate a 16-bar solo sitar melody in F minor at 95 BPM. Dark, emotional, and hypnotic, blending traditional Indian sitar phrasing with modern hip-hop. Use expressive bends, slides, ornamentation, and natural rhythmic variation. Make it melodic and memorable, not repetitive. Sitar only — no drums, no bass, no chords, no vocals, no other instruments.';
+
+describe('sitar generate_instrument', () => {
+  it('keeps an explicitly named sitar instead of the previous bass track', () => {
+    const bassTrack: Track = {
+      id: 't-bass',
+      name: 'Electric Bass',
+      type: 'bass',
+      color: '#888',
+      volume: 0,
+      pan: 0,
+      muted: false,
+      solo: false,
+      instrumentId: 'bass_round',
+      gmProgram: 38,
+      clips: [],
+      midiData: { clips: [] }
+    };
+    const project = emptyProject({ tracks: [bassTrack], bpm: 95, key: 'D minor' });
+    expect(isGenerateInstrumentPrompt(SITAR_PROMPT)).toBe(true);
+
+    const coerced = coerceGenerateInstrumentResponse(SITAR_PROMPT, project, {
+      actions: [{
+        type: 'generate_instrument',
+        parameters: { instrument: 'electric_bass', trackId: 't-bass', bars: 8 }
+      }],
+      explanation: 'Continuing the bass part.'
+    });
+    const action = coerced.actions[0];
+    expect(action?.type).toBe('generate_instrument');
+    expect(action?.parameters.instrument).toBe('sitar');
+    expect(action?.parameters.bars).toBe(16);
+    expect(action?.parameters.trackId).toBeUndefined();
+
+    const normalized = normalizeGenerateInstrumentAction(
+      { instrument: 'electric_bass', trackId: 't-bass' },
+      SITAR_PROMPT,
+      project
+    );
+    expect(normalized.instrument).toBe('sitar');
+    expect(normalized.bars).toBe(16);
+    expect(normalized.bpm).toBe(95);
+    expect(normalized.key).toBe('D minor');
+    expect(normalized.requestedKey).toBe('F minor');
+    expect(normalized.trackId).toBeUndefined();
+    const lyriaPrompt = buildIsolatedLyriaPrompt({
+      instrument: normalized.instrument,
+      stylePrompt: normalized.prompt,
+      key: normalized.key,
+      bpm: normalized.bpm,
+      bars: normalized.bars,
+      monophonic: normalized.monophonic,
+      ...(normalized.requestedKey ? { requestedKey: normalized.requestedKey } : {})
+    });
+    expect(lyriaPrompt.toLowerCase()).toContain('sitar');
+    expect(lyriaPrompt).toContain('Instrument: Sitar.');
+    expect(lyriaPrompt).toContain('User-requested key: F minor.');
+    expect(lyriaPrompt).not.toContain('Instrument: Electric Bass.');
+
+    const inserted = insertGeneratedInstrumentClips(project, {
+      generationGroupId: 'gen-sitar',
+      audioFilePath: '/tmp/lyria-sitar.wav',
+      alignedDurationSec: exactBarsDurationSec(16, 95),
+      sampleRate: 44100,
+      notes: [midiNote(67)],
+      midiFailed: false,
+      action: normalized
+    });
+    const created = inserted.project.tracks.find((track) => track.id === inserted.midiTrackId);
+    expect(created?.type).toBe('sitar');
+    expect(created?.name).toBe('Sitar');
+    expect(created?.instrumentId).toBe('sitar');
+    expect(created?.gmProgram).toBe(104);
+    expect(getTrackClips(created!)[0]?.lengthBars).toBe(16);
+    expect(inserted.project.tracks.filter((track) => track.type === 'bass')).toHaveLength(1);
+    expect(getTrackClips(inserted.project.tracks.find((track) => track.id === 't-bass')!)).toHaveLength(0);
   });
 });

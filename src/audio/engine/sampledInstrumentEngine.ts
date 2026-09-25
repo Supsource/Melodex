@@ -158,6 +158,11 @@ function regionKey(region: LoadedRegion): string {
 interface SampledSynthOptions {
   /** Drum one-shots must not be pitch-shifted — GM extras (toms, rides, perc) alias and crackle. */
   oneshot: boolean;
+  /**
+   * Electric bass samples are full pluck recordings. A new note must choke the
+   * previous one or a fast line stacks into a buzz. Other palettes stay polyphonic.
+   */
+  mono: boolean;
   maxVoices: number;
   outputGain: number;
   /** Test-only: loop sustained (non-oneshot) sources so pause can prove they halt. */
@@ -169,6 +174,7 @@ export class SampledSynth implements SynthesizedInstrument {
   private active = new Map<number, Array<{ source: AudioBufferSourceNode; gain: GainNode }>>();
   private rrCursor = new Map<string, number>();
   private readonly oneshot: boolean;
+  private readonly mono: boolean;
   private readonly maxVoices: number;
   private readonly loopSustained: boolean;
 
@@ -178,6 +184,7 @@ export class SampledSynth implements SynthesizedInstrument {
     options: SampledSynthOptions
   ) {
     this.oneshot = options.oneshot;
+    this.mono = options.mono;
     this.maxVoices = Math.max(4, options.maxVoices);
     this.loopSustained = Boolean(options.loopSustained);
     this.output = context.createGain();
@@ -255,6 +262,11 @@ export class SampledSynth implements SynthesizedInstrument {
         for (const voice of prev) this.fadeStop(voice, startAt, 0.006);
         this.active.delete(midi);
       }
+    } else if (this.mono) {
+      for (const [pitch, stack] of this.active) {
+        for (const voice of stack) this.fadeStop(voice, startAt, 0.012);
+        this.active.delete(pitch);
+      }
     }
     this.stealVoices(this.maxVoices - 1, startAt);
 
@@ -315,7 +327,7 @@ export class SampledSynth implements SynthesizedInstrument {
     const voices = this.active.get(midi);
     if (!voices?.length) return;
     const releaseAt = Math.max(this.context.currentTime + 0.002, Number.isFinite(time) ? time : this.context.currentTime);
-    const fade = 0.22;
+    const fade = this.mono ? 0.04 : 0.22;
     for (const voice of voices) {
       try {
         const param = voice.gain.gain;
@@ -351,10 +363,14 @@ export class SampledSynth implements SynthesizedInstrument {
   }
 }
 
+export function sampledPalettePlaysMonophonic(paletteId: string): boolean {
+  return paletteId === 'bass_round';
+}
+
 export function createSampledSynthForTests(
   context: BaseAudioContext,
   buffer: AudioBuffer,
-  options?: { oneshot?: boolean; loop?: boolean }
+  options?: { oneshot?: boolean; loop?: boolean; mono?: boolean }
 ): SampledSynth {
   const region: LoadedRegion = {
     buffer,
@@ -365,6 +381,7 @@ export function createSampledSynthForTests(
   };
   return new SampledSynth(context, [region], {
     oneshot: Boolean(options?.oneshot),
+    mono: Boolean(options?.mono),
     maxVoices: 8,
     outputGain: 0.85,
     loopSustained: Boolean(options?.loop)
@@ -381,8 +398,10 @@ export async function tryCreateSampledInstrument(
   const regions = await loadRegions(context, paletteId);
   if (regions.length === 0) return null;
   const oneshot = paletteId.startsWith('kit_') || paletteId.includes('drum');
+  const mono = sampledPalettePlaysMonophonic(paletteId);
   return new SampledSynth(context, regions, {
     oneshot,
+    mono,
     maxVoices: oneshot ? 10 : 24,
     outputGain: oneshot ? 0.5 : 0.85
   });

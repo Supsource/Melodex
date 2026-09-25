@@ -128,6 +128,8 @@ describe('control-plane errors', () => {
     expect(userFacingControlMessage(402)).toMatch(/AI/i);
     expect(userFacingControlMessage(402, "You've used this month's AI generations. The studio stays fully usable — upgrade for more AI.")).toMatch(/generations/i);
     expect(userFacingControlMessage(500)).toMatch(/unavailable/i);
+    expect(userFacingControlMessage(502, 'upstream unavailable')).toMatch(/temporarily unavailable/i);
+    expect(userFacingControlMessage(502, "The music model didn't return audio. Try again.")).toMatch(/didn't return audio/i);
   });
 });
 

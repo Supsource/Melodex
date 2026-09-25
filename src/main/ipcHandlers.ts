@@ -38,6 +38,7 @@ import {
 } from '../common/types';
 import { createTansenProvider } from '../services/tansen/createTansenProvider';
 import { InstrumentGenerationService } from './services/instrumentGenerationService';
+import { MireloAudioToMidiService } from './services/mireloAudioToMidiService';
 import { emptyTansenMetrics, type TansenProvider } from '../services/tansen/TansenProvider';
 import { beginDesktopLogin, clearToken, getPublicSession, melodexApiBaseUrl } from './services/authManager';
 import { startDesktopAuthCallbackWait } from './services/desktopAuthWait';
@@ -1234,7 +1235,7 @@ export function registerIpcHandlers(browserWindow: BrowserWindow): void {
           if (!event.sender.isDestroyed()) {
             event.sender.send(IPC_CHANNELS.aiGenerateInstrumentProgress, progress);
           }
-        });
+        }, new MireloAudioToMidiService());
         const projectFilePath = request.projectFilePath ?? currentProject?.filePath;
         const payload: GenerateInstrumentRequest = {
           ...request,

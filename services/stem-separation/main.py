@@ -56,6 +56,14 @@ def main() -> None:
             sys.exit(1)
 
         model = request.get("model", "htdemucs")
+        print(f"Demucs model: {model}", flush=True)
+        if model == "htdemucs_6s":
+            print(
+                "Expected stems: drums, bass, guitar, piano, vocals, other",
+                flush=True,
+            )
+        else:
+            print("Expected stems: drums, bass, vocals, other", flush=True)
 
         separator = StemSeparator(model=model)
 

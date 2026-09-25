@@ -21,7 +21,7 @@ export type ControlRequestResult<T> =
 
 export { parseEntitlementSnapshot, userFacingControlMessage } from './controlPlaneMessages';
 
-function controlFailure(response: Response, body: unknown): ControlRequestResult<never> {
+function controlFailure(response: Response, body: unknown): { ok: false; status: number; message: string } {
   if (response.status === 401 && authorizationHeaderRecord().Authorization) {
     return { ok: false, status: 503, message: userFacingControlMessage(503) };
   }
@@ -98,7 +98,14 @@ export async function controlSend<T>(
     });
     const parsed = await readJson(response);
     if (!response.ok) {
-      return controlFailure(response, parsed);
+      const failure = controlFailure(response, parsed);
+      console.error('[control] request failed', {
+        path,
+        status: response.status,
+        body: parsed,
+        message: failure.message
+      });
+      return failure;
     }
     return { ok: true, status: response.status, data: parsed as T };
   } catch {
@@ -171,11 +178,11 @@ export async function failGenerationJob(
 
 export async function generateLyriaInstrumentAudio(input: {
   prompt: string;
-  model?: string;
-}): Promise<ControlRequestResult<{ mimeType: string; audioBase64: string; taskId: string; model: string }>> {
+  generationMode?: string;
+}): Promise<ControlRequestResult<{ mimeType: string; audioBase64: string; taskId?: string }>> {
   return controlSend('POST', '/v1/ai/instruments/generate', {
     prompt: input.prompt,
-    ...(input.model ? { model: input.model } : {})
+    ...(input.generationMode ? { generationMode: input.generationMode } : {})
   });
 }
 
@@ -188,8 +195,14 @@ export async function transcribeInstrumentAudio(input: {
   bpm: number;
   beatsPerBar?: number;
   instrumentHint: string;
+  allParts?: boolean;
+  performanceTiming?: boolean;
 }): Promise<ControlRequestResult<{
   notes: Array<{ pitch: number; start: number; end: number; velocity: number }>;
+  parts?: Array<{
+    instrument: string;
+    notes: Array<{ pitch: number; start: number; end: number; velocity: number }>;
+  }>;
   midiFailed: boolean;
   skipReason?: string;
   transcriptionJobId?: string;
@@ -204,6 +217,8 @@ export async function transcribeInstrumentAudio(input: {
     bars: input.bars,
     bpm: input.bpm,
     instrumentHint: input.instrumentHint,
+    ...(input.allParts ? { allParts: true } : {}),
+    ...(input.performanceTiming ? { performanceTiming: true } : {}),
     ...(typeof input.beatsPerBar === 'number' ? { beatsPerBar: input.beatsPerBar } : {})
   });
 }

@@ -62,7 +62,7 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (CreateResult, err
 	if in.Provider == "" {
 		in.Provider = "local"
 	}
-	if in.Provider != "local" && in.Provider != "remote" {
+	if in.Provider != "local" && in.Provider != "lyria" && in.Provider != "remote" {
 		return CreateResult{}, fmt.Errorf("invalid provider")
 	}
 

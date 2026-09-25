@@ -6,6 +6,7 @@ import {
   barsToTransportTime,
   barsToTransportTimeWithMeter,
   beatsPerBarFromProject,
+  audioClipPlaybackGain,
   clamp,
   dbToGain,
   transportTimeToSeconds
@@ -100,6 +101,9 @@ class AudioEngine {
 
   private audioPlayers = new Map<string, Tone.Player>();
 
+  /** Linear gain nodes for file-backed clips, keyed like `audioPlayers`. */
+  private audioOutputGains = new Map<string, { node: Tone.Gain; clipGainDb?: number }>();
+
   private neuralBufferSources: AudioBufferSourceNode[] = [];
 
   private audioBufferCache = new Map<string, AudioBuffer>();
@@ -115,6 +119,8 @@ class AudioEngine {
   private playheadInterval: number | null = null;
 
   private playheadRafId: number | null = null;
+
+  private contentEndEventId: number | null = null;
   private playheadPublishAt = 0;
 
   private lastClockAnchor: TransportClockAnchor | null = null;
@@ -230,10 +236,30 @@ class AudioEngine {
     return this.buildTrackVoices(project);
   }
 
+  private clearContentEndEvent(): void {
+    if (this.contentEndEventId !== null) {
+      this.transport.clear(this.contentEndEventId);
+      this.contentEndEventId = null;
+    }
+  }
+
   private syncPlayhead(project: MusicProject): void {
     this.clearPlayheadInterval();
+    this.clearContentEndEvent();
     const endBar = this.clipPreviewEndBars ?? getProjectContentEndBar0(project);
-
+    // RAF can miss the end when the first frame runs before Tone reports "started".
+    // The transport event uses the same content-end coordinate and stops playback there.
+    this.contentEndEventId = this.transport.scheduleOnce(() => {
+      this.contentEndEventId = null;
+      if (this.transport.state !== 'started') {
+        return;
+      }
+      if (this.clipPreview) {
+        void this.finishClipPreviewNaturalEnd();
+      } else {
+        void this.stop();
+      }
+    }, barsToTransportTime(endBar));
     const tick = () => {
       if (this.transport.state !== 'started') {
         // Clip preview calls syncPlayhead before transport.start(); poll only while the transport
@@ -396,6 +422,26 @@ class AudioEngine {
     return voice;
   }
 
+  private rememberAudioGain(key: string, node: Tone.Gain, clipGainDb?: number): void {
+    const previous = this.audioOutputGains.get(key);
+    if (previous && previous.node !== node) {
+      previous.node.dispose();
+    }
+    this.audioOutputGains.set(key, { node, ...(clipGainDb != null ? { clipGainDb } : {}) });
+  }
+
+  private applyAudioOutputGains(project: MusicProject): void {
+    for (const [key, entry] of this.audioOutputGains) {
+      const trackId = key.includes(':') ? key.slice(0, key.indexOf(':')) : key;
+      const track = project.tracks.find((item) => item.id === trackId);
+      if (!track) {
+        continue;
+      }
+      const trackGain = this.calculateTrackGain(track, project);
+      entry.node.gain.value = audioClipPlaybackGain(track.volume, trackGain, entry.clipGainDb);
+    }
+  }
+
   private disposeAudioPlayers(): void {
     console.warn('[AudioEngine] disposeAudioPlayers()', { count: this.audioPlayers.size });
     this.audioPlayers.forEach((player) => {
@@ -403,6 +449,10 @@ class AudioEngine {
       player.dispose();
     });
     this.audioPlayers.clear();
+    this.audioOutputGains.forEach((entry) => {
+      entry.node.dispose();
+    });
+    this.audioOutputGains.clear();
     this.stopNeuralSources();
   }
 
@@ -493,15 +543,18 @@ class AudioEngine {
     const player = new Tone.Player(toneBuffer);
 
     const trackGain = this.calculateTrackGain(track, project);
-    const finalGain = trackGain * track.volume;
+    const volumeGain = dbToGain(track.volume);
+    const finalGain = trackGain * volumeGain;
     console.log('[AudioEngine] Audio track gain:', {
       name: track.name,
       trackVolume: track.volume,
       trackGain,
+      volumeGain,
       finalGain,
       muted: track.muted
     });
     const gainNode = new Tone.Gain(finalGain);
+    this.rememberAudioGain(track.id, gainNode);
     player.connect(gainNode);
     gainNode.connect(getMasterBus().input);
 
@@ -543,7 +596,8 @@ class AudioEngine {
     }
 
     const trackGain = this.calculateTrackGain(track, project);
-    const finalGain = trackGain * track.volume;
+    const volumeGain = dbToGain(track.volume);
+    const finalGain = trackGain * volumeGain;
 
     for (const clip of clips) {
       const source = clip.audioSource!;
@@ -563,6 +617,7 @@ class AudioEngine {
       const player = new Tone.Player(toneBuffer);
       const clipGain = clip.gainDb != null ? dbToGain(clip.gainDb) : 1;
       const gainNode = new Tone.Gain(finalGain * clipGain);
+      this.rememberAudioGain(`${track.id}:${clip.id}`, gainNode, clip.gainDb);
       player.connect(gainNode);
       gainNode.connect(getMasterBus().input);
 
@@ -1169,6 +1224,7 @@ class AudioEngine {
   async stop(): Promise<void> {
     this.logVoiceLifecycle('stop:enter');
     this.clearPlayheadInterval();
+    this.clearContentEndEvent();
     this.unscheduleMetronome();
     this.silenceTrackVoices();
     this.logTransportStop('stop');
@@ -1500,6 +1556,7 @@ class AudioEngine {
       setTrackVoicePan(voice, clamp(track.pan, -1, 1));
       connectTrackSends(voice, track.sends);
     }
+    this.applyAudioOutputGains(project);
   }
 
   liveNoteOn(trackId: string, pitch: number, velocity: number): void {

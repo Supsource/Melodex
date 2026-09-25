@@ -278,6 +278,7 @@ export type ActionType =
   | 'create_song'
   | 'add_instrument'
   | 'generate_instrument'
+  | 'generate_instrument_group'
   | 'add_section'
   | 'duplicate_section'
   | 'extend_section'
@@ -484,7 +485,7 @@ export interface Clip {
   patternRef?: string;
   /** Links Lyria audio + transcribed MIDI sibling clips from one generation. */
   generationGroupId?: string;
-  generationRole?: 'lyria_audio' | 'lyria_midi';
+  generationRole?: 'lyria_audio' | 'lyria_midi' | 'lyria_stem';
   /** True on the MIDI sibling transcribed from the audible generated audio clip. */
   generatedFromAudio?: boolean;
   sourceAudioClipId?: string;
@@ -810,17 +811,19 @@ export type GenerationStage =
   | 'generating_audio'
   | 'downloading_audio'
   | 'extracting_midi'
+  | 'separating_stems'
   | 'creating_track'
   | 'ready'
   | 'error';
 
-export type GenerateInstrumentId = 'electric_bass' | 'synth_lead' | 'piano' | 'pluck';
+export type GenerateInstrumentId = 'electric_bass' | 'synth_lead' | 'piano' | 'pluck' | 'sitar' | 'analog_synth_pad';
 
 export type InstrumentGenerationStage =
   | 'preparing_prompt'
   | 'generating_audio'
   | 'downloading_audio'
   | 'extracting_midi'
+  | 'separating_stems'
   | 'creating_track'
   | 'complete'
   | 'error';
@@ -843,6 +846,29 @@ export interface GenerateInstrumentRequest {
   generationGroupId: string;
   projectFilePath?: string;
   beatsPerBar?: number;
+  /** Full arrangement uses one Lyria call and keeps every transcribed part. */
+  mode?: 'arrangement';
+  /** Transcribe the full Lyria source instead of a requested bar count. */
+  useSourceDuration?: boolean;
+  /** User asked for a wall-clock length, such as 2 minutes. */
+  requestedDurationSec?: number;
+  /** Explicit prompt-bar mode. Absent for older single-instrument requests. */
+  generationMode?: 'midi' | 'wav' | 'instrument_only' | 'instrument_vocals' | 'stems';
+}
+
+export interface GeneratedStemFile {
+  filePath: string;
+  /** Seconds from the decoded stem WAV, not from the Lyria sample rate. */
+  durationSec: number;
+}
+
+export interface GeneratedStemSet {
+  drums: GeneratedStemFile;
+  bass: GeneratedStemFile;
+  piano: GeneratedStemFile;
+  guitar: GeneratedStemFile;
+  other: GeneratedStemFile;
+  vocals: GeneratedStemFile;
 }
 
 export interface GenerateInstrumentAudioMeta {
@@ -863,6 +889,23 @@ export interface GenerateInstrumentResult {
   transcriptionJobId?: string;
   timingApplied?: string;
   tempoBpm?: number;
+  /** Present for mode "arrangement". Notes stay in seconds so the renderer maps instruments. */
+  arrangementParts?: Array<{
+    instrument: string;
+    notes: Array<{ pitch: number; start: number; end: number; velocity?: number }>;
+  }>;
+  arrangementBars?: number;
+  transcriptionChunks?: Array<{ startSec: number; endSec: number }>;
+  /** Time ranges that stayed without MIDI after the failed section was retried. */
+  transcriptionGaps?: Array<{ startSec: number; endSec: number; skipReason?: MidiSkipReason }>;
+  transcriptionFidelity?: {
+    timingRequested: 'performance';
+    removedDuringStitch: number;
+    instruments: Array<{ instrument: string; rawNotes: number; stitchedNotes: number }>;
+  };
+  generationMode?: 'midi' | 'wav' | 'instrument_only' | 'instrument_vocals' | 'stems';
+  /** Present for Stems mode. The mix WAV stays on `audio.filePath`. */
+  stems?: GeneratedStemSet;
 }
 
 export interface IpcResult<T> {

@@ -22,15 +22,18 @@ type instrumentTranscribeRequest struct {
 	BPM                float64 `json:"bpm"`
 	BeatsPerBar        int     `json:"beatsPerBar"`
 	InstrumentHint     string  `json:"instrumentHint"`
+	AllParts           bool    `json:"allParts"`
+	PerformanceTiming  bool    `json:"performanceTiming"`
 }
 
 type instrumentTranscribeResponse struct {
-	Notes              []mirelo.Note `json:"notes"`
-	MIDIFailed         bool          `json:"midiFailed"`
-	SkipReason         string        `json:"skipReason,omitempty"`
-	TranscriptionJobID string        `json:"transcriptionJobId,omitempty"`
-	TimingApplied      string        `json:"timingApplied,omitempty"`
-	TempoBPM           float64       `json:"tempoBpm,omitempty"`
+	Notes              []mirelo.Note            `json:"notes"`
+	Parts              []mirelo.ArrangementPart `json:"parts,omitempty"`
+	MIDIFailed         bool                     `json:"midiFailed"`
+	SkipReason         string                   `json:"skipReason,omitempty"`
+	TranscriptionJobID string                   `json:"transcriptionJobId,omitempty"`
+	TimingApplied      string                   `json:"timingApplied,omitempty"`
+	TempoBPM           float64                  `json:"tempoBpm,omitempty"`
 }
 
 func (s *Server) handleInstrumentTranscribe(w http.ResponseWriter, r *http.Request) {
@@ -71,18 +74,31 @@ func (s *Server) handleInstrumentTranscribe(w http.ResponseWriter, r *http.Reque
 	client := mirelo.New(s.cfg.MireloBaseURL, s.cfg.MireloAPIKey, timeout, maxSeconds, s.cfg.MireloPollInterval)
 	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	defer cancel()
+	requestID := RequestIDFromContext(r.Context())
+	timingMode := "quantized"
+	if body.PerformanceTiming {
+		timingMode = "performance"
+	}
+	s.log.Info("transcription_started",
+		"request_id", requestID,
+		"audio_bytes", len(audio),
+		"instrument", strings.TrimSpace(body.InstrumentHint),
+		"timing", timingMode,
+	)
 
 	result, err := client.Transcribe(ctx, mirelo.TranscribeInput{
-		Audio:          audio,
-		ContentType:    strings.TrimSpace(body.MimeType),
-		DurationMS:     body.DurationMS,
-		BPM:            body.BPM,
-		InstrumentHint: strings.TrimSpace(body.InstrumentHint),
+		Audio:             audio,
+		ContentType:       strings.TrimSpace(body.MimeType),
+		DurationMS:        body.DurationMS,
+		BPM:               body.BPM,
+		InstrumentHint:    strings.TrimSpace(body.InstrumentHint),
+		AllParts:          body.AllParts,
+		PerformanceTiming: body.PerformanceTiming,
 	})
 	if err != nil {
-		s.log.Error("mirelo_transcribe",
-			"request_id", RequestIDFromContext(r.Context()),
-			"err", err.Error(),
+		s.log.Error("transcription_failed",
+			"request_id", requestID,
+			"reason", "transcription failed",
 		)
 		writeJSON(w, r, http.StatusOK, instrumentTranscribeResponse{
 			Notes:      []mirelo.Note{},
@@ -92,8 +108,21 @@ func (s *Server) handleInstrumentTranscribe(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
+	partNotes := 0
+	for _, part := range result.Parts {
+		partNotes += len(part.Notes)
+	}
+	s.log.Info("transcription_completed",
+		"request_id", requestID,
+		"notes", len(result.Notes),
+		"parts", len(result.Parts),
+		"part_notes", partNotes,
+		"midi_failed", result.MIDIFailed,
+		"skip_reason", result.SkipReason,
+	)
 	writeJSON(w, r, http.StatusOK, instrumentTranscribeResponse{
 		Notes:              result.Notes,
+		Parts:              result.Parts,
 		MIDIFailed:         result.MIDIFailed,
 		SkipReason:         result.SkipReason,
 		TranscriptionJobID: result.TranscriptionJobID,

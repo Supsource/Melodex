@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Supsource/Melodex/backend/internal/domain"
+	"github.com/Supsource/Melodex/backend/internal/lyria"
 )
 
 const (
@@ -16,8 +17,6 @@ const (
 	defaultCORSOrigin     = "http://localhost:3000"
 	audienceAuthenticated = "authenticated"
 	DefaultAIRouterURL    = "https://api.airouter.in/v1"
-	DefaultPicsartBaseURL = "https://api.picsart.com"
-	DefaultLyriaModel     = "lyria-3.5"
 )
 
 type Config struct {
@@ -43,10 +42,10 @@ type Config struct {
 	AIRouterURL    string
 	AIRouterAPIKey string
 
-	PicsartBaseURL      string
-	PicsartAPIKey       string
-	PicsartLyriaModel   string
-	PicsartLyriaTimeout time.Duration
+	OpenRouterBaseURL      string
+	OpenRouterAPIKey       string
+	OpenRouterLyriaModel   string
+	OpenRouterLyriaTimeout time.Duration
 
 	MireloBaseURL                 string
 	MireloAPIKey                  string
@@ -109,16 +108,13 @@ func Load() (Config, error) {
 		aiRouterURL = DefaultAIRouterURL
 	}
 
-	picsartURL := strings.TrimRight(strings.TrimSpace(os.Getenv("PICSART_BASE_URL")), "/")
-	if picsartURL == "" {
-		picsartURL = DefaultPicsartBaseURL
+	openRouterURL := strings.TrimRight(strings.TrimSpace(os.Getenv("OPENROUTER_BASE_URL")), "/")
+	if openRouterURL == "" {
+		openRouterURL = lyria.DefaultOpenRouterBaseURL
 	}
-	lyriaModel := strings.TrimSpace(os.Getenv("PICSART_LYRIA_MODEL"))
+	lyriaModel := strings.TrimSpace(os.Getenv("OPENROUTER_LYRIA_MODEL"))
 	if lyriaModel == "" {
-		lyriaModel = strings.TrimSpace(os.Getenv("LYRIA_MODEL_ID"))
-	}
-	if lyriaModel == "" {
-		lyriaModel = DefaultLyriaModel
+		lyriaModel = lyria.DefaultModel
 	}
 	lyriaTimeout := 240 * time.Second
 	mireloURL := strings.TrimRight(strings.TrimSpace(os.Getenv("MIRELO_BASE_URL")), "/")
@@ -149,11 +145,7 @@ func Load() (Config, error) {
 			pollTimeout = time.Duration(parsed) * time.Millisecond
 		}
 	}
-	if raw := strings.TrimSpace(os.Getenv("PICSART_LYRIA_TIMEOUT_MS")); raw != "" {
-		if parsed, err := strconv.Atoi(raw); err == nil && parsed > 0 {
-			lyriaTimeout = time.Duration(parsed) * time.Millisecond
-		}
-	} else if raw := strings.TrimSpace(os.Getenv("LYRIA_TIMEOUT_MS")); raw != "" {
+	if raw := strings.TrimSpace(os.Getenv("OPENROUTER_LYRIA_TIMEOUT_MS")); raw != "" {
 		if parsed, err := strconv.Atoi(raw); err == nil && parsed > 0 {
 			lyriaTimeout = time.Duration(parsed) * time.Millisecond
 		}
@@ -178,10 +170,10 @@ func Load() (Config, error) {
 		TansenAPIKey:                  strings.TrimSpace(os.Getenv("MELODEX_TANSEN_API_KEY")),
 		AIRouterURL:                   aiRouterURL,
 		AIRouterAPIKey:                strings.TrimSpace(os.Getenv("AIROUTER_API_KEY")),
-		PicsartBaseURL:                picsartURL,
-		PicsartAPIKey:                 strings.TrimSpace(os.Getenv("PICSART_API_KEY")),
-		PicsartLyriaModel:             lyriaModel,
-		PicsartLyriaTimeout:           lyriaTimeout,
+		OpenRouterBaseURL:             openRouterURL,
+		OpenRouterAPIKey:              strings.TrimSpace(os.Getenv("OPENROUTER_API_KEY")),
+		OpenRouterLyriaModel:          lyriaModel,
+		OpenRouterLyriaTimeout:        lyriaTimeout,
 		MireloBaseURL:                 mireloURL,
 		MireloAPIKey:                  strings.TrimSpace(os.Getenv("MIRELO_API_KEY")),
 		MireloMaxTranscriptionSeconds: maxTranscriptionSeconds,

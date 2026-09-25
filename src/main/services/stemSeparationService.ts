@@ -55,6 +55,19 @@ export class StemSeparationService {
     };
   }
 
+  /** Six-stem Demucs. Remix keeps `separate()`, which stays on htdemucs. */
+  async separateSix(filePath: string, outputDir: string): Promise<PythonSeparationResult> {
+    const absolutePath = this.resolveFilePath(filePath);
+    const absoluteOutputDir = this.resolveOutputPath(outputDir);
+    if (!existsSync(absolutePath)) {
+      throw new Error(`Input file not found: ${absolutePath}`);
+    }
+    await this.checkDemucsInstalled();
+    const pythonResult = await this.runDemucs(absolutePath, absoluteOutputDir, 'htdemucs_6s');
+    this.validateSixStemPaths(pythonResult);
+    return pythonResult;
+  }
+
   private async checkDemucsInstalled(): Promise<void> {
     return new Promise((resolve, reject) => {
       const python = spawn('python3', ['-c', 'import demucs; print(demucs.__version__)'], {
@@ -127,6 +140,30 @@ export class StemSeparationService {
     });
   }
 
+  private validateSixStemPaths(result: PythonSeparationResult): void {
+    const missing: string[] = [];
+    const checks: [string, string | undefined][] = [
+      ['drums', result.drums],
+      ['bass', result.bass],
+      ['piano', result.piano],
+      ['guitar', result.guitar],
+      ['other', result.other],
+      ['vocals', result.vocals]
+    ];
+    for (const [name, path] of checks) {
+      if (!path) {
+        missing.push(name);
+      } else if (!existsSync(path)) {
+        missing.push(`${name} (file not found: ${path})`);
+      }
+    }
+    if (missing.length > 0) {
+      throw new Error(
+        `Stem separation completed but some stems are missing: ${missing.join(', ')}`
+      );
+    }
+  }
+
   private resolveFilePath(relativePath: string): string {
     if (relativePath.startsWith('/')) {
       return relativePath;
@@ -158,7 +195,8 @@ export class StemSeparationService {
 
   private runDemucs(
     filePath: string,
-    outputDir: string
+    outputDir: string,
+    model: 'htdemucs' | 'htdemucs_6s' = 'htdemucs'
   ): Promise<PythonSeparationResult> {
     return new Promise((resolve, reject) => {
       const pythonScript = this.getPythonScriptPath();
@@ -237,7 +275,7 @@ export class StemSeparationService {
       const request = JSON.stringify({
         filePath,
         outputDir,
-        model: 'htdemucs'
+        model
       });
 
       console.log('[StemSeparationService] Sending request to Python');

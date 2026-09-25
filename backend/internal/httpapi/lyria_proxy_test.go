@@ -12,6 +12,7 @@ import (
 
 	"github.com/Supsource/Melodex/backend/internal/authn"
 	"github.com/Supsource/Melodex/backend/internal/config"
+	"github.com/Supsource/Melodex/backend/internal/lyria"
 )
 
 func TestInstrumentGenerateUnauthorized(t *testing.T) {
@@ -34,80 +35,55 @@ func TestInstrumentGenerateUnavailableWithoutKey(t *testing.T) {
 	if rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
 	}
-	if strings.Contains(rec.Body.String(), "sk-") {
-		t.Fatalf("leaked secret: %s", rec.Body.String())
+	if strings.Contains(rec.Body.String(), "sk-") || strings.Contains(rec.Body.String(), "openrouter.ai") {
+		t.Fatalf("leaked provider detail: %s", rec.Body.String())
 	}
 }
 
-func TestInstrumentGenerateSubmitPollDownload(t *testing.T) {
-	const serverKey = "sk-picsart-secret-never-return"
+func TestInstrumentGenerateOpenRouterAudio(t *testing.T) {
+	const serverKey = "sk-openrouter-secret-never-return"
 	audio := []byte("FAKEAUDIO")
-	var gotAuth, gotSubmitPath string
+	encoded := base64.StdEncoding.EncodeToString(audio)
+	var gotAuth, gotPath, gotModel string
+	var sawClientModel bool
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/cdn/result.mp3" {
-			gotAuth = r.Header.Get("Authorization")
+		gotAuth = r.Header.Get("Authorization")
+		gotPath = r.URL.Path
+		raw, _ := io.ReadAll(r.Body)
+		if strings.Contains(string(raw), "client-jwt") {
+			t.Fatal("client jwt leaked upstream")
 		}
-		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/workflows/v1/models/submit") {
-			gotSubmitPath = r.URL.Path
-			raw, _ := io.ReadAll(r.Body)
-			if strings.Contains(string(raw), "client-jwt") {
-				t.Fatal("client jwt leaked to picsart")
-			}
-			var body map[string]any
-			if err := json.Unmarshal(raw, &body); err != nil {
-				t.Fatalf("submit json: %v", err)
-			}
-			params, _ := body["params"].(map[string]any)
-			if params["model"] != "lyria-3.5" {
-				t.Fatalf("model=%v", params["model"])
-			}
-			inner, _ := params["params"].(map[string]any)
-			if inner["prompt"] != "isolated electric bass" {
-				t.Fatalf("prompt=%v", inner["prompt"])
-			}
-			if _, ok := inner["duration"]; ok {
-				t.Fatal("duration is not a documented Lyria 3.5 parameter")
-			}
-			if _, ok := inner["bpm"]; ok {
-				t.Fatal("bpm is not a documented Lyria 3.5 parameter")
-			}
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{"status":"success","response":{"id":"task_abc123"}}`))
-			return
+		var body map[string]any
+		if err := json.Unmarshal(raw, &body); err != nil {
+			t.Fatalf("request json: %v", err)
 		}
-		if r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/workflows/v1/models/task_abc123/result") {
-			w.Header().Set("Content-Type", "application/json")
-			_, _ = w.Write([]byte(`{
-			  "status":"success",
-			  "response":{
-			    "id":"task_abc123",
-			    "status":"COMPLETED",
-			    "result":{
-			      "url":"` + "http://" + r.Host + `/cdn/result.mp3",
-			      "items":[{"url":"http://` + r.Host + `/cdn/ignored.mp3"}],
-			      "model":"lyria-3.5"
-			    },
-			    "usage":{"credits":3}
-			  }
-			}`))
-			return
+		gotModel, _ = body["model"].(string)
+		if _, ok := body["audio"]; ok {
+			t.Fatal("voice audio config is not part of the Lyria schema")
 		}
-		if r.URL.Path == "/cdn/result.mp3" {
-			w.Header().Set("Content-Type", "audio/mpeg")
-			_, _ = w.Write(audio)
-			return
+		modalities, _ := body["modalities"].([]any)
+		if len(modalities) != 2 || modalities[0] != "text" || modalities[1] != "audio" {
+			t.Fatalf("modalities=%v", body["modalities"])
 		}
-		http.NotFound(w, r)
+		if _, ok := body["model"].(string); ok && strings.Contains(string(raw), "client-selected-model") {
+			sawClientModel = true
+		}
+		if body["stream"] != true {
+			t.Fatalf("stream=%v", body["stream"])
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, `data: {"id":"gen_test","choices":[{"delta":{"audio":{"data":"`+encoded+`","transcript":"lyrics"}}}]}`+"\n\n")
+		_, _ = io.WriteString(w, "data: [DONE]\n\n")
 	}))
 	t.Cleanup(upstream.Close)
 
 	cfg := testCfg()
-	cfg.PicsartAPIKey = serverKey
-	cfg.PicsartBaseURL = upstream.URL
-	cfg.PicsartLyriaModel = "lyria-3.5"
-	cfg.PicsartLyriaTimeout = 5 * time.Second
+	cfg.OpenRouterAPIKey = serverKey
+	cfg.OpenRouterBaseURL = upstream.URL
+	cfg.OpenRouterLyriaModel = lyria.DefaultModel
+	cfg.OpenRouterLyriaTimeout = 5 * time.Second
 	h := NewHandler(cfg, stubVerifier{user: authn.User{ID: "user-1"}}, stubPing{}, silentLog())
-	req := httptest.NewRequest(http.MethodPost, "/v1/ai/instruments/generate", strings.NewReader(`{"prompt":"isolated electric bass"}`))
+	req := httptest.NewRequest(http.MethodPost, "/v1/ai/instruments/generate", strings.NewReader(`{"prompt":"isolated electric bass","model":"client-selected-model"}`))
 	req.Header.Set("Authorization", "Bearer client-jwt")
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
@@ -117,32 +93,162 @@ func TestInstrumentGenerateSubmitPollDownload(t *testing.T) {
 	if gotAuth != "Bearer "+serverKey {
 		t.Fatalf("upstream auth=%q", gotAuth)
 	}
-	if gotSubmitPath == "" {
-		t.Fatal("submit not called")
+	if gotPath != "/chat/completions" {
+		t.Fatalf("path=%s", gotPath)
 	}
-	if strings.Contains(rec.Body.String(), serverKey) || strings.Contains(rec.Body.String(), "client-jwt") {
-		t.Fatalf("secret leaked: %s", rec.Body.String())
+	if gotModel != "google/lyria-3-pro-preview" {
+		t.Fatalf("model=%q", gotModel)
+	}
+	if sawClientModel {
+		t.Fatal("client model was forwarded")
+	}
+	bodyText := rec.Body.String()
+	if strings.Contains(bodyText, serverKey) || strings.Contains(bodyText, "client-jwt") || strings.Contains(bodyText, "openrouter.ai") || strings.Contains(bodyText, "google/lyria") {
+		t.Fatalf("provider detail leaked: %s", bodyText)
 	}
 	var body map[string]any
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		t.Fatal(err)
 	}
-	encoded, _ := body["audioBase64"].(string)
-	decoded, err := base64.StdEncoding.DecodeString(encoded)
+	encodedBody, _ := body["audioBase64"].(string)
+	decoded, err := base64.StdEncoding.DecodeString(encodedBody)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if string(decoded) != string(audio) {
 		t.Fatalf("audio=%q", decoded)
 	}
-	if body["model"] != "lyria-3.5" {
-		t.Fatalf("model=%v", body["model"])
+	if body["mimeType"] != "audio/mpeg" {
+		t.Fatalf("mime=%v", body["mimeType"])
+	}
+	if _, ok := body["model"]; ok {
+		t.Fatalf("model leaked to client: %v", body["model"])
+	}
+	if _, ok := body["taskId"]; ok {
+		t.Fatalf("provider id leaked to client: %v", body["taskId"])
+	}
+}
+
+func TestInstrumentGenerateRejectsUpstreamError(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = io.WriteString(w, `{"error":{"message":"model rejected the request","type":"invalid_request_error","code":400}}`)
+	}))
+	t.Cleanup(upstream.Close)
+	cfg := testCfg()
+	cfg.OpenRouterAPIKey = "sk-openrouter-secret-never-return"
+	cfg.OpenRouterBaseURL = upstream.URL
+	cfg.OpenRouterLyriaModel = lyria.DefaultModel
+	cfg.OpenRouterLyriaTimeout = 5 * time.Second
+	h := NewHandler(cfg, stubVerifier{user: authn.User{ID: "user-1"}}, stubPing{}, silentLog())
+	req := httptest.NewRequest(http.MethodPost, "/v1/ai/instruments/generate", strings.NewReader(`{"prompt":"isolated bass"}`))
+	req.Header.Set("Authorization", "Bearer client-jwt")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadGateway {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), "model rejected") || strings.Contains(rec.Body.String(), "sk-") {
+		t.Fatalf("upstream detail leaked: %s", rec.Body.String())
+	}
+}
+
+func TestInstrumentGenerateRetriesMissingAudio(t *testing.T) {
+	audio := []byte("FAKEAUDIO")
+	encoded := base64.StdEncoding.EncodeToString(audio)
+	var hits int
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		w.Header().Set("Content-Type", "text/event-stream")
+		if hits < 3 {
+			_, _ = io.WriteString(w, "data: {\"choices\":[{\"delta\":{\"content\":\"\"}}]}\n\ndata: [DONE]\n")
+			return
+		}
+		_, _ = io.WriteString(w, "data: {\"choices\":[{\"delta\":{\"audio\":{\"data\":\""+encoded+"\"}}}]}\n\ndata: [DONE]\n")
+	}))
+	t.Cleanup(upstream.Close)
+	cfg := testCfg()
+	cfg.OpenRouterAPIKey = "sk-openrouter-secret-never-return"
+	cfg.OpenRouterBaseURL = upstream.URL
+	cfg.OpenRouterLyriaModel = lyria.DefaultModel
+	cfg.OpenRouterLyriaTimeout = 5 * time.Second
+	h := NewHandler(cfg, stubVerifier{user: authn.User{ID: "user-1"}}, stubPing{}, silentLog())
+	req := httptest.NewRequest(http.MethodPost, "/v1/ai/instruments/generate", strings.NewReader(`{"prompt":"a sad beat","generationMode":"midi"}`))
+	req.Header.Set("Authorization", "Bearer client-jwt")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if hits != 3 {
+		t.Fatalf("hits=%d", hits)
+	}
+}
+
+func TestInstrumentGenerateMalformedStream(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, "data: not-json\n\n")
+	}))
+	t.Cleanup(upstream.Close)
+	cfg := testCfg()
+	cfg.OpenRouterAPIKey = "sk-openrouter-secret-never-return"
+	cfg.OpenRouterBaseURL = upstream.URL
+	cfg.OpenRouterLyriaModel = lyria.DefaultModel
+	cfg.OpenRouterLyriaTimeout = 5 * time.Second
+	h := NewHandler(cfg, stubVerifier{user: authn.User{ID: "user-1"}}, stubPing{}, silentLog())
+	req := httptest.NewRequest(http.MethodPost, "/v1/ai/instruments/generate", strings.NewReader(`{"prompt":"isolated bass"}`))
+	req.Header.Set("Authorization", "Bearer client-jwt")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadGateway {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestInstrumentGenerateAcceptsStemsMode(t *testing.T) {
+	var hits int
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, "data: not-json\n\n")
+	}))
+	t.Cleanup(upstream.Close)
+	cfg := testCfg()
+	cfg.OpenRouterAPIKey = "sk-openrouter-secret-never-return"
+	cfg.OpenRouterBaseURL = upstream.URL
+	cfg.OpenRouterLyriaModel = lyria.DefaultModel
+	cfg.OpenRouterLyriaTimeout = 5 * time.Second
+	h := NewHandler(cfg, stubVerifier{user: authn.User{ID: "user-1"}}, stubPing{}, silentLog())
+	req := httptest.NewRequest(http.MethodPost, "/v1/ai/instruments/generate", strings.NewReader(`{"prompt":"a short song","generationMode":"stems"}`))
+	req.Header.Set("Authorization", "Bearer client-jwt")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code == http.StatusBadRequest {
+		t.Fatalf("stems mode rejected: %s", rec.Body.String())
+	}
+	if hits != 1 {
+		t.Fatalf("hits=%d", hits)
+	}
+}
+
+func TestInstrumentGenerateRejectsUnknownMode(t *testing.T) {
+	cfg := testCfg()
+	cfg.OpenRouterAPIKey = "sk-openrouter-secret-never-return"
+	h := NewHandler(cfg, stubVerifier{user: authn.User{ID: "user-1"}}, stubPing{}, silentLog())
+	req := httptest.NewRequest(http.MethodPost, "/v1/ai/instruments/generate", strings.NewReader(`{"prompt":"a short song","generationMode":"karaoke"}`))
+	req.Header.Set("Authorization", "Bearer client-jwt")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
 	}
 }
 
 func TestInstrumentGenerateConfig(t *testing.T) {
 	cfg := config.Config{}
-	if cfg.PicsartAPIKey != "" {
+	if cfg.OpenRouterAPIKey != "" {
 		t.Fatal("expected empty key")
 	}
 }

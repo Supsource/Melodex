@@ -2,6 +2,7 @@ package generations_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -10,6 +11,7 @@ import (
 	"github.com/Supsource/Melodex/backend/internal/billing"
 	"github.com/Supsource/Melodex/backend/internal/domain"
 	"github.com/Supsource/Melodex/backend/internal/generations"
+	"github.com/Supsource/Melodex/backend/internal/store"
 	"github.com/Supsource/Melodex/backend/internal/store/memory"
 	"github.com/Supsource/Melodex/backend/internal/usage"
 )
@@ -92,6 +94,29 @@ func TestGenerationLifecycle(t *testing.T) {
 	}
 	if bal.EditAvailable != 100 {
 		t.Fatalf("failed edit should not consume %+v", bal)
+	}
+}
+
+type rejectRemote struct{}
+
+func (rejectRemote) Generate(context.Context, store.GenerationJob) error {
+	return errors.New("remote provider should not run for lyria")
+}
+
+func TestLyriaProviderReservesWithoutRemote(t *testing.T) {
+	db := memory.New()
+	usageSvc := usage.New(db)
+	bill := billing.New(db, usageSvc, nil)
+	svc := generations.New(db, usageSvc, bill, rejectRemote{})
+	user := uuid.New()
+	res, err := svc.Create(context.Background(), generations.CreateInput{
+		UserID: user, Provider: "lyria", Prompt: "Generate an 8-bar bassline",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Job.Provider != "lyria" || res.Job.Status != generations.StatusReserved {
+		t.Fatalf("job=%+v", res.Job)
 	}
 }
 

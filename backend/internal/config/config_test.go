@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/Supsource/Melodex/backend/internal/config"
+	"github.com/Supsource/Melodex/backend/internal/lyria"
 )
 
 func TestLoadRequiresSupabaseURL(t *testing.T) {
@@ -35,9 +36,10 @@ func TestLoadDefaultsAndIssuer(t *testing.T) {
 	t.Setenv("SUPABASE_JWT_SECRET", "")
 	t.Setenv("AIROUTER_BASE_URL", "")
 	t.Setenv("AIROUTER_API_KEY", "")
-	t.Setenv("PICSART_API_KEY", "")
-	t.Setenv("PICSART_BASE_URL", "")
-	t.Setenv("PICSART_LYRIA_MODEL", "")
+	t.Setenv("OPENROUTER_API_KEY", "")
+	t.Setenv("OPENROUTER_BASE_URL", "")
+	t.Setenv("OPENROUTER_LYRIA_MODEL", "")
+	t.Setenv("OPENROUTER_LYRIA_TIMEOUT_MS", "")
 	t.Setenv("MIRELO_API_KEY", "")
 	t.Setenv("MIRELO_BASE_URL", "")
 	t.Setenv("MIRELO_MAX_TRANSCRIPTION_SECONDS", "")
@@ -66,14 +68,17 @@ func TestLoadDefaultsAndIssuer(t *testing.T) {
 	if cfg.AIRouterAPIKey != "" {
 		t.Fatalf("AIRouterAPIKey should default empty")
 	}
-	if cfg.PicsartAPIKey != "" {
-		t.Fatalf("PicsartAPIKey should default empty")
+	if cfg.OpenRouterAPIKey != "" {
+		t.Fatalf("OpenRouterAPIKey should default empty")
 	}
-	if cfg.PicsartBaseURL != config.DefaultPicsartBaseURL {
-		t.Fatalf("PicsartBaseURL=%q", cfg.PicsartBaseURL)
+	if cfg.OpenRouterBaseURL != lyria.DefaultOpenRouterBaseURL {
+		t.Fatalf("OpenRouterBaseURL=%q", cfg.OpenRouterBaseURL)
 	}
-	if cfg.PicsartLyriaModel != config.DefaultLyriaModel {
-		t.Fatalf("PicsartLyriaModel=%q", cfg.PicsartLyriaModel)
+	if cfg.OpenRouterLyriaModel != lyria.DefaultModel {
+		t.Fatalf("OpenRouterLyriaModel=%q", cfg.OpenRouterLyriaModel)
+	}
+	if cfg.OpenRouterLyriaModel != "google/lyria-3-pro-preview" {
+		t.Fatalf("OpenRouterLyriaModel=%q", cfg.OpenRouterLyriaModel)
 	}
 	if cfg.MireloAPIKey != "" {
 		t.Fatalf("MireloAPIKey should default empty")

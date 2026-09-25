@@ -9,6 +9,7 @@ import {
 } from '../../airouter/plannerAttempt';
 import { formatEditContextForPlanner } from '../../../music-ops/context';
 import { proposalFromPlannerText } from '../parse';
+import { safeParseMusicalEditProposal } from '../../../music-ops/schema';
 import { PLANNER_SYSTEM_PROMPT, type PlannerProvider, type PlannerRequest, type PlannerResult } from '../types';
 
 export function createAirouterPlanner(id: AiPlannerProvider, label: string): PlannerProvider {
@@ -35,6 +36,7 @@ export function createAirouterPlanner(id: AiPlannerProvider, label: string): Pla
       const failures: PlannerAttemptFailure[] = [];
       for (let index = 0; index < attempts.length; index += 1) {
         const attempt = attempts[index]!;
+        const started = Date.now();
         try {
           const result = await completeChat({
             provider: attempt.provider,
@@ -47,10 +49,26 @@ export function createAirouterPlanner(id: AiPlannerProvider, label: string): Pla
             messages
           });
           const text = result.text.trim();
+          const plannerModel = result.model || attempt.model;
+          const plannerLatencyMs = Date.now() - started;
           if (!text) {
+            console.info(`planner model: ${plannerModel}`);
+            console.info(`planner latency: ${plannerLatencyMs}ms`);
+            console.info('schema validation: FAIL');
+            console.info('project mutation: FAIL');
             throw new Error(`${label} planner returned an empty response.`);
           }
-          return proposalFromPlannerText(text);
+          const planned = proposalFromPlannerText(text);
+          const schema = safeParseMusicalEditProposal(planned.rawPlannerJson);
+          const actionType = schema.success && schema.data
+            ? schema.data.changes.map((change) => change.kind).join(', ') || '(none)'
+            : '(none)';
+          console.info(`planner model: ${plannerModel}`);
+          console.info(`planner latency: ${plannerLatencyMs}ms`);
+          console.info(`action type: ${actionType}`);
+          console.info(`schema validation: ${schema.success ? 'PASS' : 'FAIL'}`);
+          console.info('project mutation: PENDING');
+          return planned;
         } catch (error) {
           const info = normalizePlannerFailure(error);
           failures.push({ model: attempt.model, label: attempt.label, ...info });

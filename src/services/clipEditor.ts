@@ -6,7 +6,7 @@ import type {
   MusicProject,
   Track
 } from '../common/types';
-import { shiftClipNotes, syncClipFields, trimClipNotes } from '../common/clips';
+import { rebaseClipNotesForSplitRight, shiftClipNotes, syncClipFields, trimClipNotes } from '../common/clips';
 import { barsToTicks } from '../common/clips';
 
 const NOTE_TO_SEMITONE: Record<string, number> = {
@@ -299,7 +299,7 @@ export function splitMidiClip(
     startBar: splitBar,
     length: rightLength,
     section: sectionForBar(project, splitBar).type,
-    notes: trimClipNotes(clip.notes, splitBar, rightLength),
+    notes: rebaseClipNotesForSplitRight(clip.notes, leftLength),
     updatedAt: new Date().toISOString()
   });
 
