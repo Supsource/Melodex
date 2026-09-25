@@ -77,7 +77,11 @@ func (s *Server) handleInstrumentGenerate(w http.ResponseWriter, r *http.Request
 			"reason", failure.Reason,
 			"kind", failure.Kind,
 		)
-		writeError(w, r, http.StatusBadGateway, "upstream unavailable")
+		message := "upstream unavailable"
+		if failure.Kind == lyria.ErrKindMissingAudio {
+			message = "The music model didn't return audio. Try again."
+		}
+		writeError(w, r, http.StatusBadGateway, message)
 		return
 	}
 
