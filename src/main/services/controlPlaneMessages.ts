@@ -2,6 +2,13 @@ import type { EntitlementSnapshot, PlanId } from '../../common/types';
 
 const PLAN_IDS: PlanId[] = ['free', 'hobby', 'creator', 'label'];
 
+function isGenericUpstreamMessage(message: string): boolean {
+  const normalized = message.trim().toLowerCase();
+  return normalized === 'upstream unavailable'
+    || normalized === 'internal server error'
+    || normalized === 'ai unavailable';
+}
+
 export function userFacingControlMessage(status: number, serverMessage?: string): string {
   if ((status === 402 || status === 403) && serverMessage && serverMessage.trim().length > 0) {
     return serverMessage.trim();
@@ -17,6 +24,10 @@ export function userFacingControlMessage(status: number, serverMessage?: string)
       return 'This generation is already being processed.';
     default:
       if (status >= 500) {
+        const detail = serverMessage?.trim() ?? '';
+        if (detail.length > 0 && detail.length <= 180 && !isGenericUpstreamMessage(detail)) {
+          return detail;
+        }
         return 'Melodex is temporarily unavailable. Try again in a moment.';
       }
       return 'Unable to complete that request.';
