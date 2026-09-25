@@ -83,6 +83,11 @@ describe('routeUserCommand classification', () => {
     { prompt: 'make it faster', project: filled, expectedKind: 'nudge_bpm' },
     { prompt: 'slow down', project: filled, expectedKind: 'nudge_bpm' },
     { prompt: 'make the chorus more intense', project: filled, expectedKind: 'boost_chorus_energy' },
+    {
+      prompt: 'A fun energetic Bollywood song with Hindi lyrics. Male and female vocals join in the chorus. Joyful and high-energy.',
+      project: minimalProject(),
+      expectedKind: 'delegate_llm'
+    },
     { prompt: 'mute the drums', project: filled, expectedKind: 'mute_track' },
     { prompt: 'solo the drums', project: filled, expectedKind: 'solo_track' },
     { prompt: 'remove the guitar track', project: filled, expectedKind: 'remove_track' },
