@@ -1885,10 +1885,7 @@ async function executePrompt(
 
     const runStudioWork = async () => {
     const generationMode = useAppStore.getState().generationMode;
-    if (
-      route.kind === 'delegate_llm' &&
-      shouldUseLyriaGeneration(prompt, generationMode)
-    ) {
+    if (shouldUseLyriaGeneration(prompt, generationMode)) {
       await commitSelectedLyriaGeneration({
         prompt,
         snapshot,
