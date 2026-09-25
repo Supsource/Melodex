@@ -171,9 +171,11 @@ export async function failGenerationJob(
 
 export async function generateLyriaInstrumentAudio(input: {
   prompt: string;
+  generationMode?: string;
 }): Promise<ControlRequestResult<{ mimeType: string; audioBase64: string; taskId?: string }>> {
   return controlSend('POST', '/v1/ai/instruments/generate', {
-    prompt: input.prompt
+    prompt: input.prompt,
+    ...(input.generationMode ? { generationMode: input.generationMode } : {})
   });
 }
 
@@ -187,6 +189,7 @@ export async function transcribeInstrumentAudio(input: {
   beatsPerBar?: number;
   instrumentHint: string;
   allParts?: boolean;
+  performanceTiming?: boolean;
 }): Promise<ControlRequestResult<{
   notes: Array<{ pitch: number; start: number; end: number; velocity: number }>;
   parts?: Array<{
@@ -208,6 +211,7 @@ export async function transcribeInstrumentAudio(input: {
     bpm: input.bpm,
     instrumentHint: input.instrumentHint,
     ...(input.allParts ? { allParts: true } : {}),
+    ...(input.performanceTiming ? { performanceTiming: true } : {}),
     ...(typeof input.beatsPerBar === 'number' ? { beatsPerBar: input.beatsPerBar } : {})
   });
 }
