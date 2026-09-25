@@ -20,6 +20,7 @@ import type {
 import type { AudioToMidiProvider } from './audioToMidiProvider';
 import { extensionForMime, projectAudioDir, uniquePath, writeWavCopy } from './audioFiles';
 import { generateLyriaInstrumentAudio } from './controlPlaneClient';
+import { separateGeneratedSong } from './separateGeneratedSong';
 
 export type InstrumentGenerationProgressListener = (event: InstrumentGenerationProgress) => void;
 
@@ -39,17 +40,35 @@ export class InstrumentGenerationService {
     const playbackDurationSec = request.useSourceDuration
       ? 0
       : exactBarsDurationSec(request.bars, request.bpm, beatsPerBar);
+    if (request.generationMode === 'stems') {
+      console.info('[STEMS] Starting generation');
+      console.info('[STEMS] generationMode = stems');
+      console.info('[STEMS] Calling Lyria');
+    }
     this.emit('preparing_prompt', 'Preparing prompt');
 
     const isolatedPrompt = request.isolatedPrompt.trim() || request.prompt;
-    this.emit('generating_audio', 'Generating audio');
+    this.emit(
+      'generating_audio',
+      request.generationMode === 'stems' ? 'Generating song...' : 'Generating audio'
+    );
     const generated = await generateLyriaInstrumentAudio({
       prompt: isolatedPrompt,
       ...(request.generationMode ? { generationMode: request.generationMode } : {})
     });
     if (!generated.ok) {
-      console.error('[instrument-generation] failed', { stage: 'audio', reason: generated.message });
+      console.error('[instrument-generation] failed', {
+        stage: 'audio',
+        status: generated.status,
+        reason: generated.message
+      });
+      if (request.generationMode === 'stems') {
+        console.error('[STEMS] Lyria request failed:', generated.status, generated.message);
+      }
       throw new Error(generated.message);
+    }
+    if (request.generationMode === 'stems') {
+      console.info('[STEMS] Lyria completed');
     }
     const audioBase64 = generated.data.audioBase64;
     if (typeof audioBase64 !== 'string' || audioBase64.length === 0) {
@@ -100,6 +119,34 @@ export class InstrumentGenerationService {
       originalDurationSec: measured
     };
     if (audioOnly) {
+      if (request.generationMode === 'stems') {
+        console.info('[STEMS] WAV path =', originalPath);
+        console.info('[STEMS] Starting Demucs');
+        console.info('[STEMS] Demucs model = htdemucs_6s');
+        this.emit('separating_stems', 'Separating stems...');
+        const separated = await separateGeneratedSong({
+          sourceWavPath: originalPath,
+          outputDir: dir,
+          filePrefix: `lyria-stems-${(request.generationGroupId || 'song').slice(0, 8)}`,
+          onProgress: () => this.emit('separating_stems', 'Separating stems...')
+        });
+        const durationSec = separated.durationSec;
+        this.emit('creating_track', 'Adding stems to timeline...');
+        return {
+          audio: {
+            ...audioMeta,
+            durationSec,
+            originalDurationSec: measured
+          },
+          notes: [],
+          midiFailed: false,
+          generationGroupId: request.generationGroupId || randomUUID(),
+          alignedDurationSec: durationSec,
+          arrangementBars: barsCoveringDuration(durationSec, request.bpm, beatsPerBar),
+          generationMode: 'stems',
+          stems: separated.stems
+        };
+      }
       const arrangementBars = request.useSourceDuration || request.requestedDurationSec != null
         ? barsCoveringDuration(requestedMusicalSec, request.bpm, beatsPerBar)
         : request.bars;
