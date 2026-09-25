@@ -150,6 +150,10 @@
       "target": [
         "AppImage"
       ]
+    },
+    "publish": {
+      "provider": "generic",
+      "url": "https://melodex-content.s3.eu-north-1.amazonaws.com/desktop/updates"
     }
   },
   "dependencies": {
@@ -165,6 +169,7 @@
     "clsx": "2.1.1",
     "dotenv": "^17.4.2",
     "electron-store": "^10.1.0",
+    "electron-updater": "^6.8.9",
     "ffmpeg-static": "^5.3.0",
     "jszip": "^3.10.1",
     "keytar": "^7.9.0",
