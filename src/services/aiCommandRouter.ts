@@ -231,7 +231,11 @@ export function routeUserCommand(text: string, project: MusicProject | null): Ro
     return { kind: 'nudge_bpm', delta: -8 };
   }
 
-  if (/\bchorus\b/.test(t) && /\b(intense|energy|louder|punch|harder|more\s+power)\b/.test(t)) {
+  if (
+    t.length <= 80 &&
+    /\bchorus\b/.test(t) &&
+    /\b(intense|energy|louder|punch|harder|more\s+power)\b/.test(t)
+  ) {
     return { kind: 'boost_chorus_energy', factor: 1.15 };
   }
 
