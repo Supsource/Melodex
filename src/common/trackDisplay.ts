@@ -1,3 +1,4 @@
+import { normalizeInstrumentQuery } from '../audio/instruments/instrumentAliases';
 import type { TrackType } from './types';
 
 const DEFAULT_TRACK_DISPLAY_NAMES: Record<TrackType, string> = {
@@ -45,4 +46,30 @@ export function defaultTrackDisplayName(type: TrackType): string {
 
 export function isKnownTrackType(value: string | undefined): value is TrackType {
   return typeof value === 'string' && Object.prototype.hasOwnProperty.call(DEFAULT_TRACK_DISPLAY_NAMES, value);
+}
+
+const NON_INSTRUMENT_TRACK_TYPES = new Set<TrackType>(['other', 'audio']);
+
+/**
+ * Exact label → track type, using the existing display names.
+ * "Sitar" and "sitar" match. Generic labels ("string", "Track") do not.
+ * More than one match is treated as ambiguous.
+ */
+export function trackTypeFromLabel(label: string | undefined): TrackType | undefined {
+  const trimmed = label?.trim();
+  if (!trimmed) {
+    return undefined;
+  }
+  const normalized = normalizeInstrumentQuery(trimmed);
+  if (!normalized || normalized === 'string') {
+    return undefined;
+  }
+  const matches = (Object.keys(DEFAULT_TRACK_DISPLAY_NAMES) as TrackType[]).filter((type) => {
+    if (NON_INSTRUMENT_TRACK_TYPES.has(type)) {
+      return false;
+    }
+    return normalizeInstrumentQuery(type) === normalized
+      || normalizeInstrumentQuery(DEFAULT_TRACK_DISPLAY_NAMES[type]) === normalized;
+  });
+  return matches.length === 1 ? matches[0] : undefined;
 }
