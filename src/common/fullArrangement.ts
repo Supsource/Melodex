@@ -294,12 +294,128 @@ export function arrangementPartToMidi(input: {
     timedNotesToTranscriptionNotes(input.notes),
     input.bpm,
     durationSec,
-    { monophonic: mapped.monophonic, pitchPick: mapped.pitchPick, bars: input.bars }
+    { bars: input.bars }
   );
   if (notes.length === 0) {
     return null;
   }
   return { mapped, notes };
+}
+
+export interface ArrangementFidelityInstrument {
+  instrument: string;
+  rawMireloNotes: number;
+  stitchedNotes: number;
+  midiNotes: number;
+  removedDuringStitch: number;
+  removedDuringConversion: number;
+  velocityMin: number | null;
+  velocityMean: number | null;
+  velocityMax: number | null;
+}
+
+export interface ArrangementFidelityReport {
+  timingRequested: 'performance';
+  timingApplied: string;
+  removedDuringStitch: number;
+  removedDuringConversion: number;
+  instruments: ArrangementFidelityInstrument[];
+}
+
+function velocitySummary(values: readonly number[]): {
+  velocityMin: number | null;
+  velocityMean: number | null;
+  velocityMax: number | null;
+} {
+  if (values.length === 0) {
+    return { velocityMin: null, velocityMean: null, velocityMax: null };
+  }
+  let min = values[0]!;
+  let max = values[0]!;
+  let sum = 0;
+  for (const value of values) {
+    min = Math.min(min, value);
+    max = Math.max(max, value);
+    sum += value;
+  }
+  return {
+    velocityMin: min,
+    velocityMean: Math.round((sum / values.length) * 10) / 10,
+    velocityMax: max
+  };
+}
+
+export function buildArrangementMidi(input: {
+  parts: ReadonlyArray<{ instrument: string; notes: TimedTranscriptionNote[] }>;
+  bpm: number;
+  bars: number;
+  timingApplied?: string;
+  stitch?: {
+    removedDuringStitch: number;
+    instruments: ReadonlyArray<{ instrument: string; rawNotes: number; stitchedNotes: number }>;
+  };
+}): {
+  parts: Array<{
+    detectedInstrument: string;
+    trackType: TrackType;
+    instrumentId: InstrumentId;
+    displayName: string;
+    notes: MidiNoteEvent[];
+  }>;
+  fidelity: ArrangementFidelityReport;
+} {
+  const stitchByInstrument = new Map(
+    (input.stitch?.instruments ?? []).map((instrument) => [instrument.instrument, instrument])
+  );
+  const playable: Array<{
+    detectedInstrument: string;
+    trackType: TrackType;
+    instrumentId: InstrumentId;
+    displayName: string;
+    notes: MidiNoteEvent[];
+  }> = [];
+  const instruments: ArrangementFidelityInstrument[] = [];
+  for (const part of input.parts) {
+    const stitch = stitchByInstrument.get(part.instrument);
+    const rawMireloNotes = stitch?.rawNotes ?? part.notes.length;
+    const stitchedNotes = stitch?.stitchedNotes ?? part.notes.length;
+    const converted = arrangementPartToMidi({
+      detectedInstrument: part.instrument,
+      notes: part.notes,
+      bpm: input.bpm,
+      bars: input.bars
+    });
+    const midiNotes = converted?.notes.length ?? 0;
+    instruments.push({
+      instrument: converted?.mapped.displayName ?? part.instrument,
+      rawMireloNotes,
+      stitchedNotes,
+      midiNotes,
+      removedDuringStitch: rawMireloNotes - stitchedNotes,
+      removedDuringConversion: stitchedNotes - midiNotes,
+      ...velocitySummary(converted?.notes.map((note) => note.velocity) ?? [])
+    });
+    if (converted) {
+      playable.push({
+        detectedInstrument: converted.mapped.detectedInstrument,
+        trackType: converted.mapped.trackType,
+        instrumentId: converted.mapped.instrumentId,
+        displayName: converted.mapped.displayName,
+        notes: converted.notes
+      });
+    }
+  }
+  return {
+    parts: playable,
+    fidelity: {
+      timingRequested: 'performance',
+      timingApplied: input.timingApplied?.trim() || 'unreported',
+      removedDuringStitch: input.stitch?.removedDuringStitch
+        ?? instruments.reduce((sum, instrument) => sum + instrument.removedDuringStitch, 0),
+      removedDuringConversion: instruments.reduce((sum, instrument) => sum + instrument.removedDuringConversion, 0),
+      instruments
+    }
+  };
 }
 
 export function toFullArrangementRequest(
