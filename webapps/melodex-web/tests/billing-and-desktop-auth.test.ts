@@ -27,10 +27,10 @@ describe("plan ids", () => {
   });
 
   it("matches the product catalog", () => {
-    expect(PLAN_CATALOG.free).toMatchObject({ generationLimit: 10, editLimit: 30, maxTracks: 8, priceUsd: 0 });
-    expect(PLAN_CATALOG.hobby).toMatchObject({ generationLimit: 50, editLimit: 100, maxTracks: 15, priceUsd: 15 });
-    expect(PLAN_CATALOG.creator).toMatchObject({ generationLimit: 200, editLimit: 500, maxTracks: null, priceUsd: 35 });
-    expect(PLAN_CATALOG.label).toMatchObject({ generationLimit: 800, editLimit: 1500, maxTracks: null, priceUsd: 80 });
+    expect(PLAN_CATALOG.free).toMatchObject({ generationLimit: 2, midiGenerationLimit: 5, editLimit: 15, maxTracks: 8, priceUsd: 0 });
+    expect(PLAN_CATALOG.hobby).toMatchObject({ generationLimit: 50, midiGenerationLimit: 100, editLimit: 500, maxTracks: 16, priceUsd: 20 });
+    expect(PLAN_CATALOG.creator).toMatchObject({ generationLimit: 120, midiGenerationLimit: 300, editLimit: 1500, maxTracks: 32, priceUsd: 45 });
+    expect(PLAN_CATALOG.producer).toMatchObject({ generationLimit: 250, midiGenerationLimit: 750, editLimit: 4000, maxTracks: 64, priceUsd: 100 });
   });
 });
 
@@ -98,8 +98,9 @@ describe("entitlement derivation", () => {
     expect(snap.planId).toBe("hobby");
     expect(snap.status).toBe("active");
     expect(snap.generationLimit).toBe(50);
-    expect(snap.editLimit).toBe(100);
-    expect(snap.maxTracks).toBe(15);
+    expect(snap.midiGenerationLimit).toBe(100);
+    expect(snap.editLimit).toBe(500);
+    expect(snap.maxTracks).toBe(16);
   });
 
   it("keeps entitlement while canceling within period", () => {
@@ -119,7 +120,7 @@ describe("entitlement derivation", () => {
   it("drops entitlement after period end", () => {
     const snap = deriveEntitlementSnapshot(
       {
-        planId: "label",
+        planId: "producer",
         dodoStatus: "cancelled",
         cancelAtNextBillingDate: true,
         currentPeriodEnd: past,
