@@ -38,6 +38,7 @@ export async function runCopilotRound(options: {
   onStream: (chunk: CopilotStreamChunk) => void;
   provider?: AiPlannerProvider;
   model?: string | null;
+  signal?: AbortSignal;
 }): Promise<{
   stopReason: string | null;
   assistantText: string;
@@ -64,6 +65,7 @@ export async function runCopilotRound(options: {
     provider,
     model,
     maxTokens: COPILOT_MAX_TOKENS,
+    ...(options.signal ? { signal: options.signal } : {}),
     tools: toOpenAiTools(
       DAW_TOOLS.map((tool) => ({
         name: tool.name,
