@@ -21,11 +21,15 @@ export type EntitlementSnapshot = {
   creditsAvailable?: number;
   creditsReserved?: number;
   generationLimit?: number;
+  midiGenerationLimit?: number;
   editLimit?: number;
   maxTracks?: number | null;
   generationsUsed?: number;
   generationsRemaining?: number;
   generationsReserved?: number;
+  midiGenerationsUsed?: number;
+  midiGenerationsRemaining?: number;
+  midiGenerationsReserved?: number;
   editsUsed?: number;
   editsRemaining?: number;
   editsReserved?: number;
@@ -38,6 +42,7 @@ export const FREE_ENTITLEMENT: EntitlementSnapshot = {
   currentPeriodEnd: null,
   cancelAtPeriodEnd: false,
   generationLimit: PLAN_CATALOG.free.generationLimit,
+  midiGenerationLimit: PLAN_CATALOG.free.midiGenerationLimit,
   editLimit: PLAN_CATALOG.free.editLimit,
   maxTracks: PLAN_CATALOG.free.maxTracks,
 };
@@ -74,6 +79,7 @@ export function applyCatalogLimits(snapshot: EntitlementSnapshot): EntitlementSn
   return {
     ...snapshot,
     generationLimit: plan.generationLimit,
+    midiGenerationLimit: plan.midiGenerationLimit,
     editLimit: plan.editLimit,
     maxTracks: plan.maxTracks,
   };
