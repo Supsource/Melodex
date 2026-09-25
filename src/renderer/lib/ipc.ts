@@ -43,7 +43,7 @@ import type {
 } from '@common/midiContentPack';
 import { PROJECT_VERSION as PROJECT_VERSION_VALUE } from '@common/types';
 import { DEFAULT_USER_PREFERENCES } from '@common/userPreferences';
-import { normalizeProjectVersion, isLegacyProject } from '@lib/normalizeProjectVersion';
+import { isReadableProjectVersion, normalizeProjectVersion } from '@lib/normalizeProjectVersion';
 
 function createFallbackResult<T>(message: string, data: T): IpcResult<T> {
   return {
@@ -209,7 +209,7 @@ function validateProjectManifest(manifest: unknown): ProjectManifest {
 
   const candidate = manifest as Partial<ProjectManifest>;
 
-  if (candidate.version !== PROJECT_VERSION_VALUE && !isLegacyProject(candidate as MusicProject)) {
+  if (!isReadableProjectVersion(typeof candidate.version === 'string' ? candidate.version : undefined)) {
     throw new Error(`Unsupported project version "${String(candidate.version)}".`);
   }
 
