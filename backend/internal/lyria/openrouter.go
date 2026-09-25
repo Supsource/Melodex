@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -95,7 +96,24 @@ func NewOpenRouterLyriaProvider(baseURL, apiKey, model string, timeout time.Dura
 	}
 }
 
+const missingAudioAttempts = 3
+
 func (p *OpenRouterLyriaProvider) Generate(ctx context.Context, prompt string) (GenerateResult, error) {
+	var last error
+	for attempt := 1; attempt <= missingAudioAttempts; attempt++ {
+		if ctx.Err() != nil {
+			return GenerateResult{}, ctx.Err()
+		}
+		result, err := p.generate(ctx, prompt)
+		if err == nil || FailureReason(err).Kind != ErrKindMissingAudio {
+			return result, err
+		}
+		last = err
+	}
+	return GenerateResult{}, last
+}
+
+func (p *OpenRouterLyriaProvider) generate(ctx context.Context, prompt string) (GenerateResult, error) {
 	if p == nil || strings.TrimSpace(p.APIKey) == "" || p.BaseURL == "" {
 		return GenerateResult{}, providerError(ErrKindNotConfigured, "lyria is not configured")
 	}
@@ -153,6 +171,9 @@ func (p *OpenRouterLyriaProvider) Generate(ctx context.Context, prompt string) (
 
 	parts, err := collectAudioParts(raw, res.Header.Get("Content-Type"))
 	if err != nil {
+		if FailureReason(err).Kind == ErrKindMissingAudio {
+			return GenerateResult{}, providerError(ErrKindMissingAudio, missingAudioDetail(raw))
+		}
 		return GenerateResult{}, err
 	}
 	audio, err := p.materializeAudio(reqCtx, client, parts)
@@ -177,6 +198,61 @@ func collectAudioParts(raw []byte, contentType string) ([]string, error) {
 		return collectSSEAudio(trimmed)
 	}
 	return audioFromCompletion(trimmed)
+}
+
+func missingAudioDetail(raw []byte) string {
+	text := string(raw)
+	lines := 0
+	finish := ""
+	content := ""
+	for _, line := range strings.Split(text, "\n") {
+		line = strings.TrimSpace(line)
+		if !strings.HasPrefix(line, "data:") {
+			continue
+		}
+		lines++
+		data := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
+		if data == "" || data == "[DONE]" || len(data) > 4000 {
+			continue
+		}
+		var payload map[string]any
+		if json.Unmarshal([]byte(data), &payload) != nil {
+			continue
+		}
+		choices, _ := payload["choices"].([]any)
+		if len(choices) == 0 {
+			continue
+		}
+		choice, _ := choices[0].(map[string]any)
+		if reason, _ := choice["finish_reason"].(string); reason != "" {
+			finish = reason
+		}
+		delta, _ := choice["delta"].(map[string]any)
+		if piece, _ := delta["content"].(string); piece != "" && content == "" {
+			content = strings.TrimSpace(piece)
+		}
+	}
+	if len(content) > 80 {
+		content = content[:80]
+	}
+	detail := "stream completed without audio data"
+	if lines > 0 {
+		detail += "; events=" + strconv.Itoa(lines)
+	}
+	detail += "; bytes=" + strconv.Itoa(len(raw))
+	if strings.Contains(text, `"audio"`) {
+		detail += "; audio_field=present"
+	}
+	if finish != "" {
+		detail += "; finish=" + finish
+	}
+	if content != "" {
+		detail += "; content=" + content
+	}
+	if len(detail) > 180 {
+		detail = detail[:180]
+	}
+	return detail
 }
 
 func collectSSEAudio(raw []byte) ([]string, error) {
