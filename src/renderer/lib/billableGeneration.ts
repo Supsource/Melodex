@@ -5,10 +5,34 @@ import type { MusicProject } from '../../common/types';
 import { isGenerateInstrumentPrompt } from '../../common/generateInstrument';
 import { isGenerateInstrumentGroupPrompt } from '../../common/generateInstrumentGroup';
 import { isFullArrangementPrompt } from '../../common/fullArrangement';
-import { isClearProjectEdit, isNewLyriaGeneration } from '../../common/generationMode';
+import { isClearProjectEdit, isNewLyriaGeneration, type GenerationMode } from '../../common/generationMode';
 import { isExplicitNewSongGenerationPrompt } from '../../services/aiCommandRouter';
 
 export { isBillableAiRoute };
+
+/** Lyria/OpenRouter billing is only for the audio modes. MIDI stays on the machine. */
+export function generationJobProvider(prompt: string, generationMode?: GenerationMode): 'lyria' | 'local' {
+  if (generationMode === 'midi') {
+    return 'local';
+  }
+  if (!isClearProjectEdit(prompt) && (isNewLyriaGeneration(prompt) || isGenerateInstrumentPrompt(prompt) || isGenerateInstrumentGroupPrompt(prompt) || isFullArrangementPrompt(prompt))) {
+    return 'lyria';
+  }
+  return 'local';
+}
+
+/** MIDI generation does not contact the control API. Audio modes still reserve a server job. */
+export function shouldReserveServerGeneration(
+  routeKind: string,
+  trackCount: number,
+  prompt: string,
+  generationMode?: GenerationMode
+): boolean {
+  if (generationMode === 'midi') {
+    return false;
+  }
+  return shouldBillAiTurn(routeKind, trackCount, prompt);
+}
 
 /** Empty-project Copilot/metadata turns must not begin a generation job. */
 export function shouldBillAiTurn(routeKind: string, trackCount: number, prompt: string): boolean {
@@ -33,7 +57,12 @@ export class ReportedGenerationError extends Error {
  * No-ops outside Electron so local-first tests and browser fallback still run.
  */
 export async function withServerGenerationJob(
-  input: { prompt: string; project: MusicProject | null; idempotencyKey: string },
+  input: {
+    prompt: string;
+    project: MusicProject | null;
+    idempotencyKey: string;
+    generationMode?: GenerationMode;
+  },
   run: () => Promise<void>
 ): Promise<void> {
   if (!hasElectronBridge()) {
@@ -45,7 +74,7 @@ export async function withServerGenerationJob(
   const started = await api.controlPlane.beginGeneration({
     prompt: input.prompt,
     trackTypes: projectTrackTypes(input.project),
-    provider: (!isClearProjectEdit(input.prompt) && (isNewLyriaGeneration(input.prompt) || isGenerateInstrumentPrompt(input.prompt) || isGenerateInstrumentGroupPrompt(input.prompt) || isFullArrangementPrompt(input.prompt))) ? 'lyria' : 'local',
+    provider: generationJobProvider(input.prompt, input.generationMode),
     idempotencyKey: input.idempotencyKey
   });
   if (!started.ok) {
