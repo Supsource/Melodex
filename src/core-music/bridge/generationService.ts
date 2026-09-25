@@ -262,6 +262,7 @@ export interface GenerateSongParams {
   compositionMode?: import('../composer/types').CompositionMode;
   composerScore?: import('../composer/types').ComposerScore;
   composerSource?: import('../composer/types').ComposerSource;
+  signal?: AbortSignal;
 }
 
 export interface EditSongParams {
@@ -281,6 +282,7 @@ export interface RegenerateFromIntentParams {
   intent: SongIntent;
   targetTrackIds?: string[];
   targetSectionIds?: string[];
+  signal?: AbortSignal;
 }
 
 export function generateSongFromParams(params: GenerateSongParams) {
@@ -305,7 +307,7 @@ export function generateSongFromParams(params: GenerateSongParams) {
     console.log(`[Composer] COMPOSER_SOURCE=${intent.composerSource} mode=${intent.compositionMode ?? 'algorithmic'}`);
   }
 
-  const song = generateSongFromIntent(intent);
+  const song = generateSongFromIntent(intent, params.signal);
   const raw = genSongToMusicProject(song, `${params.genre} Song`);
   const withProduction = applyProductionAutomationToProject(raw as unknown as MusicProject, intent);
   const composerMeta = intent.compositionMode && intent.compositionMode !== 'algorithmic'
@@ -744,7 +746,7 @@ function isCopyOfReference(notes: GenNote[], ctx: ContextualGenerationInput): bo
  */
 export function regenerateFromIntent(params: RegenerateFromIntentParams) {
   const { intent, targetTrackIds, targetSectionIds } = params;
-  const fullSong = generateSongFromIntent(intent);
+  const fullSong = generateSongFromIntent(intent, params.signal);
   const fullProject = applyProductionAutomationToProject(
     genSongToMusicProject(fullSong, 'Edited Song') as unknown as MusicProject,
     intent
