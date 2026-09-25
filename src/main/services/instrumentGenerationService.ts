@@ -10,6 +10,7 @@ import {
   transcriptionNotesToMidiEvents
 } from '../../common/generateInstrument';
 import { generationOutput } from '../../common/generationMode';
+import { throwIfAborted } from '../../services/aiJob';
 import { barsCoveringDuration } from '../../common/transcriptionChunks';
 import type {
   GenerateInstrumentRequest,
@@ -30,7 +31,8 @@ export class InstrumentGenerationService {
     private readonly transcriber: AudioToMidiProvider
   ) {}
 
-  async generate(request: GenerateInstrumentRequest): Promise<GenerateInstrumentResult> {
+  async generate(request: GenerateInstrumentRequest, signal?: AbortSignal): Promise<GenerateInstrumentResult> {
+    throwIfAborted(signal);
     if (request.generationMode === 'midi') {
       throw new Error('MIDI mode uses native Melodex generation.');
     }
@@ -54,8 +56,10 @@ export class InstrumentGenerationService {
     );
     const generated = await generateLyriaInstrumentAudio({
       prompt: isolatedPrompt,
-      ...(request.generationMode ? { generationMode: request.generationMode } : {})
+      ...(request.generationMode ? { generationMode: request.generationMode } : {}),
+      ...(signal ? { signal } : {})
     });
+    throwIfAborted(signal);
     if (!generated.ok) {
       console.error('[instrument-generation] failed', {
         stage: 'audio',
@@ -124,6 +128,7 @@ export class InstrumentGenerationService {
         console.info('[STEMS] Starting Demucs');
         console.info('[STEMS] Demucs model = htdemucs_6s');
         this.emit('separating_stems', 'Separating stems...');
+        throwIfAborted(signal);
         const separated = await separateGeneratedSong({
           sourceWavPath: originalPath,
           outputDir: dir,
