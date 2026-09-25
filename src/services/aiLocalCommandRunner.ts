@@ -10,6 +10,7 @@ import { registryInstrumentIdForGmProgram } from '../composition/instrumentSelec
 import type { RoutedAiCommand } from './aiCommandRouter';
 import { resolveGmProgramFromInstrumentName } from './aiCommandRouter';
 import { executeAIPlan } from './aiPlan';
+import type { ApplyActionsOptions } from './projectComposer';
 import { inferSectionTypeFromPrompt } from '../music-ops/scope';
 import { generateProjectMidi } from './midiGenerator';
 
@@ -94,10 +95,15 @@ function loopHalfOpenForSection(
   };
 }
 
+function withLocalSignal(options: ApplyActionsOptions, signal?: AbortSignal): ApplyActionsOptions {
+  return signal ? { ...options, signal } : options;
+}
+
 export async function runLocalAiCommand(
   cmd: RoutedAiCommand,
   project: MusicProject,
-  userPrompt: string
+  userPrompt: string,
+  signal?: AbortSignal
 ): Promise<LocalCommandRunResult> {
   let next = clone(project);
   let assistantSummary = '';
@@ -116,7 +122,7 @@ export async function runLocalAiCommand(
       const exec = executeAIPlan(
         next,
         [{ type: 'change_tempo', parameters: { bpm: cmd.bpm }, reasoning: 'User tempo change' }],
-        { historyLabel: `BPM ${cmd.bpm}`, userPrompt }
+        withLocalSignal({ historyLabel: `BPM ${cmd.bpm}`, userPrompt }, signal)
       );
       next = exec.project;
       assistantSummary = `Set tempo to **${cmd.bpm} BPM** (was ${before}). Clips were regenerated where required.`;
@@ -128,7 +134,7 @@ export async function runLocalAiCommand(
       const exec = executeAIPlan(
         next,
         [{ type: 'change_tempo', parameters: { bpm: target }, reasoning: 'User nudge tempo' }],
-        { historyLabel: `BPM ${target}`, userPrompt }
+        withLocalSignal({ historyLabel: `BPM ${target}`, userPrompt }, signal)
       );
       next = exec.project;
       assistantSummary = `Adjusted tempo to **${target} BPM**.`;
@@ -292,7 +298,7 @@ export async function runLocalAiCommand(
             reasoning: 'User requested new instrument'
           }
         ],
-        { historyLabel: `Add ${cmd.instrumentName}`, userPrompt }
+        withLocalSignal({ historyLabel: `Add ${cmd.instrumentName}`, userPrompt }, signal)
       );
       next = exec.project;
 
