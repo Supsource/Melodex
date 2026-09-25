@@ -22,9 +22,10 @@ func periodOpen(end *time.Time, now time.Time) bool {
 
 // Derive matches webapps/melodex-web/lib/billing/entitlements.ts.
 func Derive(input *Input, now time.Time) domain.Entitlement {
-	if input == nil || input.PlanID == "" || input.PlanID == domain.PlanFree {
+	if input == nil || input.PlanID == "" || domain.CanonicalPlanID(input.PlanID) == domain.PlanFree {
 		return domain.FreeEntitlement()
 	}
+	planID := domain.CanonicalPlanID(input.PlanID)
 
 	if input.DodoStatus == domain.DodoOnHold || input.DodoStatus == domain.DodoPaused || input.DodoStatus == domain.DodoFailed {
 		return domain.Entitlement{
@@ -54,7 +55,7 @@ func Derive(input *Input, now time.Time) domain.Entitlement {
 	if input.DodoStatus == domain.DodoCancelled {
 		if within {
 			return domain.Entitlement{
-				PlanID:            input.PlanID,
+				PlanID:            planID,
 				Entitled:          true,
 				Status:            domain.StatusCanceling,
 				CurrentPeriodEnd:  input.CurrentPeriodEnd,
@@ -82,7 +83,7 @@ func Derive(input *Input, now time.Time) domain.Entitlement {
 		}
 		if input.CancelAtNextBillingDate {
 			return domain.Entitlement{
-				PlanID:            input.PlanID,
+				PlanID:            planID,
 				Entitled:          true,
 				Status:            domain.StatusCanceling,
 				CurrentPeriodEnd:  input.CurrentPeriodEnd,
@@ -90,7 +91,7 @@ func Derive(input *Input, now time.Time) domain.Entitlement {
 			}
 		}
 		return domain.Entitlement{
-			PlanID:           input.PlanID,
+			PlanID:           planID,
 			Entitled:         true,
 			Status:           domain.StatusActive,
 			CurrentPeriodEnd: input.CurrentPeriodEnd,

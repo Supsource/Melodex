@@ -42,20 +42,24 @@ func rfc3339(t *time.Time) *string {
 }
 
 type entitlementJSON struct {
-	PlanID               domain.PlanID        `json:"planId"`
-	Entitled             bool                 `json:"entitled"`
-	Status               domain.BillingStatus `json:"status"`
-	CurrentPeriodEnd     *string              `json:"currentPeriodEnd"`
-	CancelAtPeriodEnd    bool                 `json:"cancelAtPeriodEnd"`
-	GenerationLimit      int                  `json:"generationLimit"`
-	EditLimit            int                  `json:"editLimit"`
-	MaxTracks            *int                 `json:"maxTracks"`
-	GenerationsUsed      int64                `json:"generationsUsed"`
-	GenerationsRemaining int64                `json:"generationsRemaining"`
-	GenerationsReserved  int64                `json:"generationsReserved"`
-	EditsUsed            int64                `json:"editsUsed"`
-	EditsRemaining       int64                `json:"editsRemaining"`
-	EditsReserved        int64                `json:"editsReserved"`
+	PlanID                   domain.PlanID        `json:"planId"`
+	Entitled                 bool                 `json:"entitled"`
+	Status                   domain.BillingStatus `json:"status"`
+	CurrentPeriodEnd         *string              `json:"currentPeriodEnd"`
+	CancelAtPeriodEnd        bool                 `json:"cancelAtPeriodEnd"`
+	GenerationLimit          int                  `json:"generationLimit"`
+	MidiGenerationLimit      int                  `json:"midiGenerationLimit"`
+	EditLimit                int                  `json:"editLimit"`
+	MaxTracks                *int                 `json:"maxTracks"`
+	GenerationsUsed          int64                `json:"generationsUsed"`
+	GenerationsRemaining     int64                `json:"generationsRemaining"`
+	GenerationsReserved      int64                `json:"generationsReserved"`
+	MidiGenerationsUsed      int64                `json:"midiGenerationsUsed"`
+	MidiGenerationsRemaining int64                `json:"midiGenerationsRemaining"`
+	MidiGenerationsReserved  int64                `json:"midiGenerationsReserved"`
+	EditsUsed                int64                `json:"editsUsed"`
+	EditsRemaining           int64                `json:"editsRemaining"`
+	EditsReserved            int64                `json:"editsReserved"`
 }
 
 func (s *Server) handleEntitlements(w http.ResponseWriter, r *http.Request) {
@@ -73,20 +77,24 @@ func (s *Server) handleEntitlements(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, r, http.StatusOK, entitlementJSON{
-		PlanID:               ent.PlanID,
-		Entitled:             ent.Entitled,
-		Status:               ent.Status,
-		CurrentPeriodEnd:     rfc3339(ent.CurrentPeriodEnd),
-		CancelAtPeriodEnd:    ent.CancelAtPeriodEnd,
-		GenerationLimit:      ent.GenerationLimit,
-		EditLimit:            ent.EditLimit,
-		MaxTracks:            ent.MaxTracks,
-		GenerationsUsed:      ent.GenerationsUsed,
-		GenerationsRemaining: ent.GenerationsRemaining,
-		GenerationsReserved:  ent.GenerationsReserved,
-		EditsUsed:            ent.EditsUsed,
-		EditsRemaining:       ent.EditsRemaining,
-		EditsReserved:        ent.EditsReserved,
+		PlanID:                   ent.PlanID,
+		Entitled:                 ent.Entitled,
+		Status:                   ent.Status,
+		CurrentPeriodEnd:         rfc3339(ent.CurrentPeriodEnd),
+		CancelAtPeriodEnd:        ent.CancelAtPeriodEnd,
+		GenerationLimit:          ent.GenerationLimit,
+		MidiGenerationLimit:      ent.MidiGenerationLimit,
+		EditLimit:                ent.EditLimit,
+		MaxTracks:                ent.MaxTracks,
+		GenerationsUsed:          ent.GenerationsUsed,
+		GenerationsRemaining:     ent.GenerationsRemaining,
+		GenerationsReserved:      ent.GenerationsReserved,
+		MidiGenerationsUsed:      ent.MidiGenerationsUsed,
+		MidiGenerationsRemaining: ent.MidiGenerationsRemaining,
+		MidiGenerationsReserved:  ent.MidiGenerationsReserved,
+		EditsUsed:                ent.EditsUsed,
+		EditsRemaining:           ent.EditsRemaining,
+		EditsReserved:            ent.EditsReserved,
 	})
 }
 
@@ -281,14 +289,15 @@ func (s *Server) handleCreateGeneration(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	var body struct {
-		Kind       string   `json:"kind"`
-		Provider   string   `json:"provider"`
-		RequestHash string  `json:"requestHash"`
-		ProjectID  string   `json:"projectId"`
-		Prompt     string   `json:"prompt"`
-		TrackTypes []string `json:"trackTypes"`
-		Meter      string   `json:"meter"`
-		Type       string   `json:"type"`
+		Kind           string   `json:"kind"`
+		Provider       string   `json:"provider"`
+		RequestHash    string   `json:"requestHash"`
+		ProjectID      string   `json:"projectId"`
+		Prompt         string   `json:"prompt"`
+		TrackTypes     []string `json:"trackTypes"`
+		Meter          string   `json:"meter"`
+		Type           string   `json:"type"`
+		GenerationMode string   `json:"generationMode"`
 	}
 	_ = json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&body)
 	var projectID *uuid.UUID
@@ -309,6 +318,7 @@ func (s *Server) handleCreateGeneration(w http.ResponseWriter, r *http.Request) 
 		IdempotencyKey: r.Header.Get("Idempotency-Key"),
 		Prompt:         body.Prompt,
 		TrackTypes:     body.TrackTypes,
+		GenerationMode: body.GenerationMode,
 	})
 	if err != nil {
 		s.writeDomainError(w, r, err)
@@ -498,12 +508,35 @@ func (s *Server) writeDomainError(w http.ResponseWriter, r *http.Request, err er
 		writeError(w, r, http.StatusForbidden, "Forbidden")
 	case usage.IsInsufficient(err):
 		meter, _ := usage.MeterOf(err)
-		msg := "You've used this month's AI generations. The studio stays fully usable — upgrade for more AI."
-		if meter == usage.MeterEdit {
-			msg = "You've used this month's AI edits. The studio stays fully usable — upgrade for more AI."
+		var meterErr usage.MeterError
+		limit := 0
+		plan := domain.PlanFree
+		if errors.As(err, &meterErr) {
+			limit = meterErr.Limit
+			if meterErr.PlanID != "" {
+				plan = meterErr.PlanID
+			}
 		}
+		userID := ""
+		if user, ok := UserFromContext(r.Context()); ok {
+			userID = user.ID
+		}
+		used := int64(limit) - meterErr.Available
+		if used < 0 {
+			used = 0
+		}
+		s.log.Info("allowance_rejected",
+			"user_id", userID,
+			"plan", string(plan),
+			"meter", string(meter),
+			"used", used,
+			"limit", limit,
+			"available", meterErr.Available,
+			"reserved", meterErr.Reserved,
+			"request_id", RequestIDFromContext(r.Context()),
+		)
 		writeJSON(w, r, http.StatusPaymentRequired, map[string]string{
-			"error":     msg,
+			"error":     usage.AllowanceMessage(meter, limit, plan),
 			"requestId": RequestIDFromContext(r.Context()),
 			"meter":     string(meter),
 		})

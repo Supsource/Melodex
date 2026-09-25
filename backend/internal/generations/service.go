@@ -51,6 +51,7 @@ type CreateInput struct {
 	IdempotencyKey string
 	Prompt         string
 	TrackTypes     []string
+	GenerationMode string
 }
 
 type CreateResult struct {
@@ -81,7 +82,7 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (CreateResult, err
 		return CreateResult{}, err
 	}
 
-	classified := usage.Classify(in.Prompt, usage.ProjectContext{TrackTypes: in.TrackTypes})
+	classified := usage.ResolveBilling(in.Prompt, in.GenerationMode, usage.ProjectContext{TrackTypes: in.TrackTypes})
 	meter := classified.Meter
 	op := classified.Operation
 	if in.Kind == "" {
@@ -173,10 +174,14 @@ func (s *Service) Get(ctx context.Context, userID, id uuid.UUID) (store.Generati
 }
 
 func jobMeter(job store.GenerationJob) usage.Meter {
-	if job.Meter == string(usage.MeterEdit) {
+	switch usage.Meter(job.Meter) {
+	case usage.MeterEdit:
 		return usage.MeterEdit
+	case usage.MeterMidi:
+		return usage.MeterMidi
+	default:
+		return usage.MeterSong
 	}
-	return usage.MeterGeneration
 }
 
 func (s *Service) Complete(ctx context.Context, userID, id uuid.UUID) error {

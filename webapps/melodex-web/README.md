@@ -11,7 +11,7 @@ Marketing site for **Melodex Studio** — an AI-native composition environment f
 | Route | Description |
 |-------|-------------|
 | `/` | Landing page with animated hero and site footer |
-| `/pricing` | Hobby, Creator, and Label plans with monthly/annual billing toggle |
+| `/pricing` | Free, Hobby, Creator, and Producer plans |
 | `/download` | Platform downloads for macOS and Windows |
 | `/login` | Sign in / sign up with Google OAuth or email |
 | `/app` | Authenticated dashboard (requires login) |
@@ -143,13 +143,14 @@ Use `lib/design-tokens.ts` when you need token values in JavaScript (e.g. Framer
 
 ## Pricing Tiers
 
-| Plan | Monthly | Annual (20% off) |
-|------|---------|------------------|
-| Hobby | $15 | $12 |
-| Creator | $35 | $28 |
-| Label | $80 | $64 |
+| Plan | Monthly |
+|------|---------|
+| Free | $0 |
+| Hobby | $20 |
+| Creator | $45 |
+| Producer | $100 |
 
-Tier data lives in `components/ui/pricing-section.tsx`.
+Allowances live in `lib/billing/plans.ts`. The pricing page reads that catalog.
 
 ## Hero Video Assets
 

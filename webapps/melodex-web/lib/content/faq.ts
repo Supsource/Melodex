@@ -7,7 +7,7 @@ export const pricingFaqItems: FaqItem[] = [
   {
     question: "What counts as an AI generation vs an AI edit?",
     answer:
-      "A generation starts something new: a song, a missing part, or a new pattern for a section. An edit changes what you already have. Each prompt you send uses one unit on one meter. The two meters are independent.",
+      "AI song generation creates audio. MIDI generation writes MIDI. An AI MIDI edit changes a project you already have. Each successful request uses one unit on one meter. The three meters are independent. Stem exports from one song still count as one AI song generation.",
   },
   {
     question: "Can I use music made on Free or Hobby commercially?",
@@ -17,27 +17,27 @@ export const pricingFaqItems: FaqItem[] = [
   {
     question: "What happens if I hit my monthly limit?",
     answer:
-      "The studio stays fully usable. If one meter is empty, the other still works. New usage on the empty meter waits until the next UTC month on Free, or the next paid period, unless you upgrade.",
+      "The studio stays fully usable. If one allowance is empty, the others still work. Usage resets at the start of the next billing period, or the next month on Free, unless you upgrade.",
   },
   {
     question: "Can I switch plans or cancel anytime?",
     answer:
-      "Yes. Upgrade now and you immediately get the paid period and that plan’s full generation and edit limits. If you cancel, paid meters stay until the period ends, then you return to Free (10 generations and 30 edits per UTC month). Projects and exports stay.",
+      "Yes. Upgrade now and you immediately get the paid period and that plan’s allowances. If you cancel, paid access stays until the period ends, then you return to Free (2 AI song generations, 5 MIDI generations, and 15 AI MIDI edits per month). Projects and exports stay.",
   },
   {
     question: "Will I lose projects if I downgrade from Creator to Hobby?",
     answer:
-      "Nothing gets deleted. Your projects stay. On Hobby the 15-tracks-per-project limit applies to adding tracks, but bigger projects still open, play, and export.",
+      "Nothing gets deleted. Your projects stay. On Hobby the 16-track limit applies when you add a track, but bigger projects still open, play, and export.",
   },
   {
     question: "What's in the full instrument & sample library?",
     answer:
-      "Hobby starts you with 500+ instruments, 500+ MIDI clips, 250+ audio samples, and 100+ templates. Creator and Label open the whole thing, everything we ship now plus whatever we add later.",
+      "Hobby starts you with 500+ instruments, 500+ MIDI clips, 250+ audio samples, and 100+ templates. Creator and Producer open the whole thing, everything we ship now plus whatever we add later.",
   },
   {
     question: "Do I need Melodex Studio to keep my exports?",
     answer:
-      "No. WAV, MIDI, and stems on Creator and Label are normal files you own for good. Open them in any DAW, share them, back them up. Your Melodex project stays editable whenever you return.",
+      "No. WAV, MIDI, and stems on Creator and Producer are normal files you own for good. Open them in any DAW, share them, back them up. Your Melodex project stays editable whenever you return.",
   },
 ];
 
@@ -60,7 +60,7 @@ export const homeFaqItems: FaqItem[] = [
   {
     question: "Can I use Melodex with my DAW?",
     answer:
-      "Yes. Bounce MIDI, WAV, and stems on Creator and Label, then open them in Ableton, Logic, FL Studio, or anything else. Your Melodex session stays editable for next time.",
+      "Yes. Bounce MIDI, WAV, and stems on Creator and Producer, then open them in Ableton, Logic, FL Studio, or anything else. Your Melodex session stays editable for next time.",
   },
   {
     question: "Who owns the music I create?",
@@ -80,6 +80,6 @@ export const homeFaqItems: FaqItem[] = [
   {
     question: "How do I get started?",
     answer:
-      "Download the studio, start on Free, then move to Hobby, Creator, or Label when you want more AI. Write to us and we will help you pick.",
+      "Download the studio, start on Free, then move to Hobby, Creator, or Producer when you want more AI. Write to us and we will help you pick.",
   },
 ];

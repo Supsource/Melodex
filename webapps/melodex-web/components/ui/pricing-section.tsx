@@ -36,9 +36,9 @@ const TIER_COPY: Record<
     featured: true,
     extras: ["Stems export", "Priority generation", "Priority support"],
   },
-  label: {
+  producer: {
     blurb: "For professionals producing music regularly.",
-    cta: "Go Label",
+    cta: "Go Producer",
     href: "/login?next=/app/pricing",
     featured: false,
     extras: ["Advanced export & mastering", "Dedicated support", "Early access to new models"],
@@ -48,8 +48,9 @@ const TIER_COPY: Record<
 function tierFeatures(planId: PlanId): string[] {
   const plan = PLAN_CATALOG[planId];
   const features = [
-    `${plan.generationLimit.toLocaleString("en-US")} AI generations / month`,
-    `${plan.editLimit.toLocaleString("en-US")} AI edits / month`,
+    `${plan.generationLimit.toLocaleString("en-US")} AI song generations / month`,
+    `${plan.midiGenerationLimit.toLocaleString("en-US")} MIDI generations / month`,
+    `${plan.editLimit.toLocaleString("en-US")} AI MIDI edits / month`,
     formatTrackCap(plan.maxTracks),
     "Full DAW forever",
     "Unlimited projects",
@@ -67,7 +68,7 @@ export function PricingSection() {
       <PageHero
         kicker="Pricing"
         title="Full DAW. Free forever. Pay only for AI."
-        description="Melodex Studio is always yours. Generations and edits are separate monthly meters. Unused usage does not roll over."
+        description="Melodex Studio is always yours. AI song generations, MIDI generations, and AI MIDI edits are separate monthly allowances. Unused usage does not roll over."
         actions={
           <>
             <StorePill href="/login?next=/app/pricing">Get started</StorePill>

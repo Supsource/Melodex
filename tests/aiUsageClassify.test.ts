@@ -1,23 +1,45 @@
 import { describe, expect, it } from 'vitest';
 
 import { classifyAiUsage } from '../src/common/aiUsageClassify';
-import { PLAN_CATALOG, capProjectTracks, formatMeterFraction, trackCapFor } from '../src/common/planCatalog';
+import {
+  PLAN_CATALOG,
+  allowanceExhaustedMessage,
+  canCreateAnotherTrack,
+  capProjectTracks,
+  formatMeterFraction,
+  formatUsedAllowance,
+  trackCapFor
+} from '../src/common/planCatalog';
 
 describe('plan catalog', () => {
   it('matches the product entitlements', () => {
-    expect(PLAN_CATALOG.free).toMatchObject({ generationLimit: 10, editLimit: 30, maxTracks: 8, priceUsd: 0 });
-    expect(PLAN_CATALOG.hobby).toMatchObject({ generationLimit: 50, editLimit: 100, maxTracks: 15, priceUsd: 15 });
-    expect(PLAN_CATALOG.creator).toMatchObject({ generationLimit: 200, editLimit: 500, maxTracks: null, priceUsd: 35 });
-    expect(PLAN_CATALOG.label).toMatchObject({ generationLimit: 800, editLimit: 1500, maxTracks: null, priceUsd: 80 });
+    expect(PLAN_CATALOG.free).toMatchObject({ generationLimit: 2, midiGenerationLimit: 5, editLimit: 15, maxTracks: 8, priceUsd: 0 });
+    expect(PLAN_CATALOG.hobby).toMatchObject({ generationLimit: 50, midiGenerationLimit: 100, editLimit: 500, maxTracks: 16, priceUsd: 20 });
+    expect(PLAN_CATALOG.creator).toMatchObject({ generationLimit: 120, midiGenerationLimit: 300, editLimit: 1500, maxTracks: 32, priceUsd: 45 });
+    expect(PLAN_CATALOG.producer).toMatchObject({ generationLimit: 250, midiGenerationLimit: 750, editLimit: 4000, maxTracks: 64, priceUsd: 100 });
     expect(trackCapFor('free')).toBe(8);
-    expect(trackCapFor('hobby')).toBe(15);
-    expect(trackCapFor('creator')).toBeNull();
+    expect(trackCapFor('hobby')).toBe(16);
+    expect(trackCapFor('creator')).toBe(32);
+    expect(trackCapFor('producer')).toBe(64);
     expect(trackCapFor('hobby', null)).toBeNull();
     expect(formatMeterFraction(7, 10)).toBe('7/10');
     const oversized = { tracks: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] };
     expect(capProjectTracks(null, { tracks: [1, 2, 3, 4, 5, 6, 7, 8, 9] }, 8).tracks).toHaveLength(8);
     expect(capProjectTracks(oversized, { tracks: [...oversized.tracks] }, 8).tracks).toHaveLength(12);
     expect(capProjectTracks(oversized, { tracks: [...oversized.tracks, 13] }, 8).tracks).toHaveLength(12);
+    expect(canCreateAnotherTrack(16, 16)).toBe(false);
+    expect(canCreateAnotherTrack(15, 16)).toBe(true);
+    expect(canCreateAnotherTrack(32, 32)).toBe(false);
+    expect(canCreateAnotherTrack(64, 64)).toBe(false);
+    expect(canCreateAnotherTrack(20, 8)).toBe(false);
+    expect(capProjectTracks({ tracks: [1, 2, 3, 4, 5] }, { tracks: [1, 2, 3, 4, 5] }, 2).tracks).toHaveLength(5);
+    expect(allowanceExhaustedMessage('song', 50, 'hobby')).toBe(
+      "You've used all 50 AI song generations this month.\n\nUpgrade your plan to keep generating."
+    );
+    expect(allowanceExhaustedMessage('song', 2, 'free')).toBe(
+      "You've used your 2 AI song generations for this month.\n\nUpgrade to keep generating songs."
+    );
+    expect(formatUsedAllowance(12, 50)).toBe('12 / 50 used');
   });
 });
 

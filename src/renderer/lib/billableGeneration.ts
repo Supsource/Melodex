@@ -1,5 +1,5 @@
 import { getDesktopApi, hasElectronBridge } from './ipc';
-import { projectTrackTypes } from '../../common/aiUsageClassify';
+import { classifyAiUsage, projectTrackTypes } from '../../common/aiUsageClassify';
 import { isBillableAiRoute } from '../../common/billableRoutes';
 import type { MusicProject } from '../../common/types';
 import { isGenerateInstrumentPrompt } from '../../common/generateInstrument';
@@ -21,17 +21,42 @@ export function generationJobProvider(prompt: string, generationMode?: Generatio
   return 'local';
 }
 
-/** MIDI generation does not contact the control API. Audio modes still reserve a server job. */
+/**
+ * Audio song generations are metered on the audio endpoint, one unit per successful response.
+ * Stems is a single audio request. MIDI generations and AI MIDI edits reserve a server job.
+ */
 export function shouldReserveServerGeneration(
   routeKind: string,
   trackCount: number,
   prompt: string,
   generationMode?: GenerationMode
 ): boolean {
-  if (generationMode === 'midi') {
+  if (generationJobProvider(prompt, generationMode) === 'lyria') {
     return false;
   }
   return shouldBillAiTurn(routeKind, trackCount, prompt);
+}
+
+export function meterForAiTurn(
+  routeKind: string,
+  prompt: string,
+  trackTypes: string[],
+  generationMode?: GenerationMode
+): 'song' | 'midi' | 'edit' | null {
+  if (generationJobProvider(prompt, generationMode) === 'lyria') {
+    return 'song';
+  }
+  if (!shouldBillAiTurn(routeKind, trackTypes.length, prompt)) {
+    return null;
+  }
+  const classified = classifyAiUsage({ prompt, trackTypes });
+  if (classified.meter === 'edit') {
+    return 'edit';
+  }
+  if (generationMode === 'midi' || generationMode === undefined) {
+    return 'midi';
+  }
+  return 'song';
 }
 
 /** Empty-project Copilot/metadata turns must not begin a generation job. */
@@ -75,6 +100,7 @@ export async function withServerGenerationJob(
     prompt: input.prompt,
     trackTypes: projectTrackTypes(input.project),
     provider: generationJobProvider(input.prompt, input.generationMode),
+    ...(input.generationMode ? { generationMode: input.generationMode } : {}),
     idempotencyKey: input.idempotencyKey
   });
   if (!started.ok) {

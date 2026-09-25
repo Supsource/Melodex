@@ -65,7 +65,7 @@ func TestControlPlaneHTTP(t *testing.T) {
 	var created map[string]any
 	_ = json.Unmarshal(rec.Body.Bytes(), &created)
 	id, _ := created["id"].(string)
-	if created["meter"] != "generation" {
+	if created["meter"] != "song" {
 		t.Fatalf("client meter must be ignored: %+v", created)
 	}
 
@@ -114,7 +114,7 @@ func TestGeneration402NamesExhaustedMeter(t *testing.T) {
 		Generations: gen,
 		WebhookKey:  "whsec_dGVzdA==",
 	})
-	for i := 0; i < 10; i++ {
+	for i := 0; i < 2; i++ {
 		req := httptest.NewRequest(http.MethodPost, "/v1/generations", bytes.NewBufferString(`{"provider":"local","prompt":"Create a chill lo-fi beat at 85 BPM","kind":"project_edit","meter":"edit"}`))
 		req.Header.Set("Authorization", "Bearer x")
 		req.Header.Set("content-type", "application/json")
@@ -125,7 +125,7 @@ func TestGeneration402NamesExhaustedMeter(t *testing.T) {
 		}
 		var created map[string]any
 		_ = json.Unmarshal(rec.Body.Bytes(), &created)
-		if created["meter"] != "generation" {
+		if created["meter"] != "song" {
 			t.Fatalf("client meter must be ignored: %+v", created)
 		}
 		id, _ := created["id"].(string)
@@ -147,11 +147,11 @@ func TestGeneration402NamesExhaustedMeter(t *testing.T) {
 	}
 	var body map[string]any
 	_ = json.Unmarshal(rec.Body.Bytes(), &body)
-	if body["meter"] != "generation" {
+	if body["meter"] != "song" {
 		t.Fatalf("402 meter %+v", body)
 	}
 	errMsg, _ := body["error"].(string)
-	if errMsg == "" || !bytes.Contains([]byte(errMsg), []byte("generations")) {
-		t.Fatalf("402 must name generations: %q", errMsg)
+	if errMsg == "" || !bytes.Contains([]byte(errMsg), []byte("AI song generations")) {
+		t.Fatalf("402 must name song generations: %q", errMsg)
 	}
 }

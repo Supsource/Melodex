@@ -1,6 +1,7 @@
+import { canonicalPlanId } from '../../common/planCatalog';
 import type { EntitlementSnapshot, PlanId } from '../../common/types';
 
-const PLAN_IDS: PlanId[] = ['free', 'hobby', 'creator', 'label'];
+const PLAN_IDS: PlanId[] = ['free', 'hobby', 'creator', 'producer'];
 
 function isGenericUpstreamMessage(message: string): boolean {
   const normalized = message.trim().toLowerCase();
@@ -39,13 +40,14 @@ export function parseEntitlementSnapshot(raw: unknown): EntitlementSnapshot | nu
     return null;
   }
   const row = raw as Record<string, unknown>;
-  const planId = row.planId;
-  if (typeof planId !== 'string' || !PLAN_IDS.includes(planId as PlanId)) {
+  const rawPlan = row.planId;
+  const planId = typeof rawPlan === 'string' ? canonicalPlanId(rawPlan) : null;
+  if (!planId || !PLAN_IDS.includes(planId)) {
     return null;
   }
   const period = row.currentPeriodEnd;
   const snapshot: EntitlementSnapshot = {
-    planId: planId as PlanId,
+    planId,
     entitled: Boolean(row.entitled),
     status:
       typeof row.status === 'string'
@@ -66,6 +68,9 @@ export function parseEntitlementSnapshot(raw: unknown): EntitlementSnapshot | nu
   if (typeof row.generationLimit === 'number') {
     snapshot.generationLimit = row.generationLimit;
   }
+  if (typeof row.midiGenerationLimit === 'number') {
+    snapshot.midiGenerationLimit = row.midiGenerationLimit;
+  }
   if (typeof row.editLimit === 'number') {
     snapshot.editLimit = row.editLimit;
   }
@@ -80,6 +85,15 @@ export function parseEntitlementSnapshot(raw: unknown): EntitlementSnapshot | nu
   }
   if (typeof row.generationsReserved === 'number') {
     snapshot.generationsReserved = row.generationsReserved;
+  }
+  if (typeof row.midiGenerationsUsed === 'number') {
+    snapshot.midiGenerationsUsed = row.midiGenerationsUsed;
+  }
+  if (typeof row.midiGenerationsRemaining === 'number') {
+    snapshot.midiGenerationsRemaining = row.midiGenerationsRemaining;
+  }
+  if (typeof row.midiGenerationsReserved === 'number') {
+    snapshot.midiGenerationsReserved = row.midiGenerationsReserved;
   }
   if (typeof row.editsUsed === 'number') {
     snapshot.editsUsed = row.editsUsed;

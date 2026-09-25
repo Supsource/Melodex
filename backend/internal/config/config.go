@@ -91,8 +91,11 @@ func Load() (Config, error) {
 	if v := strings.TrimSpace(os.Getenv("DODO_PRODUCT_CREATOR_MONTHLY")); v != "" {
 		products[v] = domain.PlanCreator
 	}
+	if v := strings.TrimSpace(os.Getenv("DODO_PRODUCT_PRODUCER_MONTHLY")); v != "" {
+		products[v] = domain.PlanProducer
+	}
 	if v := strings.TrimSpace(os.Getenv("DODO_PRODUCT_LABEL_MONTHLY")); v != "" {
-		products[v] = domain.PlanLabel
+		products[v] = domain.PlanProducer
 	}
 
 	siteURL := strings.TrimRight(strings.TrimSpace(os.Getenv("DODO_RETURN_BASE_URL")), "/")

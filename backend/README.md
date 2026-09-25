@@ -44,7 +44,7 @@ Do not commit `.env`, tokens, or secrets.
 | `DODO_PAYMENTS_ENVIRONMENT` | no | `test_mode` or `live_mode` |
 | `DODO_PRODUCT_HOBBY_MONTHLY` | checkout | Same as melodex-web |
 | `DODO_PRODUCT_CREATOR_MONTHLY` | checkout | Same as melodex-web |
-| `DODO_PRODUCT_LABEL_MONTHLY` | checkout | Same as melodex-web |
+| `DODO_PRODUCT_PRODUCER_MONTHLY` | checkout | Producer plan product id. `DODO_PRODUCT_LABEL_MONTHLY` is still accepted as a legacy alias. |
 | `DODO_RETURN_BASE_URL` | no | Default `http://localhost:3000` |
 | `MELODEX_TANSEN_API_URL` | remote gen | Server only |
 | `MELODEX_TANSEN_API_KEY` | remote gen | Server only; never ship to Electron |

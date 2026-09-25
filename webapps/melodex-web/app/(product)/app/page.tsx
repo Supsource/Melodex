@@ -9,7 +9,7 @@ import {
   productPrimaryButtonClass,
 } from "@/components/product";
 import { loadCurrentEntitlement } from "@/lib/billing/load-current";
-import { PLAN_CATALOG, PLAN_LABELS, formatMeterFraction } from "@/lib/billing/plans";
+import { PLAN_CATALOG, PLAN_LABELS, formatUsedAllowance } from "@/lib/billing/plans";
 import { createClient } from "@/lib/supabase/server";
 
 export const metadata: Metadata = {
@@ -82,14 +82,16 @@ export default async function DashboardPage() {
       })
     : "—";
   const catalog = PLAN_CATALOG[entitlement.planId];
-  const genRemaining = formatMeterFraction(
-    entitlement.generationsRemaining,
-    entitlement.generationLimit ?? catalog.generationLimit
-  );
-  const editRemaining = formatMeterFraction(
-    entitlement.editsRemaining,
-    entitlement.editLimit ?? catalog.editLimit
-  );
+  const songLimit = entitlement.generationLimit ?? catalog.generationLimit;
+  const songUsed = typeof entitlement.generationsRemaining === "number"
+    ? Math.max(0, songLimit - entitlement.generationsRemaining)
+    : entitlement.generationsUsed;
+  const editLimit = entitlement.editLimit ?? catalog.editLimit;
+  const editUsed = typeof entitlement.editsRemaining === "number"
+    ? Math.max(0, editLimit - entitlement.editsRemaining)
+    : entitlement.editsUsed;
+  const genRemaining = formatUsedAllowance(songUsed, songLimit);
+  const editRemaining = formatUsedAllowance(editUsed, editLimit);
 
   return (
     <>
@@ -130,9 +132,9 @@ export default async function DashboardPage() {
           hint={statusLabel(entitlement.status)}
         />
         <ProductStatCard
-          label="AI this period"
+          label="AI Songs"
           value={genRemaining}
-          hint={`Edits ${editRemaining}`}
+          hint={`AI MIDI edits ${editRemaining}`}
         />
         <ProductStatCard
           label="Period ends"

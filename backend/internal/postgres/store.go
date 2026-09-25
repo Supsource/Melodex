@@ -19,10 +19,10 @@ func (s *Store) GetPlan(ctx context.Context, id domain.PlanID) (domain.Plan, err
 	var dodo string
 	err := s.exec(ctx).QueryRow(ctx, `
 		SELECT id, label, active, COALESCE(dodo_product_id, ''), monthly_credits,
-			COALESCE(monthly_generations, 0), COALESCE(monthly_edits, 0), max_tracks
+			COALESCE(monthly_generations, 0), COALESCE(monthly_midi_generations, 0), COALESCE(monthly_edits, 0), max_tracks
 		FROM plans WHERE id = $1`, string(id)).Scan(
 		&p.ID, &p.Label, &p.Active, &dodo, &p.MonthlyCredits,
-		&p.MonthlyGenerations, &p.MonthlyEdits, &p.MaxTracks)
+		&p.MonthlyGenerations, &p.MonthlyMidi, &p.MonthlyEdits, &p.MaxTracks)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.Plan{}, store.ErrNotFound
 	}
@@ -168,10 +168,10 @@ func (s *Store) LockCreditAccount(ctx context.Context, userID uuid.UUID) (store.
 	var acct store.CreditAccount
 	err := s.exec(ctx).QueryRow(ctx, `
 		SELECT user_id, available, reserved, lifetime_granted, period_start, period_end,
-			generation_available, generation_reserved, edit_available, edit_reserved, COALESCE(plan_id_at_period, '')
+			generation_available, generation_reserved, midi_available, midi_reserved, edit_available, edit_reserved, COALESCE(plan_id_at_period, '')
 		FROM credit_accounts WHERE user_id = $1 FOR UPDATE`, userID).Scan(
 		&acct.UserID, &acct.Available, &acct.Reserved, &acct.LifetimeGranted, &acct.PeriodStart, &acct.PeriodEnd,
-		&acct.GenerationAvailable, &acct.GenerationReserved, &acct.EditAvailable, &acct.EditReserved, &acct.PlanIDAtPeriod)
+		&acct.GenerationAvailable, &acct.GenerationReserved, &acct.MidiAvailable, &acct.MidiReserved, &acct.EditAvailable, &acct.EditReserved, &acct.PlanIDAtPeriod)
 	return acct, err
 }
 
@@ -179,11 +179,13 @@ func (s *Store) UpdateCreditAccount(ctx context.Context, acct store.CreditAccoun
 	_, err := s.exec(ctx).Exec(ctx, `
 		UPDATE credit_accounts SET
 			available=$2, reserved=$3, lifetime_granted=$4, period_start=$5, period_end=$6,
-			generation_available=$7, generation_reserved=$8, edit_available=$9, edit_reserved=$10,
-			plan_id_at_period=NULLIF($11,''), updated_at=now()
+			generation_available=$7, generation_reserved=$8, midi_available=$9, midi_reserved=$10,
+			edit_available=$11, edit_reserved=$12,
+			plan_id_at_period=NULLIF($13,''), updated_at=now()
 		WHERE user_id=$1`,
 		acct.UserID, acct.Available, acct.Reserved, acct.LifetimeGranted, acct.PeriodStart, acct.PeriodEnd,
-		acct.GenerationAvailable, acct.GenerationReserved, acct.EditAvailable, acct.EditReserved, acct.PlanIDAtPeriod)
+		acct.GenerationAvailable, acct.GenerationReserved, acct.MidiAvailable, acct.MidiReserved,
+		acct.EditAvailable, acct.EditReserved, acct.PlanIDAtPeriod)
 	return err
 }
 
@@ -191,10 +193,10 @@ func (s *Store) GetCreditAccount(ctx context.Context, userID uuid.UUID) (store.C
 	var acct store.CreditAccount
 	err := s.exec(ctx).QueryRow(ctx, `
 		SELECT user_id, available, reserved, lifetime_granted, period_start, period_end,
-			generation_available, generation_reserved, edit_available, edit_reserved, COALESCE(plan_id_at_period, '')
+			generation_available, generation_reserved, midi_available, midi_reserved, edit_available, edit_reserved, COALESCE(plan_id_at_period, '')
 		FROM credit_accounts WHERE user_id = $1`, userID).Scan(
 		&acct.UserID, &acct.Available, &acct.Reserved, &acct.LifetimeGranted, &acct.PeriodStart, &acct.PeriodEnd,
-		&acct.GenerationAvailable, &acct.GenerationReserved, &acct.EditAvailable, &acct.EditReserved, &acct.PlanIDAtPeriod)
+		&acct.GenerationAvailable, &acct.GenerationReserved, &acct.MidiAvailable, &acct.MidiReserved, &acct.EditAvailable, &acct.EditReserved, &acct.PlanIDAtPeriod)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return store.CreditAccount{UserID: userID}, nil
 	}
@@ -427,12 +429,12 @@ func (s *Store) SyncUsagePeriod(ctx context.Context, userID uuid.UUID, planID do
 	var acct store.CreditAccount
 	err := s.exec(ctx).QueryRow(ctx, `
 		SELECT user_id, available, reserved, lifetime_granted, period_start, period_end,
-			generation_available, generation_reserved, edit_available, edit_reserved, COALESCE(plan_id_at_period, '')
+			generation_available, generation_reserved, midi_available, midi_reserved, edit_available, edit_reserved, COALESCE(plan_id_at_period, '')
 		FROM sync_ai_usage_period($1,$2,$3,$4,$5,$6)`,
 		userID, string(planID), periodStart, periodEnd, subscriptionID, now,
 	).Scan(
 		&acct.UserID, &acct.Available, &acct.Reserved, &acct.LifetimeGranted, &acct.PeriodStart, &acct.PeriodEnd,
-		&acct.GenerationAvailable, &acct.GenerationReserved, &acct.EditAvailable, &acct.EditReserved, &acct.PlanIDAtPeriod,
+		&acct.GenerationAvailable, &acct.GenerationReserved, &acct.MidiAvailable, &acct.MidiReserved, &acct.EditAvailable, &acct.EditReserved, &acct.PlanIDAtPeriod,
 	)
 	return acct, err
 }

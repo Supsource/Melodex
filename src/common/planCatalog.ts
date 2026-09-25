@@ -1,8 +1,8 @@
-export const PLAN_IDS = ['free', 'hobby', 'creator', 'label'] as const;
+export const PLAN_IDS = ['free', 'hobby', 'creator', 'producer'] as const;
 
 export type PlanId = (typeof PLAN_IDS)[number];
 
-export const PAID_PLAN_IDS = ['hobby', 'creator', 'label'] as const;
+export const PAID_PLAN_IDS = ['hobby', 'creator', 'producer'] as const;
 
 export type PaidPlanId = (typeof PAID_PLAN_IDS)[number];
 
@@ -10,7 +10,11 @@ export type PlanCatalogEntry = {
   id: PlanId;
   label: string;
   priceUsd: number;
+  /** AI song generations per period. */
   generationLimit: number;
+  /** MIDI generations per period. */
+  midiGenerationLimit: number;
+  /** AI MIDI edits per period. */
   editLimit: number;
   maxTracks: number | null;
   headline: string;
@@ -21,36 +25,40 @@ export const PLAN_CATALOG: Record<PlanId, PlanCatalogEntry> = {
     id: 'free',
     label: 'Free',
     priceUsd: 0,
-    generationLimit: 10,
-    editLimit: 30,
+    generationLimit: 2,
+    midiGenerationLimit: 5,
+    editLimit: 15,
     maxTracks: 8,
     headline: 'Full DAW forever'
   },
   hobby: {
     id: 'hobby',
     label: 'Hobby',
-    priceUsd: 15,
+    priceUsd: 20,
     generationLimit: 50,
-    editLimit: 100,
-    maxTracks: 15,
+    midiGenerationLimit: 100,
+    editLimit: 500,
+    maxTracks: 16,
     headline: 'Full DAW forever'
   },
   creator: {
     id: 'creator',
     label: 'Creator',
-    priceUsd: 35,
-    generationLimit: 200,
-    editLimit: 500,
-    maxTracks: null,
+    priceUsd: 45,
+    generationLimit: 120,
+    midiGenerationLimit: 300,
+    editLimit: 1500,
+    maxTracks: 32,
     headline: 'Full DAW forever'
   },
-  label: {
-    id: 'label',
-    label: 'Label',
-    priceUsd: 80,
-    generationLimit: 800,
-    editLimit: 1500,
-    maxTracks: null,
+  producer: {
+    id: 'producer',
+    label: 'Producer',
+    priceUsd: 100,
+    generationLimit: 250,
+    midiGenerationLimit: 750,
+    editLimit: 4000,
+    maxTracks: 64,
     headline: 'Full DAW forever'
   }
 };
@@ -59,14 +67,21 @@ export const PLAN_LABELS: Record<PlanId, string> = {
   free: PLAN_CATALOG.free.label,
   hobby: PLAN_CATALOG.hobby.label,
   creator: PLAN_CATALOG.creator.label,
-  label: PLAN_CATALOG.label.label
+  producer: PLAN_CATALOG.producer.label
 };
 
 export const PLAN_PRICES_USD: Record<PaidPlanId, number> = {
   hobby: PLAN_CATALOG.hobby.priceUsd,
   creator: PLAN_CATALOG.creator.priceUsd,
-  label: PLAN_CATALOG.label.priceUsd
+  producer: PLAN_CATALOG.producer.priceUsd
 };
+
+export function canonicalPlanId(value: string): PlanId | null {
+  if (value === 'label') {
+    return 'producer';
+  }
+  return isPlanId(value) ? value : null;
+}
 
 export function isPlanId(value: unknown): value is PlanId {
   return typeof value === 'string' && (PLAN_IDS as readonly string[]).includes(value);
@@ -93,37 +108,119 @@ export function trackCapFor(planId: PlanId | undefined, maxTracks?: number | nul
   return PLAN_CATALOG[planId && isPlanId(planId) ? planId : 'free'].maxTracks;
 }
 
+export type UsageMeter = 'song' | 'midi' | 'edit';
+
 export type UsageMeterView = {
   planId: PlanId;
   generationLimit: number;
+  midiGenerationLimit: number;
   editLimit: number;
+  generationsUsed: number | null;
+  midiGenerationsUsed: number | null;
+  editsUsed: number | null;
   generationsRemaining: number | null;
+  midiGenerationsRemaining: number | null;
   editsRemaining: number | null;
   maxTracks: number | null;
   periodEnd: string | null;
 };
 
+function usedFrom(used: number | undefined, remaining: number | undefined, limit: number): number | null {
+  if (typeof used === 'number') {
+    return Math.max(0, used);
+  }
+  if (typeof remaining === 'number') {
+    return Math.max(0, limit - remaining);
+  }
+  return null;
+}
+
 export function usageMeterView(entitlement: {
-  planId?: PlanId;
+  planId?: PlanId | string;
   generationLimit?: number;
+  midiGenerationLimit?: number;
   editLimit?: number;
+  generationsUsed?: number;
+  midiGenerationsUsed?: number;
+  editsUsed?: number;
   generationsRemaining?: number;
+  midiGenerationsRemaining?: number;
   editsRemaining?: number;
   maxTracks?: number | null;
   currentPeriodEnd?: string | null;
 } | null | undefined): UsageMeterView {
-  const planId = entitlement?.planId && isPlanId(entitlement.planId) ? entitlement.planId : 'free';
+  const rawPlan = typeof entitlement?.planId === 'string' ? canonicalPlanId(entitlement.planId) : null;
+  const planId = rawPlan ?? 'free';
   const catalog = PLAN_CATALOG[planId];
+  const generationLimit = entitlement?.generationLimit ?? catalog.generationLimit;
+  const midiGenerationLimit = entitlement?.midiGenerationLimit ?? catalog.midiGenerationLimit;
+  const editLimit = entitlement?.editLimit ?? catalog.editLimit;
   return {
     planId,
-    generationLimit: entitlement?.generationLimit ?? catalog.generationLimit,
-    editLimit: entitlement?.editLimit ?? catalog.editLimit,
+    generationLimit,
+    midiGenerationLimit,
+    editLimit,
+    generationsUsed: usedFrom(entitlement?.generationsUsed, entitlement?.generationsRemaining, generationLimit),
+    midiGenerationsUsed: usedFrom(entitlement?.midiGenerationsUsed, entitlement?.midiGenerationsRemaining, midiGenerationLimit),
+    editsUsed: usedFrom(entitlement?.editsUsed, entitlement?.editsRemaining, editLimit),
     generationsRemaining:
       typeof entitlement?.generationsRemaining === 'number' ? entitlement.generationsRemaining : null,
+    midiGenerationsRemaining:
+      typeof entitlement?.midiGenerationsRemaining === 'number' ? entitlement.midiGenerationsRemaining : null,
     editsRemaining: typeof entitlement?.editsRemaining === 'number' ? entitlement.editsRemaining : null,
     maxTracks: trackCapFor(planId, entitlement?.maxTracks),
     periodEnd: entitlement?.currentPeriodEnd ?? null
   };
+}
+
+export function formatUsedAllowance(used: number | null, limit: number): string {
+  const limitLabel = limit.toLocaleString('en-US');
+  if (used === null) {
+    return `— / ${limitLabel} used`;
+  }
+  return `${used.toLocaleString('en-US')} / ${limitLabel} used`;
+}
+
+export function allowanceExhaustedMessage(meter: UsageMeter, limit: number, planId: PlanId): string {
+  const free = planId === 'free';
+  if (meter === 'midi') {
+    return free
+      ? `You've used your ${limit} MIDI generations for this month.\n\nUpgrade to keep generating.`
+      : `You've used all ${limit} MIDI generations this month.\n\nUpgrade your plan to keep generating.`;
+  }
+  if (meter === 'edit') {
+    return free
+      ? `You've used your ${limit} AI MIDI edits for this month.\n\nUpgrade to keep editing.`
+      : `You've used all ${limit} AI MIDI edits this month.\n\nUpgrade your plan to keep editing.`;
+  }
+  return free
+    ? `You've used your ${limit} AI song generations for this month.\n\nUpgrade to keep generating songs.`
+    : `You've used all ${limit} AI song generations this month.\n\nUpgrade your plan to keep generating.`;
+}
+
+export function allowanceBlock(entitlement: Parameters<typeof usageMeterView>[0], meter: UsageMeter): string | null {
+  const view = usageMeterView(entitlement);
+  const remaining = meter === 'song'
+    ? view.generationsRemaining
+    : meter === 'midi'
+      ? view.midiGenerationsRemaining
+      : view.editsRemaining;
+  const limit = meter === 'song'
+    ? view.generationLimit
+    : meter === 'midi'
+      ? view.midiGenerationLimit
+      : view.editLimit;
+  if (typeof remaining === 'number' && remaining <= 0) {
+    return allowanceExhaustedMessage(meter, limit, view.planId);
+  }
+  return null;
+}
+
+export function canCreateAnotherTrack(existingCount: number, maxTracks: number | null): boolean {
+  if (typeof maxTracks !== 'number') {
+    return true;
+  }
+  return existingCount < maxTracks;
 }
 
 export function formatMeterFraction(remaining: number | null, limit: number): string {

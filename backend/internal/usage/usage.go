@@ -26,6 +26,8 @@ func New(db store.Store) *Service {
 type Balance struct {
 	GenerationAvailable int64   `json:"generationAvailable"`
 	GenerationReserved  int64   `json:"generationReserved"`
+	MidiAvailable       int64   `json:"midiAvailable"`
+	MidiReserved        int64   `json:"midiReserved"`
 	EditAvailable       int64   `json:"editAvailable"`
 	EditReserved        int64   `json:"editReserved"`
 	PeriodStart         *string `json:"periodStart,omitempty"`
@@ -33,8 +35,12 @@ type Balance struct {
 }
 
 type MeterError struct {
-	Meter Meter
-	Err   error
+	Meter     Meter
+	Limit     int
+	Available int64
+	Reserved  int64
+	PlanID    domain.PlanID
+	Err       error
 }
 
 func (e MeterError) Error() string {
@@ -77,6 +83,8 @@ func (s *Service) Balance(ctx context.Context, userID uuid.UUID) (Balance, error
 	return Balance{
 		GenerationAvailable: acct.GenerationAvailable,
 		GenerationReserved:  acct.GenerationReserved,
+		MidiAvailable:       acct.MidiAvailable,
+		MidiReserved:        acct.MidiReserved,
 		EditAvailable:       acct.EditAvailable,
 		EditReserved:        acct.EditReserved,
 		PeriodStart:         rfc3339(acct.PeriodStart),
@@ -107,14 +115,11 @@ func (s *Service) EnsureCurrentPeriod(ctx context.Context, userID uuid.UUID, ent
 	if err := s.db.EnsureCreditAccount(ctx, userID); err != nil {
 		return err
 	}
-	acct, err := s.db.GetCreditAccount(ctx, userID)
-	if err != nil {
-		return err
-	}
-	if acct.PeriodEnd != nil && now.Before(*acct.PeriodEnd) && acct.PlanIDAtPeriod == string(in.PlanID) {
-		return nil
-	}
 	return s.SyncPeriod(ctx, in)
+}
+
+func (s *Service) Transact(ctx context.Context, fn func(ctx context.Context) error) error {
+	return s.db.WithTx(ctx, fn)
 }
 
 func (s *Service) Reserve(ctx context.Context, userID, jobID uuid.UUID, meter Meter, idempotencyKey string) error {
@@ -129,15 +134,25 @@ func (s *Service) Reserve(ctx context.Context, userID, jobID uuid.UUID, meter Me
 	if err != nil {
 		return err
 	}
-	avail, _ := meterFields(acct, meter)
-	if avail < UnitCost {
-		return MeterError{Meter: meter, Err: store.ErrInsufficient}
-	}
+		avail, reserved := meterFields(acct, meter)
+		if avail < UnitCost {
+			planID := domain.CanonicalPlanID(domain.PlanID(acct.PlanIDAtPeriod))
+			if planID == "" {
+				planID = domain.PlanFree
+			}
+			return MeterError{
+				Meter:     meter,
+				Limit:     limitFor(string(planID), meter),
+				Available: avail,
+				Reserved:  reserved,
+				PlanID:    planID,
+				Err:       store.ErrInsufficient,
+			}
+		}
 	acct = applyMeterDelta(acct, meter, -UnitCost, UnitCost)
 	if err := s.db.UpdateCreditAccount(ctx, acct); err != nil {
 		return err
 	}
-	jid := jobID
 	return s.db.InsertCreditTx(ctx, store.CreditTx{
 		UserID:          userID,
 		Type:            "reserve",
@@ -145,7 +160,7 @@ func (s *Service) Reserve(ctx context.Context, userID, jobID uuid.UUID, meter Me
 		AvailableDelta:  -UnitCost,
 		ReservedDelta:   UnitCost,
 		IdempotencyKey:  idempotencyKey,
-		GenerationJobID: &jid,
+		GenerationJobID: jobPtr(jobID),
 		Reason:          "reserve " + string(meter),
 		Meter:           string(meter),
 	})
@@ -184,7 +199,6 @@ func (s *Service) applyReleaseOrCommit(ctx context.Context, userID, jobID uuid.U
 	if err := s.db.UpdateCreditAccount(ctx, acct); err != nil {
 		return err
 	}
-	jid := jobID
 	return s.db.InsertCreditTx(ctx, store.CreditTx{
 		UserID:          userID,
 		Type:            typ,
@@ -192,10 +206,18 @@ func (s *Service) applyReleaseOrCommit(ctx context.Context, userID, jobID uuid.U
 		AvailableDelta:  availDelta,
 		ReservedDelta:   resDelta,
 		IdempotencyKey:  idempotencyKey,
-		GenerationJobID: &jid,
+		GenerationJobID: jobPtr(jobID),
 		Reason:          typ + " " + string(meter),
 		Meter:           string(meter),
 	})
+}
+
+func jobPtr(id uuid.UUID) *uuid.UUID {
+	if id == uuid.Nil {
+		return nil
+	}
+	jid := id
+	return &jid
 }
 
 func (s *Service) syncInApp(ctx context.Context, in PeriodInput) error {
@@ -216,7 +238,7 @@ func (s *Service) syncInApp(ctx context.Context, in PeriodInput) error {
 		return err
 	}
 	if existing != nil {
-		return nil
+		return s.backfillMidiGrant(ctx, in, acct, plan, base)
 	}
 	if acct.GenerationAvailable > 0 {
 		_ = s.db.InsertCreditTx(ctx, store.CreditTx{
@@ -266,21 +288,40 @@ func (s *Service) syncInApp(ctx context.Context, in PeriodInput) error {
 			Meter:          string(MeterEdit),
 		})
 	}
-	genLimit := int64(plan.MonthlyGenerations)
-	editLimit := int64(plan.MonthlyEdits)
-	if genLimit == 0 && editLimit == 0 {
-		if lim, ok := domain.Catalog[in.PlanID]; ok {
-			genLimit = int64(lim.Generations)
-			editLimit = int64(lim.Edits)
-		}
+	if acct.MidiAvailable > 0 {
+		_ = s.db.InsertCreditTx(ctx, store.CreditTx{
+			UserID:         in.UserID,
+			Type:           "expire_period",
+			Amount:         acct.MidiAvailable,
+			AvailableDelta: -acct.MidiAvailable,
+			IdempotencyKey: MidiGrantKey(base) + ":expire",
+			SubscriptionID: in.SubscriptionID,
+			Reason:         "expire previous midi period",
+			Meter:          string(MeterMidi),
+		})
 	}
+	if acct.MidiReserved > 0 {
+		_ = s.db.InsertCreditTx(ctx, store.CreditTx{
+			UserID:         in.UserID,
+			Type:           "expire_period",
+			Amount:         acct.MidiReserved,
+			ReservedDelta:  -acct.MidiReserved,
+			IdempotencyKey: MidiGrantKey(base) + ":expire_reserved",
+			SubscriptionID: in.SubscriptionID,
+			Reason:         "expire previous midi reservations",
+			Meter:          string(MeterMidi),
+		})
+	}
+	genLimit, midiLimit, editLimit := planLimits(in.PlanID, plan)
 	acct.GenerationAvailable = genLimit
 	acct.GenerationReserved = 0
+	acct.MidiAvailable = midiLimit
+	acct.MidiReserved = 0
 	acct.EditAvailable = editLimit
 	acct.EditReserved = 0
 	acct.Available = genLimit
 	acct.Reserved = 0
-	acct.LifetimeGranted += genLimit + editLimit
+	acct.LifetimeGranted += genLimit + midiLimit + editLimit
 	ps, pe := in.PeriodStart.UTC(), in.PeriodEnd.UTC()
 	acct.PeriodStart = &ps
 	acct.PeriodEnd = &pe
@@ -312,21 +353,90 @@ func (s *Service) syncInApp(ctx context.Context, in PeriodInput) error {
 	}); err != nil && !errors.Is(err, store.ErrConflict) {
 		return err
 	}
+	if err := s.db.InsertCreditTx(ctx, store.CreditTx{
+		UserID:         in.UserID,
+		Type:           "grant_period",
+		Amount:         midiLimit,
+		AvailableDelta: midiLimit,
+		IdempotencyKey: MidiGrantKey(base),
+		SubscriptionID: in.SubscriptionID,
+		Reason:         "usage period grant",
+		Meter:          string(MeterMidi),
+	}); err != nil && !errors.Is(err, store.ErrConflict) {
+		return err
+	}
+	return nil
+}
+
+func planLimits(planID domain.PlanID, plan domain.Plan) (gen, midi, edit int64) {
+	gen = int64(plan.MonthlyGenerations)
+	midi = int64(plan.MonthlyMidi)
+	edit = int64(plan.MonthlyEdits)
+	lim, ok := domain.Catalog[domain.CanonicalPlanID(planID)]
+	if !ok {
+		return gen, midi, edit
+	}
+	if gen == 0 {
+		gen = int64(lim.Generations)
+	}
+	if midi == 0 {
+		midi = int64(lim.MidiGenerations)
+	}
+	if edit == 0 {
+		edit = int64(lim.Edits)
+	}
+	return gen, midi, edit
+}
+
+func (s *Service) backfillMidiGrant(ctx context.Context, in PeriodInput, acct store.CreditAccount, plan domain.Plan, base string) error {
+	existing, err := s.db.CreditTxByIdempotency(ctx, MidiGrantKey(base))
+	if err != nil {
+		return err
+	}
+	if existing != nil {
+		return nil
+	}
+	_, midiLimit, _ := planLimits(in.PlanID, plan)
+	acct.MidiAvailable = midiLimit
+	acct.MidiReserved = 0
+	if err := s.db.UpdateCreditAccount(ctx, acct); err != nil {
+		return err
+	}
+	if err := s.db.InsertCreditTx(ctx, store.CreditTx{
+		UserID:         in.UserID,
+		Type:           "grant_period",
+		Amount:         midiLimit,
+		AvailableDelta: midiLimit,
+		IdempotencyKey: MidiGrantKey(base),
+		SubscriptionID: in.SubscriptionID,
+		Reason:         "usage period grant",
+		Meter:          string(MeterMidi),
+	}); err != nil && !errors.Is(err, store.ErrConflict) {
+		return err
+	}
 	return nil
 }
 
 func meterFields(acct store.CreditAccount, meter Meter) (available, reserved int64) {
-	if meter == MeterEdit {
+	switch meter {
+	case MeterEdit:
 		return acct.EditAvailable, acct.EditReserved
+	case MeterMidi:
+		return acct.MidiAvailable, acct.MidiReserved
+	default:
+		return acct.GenerationAvailable, acct.GenerationReserved
 	}
-	return acct.GenerationAvailable, acct.GenerationReserved
 }
 
 func applyMeterDelta(acct store.CreditAccount, meter Meter, availDelta, reservedDelta int64) store.CreditAccount {
-	if meter == MeterEdit {
+	switch meter {
+	case MeterEdit:
 		acct.EditAvailable += availDelta
 		acct.EditReserved += reservedDelta
-	} else {
+	case MeterMidi:
+		acct.MidiAvailable += availDelta
+		acct.MidiReserved += reservedDelta
+	default:
 		acct.GenerationAvailable += availDelta
 		acct.GenerationReserved += reservedDelta
 		acct.Available = acct.GenerationAvailable
@@ -336,29 +446,36 @@ func applyMeterDelta(acct store.CreditAccount, meter Meter, availDelta, reserved
 }
 
 func FillEntitlement(ent domain.Entitlement, plan domain.Plan, acct store.CreditAccount) domain.Entitlement {
-	ent.GenerationLimit = plan.MonthlyGenerations
-	ent.EditLimit = plan.MonthlyEdits
+	gen, midi, edit := planLimits(ent.PlanID, plan)
+	ent.GenerationLimit = int(gen)
+	ent.MidiGenerationLimit = int(midi)
+	ent.EditLimit = int(edit)
 	ent.MaxTracks = plan.MaxTracks
-	if ent.GenerationLimit == 0 && ent.EditLimit == 0 {
-		if lim, ok := domain.Catalog[ent.PlanID]; ok {
-			ent.GenerationLimit = lim.Generations
-			ent.EditLimit = lim.Edits
+	if ent.MaxTracks == nil {
+		if lim, ok := domain.Catalog[domain.CanonicalPlanID(ent.PlanID)]; ok {
 			ent.MaxTracks = lim.MaxTracks
 		}
 	}
 	ent.GenerationsRemaining = acct.GenerationAvailable
 	ent.GenerationsReserved = acct.GenerationReserved
+	ent.MidiGenerationsRemaining = acct.MidiAvailable
+	ent.MidiGenerationsReserved = acct.MidiReserved
 	ent.EditsRemaining = acct.EditAvailable
 	ent.EditsReserved = acct.EditReserved
 	usedGen := int64(ent.GenerationLimit) - acct.GenerationAvailable - acct.GenerationReserved
 	if usedGen < 0 {
 		usedGen = 0
 	}
+	usedMidi := int64(ent.MidiGenerationLimit) - acct.MidiAvailable - acct.MidiReserved
+	if usedMidi < 0 {
+		usedMidi = 0
+	}
 	usedEdit := int64(ent.EditLimit) - acct.EditAvailable - acct.EditReserved
 	if usedEdit < 0 {
 		usedEdit = 0
 	}
 	ent.GenerationsUsed = usedGen
+	ent.MidiGenerationsUsed = usedMidi
 	ent.EditsUsed = usedEdit
 	if acct.PeriodEnd != nil {
 		ent.CurrentPeriodEnd = acct.PeriodEnd
@@ -366,8 +483,8 @@ func FillEntitlement(ent domain.Entitlement, plan domain.Plan, acct store.Credit
 	if acct.PeriodStart != nil {
 		ent.CurrentPeriodStart = acct.PeriodStart
 	}
-	ent.CreditsAvailable = acct.GenerationAvailable + acct.EditAvailable
-	ent.CreditsReserved = acct.GenerationReserved + acct.EditReserved
+	ent.CreditsAvailable = acct.GenerationAvailable + acct.MidiAvailable + acct.EditAvailable
+	ent.CreditsReserved = acct.GenerationReserved + acct.MidiReserved + acct.EditReserved
 	ent.MonthlyCredits = ent.GenerationLimit
 	return ent
 }

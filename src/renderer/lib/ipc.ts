@@ -753,8 +753,15 @@ const fallbackBridge: DesktopBridge = {
         status: 'none',
         currentPeriodEnd: null,
         cancelAtPeriodEnd: false,
-        generationLimit: 10,
-        editLimit: 30,
+        generationLimit: 2,
+        generationsRemaining: 2,
+        generationsUsed: 0,
+        midiGenerationLimit: 5,
+        midiGenerationsRemaining: 5,
+        midiGenerationsUsed: 0,
+        editLimit: 15,
+        editsRemaining: 15,
+        editsUsed: 0,
         maxTracks: 8
       };
     },

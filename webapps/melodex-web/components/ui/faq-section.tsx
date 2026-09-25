@@ -19,7 +19,7 @@ interface FAQProps {
 export function FAQ({
   heading = "Questions about",
   highlight = "pricing?",
-  description = "Choose the plan that fits how you create. Here are the questions people ask most before picking Free, Hobby, Creator, or Label.",
+  description = "Choose the plan that fits how you create. Here are the questions people ask most before picking Free, Hobby, Creator, or Producer.",
   items = pricingFaqItems,
 }: FAQProps) {
   return (

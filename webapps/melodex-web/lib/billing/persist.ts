@@ -7,7 +7,7 @@ import {
   applyCatalogLimits,
   type DodoSubscriptionStatus,
 } from "./entitlements";
-import { planIdFromDodoProductId, utcMonthBounds, type PlanId } from "./plans";
+import { canonicalPlanId, planIdFromDodoProductId, utcMonthBounds, type PlanId } from "./plans";
 
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -64,7 +64,10 @@ export async function persistSubscriptionForUser(params: {
   subscription: Subscription;
 }): Promise<void> {
   const admin = createAdminClient();
-  const planId: PlanId = planIdFromDodoProductId(params.subscription.product_id) ?? "free";
+  const planId = planIdFromDodoProductId(params.subscription.product_id);
+  if (!planId) {
+    throw new Error(`Unmapped Dodo product ${params.subscription.product_id}`);
+  }
   const snapshot = deriveEntitlementSnapshot({
     planId,
     dodoStatus: asDodoStatus(params.subscription.status),
@@ -131,7 +134,7 @@ export async function persistSubscriptionForUser(params: {
 
   const latest = entitling
     ? deriveEntitlementSnapshot({
-        planId: entitling.plan_id as PlanId,
+        planId: canonicalPlanId(entitling.plan_id),
         dodoStatus: asDodoStatus(entitling.dodo_status as string),
         cancelAtNextBillingDate: Boolean(entitling.cancel_at_next_billing),
         currentPeriodEnd: entitling.current_period_end as string | null,
@@ -179,7 +182,7 @@ export async function getEntitlementForUser(userId: string) {
 
   if (entitling) {
     return deriveEntitlementSnapshot({
-      planId: entitling.plan_id as PlanId,
+      planId: canonicalPlanId(entitling.plan_id) ?? (console.error("stored plan id is not mapped", entitling.plan_id), null),
       dodoStatus: asDodoStatus(entitling.dodo_status as string),
       cancelAtNextBillingDate: Boolean(entitling.cancel_at_next_billing),
       currentPeriodEnd: entitling.current_period_end as string | null,
@@ -197,7 +200,7 @@ export async function getEntitlementForUser(userId: string) {
   }
 
   return applyCatalogLimits({
-    planId: data.plan_id as PlanId,
+    planId: canonicalPlanId(data.plan_id) ?? "free",
     entitled: Boolean(data.entitled),
     status: data.status as import("./entitlements").BillingStatus,
     currentPeriodEnd: (data.current_period_end as string | null) ?? null,

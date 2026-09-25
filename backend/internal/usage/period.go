@@ -34,6 +34,10 @@ func EditGrantKey(base string) string {
 	return base + ":edit"
 }
 
+func MidiGrantKey(base string) string {
+	return base + ":midi"
+}
+
 type PeriodInput struct {
 	UserID         uuid.UUID
 	PlanID         domain.PlanID

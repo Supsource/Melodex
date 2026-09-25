@@ -186,7 +186,7 @@ Open [http://localhost:3000](http://localhost:3000).
      - `DODO_PAYMENTS_API_KEY` — Live secret key from Dodo Business → API
      - `DODO_PAYMENTS_ENVIRONMENT` — `live_mode` (`live` and `production` also work)
      - `DODO_PAYMENTS_WEBHOOK_KEY` — signing secret from the **Live** webhook
-     - `DODO_PRODUCT_HOBBY_MONTHLY`, `DODO_PRODUCT_CREATOR_MONTHLY`, `DODO_PRODUCT_LABEL_MONTHLY` — Live product ids
+     - `DODO_PRODUCT_HOBBY_MONTHLY`, `DODO_PRODUCT_CREATOR_MONTHLY`, `DODO_PRODUCT_PRODUCER_MONTHLY` — Live product ids. `DODO_PRODUCT_LABEL_MONTHLY` is a legacy alias for Producer.
 3. In **Dodo Live** (not test), point a webhook at `https://melodexstudio.com/api/webhooks/dodo`
 4. Redeploy after adding or changing env vars. Live product ids with a test API key return `422 Product … does not exist`.
 

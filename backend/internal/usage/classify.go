@@ -3,23 +3,56 @@ package usage
 type Meter string
 
 const (
-	MeterGeneration Meter = "generation"
+	MeterSong       Meter = "song"
+	MeterMidi       Meter = "midi"
 	MeterEdit       Meter = "edit"
+	MeterGeneration       = MeterSong
 )
 
 type OperationType string
 
 const (
 	OpSongGeneration    OperationType = "song_generation"
+	OpMidiGeneration    OperationType = "midi_generation"
 	OpContentGeneration OperationType = "content_generation"
 	OpProjectEdit       OperationType = "project_edit"
 )
 
 func MeterFor(op OperationType) Meter {
-	if op == OpProjectEdit {
+	switch op {
+	case OpProjectEdit:
 		return MeterEdit
+	case OpMidiGeneration:
+		return MeterMidi
+	default:
+		return MeterSong
 	}
-	return MeterGeneration
+}
+
+func isAudioMode(mode string) bool {
+	switch mode {
+	case "wav", "instrument_only", "instrument_vocals", "stems":
+		return true
+	default:
+		return false
+	}
+}
+
+// ResolveBilling picks the allowance from the operation itself.
+// A client-supplied meter is ignored. Audio modes, including stems, are one AI song generation.
+// MIDI mode generations are MIDI generations. Project edits are AI MIDI edits.
+func ResolveBilling(prompt, generationMode string, ctx ProjectContext) Classification {
+	base := Classify(prompt, ctx)
+	if base.Meter == MeterEdit {
+		return base
+	}
+	if isAudioMode(generationMode) {
+		return Classification{Meter: MeterSong, Operation: OpSongGeneration}
+	}
+	if generationMode == "midi" {
+		return Classification{Meter: MeterMidi, Operation: OpMidiGeneration}
+	}
+	return base
 }
 
 type ProjectContext struct {

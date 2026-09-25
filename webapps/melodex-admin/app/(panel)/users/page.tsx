@@ -17,7 +17,7 @@ const PLAN_FILTERS = [
   { label: "Free", value: "free" },
   { label: "Hobby", value: "hobby" },
   { label: "Creator", value: "creator" },
-  { label: "Label", value: "label" },
+  { label: "Producer", value: "producer" },
 ];
 
 export default async function AdminUsersPage({

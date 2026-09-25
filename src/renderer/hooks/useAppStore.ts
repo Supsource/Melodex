@@ -3,7 +3,7 @@ import { validateActions, isExplicitNewSongPrompt } from '../../musicEngine/acti
 import { resolveTrackReferenceFromParameters } from '../../musicEngine/trackReference';
 
 import { applyTrackInstrumentSelection, defaultInstrumentForTrackType } from '@common/audio';
-import { PLAN_CATALOG, capProjectTracks, trackCapFor } from '@common/planCatalog';
+import { PLAN_CATALOG, allowanceBlock, canCreateAnotherTrack, capProjectTracks, trackCapFor } from '@common/planCatalog';
 import { defaultTrackDisplayName } from '@common/trackDisplay';
 import { syncClipFields } from '@common/clips';
 import { hasPlayableContent } from '@common/playback';
@@ -48,7 +48,7 @@ import {
   type MusicalPromptAttachment
 } from '@common/musicalContext';
 import { getDesktopApi, hasElectronBridge } from '@/lib/ipc';
-import { ReportedGenerationError, shouldReserveServerGeneration, withServerGenerationJob } from '@/lib/billableGeneration';
+import { ReportedGenerationError, meterForAiTurn, shouldReserveServerGeneration, withServerGenerationJob } from '@/lib/billableGeneration';
 import {
   buildIsolatedLyriaPrompt,
   GENERATE_INSTRUMENT_SPECS,
@@ -2455,7 +2455,20 @@ async function executePrompt(
     });
     };
 
-    if (shouldReserveServerGeneration(route.kind, snapshot.tracks.length, prompt, useAppStore.getState().generationMode)) {
+    const generationMode = useAppStore.getState().generationMode;
+    const meter = meterForAiTurn(route.kind, prompt, snapshot.tracks.map((track) => track.type), generationMode);
+    const blocked = allowanceBlock(useAppStore.getState().entitlement, meter ?? 'song');
+    if (meter && blocked) {
+      useTimelineStore.getState().clearAiHighlight();
+      useAppStore.setState({
+        messages: [...nextMessages, createMessage('assistant', blocked)],
+        generationStage: 'ready',
+        statusLine: blocked.split('\n')[0] ?? blocked
+      });
+      return;
+    }
+
+    if (shouldReserveServerGeneration(route.kind, snapshot.tracks.length, prompt, generationMode)) {
       const userMessage = nextMessages[nextMessages.length - 1];
       await withServerGenerationJob(
         {
@@ -2579,7 +2592,14 @@ export const useAppStore = create<AppState>((set, get) => ({
     currentPeriodEnd: null,
     cancelAtPeriodEnd: false,
     generationLimit: PLAN_CATALOG.free.generationLimit,
+    generationsRemaining: PLAN_CATALOG.free.generationLimit,
+    generationsUsed: 0,
+    midiGenerationLimit: PLAN_CATALOG.free.midiGenerationLimit,
+    midiGenerationsRemaining: PLAN_CATALOG.free.midiGenerationLimit,
+    midiGenerationsUsed: 0,
     editLimit: PLAN_CATALOG.free.editLimit,
+    editsRemaining: PLAN_CATALOG.free.editLimit,
+    editsUsed: 0,
     maxTracks: PLAN_CATALOG.free.maxTracks
   },
   async login() {
@@ -3476,9 +3496,9 @@ export const useAppStore = create<AppState>((set, get) => ({
     const entitlement = get().entitlement;
     const maxTracks = trackCapFor(entitlement?.planId, entitlement?.maxTracks);
     const currentCount = get().currentProject?.tracks.length ?? 0;
-    if (typeof maxTracks === 'number' && currentCount >= maxTracks) {
+    if (!canCreateAnotherTrack(currentCount, maxTracks)) {
       set({
-        statusLine: `This plan includes ${maxTracks} tracks. Upgrade for more.`
+        statusLine: `This plan includes ${maxTracks} tracks. You can keep editing this project, and upgrading adds room for more tracks.`
       });
       return;
     }
