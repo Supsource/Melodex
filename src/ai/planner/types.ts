@@ -7,6 +7,7 @@ export const MUSICAL_EDIT_PLANNER_PROVIDER = 'gemini' as const satisfies AiPlann
 export interface PlannerRequest {
   prompt: string;
   context: EditContext;
+  signal?: AbortSignal;
 }
 
 export interface PlannerResult {
