@@ -224,3 +224,124 @@ export async function transcribeChunksWithRetry<T>(
   }
   return results;
 }
+
+/** A tail shorter than this is retried once more with a longer leading context. */
+export const SHORT_TAIL_SECONDS = 12;
+/** Expanded tail jobs stay well under the provider's per-job limit. */
+export const EXPANDED_TAIL_SECONDS = 15;
+
+export interface TranscriptionGap {
+  startSec: number;
+  endSec: number;
+  skipReason?: string;
+}
+
+export interface ChunkRunOutcome<T> {
+  value: T | null;
+  skipReason?: string;
+}
+
+/**
+ * A short final slice often returns no notes. Pull the start earlier so the
+ * provider hears the preceding phrase, without exceeding the per-job limit.
+ */
+export function expandedTailChunk(chunk: TranscriptionChunk): TranscriptionChunk | null {
+  const length = chunk.endSec - chunk.startSec;
+  if (!(length > 0) || length > SHORT_TAIL_SECONDS) {
+    return null;
+  }
+  const startSec = roundMillis(Math.max(0, chunk.endSec - EXPANDED_TAIL_SECONDS));
+  if (startSec >= chunk.startSec - 0.05) {
+    return null;
+  }
+  if (chunk.endSec - startSec > MIRELO_MAX_CHUNK_SECONDS) {
+    return null;
+  }
+  return { index: chunk.index, startSec, endSec: chunk.endSec };
+}
+
+/**
+ * Transcribe each chunk independently. A failed chunk is retried once.
+ * A short final chunk then gets one expanded-boundary retry. Successful
+ * chunks are never run again. A permanent failure becomes a gap instead of
+ * discarding the chunks that already succeeded.
+ */
+export async function collectArrangementChunks<T>(
+  chunks: readonly TranscriptionChunk[],
+  run: (
+    chunk: TranscriptionChunk,
+    attempt: number,
+    kind: 'original' | 'expanded'
+  ) => Promise<ChunkRunOutcome<T>>
+): Promise<{ results: T[]; gaps: TranscriptionGap[] }> {
+  const results: T[] = [];
+  const gaps: TranscriptionGap[] = [];
+  for (let index = 0; index < chunks.length; index += 1) {
+    const chunk = chunks[index]!;
+    let outcome = await run(chunk, 1, 'original');
+    if (outcome.value == null) {
+      outcome = await run(chunk, 2, 'original');
+    }
+    if (outcome.value == null && index === chunks.length - 1) {
+      const expanded = expandedTailChunk(chunk);
+      if (expanded) {
+        const expandedOutcome = await run(expanded, 1, 'expanded');
+        if (expandedOutcome.value != null) {
+          results.push(expandedOutcome.value);
+          continue;
+        }
+        outcome = {
+          value: null,
+          ...(expandedOutcome.skipReason ?? outcome.skipReason
+            ? { skipReason: expandedOutcome.skipReason ?? outcome.skipReason }
+            : {})
+        };
+      }
+    }
+    if (outcome.value == null) {
+      gaps.push({
+        startSec: chunk.startSec,
+        endSec: chunk.endSec,
+        ...(outcome.skipReason ? { skipReason: outcome.skipReason } : {})
+      });
+      continue;
+    }
+    results.push(outcome.value);
+  }
+  return { results, gaps };
+}
+
+function transcriptionFailureDetail(skipReason?: string): string {
+  switch (skipReason) {
+    case 'empty':
+      return ' The transcription completed with no notes.';
+    case 'upstream':
+      return ' The transcription service returned an error.';
+    case 'timeout':
+      return ' The transcription timed out.';
+    case 'invalid':
+      return ' The audio slice was rejected.';
+    case 'preflight':
+      return ' The transcription service declined the request.';
+    case 'cap':
+      return ' The section exceeded the transcription limit.';
+    default:
+      return '';
+  }
+}
+
+export function partialMidiMessage(
+  gaps: readonly TranscriptionGap[],
+  sourceDurationSec: number
+): string {
+  const detail = transcriptionFailureDetail(gaps[gaps.length - 1]?.skipReason);
+  const onlyTail = gaps.length === 1
+    && gaps[0]!.endSec >= sourceDurationSec - 0.05
+    && gaps[0]!.startSec > 0;
+  if (onlyTail) {
+    const seconds = Math.max(1, Math.round(gaps[0]!.endSec - gaps[0]!.startSec));
+    return `Generated editable MIDI for most of the song. The final ${seconds} seconds could not be transcribed.${detail}`;
+  }
+  const ranges = gaps.map((gap) => `${formatClock(gap.startSec)}–${formatClock(gap.endSec)}`).join(', ');
+  return `Generated editable MIDI for most of the song. ${ranges} could not be transcribed.${detail}`;
+}
