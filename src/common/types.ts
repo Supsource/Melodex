@@ -46,6 +46,8 @@ export const IPC_CHANNELS = {
   projectCheckAutosaveRecovery: 'project:check-autosave-recovery',
   projectRestoreAutosave: 'project:restore-autosave',
   aiInterpretPrompt: 'ai:interpret-prompt',
+  aiCancelJob: 'ai:cancel-job',
+  aiFinishJob: 'ai:finish-job',
   aiPlanMusicalEdit: 'ai:plan-musical-edit',
   aiCopilotRound: 'ai:copilot-round',
   aiCopilotStream: 'ai:copilot-stream',
@@ -1003,6 +1005,8 @@ export interface ChatMessage {
   webSearchError?: string;
   /** Identity-only Copilot attachments. Notes are resolved at send time. */
   musicalAttachments?: import('./musicalContext').MusicalPromptAttachment[];
+  /** The user stopped this turn before it changed the project. */
+  cancelled?: boolean;
 }
 
 export interface AppInfo {
@@ -1161,10 +1165,17 @@ export interface DesktopBridge {
     restoreAutosave: (projectPath: string) => Promise<IpcResult<MusicProject | null>>;
   };
   ai: {
-    interpretPrompt: (prompt: string, project?: MusicProject) => Promise<IpcResult<AIResponse | null>>;
+    interpretPrompt: (
+      prompt: string,
+      project?: MusicProject,
+      options?: { jobId?: string }
+    ) => Promise<IpcResult<AIResponse | null>>;
+    cancelJob: (jobId: string) => Promise<void>;
+    finishJob: (jobId: string) => Promise<void>;
     copilotRound: (
       project: MusicProject,
-      messages: CopilotApiMessage[]
+      messages: CopilotApiMessage[],
+      options?: { jobId?: string }
     ) => Promise<
       IpcResult<{
         stopReason: string | null;
@@ -1176,10 +1187,12 @@ export interface DesktopBridge {
     >;
     onCopilotStream: (listener: (event: CopilotStreamEvent) => void) => () => void;
     generateProjectFoundation: (
-      request: ProjectFoundationGenerateRequest
+      request: ProjectFoundationGenerateRequest,
+      options?: { jobId?: string }
     ) => Promise<IpcResult<ProjectFoundationGenerateResult | null>>;
     generateInstrument: (
-      request: GenerateInstrumentRequest
+      request: GenerateInstrumentRequest,
+      options?: { jobId?: string }
     ) => Promise<IpcResult<GenerateInstrumentResult | null>>;
     onGenerateInstrumentProgress: (listener: (event: InstrumentGenerationProgress) => void) => () => void;
     getProviderStatus: () => Promise<AiProviderStatus>;
@@ -1194,6 +1207,7 @@ export interface DesktopBridge {
       focusedSectionId?: string | null;
       playbackLoop?: { startBar: number; endBar: number } | null;
       playheadBar?: number;
+      jobId?: string;
     }) => Promise<IpcResult<{
       explanation: string;
       intent: string;
