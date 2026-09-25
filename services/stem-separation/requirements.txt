@@ -7,3 +7,4 @@
 # On Ubuntu/Debian: sudo apt install ffmpeg
 
 demucs>=4.0.0
+numpy>=1.24
