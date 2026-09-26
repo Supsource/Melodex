@@ -1,4 +1,5 @@
-import Image from "next/image";
+import { MusicIllustration } from "@/components/illustrations/music-illustration";
+import { storyIllustration } from "@/lib/illustrations";
 import Link from "next/link";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -156,21 +157,11 @@ export function BlogArticle({ post }: { post: BlogPost }) {
         </div>
       </header>
 
-      {post.coverImage ? (
-        <div className="px-5 pb-4 md:px-6 md:pb-8">
-          <div className="mx-auto max-w-[1120px] overflow-hidden rounded-2xl bg-mdx-surface ring-1 ring-mdx-hairline">
-            <Image
-              src={post.coverImage}
-              alt={post.coverAlt ?? ""}
-              width={1672}
-              height={941}
-              className="h-auto w-full"
-              sizes="(min-width: 1120px) 1120px, 100vw"
-              priority
-            />
-          </div>
+      <section className="px-5 pb-12 md:px-8 md:pb-16">
+        <div className="mx-auto max-w-[1120px] overflow-hidden rounded-2xl ring-1 ring-mdx-hairline">
+          <MusicIllustration kind={storyIllustration(post.title)} />
         </div>
-      ) : null}
+      </section>
 
       <div className="px-5 py-12 md:px-6 md:py-16">
         <div className="mx-auto max-w-3xl">
