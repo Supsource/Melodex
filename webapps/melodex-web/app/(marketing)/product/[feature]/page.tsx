@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import Image from "next/image";
+import { MusicIllustration } from "@/components/illustrations/music-illustration";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
@@ -119,15 +119,7 @@ export default async function ProductFeaturePage({
                 </p>
               </div>
               <div className="overflow-hidden rounded-2xl bg-mdx-surface ring-1 ring-mdx-hairline">
-                <Image
-                  src={feature.image}
-                  alt={feature.imageAlt}
-                  width={1586}
-                  height={992}
-                  className="aspect-[16/10] h-auto w-full object-cover"
-                  sizes="(min-width: 1024px) 60vw, 100vw"
-                  priority
-                />
+                <MusicIllustration kind={feature.illustration} />
               </div>
             </div>
           </div>
