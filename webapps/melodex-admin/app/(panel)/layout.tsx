@@ -1,63 +1,19 @@
+import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 
-import { AdminNavbar } from "@/components/admin";
-import { isAdminUser } from "@/lib/auth/is-admin";
-import { createClient } from "@/lib/supabase/server";
+import { AdminSidebar } from "@/components/admin/admin-sidebar";
+import { ADMIN_COOKIE, adminConfig, verifySessionValue } from "@/lib/auth/session";
 
-export default async function ShellLayout({
-  children,
-}: {
-  children: React.ReactNode;
-}) {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-
-  if (!user || !isAdminUser(user)) {
+export default async function ShellLayout({ children }: { children: React.ReactNode }) {
+  const token = (await cookies()).get(ADMIN_COOKIE)?.value;
+  if (!(await verifySessionValue(token))) {
     redirect("/login?next=/dashboard");
   }
 
-  const displayName =
-    user.user_metadata?.full_name ??
-    user.user_metadata?.name ??
-    user.email?.split("@")[0] ??
-    "Admin";
-
   return (
-    <div className="relative min-h-svh bg-mdx-bg">
-      <div
-        aria-hidden
-        className="pointer-events-none fixed inset-0 opacity-40"
-        style={{
-          backgroundImage:
-            "radial-gradient(circle at 1px 1px, var(--mdx-border) 1px, transparent 0)",
-          backgroundSize: "28px 28px",
-        }}
-      />
-      <div
-        aria-hidden
-        className="pointer-events-none fixed inset-0"
-        style={{
-          background:
-            "radial-gradient(ellipse 70% 50% at 50% -10%, color-mix(in srgb, #b3402e 6%, transparent), transparent 60%)",
-        }}
-      />
-
-      <div className="relative flex min-h-svh flex-col">
-        <AdminNavbar
-          user={{
-            name: displayName,
-            email: user.email,
-            avatar:
-              user.user_metadata?.avatar_url ??
-              user.user_metadata?.picture,
-          }}
-        />
-        <div className="mx-auto w-full max-w-7xl flex-1 px-4 py-8 sm:px-6 lg:px-8 lg:py-10">
-          {children}
-        </div>
-      </div>
+    <div className="flex min-h-svh bg-mdx-bg text-mdx-fg">
+      <AdminSidebar email={adminConfig()?.email ?? "Admin"} />
+      <main className="min-w-0 flex-1 px-5 py-6 lg:px-8">{children}</main>
     </div>
   );
 }
