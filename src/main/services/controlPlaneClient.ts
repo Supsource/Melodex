@@ -113,6 +113,83 @@ export async function controlSend<T>(
   }
 }
 
+const ANALYTICS_QUEUE_LIMIT = 20;
+const analyticsQueue: Array<{ path: '/v1/events' | '/v1/presence'; body: unknown }> = [];
+let analyticsFlushing = false;
+
+/** Best-effort analytics. Never refreshes or clears the desktop session. */
+async function postAnalytics(path: string, body: unknown): Promise<boolean> {
+  const headers = authorizationHeaderRecord();
+  if (!headers.Authorization) {
+    return false;
+  }
+  try {
+    const response = await fetch(`${runtimeControlApiUrl()}${path}`, {
+      method: 'POST',
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+        ...headers
+      },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(4000)
+    });
+    return response.ok;
+  } catch {
+    return false;
+  }
+}
+
+function enqueueAnalytics(path: '/v1/events' | '/v1/presence', body: unknown): void {
+  if (!authorizationHeaderRecord().Authorization) {
+    return;
+  }
+  analyticsQueue.push({ path, body });
+  if (analyticsQueue.length > ANALYTICS_QUEUE_LIMIT) {
+    analyticsQueue.splice(0, analyticsQueue.length - ANALYTICS_QUEUE_LIMIT);
+  }
+}
+
+async function flushAnalytics(): Promise<void> {
+  if (analyticsFlushing) {
+    return;
+  }
+  analyticsFlushing = true;
+  try {
+    while (analyticsQueue.length > 0) {
+      const next = analyticsQueue[0];
+      if (!next) {
+        return;
+      }
+      const sent = await postAnalytics(next.path, next.body);
+      if (!sent) {
+        return;
+      }
+      analyticsQueue.shift();
+    }
+  } finally {
+    analyticsFlushing = false;
+  }
+}
+
+export async function recordProductEvent(input: {
+  eventName: 'app_opened' | 'session_started' | 'session_ended' | 'project_exported' | 'error_occurred';
+  sessionId?: string;
+  projectId?: string;
+  metadata?: Record<string, unknown>;
+}): Promise<void> {
+  enqueueAnalytics('/v1/events', input);
+  await flushAnalytics();
+}
+
+export async function touchPresence(input: {
+  sessionId?: string;
+  activity: 'idle' | 'generating' | 'exporting';
+}): Promise<void> {
+  enqueueAnalytics('/v1/presence', input);
+  await flushAnalytics();
+}
+
 export async function fetchCreditBalance(): Promise<CreditBalance | null> {
   const result = await controlGet<CreditBalance>('/v1/me/credits');
   if (!result.ok) {
