@@ -1,10 +1,8 @@
 import { NextResponse } from "next/server";
 
 import { getCookieUser } from "@/lib/auth/request-user";
-import { getOrCreateDodoCustomer } from "@/lib/billing/customers";
-import { dodoCheckoutFailure, getDodoClient } from "@/lib/billing/dodo";
-import { getDodoProductId, isPaidPlanId } from "@/lib/billing/plans";
-import { getSiteUrl } from "@/lib/site-url";
+import { isPaidPlanId } from "@/lib/billing/plans";
+import { CheckoutStartError, createPaidCheckoutUrl } from "@/lib/billing/start-checkout";
 
 export async function POST(request: Request) {
   const user = await getCookieUser();
@@ -33,29 +31,12 @@ export async function POST(request: Request) {
   }
 
   try {
-    const productId = getDodoProductId(record.planId);
-    const customerId = await getOrCreateDodoCustomer(user);
-    const dodo = getDodoClient();
-    const session = await dodo.checkoutSessions.create({
-      product_cart: [{ product_id: productId, quantity: 1 }],
-      customer: { customer_id: customerId },
-      return_url: `${getSiteUrl()}/app/pricing?checkout=return`,
-      metadata: {
-        melodex_user_id: user.id,
-        plan_id: record.planId,
-      },
-    });
-
-    if (!session.checkout_url) {
-      return NextResponse.json({ error: "Checkout unavailable" }, { status: 502 });
-    }
-
-    return NextResponse.json({ checkoutUrl: session.checkout_url });
+    const checkoutUrl = await createPaidCheckoutUrl(user, record.planId);
+    return NextResponse.json({ checkoutUrl });
   } catch (error) {
-    if (error instanceof Error && error.message.startsWith("Missing ")) {
-      return NextResponse.json({ error: error.message }, { status: 500 });
+    if (error instanceof CheckoutStartError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
     }
-    const failure = dodoCheckoutFailure(error);
-    return NextResponse.json({ error: failure.error }, { status: failure.status });
+    return NextResponse.json({ error: "Checkout failed" }, { status: 500 });
   }
 }
