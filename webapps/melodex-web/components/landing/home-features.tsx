@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 
 import {
-  ProductShot,
+  ProductIllustration,
   ProductTray,
 } from "@/components/landing/product-frame";
 import { Reveal } from "@/components/landing/reveal";
@@ -75,11 +75,7 @@ export function HomeFeatures() {
         }
         visual={
           <ProductTray>
-            <ProductShot
-              src="/marketing/features/prompts-to-sessions.png"
-              alt="A prompt unfolding into drums, bass, chords, and melody on an editable timeline"
-              imageClassName="aspect-[16/10] object-cover"
-            />
+            <ProductIllustration kind="prompt" />
           </ProductTray>
         }
       />
@@ -96,11 +92,7 @@ export function HomeFeatures() {
         }
         visual={
           <ProductTray>
-            <ProductShot
-              src="/marketing/features/session-not-file.png"
-              alt="A targeted chorus edit inside a structured multitrack session"
-              imageClassName="aspect-[16/10] object-cover"
-            />
+            <ProductIllustration kind="edit" />
           </ProductTray>
         }
       />
@@ -117,11 +109,7 @@ export function HomeFeatures() {
           </Reveal>
           <Reveal delay={0.06}>
             <ProductTray>
-              <ProductShot
-                src="/marketing/features/every-daw.png"
-                alt="One music session flowing into a stereo mix, stems, MIDI, and other production workspaces"
-                imageClassName="aspect-[16/10] object-cover"
-              />
+              <ProductIllustration kind="export" />
             </ProductTray>
           </Reveal>
         </div>
@@ -131,11 +119,9 @@ export function HomeFeatures() {
         <div className="mx-auto grid max-w-[1180px] items-center gap-10 lg:grid-cols-[1.1fr_0.9fr] lg:gap-16">
           <Reveal>
             <ProductTray>
-              <ProductShot
-                src="/marketing/features/iterate-in-words.png"
-                alt="Successive targeted revisions of the same musical arrangement"
+              <ProductIllustration
+                kind="checkpoints"
                 className="w-full"
-                imageClassName="aspect-[16/10] object-cover"
               />
             </ProductTray>
           </Reveal>
