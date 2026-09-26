@@ -1,183 +1,77 @@
-import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import {
-  ArrowLeft,
-  Calendar,
-  CreditCard,
-  KeyRound,
-  Mail,
-  ShieldCheck,
-  User,
-} from "lucide-react";
 
-import { ProductPanel } from "@/components/ui/page-chrome";
-import { getUserById, getActivityLog } from "@/lib/admin/queries";
+import { PageTitle, Stat, Warnings } from "@/components/admin/blocks";
+import { formatNumber, formatUsdFromCents, formatWhen } from "@/lib/admin/format";
+import { loadAnalytics } from "@/lib/admin/load";
+import { actionLabel, buildReport, timelineFor } from "@/lib/admin/metrics";
 
-export const metadata: Metadata = {
-  title: "User — Admin — Melodex Studio",
-};
-
-export const dynamic = "force-dynamic";
-
-function formatDate(dateStr: string): string {
-  return new Date(dateStr).toLocaleDateString("en-US", {
-    month: "long",
-    day: "numeric",
-    year: "numeric",
-  });
-}
-
-function timeAgo(dateStr: string): string {
-  const now = Date.now();
-  const then = new Date(dateStr).getTime();
-  const diffMs = now - then;
-  const diffMin = Math.floor(diffMs / 60000);
-  const diffHr = Math.floor(diffMs / 3600000);
-  const diffDay = Math.floor(diffMs / 86400000);
-
-  if (diffMin < 1) return "just now";
-  if (diffMin < 60) return `${diffMin}m ago`;
-  if (diffHr < 24) return `${diffHr}h ago`;
-  if (diffDay < 7) return `${diffDay}d ago`;
-  return formatDate(dateStr);
-}
-
-export default async function AdminUserDetailPage({
-  params,
-}: {
-  params: Promise<{ id: string }>;
-}) {
+export default async function UserDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const [user, activityResult] = await Promise.all([
-    getUserById(id),
-    getActivityLog({ userId: id, pageSize: 20 }),
-  ]);
-
-  if (!user) {
-    notFound();
+  const loaded = await loadAnalytics();
+  if (loaded.error) {
+    return (
+      <>
+        <PageTitle title="User" />
+        <Warnings warnings={loaded.warnings} error={loaded.error} />
+      </>
+    );
   }
-
-  const initials = (user.full_name ?? user.email ?? "U")
-    .split(" ")
-    .map((p) => p[0])
-    .join("")
-    .slice(0, 2)
-    .toUpperCase();
+  const report = buildReport(loaded.facts);
+  const user = report.users.find((row) => row.id === id);
+  if (!user) notFound();
+  const timeline = timelineFor(loaded.facts, id);
 
   return (
     <>
-      <Link
-        href="/users"
-        className="mb-6 inline-flex items-center gap-1.5 text-sm text-mdx-fg-muted transition-colors hover:text-mdx-fg"
-      >
-        <ArrowLeft className="size-3.5" />
-        Back to users
+      <PageTitle title={user.email || user.id} description={user.id} />
+      <Link href="/users" className="mb-4 inline-block text-sm text-mdx-fg-muted hover:text-mdx-fg">
+        All users
       </Link>
-
-      <div className="mb-8 flex flex-col gap-4 sm:flex-row sm:items-center">
-        {user.avatar_url ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
-            src={user.avatar_url}
-            alt=""
-            className="size-16 rounded-full object-cover"
-          />
-        ) : (
-          <div className="flex size-16 items-center justify-center rounded-full bg-mdx-bg-subtle text-xl font-medium text-mdx-fg">
-            {initials}
-          </div>
-        )}
-
-        <div>
-          <h1 className="font-serif text-2xl tracking-tight text-mdx-fg sm:text-3xl">
-            {user.full_name ?? "Unnamed User"}
-          </h1>
-          <p className="mt-1 text-sm text-mdx-fg-muted">{user.email}</p>
-        </div>
+      <Warnings warnings={loaded.warnings} error={null} />
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <Stat label="Plan" value={user.plan} hint={user.paying ? "Paying" : "Not a paid plan"} />
+        <Stat label="Songs" value={formatNumber(user.songs)} />
+        <Stat label="AI actions" value={formatNumber(user.aiActions)} />
+        <Stat label="Projects" value={formatNumber(user.projects)} />
+        <Stat label="Recorded sessions" value={formatNumber(user.sessions)} />
+        <Stat label="Exports recorded" value={formatNumber(user.exports)} />
+        <Stat label="Amount paid" value={formatUsdFromCents(user.amountPaidCents)} hint="Confirmed Dodo charges only. Same figure as lifetime cash we can see." />
+        <Stat label="Active in the last 2 minutes" value={user.activeNow ? "Yes" : "No"} />
+        <Stat label="Returning" value={user.returning ? "Yes" : "No"} />
+        <Stat label="Last active" value={formatWhen(user.lastActive)} />
+        <Stat label="Last AI action" value={formatWhen(user.lastAi)} />
+        <Stat label="Signed up" value={formatWhen(user.createdAt)} />
       </div>
 
-      <div className="grid gap-6 lg:grid-cols-3">
-        <ProductPanel className="lg:col-span-1">
-          <h2 className="mb-4 text-base font-medium text-mdx-fg">Profile</h2>
-          <dl className="space-y-4">
-            <div className="flex items-start gap-3">
-              <User className="mt-0.5 size-4 shrink-0 text-mdx-fg-subtle" />
+      <h2 className="mb-2 mt-8 text-sm font-medium">Activity</h2>
+      {timeline.length === 0 ? (
+        <p className="text-sm text-mdx-fg-muted">No activity recorded for this user.</p>
+      ) : (
+        <ul className="divide-y divide-mdx-border rounded-md border border-mdx-border">
+          {timeline.map((item) => (
+            <li key={item.id} className="grid gap-1 px-3 py-2 text-sm md:grid-cols-[9rem_1fr]">
+              <span className="text-mdx-fg-subtle">{formatWhen(item.at)}</span>
               <div>
-                <dt className="text-xs text-mdx-fg-subtle">User ID</dt>
-                <dd className="mt-0.5 font-mono text-xs text-mdx-fg-muted">
-                  {user.id}
-                </dd>
+                <p>{item.title}</p>
+                <p className="text-xs text-mdx-fg-muted">
+                  {[
+                    item.action ? actionLabel(item.action) : null,
+                    item.provider,
+                    item.projectId ? `project ${item.projectId}` : null,
+                    item.latencyMs != null ? `${item.latencyMs} ms` : null,
+                    item.success == null ? null : item.success ? "success" : "failed",
+                    item.error,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </p>
+                {item.detail ? <p className="mt-1 text-mdx-fg-muted">{item.detail}</p> : null}
               </div>
-            </div>
-            <div className="flex items-start gap-3">
-              <CreditCard className="mt-0.5 size-4 shrink-0 text-mdx-fg-subtle" />
-              <div>
-                <dt className="text-xs text-mdx-fg-subtle">Plan</dt>
-                <dd className="mt-0.5 capitalize text-mdx-fg">{user.plan}</dd>
-              </div>
-            </div>
-            <div className="flex items-start gap-3">
-              <KeyRound className="mt-0.5 size-4 shrink-0 text-mdx-fg-subtle" />
-              <div>
-                <dt className="text-xs text-mdx-fg-subtle">Auth Provider</dt>
-                <dd className="mt-0.5 text-mdx-fg">{user.auth_provider}</dd>
-              </div>
-            </div>
-            <div className="flex items-start gap-3">
-              <Calendar className="mt-0.5 size-4 shrink-0 text-mdx-fg-subtle" />
-              <div>
-                <dt className="text-xs text-mdx-fg-subtle">Joined</dt>
-                <dd className="mt-0.5 text-mdx-fg">
-                  {formatDate(user.created_at)}
-                </dd>
-              </div>
-            </div>
-            <div className="flex items-start gap-3">
-              <Mail className="mt-0.5 size-4 shrink-0 text-mdx-fg-subtle" />
-              <div>
-                <dt className="text-xs text-mdx-fg-subtle">Last Active</dt>
-                <dd className="mt-0.5 text-mdx-fg">
-                  {user.last_sign_in_at
-                    ? formatDate(user.last_sign_in_at)
-                    : "Never"}
-                </dd>
-              </div>
-            </div>
-          </dl>
-        </ProductPanel>
-
-        <ProductPanel className="lg:col-span-2">
-          <h2 className="mb-4 text-base font-medium text-mdx-fg">
-            Recent activity
-          </h2>
-
-          {!activityResult.events.length ? (
-            <div className="flex h-32 items-center justify-center text-sm text-mdx-fg-muted">
-              No activity recorded
-            </div>
-          ) : (
-            <div className="space-y-1">
-              {activityResult.events.map((event) => (
-                <div
-                  key={event.id}
-                  className="flex items-center gap-3 rounded-lg px-3 py-2 transition-colors hover:bg-mdx-bg-subtle/50"
-                >
-                  <ShieldCheck className="size-4 shrink-0 text-mdx-fg-subtle" />
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm text-mdx-fg">
-                      {event.event_type.replace(/_/g, " ")}
-                    </p>
-                  </div>
-                  <span className="shrink-0 text-xs text-mdx-fg-subtle">
-                    {timeAgo(event.created_at)}
-                  </span>
-                </div>
-              ))}
-            </div>
-          )}
-        </ProductPanel>
-      </div>
+            </li>
+          ))}
+        </ul>
+      )}
     </>
   );
 }
