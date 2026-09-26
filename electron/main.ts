@@ -16,6 +16,7 @@ import { startAuthLoopbackServer, AUTH_LOOPBACK_PATH } from '../src/main/service
 import { writePendingAuthUrl } from '../src/main/services/authPendingUrl';
 import { notifyAuthCallbackCode, notifyAuthCallbackUrl } from '../src/main/services/desktopAuthWait';
 import { runtimeControlApiUrl } from '../src/main/services/controlPlaneClient';
+import { startProductAnalytics } from '../src/main/services/productAnalytics';
 import { fetchEntitlements } from '../src/main/services/entitlementsManager';
 import { createAppMenu } from '../src/main/menu';
 import { attachWindowCloseGuard, registerAppCloseIpc, registerBeforeQuitGuard } from '../src/main/appCloseGuard';
@@ -191,6 +192,7 @@ async function bootstrap(): Promise<void> {
 
   await loadStoredToken();
   await ensureFreshSession();
+  startProductAnalytics();
   onAuthSessionChanged(() => {
     sendAuthState(mainWindow);
     void fetchEntitlements().then((snapshot) => sendEntitlements(mainWindow, snapshot));

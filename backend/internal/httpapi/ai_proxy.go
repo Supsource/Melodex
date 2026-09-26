@@ -13,6 +13,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/Supsource/Melodex/backend/internal/config"
 )
 
@@ -33,10 +35,13 @@ type aiChatMeta struct {
 }
 
 func (s *Server) handleAIChatCompletions(w http.ResponseWriter, r *http.Request) {
-	if _, ok := UserFromContext(r.Context()); !ok {
+	user, ok := UserFromContext(r.Context())
+	if !ok {
 		writeError(w, r, http.StatusUnauthorized, "Unauthorized")
 		return
 	}
+	userID, _ := uuid.Parse(user.ID)
+	started := time.Now()
 	if strings.TrimSpace(s.cfg.AIRouterAPIKey) == "" {
 		writeError(w, r, http.StatusServiceUnavailable, "AI unavailable")
 		return
@@ -66,6 +71,7 @@ func (s *Server) handleAIChatCompletions(w http.ResponseWriter, r *http.Request)
 	}
 
 	meta := parseAIChatMeta(body)
+	prompt := lastUserExcerpt(body)
 	requestID := RequestIDFromContext(r.Context())
 	s.log.Info("ai_proxy_forward",
 		"request_id", requestID,
@@ -99,6 +105,7 @@ func (s *Server) handleAIChatCompletions(w http.ResponseWriter, r *http.Request)
 				"err_class", classifyProxyErr(err),
 				"err", safeErrString(err),
 			)
+			s.recordAI(r, userID, true, aiMeta("chat", "chat", meta.Model, prompt, safeErrString(err), started))
 			writeProxyError(rw, req, http.StatusBadGateway, "upstream unavailable", "proxy")
 		},
 		ModifyResponse: func(res *http.Response) error {
@@ -116,6 +123,9 @@ func (s *Server) handleAIChatCompletions(w http.ResponseWriter, r *http.Request)
 					"error_type", errType,
 					"error_message", errMsg,
 				)
+				s.recordAI(r, userID, true, aiMeta("chat", "chat", meta.Model, prompt, errMsg, started))
+			} else {
+				s.recordAI(r, userID, false, aiMeta("chat", "chat", meta.Model, prompt, "", started))
 			}
 			return nil
 		},
@@ -127,6 +137,46 @@ func (s *Server) handleAIChatCompletions(w http.ResponseWriter, r *http.Request)
 		},
 	}
 	proxy.ServeHTTP(w, r)
+}
+
+func lastUserExcerpt(body []byte) string {
+	var parsed struct {
+		Messages []struct {
+			Role    string          `json:"role"`
+			Content json.RawMessage `json:"content"`
+		} `json:"messages"`
+	}
+	if json.Unmarshal(body, &parsed) != nil {
+		return ""
+	}
+	for i := len(parsed.Messages) - 1; i >= 0; i-- {
+		if parsed.Messages[i].Role != "user" {
+			continue
+		}
+		raw := parsed.Messages[i].Content
+		var text string
+		if json.Unmarshal(raw, &text) == nil {
+			return text
+		}
+		var parts []struct {
+			Text string `json:"text"`
+		}
+		if json.Unmarshal(raw, &parts) == nil {
+			var b strings.Builder
+			for _, part := range parts {
+				if part.Text == "" {
+					continue
+				}
+				if b.Len() > 0 {
+					b.WriteByte(' ')
+				}
+				b.WriteString(part.Text)
+			}
+			return b.String()
+		}
+		return ""
+	}
+	return ""
 }
 
 func parseAIChatMeta(body []byte) aiChatMeta {

@@ -282,11 +282,11 @@ func (s *Store) InsertGeneration(ctx context.Context, job store.GenerationJob) e
 	}
 	_, err := s.exec(ctx).Exec(ctx, `
 		INSERT INTO generation_jobs
-			(id, user_id, project_id, kind, status, provider, credit_cost, idempotency_key, request_hash, error_code, started_at, finished_at, meter, operation_type)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,NULLIF($8,''),$9,$10,$11,$12,NULLIF($13,''),NULLIF($14,''))`,
+			(id, user_id, project_id, kind, status, provider, credit_cost, idempotency_key, request_hash, error_code, started_at, finished_at, meter, operation_type, prompt_excerpt)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,NULLIF($8,''),$9,$10,$11,$12,NULLIF($13,''),NULLIF($14,''),NULLIF($15,''))`,
 		job.ID, job.UserID, job.ProjectID, job.Kind, job.Status, job.Provider, job.CreditCost,
 		job.IdempotencyKey, nullIfEmpty(job.RequestHash), nullIfEmpty(job.ErrorCode), job.StartedAt, job.FinishedAt,
-		job.Meter, job.OperationType)
+		job.Meter, job.OperationType, nullIfEmpty(job.PromptExcerpt))
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
@@ -302,11 +302,11 @@ func (s *Store) GetGeneration(ctx context.Context, id uuid.UUID) (store.Generati
 	err := s.exec(ctx).QueryRow(ctx, `
 		SELECT id, user_id, project_id, kind, status, provider, credit_cost,
 			idempotency_key, request_hash, error_code, started_at, finished_at, created_at, updated_at,
-			COALESCE(meter,''), COALESCE(operation_type,'')
+			COALESCE(meter,''), COALESCE(operation_type,''), COALESCE(prompt_excerpt,'')
 		FROM generation_jobs WHERE id = $1`, id).Scan(
 		&job.ID, &job.UserID, &job.ProjectID, &job.Kind, &job.Status, &job.Provider, &job.CreditCost,
 		&idem, &req, &errCode, &job.StartedAt, &job.FinishedAt, &job.CreatedAt, &job.UpdatedAt,
-		&job.Meter, &job.OperationType)
+		&job.Meter, &job.OperationType, &job.PromptExcerpt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return store.GenerationJob{}, store.ErrNotFound
 	}
@@ -437,6 +437,50 @@ func (s *Store) SyncUsagePeriod(ctx context.Context, userID uuid.UUID, planID do
 		&acct.GenerationAvailable, &acct.GenerationReserved, &acct.MidiAvailable, &acct.MidiReserved, &acct.EditAvailable, &acct.EditReserved, &acct.PlanIDAtPeriod,
 	)
 	return acct, err
+}
+
+func (s *Store) InsertProductEvent(ctx context.Context, ev store.ProductEvent) error {
+	if ev.ID == uuid.Nil {
+		ev.ID = uuid.New()
+	}
+	if len(ev.Metadata) == 0 {
+		ev.Metadata = json.RawMessage(`{}`)
+	}
+	if ev.UserID != uuid.Nil {
+		if err := s.EnsureUser(ctx, ev.UserID); err != nil {
+			return err
+		}
+	}
+	_, err := s.exec(ctx).Exec(ctx, `
+		INSERT INTO product_events (id, user_id, session_id, project_id, event_name, metadata)
+		VALUES ($1, $2, NULLIF($3,''), $4, $5, $6::jsonb)`,
+		ev.ID, nullUUID(ev.UserID), ev.SessionID, ev.ProjectID, ev.EventName, []byte(ev.Metadata))
+	return err
+}
+
+func (s *Store) TouchPresence(ctx context.Context, userID uuid.UUID, sessionID, activity string) error {
+	if err := s.EnsureUser(ctx, userID); err != nil {
+		return err
+	}
+	if activity == "" {
+		activity = "idle"
+	}
+	_, err := s.exec(ctx).Exec(ctx, `
+		INSERT INTO user_presence (user_id, session_id, last_seen_at, activity)
+		VALUES ($1, NULLIF($2,''), now(), $3)
+		ON CONFLICT (user_id) DO UPDATE
+		SET session_id = EXCLUDED.session_id,
+		    last_seen_at = now(),
+		    activity = EXCLUDED.activity`,
+		userID, sessionID, activity)
+	return err
+}
+
+func nullUUID(id uuid.UUID) any {
+	if id == uuid.Nil {
+		return nil
+	}
+	return id
 }
 
 func nullIfEmpty(s string) any {

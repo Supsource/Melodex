@@ -15,6 +15,7 @@ import (
 	"github.com/Supsource/Melodex/backend/internal/dodo"
 	"github.com/Supsource/Melodex/backend/internal/generations"
 	"github.com/Supsource/Melodex/backend/internal/projects"
+	"github.com/Supsource/Melodex/backend/internal/store"
 	"github.com/Supsource/Melodex/backend/internal/usage"
 )
 
@@ -40,6 +41,7 @@ type Services struct {
 	Usage       *usage.Service
 	Generations *generations.Service
 	Projects    *projects.Service
+	Analytics   store.Store
 	Dodo        *dodo.Client
 	WebhookKey  string
 }
@@ -107,6 +109,8 @@ func (s *Server) routes() http.Handler {
 		r.Patch("/projects/{id}", s.handleUpdateProject)
 		r.Delete("/projects/{id}", s.handleDeleteProject)
 		r.Put("/projects/local/{localId}", s.handleUpsertLocalProject)
+		r.Post("/events", s.handleProductEvent)
+		r.Post("/presence", s.handlePresence)
 	})
 
 	if s.testMux {

@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -70,6 +71,7 @@ func (s *Server) handleInstrumentGenerate(w http.ResponseWriter, r *http.Request
 		model = lyria.DefaultModel
 	}
 	requestID := RequestIDFromContext(r.Context())
+	started := time.Now()
 	s.log.Info("lyria_request_started",
 		"request_id", requestID,
 		"model", model,
@@ -113,6 +115,7 @@ func (s *Server) handleInstrumentGenerate(w http.ResponseWriter, r *http.Request
 		if failure.Kind == lyria.ErrKindMissingAudio {
 			message = "The music model didn't return audio. Try again."
 		}
+		s.recordAI(r, userID, true, aiMeta("lyria", "song_generation", model, prompt, failure.Reason, started))
 		writeError(w, r, http.StatusBadGateway, message)
 		return
 	}
@@ -130,6 +133,9 @@ func (s *Server) handleInstrumentGenerate(w http.ResponseWriter, r *http.Request
 		"audio_bytes", len(result.Audio),
 		"mime", result.MimeType,
 	)
+	meta := aiMeta("lyria", "song_generation", model, prompt, "", started)
+	meta["meter"] = "song"
+	s.recordAI(r, userID, false, meta)
 	writeJSON(w, r, http.StatusOK, map[string]any{
 		"mimeType":    result.MimeType,
 		"audioBase64": base64.StdEncoding.EncodeToString(result.Audio),

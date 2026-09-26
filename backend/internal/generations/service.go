@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/Supsource/Melodex/backend/internal/analytics"
 	"github.com/Supsource/Melodex/backend/internal/billing"
 	"github.com/Supsource/Melodex/backend/internal/store"
 	"github.com/Supsource/Melodex/backend/internal/usage"
@@ -101,6 +102,7 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (CreateResult, err
 		RequestHash:    in.RequestHash,
 		Meter:          string(meter),
 		OperationType:  string(op),
+		PromptExcerpt:  analytics.Excerpt(in.Prompt),
 	}
 
 	err = s.db.WithTx(ctx, func(ctx context.Context) error {
