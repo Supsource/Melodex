@@ -86,10 +86,21 @@ type GenerationJob struct {
 	ErrorCode      string
 	Meter          string
 	OperationType  string
+	PromptExcerpt  string
 	StartedAt      *time.Time
 	FinishedAt     *time.Time
 	CreatedAt      time.Time
 	UpdatedAt      time.Time
+}
+
+type ProductEvent struct {
+	ID         uuid.UUID
+	UserID     uuid.UUID
+	SessionID  string
+	ProjectID  *uuid.UUID
+	EventName  string
+	Metadata   json.RawMessage
+	OccurredAt time.Time
 }
 
 type Project struct {
@@ -143,6 +154,9 @@ type Store interface {
 	ListProjects(ctx context.Context, owner uuid.UUID) ([]Project, error)
 	UpdateProject(ctx context.Context, p Project) error
 	DeleteProject(ctx context.Context, id uuid.UUID) error
+
+	InsertProductEvent(ctx context.Context, ev ProductEvent) error
+	TouchPresence(ctx context.Context, userID uuid.UUID, sessionID, activity string) error
 }
 
 // PeriodSyncer is implemented by the Postgres store and calls sync_ai_usage_period.
