@@ -11,7 +11,12 @@ export const metadata = createPageMetadata({
   path: "/pricing",
 });
 
-export default function PricingPage() {
+export default async function PricingPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ checkout?: string }>;
+}) {
+  const params = await searchParams;
   const faqSchema = {
     "@context": "https://schema.org",
     "@type": "FAQPage",
@@ -26,7 +31,7 @@ export default function PricingPage() {
     <>
       <JsonLd data={faqSchema} />
       <main className="flex-1">
-        <PricingSection />
+        <PricingSection checkoutFailed={params.checkout === "failed"} />
         <FAQ />
       </main>
       <Footer />
