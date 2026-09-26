@@ -49,6 +49,15 @@ describe("post-login playground return", () => {
     expect(postLoginPath(new URLSearchParams({ next: "/app/usages" }))).toBe("/app/usages");
   });
 
+  it("keeps a plan checkout path through login", () => {
+    expect(postLoginPath(new URLSearchParams({ next: "/checkout?plan=creator" }))).toBe(
+      "/checkout?plan=creator"
+    );
+    expect(resolveCallbackNext(new URLSearchParams(), "/checkout?plan=hobby")).toBe(
+      "/checkout?plan=hobby"
+    );
+  });
+
   it("shares auth cookies on melodexstudio.com hosts", () => {
     expect(hostUsesSharedAuthCookies("playground.melodexstudio.com")).toBe(true);
     expect(hostUsesSharedAuthCookies("www.melodexstudio.com")).toBe(true);
