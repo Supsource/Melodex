@@ -9,6 +9,7 @@ import {
   formatTrackCap,
   type PlanId,
 } from "@/lib/billing/plans";
+import { paidPlanCheckoutPath } from "@/lib/billing/start-checkout";
 import { cn } from "@/lib/utils";
 
 const TIER_COPY: Record<
@@ -25,21 +26,21 @@ const TIER_COPY: Record<
   hobby: {
     blurb: "For trying things out and finishing your first few tracks.",
     cta: "Start with Hobby",
-    href: "/login?next=/app/pricing",
+    href: paidPlanCheckoutPath("hobby"),
     featured: false,
     extras: ["Full instrument & sample library", "WAV & MIDI export", "Commercial use"],
   },
   creator: {
     blurb: "For people finishing music most weeks and sharing it.",
     cta: "Upgrade to Creator",
-    href: "/login?next=/app/pricing",
+    href: paidPlanCheckoutPath("creator"),
     featured: true,
     extras: ["Stems export", "Priority generation", "Priority support"],
   },
   producer: {
     blurb: "For professionals producing music regularly.",
     cta: "Go Producer",
-    href: "/login?next=/app/pricing",
+    href: paidPlanCheckoutPath("producer"),
     featured: false,
     extras: ["Advanced export & mastering", "Dedicated support", "Early access to new models"],
   },
@@ -62,7 +63,7 @@ function tierFeatures(planId: PlanId): string[] {
   return features;
 }
 
-export function PricingSection() {
+export function PricingSection({ checkoutFailed = false }: { checkoutFailed?: boolean }) {
   return (
     <>
       <PageHero
@@ -78,6 +79,11 @@ export function PricingSection() {
       />
 
       <section className="bg-mdx-canvas px-5 pb-16 md:px-6 md:pb-24">
+        {checkoutFailed ? (
+          <p className="mx-auto mb-6 w-full max-w-[1120px] rounded-2xl bg-mdx-surface px-4 py-3 text-[13px] text-mdx-ink ring-1 ring-mdx-hairline">
+            Checkout could not be started. Try the plan again in a moment.
+          </p>
+        ) : null}
         <div className="mx-auto grid w-full max-w-[1120px] grid-cols-1 items-stretch gap-3 md:grid-cols-2 xl:grid-cols-4">
           {PLAN_IDS.map((planId) => {
             const plan = PLAN_CATALOG[planId];
