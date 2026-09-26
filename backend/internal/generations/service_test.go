@@ -3,6 +3,7 @@ package generations_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -44,6 +45,9 @@ func TestGenerationLifecycle(t *testing.T) {
 	}
 	if res.Job.Status != generations.StatusReserved {
 		t.Fatalf("status=%s", res.Job.Status)
+	}
+	if res.Job.PromptExcerpt == "" || strings.Contains(res.Job.PromptExcerpt, "@") {
+		t.Fatalf("prompt excerpt=%q", res.Job.PromptExcerpt)
 	}
 	if res.Job.Meter != string(usage.MeterGeneration) {
 		t.Fatalf("meter=%s", res.Job.Meter)
