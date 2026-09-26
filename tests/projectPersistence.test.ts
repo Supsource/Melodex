@@ -81,7 +81,7 @@ describe('project persistence', () => {
       const loaded = await loadProject(outPath);
       expect(loaded.name).toBe('Older');
       expect(loaded.bpm).toBe(100);
-      expect(loaded.version).toBe('1.1.1');
+      expect(loaded.version).toBe('1.1.2');
     } finally {
       await rm(dir, { recursive: true, force: true });
     }
