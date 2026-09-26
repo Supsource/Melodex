@@ -1,8 +1,9 @@
 import type { ReactNode } from "react";
+import type { IllustrationKind } from "@/lib/illustrations";
 import Link from "next/link";
 
 import { ProductHero } from "@/components/landing/product-hero";
-import { ProductShot, ProductTray } from "@/components/landing/product-frame";
+import { ProductIllustration, ProductTray } from "@/components/landing/product-frame";
 import { Reveal } from "@/components/landing/reveal";
 import { StoreGhost, StorePill, TextLink } from "@/components/landing/store";
 import type { ChangelogEntry } from "@/components/ui/changelog-1";
@@ -86,14 +87,10 @@ function FeatureRow({
   );
 }
 
-function FeatureVisual({ src, alt }: { src: string; alt: string }) {
+function FeatureVisual({ kind }: { kind: IllustrationKind }) {
   return (
     <ProductTray>
-      <ProductShot
-        src={src}
-        alt={alt}
-        imageClassName="aspect-[16/10] object-cover"
-      />
+      <ProductIllustration kind={kind} />
     </ProductTray>
   );
 }
@@ -124,10 +121,7 @@ export function ProductTour({
           />
         }
         visual={
-          <FeatureVisual
-            src="/marketing/features/studio-surface.png"
-            alt="Arrangement, piano roll, mixer, and library unified in one music workspace"
-          />
+          <FeatureVisual kind="studio" />
         }
       />
 
@@ -142,10 +136,7 @@ export function ProductTour({
           />
         }
         visual={
-          <FeatureVisual
-            src="/marketing/features/copilot-surface.png"
-            alt="A music prompt applying targeted changes to tracks in an editable arrangement"
-          />
+          <FeatureVisual kind="copilot" />
         }
       />
 
@@ -159,10 +150,7 @@ export function ProductTour({
           />
         }
         visual={
-          <FeatureVisual
-            src="/marketing/features/export-surface.png"
-            alt="An editable session becoming a stereo mix, separated stems, and MIDI"
-          />
+          <FeatureVisual kind="export" />
         }
       />
 
@@ -176,10 +164,7 @@ export function ProductTour({
           />
         }
         visual={
-          <FeatureVisual
-            src="/marketing/product/web-workspace.png"
-            alt="The same editable session continuing across phone, browser, and desktop"
-          />
+          <FeatureVisual kind="workspace" />
         }
       />
 
@@ -198,10 +183,7 @@ export function ProductTour({
           />
         }
         visual={
-          <FeatureVisual
-            src="/marketing/product/parallel-passes.png"
-            alt="Parallel rhythm, harmony, melody, and arrangement passes rejoining one session"
-          />
+          <FeatureVisual kind="parallel" />
         }
       />
 
@@ -215,10 +197,7 @@ export function ProductTour({
           />
         }
         visual={
-          <FeatureVisual
-            src="/marketing/product/preferences.png"
-            alt="Personal music preferences shaping several different sessions consistently"
-          />
+          <FeatureVisual kind="preferences" />
         }
       />
 
@@ -232,10 +211,7 @@ export function ProductTour({
           />
         }
         visual={
-          <FeatureVisual
-            src="/marketing/product/library-search.png"
-            alt="A focused library search finding a matching keyboard phrase for the timeline"
-          />
+          <FeatureVisual kind="library" />
         }
       />
 
@@ -254,10 +230,7 @@ export function ProductTour({
           />
         }
         visual={
-          <FeatureVisual
-            src="/marketing/product/plan.png"
-            alt="A rough musical idea becoming a structured section-by-section song plan"
-          />
+          <FeatureVisual kind="plan" />
         }
       />
 
@@ -271,10 +244,7 @@ export function ProductTour({
           />
         }
         visual={
-          <FeatureVisual
-            src="/marketing/features/session-not-file.png"
-            alt="A precise edit scoped to one section while the rest of the session stays fixed"
-          />
+          <FeatureVisual kind="edit" />
         }
       />
 
@@ -288,10 +258,7 @@ export function ProductTour({
           />
         }
         visual={
-          <FeatureVisual
-            src="/marketing/product/listen.png"
-            alt="Mute and solo choices revealing and resolving a clash inside the mix"
-          />
+          <FeatureVisual kind="listen" />
         }
       />
 
@@ -310,10 +277,7 @@ export function ProductTour({
           />
         }
         visual={
-          <FeatureVisual
-            src="/marketing/features/studio-surface.png"
-            alt="A complete arrangement with tracks, piano roll, mixer, and sound library"
-          />
+          <FeatureVisual kind="arrangement" />
         }
       />
 
@@ -327,10 +291,7 @@ export function ProductTour({
           />
         }
         visual={
-          <FeatureVisual
-            src="/marketing/features/copilot-surface.png"
-            alt="A prompt targeting selected clips and tracks while preserving project context"
-          />
+          <FeatureVisual kind="context" />
         }
       />
 
@@ -344,10 +305,7 @@ export function ProductTour({
           />
         }
         visual={
-          <FeatureVisual
-            src="/marketing/features/iterate-in-words.png"
-            alt="Three revisions of one session preserving its core musical idea"
-          />
+          <FeatureVisual kind="checkpoints" />
         }
       />
 
@@ -366,10 +324,7 @@ export function ProductTour({
           />
         }
         visual={
-          <FeatureVisual
-            src="/marketing/product/instruments.png"
-            alt="One MIDI phrase keeping its notes while changing instrument palettes"
-          />
+          <FeatureVisual kind="instruments" />
         }
       />
 
@@ -383,10 +338,7 @@ export function ProductTour({
           />
         }
         visual={
-          <FeatureVisual
-            src="/marketing/product/midi-clips.png"
-            alt="A reusable MIDI phrase moving from the library into a song arrangement"
-          />
+          <FeatureVisual kind="midi" />
         }
       />
 
@@ -400,10 +352,7 @@ export function ProductTour({
           />
         }
         visual={
-          <FeatureVisual
-            src="/marketing/product/templates.png"
-            alt="A selected song template expanding into a structured multitrack session"
-          />
+          <FeatureVisual kind="templates" />
         }
       />
 

@@ -1,4 +1,5 @@
-import Image from "next/image";
+import { MusicIllustration } from "@/components/illustrations/music-illustration";
+import type { IllustrationKind } from "@/lib/illustrations";
 import Link from "next/link";
 
 import { Reveal } from "@/components/landing/reveal";
@@ -9,24 +10,21 @@ const surfaces = [
     body: "Arrangement, piano roll, mixer, and library in one desktop app for Mac and Windows.",
     href: "/product/desktop",
     link: "See the desktop studio",
-    src: "/marketing/features/studio-surface.png",
-    alt: "Arrangement, piano roll, mixer, and library unified in one music workspace",
+    illustration: "studio" as IllustrationKind,
   },
   {
     title: "Copilot",
     body: "A music agent in the session. Type what you want and it writes into tracks you can still edit.",
     href: "/product/copilot",
     link: "See Copilot",
-    src: "/marketing/features/copilot-surface.png",
-    alt: "A music prompt applying targeted changes to tracks in an editable arrangement",
+    illustration: "copilot" as IllustrationKind,
   },
   {
     title: "Export",
     body: "Leave with WAV, MIDI, and stems. Finish here, or take the session into the DAW you already use.",
     href: "/product/export",
     link: "See export",
-    src: "/marketing/features/export-surface.png",
-    alt: "An editable session becoming a stereo mix, separated stems, and MIDI",
+    illustration: "export" as IllustrationKind,
   },
 ];
 
@@ -55,13 +53,7 @@ export function HomeSurfaces() {
                 className="group flex h-full flex-col overflow-hidden rounded-2xl bg-mdx-surface ring-1 ring-mdx-hairline transition-colors hover:ring-black/15"
               >
                 <div className="overflow-hidden bg-mdx-surface">
-                  <Image
-                    src={surface.src}
-                    alt={surface.alt}
-                    width={1586}
-                    height={992}
-                    className="aspect-[16/10] h-auto w-full object-cover transition-transform duration-500 group-hover:scale-[1.02]"
-                  />
+                  <MusicIllustration kind={surface.illustration} />
                 </div>
                 <div className="flex flex-1 flex-col p-5">
                   <h3 className="text-[18px] font-medium tracking-tight text-mdx-ink">

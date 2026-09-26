@@ -10,6 +10,6 @@ export { HomeFeed } from "./home-feed";
 export { HomeCta } from "./home-cta";
 export { PageHero } from "./page-hero";
 export { ProductTour } from "./product-tour";
-export { ProductShot, ProductFrame, ProductTray, ProductStage } from "./product-frame";
+export { ProductIllustration, ProductFrame, ProductTray, ProductStage } from "./product-frame";
 export { StorePill, StoreGhost, TextLink } from "./store";
 export { Reveal } from "./reveal";
