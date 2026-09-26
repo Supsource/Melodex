@@ -22,12 +22,12 @@ function getEnv(name: string): string | undefined {
 
 export function getSupabaseUrl(): string {
   const url =
-    getEnv("NEXT_PUBLIC_SUPABASE_URL") ?? getEnv("VITE_SUPABASE_URL");
+    getEnv("SUPABASE_URL") ??
+    getEnv("NEXT_PUBLIC_SUPABASE_URL") ??
+    getEnv("VITE_SUPABASE_URL");
 
   if (!url) {
-    throw new Error(
-      "Missing Supabase URL. Set NEXT_PUBLIC_SUPABASE_URL in .env"
-    );
+    throw new Error("Missing Supabase URL. Set SUPABASE_URL in the server environment.");
   }
 
   return url;
