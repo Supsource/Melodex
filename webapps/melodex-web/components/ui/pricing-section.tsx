@@ -68,7 +68,7 @@ export function PricingSection() {
       <PageHero
         kicker="Pricing"
         title="Full DAW. Free forever. Pay only for AI."
-        description="Melodex Studio is always yours. AI song generations, MIDI generations, and AI MIDI edits are separate monthly allowances. Unused usage does not roll over."
+        description="Melodex Studio is always yours. AI song generations, MIDI generations, and AI MIDI edits are separate monthly allowances."
         actions={
           <>
             <StorePill href="/login?next=/app/pricing">Get started</StorePill>
