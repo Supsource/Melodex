@@ -1,0 +1,65 @@
+.artwork {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+  isolation: isolate;
+  background: radial-gradient(ellipse at 80% 20%, #e2effa 0, transparent 55%),
+    radial-gradient(ellipse at 10% 90%, #eee9fa 0, transparent 50%), #f8fafb;
+}
+
+.canvas { display: block; width: 100%; height: auto; }
+.canvas text { font-family: var(--font-inter), system-ui, sans-serif; }
+.kicker { fill: #526c80; font-size: 11px; font-weight: 600; letter-spacing: 2px; }
+.label { fill: #354f63; font-size: 13px; font-weight: 500; }
+.small { fill: #5c7284; font-size: 11px; }
+.title { fill: #19394e; font-family: var(--font-instrument-serif), Georgia, serif !important; font-size: 30px; letter-spacing: -0.6px; }
+.panel { fill: #fff; stroke: #c7d7e2; stroke-width: 1.2; }
+.wire { fill: none; stroke: #97b3c6; stroke-width: 1.5; }
+.flow { fill: none; stroke: #168dc1; stroke-width: 2.5; stroke-dasharray: 5 10; }
+.note { transform-box: fill-box; transform-origin: left center; }
+.playhead { opacity: 0; }
+.halo { fill: none; stroke: #168dc1; stroke-width: 2; stroke-dasharray: 6 5; }
+.meter { transform-box: fill-box; transform-origin: center bottom; }
+
+.artwork[data-animate="true"] .note { animation: write-note 4.8s ease both; }
+.artwork[data-animate="true"] .flow { animation: carry-idea 4.8s ease-out both; }
+.artwork[data-animate="true"] .playhead { animation: play-phrase 4.8s linear both; }
+.artwork[data-animate="true"] .halo { animation: select-phrase 4.8s ease both; }
+.artwork[data-animate="true"] .meter { animation: hear-part 4.8s ease-in-out both; }
+.artwork[data-animate="true"] .float { animation: place-card 4.8s ease both; }
+
+@keyframes write-note {
+  0%, 12% { opacity: 0.25; transform: scaleX(0.2); }
+  38%, 100% { opacity: 1; transform: scaleX(1); }
+}
+@keyframes carry-idea {
+  from { stroke-dashoffset: 90; opacity: 0.2; }
+  30%, 75% { opacity: 1; }
+  to { stroke-dashoffset: 0; opacity: 0.45; }
+}
+@keyframes play-phrase {
+  0%, 24% { opacity: 0; transform: translateX(0); }
+  28% { opacity: 0.8; }
+  88% { opacity: 0.8; }
+  94%, 100% { opacity: 0; transform: translateX(var(--travel, 300px)); }
+}
+@keyframes select-phrase {
+  0%, 15% { opacity: 0.2; }
+  30%, 75% { opacity: 1; stroke-dashoffset: -25; }
+  100% { opacity: 0.7; stroke-dashoffset: -30; }
+}
+@keyframes hear-part {
+  0%, 100% { transform: scaleY(1); }
+  25%, 55% { transform: scaleY(0.45); }
+  40%, 75% { transform: scaleY(0.85); }
+}
+@keyframes place-card {
+  0%, 10% { transform: translateY(8px); opacity: 0.45; }
+  40%, 100% { transform: translateY(0); opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .artwork[data-animate="true"] :is(.note, .flow, .playhead, .halo, .meter, .float) {
+    animation: none;
+  }
+}
