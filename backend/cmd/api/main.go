@@ -80,6 +80,7 @@ func main() {
 		Usage:       usageSvc,
 		Generations: genSvc,
 		Projects:    projSvc,
+		Analytics:   db,
 		Dodo:        dodoClient,
 		WebhookKey:  cfg.DodoWebhookKey,
 	})
