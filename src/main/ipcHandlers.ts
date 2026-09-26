@@ -38,6 +38,7 @@ import {
 } from '../common/types';
 import { createTansenProvider } from '../services/tansen/createTansenProvider';
 import { InstrumentGenerationService } from './services/instrumentGenerationService';
+import { recordClientError, recordExport } from './services/productAnalytics';
 import { MireloAudioToMidiService } from './services/mireloAudioToMidiService';
 import { emptyTansenMetrics, type TansenProvider } from '../services/tansen/TansenProvider';
 import { beginDesktopLogin, clearToken, getPublicSession, melodexApiBaseUrl } from './services/authManager';
@@ -561,9 +562,11 @@ async function handleExportStems(
 
     const exportResult = await runExportProject(projectToExport, exportOptions, browserWindow);
     rememberExportDirectoryIfEnabled(directory);
+    recordExport(exportOptions.stems ? 'stems' : 'wav', Boolean(exportOptions.stems));
 
     return ok(exportResult, `Exported ${exportResult.files.length} audio files to ${directory}.`);
   } catch (error) {
+    recordClientError('export', error instanceof Error ? error.message : 'export failed');
     return failure(null, error, 'Unable to prepare stem export.');
   }
 }
@@ -1094,11 +1097,14 @@ export function registerIpcHandlers(browserWindow: BrowserWindow): void {
 
         const result = await exportProjectMidi(projectToExport, directory, options?.selectedTrackIds);
         if (result.files.length === 0) {
+          recordClientError('export', 'No MIDI notes found to export.');
           return failure(null, new Error('No MIDI notes'), 'No MIDI notes found to export.');
         }
         rememberExportDirectoryIfEnabled(directory);
+        recordExport('midi');
         return ok({ files: result.files }, `Exported ${result.files.length} MIDI file(s).`);
       } catch (error) {
+        recordClientError('export', error instanceof Error ? error.message : 'MIDI export failed');
         return failure(null, error, 'Unable to export MIDI.');
       }
     }
