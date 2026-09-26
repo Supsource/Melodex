@@ -1,6 +1,6 @@
 import { DocumentProse } from "@/components/content/document-prose";
 import { PageHero } from "@/components/landing/page-hero";
-import { ProductShot } from "@/components/landing/product-frame";
+import { ProductIllustration } from "@/components/landing/product-frame";
 import { StoreGhost, StorePill, TextLink } from "@/components/landing/store";
 
 export function AboutStory({
@@ -28,10 +28,8 @@ export function AboutStory({
 
       <section className="px-5 pb-16 md:px-6 md:pb-24">
         <div className="mx-auto max-w-[1120px]">
-          <ProductShot
-            src="/product/arrangement.png"
-            alt="Melodex Studio"
-            priority
+          <ProductIllustration
+            kind="studio"
             className="shadow-mdx-hero"
           />
         </div>
