@@ -38,7 +38,7 @@ function Download2({ release }: { release: DesktopRelease }) {
     <section className="bg-mdx-canvas pb-24">
       <PageHero
         title="Download Melodex"
-        description={`Melodex Studio ${release.version}. Compose on macOS and Windows. Finish here, or take the stems to the DAW you already live in.`}
+        description={`Melodex Studio ${release.version}. Compose on macOS and Windows.`}
       />
 
       <div className="mx-auto w-full max-w-[1120px] px-5 md:px-6">
