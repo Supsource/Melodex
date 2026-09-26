@@ -7,6 +7,9 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/Supsource/Melodex/backend/internal/mirelo"
 )
@@ -37,10 +40,13 @@ type instrumentTranscribeResponse struct {
 }
 
 func (s *Server) handleInstrumentTranscribe(w http.ResponseWriter, r *http.Request) {
-	if _, ok := UserFromContext(r.Context()); !ok {
+	user, ok := UserFromContext(r.Context())
+	if !ok {
 		writeError(w, r, http.StatusUnauthorized, "Unauthorized")
 		return
 	}
+	userID, _ := uuid.Parse(user.ID)
+	started := time.Now()
 	if strings.TrimSpace(s.cfg.MireloAPIKey) == "" {
 		writeError(w, r, http.StatusServiceUnavailable, "AI unavailable")
 		return
@@ -100,6 +106,7 @@ func (s *Server) handleInstrumentTranscribe(w http.ResponseWriter, r *http.Reque
 			"request_id", requestID,
 			"reason", "transcription failed",
 		)
+		s.recordAI(r, userID, true, aiMeta("mirelo", "transcribe", "", "", "transcription failed", started))
 		writeJSON(w, r, http.StatusOK, instrumentTranscribeResponse{
 			Notes:      []mirelo.Note{},
 			MIDIFailed: true,
@@ -120,6 +127,7 @@ func (s *Server) handleInstrumentTranscribe(w http.ResponseWriter, r *http.Reque
 		"midi_failed", result.MIDIFailed,
 		"skip_reason", result.SkipReason,
 	)
+	s.recordAI(r, userID, result.MIDIFailed, aiMeta("mirelo", "transcribe", "", "", result.SkipReason, started))
 	writeJSON(w, r, http.StatusOK, instrumentTranscribeResponse{
 		Notes:              result.Notes,
 		Parts:              result.Parts,
