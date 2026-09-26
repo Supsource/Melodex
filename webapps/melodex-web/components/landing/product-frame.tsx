@@ -1,41 +1,19 @@
-import Image from "next/image";
+import { MusicIllustration } from "@/components/illustrations/music-illustration";
+import type { IllustrationKind } from "@/lib/illustrations";
 import type { ReactNode } from "react";
 
 import { cn } from "@/lib/utils";
 
-export function ProductShot({
-  src,
-  alt,
-  priority,
+export function ProductIllustration({
+  kind,
   className,
-  imageClassName,
 }: {
-  src: string;
-  alt: string;
-  priority?: boolean;
+  kind: IllustrationKind;
   className?: string;
-  imageClassName?: string;
 }) {
   return (
-    <div
-      className={cn(
-        "overflow-hidden rounded-xl bg-black shadow-mdx-hero ring-1 ring-white/10",
-        className
-      )}
-    >
-      <Image
-        src={src}
-        alt={alt}
-        width={2940}
-        height={1809}
-        className={cn(
-          "h-auto w-full object-cover object-top",
-          imageClassName
-        )}
-        sizes="(min-width: 1400px) 1400px, 100vw"
-        loading={priority ? "eager" : "lazy"}
-        fetchPriority={priority ? "high" : undefined}
-      />
+    <div className={cn("overflow-hidden rounded-xl ring-1 ring-mdx-hairline", className)}>
+      <MusicIllustration kind={kind} />
     </div>
   );
 }
@@ -64,19 +42,12 @@ export function ProductStage({
   children,
   className,
   contentClassName,
-  priority,
 }: {
   atmosphere: "mist" | "dusk";
   children: ReactNode;
   className?: string;
   contentClassName?: string;
-  priority?: boolean;
 }) {
-  const src =
-    atmosphere === "dusk"
-      ? "/marketing/dusk-atmosphere.png"
-      : "/marketing/hero-atmosphere.png";
-
   return (
     <div
       className={cn(
@@ -84,15 +55,15 @@ export function ProductStage({
         className
       )}
     >
-      <Image
-        src={src}
-        alt=""
-        fill
-        className="object-cover opacity-35"
-        sizes="(min-width: 1400px) 1400px, 100vw"
-        priority={priority}
+      <div
+        aria-hidden="true"
+        className={cn(
+          "absolute inset-0",
+          atmosphere === "dusk"
+            ? "bg-[radial-gradient(ellipse_at_75%_20%,#57508080,transparent_65%),radial-gradient(ellipse_at_15%_80%,#176f7980,transparent_60%)]"
+            : "bg-[radial-gradient(ellipse_at_50%_0%,#2eb6ff40,transparent_65%)]"
+        )}
       />
-      <div className="absolute inset-0 bg-[radial-gradient(70%_80%_at_50%_0%,rgba(46,182,255,0.16),transparent_60%)]" />
       <div
         className={cn(
           "relative z-10 p-3 sm:p-4 md:p-5 lg:p-6",
