@@ -17,19 +17,27 @@ type ctxKey struct{}
 type Store struct {
 	mu sync.Mutex
 
-	plans        map[domain.PlanID]domain.Plan
-	customers    map[uuid.UUID]string
-	subs         map[uuid.UUID]store.SubscriptionRow
-	subsByDodo   map[string]uuid.UUID
-	entitlements map[uuid.UUID]domain.Entitlement
-	events       map[string]struct{}
-	users        map[uuid.UUID]struct{}
-	credits      map[uuid.UUID]store.CreditAccount
-	creditTx     map[string]store.CreditTx
-	usage        []store.UsageEvent
-	jobs         map[uuid.UUID]store.GenerationJob
-	jobsByIdem   map[string]uuid.UUID
-	projects     map[uuid.UUID]store.Project
+	plans         map[domain.PlanID]domain.Plan
+	customers     map[uuid.UUID]string
+	subs          map[uuid.UUID]store.SubscriptionRow
+	subsByDodo    map[string]uuid.UUID
+	entitlements  map[uuid.UUID]domain.Entitlement
+	events        map[string]struct{}
+	users         map[uuid.UUID]struct{}
+	credits       map[uuid.UUID]store.CreditAccount
+	creditTx      map[string]store.CreditTx
+	usage         []store.UsageEvent
+	jobs          map[uuid.UUID]store.GenerationJob
+	jobsByIdem    map[string]uuid.UUID
+	projects      map[uuid.UUID]store.Project
+	productEvents []store.ProductEvent
+	presence      map[uuid.UUID]presenceRow
+}
+
+type presenceRow struct {
+	SessionID  string
+	LastSeenAt time.Time
+	Activity   string
 }
 
 func catalogPlan(id domain.PlanID) domain.Plan {
@@ -54,17 +62,19 @@ func New() *Store {
 			domain.PlanCreator:  catalogPlan(domain.PlanCreator),
 			domain.PlanProducer: catalogPlan(domain.PlanProducer),
 		},
-		customers:    map[uuid.UUID]string{},
-		subs:         map[uuid.UUID]store.SubscriptionRow{},
-		subsByDodo:   map[string]uuid.UUID{},
-		entitlements: map[uuid.UUID]domain.Entitlement{},
-		events:       map[string]struct{}{},
-		users:        map[uuid.UUID]struct{}{},
-		credits:      map[uuid.UUID]store.CreditAccount{},
-		creditTx:     map[string]store.CreditTx{},
-		jobs:         map[uuid.UUID]store.GenerationJob{},
-		jobsByIdem:   map[string]uuid.UUID{},
-		projects:     map[uuid.UUID]store.Project{},
+		customers:     map[uuid.UUID]string{},
+		subs:          map[uuid.UUID]store.SubscriptionRow{},
+		subsByDodo:    map[string]uuid.UUID{},
+		entitlements:  map[uuid.UUID]domain.Entitlement{},
+		events:        map[string]struct{}{},
+		users:         map[uuid.UUID]struct{}{},
+		credits:       map[uuid.UUID]store.CreditAccount{},
+		creditTx:      map[string]store.CreditTx{},
+		jobs:          map[uuid.UUID]store.GenerationJob{},
+		jobsByIdem:    map[string]uuid.UUID{},
+		projects:      map[uuid.UUID]store.Project{},
+		productEvents: nil,
+		presence:      map[uuid.UUID]presenceRow{},
 	}
 }
 
@@ -377,4 +387,42 @@ func (s *Store) DeleteProject(ctx context.Context, id uuid.UUID) error {
 	}
 	delete(s.projects, id)
 	return nil
+}
+
+func (s *Store) InsertProductEvent(ctx context.Context, ev store.ProductEvent) error {
+	defer s.enter(ctx)()
+	if ev.ID == uuid.Nil {
+		ev.ID = uuid.New()
+	}
+	if ev.OccurredAt.IsZero() {
+		ev.OccurredAt = time.Now().UTC()
+	}
+	if len(ev.Metadata) == 0 {
+		ev.Metadata = json.RawMessage(`{}`)
+	}
+	s.productEvents = append(s.productEvents, ev)
+	return nil
+}
+
+func (s *Store) ProductEvents() []store.ProductEvent {
+	defer s.enter(context.Background())()
+	out := make([]store.ProductEvent, len(s.productEvents))
+	copy(out, s.productEvents)
+	return out
+}
+
+func (s *Store) TouchPresence(ctx context.Context, userID uuid.UUID, sessionID, activity string) error {
+	defer s.enter(ctx)()
+	s.presence[userID] = presenceRow{
+		SessionID:  sessionID,
+		LastSeenAt: time.Now().UTC(),
+		Activity:   activity,
+	}
+	return nil
+}
+
+func (s *Store) Presence(userID uuid.UUID) (presenceRow, bool) {
+	defer s.enter(context.Background())()
+	row, ok := s.presence[userID]
+	return row, ok
 }
