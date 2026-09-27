@@ -169,18 +169,12 @@ func TestInstrumentGenerateRejectsUpstreamError(t *testing.T) {
 	}
 }
 
-func TestInstrumentGenerateRetriesMissingAudio(t *testing.T) {
-	audio := []byte("FAKEAUDIO")
-	encoded := base64.StdEncoding.EncodeToString(audio)
+func TestInstrumentGenerateDoesNotRetryMissingAudio(t *testing.T) {
 	var hits int
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hits++
 		w.Header().Set("Content-Type", "text/event-stream")
-		if hits < 3 {
-			_, _ = io.WriteString(w, "data: {\"choices\":[{\"delta\":{\"content\":\"\"}}]}\n\ndata: [DONE]\n")
-			return
-		}
-		_, _ = io.WriteString(w, "data: {\"choices\":[{\"delta\":{\"audio\":{\"data\":\""+encoded+"\"}}}]}\n\ndata: [DONE]\n")
+		_, _ = io.WriteString(w, "data: {\"choices\":[{\"delta\":{\"content\":\"[[A0]]\"}}]}\n\ndata: [DONE]\n")
 	}))
 	t.Cleanup(upstream.Close)
 	cfg := testCfg()
@@ -193,10 +187,10 @@ func TestInstrumentGenerateRetriesMissingAudio(t *testing.T) {
 	req.Header.Set("Authorization", "Bearer client-jwt")
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK {
+	if rec.Code != http.StatusBadGateway {
 		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
 	}
-	if hits != 3 {
+	if hits != 1 {
 		t.Fatalf("hits=%d", hits)
 	}
 }
