@@ -9,18 +9,52 @@ import (
 	"time"
 )
 
-func TestGenerateRetriesWhenStreamHasNoAudio(t *testing.T) {
+func TestGenerateDoesNotRetryCompletedStreamWithoutAudio(t *testing.T) {
+	cases := []struct {
+		name string
+		body string
+	}{
+		{
+			name: "text only",
+			body: "data: {\"choices\":[{\"delta\":{\"content\":\"lyrics\"}}]}\n\ndata: [DONE]\n",
+		},
+		{
+			name: "section marker",
+			body: "data: {\"choices\":[{\"delta\":{\"content\":\"[[A0]]\"}}]}\n\ndata: [DONE]\n",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var hits int
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				hits++
+				w.Header().Set("Content-Type", "text/event-stream")
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			t.Cleanup(upstream.Close)
+
+			provider := NewOpenRouterLyriaProvider(upstream.URL, "sk-test", DefaultModel, 5*time.Second)
+			_, err := provider.Generate(context.Background(), "a sad beat")
+			if FailureReason(err).Kind != ErrKindMissingAudio {
+				t.Fatalf("kind=%s err=%v", FailureReason(err).Kind, err)
+			}
+			if hits != 1 {
+				t.Fatalf("hits=%d", hits)
+			}
+		})
+	}
+}
+
+func TestGenerateReadsAudioAfterTextEvents(t *testing.T) {
 	audio := []byte("ID3FAKE")
 	encoded := base64.StdEncoding.EncodeToString(audio)
 	var hits int
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hits++
 		w.Header().Set("Content-Type", "text/event-stream")
-		if hits < 3 {
-			_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"[[A0]]\"}}]}\n\ndata: [DONE]\n"))
-			return
-		}
-		_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"audio\":{\"data\":\"" + encoded + "\"}}}]}\n\ndata: [DONE]\n"))
+		_, _ = w.Write([]byte("data: {\"choices\":[{\"delta\":{\"content\":\"[[A0]]\"}}]}\n\n" +
+			"data: {\"choices\":[{\"delta\":{\"audio\":{\"data\":\"" + encoded + "\"}}}]}\n\n" +
+			"data: [DONE]\n"))
 	}))
 	t.Cleanup(upstream.Close)
 
@@ -32,17 +66,24 @@ func TestGenerateRetriesWhenStreamHasNoAudio(t *testing.T) {
 	if string(result.Audio) != string(audio) {
 		t.Fatalf("audio=%q", result.Audio)
 	}
-	if hits != 3 {
+	if hits != 1 {
 		t.Fatalf("hits=%d", hits)
 	}
 }
 
-func TestGenerateDoesNotRetryUpstreamFailure(t *testing.T) {
+func TestGenerateDoesNotRetryConnectionClose(t *testing.T) {
 	var hits int
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		hits++
-		w.WriteHeader(http.StatusBadGateway)
-		_, _ = w.Write([]byte(`{"error":{"message":"provider down"}}`))
+		hj, ok := w.(http.Hijacker)
+		if !ok {
+			t.Fatal("no hijacker")
+		}
+		conn, _, err := hj.Hijack()
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = conn.Close()
 	}))
 	t.Cleanup(upstream.Close)
 
@@ -51,8 +92,34 @@ func TestGenerateDoesNotRetryUpstreamFailure(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error")
 	}
+	if FailureReason(err).Kind != ErrKindUpstream {
+		t.Fatalf("kind=%s err=%v", FailureReason(err).Kind, err)
+	}
 	if hits != 1 {
 		t.Fatalf("hits=%d", hits)
+	}
+}
+
+func TestGenerateDoesNotRetryUpstreamFailure(t *testing.T) {
+	for _, status := range []int{http.StatusBadRequest, http.StatusBadGateway} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			var hits int
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				hits++
+				w.WriteHeader(status)
+				_, _ = w.Write([]byte(`{"error":{"message":"provider down"}}`))
+			}))
+			t.Cleanup(upstream.Close)
+
+			provider := NewOpenRouterLyriaProvider(upstream.URL, "sk-test", DefaultModel, 5*time.Second)
+			_, err := provider.Generate(context.Background(), "a sad beat")
+			if FailureReason(err).Kind != ErrKindUpstream {
+				t.Fatalf("kind=%s err=%v", FailureReason(err).Kind, err)
+			}
+			if hits != 1 {
+				t.Fatalf("hits=%d", hits)
+			}
+		})
 	}
 }
 
