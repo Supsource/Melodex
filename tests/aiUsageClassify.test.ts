@@ -8,20 +8,21 @@ import {
   capProjectTracks,
   formatMeterFraction,
   formatUsedAllowance,
+  planFeatureLines,
   trackCapFor
 } from '../src/common/planCatalog';
 
 describe('plan catalog', () => {
   it('matches the product entitlements', () => {
-    expect(PLAN_CATALOG.free).toMatchObject({ generationLimit: 2, midiGenerationLimit: 5, editLimit: 15, maxTracks: 8, priceUsd: 0 });
-    expect(PLAN_CATALOG.hobby).toMatchObject({ generationLimit: 50, midiGenerationLimit: 100, editLimit: 500, maxTracks: 16, priceUsd: 20 });
-    expect(PLAN_CATALOG.creator).toMatchObject({ generationLimit: 120, midiGenerationLimit: 300, editLimit: 1500, maxTracks: 32, priceUsd: 45 });
-    expect(PLAN_CATALOG.producer).toMatchObject({ generationLimit: 250, midiGenerationLimit: 750, editLimit: 4000, maxTracks: 64, priceUsd: 100 });
-    expect(trackCapFor('free')).toBe(8);
-    expect(trackCapFor('hobby')).toBe(16);
-    expect(trackCapFor('creator')).toBe(32);
-    expect(trackCapFor('producer')).toBe(64);
-    expect(trackCapFor('hobby', null)).toBeNull();
+    expect(PLAN_CATALOG.free).toMatchObject({ generationLimit: 2, midiGenerationLimit: 5, editLimit: 20, maxTracks: null, priceUsd: 0, commercialUse: false, priorityAi: false });
+    expect(PLAN_CATALOG.hobby).toMatchObject({ generationLimit: 10, midiGenerationLimit: 30, editLimit: 100, maxTracks: null, priceUsd: 9, commercialUse: true, priorityAi: false });
+    expect(PLAN_CATALOG.creator).toMatchObject({ generationLimit: 30, midiGenerationLimit: 100, editLimit: 200, maxTracks: null, priceUsd: 19, commercialUse: true, priorityAi: true });
+    expect(PLAN_CATALOG.producer).toMatchObject({ generationLimit: 60, midiGenerationLimit: 200, editLimit: 500, maxTracks: null, priceUsd: 39, commercialUse: true, priorityAi: true });
+    expect(trackCapFor('free')).toBeNull();
+    expect(trackCapFor('hobby')).toBeNull();
+    expect(trackCapFor('creator')).toBeNull();
+    expect(trackCapFor('producer')).toBeNull();
+    expect(trackCapFor('hobby', 16)).toBe(16);
     expect(formatMeterFraction(7, 10)).toBe('7/10');
     const oversized = { tracks: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] };
     expect(capProjectTracks(null, { tracks: [1, 2, 3, 4, 5, 6, 7, 8, 9] }, 8).tracks).toHaveLength(8);
@@ -29,17 +30,35 @@ describe('plan catalog', () => {
     expect(capProjectTracks(oversized, { tracks: [...oversized.tracks, 13] }, 8).tracks).toHaveLength(12);
     expect(canCreateAnotherTrack(16, 16)).toBe(false);
     expect(canCreateAnotherTrack(15, 16)).toBe(true);
-    expect(canCreateAnotherTrack(32, 32)).toBe(false);
-    expect(canCreateAnotherTrack(64, 64)).toBe(false);
+    expect(canCreateAnotherTrack(64, null)).toBe(true);
     expect(canCreateAnotherTrack(20, 8)).toBe(false);
     expect(capProjectTracks({ tracks: [1, 2, 3, 4, 5] }, { tracks: [1, 2, 3, 4, 5] }, 2).tracks).toHaveLength(5);
-    expect(allowanceExhaustedMessage('song', 50, 'hobby')).toBe(
-      "You've used all 50 AI song generations this month.\n\nUpgrade your plan to keep generating."
+    expect(allowanceExhaustedMessage('song', 10, 'hobby')).toBe(
+      "You've used all your AI Audio Generations for this month.\n\nUpgrade your plan to get more."
     );
-    expect(allowanceExhaustedMessage('song', 2, 'free')).toBe(
-      "You've used your 2 AI song generations for this month.\n\nUpgrade to keep generating songs."
+    expect(allowanceExhaustedMessage('midi', 30, 'free')).toBe(
+      "You've used all your MIDI Generations for this month.\n\nUpgrade your plan to continue."
     );
-    expect(formatUsedAllowance(12, 50)).toBe('12 / 50 used');
+    expect(allowanceExhaustedMessage('edit', 20, 'free')).toBe(
+      "You've used all your AI MIDI Edits for this month.\n\nUpgrade your plan to get more edits."
+    );
+    expect(formatUsedAllowance(12, 30)).toBe('12 / 30 used');
+    expect(planFeatureLines('producer')).toEqual([
+      '60 AI Audio Generations',
+      '200 MIDI Generations',
+      '500 AI MIDI Edits',
+      'Full DAW',
+      'Export',
+      'Commercial use',
+      'Priority AI'
+    ]);
+    expect(planFeatureLines('free')).toEqual([
+      '2 AI Audio Generations',
+      '5 MIDI Generations',
+      '20 AI MIDI Edits',
+      'Full DAW',
+      'Export'
+    ]);
   });
 });
 
