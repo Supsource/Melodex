@@ -24,7 +24,7 @@ export const metadata: Metadata = {
 };
 
 const PLAN_BLURBS: Record<(typeof PLAN_IDS)[number], string> = {
-  free: "Full DAW forever. 2 AI song generations, 5 MIDI generations, and 15 AI MIDI edits each month.",
+  free: "Full DAW. 2 AI Audio Generations, 5 MIDI Generations, and 20 AI MIDI Edits each month.",
   hobby: "Weekend sketches and first releases.",
   creator: "Ship finished records every month.",
   producer: "Professional rooms with a lot of output.",
