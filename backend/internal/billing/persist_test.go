@@ -34,14 +34,14 @@ func TestWebhookIdempotentGrant(t *testing.T) {
 	if err != nil || !ent.Entitled || ent.PlanID != domain.PlanHobby {
 		t.Fatalf("%+v %v", ent, err)
 	}
-	if ent.GenerationLimit != 50 || ent.MidiGenerationLimit != 100 || ent.EditLimit != 500 {
+	if ent.GenerationLimit != 10 || ent.MidiGenerationLimit != 30 || ent.EditLimit != 100 {
 		t.Fatalf("limits %+v", ent)
 	}
 	if err := svc.PersistSubscription(ctx, user, sub); err != nil {
 		t.Fatal(err)
 	}
 	bal, _ := usageSvc.Balance(ctx, user)
-	if bal.GenerationAvailable != 50 || bal.MidiAvailable != 100 || bal.EditAvailable != 500 {
+	if bal.GenerationAvailable != 10 || bal.MidiAvailable != 30 || bal.EditAvailable != 100 {
 		t.Fatalf("grant not idempotent: %+v", bal)
 	}
 	inserted, err := svc.RecordWebhook(ctx, "wh_1", "subscription.active", []byte(`{}`))
@@ -62,7 +62,7 @@ func TestFreeEntitlement(t *testing.T) {
 	if err != nil || ent.Entitled || ent.PlanID != domain.PlanFree {
 		t.Fatalf("%+v %v", ent, err)
 	}
-	if ent.GenerationLimit != 2 || ent.MidiGenerationLimit != 5 || ent.EditLimit != 15 {
+	if ent.GenerationLimit != 2 || ent.MidiGenerationLimit != 5 || ent.EditLimit != 20 {
 		t.Fatalf("free limits %+v", ent)
 	}
 }
@@ -101,7 +101,7 @@ func TestRenewalResetsMeters(t *testing.T) {
 		t.Fatal(err)
 	}
 	bal, _ := usageSvc.Balance(ctx, user)
-	if bal.GenerationAvailable != 50 || bal.MidiAvailable != 100 || bal.EditAvailable != 500 {
+	if bal.GenerationAvailable != 10 || bal.MidiAvailable != 30 || bal.EditAvailable != 100 {
 		t.Fatalf("renewal should reset %+v", bal)
 	}
 }
@@ -142,7 +142,7 @@ func TestCancelThenExpireTransitionsToFree(t *testing.T) {
 	if ent.Entitled || ent.PlanID != domain.PlanFree {
 		t.Fatalf("should be free after period %+v", ent)
 	}
-	if ent.GenerationLimit != 2 || ent.MidiGenerationLimit != 5 || ent.EditLimit != 15 {
+	if ent.GenerationLimit != 2 || ent.MidiGenerationLimit != 5 || ent.EditLimit != 20 {
 		t.Fatalf("free limits after cancel %+v", ent)
 	}
 }
@@ -178,7 +178,7 @@ func TestStaleWebhookDoesNotStealPaidEntitlement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !ent.Entitled || ent.PlanID != domain.PlanHobby || ent.GenerationsRemaining != 50 {
+	if !ent.Entitled || ent.PlanID != domain.PlanHobby || ent.GenerationsRemaining != 10 {
 		t.Fatalf("stale webhook must not demote paid user %+v", ent)
 	}
 }
@@ -190,7 +190,7 @@ func TestUpgradeFromFreeMidMonth(t *testing.T) {
 	user := uuid.New()
 	ctx := context.Background()
 	ent, _ := svc.EffectiveEntitlement(ctx, user)
-	if ent.GenerationsRemaining != 2 || ent.MidiGenerationsRemaining != 5 || ent.EditsRemaining != 15 {
+	if ent.GenerationsRemaining != 2 || ent.MidiGenerationsRemaining != 5 || ent.EditsRemaining != 20 {
 		t.Fatalf("free start %+v", ent)
 	}
 	end := time.Now().Add(20 * 24 * time.Hour)
@@ -204,7 +204,7 @@ func TestUpgradeFromFreeMidMonth(t *testing.T) {
 		t.Fatal(err)
 	}
 	ent, _ = svc.EffectiveEntitlement(ctx, user)
-	if ent.PlanID != domain.PlanHobby || ent.GenerationsRemaining != 50 || ent.MidiGenerationsRemaining != 100 || ent.EditsRemaining != 500 {
+	if ent.PlanID != domain.PlanHobby || ent.GenerationsRemaining != 10 || ent.MidiGenerationsRemaining != 30 || ent.EditsRemaining != 100 {
 		t.Fatalf("upgrade should grant full paid %+v", ent)
 	}
 }
