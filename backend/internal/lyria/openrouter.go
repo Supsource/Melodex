@@ -96,21 +96,14 @@ func NewOpenRouterLyriaProvider(baseURL, apiKey, model string, timeout time.Dura
 	}
 }
 
-const missingAudioAttempts = 3
-
+// Generate performs one Lyria completion. A finished HTTP 200 with no audio
+// is returned as ErrKindMissingAudio and is not sent again. Transport
+// failures and HTTP 4xx/5xx are also returned without another completion.
 func (p *OpenRouterLyriaProvider) Generate(ctx context.Context, prompt string) (GenerateResult, error) {
-	var last error
-	for attempt := 1; attempt <= missingAudioAttempts; attempt++ {
-		if ctx.Err() != nil {
-			return GenerateResult{}, ctx.Err()
-		}
-		result, err := p.generate(ctx, prompt)
-		if err == nil || FailureReason(err).Kind != ErrKindMissingAudio {
-			return result, err
-		}
-		last = err
+	if ctx.Err() != nil {
+		return GenerateResult{}, ctx.Err()
 	}
-	return GenerateResult{}, last
+	return p.generate(ctx, prompt)
 }
 
 func (p *OpenRouterLyriaProvider) generate(ctx context.Context, prompt string) (GenerateResult, error) {
