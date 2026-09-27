@@ -6,8 +6,8 @@ import { loadCurrentEntitlement } from "@/lib/billing/load-current";
 import {
   PLAN_CATALOG,
   PLAN_LABELS,
-  formatTrackCap,
   formatUsedAllowance,
+  usageTypeLabel,
 } from "@/lib/billing/plans";
 import { controlFetch } from "@/lib/control-plane/client";
 
@@ -77,18 +77,17 @@ export default async function UsagesPage() {
     { label: "Status", value: entitlement.status },
     { label: "Studio", value: "Always included" },
     {
-      label: "AI Songs",
+      label: usageTypeLabel("audio_generations"),
       value: formatUsedAllowance(used(generationsRemaining, generationLimit), generationLimit),
     },
     {
-      label: "MIDI Generations",
+      label: usageTypeLabel("midi_generations"),
       value: formatUsedAllowance(used(midiRemaining, midiLimit), midiLimit),
     },
     {
-      label: "AI MIDI Edits",
+      label: usageTypeLabel("midi_edits"),
       value: formatUsedAllowance(used(editsRemaining, editLimit), editLimit),
     },
-    { label: "Tracks", value: formatTrackCap(catalog.maxTracks) },
     { label: "Period ends", value: period },
   ];
 
@@ -96,7 +95,7 @@ export default async function UsagesPage() {
     <>
       <ProductPageHeader
         title="Usage"
-        description="AI song generations, MIDI generations, and AI MIDI edits for the current period. Unused usage does not roll over."
+        description="AI Audio Generations, MIDI Generations, and AI MIDI Edits for the current period. Unused usage does not roll over."
       />
 
       <ProductPanel>
@@ -131,7 +130,7 @@ export default async function UsagesPage() {
                   key={event.id ?? `${event.kind}-${event.createdAt}`}
                   className="grid grid-cols-3 border-t border-mdx-hairline px-3 py-2 text-[13px] text-mdx-ink"
                 >
-                  <span className="capitalize">{event.kind ?? "generation"}</span>
+                  <span>{usageTypeLabel(event.kind ?? "generation")}</span>
                   <span>{event.units ?? 1}</span>
                   <span className="text-right text-mdx-muted">
                     {event.createdAt ? new Date(event.createdAt).toLocaleString() : "—"}
@@ -142,7 +141,7 @@ export default async function UsagesPage() {
           )}
         </div>
         <p className="mt-3 text-[12px] text-mdx-muted">
-          Each prompt uses one generation or one edit. The studio stays fully usable at
+          Each prompt uses one AI Audio Generation, MIDI Generation, or AI MIDI Edit. The studio stays fully usable at
           zero AI.{" "}
           <Link href="/app/pricing" className="text-mdx-accent hover:text-mdx-ink">
             View plans
