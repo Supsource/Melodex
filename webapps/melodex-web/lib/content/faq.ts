@@ -7,12 +7,12 @@ export const pricingFaqItems: FaqItem[] = [
   {
     question: "What counts as an AI generation vs an AI edit?",
     answer:
-      "AI song generation creates audio. MIDI generation writes MIDI. An AI MIDI edit changes a project you already have. Each successful request uses one unit on one meter. The three meters are independent. Stem exports from one song still count as one AI song generation.",
+      "AI Audio Generations create audio. MIDI Generations write MIDI. An AI MIDI Edit changes a project you already have. Each successful request uses one unit on one meter. The three meters are independent.",
   },
   {
     question: "Can I use music made on Free or Hobby commercially?",
     answer:
-      "Yes. Every plan, Free included, covers commercial use for music you make in Melodex. Your WAV and MIDI exports are yours to release, sync, or sell, and the built-in sounds are cleared for that.",
+      "Hobby, Creator, and Producer include commercial use for music you make in Melodex. Free is for trying the studio. Upgrade to Hobby or above before you release, sync, or sell.",
   },
   {
     question: "What happens if I hit my monthly limit?",
@@ -22,12 +22,12 @@ export const pricingFaqItems: FaqItem[] = [
   {
     question: "Can I switch plans or cancel anytime?",
     answer:
-      "Yes. Upgrade now and you immediately get the paid period and that plan’s allowances. If you cancel, paid access stays until the period ends, then you return to Free (2 AI song generations, 5 MIDI generations, and 15 AI MIDI edits per month). Projects and exports stay.",
+      "Yes. Upgrade now and you immediately get the paid period and that plan’s allowances. If you cancel, paid access stays until the period ends, then you return to Free (2 AI Audio Generations, 5 MIDI Generations, and 20 AI MIDI Edits per month). Projects and exports stay.",
   },
   {
     question: "Will I lose projects if I downgrade from Creator to Hobby?",
     answer:
-      "Nothing gets deleted. Your projects stay. On Hobby the 16-track limit applies when you add a track, but bigger projects still open, play, and export.",
+      "Nothing gets deleted. Your projects stay. Every plan includes the full DAW, so bigger sessions still open, play, and export.",
   },
   {
     question: "What's in the full instrument & sample library?",
@@ -37,7 +37,7 @@ export const pricingFaqItems: FaqItem[] = [
   {
     question: "Do I need Melodex Studio to keep my exports?",
     answer:
-      "No. WAV, MIDI, and stems on Creator and Producer are normal files you own for good. Open them in any DAW, share them, back them up. Your Melodex project stays editable whenever you return.",
+      "No. WAV, MIDI, and other exports are normal files you own. Open them in any DAW, share them, back them up. Your Melodex project stays editable whenever you return.",
   },
 ];
 
@@ -60,12 +60,12 @@ export const homeFaqItems: FaqItem[] = [
   {
     question: "Can I use Melodex with my DAW?",
     answer:
-      "Yes. Bounce MIDI, WAV, and stems on Creator and Producer, then open them in Ableton, Logic, FL Studio, or anything else. Your Melodex session stays editable for next time.",
+      "Yes. Bounce MIDI, WAV, and other exports, then open them in Ableton, Logic, FL Studio, or anything else. Your Melodex session stays editable for next time.",
   },
   {
     question: "Who owns the music I create?",
     answer:
-      "You do. Every plan includes commercial use for music you make in Melodex. Release it, sync it, sell it. The built-in sounds are cleared for that.",
+      "You do. Hobby, Creator, and Producer include commercial use for music you make in Melodex. Free is for trying the studio. The built-in sounds are cleared for that licensed use.",
   },
   {
     question: "What makes Melodex different from other AI music tools?",
