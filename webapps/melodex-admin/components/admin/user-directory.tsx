@@ -1,7 +1,7 @@
-import Link from "next/link";
+import Link from "@/components/admin/admin-link";
 
-import { DataTable, Empty, PageTitle, UserLink, Warnings } from "@/components/admin/blocks";
-import { formatNumber, formatUsdFromCents, formatWhen } from "@/lib/admin/format";
+import { Empty, PageTitle, Warnings } from "@/components/admin/blocks";
+import { UserRows } from "./user-rows";
 import { loadAnalytics } from "@/lib/admin/load";
 import { buildReport, type UserStat } from "@/lib/admin/metrics";
 
@@ -17,9 +17,20 @@ export async function UserDirectory({
 }) {
   const params = await searchParams;
   const q = (typeof params.q === "string" ? params.q : "").trim().toLowerCase();
-  const sort: SortKey = params.sort === "active" || params.sort === "songs" || params.sort === "ai" || params.sort === "paid" ? params.sort : "created";
+  const sort: SortKey =
+    params.sort === "active" ||
+    params.sort === "songs" ||
+    params.sort === "ai" ||
+    params.sort === "paid"
+      ? params.sort
+      : "created";
   const loaded = await loadAnalytics();
-  const title = filter === "active" ? "Active in the last 2 minutes" : filter === "paying" ? "Paying users" : "All users";
+  const title =
+    filter === "active"
+      ? "Active in the last 2 minutes"
+      : filter === "paying"
+        ? "Paying users"
+        : "All users";
 
   if (loaded.error) {
     return (
@@ -34,56 +45,70 @@ export async function UserDirectory({
   let rows = report.users;
   if (filter === "active") rows = rows.filter((user) => user.activeNow);
   if (filter === "paying") rows = rows.filter((user) => user.paying);
-  if (q) rows = rows.filter((user) => user.email?.toLowerCase().includes(q) || user.id.toLowerCase().includes(q));
+  if (q)
+    rows = rows.filter(
+      (user) =>
+        user.email?.toLowerCase().includes(q) ||
+        user.id.toLowerCase().includes(q),
+    );
   rows = [...rows].sort((a, b) => compare(a, b, sort));
 
-  const base = filter === "active" ? "/users/active" : filter === "paying" ? "/users/paying" : "/users";
+  const base =
+    filter === "active"
+      ? "/users/active"
+      : filter === "paying"
+        ? "/users/paying"
+        : "/users";
 
   return (
     <>
-      <PageTitle title={title} description="Search matches email or user id. Paid amounts stay blank when Dodo did not include a charge. Session, export, and presence columns count only events recorded after instrumentation. They are not backfilled." />
+      <PageTitle
+        title={title}
+        description="Find people, understand their activity, and expand a row for more details."
+      />
       <Warnings warnings={loaded.warnings} error={null} />
-      <form className="mb-3 flex flex-wrap items-center gap-2" action={base}>
+      <form
+        className="mb-5 flex flex-wrap items-center gap-3 rounded-xl border border-mdx-border bg-white p-4"
+        action={base}
+      >
         <input
           name="q"
+          aria-label="Search by email or user id"
           defaultValue={q}
           placeholder="Email or user id"
           className="w-64 rounded-md border border-mdx-border bg-mdx-bg-elevated px-3 py-1.5 text-sm outline-none focus:border-mdx-accent"
         />
         <input type="hidden" name="sort" value={sort} />
-        <button className="rounded-md border border-mdx-border px-3 py-1.5 text-sm" type="submit">
+        <button
+          className="rounded-lg bg-neutral-900 px-4 py-2 text-sm font-medium text-white"
+          type="submit"
+        >
           Search
         </button>
-        <SortLink href={base} sort="created" current={sort} q={q} label="Signup" />
-        <SortLink href={base} sort="active" current={sort} q={q} label="Last active" />
+        <SortLink
+          href={base}
+          sort="created"
+          current={sort}
+          q={q}
+          label="Signup"
+        />
+        <SortLink
+          href={base}
+          sort="active"
+          current={sort}
+          q={q}
+          label="Last active"
+        />
         <SortLink href={base} sort="songs" current={sort} q={q} label="Songs" />
         <SortLink href={base} sort="ai" current={sort} q={q} label="AI" />
         <SortLink href={base} sort="paid" current={sort} q={q} label="Paid" />
       </form>
       {rows.length === 0 ? (
-        <Empty>{q ? "No users match that search." : "No users in this view."}</Empty>
+        <Empty>
+          {q ? "No users match that search." : "No users in this view."}
+        </Empty>
       ) : (
-        <DataTable columns={["User", "Signup", "Last active", "Sessions", "Projects", "Songs", "AI", "Exports", "Plan", "Paid", "Returning", "Active 2m"]}>
-          {rows.map((user) => (
-            <tr key={user.id} className="align-top">
-              <td className="px-3 py-2">
-                <UserLink id={user.id} email={user.email} />
-                <p className="font-mono text-[11px] text-mdx-fg-subtle">{user.id}</p>
-              </td>
-              <td className="px-3 py-2 text-mdx-fg-muted">{formatWhen(user.createdAt)}</td>
-              <td className="px-3 py-2 text-mdx-fg-muted">{formatWhen(user.lastActive)}</td>
-              <td className="px-3 py-2 tabular-nums">{formatNumber(user.sessions)}</td>
-              <td className="px-3 py-2 tabular-nums">{formatNumber(user.projects)}</td>
-              <td className="px-3 py-2 tabular-nums">{formatNumber(user.songs)}</td>
-              <td className="px-3 py-2 tabular-nums">{formatNumber(user.aiActions)}</td>
-              <td className="px-3 py-2 tabular-nums">{formatNumber(user.exports)}</td>
-              <td className="px-3 py-2">{user.plan}</td>
-              <td className="px-3 py-2 tabular-nums">{formatUsdFromCents(user.amountPaidCents)}</td>
-              <td className="px-3 py-2">{user.returning ? "Yes" : "No"}</td>
-              <td className="px-3 py-2">{user.activeNow ? "Yes" : "No"}</td>
-            </tr>
-          ))}
-        </DataTable>
+        <UserRows key={`${filter}-${q}-${sort}`} rows={rows} />
       )}
     </>
   );
@@ -92,7 +117,10 @@ export async function UserDirectory({
 function compare(a: UserStat, b: UserStat, sort: SortKey): number {
   switch (sort) {
     case "active":
-      return Date.parse(b.lastActive ?? "") - Date.parse(a.lastActive ?? "");
+      return (
+        (b.lastActive ? Date.parse(b.lastActive) : 0) -
+        (a.lastActive ? Date.parse(a.lastActive) : 0)
+      );
     case "songs":
       return b.songs - a.songs;
     case "ai":
@@ -104,12 +132,31 @@ function compare(a: UserStat, b: UserStat, sort: SortKey): number {
   }
 }
 
-function SortLink({ href, sort, current, q, label }: { href: string; sort: SortKey; current: SortKey; q: string; label: string }) {
+function SortLink({
+  href,
+  sort,
+  current,
+  q,
+  label,
+}: {
+  href: string;
+  sort: SortKey;
+  current: SortKey;
+  q: string;
+  label: string;
+}) {
   const params = new URLSearchParams();
   if (q) params.set("q", q);
   params.set("sort", sort);
   return (
-    <Link href={`${href}?${params.toString()}`} className={current === sort ? "text-sm text-mdx-fg" : "text-sm text-mdx-fg-muted"}>
+    <Link
+      href={`${href}?${params.toString()}`}
+      className={
+        current === sort
+          ? "rounded-lg bg-neutral-100 px-3 py-2 text-xs font-medium text-neutral-800"
+          : "rounded-lg px-3 py-2 text-xs text-mdx-fg-muted hover:bg-neutral-50"
+      }
+    >
       {label}
     </Link>
   );
