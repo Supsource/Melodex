@@ -9,7 +9,7 @@ import {
   productPrimaryButtonClass,
 } from "@/components/product";
 import { loadCurrentEntitlement } from "@/lib/billing/load-current";
-import { PLAN_CATALOG, PLAN_LABELS, formatUsedAllowance } from "@/lib/billing/plans";
+import { PLAN_CATALOG, PLAN_LABELS, formatUsedAllowance, usageTypeLabel } from "@/lib/billing/plans";
 import { createClient } from "@/lib/supabase/server";
 
 export const metadata: Metadata = {
@@ -82,15 +82,20 @@ export default async function DashboardPage() {
       })
     : "—";
   const catalog = PLAN_CATALOG[entitlement.planId];
-  const songLimit = entitlement.generationLimit ?? catalog.generationLimit;
-  const songUsed = typeof entitlement.generationsRemaining === "number"
-    ? Math.max(0, songLimit - entitlement.generationsRemaining)
+  const audioLimit = entitlement.generationLimit ?? catalog.generationLimit;
+  const audioUsed = typeof entitlement.generationsRemaining === "number"
+    ? Math.max(0, audioLimit - entitlement.generationsRemaining)
     : entitlement.generationsUsed;
+  const midiLimit = entitlement.midiGenerationLimit ?? catalog.midiGenerationLimit;
+  const midiUsed = typeof entitlement.midiGenerationsRemaining === "number"
+    ? Math.max(0, midiLimit - entitlement.midiGenerationsRemaining)
+    : entitlement.midiGenerationsUsed;
   const editLimit = entitlement.editLimit ?? catalog.editLimit;
   const editUsed = typeof entitlement.editsRemaining === "number"
     ? Math.max(0, editLimit - entitlement.editsRemaining)
     : entitlement.editsUsed;
-  const genRemaining = formatUsedAllowance(songUsed, songLimit);
+  const audioRemaining = formatUsedAllowance(audioUsed, audioLimit);
+  const midiRemaining = formatUsedAllowance(midiUsed, midiLimit);
   const editRemaining = formatUsedAllowance(editUsed, editLimit);
 
   return (
@@ -125,27 +130,23 @@ export default async function DashboardPage() {
         </div>
       </ProductPanel>
 
-      <div className="mb-4 grid gap-3 sm:grid-cols-3">
+      <div className="mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <ProductStatCard
           label="Plan"
           value={PLAN_LABELS[entitlement.planId]}
-          hint={statusLabel(entitlement.status)}
+          hint={`${statusLabel(entitlement.status)} · Period ends ${periodEnd}`}
         />
         <ProductStatCard
-          label="AI Songs"
-          value={genRemaining}
-          hint={`AI MIDI edits ${editRemaining}`}
+          label={usageTypeLabel("audio_generations")}
+          value={audioRemaining}
         />
         <ProductStatCard
-          label="Period ends"
-          value={periodEnd}
-          hint={
-            entitlement.cancelAtPeriodEnd
-              ? "Paid access continues until this date"
-              : entitlement.entitled
-                ? "Renews automatically"
-                : "UTC calendar month on Free"
-          }
+          label={usageTypeLabel("midi_generations")}
+          value={midiRemaining}
+        />
+        <ProductStatCard
+          label={usageTypeLabel("midi_edits")}
+          value={editRemaining}
         />
       </div>
 
