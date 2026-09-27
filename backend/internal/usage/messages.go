@@ -1,32 +1,15 @@
 package usage
 
-import (
-	"fmt"
+import "github.com/Supsource/Melodex/backend/internal/domain"
 
-	"github.com/Supsource/Melodex/backend/internal/domain"
-)
-
-func AllowanceMessage(meter Meter, limit int, plan domain.PlanID) string {
-	if limit < 0 {
-		limit = 0
-	}
-	free := plan == "" || domain.CanonicalPlanID(plan) == domain.PlanFree
+func AllowanceMessage(meter Meter, _ int, _ domain.PlanID) string {
 	switch meter {
 	case MeterMidi:
-		if free {
-			return fmt.Sprintf("You've used your %d MIDI generations for this month.\n\nUpgrade to keep generating.", limit)
-		}
-		return fmt.Sprintf("You've used all %d MIDI generations this month.\n\nUpgrade your plan to keep generating.", limit)
+		return "You've used all your MIDI Generations for this month.\n\nUpgrade your plan to continue."
 	case MeterEdit:
-		if free {
-			return fmt.Sprintf("You've used your %d AI MIDI edits for this month.\n\nUpgrade to keep editing.", limit)
-		}
-		return fmt.Sprintf("You've used all %d AI MIDI edits this month.\n\nUpgrade your plan to keep editing.", limit)
+		return "You've used all your AI MIDI Edits for this month.\n\nUpgrade your plan to get more edits."
 	default:
-		if free {
-			return fmt.Sprintf("You've used your %d AI song generations for this month.\n\nUpgrade to keep generating songs.", limit)
-		}
-		return fmt.Sprintf("You've used all %d AI song generations this month.\n\nUpgrade your plan to keep generating.", limit)
+		return "You've used all your AI Audio Generations for this month.\n\nUpgrade your plan to get more."
 	}
 }
 
