@@ -22,7 +22,7 @@ export function generationJobProvider(prompt: string, generationMode?: Generatio
 }
 
 /**
- * Audio song generations are metered on the audio endpoint, one unit per successful response.
+ * AI Audio Generations are metered on the audio endpoint, one unit per successful response.
  * Stems is a single audio request. MIDI generations and AI MIDI edits reserve a server job.
  */
 export function shouldReserveServerGeneration(
