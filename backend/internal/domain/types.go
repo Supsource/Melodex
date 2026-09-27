@@ -113,17 +113,17 @@ type PlanLimits struct {
 	MaxTracks       *int
 	PriceUSD        int
 	Label           string
+	CommercialUse   bool
+	PriorityAI      bool
 }
 
-func intPtr(v int) *int { return &v }
-
 // Catalog is the product source of truth for allowances.
-// Generations is AI song generation, MidiGenerations is MIDI generation,
-// and Edits is AI MIDI edits. SQL plans rows must match.
-// Free keeps the existing 8-track cap.
+// Generations is AI Audio Generations (stored meter song / generation).
+// MidiGenerations is MIDI Generations. Edits is AI MIDI Edits.
+// SQL plans rows must match. Product names: audio_generations, midi_generations, midi_edits.
 var Catalog = map[PlanID]PlanLimits{
-	PlanFree:     {Generations: 2, MidiGenerations: 5, Edits: 15, MaxTracks: intPtr(8), PriceUSD: 0, Label: "Free"},
-	PlanHobby:    {Generations: 50, MidiGenerations: 100, Edits: 500, MaxTracks: intPtr(16), PriceUSD: 20, Label: "Hobby"},
-	PlanCreator:  {Generations: 120, MidiGenerations: 300, Edits: 1500, MaxTracks: intPtr(32), PriceUSD: 45, Label: "Creator"},
-	PlanProducer: {Generations: 250, MidiGenerations: 750, Edits: 4000, MaxTracks: intPtr(64), PriceUSD: 100, Label: "Producer"},
+	PlanFree:     {Generations: 2, MidiGenerations: 5, Edits: 20, PriceUSD: 0, Label: "Free"},
+	PlanHobby:    {Generations: 10, MidiGenerations: 30, Edits: 100, PriceUSD: 9, Label: "Hobby", CommercialUse: true},
+	PlanCreator:  {Generations: 30, MidiGenerations: 100, Edits: 200, PriceUSD: 19, Label: "Creator", CommercialUse: true, PriorityAI: true},
+	PlanProducer: {Generations: 60, MidiGenerations: 200, Edits: 500, PriceUSD: 39, Label: "Producer", CommercialUse: true, PriorityAI: true},
 }
