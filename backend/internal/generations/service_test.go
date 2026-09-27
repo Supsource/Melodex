@@ -93,10 +93,10 @@ func TestGenerationLifecycle(t *testing.T) {
 	if bal.GenerationReserved != 0 || bal.EditReserved != 0 {
 		t.Fatalf("reserved leftover %+v", bal)
 	}
-	if bal.GenerationAvailable != 49 {
+	if bal.GenerationAvailable != 9 {
 		t.Fatalf("generation after one commit %+v", bal)
 	}
-	if bal.EditAvailable != 500 {
+	if bal.EditAvailable != 100 {
 		t.Fatalf("failed edit should not consume %+v", bal)
 	}
 }
