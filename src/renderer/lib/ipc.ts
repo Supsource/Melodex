@@ -1,5 +1,6 @@
 import JSZip from 'jszip';
 
+import { PLAN_CATALOG } from '@common/planCatalog';
 import { ensureProjectArrangement } from '@common/project';
 import { TRACK_COLORS } from '@common/trackColors';
 import type {
@@ -753,16 +754,16 @@ const fallbackBridge: DesktopBridge = {
         status: 'none',
         currentPeriodEnd: null,
         cancelAtPeriodEnd: false,
-        generationLimit: 2,
-        generationsRemaining: 2,
+        generationLimit: PLAN_CATALOG.free.generationLimit,
+        generationsRemaining: PLAN_CATALOG.free.generationLimit,
         generationsUsed: 0,
-        midiGenerationLimit: 5,
-        midiGenerationsRemaining: 5,
+        midiGenerationLimit: PLAN_CATALOG.free.midiGenerationLimit,
+        midiGenerationsRemaining: PLAN_CATALOG.free.midiGenerationLimit,
         midiGenerationsUsed: 0,
-        editLimit: 15,
-        editsRemaining: 15,
+        editLimit: PLAN_CATALOG.free.editLimit,
+        editsRemaining: PLAN_CATALOG.free.editLimit,
         editsUsed: 0,
-        maxTracks: 8
+        maxTracks: PLAN_CATALOG.free.maxTracks
       };
     },
     onChanged(_listener: (snapshot: EntitlementSnapshot) => void): () => void {
