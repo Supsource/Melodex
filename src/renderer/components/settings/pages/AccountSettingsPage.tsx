@@ -1,7 +1,7 @@
 import { LogOut } from 'lucide-react';
 
 import type { EntitlementSnapshot } from '@common/types';
-import { PLAN_CATALOG, formatUsedAllowance, usageMeterView } from '@common/planCatalog';
+import { PLAN_CATALOG, formatUsedAllowance, usageMeterView, usageTypeLabel } from '@common/planCatalog';
 import { Button } from '@/components/ui/button';
 import { SettingsRow, SettingsSection } from '../SettingsSection';
 
@@ -55,17 +55,17 @@ export function AccountSettingsPage({
           <SettingsRow label="Studio">
             <span className="text-[12px] text-white/70">Always included</span>
           </SettingsRow>
-          <SettingsRow label="AI Songs">
+          <SettingsRow label={usageTypeLabel('audio_generations')}>
             <span className="text-[12px] text-white/70">
               {formatUsedAllowance(meters.generationsUsed, meters.generationLimit)}
             </span>
           </SettingsRow>
-          <SettingsRow label="MIDI Generations">
+          <SettingsRow label={usageTypeLabel('midi_generations')}>
             <span className="text-[12px] text-white/70">
               {formatUsedAllowance(meters.midiGenerationsUsed, meters.midiGenerationLimit)}
             </span>
           </SettingsRow>
-          <SettingsRow label="AI MIDI Edits">
+          <SettingsRow label={usageTypeLabel('midi_edits')}>
             <span className="text-[12px] text-white/70">
               {formatUsedAllowance(meters.editsUsed, meters.editLimit)}
             </span>
