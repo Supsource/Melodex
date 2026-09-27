@@ -95,10 +95,10 @@ export type Facts = {
 export const ACTIVE_WINDOW_MS = 2 * 60 * 1000;
 
 export const CATALOG_MONTHLY_CENTS: Record<string, number> = {
-  hobby: 2000,
-  creator: 4500,
-  producer: 10000,
-  label: 10000,
+  hobby: 900,
+  creator: 1900,
+  producer: 3900,
+  label: 3900,
 };
 
 const CASH_EVENT_TYPES = new Set([
