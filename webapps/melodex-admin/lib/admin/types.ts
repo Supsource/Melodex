@@ -43,10 +43,10 @@ export type PlanName = "free" | "hobby" | "creator" | "producer";
 
 export const PLAN_PRICES: Record<string, number> = {
   free: 0,
-  hobby: 20,
-  creator: 45,
-  producer: 100,
-  label: 100,
+  hobby: 9,
+  creator: 19,
+  producer: 39,
+  label: 39,
 };
 
 export const PLAN_COLORS: Record<string, string> = {
