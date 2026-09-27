@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import Link from "@/components/admin/admin-link";
 import { Suspense } from "react";
 
 import { ProductPanel } from "@/components/ui/page-chrome";
