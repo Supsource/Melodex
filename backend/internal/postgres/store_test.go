@@ -112,18 +112,18 @@ func TestPostgresPeriodSyncIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if first.GenerationAvailable != 10 || first.EditAvailable != 30 {
+	if first.GenerationAvailable != 2 || first.EditAvailable != 20 {
 		t.Fatalf("%+v", first)
 	}
 	second, err := db.SyncUsagePeriod(ctx, user, domain.PlanFree, start, end, nil, time.Now().UTC())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if second.GenerationAvailable != 10 || second.LifetimeGranted != first.LifetimeGranted {
+	if second.GenerationAvailable != 2 || second.LifetimeGranted != first.LifetimeGranted {
 		t.Fatalf("double grant %+v vs %+v", second, first)
 	}
-	if grantPeriodCount(t, ctx, pool, user) != 2 {
-		t.Fatalf("expected one generation grant and one edit grant, got %d", grantPeriodCount(t, ctx, pool, user))
+	if grantPeriodCount(t, ctx, pool, user) != 3 {
+		t.Fatalf("expected song, midi, and edit grants, got %d", grantPeriodCount(t, ctx, pool, user))
 	}
 }
 
@@ -157,7 +157,7 @@ func TestPostgresPeriodSyncZerosReservations(t *testing.T) {
 	if acct.GenerationReserved != 0 || acct.EditReserved != 0 {
 		t.Fatalf("reserved %+v", acct)
 	}
-	if acct.GenerationAvailable != 10 || acct.EditAvailable != 30 {
+	if acct.GenerationAvailable != 2 || acct.EditAvailable != 20 {
 		t.Fatalf("available %+v", acct)
 	}
 	again, err := db.SyncUsagePeriod(ctx, user, domain.PlanFree, os, oe, nil, oct)
@@ -205,7 +205,7 @@ func TestPostgresFreeMonthRollover(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if before.GenerationAvailable != 9 || before.EditAvailable != 29 {
+	if before.GenerationAvailable != 1 || before.EditAvailable != 19 {
 		t.Fatalf("pre-rollover leftover %+v", before)
 	}
 	sept := time.Date(2026, 9, 2, 8, 0, 0, 0, time.UTC)
@@ -214,13 +214,13 @@ func TestPostgresFreeMonthRollover(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if acct.GenerationAvailable != 10 || acct.EditAvailable != 30 {
+	if acct.GenerationAvailable != 2 || acct.EditAvailable != 20 {
 		t.Fatalf("UTC month rollover must set both meters atomically %+v", acct)
 	}
 	if acct.GenerationReserved != 0 || acct.EditReserved != 0 {
 		t.Fatalf("rollover must zero reservations %+v", acct)
 	}
-	if acct.LifetimeGranted != before.LifetimeGranted+40 {
+	if acct.LifetimeGranted != before.LifetimeGranted+27 {
 		t.Fatalf("rollover lifetime %+v vs %+v", acct, before)
 	}
 }
@@ -274,7 +274,7 @@ func TestPostgresPaidRenewalResets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if bal.GenerationAvailable != 50 || bal.EditAvailable != 100 {
+	if bal.GenerationAvailable != 10 || bal.EditAvailable != 100 {
 		t.Fatalf("paid renewal should reset both meters %+v", bal)
 	}
 	if bal.GenerationReserved != 0 || bal.EditReserved != 0 {
@@ -293,7 +293,7 @@ func TestPostgresFreeToPaidUpgrade(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ent.PlanID != domain.PlanFree || ent.GenerationsRemaining != 10 || ent.EditsRemaining != 30 {
+	if ent.PlanID != domain.PlanFree || ent.GenerationsRemaining != 2 || ent.EditsRemaining != 20 {
 		t.Fatalf("free start %+v", ent)
 	}
 	job := uuid.New()
@@ -323,7 +323,7 @@ func TestPostgresFreeToPaidUpgrade(t *testing.T) {
 	if !ent.Entitled || ent.PlanID != domain.PlanHobby {
 		t.Fatalf("upgrade entitlement %+v", ent)
 	}
-	if ent.GenerationsRemaining != 50 || ent.EditsRemaining != 100 {
+	if ent.GenerationsRemaining != 10 || ent.EditsRemaining != 100 {
 		t.Fatalf("upgrade should grant full paid limits, not leftover free %+v", ent)
 	}
 }
@@ -349,7 +349,7 @@ func TestPostgresPaidToFree(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !ent.Entitled || ent.PlanID != domain.PlanHobby || ent.GenerationsRemaining != 50 || ent.EditsRemaining != 100 {
+	if !ent.Entitled || ent.PlanID != domain.PlanHobby || ent.GenerationsRemaining != 10 || ent.EditsRemaining != 100 {
 		t.Fatalf("should keep paid meters in period %+v", ent)
 	}
 	past := time.Now().UTC().Add(-time.Hour)
@@ -370,7 +370,7 @@ func TestPostgresPaidToFree(t *testing.T) {
 	if ent.Entitled || ent.PlanID != domain.PlanFree {
 		t.Fatalf("should be free after period %+v", ent)
 	}
-	if ent.GenerationsRemaining != 10 || ent.EditsRemaining != 30 {
+	if ent.GenerationsRemaining != 2 || ent.EditsRemaining != 20 {
 		t.Fatalf("paid → free must reset both meters atomically %+v", ent)
 	}
 }
@@ -407,13 +407,13 @@ func TestPostgresConcurrentPeriodSync(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if acct.GenerationAvailable != 10 || acct.EditAvailable != 30 {
+	if acct.GenerationAvailable != 2 || acct.EditAvailable != 20 {
 		t.Fatalf("concurrent sync balances %+v", acct)
 	}
-	if acct.LifetimeGranted != 40 {
+	if acct.LifetimeGranted != 27 {
 		t.Fatalf("concurrent sync double-granted lifetime=%d", acct.LifetimeGranted)
 	}
-	if got := grantPeriodCount(t, ctx, pool, user); got != 2 {
+	if got := grantPeriodCount(t, ctx, pool, user); got != 3 {
 		t.Fatalf("concurrent sync grant rows=%d", got)
 	}
 }
@@ -445,7 +445,7 @@ func TestPostgresReapplyMigrationsDoesNotResetBalances(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if before.GenerationAvailable != 9 || before.EditAvailable != 30 {
+	if before.GenerationAvailable != 1 || before.EditAvailable != 20 {
 		t.Fatalf("setup %+v", before)
 	}
 	if err := pool.ApplyMigrations(ctx); err != nil {
