@@ -39,7 +39,7 @@ func isAudioMode(mode string) bool {
 }
 
 // ResolveBilling picks the allowance from the operation itself.
-// A client-supplied meter is ignored. Audio modes, including stems, are one AI song generation.
+// A client-supplied meter is ignored. Audio modes, including stems, are one AI Audio Generation.
 // MIDI mode generations are MIDI generations. Project edits are AI MIDI edits.
 func ResolveBilling(prompt, generationMode string, ctx ProjectContext) Classification {
 	base := Classify(prompt, ctx)
