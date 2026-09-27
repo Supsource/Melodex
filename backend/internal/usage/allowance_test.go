@@ -48,17 +48,16 @@ func TestAllowanceMatrix(t *testing.T) {
 	editPrompt := "Make the chorus punchier"
 	editTracks := []string{"drums", "bass", "piano"}
 	cases := []struct {
-		name   string
-		plan   domain.PlanID
-		songs  int
-		midi   int
-		edits  int
-		tracks int
+		name  string
+		plan  domain.PlanID
+		songs int
+		midi  int
+		edits int
 	}{
-		{"free", domain.PlanFree, 2, 5, 15, 8},
-		{"hobby", domain.PlanHobby, 50, 100, 500, 16},
-		{"creator", domain.PlanCreator, 120, 300, 1500, 32},
-		{"producer", domain.PlanProducer, 250, 750, 4000, 64},
+		{"free", domain.PlanFree, 2, 5, 20},
+		{"hobby", domain.PlanHobby, 10, 30, 100},
+		{"creator", domain.PlanCreator, 30, 100, 200},
+		{"producer", domain.PlanProducer, 60, 200, 500},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -68,7 +67,7 @@ func TestAllowanceMatrix(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if ent.MaxTracks == nil || *ent.MaxTracks != tc.tracks {
+			if ent.MaxTracks != nil {
 				t.Fatalf("max tracks %+v", ent.MaxTracks)
 			}
 			consumeMode(t, gen, user, "wav", songPrompt, nil, tc.songs)
@@ -94,7 +93,7 @@ func TestFailedGenerationDoesNotConsume(t *testing.T) {
 		t.Fatal(err)
 	}
 	bal, _ := usageSvc.Balance(ctx, user)
-	if bal.GenerationAvailable != 50 || bal.GenerationReserved != 0 {
+	if bal.GenerationAvailable != 10 || bal.GenerationReserved != 0 {
 		t.Fatalf("failure consumed a song %+v", bal)
 	}
 	res, err = gen.Create(ctx, generations.CreateInput{
@@ -107,7 +106,7 @@ func TestFailedGenerationDoesNotConsume(t *testing.T) {
 		t.Fatal(err)
 	}
 	bal, _ = usageSvc.Balance(ctx, user)
-	if bal.MidiAvailable != 99 || bal.GenerationAvailable != 50 {
+	if bal.MidiAvailable != 29 || bal.GenerationAvailable != 10 {
 		t.Fatalf("success should consume exactly one midi %+v", bal)
 	}
 }
@@ -115,7 +114,7 @@ func TestFailedGenerationDoesNotConsume(t *testing.T) {
 func TestConcurrentRequestsCannotOverspend(t *testing.T) {
 	_, gen, _, _, user := setupPaid(t, "pdt_hobby", domain.PlanHobby)
 	ctx := context.Background()
-	consumeMode(t, gen, user, "wav", "Create a chill lo-fi beat", nil, 49)
+	consumeMode(t, gen, user, "wav", "Create a chill lo-fi beat", nil, 9)
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	okCount := 0
@@ -156,14 +155,14 @@ func TestLegacyLabelPlanMapsToProducer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ent.PlanID != domain.PlanProducer || ent.GenerationLimit != 250 || ent.MidiGenerationLimit != 750 || ent.EditLimit != 4000 {
+	if ent.PlanID != domain.PlanProducer || ent.GenerationLimit != 60 || ent.MidiGenerationLimit != 200 || ent.EditLimit != 500 {
 		t.Fatalf("%+v", ent)
 	}
-	if ent.MaxTracks == nil || *ent.MaxTracks != 64 {
+	if ent.MaxTracks != nil {
 		t.Fatalf("tracks %+v", ent.MaxTracks)
 	}
 	bal, _ := usageSvc.Balance(context.Background(), user)
-	if bal.GenerationAvailable != 250 {
+	if bal.GenerationAvailable != 60 {
 		t.Fatalf("%+v", bal)
 	}
 }
