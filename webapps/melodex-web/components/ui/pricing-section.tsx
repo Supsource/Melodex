@@ -6,7 +6,7 @@ import { StoreGhost, StorePill } from "@/components/landing/store";
 import {
   PLAN_CATALOG,
   PLAN_IDS,
-  formatTrackCap,
+  planFeatureLines,
   type PlanId,
 } from "@/lib/billing/plans";
 import { paidPlanCheckoutPath } from "@/lib/billing/start-checkout";
@@ -14,54 +14,33 @@ import { cn } from "@/lib/utils";
 
 const TIER_COPY: Record<
   PlanId,
-  { blurb: string; cta: string; href: string; featured: boolean; extras: string[] }
+  { blurb: string; cta: string; href: string; featured: boolean }
 > = {
   free: {
     blurb: "The full studio, with enough AI to try it for real.",
     cta: "Get the studio",
     href: "/download",
     featured: false,
-    extras: ["UTC calendar month, no rollover", "WAV & MIDI export", "Commercial use"],
   },
   hobby: {
     blurb: "For trying things out and finishing your first few tracks.",
     cta: "Start with Hobby",
     href: paidPlanCheckoutPath("hobby"),
     featured: false,
-    extras: ["Full instrument & sample library", "WAV & MIDI export", "Commercial use"],
   },
   creator: {
     blurb: "For people finishing music most weeks and sharing it.",
     cta: "Upgrade to Creator",
     href: paidPlanCheckoutPath("creator"),
     featured: true,
-    extras: ["Stems export", "Priority generation", "Priority support"],
   },
   producer: {
     blurb: "For professionals producing music regularly.",
     cta: "Go Producer",
     href: paidPlanCheckoutPath("producer"),
     featured: false,
-    extras: ["Advanced export & mastering", "Dedicated support", "Early access to new models"],
   },
 };
-
-function tierFeatures(planId: PlanId): string[] {
-  const plan = PLAN_CATALOG[planId];
-  const features = [
-    `${plan.generationLimit.toLocaleString("en-US")} AI song generations / month`,
-    `${plan.midiGenerationLimit.toLocaleString("en-US")} MIDI generations / month`,
-    `${plan.editLimit.toLocaleString("en-US")} AI MIDI edits / month`,
-    formatTrackCap(plan.maxTracks),
-    "Full DAW forever",
-    "Unlimited projects",
-    ...TIER_COPY[planId].extras,
-  ];
-  if (planId === "free") {
-    return ["No card details required", ...features];
-  }
-  return features;
-}
 
 export function PricingSection({ checkoutFailed = false }: { checkoutFailed?: boolean }) {
   return (
@@ -69,7 +48,7 @@ export function PricingSection({ checkoutFailed = false }: { checkoutFailed?: bo
       <PageHero
         kicker="Pricing"
         title="Full DAW. Free forever. Pay only for AI."
-        description="Melodex Studio is always yours. AI song generations, MIDI generations, and AI MIDI edits are separate monthly allowances."
+        description="Melodex Studio is always yours. AI Audio Generations, MIDI Generations, and AI MIDI Edits are separate monthly allowances."
         actions={
           <>
             <StorePill href="/login?next=/app/pricing">Get started</StorePill>
@@ -163,7 +142,7 @@ export function PricingSection({ checkoutFailed = false }: { checkoutFailed?: bo
                     copy.featured ? "text-mdx-canvas/70" : "text-mdx-muted"
                   )}
                 >
-                  {tierFeatures(planId).map((feature) => (
+                  {planFeatureLines(planId).map((feature) => (
                     <li key={feature} className="flex items-start gap-2.5">
                       <Check className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                       <span className="leading-snug">{feature}</span>
