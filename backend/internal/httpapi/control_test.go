@@ -151,7 +151,7 @@ func TestGeneration402NamesExhaustedMeter(t *testing.T) {
 		t.Fatalf("402 meter %+v", body)
 	}
 	errMsg, _ := body["error"].(string)
-	if errMsg == "" || !bytes.Contains([]byte(errMsg), []byte("AI song generations")) {
-		t.Fatalf("402 must name song generations: %q", errMsg)
+	if errMsg == "" || !bytes.Contains([]byte(errMsg), []byte("AI Audio Generations")) {
+		t.Fatalf("402 must name AI Audio Generations: %q", errMsg)
 	}
 }
