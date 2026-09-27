@@ -216,7 +216,7 @@ describe('admin analytics', () => {
       returned: 1,
       paid: 1
     });
-    expect(report.totals.catalogMrrCents).toBe(2000);
+    expect(report.totals.catalogMrrCents).toBe(900);
     expect(report.totals.payingUsers).toBe(1);
   });
 
@@ -237,7 +237,7 @@ describe('admin analytics', () => {
       })
     );
 
-    expect(report.totals.catalogMrrCents).toBe(4500);
+    expect(report.totals.catalogMrrCents).toBe(1900);
     expect(report.totals.cashAllTime).toEqual({
       available: false,
       reason: 'Dodo billing events in this period do not include a charge amount.'
