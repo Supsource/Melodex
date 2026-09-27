@@ -15,7 +15,7 @@ import { deriveEntitlementSnapshot } from "@/lib/billing/entitlements";
 import { nextEntitlingSubscriptionId } from "@/lib/billing/entitling";
 import { dodoCheckoutFailure, dodoEnvironment, isDodoNotFound } from "@/lib/billing/dodo";
 import { metadataUserId, buildSyncAiUsagePeriodArgs } from "@/lib/billing/persist";
-import { PLAN_CATALOG, getDodoProductId, isPaidPlanId, utcMonthBounds } from "@/lib/billing/plans";
+import { PLAN_CATALOG, getDodoProductId, isPaidPlanId, planFeatureLines, utcMonthBounds } from "@/lib/billing/plans";
 import { decryptUtf8, encryptUtf8 } from "@/lib/crypto/aes-gcm";
 import { bearerFromRequest, controlApiBaseUrl } from "@/lib/control-plane/url";
 
@@ -27,10 +27,43 @@ describe("plan ids", () => {
   });
 
   it("matches the product catalog", () => {
-    expect(PLAN_CATALOG.free).toMatchObject({ generationLimit: 2, midiGenerationLimit: 5, editLimit: 15, maxTracks: 8, priceUsd: 0 });
-    expect(PLAN_CATALOG.hobby).toMatchObject({ generationLimit: 50, midiGenerationLimit: 100, editLimit: 500, maxTracks: 16, priceUsd: 20 });
-    expect(PLAN_CATALOG.creator).toMatchObject({ generationLimit: 120, midiGenerationLimit: 300, editLimit: 1500, maxTracks: 32, priceUsd: 45 });
-    expect(PLAN_CATALOG.producer).toMatchObject({ generationLimit: 250, midiGenerationLimit: 750, editLimit: 4000, maxTracks: 64, priceUsd: 100 });
+    expect(PLAN_CATALOG.free).toMatchObject({ generationLimit: 2, midiGenerationLimit: 5, editLimit: 20, maxTracks: null, priceUsd: 0, commercialUse: false, priorityAi: false });
+    expect(PLAN_CATALOG.hobby).toMatchObject({ generationLimit: 10, midiGenerationLimit: 30, editLimit: 100, maxTracks: null, priceUsd: 9, commercialUse: true, priorityAi: false });
+    expect(PLAN_CATALOG.creator).toMatchObject({ generationLimit: 30, midiGenerationLimit: 100, editLimit: 200, maxTracks: null, priceUsd: 19, commercialUse: true, priorityAi: true });
+    expect(PLAN_CATALOG.producer).toMatchObject({ generationLimit: 60, midiGenerationLimit: 200, editLimit: 500, maxTracks: null, priceUsd: 39, commercialUse: true, priorityAi: true });
+    expect(planFeatureLines("free")).toEqual([
+      "2 AI Audio Generations",
+      "5 MIDI Generations",
+      "20 AI MIDI Edits",
+      "Full DAW",
+      "Export",
+    ]);
+    expect(planFeatureLines("hobby")).toEqual([
+      "10 AI Audio Generations",
+      "30 MIDI Generations",
+      "100 AI MIDI Edits",
+      "Full DAW",
+      "Export",
+      "Commercial use",
+    ]);
+    expect(planFeatureLines("creator")).toEqual([
+      "30 AI Audio Generations",
+      "100 MIDI Generations",
+      "200 AI MIDI Edits",
+      "Full DAW",
+      "Export",
+      "Commercial use",
+      "Priority AI",
+    ]);
+    expect(planFeatureLines("producer")).toEqual([
+      "60 AI Audio Generations",
+      "200 MIDI Generations",
+      "500 AI MIDI Edits",
+      "Full DAW",
+      "Export",
+      "Commercial use",
+      "Priority AI",
+    ]);
   });
 });
 
@@ -97,10 +130,10 @@ describe("entitlement derivation", () => {
     expect(snap.entitled).toBe(true);
     expect(snap.planId).toBe("hobby");
     expect(snap.status).toBe("active");
-    expect(snap.generationLimit).toBe(50);
-    expect(snap.midiGenerationLimit).toBe(100);
-    expect(snap.editLimit).toBe(500);
-    expect(snap.maxTracks).toBe(16);
+    expect(snap.generationLimit).toBe(10);
+    expect(snap.midiGenerationLimit).toBe(30);
+    expect(snap.editLimit).toBe(100);
+    expect(snap.maxTracks).toBeNull();
   });
 
   it("keeps entitlement while canceling within period", () => {
