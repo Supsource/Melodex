@@ -31,6 +31,9 @@ function parseSnapshot(raw: unknown): EntitlementSnapshot | null {
   if (typeof row.generationLimit === "number") {
     snapshot.generationLimit = row.generationLimit;
   }
+  if (typeof row.midiGenerationLimit === "number") {
+    snapshot.midiGenerationLimit = row.midiGenerationLimit;
+  }
   if (typeof row.editLimit === "number") {
     snapshot.editLimit = row.editLimit;
   }
@@ -45,6 +48,15 @@ function parseSnapshot(raw: unknown): EntitlementSnapshot | null {
   }
   if (typeof row.generationsReserved === "number") {
     snapshot.generationsReserved = row.generationsReserved;
+  }
+  if (typeof row.midiGenerationsUsed === "number") {
+    snapshot.midiGenerationsUsed = row.midiGenerationsUsed;
+  }
+  if (typeof row.midiGenerationsRemaining === "number") {
+    snapshot.midiGenerationsRemaining = row.midiGenerationsRemaining;
+  }
+  if (typeof row.midiGenerationsReserved === "number") {
+    snapshot.midiGenerationsReserved = row.midiGenerationsReserved;
   }
   if (typeof row.editsUsed === "number") {
     snapshot.editsUsed = row.editsUsed;
