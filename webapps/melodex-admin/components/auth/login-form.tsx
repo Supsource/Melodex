@@ -38,7 +38,7 @@ export function LoginForm({
       ? "This account is not an admin."
       : searchParams.get("error") === "auth_callback_failed"
         ? "Google sign-in failed. Please try again."
-        : null
+        : null,
   );
 
   const nextPath = postLoginPath(searchParams);
@@ -168,7 +168,7 @@ export function LoginForm({
           </div>
 
           {error ? (
-            <p className="rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-300">
+            <p className="rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-700">
               {error}
             </p>
           ) : null}
