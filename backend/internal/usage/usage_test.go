@@ -64,7 +64,7 @@ func TestFreeLimits(t *testing.T) {
 	if meter != usage.MeterSong {
 		t.Fatalf("meter %s", meter)
 	}
-	consume(t, gen, user, "Make the chorus punchier", []string{"drums", "bass", "piano"}, 15)
+	consume(t, gen, user, "Make the chorus punchier", []string{"drums", "bass", "piano"}, 20)
 	_, err = gen.Create(context.Background(), generations.CreateInput{
 		UserID: user, Provider: "local", Prompt: "Make the chorus punchier", TrackTypes: []string{"drums", "bass"},
 	})
@@ -98,11 +98,10 @@ func TestPlanLimits(t *testing.T) {
 		gens    int
 		midi    int
 		edits   int
-		tracks  int
 	}{
-		{"pdt_hobby", domain.PlanHobby, 50, 100, 500, 16},
-		{"pdt_creator", domain.PlanCreator, 120, 300, 1500, 32},
-		{"pdt_producer", domain.PlanProducer, 250, 750, 4000, 64},
+		{"pdt_hobby", domain.PlanHobby, 10, 30, 100},
+		{"pdt_creator", domain.PlanCreator, 30, 100, 200},
+		{"pdt_producer", domain.PlanProducer, 60, 200, 500},
 	}
 	for _, tc := range cases {
 		t.Run(string(tc.plan), func(t *testing.T) {
@@ -114,7 +113,7 @@ func TestPlanLimits(t *testing.T) {
 			if ent.GenerationLimit != tc.gens || ent.MidiGenerationLimit != tc.midi || ent.EditLimit != tc.edits {
 				t.Fatalf("%+v", ent)
 			}
-			if ent.MaxTracks == nil || *ent.MaxTracks != tc.tracks {
+			if ent.MaxTracks != nil {
 				t.Fatalf("tracks %+v", ent.MaxTracks)
 			}
 			bal, _ := usageSvc.Balance(context.Background(), user)
@@ -130,7 +129,7 @@ func TestMetersAreIndependent(t *testing.T) {
 	consume(t, gen, user, "Create a chill lo-fi beat at 85 BPM", nil, 3)
 	consume(t, gen, user, "Change the bassline", []string{"bass"}, 2)
 	bal, _ := usageSvc.Balance(context.Background(), user)
-	if bal.GenerationAvailable != 47 || bal.EditAvailable != 498 || bal.MidiAvailable != 100 {
+	if bal.GenerationAvailable != 7 || bal.EditAvailable != 98 || bal.MidiAvailable != 30 {
 		t.Fatalf("%+v", bal)
 	}
 }
@@ -149,7 +148,7 @@ func TestOneTurnOneUnit(t *testing.T) {
 		t.Fatal(err)
 	}
 	bal, _ := usageSvc.Balance(context.Background(), user)
-	if bal.EditAvailable != 499 || bal.GenerationAvailable != 50 || bal.MidiAvailable != 100 {
+	if bal.EditAvailable != 99 || bal.GenerationAvailable != 10 || bal.MidiAvailable != 30 {
 		t.Fatalf("compound request must consume one edit %+v", bal)
 	}
 }
@@ -182,7 +181,7 @@ func TestFreeCalendarMonthRollover(t *testing.T) {
 		t.Fatal(err)
 	}
 	bal, _ := usageSvc.Balance(ctx, user)
-	if bal.GenerationAvailable != 2 || bal.MidiAvailable != 5 || bal.EditAvailable != 15 {
+	if bal.GenerationAvailable != 2 || bal.MidiAvailable != 5 || bal.EditAvailable != 20 {
 		t.Fatalf("month rollover should reset unused %+v", bal)
 	}
 }
@@ -217,7 +216,7 @@ func TestPeriodSyncZerosStaleReservations(t *testing.T) {
 	if bal.GenerationReserved != 0 || bal.MidiReserved != 0 || bal.EditReserved != 0 {
 		t.Fatalf("stale reservations must zero %+v", bal)
 	}
-	if bal.GenerationAvailable != 2 || bal.MidiAvailable != 5 || bal.EditAvailable != 15 {
+	if bal.GenerationAvailable != 2 || bal.MidiAvailable != 5 || bal.EditAvailable != 20 {
 		t.Fatalf("reset after reserved period %+v", bal)
 	}
 }
@@ -251,7 +250,7 @@ func TestEnsureCurrentPeriodRollsFreeMonth(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ent.GenerationsRemaining != 2 || ent.MidiGenerationsRemaining != 5 || ent.EditsRemaining != 15 {
+	if ent.GenerationsRemaining != 2 || ent.MidiGenerationsRemaining != 5 || ent.EditsRemaining != 20 {
 		t.Fatalf("EnsureCurrentPeriod must restore Free allowances %+v", ent)
 	}
 }
