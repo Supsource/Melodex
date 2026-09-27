@@ -10,17 +10,60 @@ export type PlanCatalogEntry = {
   id: PlanId;
   label: string;
   priceUsd: number;
+  /** AI Audio Generations per period. Stored as generation / song. */
   generationLimit: number;
   midiGenerationLimit: number;
   editLimit: number;
   maxTracks: number | null;
+  commercialUse: boolean;
+  priorityAi: boolean;
 };
 
 export const PLAN_CATALOG: Record<PlanId, PlanCatalogEntry> = {
-  free: { id: "free", label: "Free", priceUsd: 0, generationLimit: 2, midiGenerationLimit: 5, editLimit: 15, maxTracks: 8 },
-  hobby: { id: "hobby", label: "Hobby", priceUsd: 20, generationLimit: 50, midiGenerationLimit: 100, editLimit: 500, maxTracks: 16 },
-  creator: { id: "creator", label: "Creator", priceUsd: 45, generationLimit: 120, midiGenerationLimit: 300, editLimit: 1500, maxTracks: 32 },
-  producer: { id: "producer", label: "Producer", priceUsd: 100, generationLimit: 250, midiGenerationLimit: 750, editLimit: 4000, maxTracks: 64 },
+  free: {
+    id: "free",
+    label: "Free",
+    priceUsd: 0,
+    generationLimit: 2,
+    midiGenerationLimit: 5,
+    editLimit: 20,
+    maxTracks: null,
+    commercialUse: false,
+    priorityAi: false,
+  },
+  hobby: {
+    id: "hobby",
+    label: "Hobby",
+    priceUsd: 9,
+    generationLimit: 10,
+    midiGenerationLimit: 30,
+    editLimit: 100,
+    maxTracks: null,
+    commercialUse: true,
+    priorityAi: false,
+  },
+  creator: {
+    id: "creator",
+    label: "Creator",
+    priceUsd: 19,
+    generationLimit: 30,
+    midiGenerationLimit: 100,
+    editLimit: 200,
+    maxTracks: null,
+    commercialUse: true,
+    priorityAi: true,
+  },
+  producer: {
+    id: "producer",
+    label: "Producer",
+    priceUsd: 39,
+    generationLimit: 60,
+    midiGenerationLimit: 200,
+    editLimit: 500,
+    maxTracks: null,
+    commercialUse: true,
+    priorityAi: true,
+  },
 };
 
 export const PLAN_PRICES_USD: Record<PaidPlanId, number> = {
@@ -34,6 +77,16 @@ export const PLAN_LABELS: Record<PlanId, string> = {
   hobby: PLAN_CATALOG.hobby.label,
   creator: PLAN_CATALOG.creator.label,
   producer: PLAN_CATALOG.producer.label,
+};
+
+export const USAGE_TYPE_IDS = ["audio_generations", "midi_generations", "midi_edits"] as const;
+
+export type UsageTypeId = (typeof USAGE_TYPE_IDS)[number];
+
+export const USAGE_TYPE_LABELS: Record<UsageTypeId, string> = {
+  audio_generations: "AI Audio Generations",
+  midi_generations: "MIDI Generations",
+  midi_edits: "AI MIDI Edits",
 };
 
 export function isPlanId(value: unknown): value is PlanId {
@@ -121,14 +174,42 @@ export function formatUsedAllowance(used: number | null | undefined, limit: numb
   return `${used.toLocaleString("en-US")} / ${limitLabel} used`;
 }
 
+export type UsageMeter = "song" | "midi" | "edit";
+
+export function usageTypeForMeter(meter: UsageMeter | "generation"): UsageTypeId {
+  if (meter === "midi") {
+    return "midi_generations";
+  }
+  if (meter === "edit") {
+    return "midi_edits";
+  }
+  return "audio_generations";
+}
+
+export function usageTypeLabel(meter: UsageMeter | "generation" | UsageTypeId | string): string {
+  if (meter === "audio_generations" || meter === "midi_generations" || meter === "midi_edits") {
+    return USAGE_TYPE_LABELS[meter];
+  }
+  if (meter === "midi" || meter === "edit" || meter === "song" || meter === "generation") {
+    return USAGE_TYPE_LABELS[usageTypeForMeter(meter)];
+  }
+  return meter;
+}
+
 export function planFeatureLines(planId: PlanId): string[] {
   const plan = PLAN_CATALOG[planId];
-  return [
-    `${plan.generationLimit.toLocaleString("en-US")} AI song generations`,
-    `${plan.midiGenerationLimit.toLocaleString("en-US")} MIDI generations`,
-    `${plan.editLimit.toLocaleString("en-US")} AI MIDI edits`,
-    "Full DAW forever",
-    "Unlimited projects",
-    formatTrackCap(plan.maxTracks),
+  const lines = [
+    `${plan.generationLimit.toLocaleString("en-US")} AI Audio Generations`,
+    `${plan.midiGenerationLimit.toLocaleString("en-US")} MIDI Generations`,
+    `${plan.editLimit.toLocaleString("en-US")} AI MIDI Edits`,
+    "Full DAW",
+    "Export",
   ];
+  if (plan.commercialUse) {
+    lines.push("Commercial use");
+  }
+  if (plan.priorityAi) {
+    lines.push("Priority AI");
+  }
+  return lines;
 }
