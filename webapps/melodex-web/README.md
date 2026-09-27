@@ -146,9 +146,9 @@ Use `lib/design-tokens.ts` when you need token values in JavaScript (e.g. Framer
 | Plan | Monthly |
 |------|---------|
 | Free | $0 |
-| Hobby | $20 |
-| Creator | $45 |
-| Producer | $100 |
+| Hobby | $9 |
+| Creator | $19 |
+| Producer | $39 |
 
 Allowances live in `lib/billing/plans.ts`. The pricing page reads that catalog.
 
