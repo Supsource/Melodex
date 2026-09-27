@@ -7,7 +7,7 @@ import { createPageMetadata, JsonLd } from "@/lib/seo";
 export const metadata = createPageMetadata({
   title: "Pricing for an AI-Native Music Studio",
   description:
-    "Compare Free, Hobby, Creator, and Producer plans for Melodex Studio. The desktop DAW stays usable for free; paid plans add more AI song generations, MIDI generations, and AI MIDI edits.",
+    "Compare Free, Hobby, Creator, and Producer plans for Melodex Studio. The desktop DAW stays usable for free; paid plans add more AI Audio Generations, MIDI Generations, and AI MIDI Edits.",
   path: "/pricing",
 });
 
