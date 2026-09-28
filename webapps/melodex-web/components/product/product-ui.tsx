@@ -1,12 +1,13 @@
 import { cn } from "@/lib/utils";
 
 export const productPrimaryButtonClass =
-  "inline-flex h-9 items-center justify-center gap-1.5 rounded-full bg-mdx-ink px-4 text-[13px] font-semibold text-white transition-opacity hover:opacity-90";
+  "inline-flex h-10 items-center justify-center gap-1.5 rounded-md bg-mdx-ink px-4 text-[13px] font-semibold text-mdx-canvas transition-opacity hover:opacity-90";
 
 export const productGhostButtonClass =
-  "inline-flex h-9 items-center justify-center gap-1.5 rounded-full border border-mdx-hairline bg-white px-4 text-[13px] font-semibold text-mdx-ink transition-colors hover:bg-mdx-surface";
+  "inline-flex h-10 items-center justify-center gap-1.5 rounded-md border border-mdx-hairline bg-white px-4 text-[13px] font-semibold text-mdx-ink transition-colors hover:bg-mdx-surface";
 
 export function ProductPageHeader({
+  eyebrow,
   title,
   description,
   action,
@@ -21,12 +22,13 @@ export function ProductPageHeader({
   return (
     <header
       className={cn(
-        "mb-7 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between",
+        "mb-8 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between",
         className
       )}
     >
       <div>
-        <h1 className="font-serif text-[34px] leading-none tracking-[-0.04em] text-mdx-ink">
+        {eyebrow && <p className="mb-3 text-[11px] font-semibold uppercase tracking-[0.16em] text-mdx-muted">{eyebrow}</p>}
+        <h1 className="text-3xl font-semibold leading-tight tracking-[-0.04em] text-mdx-ink sm:text-[34px]">
           {title}
         </h1>
         {description ? (
@@ -50,9 +52,9 @@ export function ProductStatCard({
   hint?: string;
 }) {
   return (
-    <div className="border border-mdx-hairline bg-white px-5 py-4 shadow-[0_12px_34px_rgba(15,23,42,0.04)]">
+    <div className="border-t border-mdx-hairline py-5">
       <p className="text-[12px] font-medium text-mdx-muted">{label}</p>
-      <p className="mt-2 text-[28px] font-semibold tracking-tight text-mdx-ink">{value}</p>
+      <p className="mt-2 text-[22px] tabular-nums break-words font-semibold tracking-tight text-mdx-ink">{value}</p>
       {hint ? <p className="mt-1 text-[12px] text-mdx-muted">{hint}</p> : null}
     </div>
   );
@@ -68,7 +70,7 @@ export function ProductPanel({
   return (
     <div
       className={cn(
-        "border border-mdx-hairline bg-white p-5 shadow-[0_12px_34px_rgba(15,23,42,0.04)] sm:p-6",
+        "border-t border-mdx-hairline py-6",
         className
       )}
     >
