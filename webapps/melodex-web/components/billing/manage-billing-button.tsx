@@ -28,11 +28,11 @@ export function ManageBillingButton() {
         variant="outline"
         disabled={loading}
         onClick={() => void openPortal()}
-        className="h-9 rounded-full border-mdx-hairline bg-white px-4 text-[13px] font-semibold text-mdx-ink hover:bg-mdx-surface"
+        className="h-9 rounded-md border-mdx-hairline bg-white px-4 text-[13px] font-semibold text-mdx-ink hover:bg-mdx-surface"
       >
         {loading ? "Opening…" : "Manage billing"}
       </Button>
-      {error ? <p className="text-xs text-red-400">{error}</p> : null}
+      {error ? <p className="text-xs text-destructive">{error}</p> : null}
     </div>
   );
 }
