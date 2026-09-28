@@ -220,3 +220,42 @@ body {
     animation: none;
   }
 }
+
+/* Account surfaces share the marketing white canvas. */
+.mdx-product {
+  color-scheme: light;
+}
+.mdx-product :is(a, button):focus-visible {
+  outline: 2px solid var(--mdx-accent);
+  outline-offset: 4px;
+}
+.mdx-product button { cursor: pointer; }
+.mdx-product button:disabled { cursor: wait; }
+.mdx-product .studio-shot {
+  border: 1px solid var(--mdx-hairline);
+  background: var(--mdx-surface);
+}
+.mdx-product .usage-track {
+  height: 6px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--mdx-surface-alt);
+}
+.mdx-product .usage-track > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--mdx-accent);
+}
+.mdx-skeleton {
+  border-radius: 3px;
+  background: var(--mdx-surface-alt, #ebeef2);
+  animation: mdx-shimmer 1.8s ease-in-out infinite;
+}
+.mdx-page-enter { animation: mdx-page-enter 140ms ease-out both; }
+@keyframes mdx-shimmer { 50% { opacity: .45; } }
+@keyframes mdx-page-enter { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) {
+  .mdx-skeleton, .mdx-page-enter { animation: none; }
+  .mdx-product * { scroll-behavior: auto; transition: none; }
+}
