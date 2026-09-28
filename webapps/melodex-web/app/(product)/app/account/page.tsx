@@ -49,13 +49,13 @@ export default async function AccountPage() {
         description="Profile, sign-in, and membership details."
       />
 
-      <ProductPanel className="mb-4">
-        <div className="mb-4 flex items-center gap-3">
+      <ProductPanel className="mb-6">
+        <div className="mb-6 flex items-center gap-4 rounded-md bg-mdx-surface p-5">
           {avatar ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img src={avatar} alt="" className="size-9 rounded-full object-cover" />
           ) : (
-            <div className="flex size-9 items-center justify-center rounded-full bg-mdx-surface text-sm font-medium">
+            <div className="flex size-9 items-center justify-center rounded-full bg-mdx-ink text-sm font-medium text-white">
               {(user?.email?.[0] ?? "U").toUpperCase()}
             </div>
           )}
@@ -72,7 +72,7 @@ export default async function AccountPage() {
             >
               <dt className="text-[13px] text-mdx-muted">{field.label}</dt>
               <dd
-                className={`text-[13px] text-mdx-ink ${
+                className={`break-all text-[13px] text-mdx-ink ${
                   field.mono ? "font-mono text-[12px] text-mdx-muted" : ""
                 } ${field.capitalize ? "capitalize" : ""}`}
               >

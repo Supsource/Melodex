@@ -46,7 +46,7 @@ export default async function ProductLayout({
       }}
       planLabel={PLAN_LABELS[entitlement.planId]}
     >
-      <main className="mx-auto w-full max-w-[1040px] flex-1 px-5 py-8 sm:px-8 sm:py-10">
+      <main id="workspace-content" tabIndex={-1} className="mx-auto w-full max-w-[1200px] flex-1 px-5 py-8 outline-none sm:px-8 sm:py-12">
         {children}
       </main>
     </ProductShell>

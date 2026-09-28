@@ -1,249 +1,91 @@
 "use client";
 
 import Image from "next/image";
-import Link from "next/link";
+import Link, { useLinkStatus } from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useState } from "react";
-import {
-  BarChart3,
-  CreditCard,
-  LayoutDashboard,
-  LogOut,
-  Menu,
-  Settings,
-  X,
-} from "lucide-react";
-
+import { ArrowUpRight, LoaderCircle, LogOut } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { cn } from "@/lib/utils";
 
-type ProductUser = {
-  email?: string | null;
-  name: string;
-  avatar?: string | null;
-};
-
+type ProductUser = { email?: string | null; name: string; avatar?: string | null };
 const navItems = [
-  { label: "Overview", href: "/app", icon: LayoutDashboard },
-  { label: "Settings", href: "/app/account", icon: Settings },
-  { label: "Billing", href: "/app/pricing", icon: CreditCard },
-  { label: "Usage", href: "/app/usages", icon: BarChart3 },
+  { label: "Overview", href: "/app" },
+  { label: "Usage", href: "/app/usages" },
+  { label: "Billing", href: "/app/pricing" },
+  { label: "Settings", href: "/app/account" },
 ];
 
-function isActive(pathname: string, href: string) {
-  return href === "/app" ? pathname === "/app" : pathname.startsWith(href);
+function PendingHint() {
+  const { pending } = useLinkStatus();
+  return (
+    <span className="inline-flex size-3 shrink-0" role="status">
+      {pending && <><LoaderCircle className="size-3 motion-safe:animate-spin" aria-hidden="true" /><span className="sr-only">Loading page</span></>}
+    </span>
+  );
 }
 
-export function ProductShell({
-  user,
-  planLabel,
-  children,
-}: {
+export function ProductShell({ user, planLabel, children }: {
   user: ProductUser;
   planLabel: string;
   children: React.ReactNode;
 }) {
   const pathname = usePathname();
   const router = useRouter();
-  const [menuOpen, setMenuOpen] = useState(false);
-  const [mobileOpen, setMobileOpen] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
+  const [error, setError] = useState("");
 
   async function handleLogout() {
-    const supabase = createClient();
-    await supabase.auth.signOut();
-    router.push("/");
-    router.refresh();
+    setSigningOut(true);
+    setError("");
+    try {
+      const { error } = await createClient().auth.signOut();
+      if (error) throw error;
+      router.push("/");
+      router.refresh();
+    } catch {
+      setError("Could not sign out. Please try again.");
+      setSigningOut(false);
+    }
   }
 
-  const initials = user.name
-    .split(" ")
-    .map((part) => part[0])
-    .join("")
-    .slice(0, 2)
-    .toUpperCase();
-
   return (
-    <div className="flex min-h-svh bg-mdx-canvas text-mdx-ink">
-      <aside className="sticky top-0 hidden h-svh w-64 shrink-0 flex-col border-r border-mdx-hairline bg-white md:flex">
-        <div className="flex h-16 items-center px-5">
-          <Link href="/app" className="flex items-center gap-2" aria-label="Melodex Studio">
-            <Image
-              src="/brand/icon.png"
-              alt=""
-              width={22}
-              height={22}
-              className="size-[22px] rounded-[22%] object-contain"
-              priority
-            />
-            <span className="text-[15px] font-semibold text-mdx-ink">Melodex</span>
+    <div className="mdx-product flex min-h-svh flex-col bg-mdx-canvas text-mdx-ink">
+      <a href="#workspace-content" className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:bg-mdx-surface focus:p-3">Skip to content</a>
+      <header className="border-b border-mdx-hairline bg-white">
+        <div className="mx-auto flex h-[76px] max-w-[1200px] items-center justify-between gap-4 px-5 sm:px-8">
+          <Link href="/app" className="flex items-center gap-3" aria-label="Melodex overview">
+            <Image src="/brand/icon.png" alt="" width={26} height={26} priority />
+            <span className="text-[17px] font-semibold tracking-tight">Melodex</span>
+            <span className="ml-2 hidden border-l border-mdx-hairline pl-4 text-xs text-mdx-muted sm:block">Account</span>
           </Link>
-        </div>
-
-        <div className="px-4 pb-5">
-          <div className="flex items-center gap-3 border border-mdx-hairline bg-mdx-surface px-3 py-3">
-            {user.avatar ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img src={user.avatar} alt="" className="size-5 rounded-full object-cover" />
-            ) : (
-              <div className="flex size-8 items-center justify-center rounded-full bg-mdx-ink text-[11px] font-semibold text-white">
-                {initials}
-              </div>
-            )}
-            <div className="min-w-0 flex-1">
-              <p className="truncate text-[13px] font-semibold text-mdx-ink">{user.name}</p>
-              <p className="truncate text-[12px] text-mdx-muted">{planLabel}</p>
-            </div>
-          </div>
-        </div>
-
-        <nav className="flex flex-1 flex-col gap-1 px-3">
-          {navItems.map(({ label, href, icon: Icon }) => {
-            const active = isActive(pathname, href);
-            return (
-              <Link
-                key={href}
-                href={href}
-                className={cn(
-                  "flex h-10 items-center gap-3 px-3 text-[14px] font-medium transition-colors",
-                  active
-                    ? "bg-mdx-ink text-white"
-                    : "text-mdx-muted hover:bg-mdx-surface hover:text-mdx-ink"
-                )}
-              >
-                <Icon className="size-3.5 shrink-0" />
-                {label}
-              </Link>
-            );
-          })}
-        </nav>
-
-        <div className="relative border-t border-mdx-hairline p-3">
-          <button
-            type="button"
-            onClick={() => setMenuOpen((open) => !open)}
-            className="flex w-full items-center gap-3 px-2 py-2 text-left hover:bg-mdx-surface"
-          >
-            {user.avatar ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img src={user.avatar} alt="" className="size-6 rounded-full object-cover" />
-            ) : (
-              <div className="flex size-8 items-center justify-center rounded-full bg-mdx-ink text-[11px] font-semibold text-white">
-                {initials}
-              </div>
-            )}
-            <div className="min-w-0 flex-1">
-              <p className="truncate text-[13px] font-medium text-mdx-ink">{user.name}</p>
-              <p className="truncate text-[12px] text-mdx-muted">{user.email}</p>
-            </div>
-          </button>
-
-          {menuOpen ? (
-            <>
-              <button
-                type="button"
-                aria-label="Close menu"
-                className="fixed inset-0 z-40"
-                onClick={() => setMenuOpen(false)}
-              />
-              <div className="absolute bottom-[calc(100%+6px)] left-3 right-3 z-50 overflow-hidden border border-mdx-hairline bg-white py-1 shadow-mdx-float">
-                <Link
-                  href="/app/account"
-                  onClick={() => setMenuOpen(false)}
-                  className="flex items-center gap-2 px-3 py-2 text-[13px] text-mdx-muted hover:bg-mdx-surface hover:text-mdx-ink"
-                >
-                  <Settings className="size-3.5" />
-                  Settings
-                </Link>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    void handleLogout();
-                  }}
-                  className="flex w-full items-center gap-2 px-3 py-2 text-[13px] text-mdx-muted hover:bg-mdx-surface hover:text-mdx-ink"
-                >
-                  <LogOut className="size-3.5" />
-                  Log out
-                </button>
-              </div>
-            </>
-          ) : null}
-        </div>
-      </aside>
-
-      <div className="flex min-w-0 flex-1 flex-col">
-        <div className="sticky top-0 z-40 flex h-14 items-center gap-2 border-b border-mdx-hairline bg-white px-3 md:hidden">
-          <button
-            type="button"
-            aria-label="Open menu"
-            onClick={() => setMobileOpen(true)}
-            className="flex size-9 items-center justify-center text-mdx-ink hover:bg-mdx-surface"
-          >
-            <Menu className="size-4" />
-          </button>
-          <Link href="/app" className="flex items-center gap-2">
-            <Image src="/brand/icon.png" alt="" width={20} height={20} className="size-5 rounded-[22%]" />
-            <span className="text-[14px] font-semibold text-mdx-ink">Melodex</span>
-          </Link>
-        </div>
-
-        {children}
-      </div>
-
-      {mobileOpen ? (
-        <div className="fixed inset-0 z-50 md:hidden">
-          <button
-            type="button"
-            aria-label="Close menu"
-            className="absolute inset-0 bg-mdx-ink/30"
-            onClick={() => setMobileOpen(false)}
-          />
-          <div className="relative flex h-full w-64 flex-col bg-white">
-            <div className="flex h-14 items-center justify-between border-b border-mdx-hairline px-3">
-              <span className="text-[14px] font-semibold text-mdx-ink">Menu</span>
-              <button
-                type="button"
-                aria-label="Close"
-                onClick={() => setMobileOpen(false)}
-                className="flex size-9 items-center justify-center text-mdx-muted hover:bg-mdx-surface"
-              >
-                <X className="size-4" />
-              </button>
-            </div>
-            <nav className="flex flex-col gap-1 px-3 py-3">
-              {navItems.map(({ label, href, icon: Icon }) => (
-                <Link
-                  key={href}
-                  href={href}
-                  onClick={() => setMobileOpen(false)}
-                  className={cn(
-                    "flex h-10 items-center gap-3 px-3 text-[14px] font-medium",
-                    isActive(pathname, href)
-                      ? "bg-mdx-ink text-white"
-                      : "text-mdx-muted"
-                  )}
-                >
-                  <Icon className="size-3.5" />
-                  {label}
-                </Link>
-              ))}
-            </nav>
-            <button
-              type="button"
-              onClick={() => {
-                setMobileOpen(false);
-                void handleLogout();
-              }}
-              className="m-3 mt-auto flex items-center gap-2 px-3 py-2 text-[13px] text-mdx-muted"
-            >
-              <LogOut className="size-3.5" />
-              Log out
+          <div className="flex items-center gap-4">
+            <Link href="/download" className="hidden items-center gap-2 text-xs text-mdx-muted hover:text-mdx-ink sm:flex">Download Studio<ArrowUpRight className="size-3.5" /></Link>
+            <span className="h-4 border-l border-mdx-hairline" aria-hidden="true" />
+            <Link href="/app/account" className="max-w-36 truncate text-xs" title={user.email ?? user.name}>{user.name}</Link>
+            <button onClick={handleLogout} disabled={signingOut} aria-label={signingOut ? "Signing out" : "Sign out"} className="p-2 text-mdx-muted hover:text-mdx-ink disabled:opacity-50">
+              {signingOut ? <LoaderCircle className="size-4 motion-safe:animate-spin" /> : <LogOut className="size-4" />}
             </button>
           </div>
         </div>
-      ) : null}
+        <div className="mx-auto flex max-w-[1200px] items-center justify-between px-5 sm:px-8">
+          <nav aria-label="Account navigation" className="-mx-5 flex gap-5 overflow-x-auto px-5 sm:mx-0 sm:gap-8 sm:px-0">
+            {navItems.map(({ label, href }) => (
+              <Link key={href} href={href} aria-current={pathname === href ? "page" : undefined} className={cn("-mb-px flex items-center gap-1 border-b-2 pb-4 pt-2 text-[13px] transition-colors sm:gap-2", pathname === href ? "border-mdx-accent text-mdx-ink" : "border-transparent text-mdx-muted hover:text-mdx-ink")}>
+                {label}<PendingHint />
+              </Link>
+            ))}
+          </nav>
+          <span className="hidden font-mono text-[10px] uppercase tracking-widest text-mdx-muted sm:block">{planLabel} plan</span>
+        </div>
+        {error && <p role="alert" className="mx-auto max-w-[1200px] px-5 py-3 text-xs text-destructive sm:px-8">{error}</p>}
+      </header>
+      {children}
+      <footer className="mx-auto flex w-full max-w-[1200px] items-center justify-between border-t border-mdx-hairline px-5 py-6 text-[11px] text-mdx-muted sm:px-8">
+        <span>Melodex Studio</span>
+        <div className="flex gap-5"><Link href="/contact" className="hover:text-mdx-ink">Support</Link><Link href="/changelogs" className="hover:text-mdx-ink">Changelog</Link></div>
+      </footer>
     </div>
   );
 }
-
 export const ProductNavbar = ProductShell;

@@ -39,7 +39,7 @@ export function CheckoutButton({
       <Button className={className} type="button" disabled={loading} onClick={() => void startCheckout()}>
         {loading ? "Redirecting…" : label}
       </Button>
-      {error ? <p className="text-xs text-red-400">{error}</p> : null}
+      {error ? <p className="text-xs text-destructive">{error}</p> : null}
     </div>
   );
 }

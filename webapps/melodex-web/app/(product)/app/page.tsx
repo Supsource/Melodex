@@ -1,11 +1,10 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { ArrowUpRight, BarChart3, CreditCard, Download, Settings } from "lucide-react";
+import Image from "next/image";
+import { ArrowUpRight, Download } from "lucide-react";
 
 import {
   ProductPageHeader,
-  ProductPanel,
-  ProductStatCard,
   productPrimaryButtonClass,
 } from "@/components/product";
 import { loadCurrentEntitlement } from "@/lib/billing/load-current";
@@ -15,33 +14,6 @@ import { createClient } from "@/lib/supabase/server";
 export const metadata: Metadata = {
   title: "Overview — Melodex Studio",
 };
-
-const shortcuts = [
-  {
-    href: "/download",
-    label: "Download Studio",
-    description: "Install Melodex on macOS or Windows.",
-    icon: Download,
-  },
-  {
-    href: "/app/pricing",
-    label: "Billing",
-    description: "Change plan, payment method, or invoices.",
-    icon: CreditCard,
-  },
-  {
-    href: "/app/usages",
-    label: "Usage",
-    description: "See your current period and included access.",
-    icon: BarChart3,
-  },
-  {
-    href: "/app/account",
-    label: "Settings",
-    description: "Profile, sign-in method, and membership.",
-    icon: Settings,
-  },
-];
 
 function statusLabel(status: string) {
   switch (status) {
@@ -94,84 +66,59 @@ export default async function DashboardPage() {
   const editUsed = typeof entitlement.editsRemaining === "number"
     ? Math.max(0, editLimit - entitlement.editsRemaining)
     : entitlement.editsUsed;
-  const audioRemaining = formatUsedAllowance(audioUsed, audioLimit);
-  const midiRemaining = formatUsedAllowance(midiUsed, midiLimit);
-  const editRemaining = formatUsedAllowance(editUsed, editLimit);
+  const meters = [
+    { label: usageTypeLabel("audio_generations"), used: audioUsed, limit: audioLimit },
+    { label: usageTypeLabel("midi_generations"), used: midiUsed, limit: midiLimit },
+    { label: usageTypeLabel("midi_edits"), used: editUsed, limit: editLimit },
+  ];
 
   return (
     <>
       <ProductPageHeader
-        title="Overview"
-        description={`Welcome back, ${firstName}. This is your account for Melodex Studio — plan, billing, and access.`}
-        action={
-          <Link href="/download" className={productPrimaryButtonClass}>
-            <Download className="size-3.5" />
-            Download Studio
-          </Link>
-        }
+        title={`Hello, ${firstName}.`}
+        description="Your Melodex account."
       />
-
-      <ProductPanel className="mb-4 bg-[linear-gradient(135deg,white,rgba(244,246,248,0.72))]">
-        <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-          <div>
-            <p className="text-[12px] font-medium text-mdx-muted">Studio access</p>
-            <p className="mt-2 text-[22px] font-semibold text-mdx-ink">Unlocked</p>
-            <p className="mt-2 max-w-xl text-[14px] leading-relaxed text-mdx-muted">
-              Melodex Studio is free forever. Signed in as {user?.email ?? "your account"}.
-              Use the same login in the desktop app. You pay only for AI.
-            </p>
+      <div className="grid gap-12 lg:grid-cols-[1fr_300px] lg:gap-16">
+        <section aria-labelledby="allowance-heading">
+          <div className="flex items-baseline justify-between gap-4 border-b border-mdx-hairline pb-4">
+            <h2 id="allowance-heading" className="text-sm font-medium">AI allowance</h2>
+            <Link href="/app/usages" className="flex items-center gap-2 text-xs text-mdx-muted hover:text-mdx-ink">View activity<ArrowUpRight className="size-3.5" /></Link>
           </div>
-          <Link
-            href="/app/pricing"
-            className="shrink-0 text-[13px] font-semibold text-mdx-accent hover:text-mdx-ink"
-          >
-            {entitlement.entitled ? "Manage plan" : "Upgrade AI"}
-          </Link>
-        </div>
-      </ProductPanel>
-
-      <div className="mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <ProductStatCard
-          label="Plan"
-          value={PLAN_LABELS[entitlement.planId]}
-          hint={`${statusLabel(entitlement.status)} · Period ends ${periodEnd}`}
-        />
-        <ProductStatCard
-          label={usageTypeLabel("audio_generations")}
-          value={audioRemaining}
-        />
-        <ProductStatCard
-          label={usageTypeLabel("midi_generations")}
-          value={midiRemaining}
-        />
-        <ProductStatCard
-          label={usageTypeLabel("midi_edits")}
-          value={editRemaining}
-        />
-      </div>
-
-      <ProductPanel>
-        <h2 className="text-[16px] font-semibold text-mdx-ink">Account</h2>
-        <ul className="mt-3 divide-y divide-mdx-hairline">
-          {shortcuts.map(({ href, label, description, icon: Icon }) => (
-            <li key={href}>
-              <Link
-                href={href}
-                className="-mx-3 flex items-center gap-4 px-3 py-4 hover:bg-mdx-surface"
-              >
-                <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-mdx-surface text-mdx-muted">
-                  <Icon className="size-4" />
-                </span>
-                <div className="min-w-0 flex-1">
-                  <p className="text-[14px] font-semibold text-mdx-ink">{label}</p>
-                  <p className="text-[13px] text-mdx-muted">{description}</p>
+          <div>
+            {meters.map(({ label, used, limit }) => (
+              <div key={label} className="border-b border-mdx-hairline py-7">
+                <div className="mb-5 flex flex-wrap items-baseline justify-between gap-3">
+                  <h3 className="text-[13px] text-mdx-muted">{label}</h3>
+                  <span className="font-mono text-sm tabular-nums">{formatUsedAllowance(used, limit)}</span>
                 </div>
-                <ArrowUpRight className="size-4 shrink-0 text-mdx-muted" />
-              </Link>
-            </li>
-          ))}
-        </ul>
-      </ProductPanel>
+                <div className="usage-track" aria-hidden="true"><span style={{ width: `${typeof used === "number" && limit > 0 ? Math.min(100, Math.max(0, used / limit * 100)) : 0}%` }} /></div>
+              </div>
+            ))}
+          </div>
+          <p className="mt-4 text-xs text-mdx-muted">Unused allowance does not roll over. Studio access is always included.</p>
+        </section>
+        <section aria-labelledby="plan-heading" className="border-t border-mdx-hairline pt-4">
+          <h2 id="plan-heading" className="text-sm font-medium">Your plan</h2>
+          <p className="mb-1 mt-7 text-[38px] font-medium tracking-tight">{PLAN_LABELS[entitlement.planId]}</p>
+          <p className="text-xs text-mdx-muted">{statusLabel(entitlement.status)}</p>
+          <dl className="mb-7 mt-8 space-y-4 text-xs">
+            <div className="flex justify-between gap-4"><dt className="text-mdx-muted">Period ends</dt><dd>{periodEnd}</dd></div>
+            <div className="flex justify-between gap-4"><dt className="text-mdx-muted">Desktop studio</dt><dd>Included</dd></div>
+          </dl>
+          <Link href="/app/pricing" className="flex items-center justify-between border-t border-mdx-hairline py-4 text-xs">{entitlement.entitled ? "Manage subscription" : "Explore AI plans"}<ArrowUpRight className="size-4" /></Link>
+        </section>
+      </div>
+      <section className="mt-14 grid items-center gap-8 border-t border-mdx-hairline pt-8 sm:grid-cols-2 lg:gap-16" aria-labelledby="desktop-heading">
+        <div className="studio-shot overflow-hidden rounded-md">
+          <Image src="/product/arrangement.png" alt="Melodex Studio showing a multitrack arrangement and MIDI piano roll" width={2940} height={1809} className="h-auto w-full" />
+        </div>
+        <div>
+          <p className="mb-3 font-mono text-[10px] uppercase tracking-[0.14em] text-mdx-muted">Desktop / macOS & Windows</p>
+          <h2 id="desktop-heading" className="text-2xl font-medium tracking-tight">Open your studio.</h2>
+          <p className="mb-6 mt-3 max-w-sm text-[13px] leading-relaxed text-mdx-muted">Arrange tracks, edit MIDI, and work with the AI copilot. Sign in with the same account to use your allowance.</p>
+          <Link href="/download" className={productPrimaryButtonClass}><Download className="size-3.5" />Download Melodex</Link>
+        </div>
+      </section>
     </>
   );
 }
