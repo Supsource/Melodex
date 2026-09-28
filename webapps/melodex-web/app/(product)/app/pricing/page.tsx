@@ -50,8 +50,8 @@ export default async function ProductPricingPage({
       {checkoutReturn ? (
         <ProductPanel className="mb-4">
           <p className="text-[13px] text-mdx-muted">
-            Checkout finished. Subscription access updates after Dodo confirms the
-            payment by webhook — this page does not grant access on return.
+            We’re confirming your payment. Your plan will update once confirmation arrives.
+            If it hasn’t updated yet, refresh this page in a moment.
           </p>
         </ProductPanel>
       ) : null}
@@ -67,7 +67,7 @@ export default async function ProductPricingPage({
         </p>
       </ProductPanel>
 
-      <div className="grid gap-3 lg:grid-cols-2 xl:grid-cols-4">
+      <div className="grid gap-4 sm:grid-cols-2 2xl:grid-cols-4">
         {PLAN_IDS.map((planId) => {
           const plan = PLAN_CATALOG[planId];
           const isCurrent =
@@ -76,9 +76,12 @@ export default async function ProductPricingPage({
               : entitlement.planId === planId && entitlement.entitled;
           const features = planFeatureLines(planId);
           return (
-            <ProductPanel
+            <article
               key={planId}
-              className={isCurrent ? "border-mdx-accent/40" : undefined}
+              className={cn(
+                "flex flex-col rounded-2xl bg-mdx-surface p-5 ring-1 ring-mdx-hairline",
+                isCurrent && "bg-white ring-mdx-ink"
+              )}
             >
               <div className="flex items-center justify-between gap-2">
                 <h2 className="text-[14px] font-medium text-mdx-ink">
@@ -88,12 +91,12 @@ export default async function ProductPricingPage({
                   <span className="text-[11px] text-mdx-accent">Current</span>
                 ) : null}
               </div>
-              <p className="mt-1 text-[12px] text-mdx-muted">{PLAN_BLURBS[planId]}</p>
+              <p className="mt-2 min-h-10 text-[12px] text-mdx-muted">{PLAN_BLURBS[planId]}</p>
               <p className="mt-4 text-2xl font-medium tracking-tight text-mdx-ink">
                 ${plan.priceUsd}
                 <span className="text-[13px] font-normal text-mdx-muted"> /mo</span>
               </p>
-              <ul className="mt-4 space-y-1.5">
+              <ul className="mb-5 flex-1 space-y-3">
                 {features.map((feature) => (
                   <li
                     key={feature}
@@ -119,7 +122,7 @@ export default async function ProductPricingPage({
                   />
                 </div>
               )}
-            </ProductPanel>
+            </article>
           );
         })}
       </div>
