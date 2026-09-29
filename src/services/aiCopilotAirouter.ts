@@ -7,7 +7,10 @@ import {
 } from '../common/aiCopilotShared';
 import type { AiPlannerProvider, CopilotApiMessage, CopilotToolCall, MusicProject } from '../common/types';
 
-export const COPILOT_DEFAULT_MODEL = 'anthropic/claude-sonnet-4';
+// NOTE: model/provider come from the AIRouter configuration
+// (`modelForProvider` in `src/ai/airouter/config.ts`), which respects
+// user preferences and env overrides. Product code must not hardcode a
+// provider — call `modelForProvider(provider)` when you need a fallback.
 
 export type CopilotStreamChunk =
   | { type: 'text_delta'; text: string }
