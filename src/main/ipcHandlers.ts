@@ -1,5 +1,6 @@
 import { app, BrowserWindow, dialog, ipcMain, shell, type IpcMainInvokeEvent } from 'electron';
 import Store from 'electron-store';
+import { generateWithSidecar, getText2MidiStatus } from './services/text2midiSidecar';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { copyFile, mkdir, readFile, unlink } from 'node:fs/promises';
@@ -905,6 +906,8 @@ export function registerIpcHandlers(browserWindow: BrowserWindow): void {
   ipcMain.removeHandler(IPC_CHANNELS.aiProviderStatus);
   ipcMain.removeHandler(IPC_CHANNELS.exportGetRememberedDirectory);
   ipcMain.removeHandler(IPC_CHANNELS.webSearch);
+  ipcMain.removeHandler(IPC_CHANNELS.midiGenGenerate);
+  ipcMain.removeHandler(IPC_CHANNELS.midiGenStatus);
   ipcMain.removeHandler(IPC_CHANNELS.authLogin);
   ipcMain.removeHandler(IPC_CHANNELS.authLogout);
   ipcMain.removeHandler(IPC_CHANNELS.authGetSession);
@@ -1204,6 +1207,8 @@ export function registerIpcHandlers(browserWindow: BrowserWindow): void {
   });
 
   ipcMain.handle(IPC_CHANNELS.webSearch, async (_event, query: string) => handleWebSearch(query));
+  ipcMain.handle(IPC_CHANNELS.midiGenGenerate, async (_event, req) => generateWithSidecar(req));
+  ipcMain.handle(IPC_CHANNELS.midiGenStatus, async () => getText2MidiStatus());
 
   ipcMain.handle(IPC_CHANNELS.authLogin, async () => {
     const url = await beginDesktopLogin();
