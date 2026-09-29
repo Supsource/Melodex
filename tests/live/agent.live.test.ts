@@ -12,6 +12,7 @@ import { describe, it } from 'vitest';
 import { runCopilotRound } from '../../src/services/aiCopilotAirouter';
 import { executeDawTool, toolResultsForInvocations, type DawToolContext } from '../../src/renderer/services/dawToolExecutor';
 import { createProject } from '../../src/services/aiPlan';
+import { CommandHistory, snapshotCommand } from '../../src/services/projectHistory';
 import { computeVerifiedDiff } from '../../src/services/verifiedDiff';
 import { getTrackClips } from '../../src/common/tracks';
 import type { CopilotApiMessage, MusicProject } from '../../src/common/types';
@@ -58,7 +59,7 @@ describe.skipIf(!LIVE)('live agent', () => {
     const prompts = turns.length ? turns : DEFAULT_TURNS;
 
     let committed: MusicProject = createProject({ name: 'Live' });
-    const history: MusicProject[] = [];
+    const history = new CommandHistory();
     const conversation: CopilotApiMessage[] = [];
     const recentUser: string[] = [];
     let lastOp = '';
@@ -68,16 +69,40 @@ describe.skipIf(!LIVE)('live agent', () => {
       const baseline = committed;
       let working = committed;
       recentUser.push(prompt);
-      let undone = false;
+      let postNav: MusicProject | null = null;
+      let net = 0;
       const ctx = {
         getProject: () => working,
         getStatusLine: () => '',
         getTurnBaseline: () => baseline,
+        getLastCommittedEntry: () => history.peekLastCommitted(),
         updateProject: async (fn: (p: MusicProject) => MusicProject) => {
           working = fn(working);
           return true;
         },
-        addTrack: async () => {},
+        addTrack: async (req?: { type?: string; name?: string; instrumentId?: string } | string) => {
+          const r = typeof req === 'string' ? { type: req } : (req ?? {});
+          const type = (r.type ?? 'other') as never;
+          working = {
+            ...working,
+            tracks: [
+              ...working.tracks,
+              {
+                id: `track-${working.tracks.length}-${Date.now().toString(36)}`,
+                name: r.name || 'Track',
+                type,
+                clips: [],
+                instrumentId: r.instrumentId,
+                volume: -6,
+                pan: 0,
+                muted: false,
+                solo: false,
+                userCreated: true,
+                midiData: { clips: [], template: 'lofi' }
+              } as never
+            ]
+          };
+        },
         exportStems: async () => '',
         getSelectedClipIds: () => new Set<string>(),
         getSelectedTrackId: () => null,
@@ -85,17 +110,19 @@ describe.skipIf(!LIVE)('live agent', () => {
         getPlayheadBar: () => 1,
         getLastAiOperation: () => null,
         undoLastOperation: async () => {
-          const prev = history.pop();
+          const prev = history.undo(working);
           if (!prev) return false;
           working = prev;
-          undone = true;
+          postNav = prev;
+          net += 1;
           return true;
-        }
+                }
       } as unknown as DawToolContext;
 
       conversation.push({ role: 'user', content: prompt });
       let finalText = '';
       let rounds = 0;
+      const tot = { p: 0, c: 0, o: 0, n: 0 };
       for (; rounds < MAX_ROUNDS; rounds += 1) {
         const enriched: MusicProject = {
           ...working,
@@ -107,6 +134,10 @@ describe.skipIf(!LIVE)('live agent', () => {
           }
         };
         const r = await runCopilotRound({ project: enriched, messages: conversation, onStream: () => {} });
+        if (r.usage) {
+          tot.n += 1; tot.p += r.usage.promptTokens; tot.c += r.usage.cachedTokens ?? 0; tot.o += r.usage.completionTokens;
+          console.log(`  [round ${rounds + 1}] tools=[${r.toolUses.map((t) => t.name).join(', ') || 'none'}] in=${r.usage.promptTokens} cached=${r.usage.cachedTokens ?? 0} out=${r.usage.completionTokens}`);
+        }
         if (r.content.content || r.content.tool_calls) conversation.push(r.content);
         finalText = r.assistantText.trim() || finalText;
         if (r.stopReason === 'tool_use' && r.toolUses.length > 0) {
@@ -129,12 +160,16 @@ describe.skipIf(!LIVE)('live agent', () => {
       if (rounds >= MAX_ROUNDS) console.log('  !! hit round limit');
 
       const diff = computeVerifiedDiff(baseline, working).lines;
-      if (!undone && diff.length > 0) {
-        history.push(baseline);
+      const pureNav = postNav !== null && JSON.stringify(working) === JSON.stringify(postNav);
+      if (!pureNav && JSON.stringify(working) !== JSON.stringify(baseline)) {
+        while (net > 0) { history.redo(baseline); net -= 1; }
+        history.execute(snapshotCommand(prompt.slice(0, 40), baseline, working), baseline);
         lastOp = `previous user request: ${prompt}\n${diff.join('\n')}`;
       }
       committed = working;
+      console.log(`  HISTORY: undo entries=${history.getState().past.length + (history.canUndo() ? 1 : 0)} canUndo=${history.canUndo()} canRedo=${history.canRedo()}`);
       console.log(`  rounds=${rounds + 1}`);
+      console.log(`  USAGE rounds=${tot.n} input=${tot.p} cached=${tot.c} uncached=${tot.p - tot.c} output=${tot.o} approxCost=$${(((tot.p - tot.c) * 3 + tot.c * 0.3 + tot.o * 15) / 1e6).toFixed(4)}`);
       console.log(`  AGENT: ${finalText.slice(0, 500)}`);
       console.log(`  VERIFIED DIFF: ${diff.join(' / ') || '(none)'}`);
       console.log(`  PROJECT: bpm=${committed.bpm} key=${committed.key} | ${summarize(committed)}`);
