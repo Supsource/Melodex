@@ -74,16 +74,11 @@ import {
   unloadPlugin
 } from './services/pluginHostService';
 import * as mm from 'music-metadata';
-import { interpretPrompt } from '../services/aiInterpreter';
-import { attachLlmComposerToCreateSong, parseComposerDirective } from '../core-music/composer/composeScore';
+// interpretPrompt (src/services/aiInterpreter.ts) was deleted in the
+// agent-first migration. The renderer now goes straight to the Copilot
+// tool-calling loop via `ai:copilot-round`.
 import { airouterProviderStatus, isAirouterConfigured, modelForProvider } from '../ai/airouter/config';
-import { planMusicalEdit } from '../ai/planner/registry';
-import { buildPlannerRequest } from '../ai/planner/userPayload';
-import { buildEditContext } from '../music-ops/context';
-import { extractConstraintsFromPrompt } from '../music-ops/constraints';
-import { mergeProposalConstraints } from '../music-ops/pipeline';
-import type { MusicalEditProposal } from '../music-ops/types';
-import { COPILOT_DEFAULT_MODEL, runCopilotRound } from '../services/aiCopilotAirouter';
+import { runCopilotRound } from '../services/aiCopilotAirouter';
 import { exportProject as runExportProject } from '../services/exportService';
 import { resolveUnpackagedFfmpegBinary } from '../services/exportFfmpeg';
 import {
@@ -617,7 +612,7 @@ async function handleCopilotRound(
         content: round.content,
         assistantText: round.assistantText,
         toolUses: round.toolUses,
-        model: round.model || modelForProvider(prefs.plannerProvider, prefs.plannerModel) || COPILOT_DEFAULT_MODEL
+        model: round.model || modelForProvider(prefs.plannerProvider, prefs.plannerModel)
       },
       'Copilot round complete.'
     );
@@ -630,100 +625,9 @@ async function handleCopilotRound(
   }
 }
 
-async function handleInterpretPrompt(
-  prompt: string,
-  project: MusicProject | null
-): Promise<IpcResult<AIResponse | null>> {
-  const targetProject = project ?? currentProject;
-
-  if (!targetProject) {
-    return cancelled(null, 'Create or open a project before using AI composition.');
-  }
-
-  try {
-    const prefs = mergeUserPreferences(getMelodexSettingsStore().get('preferences'));
-    const directive = parseComposerDirective(prompt);
-    const response = await interpretPrompt(
-      directive.prompt,
-      targetProject,
-      undefined,
-      prefs.plannerProvider,
-      prefs.plannerModel,
-      { requireCloud: app.isPackaged }
-    );
-    const composerEnabled = prefs.llmComposerEnabled || directive.enabled;
-    if (composerEnabled) {
-      await attachLlmComposerToCreateSong(response, {
-        enabled: true,
-        userPrompt: directive.prompt,
-        provider: prefs.plannerProvider,
-        model: prefs.plannerModel,
-        existingTracks: targetProject.tracks.map((track) => ({
-          id: track.id,
-          type: track.type,
-          name: track.name,
-          ...(track.instrumentId ? { instrumentId: track.instrumentId } : {}),
-          ...(typeof track.gmProgram === 'number' ? { gmProgram: track.gmProgram } : {}),
-        })),
-      });
-    }
-    const providerNames: Record<typeof response.provider, string> = {
-      gemini: 'Gemini',
-      openai: 'OpenAI',
-      anthropic: 'Anthropic'
-    };
-    const providerLabel = `${providerNames[response.provider]} (${response.model ?? 'model unknown'})`;
-    return ok(response, `Interpreted with ${providerLabel}.`);
-  } catch (error) {
-    return failure(
-      null,
-      error,
-      error instanceof Error ? error.message : 'Unable to interpret that prompt right now.'
-    );
-  }
-}
-
-async function handlePlanMusicalEdit(input: {
-  prompt: string;
-  project: MusicProject;
-  provider: 'gemini' | 'openai' | 'anthropic';
-  model?: string;
-  selectedTrackIds?: string[];
-  selectedClipIds?: string[];
-  explicitClips?: import('../common/musicalContext').ExplicitClipContext[];
-  focusedSectionId?: string | null;
-  playbackLoop?: { startBar: number; endBar: number } | null;
-  playheadBar?: number;
-}): Promise<IpcResult<(MusicalEditProposal & { rawPlannerJson?: unknown }) | null>> {
-  if (app.isPackaged && !isAirouterConfigured()) {
-    return failure(null, new Error('auth_required'), PACKAGED_CLOUD_AI_SIGN_IN);
-  }
-
-  try {
-    const hard = extractConstraintsFromPrompt(input.prompt, input.project);
-    const context = buildEditContext(input.project, {
-      selectedTrackIds: input.selectedTrackIds ?? [],
-      selectedClipIds: input.selectedClipIds ?? [],
-      ...(input.explicitClips && input.explicitClips.length > 0 ? { explicitClips: input.explicitClips } : {}),
-      constraints: hard,
-      ...(input.focusedSectionId !== undefined ? { focusedSectionId: input.focusedSectionId } : {}),
-      ...(input.playbackLoop !== undefined ? { playbackLoop: input.playbackLoop } : {}),
-      ...(input.playheadBar !== undefined ? { playheadBar: input.playheadBar } : {})
-    });
-    const { proposal, rawPlannerJson } = await planMusicalEdit(input.provider, buildPlannerRequest(input.prompt, context), input.model);
-    const merged = mergeProposalConstraints(input.prompt, input.project, proposal);
-    return ok(
-      rawPlannerJson !== undefined ? { ...merged, rawPlannerJson } : merged,
-      'Musical edit planned.'
-    );
-  } catch (error) {
-    return failure(
-      null,
-      error,
-      error instanceof Error ? error.message : 'Unable to plan that musical edit.'
-    );
-  }
-}
+// handlePlanMusicalEdit was removed in the agent-first migration. The
+// AIRouter agent (`ai:copilot-round`) is the only sanctioned path for
+// LLM-driven musical work — no silent legacy planner fallback.
 
 async function handleListRecent(): Promise<IpcResult<ProjectMeta[]>> {
   try {
@@ -977,8 +881,6 @@ export function registerIpcHandlers(browserWindow: BrowserWindow): void {
   ipcMain.removeHandler(IPC_CHANNELS.projectListRecent);
   ipcMain.removeHandler(IPC_CHANNELS.projectRemoveRecent);
   ipcMain.removeHandler(IPC_CHANNELS.projectOpenPath);
-  ipcMain.removeHandler(IPC_CHANNELS.aiInterpretPrompt);
-  ipcMain.removeHandler(IPC_CHANNELS.aiPlanMusicalEdit);
   ipcMain.removeHandler(IPC_CHANNELS.aiCopilotRound);
   ipcMain.removeHandler(IPC_CHANNELS.audioImportFile);
   ipcMain.removeHandler(IPC_CHANNELS.audioStartRemixAnalysis);
@@ -1141,12 +1043,6 @@ export function registerIpcHandlers(browserWindow: BrowserWindow): void {
   ipcMain.handle(IPC_CHANNELS.projectCheckAutosaveRecovery, async () => handleCheckAutosaveRecovery());
   ipcMain.handle(IPC_CHANNELS.projectRestoreAutosave, async (_event, projectPath: string) =>
     handleRestoreAutosave(projectPath)
-  );
-  ipcMain.handle(IPC_CHANNELS.aiInterpretPrompt, async (_event, prompt: string, project: MusicProject | null) =>
-    handleInterpretPrompt(prompt, project)
-  );
-  ipcMain.handle(IPC_CHANNELS.aiPlanMusicalEdit, async (_event, input: Parameters<typeof handlePlanMusicalEdit>[0]) =>
-    handlePlanMusicalEdit(input)
   );
   ipcMain.handle(
     IPC_CHANNELS.aiCopilotRound,
@@ -1348,12 +1244,9 @@ export function registerIpcHandlers(browserWindow: BrowserWindow): void {
     IPC_CHANNELS.generationBegin,
     async (
       _event,
-      input: { prompt?: string; trackTypes?: string[]; provider?: string; idempotencyKey?: string; kind?: string; generationMode?: string }
+      input: { prompt?: string; provider?: string; idempotencyKey?: string; kind?: string; generationMode?: string; operation?: string }
     ): Promise<ControlPlaneResult<GenerationJobStart>> => {
       const prompt = typeof input?.prompt === 'string' ? input.prompt : '';
-      const trackTypes = Array.isArray(input?.trackTypes)
-        ? input.trackTypes.filter((value): value is string => typeof value === 'string')
-        : [];
       const idempotencyKey =
         typeof input?.idempotencyKey === 'string' && input.idempotencyKey.trim().length > 0
           ? input.idempotencyKey.trim()
@@ -1361,9 +1254,9 @@ export function registerIpcHandlers(browserWindow: BrowserWindow): void {
       const generationMode = typeof input?.generationMode === 'string' ? input.generationMode : undefined;
       const result = await beginGenerationJob({
         prompt,
-        trackTypes,
         provider: typeof input?.provider === 'string' ? input.provider : 'local',
         ...(generationMode ? { generationMode } : {}),
+        ...(typeof input?.operation === 'string' ? { operation: input.operation } : {}),
         idempotencyKey
       });
       if (!result.ok) {
