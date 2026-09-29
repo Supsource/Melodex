@@ -74,6 +74,8 @@ export const IPC_CHANNELS = {
   aiProviderStatus: 'ai:provider-status',
   exportGetRememberedDirectory: 'export:get-remembered-directory',
   webSearch: 'search:web',
+  midiGenGenerate: 'midi-gen:generate',
+  midiGenStatus: 'midi-gen:status',
   authLogin: 'auth:login',
   authLogout: 'auth:logout',
   authGetSession: 'auth:get-session',
@@ -945,7 +947,7 @@ export interface IpcResult<T> {
 export interface CopilotToolCard {
   id: string;
   toolName: string;
-  /** User-visible line e.g. Running: generateMIDI on "Bass" (bars 1–8) */
+  /** User-visible line e.g. Running: transform_midi on "Bass" (bars 1–8) */
   label: string;
   status: 'running' | 'done' | 'error';
 }
@@ -1263,6 +1265,10 @@ export interface DesktopBridge {
     openEditor: (slotId: string) => Promise<IpcResult<{ success: boolean; error?: string }>>;
   };
   webSearch: (query: string) => Promise<WebSearchResponse>;
+  midiGen: {
+    generate: (req: import('../services/midiGeneration/types').SidecarRequest) => Promise<import('../services/midiGeneration/types').SidecarResponse>;
+    status: () => Promise<{ state: 'stopped' | 'starting' | 'ready' | 'failed'; device?: string; error?: string }>;
+  };
   auth: {
     login: () => Promise<void>;
     logout: () => Promise<void>;
