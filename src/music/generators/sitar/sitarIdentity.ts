@@ -19,21 +19,3 @@ export function isSitarTrack(track: {
   return false;
 }
 
-export function promptMentionsSitar(prompt: string | undefined): boolean {
-  if (!prompt) return false;
-  return /\bsitar\b/i.test(prompt);
-}
-
-export function stampSitarIdentity(track: Track, name = 'Sitar'): Track {
-  const stamped = applyTrackInstrumentSelection(track, SITAR_INSTRUMENT_ID);
-  const role: TrackRole = track.role && track.role !== 'harmony' ? track.role : 'lead';
-  const keepName = track.name.trim().length > 0 && /\bsitar\b/i.test(track.name);
-  return {
-    ...stamped,
-    type: 'sitar',
-    role,
-    name: keepName ? track.name : name,
-    gmProgram: SITAR_GM_PROGRAM,
-    instrumentId: SITAR_INSTRUMENT_ID,
-  };
-}
