@@ -523,29 +523,6 @@ const fallbackBridge: DesktopBridge = {
     }
   },
   ai: {
-    async interpretPrompt(_prompt: string, _project?: MusicProject): Promise<IpcResult<AIResponse | null>> {
-      return createFallbackResult(
-        'AI interpreter unavailable. Launch the Electron shell to use project actions.',
-        null
-      );
-    },
-    async planMusicalEdit(_input: {
-      prompt: string;
-      project: MusicProject;
-      provider: 'gemini' | 'openai' | 'anthropic';
-      model?: string;
-      selectedTrackIds?: string[];
-      selectedClipIds?: string[];
-      explicitClips?: import('../../common/musicalContext').ExplicitClipContext[];
-      focusedSectionId?: string | null;
-      playbackLoop?: { startBar: number; endBar: number } | null;
-      playheadBar?: number;
-    }) {
-      return createFallbackResult(
-        'Musical edit planner requires the Electron shell.',
-        null
-      );
-    },
     async copilotRound(): Promise<
       IpcResult<{
         stopReason: string | null;
