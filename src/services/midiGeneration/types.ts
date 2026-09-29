@@ -133,6 +133,13 @@ export interface SidecarRequest {
 /** Sends one request to the sidecar (implemented in the Electron main process, reached over IPC). */
 export type SidecarTransport = (req: SidecarRequest) => Promise<SidecarResponse>;
 
+/** Live state of a running generation, pushed from the Electron main process. Values come from the sidecar. */
+export type MidiGenProgressEvent =
+  | { phase: 'starting' } // sidecar process is launching / loading the model: no token count exists yet
+  | { phase: 'running'; done: number; total: number }
+  | { phase: 'done' }
+  | { phase: 'failed'; error: string };
+
 export class MidiGenerationUnavailableError extends Error {
   constructor(detail?: string) {
     super(detail ? `Text2MIDI is unavailable. ${detail}` : 'Text2MIDI is unavailable.');
