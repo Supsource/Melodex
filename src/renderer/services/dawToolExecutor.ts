@@ -3,7 +3,10 @@ import type { MusicStyle } from '@common/types';
 import { applyTrackInstrumentSelection, defaultInstrumentForTrackType, instrumentIdFromName, isAudioInstrumentId } from '@common/audio';
 import { getDesktopApi, hasElectronBridge } from '@/lib/ipc';
 import { describeProtection, protectionViolations, type Protection } from '../../services/protections';
-import { generateSongStructure } from '../../services/midiGenerator';
+import { Text2MidiProvider } from '../../services/midiGeneration/providers/text2midi';
+import { storeCandidate, getCandidate } from '../../services/midiGeneration/candidates';
+import { ticksPerBar as midiTicksPerBar } from '../../services/midiGeneration/midiValidate';
+import { MidiGenerationCapabilityError, MidiGenerationUnavailableError, MidiValidationError, type MidiCaptionDetails, type MidiGenerationMode, type MidiGenerationProvider } from '../../services/midiGeneration/types';
 import {
   analyzePitchMotion,
   formatCompareTracks,
@@ -53,6 +56,8 @@ import { formatRecentOperationForPrompt } from '../../services/aiOperationRecord
 
 export interface DawToolContext {
   getProject: () => MusicProject | null;
+  /** Test seam; production uses the Text2MIDI sidecar over IPC. */
+  midiGenerationProvider?: MidiGenerationProvider;
   getStatusLine?: () => string;
   updateProject: (
     updater: (p: MusicProject) => MusicProject,
@@ -94,9 +99,17 @@ export interface DawToolContext {
   stopTransport?: () => Promise<void>;
 }
 
+const KNOWN_TRACK_TYPES: ReadonlySet<string> = new Set([
+  'kick', 'snare', 'hihat', 'clap', 'percussion', 'bass', 'sub_bass', 'synth_bass', 'piano', 'electric_piano', 'organ',
+  'guitar', 'acoustic_guitar', 'electric_guitar', 'strings', 'violin', 'cello', 'pads', 'ambient_pad', 'choir_pad', 'lead',
+  'synth_lead', 'pluck', 'fx', 'riser', 'impact', 'noise', 'drums', 'synth', 'ambient', 'vocals', 'other', 'audio',
+  'bansuri', 'flute', 'sitar'
+]);
+
 function mapCreateTrackType(t: string): TrackType {
-  if (t === 'drum') return 'drums';
-  if (t === 'audio') return 'audio';
+  const v = t.trim().toLowerCase();
+  if (v === 'drum') return 'drums';
+  if (KNOWN_TRACK_TYPES.has(v)) return v as TrackType;
   return 'piano';
 }
 
@@ -116,14 +129,6 @@ function styleFromProject(project: MusicProject): MusicStyle {
     return s;
   }
   return 'lofi';
-}
-
-function moodFromProject(project: MusicProject): 'chill' | 'focused' | 'emotional' | 'energetic' {
-  const m = project.metadata?.mood;
-  if (m === 'focused' || m === 'emotional' || m === 'energetic' || m === 'chill') {
-    return m;
-  }
-  return 'chill';
 }
 
 function primaryClips(track: Track): Clip[] {
@@ -213,76 +218,190 @@ async function execApplyEffect(
   return `Applied ${effect} (${(clamped * 100).toFixed(0)}%) on track.`;
 }
 
-async function execGenerateMIDI(
-  input: { trackId: string; startBar: number; lengthBars: number; prompt: string },
-  ctx: DawToolContext
-): Promise<string> {
+function defaultMidiProvider(ctx: DawToolContext): MidiGenerationProvider {
+  return ctx.midiGenerationProvider ?? new Text2MidiProvider((req) => getDesktopApi().midiGen.generate(req));
+}
+
+async function execGenerateMidiTool(input: Record<string, unknown>, ctx: DawToolContext): Promise<string> {
   const project = ctx.getProject();
   if (!project) throw new ToolFailure('No project loaded.');
-  const track = project.tracks.find((t) => t.id === input.trackId);
-  if (!track) throw new ToolFailure(`Unknown trackId ${input.trackId}`);
-  const startBar = Math.max(1, Math.round(input.startBar));
-  const endBar = startBar + Math.max(1, Math.round(input.lengthBars)) - 1;
-
-  // The engine composes a fresh arrangement in the project's style, key and tempo. This tool takes the part
-  // the engine wrote for this track's type and places its clips in the requested bars.
-  const composed = generateSongStructure(project, styleFromProject(project), moodFromProject(project), { seed: Date.now() });
-  const sameType = composed.tracks.filter((t) => t.type === track.type);
-  const sameRole = composed.tracks.filter((t) => t.role && t.role === track.role);
-  const donors = (sameType.length ? sameType : sameRole).filter((t) => getTrackClips(t).some((c) => (c.notes?.length ?? 0) > 0 || c.patternRef));
-  const donor = donors[0];
-  if (!donor) {
-    throw new ToolFailure(
-      `The MIDI engine wrote no part for a "${track.type}" track (it wrote: ${composed.tracks.map((t) => t.type).join(', ') || 'nothing'}). The project was left as it was. Compose the notes yourself with write_midi.`
-    );
+  const prompt = typeof input.prompt === 'string' ? input.prompt.trim() : '';
+  if (!prompt) throw new ToolFailure('generate_midi needs a prompt (the caption for the model).');
+  const bars = Math.round(Number(input.bars));
+  if (!Number.isFinite(bars) || bars < 1 || bars > 32) throw new ToolFailure('generate_midi needs bars between 1 and 32.');
+  const mode = (['create', 'continue', 'variation', 'replace'].includes(String(input.mode)) ? input.mode : 'create') as MidiGenerationMode;
+  const track = typeof input.targetTrackId === 'string' ? project.tracks.find((t) => t.id === input.targetTrackId) : undefined;
+  if (typeof input.targetTrackId === 'string' && !track) throw new ToolFailure(`Unknown targetTrackId ${input.targetTrackId}`);
+  const startBar = typeof input.startBar === 'number' ? Math.max(1, Math.round(input.startBar)) : undefined;
+  const tpb = midiTicksPerBar(project.timeSignature ?? '4/4');
+  let result;
+  try {
+    result = await defaultMidiProvider(ctx).generate({
+      prompt,
+      details: readCaptionDetails(input),
+      maxTokens: typeof input.maxTokens === 'number' ? input.maxTokens : undefined,
+      tempo: project.bpm,
+      key: project.key,
+      timeSignature: project.timeSignature ?? '4/4',
+      bars,
+      mode,
+      seed: typeof input.seed === 'number' ? input.seed : undefined,
+      context: {
+        referenceTracks: project.tracks.map((t) => ({ name: `${t.name} (${t.instrumentId ?? t.type})`, notes: [] })),
+        targetTrackId: track?.id,
+        targetTrackName: track?.name,
+        startBar,
+        endBar: startBar ? startBar + bars - 1 : undefined,
+        existingMidi: track && startBar ? placeTrackNotes(project, track, { startBar, endBar: startBar + bars - 1 }).map((n, i) => ({ id: `e${i.toString(36)}`, pitch: n.pitch, startTick: n.absTick - (startBar - 1) * tpb, durationTicks: n.durationTicks, velocity: n.velocity, channel: track.type === 'drums' ? 9 : 0 })) : undefined
+      }
+    });
+  } catch (err) {
+    if (err instanceof MidiGenerationUnavailableError || err instanceof MidiValidationError || err instanceof MidiGenerationCapabilityError) throw new ToolFailure(err.message);
+    throw err;
   }
-  const taken = getTrackClips(donor)
-    .filter((c) => c.startBar >= startBar && c.startBar <= endBar)
-    .map((c) => {
-      const { patternRef: _ref, ...rest } = c;
-      return {
-        ...rest,
-        id: crypto.randomUUID(),
-        trackId: track.id,
-        notes: resolveClipNotes(c, composed),
+  const cand = storeCandidate({ prompt, mode, bars, result, targetTrackId: track?.id, startBar });
+  const g = result.generation;
+  const lines = result.parts.map((p) => {
+    const pitches = p.notes.map((n) => n.pitch);
+    const vel = p.notes.map((n) => n.velocity);
+    return `- part ${p.index}: ${p.instrument}${p.isDrum ? '' : ` (GM ${p.program})`}${p.name ? ` "${p.name}"` : ''}: ${p.notes.length} notes, pitch ${Math.min(...pitches)}–${Math.max(...pitches)}, velocity ${Math.min(...vel)}–${Math.max(...vel)}, covers ${p.bars} bar(s)`;
+  });
+  return [
+    `candidate: ${cand.id} (source ${result.source} on ${result.device}, ${(result.elapsedMs / 1000).toFixed(1)}s, mode ${mode})`,
+    `generation: requested ${g.requestedBars} bars, notes cover ${g.actualBars} (model wrote ${g.generatedBars}); requested tempo ${Math.round(g.requestedTempo)} BPM, model wrote ${g.generatedTempo !== undefined ? Math.round(g.generatedTempo) + ' BPM' : 'no tempo'}; requested ${g.requestedTimeSignature}, model wrote ${g.generatedTimeSignature ?? 'none'}`,
+    `caption sent: ${g.caption}`,
+    `parts:`,
+    ...lines,
+    ...result.warnings.map((w) => `warning: ${w}`),
+    `Nothing is in the project yet. Call place_generated_midi with this candidate id to put parts on tracks.`
+  ].join('\n');
+}
+
+function readCaptionDetails(input: Record<string, unknown>): MidiCaptionDetails {
+  const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v : undefined);
+  const parts = Array.isArray(input.parts)
+    ? (input.parts as Array<Record<string, unknown>>)
+        .filter((p) => typeof p?.name === 'string')
+        .map((p) => ({ name: String(p.name), role: str(p.role) }))
+    : undefined;
+  return {
+    parts,
+    style: str(input.style),
+    mood: str(input.mood),
+    rhythm: str(input.rhythm),
+    harmony: str(input.harmony),
+    section: str(input.section),
+    relationships: str(input.relationships)
+  };
+}
+
+async function execPlaceGeneratedMidiTool(input: Record<string, unknown>, ctx: DawToolContext): Promise<string> {
+  const project = ctx.getProject();
+  if (!project) throw new ToolFailure('No project loaded.');
+  const cand = getCandidate(String(input.candidateId ?? ''));
+  if (!cand) throw new ToolFailure(`Unknown candidateId "${String(input.candidateId ?? '')}". Call generate_midi first (candidates are kept for the last few generations only).`);
+  const placements = Array.isArray(input.placements) ? (input.placements as Array<Record<string, unknown>>) : [];
+  if (placements.length === 0) throw new ToolFailure('place_generated_midi needs at least one placement.');
+  const replaceExisting = typeof input.replaceExisting === 'boolean' ? input.replaceExisting : false;
+  const tpb = midiTicksPerBar(project.timeSignature ?? '4/4');
+
+  // 1. Validate everything against the current project before changing it.
+  interface Plan { part: (typeof cand.result.parts)[number]; track?: Track | undefined; newTrack?: { name: string; type: string; instrument?: string | undefined } | undefined; startBar: number; lengthBars: number }
+  const plans: Plan[] = [];
+  for (const [i, raw] of placements.entries()) {
+    const part = cand.result.parts.find((p) => p.index === Number(raw.part));
+    if (!part) throw new ToolFailure(`Placement ${i}: the candidate has no part ${String(raw.part)} (parts: ${cand.result.parts.map((p) => p.index).join(', ')}).`);
+    const track = typeof raw.trackId === 'string' ? project.tracks.find((t) => t.id === raw.trackId) : undefined;
+    if (typeof raw.trackId === 'string' && !track) throw new ToolFailure(`Placement ${i}: unknown trackId ${raw.trackId}.`);
+    const nt = raw.newTrack as { name?: unknown; type?: unknown; instrument?: unknown } | undefined;
+    if (!track && !(nt && typeof nt.name === 'string' && typeof nt.type === 'string')) {
+      throw new ToolFailure(`Placement ${i}: give a trackId or a newTrack {name,type}.`);
+    }
+    const defaultStart = cand.startBar ?? 1;
+    const startBar = Math.max(1, Math.round(Number(raw.startBar ?? defaultStart)));
+    const lengthBars = Math.max(1, Math.min(cand.bars, Math.round(Number(raw.lengthBars ?? cand.bars))));
+    if (track && !replaceExisting) {
+      const hits = getTrackClips(track).filter((c) => c.startBar < startBar + lengthBars && c.startBar + c.lengthBars > startBar);
+      if (hits.length) {
+        throw new ToolFailure(`Placement ${i}: "${track.name}" already has clip(s) in bars ${startBar}–${startBar + lengthBars - 1} (${hits.map((c) => c.id).join(', ')}). Nothing placed. Use another range, or set replaceExisting true.`);
+      }
+    }
+    plans.push({ part, track, newTrack: nt && typeof nt.name === 'string' ? { name: nt.name, type: String(nt.type), instrument: typeof nt.instrument === 'string' ? nt.instrument : undefined } : undefined, startBar, lengthBars });
+  }
+
+  const restore = () => ctx.updateProject(() => project, { historyLabel: 'Place MIDI (undone)', skipHistory: true });
+  try {
+    // 2. Create any new tracks.
+    const trackIds: string[] = [];
+    for (const plan of plans) {
+      if (plan.track) { trackIds.push(plan.track.id); continue; }
+      const nt = plan.newTrack!;
+      const type = mapCreateTrackType(nt.type);
+      const req: AddTrackRequest = { type, name: nt.name };
+      if (nt.instrument?.trim()) req.instrumentId = instrumentIdFromName(nt.instrument, type) ?? defaultInstrumentForTrackType(type);
+      const known = new Set((ctx.getProject()?.tracks ?? []).map((t) => t.id));
+      await ctx.addTrack(req);
+      const created = ctx.getProject()?.tracks.find((t) => !known.has(t.id));
+      if (!created) throw new ToolFailure(`Track "${nt.name}" was NOT created. ${ctx.getStatusLine?.() ?? ''}`);
+      trackIds.push(created.id);
+    }
+
+    // 3. Build the clips from the candidate notes (technical trim to the placement window).
+    const clipsByTrack = new Map<string, Clip[]>();
+    const expected: Array<{ trackId: string; startBar: number; endBar: number; count: number }> = [];
+    plans.forEach((plan, i) => {
+      const trackId = trackIds[i]!;
+      const winTicks = plan.lengthBars * tpb;
+      const notes = plan.part.notes
+        .filter((n) => n.startTick < winTicks)
+        .map((n, k) => ({ ...n, id: `p${Date.now().toString(36)}${i}${k.toString(36)}`.slice(0, 16), durationTicks: Math.min(n.durationTicks, winTicks - n.startTick) }));
+      if (notes.length === 0) throw new ToolFailure(`Placement ${i}: part ${plan.part.index} has no notes in its first ${plan.lengthBars} bar(s).`);
+      const target = ctx.getProject()!.tracks.find((t) => t.id === trackId)!;
+      const channel = target.type === 'drums' ? 9 : 0;
+      const section = (project.arrangement.find((sec) => plan.startBar >= sec.startBar && plan.startBar < sec.startBar + sec.length)?.type ?? 'verse') as ArrangementSection;
+      const clipId = crypto.randomUUID();
+      const clip = {
+        id: clipId, trackId, section,
+        startBar: plan.startBar, lengthBars: plan.lengthBars, barStart: plan.startBar, barLength: plan.lengthBars,
+        pattern: `t2m-${clipId.slice(0, 8)}`,
+        name: `${target.name} ${plan.startBar}–${plan.startBar + plan.lengthBars - 1}`,
+        notes: notes.map((n) => ({ ...n, channel })),
         updatedAt: new Date().toISOString()
       } as Clip;
-    })
-    .filter((c) => c.notes.length > 0);
-  if (taken.length === 0) {
-    throw new ToolFailure(
-      `The MIDI engine's "${donor.type}" part has no clips starting in bars ${startBar}–${endBar}. The project was left as it was. Pick other bars, or compose the notes yourself with write_midi.`
-    );
-  }
-  const replaced = getTrackClips(track).filter((c) => c.startBar <= endBar && c.startBar + c.lengthBars > startBar);
-  await ctx.updateProject(
-    (p) => ({
-      ...p,
-      tracks: p.tracks.map((t) => {
-        if (t.id !== track.id) return t;
-        const keep = getTrackClips(t).filter((c) => !replaced.some((r) => r.id === c.id));
-        return setTrackClips(t, [...keep, ...taken].sort((x, y) => x.startBar - y.startBar));
+      clipsByTrack.set(trackId, [...(clipsByTrack.get(trackId) ?? []), clip]);
+      expected.push({ trackId, startBar: plan.startBar, endBar: plan.startBar + plan.lengthBars - 1, count: notes.length });
+    });
+    const maxEnd = Math.max(...expected.map((e) => e.endBar));
+    await ctx.updateProject(
+      (p) => ({
+        ...p,
+        durationBars: Math.max(p.durationBars ?? 0, maxEnd),
+        tracks: p.tracks.map((t) => {
+          const add = clipsByTrack.get(t.id);
+          if (!add) return t;
+          const keep = getTrackClips(t).filter((c) => !add.some((a) => c.startBar < a.startBar + a.lengthBars && c.startBar + c.lengthBars > a.startBar));
+          return setTrackClips(t, [...keep, ...add].sort((x, y) => x.startBar - y.startBar));
+        }),
+        updatedAt: new Date().toISOString()
       }),
-      updatedAt: new Date().toISOString()
-    }),
-    { historyLabel: `Generate MIDI: ${track.name}`, statusLine: `Generated MIDI for ${track.name}.` }
-  );
+      { historyLabel: 'Place generated MIDI', statusLine: `Placed ${expected.length} generated part(s).` }
+    );
 
-  const done = ctx.getProject();
-  const doneTrack = done?.tracks.find((t) => t.id === track.id);
-  const last = Math.max(...taken.map((c) => c.startBar + c.lengthBars - 1));
-  const produced = done && doneTrack ? placeTrackNotes(done, doneTrack, { startBar, endBar: last }) : [];
-  if (produced.length === 0) {
-    await ctx.updateProject(() => project, { historyLabel: 'Generate MIDI (nothing produced)', skipHistory: true });
-    throw new ToolFailure(`Generation did not take effect on "${track.name}"; the project was left as it was.`);
+    // 4. Read back from the real project.
+    const after = ctx.getProject();
+    const report: string[] = [];
+    for (const e of expected) {
+      const t = after?.tracks.find((x) => x.id === e.trackId);
+      const got = after && t ? placeTrackNotes(after, t, { startBar: e.startBar, endBar: e.endBar }) : [];
+      if (got.length < e.count) throw new ToolFailure(`Placement did not take effect on "${t?.name ?? e.trackId}": expected ${e.count} notes in bars ${e.startBar}–${e.endBar}, found ${got.length}.`);
+      const st = describeNoteStats(got);
+      report.push(`- "${t!.name}" id=${t!.id} bars ${e.startBar}–${e.endBar}: ${st.count} notes confirmed, pitch ${st.pitch}, velocity ${st.velocity}`);
+    }
+    return [`Placed ${expected.length} part(s) from ${cand.id}:`, ...report, `(Use inspect_midi to read them back.)`].join('\n');
+  } catch (err) {
+    await restore();
+    throw err;
   }
-  const st = describeNoteStats(produced);
-  return [
-    `Generated ${taken.length} clip(s) on "${track.name}", bars ${Math.min(...taken.map((c) => c.startBar))}–${last}${replaced.length ? `; replaced ${replaced.length} existing clip(s) there` : ''}.`,
-    `notes confirmed in project: ${st.count}`,
-    `pitch range: ${st.pitch}`,
-    `(The engine does not interpret free text; use inspect_midi to read the result, transform_midi or write_midi to shape it.)`
-  ].join('\n');
 }
 
 async function execWebSearch(query: string): Promise<string> {
@@ -982,53 +1101,10 @@ async function executeDawToolUnchecked(
     // ---------------------------------------------------------------------
     // ORIGINAL 28 TOOLS BELOW.
     // ---------------------------------------------------------------------
-    case 'build_project_skeleton': {
-      const project = ctx.getProject();
-      if (!project) throw new ToolFailure('No project loaded.');
-      if (project.tracks.length > 0) {
-        throw new ToolFailure(
-          `Project already has ${project.tracks.length} track(s). build_project_skeleton is only for empty projects; use editing tools instead.`
-        );
-      }
-      const intent = String(input.intent ?? '').trim();
-      if (!intent) throw new ToolFailure('build_project_skeleton needs an intent.');
-      const styles = ['lofi', 'hiphop', 'cinematic', 'bollywood', 'edm', 'jazz', 'rock', 'ambient', 'world'];
-      const style = (typeof input.style === 'string' && styles.includes(input.style) ? input.style : styleFromProject(project)) as MusicStyle;
-      const moods = ['chill', 'focused', 'emotional', 'energetic'];
-      const mood = (typeof input.mood === 'string' && moods.includes(input.mood) ? input.mood : moodFromProject(project)) as ReturnType<typeof moodFromProject>;
-      const bpm = typeof input.bpm === 'number' ? Math.min(240, Math.max(40, Math.round(input.bpm))) : project.bpm;
-      const keyLabel =
-        typeof input.key === 'string' && input.key.trim()
-          ? `${input.key.trim()} ${typeof input.scale === 'string' ? input.scale : 'minor'}`
-          : project.key;
-      const bars = typeof input.bars === 'number' ? Math.min(128, Math.max(4, Math.round(input.bars))) : undefined;
-      const seeded: MusicProject = {
-        ...project,
-        bpm,
-        key: keyLabel,
-        metadata: { ...project.metadata, style, mood, ...(typeof input.scale === 'string' ? { scale: input.scale } : {}) }
-      };
-      const built = generateSongStructure(seeded, style, mood, {
-        ...(bars ? { durationBars: bars } : {})
-      });
-      const notesOf = (p: MusicProject) =>
-        p.tracks.reduce((n, t) => n + primaryClips(t).reduce((m, c) => m + (c.notes?.length ?? 0), 0), 0);
-      if (built.tracks.length === 0 || notesOf(built) === 0) {
-        throw new ToolFailure('The MIDI engine produced no tracks or notes. Nothing was changed.');
-      }
-      await ctx.updateProject(() => built, {
-        historyLabel: 'Build project skeleton',
-        statusLine: `Built ${built.tracks.length} tracks.`
-      });
-      const after = ctx.getProject();
-      if (!after || after.tracks.length === 0) {
-        throw new ToolFailure('The project rejected the skeleton. ' + (ctx.getStatusLine?.() ?? ''));
-      }
-      const lines = after.tracks.map(
-        (t) => `- ${t.name} (${t.type}, ${t.instrumentId ?? 'default'}): ${primaryClips(t).reduce((m, c) => m + (c.notes?.length ?? 0), 0)} notes`
-      );
-      return `Built skeleton: ${after.tracks.length} tracks, ${after.durationBars} bars, ${after.bpm} BPM, ${after.key}.\n${lines.join('\n')}`;
-    }
+    case 'generate_midi':
+      return execGenerateMidiTool(input, ctx);
+    case 'place_generated_midi':
+      return execPlaceGeneratedMidiTool(input, ctx);
     case 'createTrack': {
       const name = typeof input.name === 'string' ? input.name : 'Track';
       const type = typeof input.type === 'string' ? mapCreateTrackType(input.type) : 'piano';
@@ -1051,13 +1127,6 @@ async function executeDawToolUnchecked(
         `track: "${created.name}" id=${created.id} type=${created.type} instrument=${created.instrumentId ?? 'default'}`,
         `notes: 0 (the track is empty until you populate it)`
       ].join('\n');
-    }
-    case 'generateMIDI': {
-      const trackId = String(input.trackId ?? '');
-      const startBar = Number(input.startBar ?? 1);
-      const lengthBars = Number(input.lengthBars ?? 4);
-      const prompt = String(input.prompt ?? '');
-      return execGenerateMIDI({ trackId, startBar, lengthBars, prompt }, ctx);
     }
     case 'setTempo': {
       const bpm = Math.round(Number(input.bpm ?? 120));
@@ -1453,78 +1522,6 @@ async function executeDawToolUnchecked(
         { historyLabel: `Remove ${name}`, statusLine: `Removed track "${name}".` }
       );
       return `Removed track "${name}".`;
-    }
-    case 'regenerateRange': {
-      const project = ctx.getProject();
-      if (!project) throw new ToolFailure('No project loaded.');
-      const trackIds = Array.isArray(input.trackIds) ? input.trackIds.map(String) : undefined;
-      const sectionIds = Array.isArray(input.sectionIds) ? input.sectionIds.map(String) : undefined;
-      const genOpts: Parameters<typeof generateSongStructure>[3] = {};
-      if (trackIds) genOpts.targetTrackIds = trackIds;
-      if (sectionIds) genOpts.targetSections = sectionIds;
-      if (typeof input.prompt === 'string') genOpts.userPrompt = input.prompt;
-      const styled = generateSongStructure(
-        project,
-        styleFromProject(project),
-        moodFromProject(project),
-        genOpts
-      );
-      await ctx.updateProject(() => styled, {
-        historyLabel: 'Regenerate range',
-        statusLine: 'Regenerated bounded content.'
-      });
-      const regenDiff = computeVerifiedDiff(project, ctx.getProject() ?? project).lines;
-      if (regenDiff.length === 0) {
-        await ctx.updateProject(() => project, { historyLabel: 'Regenerate (nothing changed)', skipHistory: true });
-        throw new ToolFailure('The MIDI engine changed nothing in the project. Write or edit notes directly with write_midi / transform_midi instead.');
-      }
-      return `Regenerated MIDI for ${trackIds?.length ?? 'all'} track(s), ${sectionIds?.length ?? 'all'} section(s).`
-        + ` Verified: ${regenDiff.join(' ')}`;
-    }
-    case 'regenerateTrackLayer': {
-      const project = ctx.getProject();
-      if (!project) throw new ToolFailure('No project loaded.');
-      const layer = String(input.layer ?? 'lead').toLowerCase();
-      const roleMatch: Record<string, string[]> = {
-        lead: ['lead', 'melody'],
-        melody: ['lead', 'melody'],
-        bass: ['bass'],
-        drums: ['drums'],
-        chords: ['harmony', 'chords', 'piano'],
-        pads: ['texture', 'pads', 'pad'],
-      };
-      const roles = roleMatch[layer] ?? [layer];
-      const trackIds = project.tracks
-        .filter((t) => {
-          const role = String(t.role ?? t.type ?? '').toLowerCase();
-          const type = String(t.type ?? '').toLowerCase();
-          return roles.some((r) => role.includes(r) || type.includes(r));
-        })
-        .map((t) => t.id);
-      if (trackIds.length === 0) {
-        return `No tracks found for layer "${layer}".`;
-      }
-      const genOpts: Parameters<typeof generateSongStructure>[3] = {
-        targetTrackIds: trackIds,
-      };
-      if (typeof input.prompt === 'string') genOpts.userPrompt = input.prompt;
-      const styled = generateSongStructure(
-        project,
-        styleFromProject(project),
-        moodFromProject(project),
-        genOpts
-      );
-      await ctx.updateProject(() => styled, {
-        historyLabel: `Regenerate ${layer}`,
-        statusLine: `Regenerated ${layer} layer only.`,
-      });
-      const regenDiff = computeVerifiedDiff(project, ctx.getProject() ?? project).lines;
-      if (regenDiff.length === 0) {
-        await ctx.updateProject(() => project, { historyLabel: 'Regenerate (nothing changed)', skipHistory: true });
-        throw new ToolFailure('The MIDI engine changed nothing in the project. Write or edit notes directly with write_midi / transform_midi instead.');
-      }
-      return `Regenerated layer "${layer}" on ${trackIds.length} track(s). Other tracks preserved.`
-        + ` Verified: ${regenDiff.join(' ')}`;
     }
     case 'mix.analyze': {
       const project = ctx.getProject();
