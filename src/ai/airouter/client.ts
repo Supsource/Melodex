@@ -104,6 +104,14 @@ function parseToolInput(raw: string): Record<string, unknown> {
   }
 }
 
+/** Provider function names must match ^[a-zA-Z0-9_-]{1,64}$; DAW tool names may contain dots. */
+export function encodeToolName(name: string): string {
+  return name.replace(/\./g, '_dot_');
+}
+export function decodeToolName(name: string): string {
+  return name.replace(/_dot_/g, '.');
+}
+
 function toolCallsFromMessage(toolCalls: unknown): AirouterToolCall[] {
   if (!Array.isArray(toolCalls)) {
     return [];
@@ -121,7 +129,7 @@ function toolCallsFromMessage(toolCalls: unknown): AirouterToolCall[] {
     }
     out.push({
       id,
-      name,
+      name: decodeToolName(name),
       input: parseToolInput(item.function?.arguments ?? '{}')
     });
   }
@@ -134,7 +142,7 @@ export function toOpenAiTools(
   return tools.map((tool) => ({
     type: 'function',
     function: {
-      name: tool.name,
+      name: encodeToolName(tool.name),
       description: tool.description ?? '',
       parameters: tool.input_schema
     }
@@ -240,6 +248,12 @@ async function parseSseStream(
     } catch {
       return;
     }
+    if (payload.error) {
+      throw new AirouterRequestError(
+        `AIRouter upstream error: ${payload.error.message || payload.error.type || 'unknown'}`,
+        502
+      );
+    }
     if (typeof payload.model === 'string' && payload.model.length > 0) {
       model = payload.model;
     }
@@ -309,7 +323,7 @@ async function parseSseStream(
     .sort((a, b) => a[0] - b[0])
     .map(([, call]) => ({
       id: call.id,
-      name: call.name,
+      name: decodeToolName(call.name),
       input: parseToolInput(call.arguments)
     }))
     .filter((call) => call.id && call.name);
@@ -532,7 +546,14 @@ export function toAirouterMessages(
     out.push({
       role: message.role,
       content,
-      ...(message.tool_calls && message.tool_calls.length > 0 ? { tool_calls: message.tool_calls } : {}),
+      ...(message.tool_calls && message.tool_calls.length > 0
+        ? {
+            tool_calls: message.tool_calls.map((c) => ({
+              ...c,
+              function: c.function ? { ...c.function, name: encodeToolName(c.function.name ?? '') } : c.function
+            }))
+          }
+        : {}),
       ...(typeof message.tool_call_id === 'string' ? { tool_call_id: message.tool_call_id } : {})
     });
   }
