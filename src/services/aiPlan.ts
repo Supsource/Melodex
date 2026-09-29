@@ -15,7 +15,7 @@ import type {
   TrackMidiData,
   TrackType
 } from '../common/types';
-import { applyActionsToProject, humanizeLabel, type ApplyActionsOptions } from './projectComposer';
+import { humanizeLabel } from '../musicEngine/trackReference';
 import { suggestBpmForGenre, getChordStyle } from '../music/genreTemplates';
 
 export interface AIPlanNote {
@@ -480,81 +480,4 @@ function materializePlanProject(generatedProject: MusicProject): AIPlanExecution
   };
 }
 
-export function createSong(
-  project: MusicProject,
-  params: Record<string, JsonValue>,
-  additionalActions: MusicAction[] = [],
-  options: ApplyActionsOptions = {},
-  createSongAction?: MusicAction
-): AIPlanExecutionResult {
-  console.log('[TRACE:aiPlan.createSong] START');
-  console.log('[TRACE:aiPlan.createSong] params.tracks:', JSON.stringify(params.tracks));
-  console.log('[TRACE:aiPlan.createSong] params.instruments:', JSON.stringify(params.instruments));
-  console.log('[TRACE:aiPlan.createSong] createSongAction:', JSON.stringify({
-    type: createSongAction?.type,
-    instrumentMode: createSongAction?.instrumentMode,
-    allowedInstruments: createSongAction?.allowedInstruments
-  }));
-  
-  const baseProject = createProject(params, project);
-  console.log('[TRACE:aiPlan.createSong] baseProject created, tracks:', baseProject.tracks.length);
-  
-  const createSongWithExclusivity: MusicAction = createSongAction ?? { type: 'create_song', parameters: params };
-  
-  const generatedProject = applyActionsToProject(baseProject, [
-    createSongWithExclusivity,
-    ...additionalActions
-  ], options);
-  
-  console.log('[TRACE:aiPlan.createSong] after applyActionsToProject:');
-  console.log('  tracks count:', generatedProject.tracks.length);
-  for (const track of generatedProject.tracks) {
-    const clipCount = getTrackClips(track).length;
-    const noteCount = getTrackClips(track).reduce((sum, c) => sum + c.notes.length, 0);
-    console.log(`  - "${track.name}" (type=${track.type}) clips=${clipCount} notes=${noteCount}`);
-  }
 
-  const result = materializePlanProject(generatedProject);
-  
-  console.log('[TRACE:aiPlan.createSong] final result project tracks:', result.project.tracks.length);
-  for (const track of result.project.tracks) {
-    const clipCount = getTrackClips(track).length;
-    const noteCount = getTrackClips(track).reduce((sum, c) => sum + c.notes.length, 0);
-    console.log(`  - "${track.name}" (type=${track.type}) clips=${clipCount} notes=${noteCount}`);
-  }
-  console.log('[TRACE:aiPlan.createSong] END');
-
-  return result;
-}
-
-export function executeAIPlan(
-  project: MusicProject,
-  actions: MusicAction[],
-  options: ApplyActionsOptions = {}
-): AIPlanExecutionResult {
-  const createSongIndex = actions.findIndex((action) => action.type === 'create_song');
-
-  if (createSongIndex >= 0) {
-    const createSongAction = actions[createSongIndex];
-    const remainingActions = actions.filter((_, index) => index !== createSongIndex);
-
-    if (createSongAction) {
-      const fullCreateSongAction: MusicAction = {
-        ...createSongAction,
-        type: 'create_song',
-        parameters: createSongAction.parameters
-      };
-      
-      return createSong(
-        project,
-        createSongAction.parameters,
-        remainingActions,
-        options,
-        fullCreateSongAction
-      );
-    }
-  }
-
-  const generatedProject = applyActionsToProject(project, actions, options);
-  return materializePlanProject(generatedProject);
-}
