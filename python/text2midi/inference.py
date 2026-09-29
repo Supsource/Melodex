@@ -67,6 +67,18 @@ class Text2MidiEngine:
         model = Transformer(len(self.remi), 768, 8, 2048, 18, 1024, False, 8, device=self.device)
         model.load_state_dict(torch.load(weights, map_location=self.device))
         model.eval()
+        # Real progress: the upstream decoder runs exactly one forward pass per generated token, so counting
+        # completed forward passes during generate() is the true number of tokens produced so far.
+        self.progress = {"active": False, "done": 0, "total": 0}
+        orig_forward = model.forward
+
+        def counted_forward(*args, **kwargs):
+            out = orig_forward(*args, **kwargs)
+            if self.progress["active"]:
+                self.progress["done"] += 1
+            return out
+
+        model.forward = counted_forward
         self.model = model
         self.tokenizer = T5Tokenizer.from_pretrained(str(T5_LOCAL) if (T5_LOCAL / "spiece.model").exists() else T5_NAME)
         self._lock = threading.Lock()  # one generation at a time
@@ -79,7 +91,11 @@ class Text2MidiEngine:
             enc = self.tokenizer(caption, return_tensors="pt", padding=True, truncation=True)
             ids = enc.input_ids.to(self.device)
             mask = enc.attention_mask.to(self.device)
-            with torch.no_grad():
-                out = self.model.generate(ids, mask, max_len=max_len, temperature=temperature)
+            self.progress.update(active=True, done=0, total=max_len)
+            try:
+                with torch.no_grad():
+                    out = self.model.generate(ids, mask, max_len=max_len, temperature=temperature)
+            finally:
+                self.progress["active"] = False
             tokens = out[0].tolist()
         return self.remi.decode(tokens)
