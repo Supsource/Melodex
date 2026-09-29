@@ -530,6 +530,7 @@ const fallbackBridge: DesktopBridge = {
         assistantText: string;
         toolUses: Array<{ id: string; name: string; input: Record<string, unknown> }>;
         model: string;
+        usage?: { promptTokens: number; completionTokens: number; cachedTokens?: number };
       } | null>
     > {
       return createFallbackResult('Copilot requires the Electron shell.', null);
