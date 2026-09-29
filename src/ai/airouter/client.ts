@@ -39,7 +39,8 @@ function defaultLog(entry: AirouterLogEntry): void {
     ok: entry.ok,
     status: entry.status,
     latencyMs: entry.latencyMs,
-    retryCount: entry.retryCount
+    retryCount: entry.retryCount,
+    ...(entry.usage ? { promptTokens: entry.usage.promptTokens, completionTokens: entry.usage.completionTokens, cachedTokens: entry.usage.cachedTokens ?? 0 } : {})
   });
 }
 
@@ -199,6 +200,22 @@ interface ChatCompletionsPayload {
     };
   }>;
   error?: { message?: string; type?: string };
+  usage?: {
+    prompt_tokens?: number;
+    completion_tokens?: number;
+    prompt_tokens_details?: { cached_tokens?: number };
+  };
+}
+
+function usageFromPayload(payload: ChatCompletionsPayload): AirouterCompleteResult['usage'] {
+  const u = payload.usage;
+  if (!u || typeof u.prompt_tokens !== 'number') return undefined;
+  const cached = u.prompt_tokens_details?.cached_tokens;
+  return {
+    promptTokens: u.prompt_tokens,
+    completionTokens: u.completion_tokens ?? 0,
+    ...(typeof cached === 'number' ? { cachedTokens: cached } : {})
+  };
 }
 
 function resultFromPayload(payload: ChatCompletionsPayload, fallbackModel: string): AirouterCompleteResult {
@@ -208,7 +225,8 @@ function resultFromPayload(payload: ChatCompletionsPayload, fallbackModel: strin
     text,
     model: payload.model || fallbackModel,
     finishReason: choice?.finish_reason ?? null,
-    toolCalls: toolCallsFromMessage(choice?.message?.tool_calls)
+    toolCalls: toolCallsFromMessage(choice?.message?.tool_calls),
+    ...(usageFromPayload(payload) ? { usage: usageFromPayload(payload)! } : {})
   };
 }
 
@@ -236,6 +254,7 @@ async function parseSseStream(
   let text = '';
   let model = '';
   let finishReason: string | null = null;
+  let usage: AirouterCompleteResult['usage'];
   const toolAcc = new Map<number, { id: string; name: string; arguments: string }>();
 
   const consumeData = (data: string): void => {
@@ -257,6 +276,7 @@ async function parseSseStream(
     if (typeof payload.model === 'string' && payload.model.length > 0) {
       model = payload.model;
     }
+    usage = usageFromPayload(payload) ?? usage;
     const choice = payload.choices?.[0];
     if (!choice) {
       return;
@@ -332,7 +352,8 @@ async function parseSseStream(
     text: text.trim(),
     model,
     finishReason,
-    toolCalls
+    toolCalls,
+    ...(usage ? { usage } : {})
   };
 }
 
@@ -345,7 +366,8 @@ function buildRequestBody(
     model: request.model,
     messages: request.messages,
     max_tokens: request.maxTokens,
-    stream
+    stream,
+    ...(stream ? { stream_options: { include_usage: true } } : {})
   };
   if (typeof request.temperature === 'number') {
     body.temperature = request.temperature;
@@ -438,7 +460,8 @@ export function createAirouterClient(deps: AirouterClientDeps = {}) {
           ok: true,
           status: response.status,
           latencyMs: nowMs() - started,
-          retryCount: attempt - 1
+          retryCount: attempt - 1,
+          ...(result.usage ? { usage: result.usage } : {})
         });
         return {
           ...result,
