@@ -784,17 +784,14 @@ function activityForRole(
 }
 
 function wantsLead(input: OrchestrationInput): boolean {
-  const prompt = (input.prompt ?? '').toLowerCase();
-  if (/\b(lead|melody|hook|solo|flute|sax|riff)\b/.test(prompt)) return true;
-  if (wantsFullProduction(input) && !/\b(no lead|no melody|without lead|without melody)\b/.test(prompt)) return true;
   const genre = normalizeGenre(input.genre);
   if (genre === 'lofi' || genre === 'ambient') return false;
   return input.tracks.some((t) => t.type === 'melody' || t.type === 'lead');
 }
 
+/** Structural signal only: a decision never reads free text, so a full production is one with a full track list. */
 function wantsFullProduction(input: OrchestrationInput): boolean {
-  const prompt = (input.prompt ?? '').toLowerCase();
-  return /\b(song|track|great|full|finished|complete|professional|polished|radio|suno|song-like|songlike|rich|lush|cinematic|emotional|anthem|anthemic|epic)\b/.test(prompt);
+  return input.tracks.length >= 6;
 }
 
 export function buildOrchestrationDecision(input: OrchestrationInput, seed: string): OrchestrationDecision {
@@ -1015,12 +1012,6 @@ export function parseOrchestrationDecision(value: unknown): OrchestrationDecisio
   };
 }
 
-export function lofiCoherentIds(role: keyof typeof LOFI_COHERENT): readonly string[] {
-  return LOFI_COHERENT[role];
-}
 
-export function clearRecentInstrumentMemory(): void {
-  recentInstrumentIds.length = 0;
-}
 
 export { SECTIONS as ORCHESTRATION_SECTIONS, TEXTURE_FAMILY_TRACK_TYPES, SUPPORT_TRACK_TYPES };
