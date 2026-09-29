@@ -813,12 +813,10 @@ function formatCopilotToolLabel(
 ): string {
   const trName = (id: string) => project?.tracks.find((t) => t.id === id)?.name ?? 'track';
   switch (tool.name) {
-    case 'generateMIDI': {
-      const sb = Number(tool.input.startBar ?? 1);
-      const lb = Number(tool.input.lengthBars ?? 1);
-      const end = sb + Math.max(1, lb) - 1;
-      return `${tool.name} on "${trName(String(tool.input.trackId ?? ''))}" (bars ${sb}–${end})`;
-    }
+    case 'generate_midi':
+      return `${tool.name}: ${Number(tool.input.bars ?? 0)} bars with Text2MIDI`;
+    case 'place_generated_midi':
+      return `${tool.name}: ${Array.isArray(tool.input.placements) ? tool.input.placements.length : 0} part(s)`;
     case 'createTrack':
       return `${tool.name}: "${String(tool.input.name ?? '')}" (${String(tool.input.type ?? '')})`;
     case 'setTempo':
@@ -889,8 +887,8 @@ function formatCopilotToolLabel(
         protect_scope: 'Protecting scope',
         clear_protection: 'Clearing protection',
         write_midi: 'Writing MIDI to',
-        generateMIDI: 'Generating MIDI for',
-        build_project_skeleton: 'Building first arrangement',
+        generate_midi: 'Generating MIDI with Text2MIDI',
+        place_generated_midi: 'Placing generated MIDI',
         undo_last_agent_op: 'Undoing last operation',
         redo_last_operation: 'Redoing operation',
         play_section: 'Playing section',
@@ -898,8 +896,6 @@ function formatCopilotToolLabel(
         stop_transport: 'Stopping playback',
         replaceClipNotes: 'Rewriting notes of',
         editClipNotes: 'Editing notes of',
-        regenerateRange: 'Regenerating',
-        regenerateTrackLayer: 'Regenerating layer of',
       };
       const v = verb[tool.name];
       return v ? `${v}${target ? ` ${target}` : ''}` : tool.name;
