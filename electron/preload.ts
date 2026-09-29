@@ -344,6 +344,10 @@ const bridge: ElectronBridge = {
   },
   webSearch: (query: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.webSearch, query) as Promise<WebSearchResponse>,
+  midiGen: {
+    generate: (req) => ipcRenderer.invoke(IPC_CHANNELS.midiGenGenerate, req),
+    status: () => ipcRenderer.invoke(IPC_CHANNELS.midiGenStatus)
+  },
   auth: {
     login: () => ipcRenderer.invoke(IPC_CHANNELS.authLogin) as Promise<void>,
     logout: () => ipcRenderer.invoke(IPC_CHANNELS.authLogout) as Promise<void>,
