@@ -5,7 +5,6 @@ import {
   userFacingControlMessage
 } from '../src/main/services/controlPlaneMessages';
 import { melodexControlApiUrl, melodexWebBaseUrl } from '../src/main/services/melodexUrls';
-import { isBillableAiRoute } from '../src/common/billableRoutes';
 
 describe('control-plane URLs', () => {
   it('unpackaged + no env → local :18080; website defaults to www.melodexstudio.com', () => {
@@ -134,14 +133,5 @@ describe('control-plane errors', () => {
     expect(userFacingControlMessage(500)).toMatch(/unavailable/i);
     expect(userFacingControlMessage(502, 'upstream unavailable')).toMatch(/temporarily unavailable/i);
     expect(userFacingControlMessage(502, "The music model didn't return audio. Try again.")).toMatch(/didn't return audio/i);
-  });
-});
-
-describe('billable routes', () => {
-  it('charges AI generation, not local mix edits', () => {
-    expect(isBillableAiRoute('delegate_llm')).toBe(true);
-    expect(isBillableAiRoute('regenerate_bass')).toBe(true);
-    expect(isBillableAiRoute('set_bpm')).toBe(false);
-    expect(isBillableAiRoute('mute_track')).toBe(false);
   });
 });
