@@ -37,11 +37,6 @@ const INSTRUMENT_NAME_MAP: Record<string, { trackType: TrackType; name: string }
   melody: { trackType: 'lead', name: 'Melody' },
 };
 
-/** Exact map lookup only — no substring matching (ids like tr-drums must not infer type). */
-export function exactSemanticTrackType(token: string): TrackType | undefined {
-  const key = token.toLowerCase().trim().replace(/[\s-]+/g, '_');
-  return INSTRUMENT_NAME_MAP[key]?.trackType;
-}
 
 export function humanizeLabel(value: string): string {
   return value
@@ -240,38 +235,3 @@ export function resolveTrackReferenceFromParameters(parameters: Record<string, u
   return { trackType: 'other' };
 }
 
-/** Flatten AI instrument objects into canonical trackType / trackName / instrumentHint fields. */
-export function normalizeInstrumentActionParameters(
-  parameters: Record<string, unknown>
-): Record<string, unknown> {
-  const resolved = resolveTrackReferenceFromParameters(parameters);
-  const normalized: Record<string, unknown> = { ...parameters };
-
-  if (resolved.trackType !== 'other') {
-    normalized.trackType = resolved.trackType;
-  }
-  if (resolved.displayName && typeof normalized.trackName !== 'string') {
-    normalized.trackName = resolved.displayName;
-  }
-  if (resolved.instrumentHint) {
-    normalized.instrumentHint = resolved.instrumentHint;
-  }
-
-  if (typeof parameters.instrument === 'object' && parameters.instrument !== null) {
-    const instrument = parameters.instrument as Record<string, unknown>;
-    if (typeof instrument.style === 'string' && typeof normalized.style !== 'string') {
-      normalized.style = instrument.style;
-    }
-    if (typeof instrument.sync === 'string' && typeof normalized.sync !== 'string') {
-      normalized.sync = instrument.sync;
-    }
-    if (typeof instrument.density === 'number' && typeof normalized.noteDensity !== 'number') {
-      normalized.noteDensity = instrument.density;
-    }
-    if (typeof instrument.voicing === 'string' && typeof normalized.voicing !== 'string') {
-      normalized.voicing = instrument.voicing;
-    }
-  }
-
-  return normalized;
-}
