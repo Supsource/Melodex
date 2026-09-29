@@ -11,17 +11,13 @@ import { useAppStore } from '../hooks/useAppStore';
 
 export type UsageOperationKind = 'midi_generation' | 'project_edit';
 
-/** Tools that write new musical material with the MIDI engine. */
-const MIDI_GENERATION_TOOLS = new Set([
-  'generateMIDI',
-  'build_project_skeleton',
-  'regenerateRange',
-  'regenerateTrackLayer'
-]);
+/** Tools that run the neural MIDI model. */
+const MIDI_GENERATION_TOOLS = new Set(['generate_midi']);
 
 /** Tools that change existing clips/notes/arrangement content. */
 const PROJECT_EDIT_TOOLS = new Set([
   'insertLibraryMidi',
+  'place_generated_midi',
   'replaceClipNotes',
   'editClipNotes',
   'transform_midi',
