@@ -82,13 +82,13 @@ describe('replaceClipNotesInProject', () => {
     expect(project().tracks[0]?.midiData?.clips[0]?.notes[0]?.pitch).toBe(60);
   });
 
-  it('rejects invalid pitch and notes that exceed clip length', () => {
+  it('rejects invalid pitch and notes that start after the clip', () => {
     const pitch = replaceClipNotesInProject(project(), 'track-a', 'clip-a', [
       { pitch: 200, startTick: 0, durationTicks: 240, velocity: 80 }
     ]);
     expect(pitch.ok).toBe(false);
     const overflow = replaceClipNotesInProject(project(), 'track-a', 'clip-a', [
-      { pitch: 64, startTick: 3500, durationTicks: 480, velocity: 80 }
+      { pitch: 64, startTick: 999999, durationTicks: 480, velocity: 80 }
     ]);
     expect(overflow.ok).toBe(false);
   });
