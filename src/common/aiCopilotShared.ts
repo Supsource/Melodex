@@ -454,40 +454,67 @@ export const DAW_TOOLS: DawToolDefinition[] = [
     }
   },
   {
-    name: 'generateMIDI',
+    name: 'generate_midi',
     description:
-      'Have the built-in MIDI engine compose the part for a track of this type, in the project key and tempo, and place its clips in the given bars (existing clips there are replaced). The engine does not read free text; the prompt is only a note. Returns note counts and ranges read back from the project, and fails leaving the project unchanged if nothing was produced.',
+      "Ask the Text2MIDI neural model to write a fresh phrase of MIDI from a caption. It does NOT change the project: it returns a candidate (id + parts, each with instrument, note count, range, bars) plus generation facts (requested vs actual bars, requested vs model tempo, warnings). Then call place_generated_midi. Text2MIDI reads ONLY text: it never sees existing notes and cannot continue, vary or replace them (those modes return an error; edit existing notes with transform_midi / write_midi). The caption is built from what you give here, verbatim, plus the project's key, tempo, time signature, length and existing track names. Describe every relevant thing in words (instruments and their roles, feel, harmony, how parts relate, where this sits in the piece); the model gets nothing else. When you want several parts that belong together, list them all in `parts` in ONE call so they are written as one musical idea. Pick a phrase length that suits the request (4, 8 or 16 bars are typical). Fails plainly if Text2MIDI is unavailable.",
     input_schema: {
       type: 'object',
       properties: {
-        trackId: { type: 'string' },
-        startBar: { type: 'number' },
-        lengthBars: { type: 'number' },
-        prompt: {
-          type: 'string',
-          description:
-            'Musical description, e.g. "jazzy ii-V-I in Dm, 8th note feel"'
-        }
+        prompt: { type: 'string', description: 'Your main description of the music, in natural language.' },
+        bars: { type: 'number', minimum: 1, maximum: 32, description: 'Phrase length in bars.' },
+        parts: {
+          type: 'array',
+          description: 'Instrument parts to write together, e.g. drums, bass, chords, melody.',
+          items: { type: 'object', properties: { name: { type: 'string' }, role: { type: 'string', description: 'What this part does in the piece.' } }, required: ['name'] }
+        },
+        style: { type: 'string' },
+        mood: { type: 'string' },
+        rhythm: { type: 'string', description: 'Rhythmic character in words.' },
+        harmony: { type: 'string', description: 'Harmonic character or chord movement in words.' },
+        section: { type: 'string', description: 'What this phrase is within the piece, e.g. "an 8 bar verse".' },
+        relationships: { type: 'string', description: 'How the parts relate to each other.' },
+        mode: { type: 'string', enum: ['create', 'continue', 'variation', 'replace'], description: 'Only "create" is supported by Text2MIDI; the others return a capability error.' },
+        targetTrackId: { type: 'string', description: 'Optional track this phrase is for.' },
+        startBar: { type: 'number', description: 'Optional bar where you intend to place it (default for place_generated_midi).' },
+        maxTokens: { type: 'number', description: 'Optional compute bound on generated tokens (default scales with bars).' },
+        seed: { type: 'number', description: 'Optional seed for a repeatable result.' }
       },
-      required: ['trackId', 'startBar', 'lengthBars', 'prompt']
+      required: ['prompt', 'bars']
     }
   },
   {
-    name: 'build_project_skeleton',
+    name: 'place_generated_midi',
     description:
-      'Create a complete first arrangement (tracks, sections and MIDI clips) in ONE step, using the real MIDI engine. Only valid on a project with zero tracks; it fails otherwise. Returns the tracks and note counts that were actually built.',
+      "Put parts of a generate_midi candidate into the project as real clips, on existing tracks (trackId) or new tracks (newTrack). Verifies by reading the notes back and fails leaving the project unchanged if nothing landed. Refuses to overwrite existing clips unless replaceExisting is true.",
     input_schema: {
       type: 'object',
       properties: {
-        intent: { type: 'string', description: 'The musical brief in plain words, e.g. "dark R&B beat, sparse drums, warm sub bass".' },
-        bpm: { type: 'number', minimum: 40, maximum: 240 },
-        key: { type: 'string', description: 'Tonic, e.g. "A".' },
-        scale: { type: 'string', description: 'e.g. "minor" or "major".' },
-        style: { type: 'string', enum: ['lofi', 'hiphop', 'cinematic', 'bollywood', 'edm', 'jazz', 'rock', 'ambient', 'world'], description: 'Closest engine style. R&B maps to hiphop or lofi.' },
-        mood: { type: 'string', enum: ['chill', 'focused', 'emotional', 'energetic'] },
-        bars: { type: 'number', minimum: 4, maximum: 128 }
+        candidateId: { type: 'string' },
+        placements: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              part: { type: 'number', description: 'Part index from the generate_midi result.' },
+              trackId: { type: 'string' },
+              newTrack: {
+                type: 'object',
+                properties: {
+                  name: { type: 'string' },
+                  type: { type: 'string', description: 'Track type, e.g. drums, bass, piano, guitar, pad, lead.' },
+                  instrument: { type: 'string', description: 'Optional GM instrument name.' }
+                },
+                required: ['name', 'type']
+              },
+              startBar: { type: 'number', description: 'Bar (1-based) where the phrase begins. Defaults to the generate_midi startBar, else 1.' },
+              lengthBars: { type: 'number', description: 'Optional: keep only the first N bars of the phrase.' }
+            },
+            required: ['part']
+          }
+        },
+        replaceExisting: { type: 'boolean' }
       },
-      required: ['intent']
+      required: ['candidateId', 'placements']
     }
   },
   {
@@ -772,35 +799,6 @@ export const DAW_TOOLS: DawToolDefinition[] = [
     }
   },
   {
-    name: 'regenerateRange',
-    description: 'Regenerate MIDI for specific tracks/sections using the AI engine (bounded, does not touch other content)',
-    input_schema: {
-      type: 'object',
-      properties: {
-        trackIds: { type: 'array', items: { type: 'string' }, description: 'Tracks to regenerate' },
-        sectionIds: { type: 'array', items: { type: 'string' }, description: 'Sections to regenerate' },
-        prompt: { type: 'string', description: 'Musical intent for the regeneration' }
-      }
-    }
-  },
-  {
-    name: 'regenerateTrackLayer',
-    description:
-      'Regenerate a single musical layer (lead/bass/drums/chords/pads) while preserving other tracks.',
-    input_schema: {
-      type: 'object',
-      properties: {
-        layer: {
-          type: 'string',
-          enum: ['lead', 'melody', 'bass', 'drums', 'chords', 'pads'],
-          description: 'Which layer to regenerate'
-        },
-        prompt: { type: 'string', description: 'Optional musical intent for this layer' }
-      },
-      required: ['layer']
-    }
-  },
-  {
     name: 'mix.analyze',
     description:
       'Analyze the current mix for masking (kick vs bass), missing insert FX, and gain staging. Does not change the project.',
@@ -877,4 +875,5 @@ All project changes you make during a turn are made in one working session and b
 - The CURRENT PROJECT STATE in each request is authoritative over older tool results.
 - Attached musical objects, when present, are explicit user selections; use their exact ids.
 - Keep tool inputs concrete (exact ids, bar ranges, BPM).
+- New musical material comes from the Text2MIDI model (generate_midi, then place_generated_midi). It is conditioned on your caption text only. write_midi and transform_midi apply exactly the notes or operations you specify.
 `.trim();
