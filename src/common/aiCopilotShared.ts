@@ -76,6 +76,14 @@ export function buildProjectSnapshot(
     ? `\n\nRECENT AI OPERATION (the last committed change):\n${recentOperation}`
     : '';
 
+  const protectionsRaw = meta.copilotProtections;
+  const protectionLines = Array.isArray(protectionsRaw)
+    ? (protectionsRaw as unknown[]).filter((entry): entry is string => typeof entry === 'string')
+    : [];
+  const protectionBlock = protectionLines.length > 0
+    ? `\n\nPROTECTED SCOPES (enforced by the runtime; tool calls that change them are refused):\n${protectionLines.map((line) => `  ${line}`).join('\n')}`
+    : '';
+
   return `
 CURRENT PROJECT STATE:
 - Title: ${project.name}
@@ -92,7 +100,7 @@ ${project.tracks
     (t) =>
       `  [${t.id}] "${t.name}" (${t.type}) — ${clipCountForTrack(t)} clips, vol=${t.volume}, pan=${t.pan.toFixed(2)}, ${t.muted ? 'MUTED' : 'active'}${t.solo ? ' SOLO' : ''}, instrument: ${t.instrumentId ?? 'default'}`
   )
-  .join('\n')}${recentMessagesBlock}${recentOperationBlock}
+  .join('\n')}${recentMessagesBlock}${recentOperationBlock}${protectionBlock}
 `.trim();
 }
 
@@ -110,13 +118,13 @@ export const DAW_TOOLS: DawToolDefinition[] = [
   {
     name: 'inspect_project',
     description:
-      'Read the full current project snapshot (bpm, key, sections with ids and bar ranges, tracks with ids/types/clip counts, playhead, selection). Returns fresh values after tools have run.',
+      'Read the current project: bpm, key, sections (ids, bar ranges), tracks (ids, types, clip counts), playhead, selection. Values are fresh after tool runs.',
     input_schema: { type: 'object', properties: {} }
   },
   {
     name: 'inspect_track',
     description:
-      'Return a detailed summary of one track: clips (id, start bar, length, section), note count, pitch range, average velocity, and which sections it plays in. Pass either the exact trackId or a trackQuery (a track name or description) that is resolved against the project.',
+      'Summarize one track: clips (id, start bar, length, section), note count, pitch range, average velocity, sections it plays in. Pass trackId or a trackQuery (name or description) resolved against the project.',
     input_schema: {
       type: 'object',
       properties: {
@@ -128,7 +136,7 @@ export const DAW_TOOLS: DawToolDefinition[] = [
   {
     name: 'inspect_section',
     description:
-      'Return which tracks are active in a section and how many notes each has. Pass either the exact sectionId or a sectionQuery (a section type or id; ambiguous matches return candidates) resolved against the arrangement.',
+      'Which tracks are active in a section, with note counts. Pass sectionId or a sectionQuery (type or id; ambiguous matches return candidates).',
     input_schema: {
       type: 'object',
       properties: {
@@ -140,13 +148,13 @@ export const DAW_TOOLS: DawToolDefinition[] = [
   {
     name: 'inspect_selection',
     description:
-      'Return the current UI selection: selected track id, selected clip ids, focused section id, playhead bar, and loop region if any.',
+      'The current UI selection: track, clips, focused section, playhead bar, loop region.',
     input_schema: { type: 'object', properties: {} }
   },
   {
     name: 'inspect_recent_change',
     description:
-      'Return the last committed AI operation: its prompt, affected track ids/names, affected section ids/types, and action types.',
+      'The last committed AI operation: its prompt, affected tracks and sections, action types.',
     input_schema: { type: 'object', properties: {} }
   },
   // -------------------------------------------------------------------------
@@ -156,7 +164,7 @@ export const DAW_TOOLS: DawToolDefinition[] = [
   {
     name: 'analyze_track_repetition',
     description:
-      'Compute repetition metrics for a track (or a track within one section): distinct pitches, bar-loop uniqueness (0..1, lower = same bar pattern repeats), overall onset uniqueness (0..1, lower = many duplicate notes). Returns repeated and unique patterns, so pitch variation and rhythm variation can be judged separately.',
+      'Repetition metrics for a track (optionally one section): distinct pitches, bar-loop uniqueness (0..1, lower = the bar pattern repeats), onset uniqueness (0..1, lower = more duplicate notes), and the repeated and unique patterns.',
     input_schema: {
       type: 'object',
       properties: {
@@ -169,7 +177,7 @@ export const DAW_TOOLS: DawToolDefinition[] = [
   {
     name: 'analyze_note_density',
     description:
-      'Notes-per-bar for a track over the whole project or one section. Returns min/max/average and per-bar counts.',
+      'Notes per bar for a track over the project or one section: min, max, average, per-bar counts.',
     input_schema: {
       type: 'object',
       properties: {
@@ -182,7 +190,7 @@ export const DAW_TOOLS: DawToolDefinition[] = [
   {
     name: 'analyze_rhythm',
     description:
-      'Onset pattern for a track. Returns a 16-step-per-bar hit map so you can see which beats are used and where syncopation lives.',
+      'Onset pattern of a track as a 16-step-per-bar hit map: which beats are used and where syncopation sits.',
     input_schema: {
       type: 'object',
       properties: {
@@ -195,7 +203,7 @@ export const DAW_TOOLS: DawToolDefinition[] = [
   {
     name: 'analyze_harmony',
     description:
-      'Return the lowest-pitch-per-bar (bass line) and the most-common-pitch-class-per-bar across chord/piano/pad tracks. This is a real, if simple, harmonic outline. Use it to check whether a change would fit the existing progression.',
+      'Lowest pitch per bar (bass line) and most common pitch class per bar across chord/piano/pad tracks: a simple harmonic outline.',
     input_schema: {
       type: 'object',
       properties: {
@@ -206,7 +214,7 @@ export const DAW_TOOLS: DawToolDefinition[] = [
   {
     name: 'compare_sections',
     description:
-      'Compare two sections across track presence, note counts, and density. Returns what is different (which tracks are active only in one, which have more/less notes).',
+      'Compare two sections: track presence, note counts, density, and what differs.',
     input_schema: {
       type: 'object',
       properties: {
@@ -223,7 +231,7 @@ export const DAW_TOOLS: DawToolDefinition[] = [
   {
     name: 'inspect_midi',
     description:
-      'Return the actual notes of a track as bar-by-bar text: pitch name (or GM drum name), beat position within the bar, length in beats, velocity. Scope with clipId, a section, or a bar range; with none it returns the whole track (capped).',
+      'Actual notes of a track as bar-by-bar text: pitch (or GM drum name), beat, length in beats, velocity. Scope by clipId, section or bar range; unscoped returns the whole track (capped).',
     input_schema: {
       type: 'object',
       properties: {
@@ -240,7 +248,7 @@ export const DAW_TOOLS: DawToolDefinition[] = [
   {
     name: 'transform_midi',
     description:
-      'Apply note-level operations to a track over a bar range, with preservation enforced. Operations run in order on the selected notes: transpose{semitones}; set_pitches{pitches[]} (assigned to the selected notes in time order, cycling); nudge{ticks}; scale_duration{factor}; velocity{mode:add|scale|set,value}; remove; add{notes[{bar,beat,pitch,durationBeats,velocity?}]}. select narrows notes by pitchMin/pitchMax/onBeats/everyNth. preserve lists properties that must be identical before and after within the range (rhythm, pitch, velocity, note_count) or outside it (outside_target); if any is violated, or nothing changed, the tool fails and applies nothing.',
+      'Apply note-level operations to a track over a bar range with preservation enforced. Operations run in order on the selected notes: transpose{semitones}; set_pitches{pitches[]} (assigned in time order, cycling); nudge{ticks}; quantize{gridTicks,strength?0-1}; swing{ticks} (delays off-beat eighths); scale_duration{factor}; set_durations{beats[]} (cycling); velocity{mode:add|scale|set,value}; remove; add{notes[{bar,beat,pitch,durationBeats,velocity?}]}. select narrows by pitchMin/pitchMax/onBeats/everyNth; clipIds limits it to those clips. preserve lists properties that must be identical before and after within the range (rhythm, pitch, velocity, note_count) or outside it (outside_target). If a constraint is violated or nothing changed, the tool fails and applies nothing. Returns compact before/after facts and constraint status, not the notes (use inspect_midi to read them).',
     input_schema: {
       type: 'object',
       properties: {
@@ -250,6 +258,7 @@ export const DAW_TOOLS: DawToolDefinition[] = [
         sectionQuery: { type: 'string' },
         startBar: { type: 'number', description: '1-based, inclusive' },
         endBar: { type: 'number', description: '1-based, inclusive' },
+        clipIds: { type: 'array', items: { type: 'string' }, description: 'limit to notes in these clips (e.g. the selected clips)' },
         select: {
           type: 'object',
           properties: {
@@ -272,15 +281,70 @@ export const DAW_TOOLS: DawToolDefinition[] = [
     }
   },
   {
+    name: 'write_midi',
+    description:
+      'Write composed notes into a NEW MIDI clip on a track. The clip covers startBar for lengthBars; each note is placed by absolute bar and beat (1-based, fractions allowed). Fails and changes nothing if the range overlaps an existing clip (use transform_midi to edit). Returns compact facts read back from the project (note count, ranges), not the notes. Drum tracks use General MIDI drum pitches.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        trackId: { type: 'string' },
+        trackQuery: { type: 'string' },
+        startBar: { type: 'number', description: '1-based first bar of the clip' },
+        lengthBars: { type: 'number', description: 'clip length in bars' },
+        notes: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              bar: { type: 'number', description: 'absolute 1-based bar' },
+              beat: { type: 'number', description: '1-based beat within the bar' },
+              pitch: { type: 'number', description: 'MIDI 0-127' },
+              durationBeats: { type: 'number' },
+              velocity: { type: 'number', description: '1-127' }
+            },
+            required: ['bar', 'beat', 'pitch', 'durationBeats']
+          }
+        }
+      },
+      required: ['startBar', 'lengthBars', 'notes']
+    }
+  },
+  {
+    name: 'protect_scope',
+    description:
+      'Ask the runtime to keep a scope untouched from now on: a track, a bar range, or a track within a bar range. Every later tool call that would change notes, clips or (for a whole-track scope) instrument and mix settings inside it is refused and rolled back with an error. Protections last for the session and are listed in the project state. Undo, redo and revert are not blocked.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        trackId: { type: 'string' },
+        trackQuery: { type: 'string' },
+        startBar: { type: 'number', description: '1-based, inclusive' },
+        endBar: { type: 'number', description: '1-based, inclusive' },
+        note: { type: 'string', description: 'short reason, shown in the project state' }
+      }
+    }
+  },
+  {
+    name: 'clear_protection',
+    description: 'Remove one protection by id, or all protections when no id is given.',
+    input_schema: { type: 'object', properties: { id: { type: 'string' } } }
+  },
+  {
+    name: 'revert_previous_operation',
+    description:
+      'Set the working project back to the state it had before the most recent committed operation (the entry undo_last_agent_op would revert), so you can rework that operation. This is a working change: history is not touched, nothing is committed until the turn ends, and you can keep editing afterwards (the turn then becomes one undoable step). To restore that state exactly and stop, use undo_last_agent_op instead. Returns what the revert changes.',
+    input_schema: { type: 'object', properties: {} }
+  },
+  {
     name: 'revert_working_changes',
     description:
-      'Restore the project to how it was at the start of this turn, discarding every change made so far this turn. Nothing is recorded in the user-visible history.',
+      'Restore the project to its state at the start of this turn, discarding only the changes made during this turn (it does not revert earlier committed operations). Not recorded in the visible history.',
     input_schema: { type: 'object', properties: {} }
   },
   {
     name: 'analyze_pitch_motion',
     description:
-      'Melodic movement of a track computed from its real notes: pitch range, distinct pitches, repeated notes vs steps vs skips vs leaps, direction changes, and mean pitch per bar. Optional section or bar-range scope.',
+      'Melodic movement of a track: pitch range, distinct pitches, repeats vs steps vs skips vs leaps, direction changes, mean pitch per bar. Optional section or bar-range scope.',
     input_schema: {
       type: 'object',
       properties: {
@@ -293,7 +357,7 @@ export const DAW_TOOLS: DawToolDefinition[] = [
   {
     name: 'analyze_range_velocity',
     description:
-      'Pitch range, note-length range and velocity statistics (min, max, mean, standard deviation, mean by bar) for a track. Optional section or bar-range scope.',
+      'Pitch range, note-length range and velocity statistics (min, max, mean, deviation, mean by bar) for a track. Optional section or bar-range scope.',
     input_schema: {
       type: 'object',
       properties: {
@@ -306,13 +370,13 @@ export const DAW_TOOLS: DawToolDefinition[] = [
   {
     name: 'analyze_section_energy',
     description:
-      'For every arrangement section: total notes, notes per bar, mean velocity and which tracks are active, across all tracks.',
+      'Per arrangement section, across all tracks: total notes, notes per bar, mean velocity, active tracks.',
     input_schema: { type: 'object', properties: {} }
   },
   {
     name: 'compare_tracks',
     description:
-      'Compare two tracks over the whole project or a section/bar range: note counts, pitch registers, distinct pitches and how many 16th-note slots they share.',
+      'Compare two tracks over the project, a section or a bar range: note counts, pitch registers, distinct pitches, shared 16th-note slots.',
     input_schema: {
       type: 'object',
       properties: {
@@ -326,7 +390,7 @@ export const DAW_TOOLS: DawToolDefinition[] = [
   {
     name: 'inspect_library_midi',
     description:
-      'Return the metadata and the actual notes (bar/beat listing) of a MIDI library clip by clipId, before deciding whether to insert it.',
+      'Metadata and actual notes (bar/beat listing) of a MIDI library clip by clipId, to judge it before inserting.',
     input_schema: {
       type: 'object',
       properties: { clipId: { type: 'string' } },
@@ -336,23 +400,25 @@ export const DAW_TOOLS: DawToolDefinition[] = [
   {
     name: 'inspect_working_diff',
     description:
-      'Return the verified difference between the project as it was when this user request started and the project now: per track, which bars changed, notes removed/added, whether rhythm or pitches were preserved, plus instrument/mix/section/tempo/key changes.',
+      'Verified difference between the project at the start of this request and now: per track, bars changed, notes added/removed, whether rhythm or pitches were preserved, plus instrument, mix, section, tempo and key changes.',
     input_schema: { type: 'object', properties: {} }
   },
   {
     name: 'undo_last_agent_op',
     description:
-      'Undo the most recent committed operation on the real project history stack. Returns whether anything was undone.',
+      'Undo the most recent committed operation on the real history stack: exact restore of the previous state, and redo becomes available. Reports whether anything was undone.',
     input_schema: { type: 'object', properties: {} }
   },
   {
     name: 'redo_last_operation',
-    description: 'Redo the most recently undone operation on the real project history stack. Returns whether anything was redone.',
+    description:
+      'Redo the most recently undone operation on the real history stack. Reports whether anything was redone.',
     input_schema: { type: 'object', properties: {} }
   },
   {
     name: 'play_section',
-    description: 'Loop-play one arrangement section from its first bar. Identify it by sectionId or a natural-language sectionQuery resolved against the real arrangement.',
+    description:
+      'Loop-play one arrangement section from its first bar. Pass sectionId or a sectionQuery.',
     input_schema: {
       type: 'object',
       properties: { sectionId: { type: 'string' }, sectionQuery: { type: 'string' } }
@@ -390,7 +456,7 @@ export const DAW_TOOLS: DawToolDefinition[] = [
   {
     name: 'generateMIDI',
     description:
-      'Generate MIDI notes for a section of a track based on a musical description',
+      'Have the built-in MIDI engine compose the part for a track of this type, in the project key and tempo, and place its clips in the given bars (existing clips there are replaced). The engine does not read free text; the prompt is only a note. Returns note counts and ranges read back from the project, and fails leaving the project unchanged if nothing was produced.',
     input_schema: {
       type: 'object',
       properties: {
