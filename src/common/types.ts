@@ -45,8 +45,6 @@ export const IPC_CHANNELS = {
   projectThumbnailDataUrl: 'project:thumbnail-data-url',
   projectCheckAutosaveRecovery: 'project:check-autosave-recovery',
   projectRestoreAutosave: 'project:restore-autosave',
-  aiInterpretPrompt: 'ai:interpret-prompt',
-  aiPlanMusicalEdit: 'ai:plan-musical-edit',
   aiCopilotRound: 'ai:copilot-round',
   aiCopilotStream: 'ai:copilot-stream',
   menuAction: 'menu:action',
@@ -782,6 +780,22 @@ export interface AiProviderStatus {
   anthropic: boolean;
 }
 
+/**
+ * How the LLM chose to reply. The AI is the reasoning layer — it decides
+ * whether the user's message warrants a real project mutation, a conversational
+ * answer, a clarifying question, or a polite decline. The deterministic layer
+ * NEVER upgrades a non-plan response into a mutation.
+ *
+ * - `'plan'`      → the model wants to change the project; `actions` describe how.
+ * - `'response'`  → conversational reply; no mutation, no history entry.
+ * - `'clarification'` → the model needs more info from the user; no mutation.
+ * - `'unsupported'` → out-of-scope request (booking, admin, etc.); no mutation.
+ *
+ * When absent, callers treat non-empty `actions` as `'plan'` and empty
+ * `actions` as `'clarification'` for backwards compatibility.
+ */
+export type AIResponseType = 'plan' | 'response' | 'clarification' | 'unsupported';
+
 export interface AIResponse {
   actions: MusicAction[];
   affectedBars: number[];
@@ -793,6 +807,8 @@ export interface AIResponse {
   warnings?: string[];
   /** Human-readable recap of the validated musicPlan (shown in chat). */
   thinkingSummary?: string;
+  /** See `AIResponseType`. Optional for backwards compatibility. */
+  responseType?: AIResponseType;
 }
 
 export interface AudioPlaybackState {
@@ -1165,7 +1181,6 @@ export interface DesktopBridge {
     restoreAutosave: (projectPath: string) => Promise<IpcResult<MusicProject | null>>;
   };
   ai: {
-    interpretPrompt: (prompt: string, project?: MusicProject) => Promise<IpcResult<AIResponse | null>>;
     copilotRound: (
       project: MusicProject,
       messages: CopilotApiMessage[]
@@ -1187,25 +1202,7 @@ export interface DesktopBridge {
     ) => Promise<IpcResult<GenerateInstrumentResult | null>>;
     onGenerateInstrumentProgress: (listener: (event: InstrumentGenerationProgress) => void) => () => void;
     getProviderStatus: () => Promise<AiProviderStatus>;
-    planMusicalEdit: (input: {
-      prompt: string;
-      project: MusicProject;
-      provider: AiPlannerProvider;
-      model?: string;
-      selectedTrackIds?: string[];
-      selectedClipIds?: string[];
-      explicitClips?: import('./musicalContext').ExplicitClipContext[];
-      focusedSectionId?: string | null;
-      playbackLoop?: { startBar: number; endBar: number } | null;
-      playheadBar?: number;
-    }) => Promise<IpcResult<{
-      explanation: string;
-      intent: string;
-      scope: Record<string, unknown>;
-      constraints: unknown[];
-      changes: unknown[];
-      rawPlannerJson?: unknown;
-    } | null>>;
+    // planMusicalEdit bridge removed in the agent-first migration.
   };
   preferences: {
     get: () => Promise<UserPreferences>;
@@ -1281,9 +1278,10 @@ export interface DesktopBridge {
   controlPlane: {
     beginGeneration: (input: {
       prompt: string;
-      trackTypes?: string[];
       provider?: string;
       generationMode?: string;
+      /** Operation that actually ran, derived from executed tools. The server never parses prompts when this is set. */
+      operation?: 'midi_generation' | 'song_generation' | 'content_generation' | 'project_edit';
       idempotencyKey: string;
     }) => Promise<ControlPlaneResult<GenerationJobStart>>;
     completeGeneration: (id: string) => Promise<ControlPlaneResult<GenerationJobStart>>;
