@@ -4,8 +4,12 @@
  */
 import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync } from 'node:fs';
+import http from 'node:http';
+import { BrowserWindow } from 'electron';
+import { IPC_CHANNELS } from '../../common/types';
 import { join, resolve } from 'node:path';
-import type { SidecarRequest, SidecarResponse } from '../../services/midiGeneration/types';
+import { postGenerate } from '../../services/midiGeneration/httpTransport';
+import type { MidiGenProgressEvent, SidecarRequest, SidecarResponse } from '../../services/midiGeneration/types';
 
 const START_TIMEOUT_MS = 10 * 60_000; // first run downloads weights
 const GENERATE_TIMEOUT_MS = 15 * 60_000; // CPU generation can be slow
@@ -114,23 +118,51 @@ export async function warmText2Midi(): Promise<Text2MidiStatus> {
   return status;
 }
 
+function broadcast(event: MidiGenProgressEvent): void {
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.isDestroyed()) win.webContents.send(IPC_CHANNELS.midiGenProgress, event);
+  }
+}
+
+/** Reads the sidecar's real token counter. Resolves null if it cannot be read right now. */
+function readProgress(port: number): Promise<{ active: boolean; done: number; total: number } | null> {
+  return new Promise((resolve) => {
+    const req = http.get({ host: '127.0.0.1', port, path: '/progress', timeout: 2000 }, (res) => {
+      const chunks: Buffer[] = [];
+      res.on('data', (c: Buffer) => chunks.push(c));
+      res.on('end', () => {
+        try {
+          resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+        } catch {
+          resolve(null);
+        }
+      });
+    });
+    req.on('timeout', () => req.destroy());
+    req.on('error', () => resolve(null));
+  });
+}
+
 export async function generateWithSidecar(req: SidecarRequest): Promise<SidecarResponse> {
   let ep: { port: number; device: string };
+  if (!endpoint) broadcast({ phase: 'starting' });
   try {
     ep = await start();
   } catch (err) {
+    broadcast({ phase: 'failed', error: (err as Error).message });
     return { ok: false, error: (err as Error).message };
   }
-  try {
-    const res = await fetch(`http://127.0.0.1:${ep.port}/generate`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(req),
-      signal: AbortSignal.timeout(GENERATE_TIMEOUT_MS)
+  const timer = setInterval(() => {
+    void readProgress(ep.port).then((p) => {
+      if (p?.active) broadcast({ phase: 'running', done: p.done, total: p.total });
     });
-    return (await res.json()) as SidecarResponse;
-  } catch (err) {
-    return { ok: false, error: `Text2MIDI request failed: ${(err as Error).message}` };
+  }, 500);
+  try {
+    const res = await postGenerate(ep.port, req, GENERATE_TIMEOUT_MS);
+    broadcast(res.ok ? { phase: 'done' } : { phase: 'failed', error: res.error });
+    return res;
+  } finally {
+    clearInterval(timer);
   }
 }
 
