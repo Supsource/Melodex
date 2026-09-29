@@ -37,7 +37,7 @@ describe('transform_midi: enforced preservation', () => {
       { trackId: bass.id, startBar: 5, endBar: 12, operations: [{ op: 'set_pitches', pitches: [33, 33, 36, 40] }], preserve: ['rhythm', 'note_count', 'outside_target'] },
       h.ctx
     );
-    expect(out).toMatch(/Preserved and verified/);
+    expect(out).toMatch(/constraints: rhythm preserved/);
     const d = computeVerifiedDiff(before, h.get()).tracks.find((t) => t.trackId === bass.id)!;
     expect(d.rhythmPreserved).toBe(true);
     expect(d.changedBarRanges[0]![0]).toBeGreaterThanOrEqual(5);
@@ -71,5 +71,53 @@ describe('transform_midi: enforced preservation', () => {
     await executeDawTool('transform_midi', { trackId: bass.id, operations: [{ op: 'transpose', semitones: 7 }] }, h2.ctx);
     await executeDawTool('revert_working_changes', {}, h2.ctx);
     expect(h2.get()).toBe(base);
+  });
+
+  it('returns compact measured facts, not note dumps', async () => {
+    const h = await beat();
+    const bass = h.get().tracks.find((t) => t.type === 'bass')!;
+    const out = await executeDawTool(
+      'transform_midi',
+      { trackId: bass.id, startBar: 5, endBar: 8, operations: [{ op: 'transpose', semitones: 12 }], preserve: ['rhythm'] },
+      h.ctx
+    );
+    expect(out).toMatch(/notes: \d+ → \d+/);
+    expect(out).toMatch(/pitch range: \d+(–\d+)? → \d+(–\d+)?/);
+    expect(out).toMatch(/constraints: rhythm preserved; pitch changed/);
+    expect(out).not.toMatch(/Bar \d+:/);
+    expect(out.length).toBeLessThan(700);
+  });
+
+  it('quantize changes rhythm while preserving pitch; set_durations changes length only', async () => {
+    const h = await beat();
+    const bass = h.get().tracks.find((t) => t.type === 'bass')!;
+    const q = await executeDawTool(
+      'transform_midi',
+      { trackId: bass.id, startBar: 5, endBar: 12, operations: [{ op: 'quantize', gridTicks: 960, strength: 1 }], preserve: ['pitch', 'note_count'] },
+      h.ctx
+    ).catch((e) => String(e.message));
+    // Either it changed rhythm with pitches identical, or every note already sat on the grid (honest refusal).
+    expect(q).toMatch(/constraints: rhythm changed; pitch preserved|Nothing applied/);
+    const d = await executeDawTool(
+      'transform_midi',
+      { trackId: bass.id, startBar: 5, endBar: 12, operations: [{ op: 'set_durations', beats: [0.25] }], preserve: ['pitch', 'note_count'] },
+      h.ctx
+    ).catch((e) => String(e.message));
+    expect(d).toMatch(/duration \(beats\): .* → 0\.25|Nothing applied/);
+  });
+
+  it('clipIds limits the selection to the given clips', async () => {
+    const h = await beat();
+    const bass = h.get().tracks.find((t) => t.type === 'bass')!;
+    const clip = (bass.midiData?.clips ?? bass.clips)!.find((c) => (c.notes?.length ?? 0) > 0)!;
+    const out = await executeDawTool(
+      'transform_midi',
+      { trackId: bass.id, clipIds: [clip.id], operations: [{ op: 'transpose', semitones: 12 }], preserve: ['rhythm'] },
+      h.ctx
+    );
+    expect(out).toMatch(new RegExp(`Transformed ${clip.notes.length} note\\(s\\)`));
+    await expect(
+      executeDawTool('transform_midi', { trackId: bass.id, clipIds: ['nope'], operations: [{ op: 'transpose', semitones: 1 }] }, h.ctx)
+    ).rejects.toBeInstanceOf(ToolFailure);
   });
 });
