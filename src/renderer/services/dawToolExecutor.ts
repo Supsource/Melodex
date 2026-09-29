@@ -1,11 +1,13 @@
-import type { AddTrackRequest, ArrangementSection, Clip, CopilotApiMessage, JsonValue, MusicProject, Track, TrackEffectsConfig, TrackMidiData, TrackType } from '@common/types';
+import type { AddTrackRequest, ArrangementSection, Clip, CopilotApiMessage, JsonValue, MidiNoteEvent, MusicProject, Track, TrackEffectsConfig, TrackMidiData, TrackType } from '@common/types';
 import type { MusicStyle } from '@common/types';
 import { applyTrackInstrumentSelection, defaultInstrumentForTrackType, instrumentIdFromName, isAudioInstrumentId } from '@common/audio';
 import { getDesktopApi, hasElectronBridge } from '@/lib/ipc';
+import { describeProtection, protectionViolations, type Protection } from '../../services/protections';
 import { generateSongStructure } from '../../services/midiGenerator';
 import {
   analyzePitchMotion,
   formatCompareTracks,
+  describeNoteStats,
   formatMidiListing,
   formatPitchMotion,
   formatRangeAndVelocity,
@@ -36,7 +38,7 @@ import { getMasterReference } from '../audio/masterReferences';
 import { insertLibraryMidiClip } from '@common/libraryMidiInsert';
 import { searchLibraryCatalog } from '../../audio/instruments/instrumentBrowser';
 import { buildProjectSnapshot } from '@common/aiCopilotShared';
-import { getTrackClips } from '@common/tracks';
+import { getTrackClips, setTrackClips } from '@common/tracks';
 import { resolveClipNotes } from '@common/patterns';
 import { getClipStartBar } from '@common/project';
 import {
@@ -81,6 +83,11 @@ export interface DawToolContext {
   redoLastOperation?: () => Promise<boolean>;
   /** The project as it was when the current user request started. */
   getTurnBaseline?: () => MusicProject | null;
+  /** Scopes the agent asked the runtime to keep untouched (session-level). */
+  getProtections?: () => Protection[];
+  setProtections?: (next: Protection[]) => void;
+  /** The most recent committed history entry and the project as it was before that entry. */
+  getLastCommittedEntry?: () => { label: string; before: MusicProject; after: MusicProject } | null;
   /** startBar inclusive, endBar exclusive (1-based bars). */
   playSection?: (startBar: number, endBar: number) => Promise<void>;
   startTransport?: () => Promise<void>;
@@ -214,46 +221,68 @@ async function execGenerateMIDI(
   if (!project) throw new ToolFailure('No project loaded.');
   const track = project.tracks.find((t) => t.id === input.trackId);
   if (!track) throw new ToolFailure(`Unknown trackId ${input.trackId}`);
+  const startBar = Math.max(1, Math.round(input.startBar));
+  const endBar = startBar + Math.max(1, Math.round(input.lengthBars)) - 1;
 
+  // The engine composes a fresh arrangement in the project's style, key and tempo. This tool takes the part
+  // the engine wrote for this track's type and places its clips in the requested bars.
+  const composed = generateSongStructure(project, styleFromProject(project), moodFromProject(project), { seed: Date.now() });
+  const sameType = composed.tracks.filter((t) => t.type === track.type);
+  const sameRole = composed.tracks.filter((t) => t.role && t.role === track.role);
+  const donors = (sameType.length ? sameType : sameRole).filter((t) => getTrackClips(t).some((c) => (c.notes?.length ?? 0) > 0 || c.patternRef));
+  const donor = donors[0];
+  if (!donor) {
+    throw new ToolFailure(
+      `The MIDI engine wrote no part for a "${track.type}" track (it wrote: ${composed.tracks.map((t) => t.type).join(', ') || 'nothing'}). The project was left as it was. Compose the notes yourself with write_midi.`
+    );
+  }
+  const taken = getTrackClips(donor)
+    .filter((c) => c.startBar >= startBar && c.startBar <= endBar)
+    .map((c) => {
+      const { patternRef: _ref, ...rest } = c;
+      return {
+        ...rest,
+        id: crypto.randomUUID(),
+        trackId: track.id,
+        notes: resolveClipNotes(c, composed),
+        updatedAt: new Date().toISOString()
+      } as Clip;
+    })
+    .filter((c) => c.notes.length > 0);
+  if (taken.length === 0) {
+    throw new ToolFailure(
+      `The MIDI engine's "${donor.type}" part has no clips starting in bars ${startBar}–${endBar}. The project was left as it was. Pick other bars, or compose the notes yourself with write_midi.`
+    );
+  }
+  const replaced = getTrackClips(track).filter((c) => c.startBar <= endBar && c.startBar + c.lengthBars > startBar);
   await ctx.updateProject(
     (p) => ({
       ...p,
-      tracks: p.tracks.map((tr) => {
-        if (tr.id !== input.trackId) return tr;
-        const base = tr.midiData ?? { clips: [] };
-        const nextMidi: TrackMidiData = { ...base };
-        if (tr.type === 'lead' || tr.type === 'pluck' || tr.type === 'synth_lead') {
-          nextMidi.melodyIdea = `${input.prompt} (bars ${input.startBar}-${input.startBar + input.lengthBars})`;
-        }
-        if (tr.type === 'piano' || tr.type === 'guitar' || tr.type === 'electric_guitar') {
-          nextMidi.chordStyle = input.prompt;
-        }
-        if (tr.type === 'bass' || tr.type === 'sub_bass') {
-          nextMidi.bassStyle = input.prompt;
-        }
-        if (tr.type === 'drums') {
-          nextMidi.drumPattern = { description: input.prompt } as JsonValue;
-        }
-        return { ...tr, midiData: nextMidi };
+      tracks: p.tracks.map((t) => {
+        if (t.id !== track.id) return t;
+        const keep = getTrackClips(t).filter((c) => !replaced.some((r) => r.id === c.id));
+        return setTrackClips(t, [...keep, ...taken].sort((x, y) => x.startBar - y.startBar));
       }),
       updatedAt: new Date().toISOString()
     }),
-    { historyLabel: 'AI MIDI prompt', skipHistory: true, statusLine: 'Generating MIDI…' }
+    { historyLabel: `Generate MIDI: ${track.name}`, statusLine: `Generated MIDI for ${track.name}.` }
   );
 
-  const fresh = ctx.getProject();
-  if (!fresh) throw new ToolFailure('Lost project state.');
-  const styled = generateSongStructure(fresh, styleFromProject(fresh), moodFromProject(fresh), {
-    targetTrackIds: [input.trackId],
-    userPrompt: `${input.prompt} | bars ${input.startBar}-${input.startBar + input.lengthBars}`
-  });
-
-  await ctx.updateProject(() => styled, {
-    historyLabel: `Generate MIDI: ${track.name}`,
-    statusLine: `Generated MIDI for ${track.name}.`
-  });
-
-  return `Generated MIDI on "${track.name}" for bars ${input.startBar}–${input.startBar + input.lengthBars}.`;
+  const done = ctx.getProject();
+  const doneTrack = done?.tracks.find((t) => t.id === track.id);
+  const last = Math.max(...taken.map((c) => c.startBar + c.lengthBars - 1));
+  const produced = done && doneTrack ? placeTrackNotes(done, doneTrack, { startBar, endBar: last }) : [];
+  if (produced.length === 0) {
+    await ctx.updateProject(() => project, { historyLabel: 'Generate MIDI (nothing produced)', skipHistory: true });
+    throw new ToolFailure(`Generation did not take effect on "${track.name}"; the project was left as it was.`);
+  }
+  const st = describeNoteStats(produced);
+  return [
+    `Generated ${taken.length} clip(s) on "${track.name}", bars ${Math.min(...taken.map((c) => c.startBar))}–${last}${replaced.length ? `; replaced ${replaced.length} existing clip(s) there` : ''}.`,
+    `notes confirmed in project: ${st.count}`,
+    `pitch range: ${st.pitch}`,
+    `(The engine does not interpret free text; use inspect_midi to read the result, transform_midi or write_midi to shape it.)`
+  ].join('\n');
 }
 
 async function execWebSearch(query: string): Promise<string> {
@@ -685,7 +714,71 @@ export class ToolFailure extends Error {
   }
 }
 
+const HISTORY_NAVIGATION_TOOLS = new Set(['undo_last_agent_op', 'redo_last_operation', 'revert_working_changes', 'revert_previous_operation']);
+
+/**
+ * Runs one tool. Protections the agent has set (protect_scope) are enforced mechanically here:
+ * if a tool would change anything inside a protected scope, the change is rolled back and the tool fails,
+ * so the agent sees the refusal and decides what to do. Undo/redo/revert are user-level history moves and exempt.
+ */
 export async function executeDawTool(
+  toolName: string,
+  input: Record<string, unknown>,
+  ctx: DawToolContext
+): Promise<string> {
+  if (toolName === 'protect_scope') {
+    const project = ctx.getProject();
+    if (!project) throw new ToolFailure('No project loaded.');
+    if (!ctx.setProtections || !ctx.getProtections) throw new ToolFailure('Protections are not available here.');
+    const hasTrack = Boolean(input.trackId || input.trackQuery);
+    const startBar = input.startBar !== undefined ? Math.round(Number(input.startBar)) : undefined;
+    const endBar = input.endBar !== undefined ? Math.round(Number(input.endBar)) : undefined;
+    if (!hasTrack && startBar === undefined && endBar === undefined) {
+      throw new ToolFailure('protect_scope needs a track (trackId/trackQuery), a bar range (startBar/endBar), or both.');
+    }
+    const track = hasTrack ? resolveTrackFromInput(project, input) : null;
+    if (hasTrack && !track) {
+      throw new ToolFailure(`Could not resolve the track. Tracks: ${project.tracks.map((t) => `${t.id} "${t.name}"`).join('; ') || '(none)'}`);
+    }
+    const entry: Protection = {
+      id: `prot-${(ctx.getProtections().length + 1).toString(36)}${Date.now().toString(36).slice(-3)}`,
+      ...(track ? { trackId: track.id, trackName: track.name } : {}),
+      ...(startBar !== undefined ? { startBar } : {}),
+      ...(endBar !== undefined ? { endBar } : {}),
+      ...(typeof input.note === 'string' && input.note.trim() ? { note: input.note.trim().slice(0, 80) } : {})
+    };
+    ctx.setProtections([...ctx.getProtections(), entry]);
+    return `Protection set: ${describeProtection(entry)}. Tool calls that would change it will be refused and rolled back until you call clear_protection.`;
+  }
+  if (toolName === 'clear_protection') {
+    if (!ctx.setProtections || !ctx.getProtections) throw new ToolFailure('Protections are not available here.');
+    const id = typeof input.id === 'string' && input.id.trim() ? input.id.trim() : null;
+    const current = ctx.getProtections();
+    const next = id ? current.filter((p) => p.id !== id) : [];
+    if (id && next.length === current.length) throw new ToolFailure(`No protection with id ${id}. Active: ${current.map(describeProtection).join('; ') || '(none)'}`);
+    ctx.setProtections(next);
+    return id ? `Removed protection ${id}.` : `Removed ${current.length} protection(s).`;
+  }
+
+  const protections = ctx.getProtections?.() ?? [];
+  const before = ctx.getProject();
+  const result = await executeDawToolUnchecked(toolName, input, ctx);
+  if (protections.length > 0 && before && !HISTORY_NAVIGATION_TOOLS.has(toolName)) {
+    const after = ctx.getProject();
+    if (after && after !== before) {
+      const violations = protectionViolations(before, after, protections);
+      if (violations.length > 0) {
+        await ctx.updateProject(() => before, { historyLabel: 'Refused (protected)', skipHistory: true, statusLine: 'Change refused: protected scope.' });
+        throw new ToolFailure(
+          `Refused and rolled back: ${violations.join('; ')}. Nothing was changed. Active protections: ${protections.map(describeProtection).join('; ')}. Choose a different target, or call clear_protection first if the user no longer wants it.`
+        );
+      }
+    }
+  }
+  return result;
+}
+
+async function executeDawToolUnchecked(
   toolName: string,
   input: Record<string, unknown>,
   ctx: DawToolContext
@@ -953,9 +1046,11 @@ export async function executeDawTool(
           `Track "${name}" was NOT created. ${ctx.getStatusLine?.() ?? 'The project rejected the change.'}`
         );
       }
-      return created
-        ? `Created track "${created.name}" id=${created.id} (${created.type}), instrument=${created.instrumentId ?? 'default'}.`
-        : `Requested track "${name}" (${type}).`;
+      return [
+        `track_created: true`,
+        `track: "${created.name}" id=${created.id} type=${created.type} instrument=${created.instrumentId ?? 'default'}`,
+        `notes: 0 (the track is empty until you populate it)`
+      ].join('\n');
     }
     case 'generateMIDI': {
       const trackId = String(input.trackId ?? '');
@@ -1189,6 +1284,11 @@ export async function executeDawTool(
       const result = transformTrackMidi(project, scope.track, {
         startBar: scope.filter.startBar,
         endBar: scope.filter.endBar,
+        clipIds: Array.isArray(input.clipIds)
+          ? input.clipIds.map(String)
+          : typeof input.clipId === 'string' && input.clipId.trim()
+            ? [input.clipId.trim()]
+            : undefined,
         select: (input.select ?? undefined) as NoteSelector | undefined,
         operations: (Array.isArray(input.operations) ? input.operations : []) as TransformOp[],
         preserve: (Array.isArray(input.preserve) ? input.preserve : []) as PreserveKind[]
@@ -1199,6 +1299,98 @@ export async function executeDawTool(
         statusLine: 'MIDI transformed.'
       });
       return result.report;
+    }
+    case 'write_midi': {
+      const project = ctx.getProject();
+      if (!project) throw new ToolFailure('No project loaded.');
+      const scope = resolveNoteScope(project, { trackId: input.trackId, trackQuery: input.trackQuery });
+      const track = scope.track;
+      const startBar = Math.round(Number(input.startBar));
+      const lengthBars = Math.round(Number(input.lengthBars));
+      if (!Number.isFinite(startBar) || startBar < 1 || !Number.isFinite(lengthBars) || lengthBars < 1) {
+        throw new ToolFailure('write_midi needs startBar >= 1 and lengthBars >= 1.');
+      }
+      if (!Array.isArray(input.notes) || input.notes.length === 0) throw new ToolFailure('write_midi needs a non-empty notes array.');
+      const tpb = ticksPerBarFromTimeSignature(project.timeSignature ?? '4/4');
+      const endBar = startBar + lengthBars;
+      const existing = getTrackClips(track).filter((c) => c.startBar < endBar && c.startBar + c.lengthBars > startBar);
+      if (existing.length > 0) {
+        throw new ToolFailure(`Bars ${startBar}–${endBar - 1} on "${track.name}" already contain clip(s) ${existing.map((c) => `${c.id} (bars ${c.startBar}–${c.startBar + c.lengthBars - 1})`).join(', ')}. Nothing written. Edit them with transform_midi or replaceClipNotes, or delete them with deleteClips first.`);
+      }
+      const channel = track.type === 'drums' ? 9 : 0;
+      const stored: MidiNoteEvent[] = [];
+      for (const [i, raw] of (input.notes as Array<Record<string, unknown>>).entries()) {
+        const bar = Number(raw.bar), beat = Number(raw.beat), pitch = Number(raw.pitch), dur = Number(raw.durationBeats);
+        if (![bar, beat, pitch, dur].every(Number.isFinite) || pitch < 0 || pitch > 127 || dur <= 0) {
+          throw new ToolFailure(`Note ${i} is invalid (needs bar, beat, pitch 0-127, durationBeats > 0). Nothing written.`);
+        }
+        if (bar < startBar || bar >= endBar) {
+          throw new ToolFailure(`Note ${i} is at bar ${bar}, outside the clip (bars ${startBar}–${endBar - 1}). Nothing written.`);
+        }
+        const startTick = Math.round((bar - startBar) * tpb + (beat - 1) * 480);
+        if (startTick < 0 || startTick >= lengthBars * tpb) {
+          throw new ToolFailure(`Note ${i} (bar ${bar}, beat ${beat}) falls outside the clip. Nothing written.`);
+        }
+        const v = Number(raw.velocity ?? 90);
+        stored.push({
+          id: `wm${Date.now().toString(36)}${i.toString(36)}`.slice(0, 16),
+          pitch: Math.round(pitch),
+          startTick,
+          durationTicks: Math.max(1, Math.min(Math.round(dur * 480), lengthBars * tpb - startTick)),
+          velocity: Math.max(1, Math.min(127, Math.round(Number.isFinite(v) ? v : 90))),
+          channel
+        });
+      }
+      stored.sort((a, b) => a.startTick - b.startTick || a.pitch - b.pitch);
+      const sectionType = (project.arrangement.find((sec) => startBar >= sec.startBar && startBar < sec.startBar + sec.length)?.type ?? 'verse') as ArrangementSection;
+      const clipId = crypto.randomUUID();
+      const newClip = {
+        id: clipId,
+        trackId: track.id,
+        section: sectionType,
+        startBar,
+        lengthBars,
+        barStart: startBar,
+        barLength: lengthBars,
+        pattern: `agent-${clipId.slice(0, 8)}`,
+        name: `${track.name} ${startBar}–${endBar - 1}`,
+        notes: stored,
+        updatedAt: new Date().toISOString()
+      } as Clip;
+      await ctx.updateProject(
+        (p) => ({
+          ...p,
+          tracks: p.tracks.map((t) => (t.id === track.id ? setTrackClips(t, [...getTrackClips(t), newClip]) : t)),
+          updatedAt: new Date().toISOString()
+        }),
+        { historyLabel: 'Write MIDI', statusLine: `Wrote ${stored.length} notes to ${track.name}.` }
+      );
+      const after = ctx.getProject();
+      const afterTrack = after?.tracks.find((t) => t.id === track.id);
+      const readBack = after && afterTrack ? placeTrackNotes(after, afterTrack, { startBar, endBar: endBar - 1 }) : [];
+      if (readBack.length !== stored.length) {
+        throw new ToolFailure(`Write did not take effect: expected ${stored.length} notes in bars ${startBar}–${endBar - 1} of "${track.name}" but found ${readBack.length}.`);
+      }
+      const st = describeNoteStats(readBack);
+      return [
+        `Wrote clip ${clipId} on "${track.name}" bars ${startBar}–${endBar - 1}.`,
+        `notes confirmed in project: ${st.count} (submitted ${stored.length})`,
+        `pitch range: ${st.pitch}`,
+        `duration (beats): ${st.durationBeats}`,
+        `velocity: ${st.velocity}`,
+        `(Use inspect_midi to read the notes back.)`
+      ].join('\n');
+    }
+    case 'revert_previous_operation': {
+      const entry = ctx.getLastCommittedEntry?.();
+      const current = ctx.getProject();
+      if (!entry || !current) throw new ToolFailure('There is no committed operation to revert.');
+      const removedByRevert = computeVerifiedDiff(current, entry.before).lines;
+      await ctx.updateProject(() => entry.before, { historyLabel: 'Revert previous operation', statusLine: 'Previous operation reverted in the working project.' });
+      return [
+        `The working project now matches the state before the last committed operation ("${entry.label}"). Nothing is committed until this turn ends, and you can keep editing.`,
+        `Effect of the revert: ${removedByRevert.join(' ') || '(no difference)'}`
+      ].join('\n');
     }
     case 'revert_working_changes': {
       const baseline = ctx.getTurnBaseline?.();
@@ -1281,7 +1473,13 @@ export async function executeDawTool(
         historyLabel: 'Regenerate range',
         statusLine: 'Regenerated bounded content.'
       });
-      return `Regenerated MIDI for ${trackIds?.length ?? 'all'} track(s), ${sectionIds?.length ?? 'all'} section(s).`;
+      const regenDiff = computeVerifiedDiff(project, ctx.getProject() ?? project).lines;
+      if (regenDiff.length === 0) {
+        await ctx.updateProject(() => project, { historyLabel: 'Regenerate (nothing changed)', skipHistory: true });
+        throw new ToolFailure('The MIDI engine changed nothing in the project. Write or edit notes directly with write_midi / transform_midi instead.');
+      }
+      return `Regenerated MIDI for ${trackIds?.length ?? 'all'} track(s), ${sectionIds?.length ?? 'all'} section(s).`
+        + ` Verified: ${regenDiff.join(' ')}`;
     }
     case 'regenerateTrackLayer': {
       const project = ctx.getProject();
@@ -1320,7 +1518,13 @@ export async function executeDawTool(
         historyLabel: `Regenerate ${layer}`,
         statusLine: `Regenerated ${layer} layer only.`,
       });
-      return `Regenerated layer "${layer}" on ${trackIds.length} track(s). Other tracks preserved.`;
+      const regenDiff = computeVerifiedDiff(project, ctx.getProject() ?? project).lines;
+      if (regenDiff.length === 0) {
+        await ctx.updateProject(() => project, { historyLabel: 'Regenerate (nothing changed)', skipHistory: true });
+        throw new ToolFailure('The MIDI engine changed nothing in the project. Write or edit notes directly with write_midi / transform_midi instead.');
+      }
+      return `Regenerated layer "${layer}" on ${trackIds.length} track(s). Other tracks preserved.`
+        + ` Verified: ${regenDiff.join(' ')}`;
     }
     case 'mix.analyze': {
       const project = ctx.getProject();
