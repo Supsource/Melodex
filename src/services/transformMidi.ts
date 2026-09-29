@@ -10,7 +10,7 @@ import { resolveClipNotes } from '../common/patterns';
 import { getClipStartBar } from '../common/project';
 import { getTrackClips, setTrackClips } from '../common/tracks';
 import type { Clip, MidiNoteEvent, MusicProject, Track } from '../common/types';
-import { placeTrackNotes, type PlacedNote } from './midiAnalysis';
+import { describeNoteStats, placeTrackNotes, type PlacedNote } from './midiAnalysis';
 import { ticksPerBarFromTimeSignature } from './projectLookup';
 
 export type PreserveKind = 'rhythm' | 'pitch' | 'velocity' | 'note_count' | 'outside_target';
@@ -31,12 +31,17 @@ export type TransformOp =
   | { op: 'nudge'; ticks: number }
   | { op: 'scale_duration'; factor: number }
   | { op: 'velocity'; mode: 'add' | 'scale' | 'set'; value: number }
+  | { op: 'quantize'; gridTicks: number; strength?: number }
+  | { op: 'swing'; ticks: number }
+  | { op: 'set_durations'; beats: number[] }
   | { op: 'remove' }
   | { op: 'add'; notes: Array<{ bar: number; beat: number; pitch: number; durationBeats: number; velocity?: number }> };
 
 export interface TransformRequest {
   startBar?: number | undefined;
   endBar?: number | undefined;
+  /** Restrict the selection to notes of these clips. */
+  clipIds?: string[] | undefined;
   select?: NoteSelector | undefined;
   operations: TransformOp[];
   preserve?: PreserveKind[] | undefined;
@@ -86,6 +91,11 @@ export function transformTrackMidi(project: MusicProject, track: Track, req: Tra
   const scopeEnd = endBar === Number.MAX_SAFE_INTEGER ? Number.MAX_SAFE_INTEGER : endBar * tpb;
 
   const clips = getTrackClips(track);
+  const clipFilter = req.clipIds && req.clipIds.length > 0 ? new Set(req.clipIds) : null;
+  if (clipFilter) {
+    const unknown = [...clipFilter].filter((id) => !clips.some((c) => c.id === id));
+    if (unknown.length > 0) return { ok: false, error: `Unknown clip id(s) on this track: ${unknown.join(', ')}.` };
+  }
   const work: WorkNote[] = [];
   const clipById = new Map<string, Clip>();
   for (const clip of clips) {
@@ -93,7 +103,7 @@ export function transformTrackMidi(project: MusicProject, track: Track, req: Tra
     const base = (getClipStartBar(clip) - 1) * tpb;
     for (const n of resolveClipNotes(clip, project)) {
       const abs = base + n.startTick;
-      work.push({ clipId: clip.id, note: { ...n }, abs, selected: abs >= scopeStart && abs < scopeEnd, removed: false, isNew: false });
+      work.push({ clipId: clip.id, note: { ...n }, abs, selected: abs >= scopeStart && abs < scopeEnd && (!clipFilter || clipFilter.has(clip.id)), removed: false, isNew: false });
     }
   }
 
@@ -166,6 +176,46 @@ export function transformTrackMidi(project: MusicProject, track: Track, req: Tra
           const v = op.mode === 'add' ? w.note.velocity + op.value : op.mode === 'scale' ? w.note.velocity * op.value : op.value;
           w.note.velocity = clamp(Math.round(v), 1, 127);
         }
+        break;
+      }
+      case 'quantize': {
+        if (!(op.gridTicks > 0)) return { ok: false, error: 'quantize needs gridTicks > 0 (480 = one beat).' };
+        const strength = clamp(op.strength ?? 1, 0, 1);
+        for (const w of targets()) {
+          const b = clipBounds(w.clipId);
+          const rel = w.abs - b.start;
+          const snapped = Math.round(rel / op.gridTicks) * op.gridTicks;
+          const target = b.start + Math.round(rel + (snapped - rel) * strength);
+          const next = clamp(target, b.start, b.end - 1);
+          w.abs = next;
+          w.note.startTick = next - b.start;
+          w.note.durationTicks = Math.max(1, Math.min(w.note.durationTicks, b.end - next));
+        }
+        break;
+      }
+      case 'swing': {
+        if (!Number.isFinite(op.ticks)) return { ok: false, error: 'swing needs numeric ticks (delay applied to off-beat eighth notes).' };
+        for (const w of targets()) {
+          const inBeat = ((w.abs % 480) + 480) % 480;
+          if (Math.abs(inBeat - 240) > 30) continue;
+          const b = clipBounds(w.clipId);
+          const next = w.abs + Math.round(op.ticks);
+          if (next < b.start || next >= b.end) continue;
+          w.abs = next;
+          w.note.startTick = next - b.start;
+          w.note.durationTicks = Math.max(1, Math.min(w.note.durationTicks, b.end - next));
+        }
+        break;
+      }
+      case 'set_durations': {
+        if (!Array.isArray(op.beats) || op.beats.length === 0 || op.beats.some((x) => !(x > 0))) {
+          return { ok: false, error: 'set_durations needs a non-empty array of beat lengths > 0.' };
+        }
+        const ordered = targets().sort((a, b) => a.abs - b.abs || a.note.pitch - b.note.pitch);
+        ordered.forEach((w, i) => {
+          const b = clipBounds(w.clipId);
+          w.note.durationTicks = Math.max(1, Math.min(Math.round(op.beats[i % op.beats.length]! * 480), b.end - w.abs));
+        });
         break;
       }
       case 'remove': {
@@ -252,10 +302,26 @@ export function transformTrackMidi(project: MusicProject, track: Track, req: Tra
 
   const removed = work.filter((w) => w.removed).length;
   const added = work.filter((w) => w.isNew).length;
+  const bs = describeNoteStats(beforeScope);
+  const as = describeNoteStats(afterScope);
+  const state = (kind: PreserveKind) => {
+    const same = sortedKey(beforeScope, kind) === sortedKey(afterScope, kind);
+    return same ? ((req.preserve ?? []).includes(kind) ? 'preserved' : 'unchanged') : 'changed';
+  };
+  const outsideSame = sortedKey(beforeAll.filter((n) => !inScope(n)), 'outside_target') === sortedKey(afterAll.filter((n) => !inScope(n)), 'outside_target');
+  const report = [
+    `Transformed ${selectedCount} note(s) on "${track.name}" (bars ${startBar}–${endBar === Number.MAX_SAFE_INTEGER ? 'end' : endBar}); removed ${removed}, added ${added}. Applied to the working project.`,
+    `notes: ${bs.count} → ${as.count}`,
+    `pitch range: ${bs.pitch} → ${as.pitch}`,
+    `duration (beats): ${bs.durationBeats} → ${as.durationBeats}`,
+    `velocity: ${bs.velocity} → ${as.velocity}`,
+    `constraints: rhythm ${state('rhythm')}; pitch ${state('pitch')}; velocity ${state('velocity')}; note_count ${state('note_count')}; outside_target ${outsideSame ? 'preserved' : 'changed'}`,
+    `(Use inspect_midi to read the resulting notes.)`
+  ].join('\n');
   return {
     ok: true,
     project: candidate,
     touchedNotes: selectedCount,
-    report: `Transformed ${selectedCount} note(s) on "${track.name}" (bars ${startBar}–${endBar === Number.MAX_SAFE_INTEGER ? 'end' : endBar}); removed ${removed}, added ${added}. Preserved and verified: ${(req.preserve ?? []).join(', ') || '(none requested)'}.`
+    report
   };
 }
