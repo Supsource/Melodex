@@ -280,34 +280,23 @@ export const TimelineClipBlock = memo(function TimelineClipBlock({
     lastAiEditAt != null && aiHighlightCutoffIso != null && Date.now() - lastAiEditAt < aiSessionTtlMs;
   const isAiTouched = aiHighlightCutoffIso != null && clip.updatedAt.localeCompare(aiHighlightCutoffIso) >= 0;
 
-  const pendingEdit = useAppStore((s) => s.pendingEdit);
   const liveProject = useAppStore((s) => s.currentProject);
   const musicalAttachments = useAppStore((s) => s.musicalAttachments);
   const [headerDragging, setHeaderDragging] = useState(false);
   const isAiContextAttached = musicalAttachments.some(
     (attachment) => attachment.source === 'timeline' && attachment.id === clip.id && attachment.trackId === clip.trackId
   );
-  const isProposalRemoved = Boolean(pendingEdit?.affected.clipIdsRemoved.includes(clip.id));
-  const isProposalAdded = Boolean(pendingEdit?.affected.clipIdsAdded.includes(clip.id));
   const midiPreview = resolveClipMidiPreview({
       clip,
       liveProject,
       isGhost,
-      pending: pendingEdit
-        ? {
-            status: pendingEdit.status,
-            proposedProject: pendingEdit.proposedProject,
-            affected: pendingEdit.affected
-          }
-        : null,
+      pending: null,
       sessionFreeze: aiPitchFreezeByClipId[clip.id] ?? null,
       trackRange:
         typeof noteRangeMin === 'number' && typeof noteRangeMax === 'number'
           ? { min: noteRangeMin, max: noteRangeMax }
           : null,
-      highlightActive: Boolean(
-        pendingEdit?.status === 'preview' || (sessionActive && aiAffectedClipIds.includes(clip.id))
-      ),
+      highlightActive: Boolean(sessionActive && aiAffectedClipIds.includes(clip.id)),
       beatsPerBar
     });
   const previewRangeMin = midiPreview.freezePitchRange ? midiPreview.noteRangeMin : noteRangeMin;
@@ -317,9 +306,7 @@ export const TimelineClipBlock = memo(function TimelineClipBlock({
   const proposalHighlight = aiAffectedClipIds.length > 0;
   const isProposalAffected = proposalHighlight && aiAffectedClipIds.includes(clip.id);
   if (!isGhost && !isSelected) {
-    if (isProposalRemoved) {
-      clipOpacity = 0.28;
-    } else if (proposalHighlight) {
+    if (proposalHighlight) {
       clipOpacity = isProposalAffected ? 1 : 0.38;
     } else {
       clipOpacity = isSectionDimmed ? 0.45 : 1;
@@ -354,7 +341,7 @@ export const TimelineClipBlock = memo(function TimelineClipBlock({
       onContextMenu={isGhost ? undefined : onContextMenu}
       className={`absolute z-10 overflow-hidden rounded-[3px] ${
         isGhost ? 'pointer-events-none' : ''
-      } ${isProposalRemoved && !isGhost ? 'ring-1 ring-red-400/35' : isProposalAdded || isGhost ? 'ring-1 ring-[#4d9bff]/40' : isProposalAffected && !isGhost ? 'ring-1 ring-[rgba(77,155,255,0.55)]' : ''} ${isAiTouched && sessionActive && !isGhost ? 'ring-1 ring-[rgba(234,179,8,0.28)]' : ''}`}
+      } ${isGhost ? 'ring-1 ring-[#4d9bff]/40' : isProposalAffected && !isGhost ? 'ring-1 ring-[rgba(77,155,255,0.55)]' : ''} ${isAiTouched && sessionActive && !isGhost ? 'ring-1 ring-[rgba(234,179,8,0.28)]' : ''}`}
       style={{
         top: '4px',
         bottom: '4px',
