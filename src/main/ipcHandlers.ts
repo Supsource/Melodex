@@ -612,7 +612,8 @@ async function handleCopilotRound(
         content: round.content,
         assistantText: round.assistantText,
         toolUses: round.toolUses,
-        model: round.model || modelForProvider(prefs.plannerProvider, prefs.plannerModel)
+        model: round.model || modelForProvider(prefs.plannerProvider, prefs.plannerModel),
+        ...(round.usage ? { usage: round.usage } : {})
       },
       'Copilot round complete.'
     );
