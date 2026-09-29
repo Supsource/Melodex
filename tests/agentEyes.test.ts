@@ -5,6 +5,7 @@ import { computeVerifiedDiff } from '../src/services/verifiedDiff';
 import { placeTrackNotes } from '../src/services/midiAnalysis';
 import { getTrackClips } from '../src/common/tracks';
 import type { MusicProject } from '../src/common/types';
+import { fixtureBeat, harness } from './helpers/midiFixture';
 
 function ctxFor(initial: MusicProject) {
   let project = initial;
@@ -30,9 +31,8 @@ function ctxFor(initial: MusicProject) {
 }
 
 async function builtProject() {
-  const empty = ctxFor(createProject({ name: 't' }));
-  await executeDawTool('build_project_skeleton', { intent: 'test beat', bpm: 90, key: 'A', scale: 'minor', style: 'hiphop' }, empty.ctx);
-  return empty.get();
+  const p = await fixtureBeat(16);
+  return p;
 }
 
 describe('agent eyes: real MIDI, not summaries', () => {
@@ -132,18 +132,34 @@ describe('write_midi and honest generation', () => {
     ).rejects.toBeInstanceOf(ToolFailure);
   });
 
-  it('generateMIDI populates a freshly created empty track from the engine and reports real counts', async () => {
+  it('generate_midi + place_generated_midi put real provider notes on a fresh track and report real counts', async () => {
     const built = await builtProject();
-    const fresh = { ...built.tracks.find((t) => t.type === 'piano')!, id: 'fresh', name: 'Sitar', clips: [], midiData: { clips: [] } } as never;
-    const h = ctxFor({ ...built, tracks: [...built.tracks, fresh] });
+    const h = harness(built);
+    const gen = await executeDawTool('generate_midi', { prompt: 'x', bars: 4, mode: 'create' }, h.ctx);
+    const id = /candidate: (gen-\w+)/.exec(gen)![1]!;
     const before = h.get();
-    const out = await executeDawTool('generateMIDI', { trackId: 'fresh', startBar: 5, lengthBars: 8, prompt: 'x' }, h.ctx);
-    expect(out).toMatch(/notes confirmed in project: [1-9]\d*/);
+    const out = await executeDawTool('place_generated_midi', { candidateId: id, placements: [{ part: 1, startBar: 17, newTrack: { name: 'Sitar', type: 'piano' } }] }, h.ctx);
+    expect(out).toMatch(/[1-9]\d* notes confirmed/);
     const after = h.get();
-    const t = after.tracks.find((x) => x.id === 'fresh')!;
-    expect(placeTrackNotes(after, t, { startBar: 5, endBar: 12 }).length).toBeGreaterThan(0);
-    // other tracks untouched
-    const diff = computeVerifiedDiff(before, after).lines.join(' ');
-    expect(diff).not.toMatch(/808|Bass|Kit/);
+    const t = after.tracks.find((x) => x.name === 'Sitar')!;
+    expect(placeTrackNotes(after, t, { startBar: 17, endBar: 20 }).length).toBeGreaterThan(0);
+    expect(computeVerifiedDiff(before, after).lines.join(' ')).not.toMatch(/Kit|Bass/);
+  });
+
+  it('refuses to overwrite in create mode, and restores the project', async () => {
+    const built = await builtProject();
+    const h = harness(built);
+    const gen = await executeDawTool('generate_midi', { prompt: 'x', bars: 4, mode: 'create' }, h.ctx);
+    const id = /candidate: (gen-\w+)/.exec(gen)![1]!;
+    const bass = built.tracks.find((t) => t.name === 'Bass')!;
+    await expect(executeDawTool('place_generated_midi', { candidateId: id, placements: [{ part: 1, trackId: bass.id, startBar: 1 }] }, h.ctx)).rejects.toBeInstanceOf(ToolFailure);
+    expect(h.get()).toBe(built);
+  });
+
+  it('returns a plain tool error when Text2MIDI is unavailable and does not touch the project', async () => {
+    const { FakeMidiProvider } = await import('./helpers/midiFixture');
+    const h = harness(createProject({ name: 't' }), {}, new FakeMidiProvider('sidecar not running'));
+    await expect(executeDawTool('generate_midi', { prompt: 'x', bars: 4 }, h.ctx)).rejects.toThrow(/Text2MIDI is unavailable/);
+    expect(h.get().tracks.length).toBe(0);
   });
 });
