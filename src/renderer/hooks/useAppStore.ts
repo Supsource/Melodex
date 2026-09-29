@@ -46,6 +46,7 @@ import {
 } from '@common/musicalContext';
 import { getDesktopApi, hasElectronBridge } from '@/lib/ipc';
 import { UsageLedger, operationForTool } from '@/lib/usageLedger';
+import { watchMidiGenProgress } from '@/lib/midiGenProgress';
 import { DEFAULT_GENERATION_MODE, type GenerationMode } from '@common/generationMode';
 import { resolveMusicalAttachments } from '@/lib/resolveMusicalAttachments';
 import { useToastStore } from '@/hooks/useToastStore';
@@ -908,6 +909,7 @@ function buildDawToolContext(): DawToolContext {
     getProject: () => useAppStore.getState().currentProject,
     getStatusLine: () => useAppStore.getState().statusLine ?? '',
     getTurnBaseline: () => agentTurnBaseline,
+    focusTimeline: (startBar, endBar) => useTimelineStore.getState().requestTimelineFocus(startBar, endBar),
     getProtections: () => agentProtections,
     setProtections: (next) => {
       agentProtections = next;
@@ -1158,18 +1160,34 @@ async function runAirouterAgent(
 
         const strings: string[] = [];
         for (const tu of toolUses) {
+          let stopProgress: (() => void) | undefined;
+          const originalLabel = allToolCards.find((c) => c.id === tu.id)?.label;
           try {
             const running = allToolCards.find((c) => c.id === tu.id);
             if (running) useAppStore.setState({ statusLine: `${running.label}…` });
+            if (running && tu.name === 'generate_midi') {
+              stopProgress = watchMidiGenProgress((label) => {
+                running.label = label;
+                useAppStore.setState({ statusLine: label, copilotActiveToolCards: [...allToolCards] });
+              });
+            }
             const usageOp = operationForTool(tu.name);
             if (usageOp) await ledger.ensure(usageOp, tu.name);
             strings.push(await executeDawTool(tu.name, tu.input, ctx));
             const card = allToolCards.find((c) => c.id === tu.id);
-            if (card) card.status = 'done';
+            if (card) {
+              card.status = 'done';
+              if (originalLabel !== undefined) card.label = originalLabel;
+            }
           } catch (err) {
             strings.push(err instanceof Error ? err.message : 'Tool error');
             const card = allToolCards.find((c) => c.id === tu.id);
-            if (card) card.status = 'error';
+            if (card) {
+              card.status = 'error';
+              if (tu.name === 'generate_midi') card.label = 'MIDI generation failed';
+            }
+          } finally {
+            stopProgress?.();
           }
           useAppStore.setState({ copilotActiveToolCards: [...allToolCards] });
         }
