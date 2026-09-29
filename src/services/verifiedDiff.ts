@@ -86,7 +86,7 @@ function otherTrackChanges(before: Track, after: Track): string[] {
 export function computeVerifiedDiff(before: MusicProject, after: MusicProject): VerifiedDiff {
   const project: string[] = [];
   if (before.bpm !== after.bpm) project.push(`Tempo ${before.bpm} → ${after.bpm} BPM.`);
-  if (before.key !== after.key) project.push(`Key ${before.key} → ${after.key}.`);
+  if (before.key.trim().toLowerCase() !== after.key.trim().toLowerCase()) project.push(`Key ${before.key} → ${after.key}.`);
   if (before.timeSignature !== after.timeSignature) project.push(`Time signature ${before.timeSignature} → ${after.timeSignature}.`);
   const secSig = (p: MusicProject) => p.arrangement.map((s) => `${s.type}@${s.startBar}+${s.length}`).join(',');
   if (secSig(before) !== secSig(after)) {
@@ -147,7 +147,13 @@ export function computeVerifiedDiff(before: MusicProject, after: MusicProject): 
   const lines: string[] = [...project];
   for (const d of tracks) {
     if (d.status === 'added') {
-      lines.push(`Added track ${d.name} (${d.notesAfter} notes${d.changedBarRanges.length ? `, ${fmtRanges(d.changedBarRanges)}` : ''}).`);
+      const added = afterById.get(d.trackId);
+      const emptyMusical = d.notesAfter === 0 && !!added && added.type !== 'audio';
+      lines.push(
+        emptyMusical
+          ? `Added track ${d.name} — EMPTY: 0 notes, nothing to play yet.`
+          : `Added track ${d.name} (${d.notesAfter} notes${d.changedBarRanges.length ? `, ${fmtRanges(d.changedBarRanges)}` : ''}).`
+      );
     } else if (d.status === 'removed') {
       lines.push(`Removed track ${d.name} (${d.notesRemoved} notes).`);
     } else {
