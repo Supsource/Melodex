@@ -95,7 +95,13 @@ describe('v1.1.0 packaging release config', () => {
     expect(ipc).not.toMatch(/new Error\('planner_unavailable'\)/);
     expect(ipc).not.toMatch(/new Error\('copilot_unavailable'\)/);
     expect(ipc).toContain('PACKAGED_CLOUD_AI_SIGN_IN');
-    expect(ipc).toContain('requireCloud: app.isPackaged');
+    // The old `requireCloud: app.isPackaged` option was a parameter to the
+    // now-deleted `interpretPrompt` interpreter. The equivalent (and
+    // stricter) runtime guard now lives on the surviving AI handlers
+    // (`handleCopilotRound`, `handlePlanMusicalEdit`) as an explicit
+    // packaged-build check that fails closed when Airouter isn't
+    // configured.
+    expect(ipc).toMatch(/if \(app\.isPackaged && !isAirouterConfigured\(\)\)/);
     expect(ipc).toContain('PACKAGED_TANSEN_UNAVAILABLE');
     expect(ipc).toContain('PACKAGED_PLUGINS_UNAVAILABLE');
     expect(ipc).toContain('PACKAGED_REMIX_UNAVAILABLE');
