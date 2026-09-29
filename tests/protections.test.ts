@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { executeDawTool, ToolFailure, type DawToolContext } from '../src/renderer/services/dawToolExecutor';
 import { createProject } from '../src/services/aiPlan';
-import { placeTrackNotes } from '../src/services/midiAnalysis';
+import { fixtureBeat } from './helpers/midiFixture';import { placeTrackNotes } from '../src/services/midiAnalysis';
 import { buildProjectSnapshot } from '../src/common/aiCopilotShared';
 import { describeProtection, type Protection } from '../src/services/protections';
 import type { MusicProject } from '../src/common/types';
@@ -23,9 +23,7 @@ function harness(initial: MusicProject) {
 }
 
 async function beat() {
-  const h = harness(createProject({ name: 't' }));
-  await executeDawTool('build_project_skeleton', { intent: 'x', bpm: 90, style: 'hiphop' }, h.ctx);
-  return harness(h.get());
+  return harness(await fixtureBeat(24));
 }
 
 describe('protect_scope: mechanical enforcement of agent-chosen constraints', () => {
