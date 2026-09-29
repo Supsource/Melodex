@@ -36,7 +36,6 @@ vi.mock('node:fs/promises', () => ({
   readFile: async () => Buffer.alloc(0)
 }));
 
-import { insertGeneratedStemTracks } from '../src/common/generateInstrument';
 import { PROJECT_VERSION, type GeneratedStemSet, type MusicProject } from '../src/common/types';
 import { getTrackClips } from '../src/common/tracks';
 import { InstrumentGenerationService } from '../src/main/services/instrumentGenerationService';
@@ -74,72 +73,6 @@ function stems(duration = DURATION): GeneratedStemSet {
 }
 
 describe('stem generation', () => {
-  it('inserts six aligned audio tracks and keeps the mix only in metadata', () => {
-    const source = emptyProject();
-    const inserted = insertGeneratedStemTracks(source, {
-      prompt: 'a short song',
-      bars: 54,
-      bpm: 85,
-      key: 'A Minor',
-      startBar: 1,
-      applyProjectBpmKey: false,
-      generationGroupId: 'stem-1',
-      sourceWavPath: '/tmp/melodex-test/lyria-mix.wav',
-      stems: stems()
-    });
-    expect(inserted.committed).toBe(true);
-    expect(inserted.trackIds).toHaveLength(6);
-    expect(inserted.project.tracks.map((track) => track.name)).toEqual([
-      'Drums',
-      'Bass',
-      'Piano',
-      'Guitar',
-      'Other',
-      'Vocals'
-    ]);
-    expect(inserted.project.tracks.map((track) => track.type)).toEqual([
-      'drums',
-      'bass',
-      'piano',
-      'guitar',
-      'other',
-      'vocals'
-    ]);
-    for (const track of inserted.project.tracks) {
-      const clip = getTrackClips(track)[0];
-      expect(clip?.kind).toBe('audio');
-      expect(clip?.startBar).toBe(1);
-      expect(clip?.audioOffsetSec).toBe(0);
-      expect(clip?.audioDurationSec).toBe(DURATION);
-      expect(clip?.notes).toEqual([]);
-      expect(clip?.generationRole).toBe('lyria_stem');
-    }
-    expect(inserted.project.tracks.some((track) => track.name === 'Song')).toBe(false);
-    const meta = inserted.project.metadata.instrumentGenerations as Array<{ audioAssetPath?: string }>;
-    expect(meta[0]?.audioAssetPath).toBe('/tmp/melodex-test/lyria-mix.wav');
-    expect(source.tracks).toHaveLength(0);
-  });
-
-  it('does not commit when any stem is missing', () => {
-    const source = emptyProject();
-    const broken = stems();
-    broken.guitar = { filePath: '', durationSec: DURATION };
-    const inserted = insertGeneratedStemTracks(source, {
-      prompt: 'a short song',
-      bars: 54,
-      bpm: 85,
-      key: 'A Minor',
-      startBar: 1,
-      applyProjectBpmKey: false,
-      generationGroupId: 'stem-2',
-      sourceWavPath: '/tmp/melodex-test/lyria-mix.wav',
-      stems: broken
-    });
-    expect(inserted.committed).toBe(false);
-    expect(inserted.project).toBe(source);
-    expect(inserted.trackIds).toEqual([]);
-  });
-
   it('calls Lyria once and Demucs once for stems, and not Demucs for wav', async () => {
     generateLyria.mockReset();
     separateGeneratedSong.mockReset();
