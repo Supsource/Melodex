@@ -86,9 +86,9 @@ describe('buildProjectSnapshot', () => {
 
 describe('DAW_TOOLS', () => {
   it('includes replaceClipNotes with clipId and trackId', () => {
-    expect(DAW_TOOLS.some((tool) => tool.name === 'replaceClipNotes')).toBe(true);
-    expect(COPILOT_TOOL_SYSTEM_PROMPT).toContain('clipId and trackId');
-    expect(COPILOT_TOOL_SYSTEM_PROMPT).toContain('Never resolve attached project clips by display name');
-    expect(COPILOT_TOOL_SYSTEM_PROMPT).toContain('searchLibraryMidi');
+    const tool = DAW_TOOLS.find((t) => t.name === 'replaceClipNotes');
+    expect(tool).toBeTruthy();
+    expect((tool!.input_schema as { required?: string[] }).required).toEqual(expect.arrayContaining(['trackId', 'clipId']));
+    expect(COPILOT_TOOL_SYSTEM_PROMPT).toContain('exact ids');
   });
 });
