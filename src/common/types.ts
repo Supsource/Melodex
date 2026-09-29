@@ -76,6 +76,7 @@ export const IPC_CHANNELS = {
   webSearch: 'search:web',
   midiGenGenerate: 'midi-gen:generate',
   midiGenStatus: 'midi-gen:status',
+  midiGenProgress: 'midi-gen:progress',
   authLogin: 'auth:login',
   authLogout: 'auth:logout',
   authGetSession: 'auth:get-session',
@@ -1268,6 +1269,7 @@ export interface DesktopBridge {
   midiGen: {
     generate: (req: import('../services/midiGeneration/types').SidecarRequest) => Promise<import('../services/midiGeneration/types').SidecarResponse>;
     status: () => Promise<{ state: 'stopped' | 'starting' | 'ready' | 'failed'; device?: string; error?: string }>;
+    onProgress?: (listener: (event: import('../services/midiGeneration/types').MidiGenProgressEvent) => void) => () => void;
   };
   auth: {
     login: () => Promise<void>;
