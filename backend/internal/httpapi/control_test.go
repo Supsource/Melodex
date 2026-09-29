@@ -54,7 +54,7 @@ func TestControlPlaneHTTP(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	req = httptest.NewRequest(http.MethodPost, "/v1/generations", bytes.NewBufferString(`{"provider":"local","prompt":"Create a chill lo-fi beat at 85 BPM","kind":"project_edit","meter":"edit"}`))
+	req = httptest.NewRequest(http.MethodPost, "/v1/generations", bytes.NewBufferString(`{"provider":"local","prompt":"Create a chill lo-fi beat at 85 BPM","kind":"song_generation","operation":"song_generation","meter":"edit"}`))
 	req.Header.Set("Authorization", "Bearer x")
 	req.Header.Set("content-type", "application/json")
 	rec = httptest.NewRecorder()
@@ -115,7 +115,7 @@ func TestGeneration402NamesExhaustedMeter(t *testing.T) {
 		WebhookKey:  "whsec_dGVzdA==",
 	})
 	for i := 0; i < 2; i++ {
-		req := httptest.NewRequest(http.MethodPost, "/v1/generations", bytes.NewBufferString(`{"provider":"local","prompt":"Create a chill lo-fi beat at 85 BPM","kind":"project_edit","meter":"edit"}`))
+		req := httptest.NewRequest(http.MethodPost, "/v1/generations", bytes.NewBufferString(`{"provider":"local","prompt":"Create a chill lo-fi beat at 85 BPM","kind":"song_generation","operation":"song_generation","meter":"edit"}`))
 		req.Header.Set("Authorization", "Bearer x")
 		req.Header.Set("content-type", "application/json")
 		rec := httptest.NewRecorder()
@@ -137,7 +137,7 @@ func TestGeneration402NamesExhaustedMeter(t *testing.T) {
 			t.Fatalf("complete %d: %d %s", i, rec.Code, rec.Body.String())
 		}
 	}
-	req := httptest.NewRequest(http.MethodPost, "/v1/generations", bytes.NewBufferString(`{"provider":"local","prompt":"Create a chill lo-fi beat at 85 BPM","meter":"edit"}`))
+	req := httptest.NewRequest(http.MethodPost, "/v1/generations", bytes.NewBufferString(`{"provider":"local","prompt":"a private prompt","operation":"song_generation"}`))
 	req.Header.Set("Authorization", "Bearer x")
 	req.Header.Set("content-type", "application/json")
 	rec := httptest.NewRecorder()
