@@ -6,11 +6,8 @@ export {
   ACOUSTIC_GUITAR_INSTRUMENT_ID,
   ACOUSTIC_GUITAR_MIDI_MAX,
   ACOUSTIC_GUITAR_MIDI_MIN,
-  acousticGuitarRoleFromPrompt,
   isAcousticGuitarTrack,
   projectHasBassFloor,
-  promptMentionsAcousticGuitar,
-  stampAcousticGuitarIdentity,
 } from './acousticGuitarIdentity';
 export { ACOUSTIC_GUITAR_SECTION_DENSITY, ACOUSTIC_GUITAR_STYLE_PROFILES } from './acousticGuitarStyleProfiles';
 export type {
