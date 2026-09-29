@@ -58,6 +58,8 @@ export interface DawToolContext {
   getProject: () => MusicProject | null;
   /** Test seam; production uses the Text2MIDI sidecar over IPC. */
   midiGenerationProvider?: MidiGenerationProvider;
+  /** Ask the UI to bring these bars into view (viewport only; never changes playback or the project). */
+  focusTimeline?: (startBar: number, endBar: number) => void;
   getStatusLine?: () => string;
   updateProject: (
     updater: (p: MusicProject) => MusicProject,
@@ -397,6 +399,7 @@ async function execPlaceGeneratedMidiTool(input: Record<string, unknown>, ctx: D
       const st = describeNoteStats(got);
       report.push(`- "${t!.name}" id=${t!.id} bars ${e.startBar}–${e.endBar}: ${st.count} notes confirmed, pitch ${st.pitch}, velocity ${st.velocity}`);
     }
+    ctx.focusTimeline?.(Math.min(...expected.map((x) => x.startBar)), Math.max(...expected.map((x) => x.endBar)));
     return [`Placed ${expected.length} part(s) from ${cand.id}:`, ...report, `(Use inspect_midi to read them back.)`].join('\n');
   } catch (err) {
     await restore();
