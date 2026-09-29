@@ -60,20 +60,6 @@ export const TrackLane = memo(function TrackLane({
   onRubberBand,
   onRubberBandMove
 }: TrackLaneProps) {
-  const pendingEdit = useAppStore((s) => s.pendingEdit);
-  const proposedAddedClips = (() => {
-    if (!pendingEdit || pendingEdit.status === 'invalid' || pendingEdit.status === 'clarification') {
-      return [] as MidiClip[];
-    }
-    const proposedTrack = pendingEdit.proposedProject.tracks.find((entry) => entry.id === track.id);
-    if (!proposedTrack) {
-      return [] as MidiClip[];
-    }
-    const liveIds = new Set(clips.map((clip) => clip.id));
-    return getTrackClips(proposedTrack).filter((clip) => (
-      pendingEdit.affected.clipIdsAdded.includes(clip.id) && !liveIds.has(clip.id)
-    ));
-  })();
   const handleLanePointerDown = (event: PointerEvent<HTMLDivElement>) => {
     const target = event.target as HTMLElement;
 
@@ -200,25 +186,6 @@ export const TrackLane = memo(function TrackLane({
           onSelect={(ev) => onClipSelect(clip.id, track.id, ev)}
           onMoveStart={(event) => onMoveClipStart(event, clip, clips)}
           onResizeStart={(edge, event) => onResizeClipStart(edge, event, clip, clips)}
-          zoomLevel={zoomLevel}
-        />
-      ))}
-      {proposedAddedClips.map((clip) => (
-        <TimelineClipBlock
-          key={`${track.id}-proposed-${clip.id}`}
-          clip={clip}
-          beatsPerBar={beatsPerBar}
-          trackColor={track.color}
-          trackName={track.name}
-          isGhost={true}
-          isMoving={false}
-          isSelected={false}
-          isSectionDimmed={false}
-          onDoubleClick={() => {}}
-          onContextMenu={() => {}}
-          onSelect={() => {}}
-          onMoveStart={() => {}}
-          onResizeStart={() => {}}
           zoomLevel={zoomLevel}
         />
       ))}
