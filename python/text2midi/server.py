@@ -4,6 +4,7 @@ Protocol (all JSON, no prose, stdout carries exactly ONE machine-readable line):
   stdout (once, after the model is loaded):  {"ready": true, "device": "mps", "port": 51234}
   stdout on startup failure:                 {"ready": false, "error": "..."}
   GET  /health    -> {"ready": true, "device": "mps"}
+  GET  /progress  -> {"active": bool, "done": tokens generated so far, "total": token budget}
   POST /generate  {"caption": str, "maxLen": int, "temperature": float, "seed": int|null}
                   -> {"ok": true, "device": str, "elapsedMs": int, "midi": {...}}
                   or {"ok": false, "error": str}
@@ -39,7 +40,9 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
-        if self.path == "/health":
+        if self.path == "/progress":
+            self._send(200, dict(ENGINE.progress))
+        elif self.path == "/health":
             self._send(200, {"ready": True, "device": ENGINE.device})
         else:
             self._send(404, {"ok": False, "error": "not found"})
