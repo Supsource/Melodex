@@ -12,8 +12,13 @@ import type {
 } from '../types';
 import { formatTimeSignature, sidecarTracksToParts, ticksPerBar } from '../midiValidate';
 
-/** Upper bound of REMI tokens per requested bar. A compute bound, not a musical rule. */
-const TOKENS_PER_BAR = 128;
+/**
+ * REMI tokens budgeted per requested bar. A compute bound, not a musical rule. Measured on real output the cost
+ * varies ~4x: a dense multi-instrument bar is ~330 tokens, a slow sparse one ~90 (the model's positional limit is
+ * ~2000). The budget is always spent in full and notes are then trimmed to the bar window; if that leaves fewer
+ * bars than requested the result says so and the agent can retry with a larger `maxTokens`.
+ */
+const TOKENS_PER_BAR = 200;
 const MIN_TOKENS = 256;
 const MAX_TOKENS = 2000;
 
