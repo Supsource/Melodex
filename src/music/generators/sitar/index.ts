@@ -5,8 +5,6 @@ export {
   SITAR_MIDI_MAX,
   SITAR_MIDI_MIN,
   isSitarTrack,
-  promptMentionsSitar,
-  stampSitarIdentity,
 } from './sitarIdentity';
 export { SITAR_SECTION_DENSITY, SITAR_STYLE_PROFILES } from './sitarStyleProfiles';
 export type { SitarScaleMode, SitarStyleId, SitarStyleProfile } from './sitarStyleProfiles';
