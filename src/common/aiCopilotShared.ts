@@ -47,6 +47,35 @@ export function buildProjectSnapshot(
     ? `\n- Selected clips: ${[...selectedIds].join(', ')}`
     : '';
 
+  // Phase 3 context fields piggy-backed on metadata. When present they appear
+  // as their own labelled blocks so the model can reason about follow-ups and
+  // UI focus without extra tool calls.
+  const selectedTrackId = typeof meta.copilotSelectedTrackId === 'string' ? meta.copilotSelectedTrackId : '';
+  const focusedSectionId = typeof meta.copilotFocusedSectionId === 'string' ? meta.copilotFocusedSectionId : '';
+  const selectedTrackName = selectedTrackId
+    ? (project.tracks.find((t) => t.id === selectedTrackId)?.name ?? selectedTrackId)
+    : '';
+  const focusedSection = focusedSectionId
+    ? project.arrangement.find((s) => s.id === focusedSectionId)
+    : undefined;
+  const selectedTrackLine = selectedTrackId
+    ? `\n- Selected track: [${selectedTrackId}] "${selectedTrackName}"`
+    : '';
+  const focusedSectionLine = focusedSection
+    ? `\n- Focused section: [${focusedSection.id}] ${focusedSection.type} (bars ${focusedSection.startBar}–${focusedSection.startBar + focusedSection.length - 1})`
+    : '';
+  const recentMessagesRaw = meta.copilotRecentUserMessages;
+  const recentMessages = Array.isArray(recentMessagesRaw)
+    ? (recentMessagesRaw as unknown[]).filter((entry): entry is string => typeof entry === 'string')
+    : [];
+  const recentMessagesBlock = recentMessages.length > 0
+    ? `\n\nRECENT USER MESSAGES (oldest → newest):\n${recentMessages.map((message, index) => `  ${index + 1}. ${message}`).join('\n')}`
+    : '';
+  const recentOperation = typeof meta.copilotRecentOperation === 'string' ? meta.copilotRecentOperation.trim() : '';
+  const recentOperationBlock = recentOperation.length > 0
+    ? `\n\nRECENT AI OPERATION (the last committed change):\n${recentOperation}`
+    : '';
+
   return `
 CURRENT PROJECT STATE:
 - Title: ${project.name}
@@ -54,7 +83,7 @@ CURRENT PROJECT STATE:
 - Key: ${project.key} (${scale})
 - Time signature: ${project.timeSignature ?? '4/4'}
 - Total bars: ${totalBars}
-- Playhead: bar ${playheadBar.toFixed(2)}${selectionLine}
+- Playhead: bar ${playheadBar.toFixed(2)}${selectionLine}${selectedTrackLine}${focusedSectionLine}
 - Sections (${project.arrangement.length}):
 ${sections}
 - Tracks (${project.tracks.length}):
@@ -63,7 +92,7 @@ ${project.tracks
     (t) =>
       `  [${t.id}] "${t.name}" (${t.type}) — ${clipCountForTrack(t)} clips, vol=${t.volume}, pan=${t.pan.toFixed(2)}, ${t.muted ? 'MUTED' : 'active'}${t.solo ? ' SOLO' : ''}, instrument: ${t.instrumentId ?? 'default'}`
   )
-  .join('\n')}
+  .join('\n')}${recentMessagesBlock}${recentOperationBlock}
 `.trim();
 }
 
@@ -74,6 +103,274 @@ export interface DawToolDefinition {
 }
 
 export const DAW_TOOLS: DawToolDefinition[] = [
+  // -------------------------------------------------------------------------
+  // INSPECTION TOOLS — read-only. All values come from
+  // the real MusicProject (no fabrication).
+  // -------------------------------------------------------------------------
+  {
+    name: 'inspect_project',
+    description:
+      'Read the full current project snapshot (bpm, key, sections with ids and bar ranges, tracks with ids/types/clip counts, playhead, selection). Returns fresh values after tools have run.',
+    input_schema: { type: 'object', properties: {} }
+  },
+  {
+    name: 'inspect_track',
+    description:
+      'Return a detailed summary of one track: clips (id, start bar, length, section), note count, pitch range, average velocity, and which sections it plays in. Pass either the exact trackId or a trackQuery (a track name or description) that is resolved against the project.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        trackId: { type: 'string' },
+        trackQuery: { type: 'string' }
+      }
+    }
+  },
+  {
+    name: 'inspect_section',
+    description:
+      'Return which tracks are active in a section and how many notes each has. Pass either the exact sectionId or a sectionQuery (a section type or id; ambiguous matches return candidates) resolved against the arrangement.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        sectionId: { type: 'string' },
+        sectionQuery: { type: 'string' }
+      }
+    }
+  },
+  {
+    name: 'inspect_selection',
+    description:
+      'Return the current UI selection: selected track id, selected clip ids, focused section id, playhead bar, and loop region if any.',
+    input_schema: { type: 'object', properties: {} }
+  },
+  {
+    name: 'inspect_recent_change',
+    description:
+      'Return the last committed AI operation: its prompt, affected track ids/names, affected section ids/types, and action types.',
+    input_schema: { type: 'object', properties: {} }
+  },
+  // -------------------------------------------------------------------------
+  // ANALYSIS TOOLS — real math over real MIDI. All outputs come from
+  // resolveClipNotes / bar-modulo / pitch statistics. No LLM guesses.
+  // -------------------------------------------------------------------------
+  {
+    name: 'analyze_track_repetition',
+    description:
+      'Compute repetition metrics for a track (or a track within one section): distinct pitches, bar-loop uniqueness (0..1, lower = same bar pattern repeats), overall onset uniqueness (0..1, lower = many duplicate notes). Returns repeated and unique patterns, so pitch variation and rhythm variation can be judged separately.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        trackId: { type: 'string' },
+        trackQuery: { type: 'string' },
+        sectionId: { type: 'string' }
+      }
+    }
+  },
+  {
+    name: 'analyze_note_density',
+    description:
+      'Notes-per-bar for a track over the whole project or one section. Returns min/max/average and per-bar counts.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        trackId: { type: 'string' },
+        trackQuery: { type: 'string' },
+        sectionId: { type: 'string' }
+      }
+    }
+  },
+  {
+    name: 'analyze_rhythm',
+    description:
+      'Onset pattern for a track. Returns a 16-step-per-bar hit map so you can see which beats are used and where syncopation lives.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        trackId: { type: 'string' },
+        trackQuery: { type: 'string' },
+        sectionId: { type: 'string' }
+      }
+    }
+  },
+  {
+    name: 'analyze_harmony',
+    description:
+      'Return the lowest-pitch-per-bar (bass line) and the most-common-pitch-class-per-bar across chord/piano/pad tracks. This is a real, if simple, harmonic outline. Use it to check whether a change would fit the existing progression.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        sectionId: { type: 'string' }
+      }
+    }
+  },
+  {
+    name: 'compare_sections',
+    description:
+      'Compare two sections across track presence, note counts, and density. Returns what is different (which tracks are active only in one, which have more/less notes).',
+    input_schema: {
+      type: 'object',
+      properties: {
+        sectionAId: { type: 'string' },
+        sectionAQuery: { type: 'string' },
+        sectionBId: { type: 'string' },
+        sectionBQuery: { type: 'string' }
+      }
+    }
+  },
+  // -------------------------------------------------------------------------
+  // AGENT-CONTROL TOOLS
+  // -------------------------------------------------------------------------
+  {
+    name: 'inspect_midi',
+    description:
+      'Return the actual notes of a track as bar-by-bar text: pitch name (or GM drum name), beat position within the bar, length in beats, velocity. Scope with clipId, a section, or a bar range; with none it returns the whole track (capped).',
+    input_schema: {
+      type: 'object',
+      properties: {
+        trackId: { type: 'string' },
+        trackQuery: { type: 'string' },
+        clipId: { type: 'string' },
+        sectionId: { type: 'string' },
+        sectionQuery: { type: 'string' },
+        startBar: { type: 'number', description: '1-based, inclusive' },
+        endBar: { type: 'number', description: '1-based, inclusive' }
+      }
+    }
+  },
+  {
+    name: 'transform_midi',
+    description:
+      'Apply note-level operations to a track over a bar range, with preservation enforced. Operations run in order on the selected notes: transpose{semitones}; set_pitches{pitches[]} (assigned to the selected notes in time order, cycling); nudge{ticks}; scale_duration{factor}; velocity{mode:add|scale|set,value}; remove; add{notes[{bar,beat,pitch,durationBeats,velocity?}]}. select narrows notes by pitchMin/pitchMax/onBeats/everyNth. preserve lists properties that must be identical before and after within the range (rhythm, pitch, velocity, note_count) or outside it (outside_target); if any is violated, or nothing changed, the tool fails and applies nothing.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        trackId: { type: 'string' },
+        trackQuery: { type: 'string' },
+        sectionId: { type: 'string' },
+        sectionQuery: { type: 'string' },
+        startBar: { type: 'number', description: '1-based, inclusive' },
+        endBar: { type: 'number', description: '1-based, inclusive' },
+        select: {
+          type: 'object',
+          properties: {
+            pitchMin: { type: 'number' },
+            pitchMax: { type: 'number' },
+            onBeats: { type: 'array', items: { type: 'number' } },
+            everyNth: { type: 'number' }
+          }
+        },
+        operations: {
+          type: 'array',
+          items: { type: 'object', properties: { op: { type: 'string' } }, required: ['op'], additionalProperties: true }
+        },
+        preserve: {
+          type: 'array',
+          items: { type: 'string', enum: ['rhythm', 'pitch', 'velocity', 'note_count', 'outside_target'] }
+        }
+      },
+      required: ['operations']
+    }
+  },
+  {
+    name: 'revert_working_changes',
+    description:
+      'Restore the project to how it was at the start of this turn, discarding every change made so far this turn. Nothing is recorded in the user-visible history.',
+    input_schema: { type: 'object', properties: {} }
+  },
+  {
+    name: 'analyze_pitch_motion',
+    description:
+      'Melodic movement of a track computed from its real notes: pitch range, distinct pitches, repeated notes vs steps vs skips vs leaps, direction changes, and mean pitch per bar. Optional section or bar-range scope.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        trackId: { type: 'string' }, trackQuery: { type: 'string' },
+        sectionId: { type: 'string' }, sectionQuery: { type: 'string' },
+        startBar: { type: 'number' }, endBar: { type: 'number' }
+      }
+    }
+  },
+  {
+    name: 'analyze_range_velocity',
+    description:
+      'Pitch range, note-length range and velocity statistics (min, max, mean, standard deviation, mean by bar) for a track. Optional section or bar-range scope.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        trackId: { type: 'string' }, trackQuery: { type: 'string' },
+        sectionId: { type: 'string' }, sectionQuery: { type: 'string' },
+        startBar: { type: 'number' }, endBar: { type: 'number' }
+      }
+    }
+  },
+  {
+    name: 'analyze_section_energy',
+    description:
+      'For every arrangement section: total notes, notes per bar, mean velocity and which tracks are active, across all tracks.',
+    input_schema: { type: 'object', properties: {} }
+  },
+  {
+    name: 'compare_tracks',
+    description:
+      'Compare two tracks over the whole project or a section/bar range: note counts, pitch registers, distinct pitches and how many 16th-note slots they share.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        trackAId: { type: 'string' }, trackAQuery: { type: 'string' },
+        trackBId: { type: 'string' }, trackBQuery: { type: 'string' },
+        sectionId: { type: 'string' }, sectionQuery: { type: 'string' },
+        startBar: { type: 'number' }, endBar: { type: 'number' }
+      }
+    }
+  },
+  {
+    name: 'inspect_library_midi',
+    description:
+      'Return the metadata and the actual notes (bar/beat listing) of a MIDI library clip by clipId, before deciding whether to insert it.',
+    input_schema: {
+      type: 'object',
+      properties: { clipId: { type: 'string' } },
+      required: ['clipId']
+    }
+  },
+  {
+    name: 'inspect_working_diff',
+    description:
+      'Return the verified difference between the project as it was when this user request started and the project now: per track, which bars changed, notes removed/added, whether rhythm or pitches were preserved, plus instrument/mix/section/tempo/key changes.',
+    input_schema: { type: 'object', properties: {} }
+  },
+  {
+    name: 'undo_last_agent_op',
+    description:
+      'Undo the most recent committed operation on the real project history stack. Returns whether anything was undone.',
+    input_schema: { type: 'object', properties: {} }
+  },
+  {
+    name: 'redo_last_operation',
+    description: 'Redo the most recently undone operation on the real project history stack. Returns whether anything was redone.',
+    input_schema: { type: 'object', properties: {} }
+  },
+  {
+    name: 'play_section',
+    description: 'Loop-play one arrangement section from its first bar. Identify it by sectionId or a natural-language sectionQuery resolved against the real arrangement.',
+    input_schema: {
+      type: 'object',
+      properties: { sectionId: { type: 'string' }, sectionQuery: { type: 'string' } }
+    }
+  },
+  {
+    name: 'start_transport',
+    description: 'Start playback from the current playhead.',
+    input_schema: { type: 'object', properties: {} }
+  },
+  {
+    name: 'stop_transport',
+    description: 'Stop playback.',
+    input_schema: { type: 'object', properties: {} }
+  },
+  // -------------------------------------------------------------------------
+  // ORIGINAL 28 TOOLS BELOW.
+  // -------------------------------------------------------------------------
   {
     name: 'createTrack',
     description: 'Add a new MIDI or audio track to the project',
@@ -107,6 +404,24 @@ export const DAW_TOOLS: DawToolDefinition[] = [
         }
       },
       required: ['trackId', 'startBar', 'lengthBars', 'prompt']
+    }
+  },
+  {
+    name: 'build_project_skeleton',
+    description:
+      'Create a complete first arrangement (tracks, sections and MIDI clips) in ONE step, using the real MIDI engine. Only valid on a project with zero tracks; it fails otherwise. Returns the tracks and note counts that were actually built.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        intent: { type: 'string', description: 'The musical brief in plain words, e.g. "dark R&B beat, sparse drums, warm sub bass".' },
+        bpm: { type: 'number', minimum: 40, maximum: 240 },
+        key: { type: 'string', description: 'Tonic, e.g. "A".' },
+        scale: { type: 'string', description: 'e.g. "minor" or "major".' },
+        style: { type: 'string', enum: ['lofi', 'hiphop', 'cinematic', 'bollywood', 'edm', 'jazz', 'rock', 'ambient', 'world'], description: 'Closest engine style. R&B maps to hiphop or lofi.' },
+        mood: { type: 'string', enum: ['chill', 'focused', 'emotional', 'energetic'] },
+        bars: { type: 'number', minimum: 4, maximum: 128 }
+      },
+      required: ['intent']
     }
   },
   {
@@ -213,7 +528,7 @@ export const DAW_TOOLS: DawToolDefinition[] = [
   {
     name: 'insertLibraryMidi',
     description:
-      'Insert a MIDI Core clip onto a track at a bar. Transposes to the project key. Prefer ids from searchLibraryMidi or STUDIO LIBRARY.',
+      'Insert a MIDI Core clip onto a track at a bar. Transposes to the project key. Requires a clip id from searchLibraryMidi.',
     input_schema: {
       type: 'object',
       properties: {
@@ -405,7 +720,7 @@ export const DAW_TOOLS: DawToolDefinition[] = [
   {
     name: 'regenerateTrackLayer',
     description:
-      'Regenerate a single musical layer (lead/bass/drums/chords/pads) while preserving other tracks. Prefer this over full create_song.',
+      'Regenerate a single musical layer (lead/bass/drums/chords/pads) while preserving other tracks.',
     input_schema: {
       type: 'object',
       properties: {
@@ -476,28 +791,24 @@ export const DAW_TOOLS: DawToolDefinition[] = [
 ];
 
 export const COPILOT_TOOL_SYSTEM_PROMPT = `
-You are Melodex Copilot, an AI music producer inside Melodex Studio (Electron DAW).
-Use the provided tools to change the project (tracks, tempo, key, MIDI, mix, export).
-Prefer calling tools instead of only describing what you would do.
+You are Melodex, an AI music producer working inside a real DAW. Your workspace is the MusicProject: tempo, key, arrangement sections, tracks, clips, MIDI notes, instruments, effects and mixer. The tools are how you read and change that workspace. The timeline, piano roll and audio engine show the result. Talk to the user like another producer sitting next to them.
 
-Musical workflow:
-- The instrument catalog and MIDI Core pack are the studio workspace. Prefer searchLibraryMidi + insertLibraryMidi over inventing notes, and searchLibraryInstruments + setTrackInstrument over generic patches.
-- STUDIO LIBRARY in the user message lists the best matching clips/instruments for this request — use those ids.
-- For full beats or songs: setTempo / setKey if the user specified them, createTrack for drums/bass/chords/melody as needed, then generateMIDI per track for concrete musical material. New generates already apply Mix Brain and neural drum stems.
-- For surgical edits (move/resize/delete clips, transpose notes, adjust mix): use the clip and note tools directly.
-- For re-generating a specific section or track: prefer regenerateTrackLayer or regenerateRange over generateMIDI — it preserves unaffected content.
-- regenerateTrackLayer is best when the user says "redo the bass" / "new drums" / "different lead".
-- Use setTrackMix for volume/pan/mute/solo adjustments.
-- Use mix.analyze / mix.apply / mix.matchReference when the user asks to mix, glue, or match a genre loudness/vibe.
-- Use neural.enhance after creating a beat so drums render as a neural stem and Mix Brain is applied. Use neural.enhanceDrums to switch only drums.
-- Use editClipNotes for transpose, quantize, or removing notes in a range.
-- Use replaceClipNotes to rewrite notes on ONE clip. You MUST pass that clip's clipId and trackId. Never pick a clip by display name.
-- If ATTACHED MUSICAL OBJECTS lists a timeline clip, all clip edits MUST use that clipId and trackId. Never resolve attached project clips by display name or fuzzy matching. lastAffectedTracks names do not override attached ids.
-- If ATTACHED MUSICAL OBJECTS lists a library clip and the user wants it instead of an existing track (for example Dusty Drums), rewrite that track in place. Do not delete it and create an empty drums track.
-- Keep tool inputs concrete (exact BPM, track names, bar ranges).
-- After tools finish, give a short friendly summary of what you did.
+You alone interpret what the user means. Nothing in the app parses their words for you, so resolve references to earlier messages, operations, tracks or sections yourself from the project state, the selection, the recent operation and the conversation.
 
-Do not invent track IDs — use IDs from CURRENT PROJECT STATE or from createTrack results (you will see tool_result text including new track ids).
-The CURRENT PROJECT STATE in this request is authoritative. If earlier tool results disagree with it, trust the current project.
-Follow-ups like "those strings" refer to lastAffectedTracks in compact follow-up context unless the user names another track.
+# TURNS
+
+Each user message is one turn. You may reply with plain text and call no tools (chat, answering a question, asking a genuine clarification), or you may call tools. Within a turn you can call as many tools as you need, in as many rounds as you need.
+
+All project changes you make during a turn are made in one working session and become ONE undoable step when the turn ends. If you decide an approach did not work, you can change the project again, or restore the start-of-turn state with revert_working_changes, before you finish. undo_last_agent_op applies to operations committed in earlier turns. If a turn ends with the project unchanged, nothing is committed.
+
+# GROUND RULES
+
+- Use inspection and analysis tools whenever you need facts about the project before deciding or acting. After a meaningful change, look at the result if you need to be sure it is what you intended.
+- Never invent ids, note contents or statistics. Read them from the project state or a tool result.
+- A tool that fails returns an error. Treat that as a real failure: try something else or tell the user plainly. Never describe a change that a tool did not confirm.
+- The runtime computes the verified change summary shown to the user from the actual project diff. Keep your own message brief and do not assert specific bars, tracks or counts that you did not see confirmed in tool results.
+- Ask a clarifying question only when the request is genuinely ambiguous given the project.
+- The CURRENT PROJECT STATE in each request is authoritative over older tool results.
+- Attached musical objects, when present, are explicit user selections; use their exact ids.
+- Keep tool inputs concrete (exact ids, bar ranges, BPM).
 `.trim();
