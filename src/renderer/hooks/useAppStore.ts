@@ -64,6 +64,8 @@ import {
   restoreProjectFromSnapshot,
 } from '../../services/chatSession';
 import { createProject } from '../../services/aiPlan';
+import { describeProtection, type Protection } from '../../services/protections';
+import { compactConversation } from '@common/conversationCompaction';
 import { computeVerifiedDiff } from '../../services/verifiedDiff';
 import { projectHistory, snapshotCommand, type ProjectHistoryEntry } from '../../services/projectHistory';
 import {
@@ -374,9 +376,12 @@ interface AppState {
 const DEFAULT_TRACK_COLORS = TRACK_COLORS;
 
 let copilotAnthropicMessages: CopilotApiMessage[] = [];
+/** Scopes the agent asked the runtime to protect; session-level, cleared when the project changes. */
+let agentProtections: Protection[] = [];
 
 function resetCopilotConversation(): void {
   copilotAnthropicMessages = [];
+  agentProtections = [];
 }
 
 const INITIAL_MESSAGES: ChatMessage[] = [];
@@ -852,8 +857,53 @@ function formatCopilotToolLabel(
       return `set instrument on "${trName(String(tool.input.trackId ?? ''))}"`;
     case 'explainSelection':
       return tool.name;
-    default:
-      return tool.name;
+    default: {
+      // Activity text is derived only from the tool that is actually running and its real arguments.
+      const ref = String(tool.input.trackQuery ?? '') || (tool.input.trackId ? trName(String(tool.input.trackId)) : '');
+      const bars =
+        tool.input.startBar !== undefined && tool.input.endBar !== undefined
+          ? ` bars ${String(tool.input.startBar)}–${String(tool.input.endBar)}`
+          : '';
+      const target = [ref && `"${ref}"`, bars.trim()].filter(Boolean).join(' ');
+      const verb: Record<string, string> = {
+        inspect_project: 'Inspecting project',
+        inspect_track: 'Inspecting',
+        inspect_section: 'Inspecting section',
+        inspect_selection: 'Inspecting selection',
+        inspect_recent_change: 'Reviewing last change',
+        inspect_midi: 'Reading notes of',
+        inspect_library_midi: 'Reading library clip',
+        inspect_working_diff: 'Checking changes so far',
+        analyze_track_repetition: 'Analyzing repetition of',
+        analyze_note_density: 'Analyzing density of',
+        analyze_rhythm: 'Analyzing rhythm of',
+        analyze_harmony: 'Analyzing harmony',
+        analyze_pitch_motion: 'Analyzing pitch motion of',
+        analyze_range_velocity: 'Analyzing range and velocity of',
+        analyze_section_energy: 'Comparing section energy',
+        compare_sections: 'Comparing sections',
+        compare_tracks: 'Comparing tracks',
+        transform_midi: 'Transforming notes of',
+        revert_working_changes: 'Discarding working changes',
+        revert_previous_operation: 'Reverting previous operation',
+        protect_scope: 'Protecting scope',
+        clear_protection: 'Clearing protection',
+        write_midi: 'Writing MIDI to',
+        generateMIDI: 'Generating MIDI for',
+        build_project_skeleton: 'Building first arrangement',
+        undo_last_agent_op: 'Undoing last operation',
+        redo_last_operation: 'Redoing operation',
+        play_section: 'Playing section',
+        start_transport: 'Starting playback',
+        stop_transport: 'Stopping playback',
+        replaceClipNotes: 'Rewriting notes of',
+        editClipNotes: 'Editing notes of',
+        regenerateRange: 'Regenerating',
+        regenerateTrackLayer: 'Regenerating layer of',
+      };
+      const v = verb[tool.name];
+      return v ? `${v}${target ? ` ${target}` : ''}` : tool.name;
+    }
   }
 }
 
@@ -862,6 +912,11 @@ function buildDawToolContext(): DawToolContext {
     getProject: () => useAppStore.getState().currentProject,
     getStatusLine: () => useAppStore.getState().statusLine ?? '',
     getTurnBaseline: () => agentTurnBaseline,
+    getProtections: () => agentProtections,
+    setProtections: (next) => {
+      agentProtections = next;
+    },
+    getLastCommittedEntry: () => projectHistory.peekLastCommitted(),
     updateProject: (updater, options) => useAppStore.getState().updateProject(updater, options),
     addTrack: (request) => useAppStore.getState().addTrack(request),
     exportStems: async (format) => {
@@ -892,7 +947,7 @@ function buildDawToolContext(): DawToolContext {
       const before = cur();
       await useAppStore.getState().redo();
       const changed = before !== cur();
-      if (changed) noteHistoryNavigation();
+      if (changed) noteHistoryNavigation(-1);
       return changed;
     },
     playSection: async (startBar, endBar) => {
@@ -909,7 +964,7 @@ function buildDawToolContext(): DawToolContext {
       const before = fingerprintProject(useAppStore.getState().currentProject ?? { arrangement: [], tracks: [], bpm: 0, key: '', timeSignature: '4/4', durationBars: 0 } as unknown as MusicProject);
       await useAppStore.getState().undo();
       const after = fingerprintProject(useAppStore.getState().currentProject ?? { arrangement: [], tracks: [], bpm: 0, key: '', timeSignature: '4/4', durationBars: 0 } as unknown as MusicProject);
-      if (before !== after) noteHistoryNavigation();
+      if (before !== after) noteHistoryNavigation(1);
       return before !== after;
     }
   };
@@ -936,12 +991,18 @@ function buildDawToolContext(): DawToolContext {
 let agentTransactionActive = false;
 /** Set when the agent used undo/redo this turn: the project already matches a history state. */
 let agentPostNavigationFingerprint: string | null = null;
+/** The project right after the agent's last undo/redo this turn (edits after it are committed relative to it). */
+let agentPostNavigationProject: MusicProject | null = null;
+/** Undo steps minus redo steps the agent took this turn (to restore the history cursor if it then edits). */
+let agentHistoryNetUndos = 0;
 /** The committed project as it was when the current agent turn began. */
 let agentTurnBaseline: MusicProject | null = null;
 
-function noteHistoryNavigation(): void {
+function noteHistoryNavigation(delta: 1 | -1): void {
+  agentHistoryNetUndos += delta;
   const cur = useAppStore.getState().currentProject;
   agentPostNavigationFingerprint = cur ? fingerprintProject(cur) : null;
+  agentPostNavigationProject = cur ? (structuredClone(cur) as MusicProject) : null;
 }
 
 async function runAirouterAgent(
@@ -960,10 +1021,14 @@ async function runAirouterAgent(
     return false;
   }
 
+  // Older turns keep the dialogue but not their raw tool payloads (see compactConversation).
+  copilotAnthropicMessages = compactConversation(copilotAnthropicMessages);
   const userIdx = copilotAnthropicMessages.length;
   copilotAnthropicMessages.push({ role: 'user', content: copilotFirstUserTurn });
   agentTransactionActive = true;
   agentPostNavigationFingerprint = null;
+  agentPostNavigationProject = null;
+  agentHistoryNetUndos = 0;
   agentTurnBaseline = snapshot;
 
   let streamUnsub: (() => void) | undefined;
@@ -984,7 +1049,9 @@ async function runAirouterAgent(
 
     let lastModel = AGENT_INITIAL_MODEL_LABEL;
     const allToolCards: CopilotToolCard[] = [];
-    const maxRounds = 18;
+    const maxRounds = 30;
+    let exhaustedRounds = false;
+    const usageTotals = { rounds: 0, prompt: 0, cached: 0, completion: 0 };
 
     for (let round = 0; round < maxRounds; round += 1) {
       const projectNow = useAppStore.getState().currentProject ?? snapshot;
@@ -1016,6 +1083,7 @@ async function runAirouterAgent(
           copilotSelectedTrackId: timelineState.selectedTrackId ?? '',
           copilotFocusedSectionId: timelineState.focusedSectionId ?? '',
           copilotRecentUserMessages: recentUserMessages as unknown as JsonValue,
+          copilotProtections: agentProtections.map(describeProtection) as unknown as JsonValue,
           copilotRecentOperation: recentOperationLine
         },
       };
@@ -1032,11 +1100,20 @@ async function runAirouterAgent(
       const roundResult = await api.ai.copilotRound(enrichedProject, copilotAnthropicMessages);
 
       if (!roundResult.success || !roundResult.data) {
-        copilotAnthropicMessages.splice(userIdx);
-        return false;
+        // Surface the real reason; the catch below rolls the working project back.
+        throw new Error(roundResult.message || 'The AI request failed.');
       }
 
-      const { stopReason, assistantText, toolUses, model } = roundResult.data;
+      const { stopReason, assistantText, toolUses, model, usage } = roundResult.data;
+      if (usage) {
+        usageTotals.rounds += 1;
+        usageTotals.prompt += usage.promptTokens;
+        usageTotals.cached += usage.cachedTokens ?? 0;
+        usageTotals.completion += usage.completionTokens;
+        console.log(
+          `[AI Agent] round ${round + 1}: tools=[${toolUses.map((t) => t.name).join(', ') || 'none'}] in=${usage.promptTokens} cached=${usage.cachedTokens ?? 0} out=${usage.completionTokens}`
+        );
+      }
       if (typeof model === 'string' && model.length > 0) {
         lastModel = model;
       }
@@ -1086,6 +1163,8 @@ async function runAirouterAgent(
         const strings: string[] = [];
         for (const tu of toolUses) {
           try {
+            const running = allToolCards.find((c) => c.id === tu.id);
+            if (running) useAppStore.setState({ statusLine: `${running.label}…` });
             const usageOp = operationForTool(tu.name);
             if (usageOp) await ledger.ensure(usageOp, tu.name);
             strings.push(await executeDawTool(tu.name, tu.input, ctx));
@@ -1100,6 +1179,7 @@ async function runAirouterAgent(
         }
 
         copilotAnthropicMessages.push(...toolResultsForInvocations(toolUses, strings));
+        if (round === maxRounds - 1) exhaustedRounds = true;
         continue;
       }
 
@@ -1126,6 +1206,13 @@ async function runAirouterAgent(
     //      the model's own explanation; otherwise be honest. No
     //      commit, no history, no fake "Done.".
     // -------------------------------------------------------------------
+    if (usageTotals.rounds > 0) {
+      const uncached = usageTotals.prompt - usageTotals.cached;
+      const cost = (uncached * 3 + usageTotals.cached * 0.3 + usageTotals.completion * 15) / 1_000_000;
+      console.log(
+        `[AI Agent] turn usage: rounds=${usageTotals.rounds} input=${usageTotals.prompt} cached=${usageTotals.cached} uncached=${uncached} output=${usageTotals.completion} approxCost=$${cost.toFixed(4)}${usageTotals.cached === 0 ? ' (NO cache hits: prompt caching is not being applied)' : ''}`
+      );
+    }
     const projectAfter = useAppStore.getState().currentProject ?? snapshot;
     // The verified account comes from the real before/after projects, never from the model's text.
     const diffLines = computeVerifiedDiff(snapshot, projectAfter).lines;
@@ -1133,7 +1220,10 @@ async function runAirouterAgent(
     const executedToolCount = allToolCards.length;
     const anyToolCalled = executedToolCount > 0;
     const musicallyChanged = fingerprintProject(snapshot) !== fingerprintProject(projectAfter);
-    const rawExplanation = fullExplanation.trim();
+    const rawExplanation = [
+      fullExplanation.trim(),
+      exhaustedRounds ? `(I stopped after ${maxRounds} steps; the project reflects the work completed so far.)` : ''
+    ].filter(Boolean).join('\n\n');
 
     console.log(
       `[AI Agent] outcome: toolsCalled=${anyToolCalled} musicallyChanged=${musicallyChanged} textLen=${rawExplanation.length} tracksBefore=${snapshot.tracks.length} tracksAfter=${projectAfter.tracks.length}`
@@ -1179,17 +1269,31 @@ async function runAirouterAgent(
         agentPostNavigationFingerprint !== null &&
         fingerprintProject(projectAfter) === agentPostNavigationFingerprint;
       if (!onlyHistoryNavigation) {
+        // If the agent navigated history (undo/redo) and then kept editing, put the history
+        // cursor back where this turn started, so the turn is exactly ONE step from the
+        // state the user had, and undoing it restores that state precisely.
+        while (agentHistoryNetUndos > 0) {
+          projectHistory.redo(snapshot);
+          agentHistoryNetUndos -= 1;
+        }
+        while (agentHistoryNetUndos < 0) {
+          projectHistory.undo(snapshot);
+          agentHistoryNetUndos += 1;
+        }
         projectHistory.execute(
           snapshotCommand(createHistoryLabelFromPrompt(displayPrompt), snapshot, projectAfter),
           snapshot
         );
+        recordCommittedAiOperation({
+          before: snapshot,
+          after: projectAfter,
+          prompt: displayPrompt,
+          actions: [],
+        });
+      } else {
+        // Pure undo/redo is not a creative operation: nothing to remember as "what you just did".
+        useAppStore.setState({ lastAiOperation: null });
       }
-      recordCommittedAiOperation({
-        before: snapshot,
-        after: projectAfter,
-        prompt: displayPrompt,
-        actions: [],
-      });
 
       const recap = rawExplanation.length > 0
         ? rawExplanation
@@ -1259,7 +1363,7 @@ async function runAirouterAgent(
       statusLine: 'Tools ran; project unchanged.',
     });
     return true;
-  } catch {
+  } catch (error) {
     copilotAnthropicMessages.splice(userIdx);
     // Roll back: a thrown turn must never leave a half-built project behind.
     const current = useAppStore.getState().currentProject;
@@ -1267,7 +1371,7 @@ async function runAirouterAgent(
       agentTransactionActive = false;
       await useAppStore.getState().setCurrentProject(restoreProjectFromSnapshot(snapshot));
     }
-    return false;
+    throw error;
   } finally {
     agentTransactionActive = false;
     streamUnsub?.();
@@ -1964,6 +2068,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       || (project !== null && previousProject.id !== project.id);
     if (isDifferentProject) {
       copilotAnthropicMessages.length = 0;
+      agentProtections = [];
     }
     set({
       currentProject: structuredClone(normalizedProject) as MusicProject,
