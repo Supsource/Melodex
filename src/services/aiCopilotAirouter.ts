@@ -47,6 +47,7 @@ export async function runCopilotRound(options: {
   toolUses: Array<{ id: string; name: string; input: Record<string, unknown> }>;
   model: string;
   content: CopilotApiMessage;
+  usage?: { promptTokens: number; completionTokens: number; cachedTokens?: number };
 }> {
   if (!isAirouterConfigured()) {
     throw new Error('AIRouter is not configured. Set AIROUTER_API_KEY in .env.');
@@ -61,7 +62,6 @@ export async function runCopilotRound(options: {
   const snapshot = selectedClipIds
     ? buildProjectSnapshot(options.project, { selectedClipIds })
     : buildProjectSnapshot(options.project);
-  const system = `${COPILOT_TOOL_SYSTEM_PROMPT}\n\n${snapshot}`;
 
   const result = await completeChatStream({
     provider,
@@ -75,7 +75,15 @@ export async function runCopilotRound(options: {
       }))
     ),
     messages: [
-      { role: 'system', content: system },
+      // Stable prefix (tools + system prompt) first and marked cacheable; everything that
+      // changes per round (project summary) comes after the breakpoint.
+      {
+        role: 'system',
+        content: [
+          { type: 'text', text: COPILOT_TOOL_SYSTEM_PROMPT, cache_control: { type: 'ephemeral' } },
+          { type: 'text', text: snapshot }
+        ]
+      },
       ...toAirouterMessages(options.messages)
     ],
     onTextDelta: (text) => {
@@ -88,11 +96,18 @@ export async function runCopilotRound(options: {
 
   const assistantText = result.text;
   const toolUses = result.toolCalls;
+  if (result.usage) {
+    const u = result.usage;
+    console.log(
+      `[Agent round] tools=[${toolUses.map((t) => t.name).join(', ') || 'none'}] in=${u.promptTokens} cached=${u.cachedTokens ?? 0} uncached=${u.promptTokens - (u.cachedTokens ?? 0)} out=${u.completionTokens}`
+    );
+  }
   return {
     stopReason,
     assistantText,
     toolUses,
     model: result.model || model,
-    content: assistantMessageFromRound(assistantText, toolUses)
+    content: assistantMessageFromRound(assistantText, toolUses),
+    ...(result.usage ? { usage: result.usage } : {})
   };
 }
