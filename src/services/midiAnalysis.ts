@@ -258,3 +258,21 @@ export function formatCompareTracks(
 export function notesOf(project: MusicProject, track: Track): MidiNoteEvent[] {
   return getTrackClips(track).flatMap((clip) => resolveClipNotes(clip, project));
 }
+
+
+/** Compact, purely numeric description of a set of notes (no note-by-note data). */
+export function describeNoteStats(notes: PlacedNote[]): { count: number; pitch: string; durationBeats: string; velocity: string } {
+  if (notes.length === 0) return { count: 0, pitch: 'none', durationBeats: 'none', velocity: 'none' };
+  const span = (xs: number[], f: (n: number) => string) => {
+    const lo = Math.min(...xs);
+    const hi = Math.max(...xs);
+    return lo === hi ? f(lo) : `${f(lo)}–${f(hi)}`;
+  };
+  const r2 = (n: number) => String(Math.round(n * 100) / 100);
+  return {
+    count: notes.length,
+    pitch: span(notes.map((n) => n.pitch), String),
+    durationBeats: span(notes.map((n) => n.durationBeats), r2),
+    velocity: span(notes.map((n) => n.velocity), String)
+  };
+}
