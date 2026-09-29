@@ -13,12 +13,12 @@ import (
 	"github.com/Supsource/Melodex/backend/internal/usage"
 )
 
-func consumeMode(t *testing.T, gen *generations.Service, user uuid.UUID, mode, prompt string, tracks []string, n int) {
+func consumeMode(t *testing.T, gen *generations.Service, user uuid.UUID, mode, operation string, n int) {
 	t.Helper()
 	ctx := context.Background()
 	for i := 0; i < n; i++ {
 		res, err := gen.Create(ctx, generations.CreateInput{
-			UserID: user, Provider: "local", Prompt: prompt, TrackTypes: tracks, GenerationMode: mode,
+			UserID: user, Provider: "local", Operation: operation, GenerationMode: mode,
 		})
 		if err != nil {
 			t.Fatalf("create %s %d: %v", mode, i, err)
@@ -29,10 +29,10 @@ func consumeMode(t *testing.T, gen *generations.Service, user uuid.UUID, mode, p
 	}
 }
 
-func assertRejected(t *testing.T, gen *generations.Service, user uuid.UUID, mode, prompt string, tracks []string, meter usage.Meter) {
+func assertRejected(t *testing.T, gen *generations.Service, user uuid.UUID, mode, operation string, meter usage.Meter) {
 	t.Helper()
 	_, err := gen.Create(context.Background(), generations.CreateInput{
-		UserID: user, Provider: "local", Prompt: prompt, TrackTypes: tracks, GenerationMode: mode,
+		UserID: user, Provider: "local", Operation: operation, GenerationMode: mode,
 	})
 	if !usage.IsInsufficient(err) {
 		t.Fatalf("expected insufficient %s, got %v", meter, err)
@@ -44,9 +44,6 @@ func assertRejected(t *testing.T, gen *generations.Service, user uuid.UUID, mode
 }
 
 func TestAllowanceMatrix(t *testing.T) {
-	songPrompt := "Create a chill lo-fi beat at 85 BPM"
-	editPrompt := "Make the chorus punchier"
-	editTracks := []string{"drums", "bass", "piano"}
 	cases := []struct {
 		name  string
 		plan  domain.PlanID
@@ -70,12 +67,12 @@ func TestAllowanceMatrix(t *testing.T) {
 			if ent.MaxTracks != nil {
 				t.Fatalf("max tracks %+v", ent.MaxTracks)
 			}
-			consumeMode(t, gen, user, "wav", songPrompt, nil, tc.songs)
-			assertRejected(t, gen, user, "stems", songPrompt, nil, usage.MeterSong)
-			consumeMode(t, gen, user, "midi", songPrompt, nil, tc.midi)
-			assertRejected(t, gen, user, "midi", songPrompt, nil, usage.MeterMidi)
-			consumeMode(t, gen, user, "midi", editPrompt, editTracks, tc.edits)
-			assertRejected(t, gen, user, "midi", editPrompt, editTracks, usage.MeterEdit)
+			consumeMode(t, gen, user, "wav", "song_generation", tc.songs)
+			assertRejected(t, gen, user, "stems", "song_generation", usage.MeterSong)
+			consumeMode(t, gen, user, "midi", "midi_generation", tc.midi)
+			assertRejected(t, gen, user, "midi", "midi_generation", usage.MeterMidi)
+			consumeMode(t, gen, user, "", "project_edit", tc.edits)
+			assertRejected(t, gen, user, "", "project_edit", usage.MeterEdit)
 		})
 	}
 }
@@ -84,7 +81,7 @@ func TestFailedGenerationDoesNotConsume(t *testing.T) {
 	usageSvc, gen, _, _, user := setupPaid(t, "pdt_hobby", domain.PlanHobby)
 	ctx := context.Background()
 	res, err := gen.Create(ctx, generations.CreateInput{
-		UserID: user, Provider: "local", Prompt: "Create a chill lo-fi beat", GenerationMode: "wav",
+		UserID: user, Provider: "local", Operation: "song_generation", GenerationMode: "wav",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -97,7 +94,7 @@ func TestFailedGenerationDoesNotConsume(t *testing.T) {
 		t.Fatalf("failure consumed a song %+v", bal)
 	}
 	res, err = gen.Create(ctx, generations.CreateInput{
-		UserID: user, Provider: "local", Prompt: "Create a chill lo-fi beat", GenerationMode: "midi",
+		UserID: user, Provider: "local", Operation: "midi_generation",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -114,7 +111,7 @@ func TestFailedGenerationDoesNotConsume(t *testing.T) {
 func TestConcurrentRequestsCannotOverspend(t *testing.T) {
 	_, gen, _, _, user := setupPaid(t, "pdt_hobby", domain.PlanHobby)
 	ctx := context.Background()
-	consumeMode(t, gen, user, "wav", "Create a chill lo-fi beat", nil, 9)
+	consumeMode(t, gen, user, "wav", "song_generation", 9)
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	okCount := 0
@@ -124,7 +121,7 @@ func TestConcurrentRequestsCannotOverspend(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			res, err := gen.Create(ctx, generations.CreateInput{
-				UserID: user, Provider: "local", Prompt: "Create a chill lo-fi beat", GenerationMode: "wav",
+				UserID: user, Provider: "local", Operation: "song_generation", GenerationMode: "wav",
 			})
 			mu.Lock()
 			defer mu.Unlock()
