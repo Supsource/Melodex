@@ -701,6 +701,14 @@ const fallbackBridge: DesktopBridge = {
       });
     }
   },
+  midiGen: {
+    async generate() {
+      return { ok: false as const, error: 'Text2MIDI requires the Electron shell.' };
+    },
+    async status() {
+      return { state: 'failed' as const, error: 'Text2MIDI requires the Electron shell.' };
+    }
+  },
   async webSearch(_query: string): Promise<WebSearchResponse> {
     return {
       results: [],
@@ -823,6 +831,7 @@ function adaptElectronBridge(bridge: ElectronBridge): DesktopBridge {
     exportLocation: bridge.exportLocation ?? fallbackBridge.exportLocation,
     plugins: bridge.plugins ?? fallbackBridge.plugins,
     webSearch: bridge.webSearch,
+    midiGen: bridge.midiGen ?? fallbackBridge.midiGen,
     auth: bridge.auth ?? fallbackBridge.auth,
     entitlements: {
       get: bridge.entitlements?.get ?? fallbackBridge.entitlements.get,
