@@ -1,5 +1,6 @@
 import type { JsonValue, MusicProject, Track } from './types';
 import { getProjectLength } from './project';
+import { readScratchpadFromUnknown, renderScratchpad } from './agentScratchpad';
 
 /** Infer diatonic scale label from project key string like "F Minor" or "C major". */
 export function inferScaleFromKey(key: string): string {
@@ -84,6 +85,13 @@ export function buildProjectSnapshot(
     ? `\n\nPROTECTED SCOPES (enforced by the runtime; tool calls that change them are refused):\n${protectionLines.map((line) => `  ${line}`).join('\n')}`
     : '';
 
+  // Agent working memory (scratchpad). Owned and mutated by the model through
+  // the `agent_memory` tool; stashed on metadata by the loop so this builder
+  // renders it exactly like the other per-round context blocks.
+  const scratchpad = readScratchpadFromUnknown(meta.copilotScratchpad);
+  const rendered = renderScratchpad(scratchpad);
+  const scratchpadBlock = rendered ? `\n\n${rendered}` : '';
+
   return `
 CURRENT PROJECT STATE:
 - Title: ${project.name}
@@ -100,7 +108,7 @@ ${project.tracks
     (t) =>
       `  [${t.id}] "${t.name}" (${t.type}) — ${clipCountForTrack(t)} clips, vol=${t.volume}, pan=${t.pan.toFixed(2)}, ${t.muted ? 'MUTED' : 'active'}${t.solo ? ' SOLO' : ''}, instrument: ${t.instrumentId ?? 'default'}`
   )
-  .join('\n')}${recentMessagesBlock}${recentOperationBlock}${protectionBlock}
+  .join('\n')}${recentMessagesBlock}${recentOperationBlock}${protectionBlock}${scratchpadBlock}
 `.trim();
 }
 
@@ -111,6 +119,43 @@ export interface DawToolDefinition {
 }
 
 export const DAW_TOOLS: DawToolDefinition[] = [
+  // -------------------------------------------------------------------------
+  // AGENT MEMORY — the only tool that reads/writes your working memory
+  // (the "AGENT WORKING MEMORY" block in the system message). Does not
+  // touch the project. Use it to commit to a plan at the start of a turn,
+  // record what you tried after each real tool call, and keep a short list
+  // of what to do next so your reasoning survives across rounds.
+  // -------------------------------------------------------------------------
+  {
+    name: 'agent_memory',
+    description:
+      "Read or write your working memory. This is the ONLY state that persists across rounds besides the project itself. Call it at the start of a non-trivial turn with action='set_goal' and action='set_plan'; after any real tool call that produced new information, call action='log_tried' with a one-line outcome; before you continue, call action='set_next' to pin the immediate next steps. Use action='note' for observations that don't fit a plan step. action='show' returns the current memory. action='clear' resets it. Keep entries short (<=240 chars); longer text is truncated. This tool never changes the project.",
+    input_schema: {
+      type: 'object',
+      properties: {
+        action: {
+          type: 'string',
+          enum: ['set_goal', 'set_plan', 'log_tried', 'set_next', 'note', 'show', 'clear'],
+          description: 'What to do to the scratchpad.'
+        },
+        goal: { type: 'string', description: "For 'set_goal': the user's intent in your own words." },
+        plan: {
+          type: 'array',
+          items: { type: 'string' },
+          description: "For 'set_plan': ordered high-level steps."
+        },
+        step: { type: 'string', description: "For 'log_tried': what you just attempted." },
+        outcome: { type: 'string', description: "For 'log_tried': one-line observed result." },
+        next: {
+          type: 'array',
+          items: { type: 'string' },
+          description: "For 'set_next': the immediate next actions (first entry = right now)."
+        },
+        text: { type: 'string', description: "For 'note': a short observation or open question." }
+      },
+      required: ['action']
+    }
+  },
   // -------------------------------------------------------------------------
   // INSPECTION TOOLS — read-only. All values come from
   // the real MusicProject (no fabrication).
@@ -876,4 +921,15 @@ All project changes you make during a turn are made in one working session and b
 - Attached musical objects, when present, are explicit user selections; use their exact ids.
 - Keep tool inputs concrete (exact ids, bar ranges, BPM).
 - New musical material comes from the Text2MIDI model (generate_midi, then place_generated_midi). It is conditioned on your caption text only. write_midi and transform_midi apply exactly the notes or operations you specify.
+
+# WORKING MEMORY (agent_memory)
+
+You are an agent, not a reactive chat. For any turn that will take more than one tool call:
+
+1. First call agent_memory with action='set_goal' (what the user is really asking for, in your own words) and action='set_plan' (ordered high-level steps). Do this BEFORE other tool calls. For trivial single-step turns (e.g. "mute drums") you may skip it.
+2. After each real tool call that teaches you something — an inspection result, a successful change, a failure, a Text2MIDI candidate — call agent_memory with action='log_tried' using a one-line outcome. This is how you remember across rounds; raw tool results get summarised away.
+3. When your immediate plan changes (new idea, something failed, user clarified), call action='set_next' to pin the next 1–3 steps. The first entry is what you are about to do.
+4. Use action='note' sparingly for observations or open questions that don't belong in the plan.
+5. Treat the AGENT WORKING MEMORY block in each request as your own ground truth about what you were doing. If it contradicts what you remember from the conversation, trust the block.
+6. Do not restate the whole scratchpad in your user-facing messages. Keep user replies short and about the music.
 `.trim();
