@@ -53,6 +53,12 @@ import {
   ticksPerBarFromTimeSignature
 } from '../../services/projectLookup';
 import { formatRecentOperationForPrompt } from '../../services/aiOperationRecord';
+import {
+  applyAgentMemory,
+  emptyScratchpad,
+  parseAgentMemoryAction,
+  type AgentScratchpad
+} from '../../common/agentScratchpad';
 
 export interface DawToolContext {
   getProject: () => MusicProject | null;
@@ -99,6 +105,13 @@ export interface DawToolContext {
   playSection?: (startBar: number, endBar: number) => Promise<void>;
   startTransport?: () => Promise<void>;
   stopTransport?: () => Promise<void>;
+
+  // -----------------------------------------------------------------------
+  // Agent working memory (scratchpad). Owned by the agent loop; mutated
+  // only through the `agent_memory` tool. See src/common/agentScratchpad.ts.
+  // -----------------------------------------------------------------------
+  getScratchpad?: () => AgentScratchpad;
+  setScratchpad?: (next: AgentScratchpad) => void;
 }
 
 const KNOWN_TRACK_TYPES: ReadonlySet<string> = new Set([
@@ -848,6 +861,21 @@ export async function executeDawTool(
   input: Record<string, unknown>,
   ctx: DawToolContext
 ): Promise<string> {
+  if (toolName === 'agent_memory') {
+    if (!ctx.getScratchpad || !ctx.setScratchpad) {
+      throw new ToolFailure('Working memory is not available in this surface.');
+    }
+    const action = parseAgentMemoryAction(input.action);
+    if (!action) {
+      throw new ToolFailure(
+        "agent_memory needs action to be one of: set_goal, set_plan, log_tried, set_next, note, show, clear."
+      );
+    }
+    const current = ctx.getScratchpad() ?? emptyScratchpad();
+    const { next, summary } = applyAgentMemory(current, action, input);
+    if (next !== current) ctx.setScratchpad(next);
+    return summary;
+  }
   if (toolName === 'protect_scope') {
     const project = ctx.getProject();
     if (!project) throw new ToolFailure('No project loaded.');
