@@ -80,6 +80,7 @@ import { projectThumbnailToUint8Array } from '@/lib/projectThumbnail';
 import { useTimelineStore } from '@/hooks/useTimelineStore';
 import { executeDawTool, toolResultsForInvocations } from '@/services/dawToolExecutor';
 import type { DawToolContext } from '@/services/dawToolExecutor';
+import { emptyScratchpad, type AgentScratchpad } from '../../common/agentScratchpad';
 import { safeParseMusicalEditProposal } from '../../music-ops/schema';
 import { fingerprintProject } from '../../music-ops/fingerprint';
 import type { MusicalEditProposal } from '../../music-ops/types';
@@ -380,9 +381,19 @@ let copilotAnthropicMessages: CopilotApiMessage[] = [];
 /** Scopes the agent asked the runtime to protect; session-level, cleared when the project changes. */
 let agentProtections: Protection[] = [];
 
+/**
+ * Agent working memory for the CURRENT user turn. Reset at the start of
+ * each turn; mutated only through the `agent_memory` tool. The agent loop
+ * also stashes it on `enrichedProject.metadata.copilotScratchpad` each
+ * round so the system-prompt builder can render it. See
+ * src/common/agentScratchpad.ts.
+ */
+let agentScratchpad: AgentScratchpad = emptyScratchpad();
+
 function resetCopilotConversation(): void {
   copilotAnthropicMessages = [];
   agentProtections = [];
+  agentScratchpad = emptyScratchpad();
 }
 
 const INITIAL_MESSAGES: ChatMessage[] = [];
@@ -914,6 +925,10 @@ function buildDawToolContext(): DawToolContext {
     setProtections: (next) => {
       agentProtections = next;
     },
+    getScratchpad: () => agentScratchpad,
+    setScratchpad: (next) => {
+      agentScratchpad = next;
+    },
     getLastCommittedEntry: () => projectHistory.peekLastCommitted(),
     updateProject: (updater, options) => useAppStore.getState().updateProject(updater, options),
     addTrack: (request) => useAppStore.getState().addTrack(request),
@@ -1028,6 +1043,9 @@ async function runAirouterAgent(
   agentPostNavigationProject = null;
   agentHistoryNetUndos = 0;
   agentTurnBaseline = snapshot;
+  // Scratchpad is per-turn. A fresh goal/plan belongs to each user request;
+  // carrying one over would confuse the agent on the next turn.
+  agentScratchpad = emptyScratchpad();
 
   let streamUnsub: (() => void) | undefined;
   let fullExplanation = '';
@@ -1082,7 +1100,8 @@ async function runAirouterAgent(
           copilotFocusedSectionId: timelineState.focusedSectionId ?? '',
           copilotRecentUserMessages: recentUserMessages as unknown as JsonValue,
           copilotProtections: agentProtections.map(describeProtection) as unknown as JsonValue,
-          copilotRecentOperation: recentOperationLine
+          copilotRecentOperation: recentOperationLine,
+          copilotScratchpad: agentScratchpad as unknown as JsonValue
         },
       };
 
@@ -2083,6 +2102,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (isDifferentProject) {
       copilotAnthropicMessages.length = 0;
       agentProtections = [];
+      agentScratchpad = emptyScratchpad();
     }
     set({
       currentProject: structuredClone(normalizedProject) as MusicProject,
