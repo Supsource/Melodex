@@ -129,7 +129,7 @@ export const DAW_TOOLS: DawToolDefinition[] = [
   {
     name: 'agent_memory',
     description:
-      "Read or write your working memory. This is the ONLY state that persists across rounds besides the project itself. Call it at the start of a non-trivial turn with action='set_goal' and action='set_plan'; after any real tool call that produced new information, call action='log_tried' with a one-line outcome; before you continue, call action='set_next' to pin the immediate next steps. Use action='note' for observations that don't fit a plan step. action='show' returns the current memory. action='clear' resets it. Keep entries short (<=240 chars); longer text is truncated. This tool never changes the project.",
+      "Read or write your working memory for long multi-round turns: action='set_goal' / 'set_plan' to commit to a plan, 'log_tried' for a one-line outcome worth keeping, 'set_next' to pin the immediate next steps, 'note' for an observation, 'show' to read it back, 'clear' to reset. Always call it alongside other tool calls in the same response, never alone. Keep entries short (<=240 chars); longer text is truncated. This tool never changes the project.",
     input_schema: {
       type: 'object',
       properties: {
@@ -666,15 +666,16 @@ export const DAW_TOOLS: DawToolDefinition[] = [
   {
     name: 'insertLibraryMidi',
     description:
-      'Insert a MIDI Core clip onto a track at a bar. Transposes to the project key. Requires a clip id from searchLibraryMidi.',
+      'Insert a MIDI Core clip onto a track at a bar. Transposes to the project key. Requires a clip id from searchLibraryMidi. Address the track by trackId, or by trackQuery (track name) for a track created earlier in the same batch.',
     input_schema: {
       type: 'object',
       properties: {
         clipId: { type: 'string' },
         trackId: { type: 'string' },
+        trackQuery: { type: 'string', description: 'Track name, when you do not have the id yet.' },
         barStart: { type: 'number', description: '1-based start bar' }
       },
-      required: ['clipId', 'trackId', 'barStart']
+      required: ['clipId', 'barStart']
     }
   },
   {
@@ -906,7 +907,9 @@ You alone interpret what the user means. Nothing in the app parses their words f
 
 # TURNS
 
-Each user message is one turn. You may reply with plain text and call no tools (chat, answering a question, asking a genuine clarification), or you may call tools. Within a turn you can call as many tools as you need, in as many rounds as you need.
+Each user message is one turn. You may reply with plain text and call no tools (chat, answering a question, asking a genuine clarification), or you may call tools. Within a turn you can call as many tools as you need.
+
+Every round re-sends the whole conversation, so rounds are the main cost of a turn. Put every tool call whose inputs you already know into the SAME response; they run in the order you list them. For example: all library searches at once, then every inspection at once, then every createTrack together with the insertLibraryMidi calls that fill those tracks (insertLibraryMidi can address a track created earlier in the same batch by trackQuery=name). Only start a new round when a call needs facts you have not seen yet. Skip narration between rounds; one short message at the end is enough.
 
 All project changes you make during a turn are made in one working session and become ONE undoable step when the turn ends. If you decide an approach did not work, you can change the project again, or restore the start-of-turn state with revert_working_changes, before you finish. undo_last_agent_op applies to operations committed in earlier turns. If a turn ends with the project unchanged, nothing is committed.
 
@@ -924,12 +927,10 @@ All project changes you make during a turn are made in one working session and b
 
 # WORKING MEMORY (agent_memory)
 
-You are an agent, not a reactive chat. For any turn that will take more than one tool call:
+Within a turn, every tool result stays in the conversation, so you do not need memory to remember what you just did. agent_memory is for long turns (roughly 6+ rounds) where a goal and plan help you stay on track:
 
-1. First call agent_memory with action='set_goal' (what the user is really asking for, in your own words) and action='set_plan' (ordered high-level steps). Do this BEFORE other tool calls. For trivial single-step turns (e.g. "mute drums") you may skip it.
-2. After each real tool call that teaches you something — an inspection result, a successful change, a failure, a Text2MIDI candidate — call agent_memory with action='log_tried' using a one-line outcome. This is how you remember across rounds; raw tool results get summarised away.
-3. When your immediate plan changes (new idea, something failed, user clarified), call action='set_next' to pin the next 1–3 steps. The first entry is what you are about to do.
-4. Use action='note' sparingly for observations or open questions that don't belong in the plan.
-5. Treat the AGENT WORKING MEMORY block in each request as your own ground truth about what you were doing. If it contradicts what you remember from the conversation, trust the block.
-6. Do not restate the whole scratchpad in your user-facing messages. Keep user replies short and about the music.
+1. If you use it, set the goal and plan in the same response as your first real tool calls, never as a round of its own.
+2. Log outcomes (action='log_tried') only for failures or decisions you will need later, and always alongside other tool calls.
+3. Treat the AGENT WORKING MEMORY block in each request as your own ground truth about what you were doing.
+4. Do not restate the scratchpad in your user-facing messages. Keep user replies short and about the music.
 `.trim();
