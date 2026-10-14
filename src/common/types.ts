@@ -1194,7 +1194,7 @@ export interface DesktopBridge {
         assistantText: string;
         toolUses: Array<{ id: string; name: string; input: Record<string, unknown> }>;
         model: string;
-        usage?: { promptTokens: number; completionTokens: number; cachedTokens?: number };
+        usage?: { promptTokens: number; completionTokens: number; cachedTokens?: number; costUsd?: number };
       } | null>
     >;
     onCopilotStream: (listener: (event: CopilotStreamEvent) => void) => () => void;
