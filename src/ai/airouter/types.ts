@@ -61,7 +61,7 @@ export interface AirouterCompleteResult {
   finishReason: string | null;
   toolCalls: AirouterToolCall[];
   /** Provider-reported token usage for this request, when the gateway returns it. */
-  usage?: { promptTokens: number; completionTokens: number; cachedTokens?: number };
+  usage?: { promptTokens: number; completionTokens: number; cachedTokens?: number; costUsd?: number };
 }
 
 export interface AirouterLogEntry {
