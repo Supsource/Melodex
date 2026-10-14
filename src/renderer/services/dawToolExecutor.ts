@@ -1252,15 +1252,14 @@ async function executeDawToolUnchecked(
         throw new ToolFailure('MIDI library is only available in the desktop app.');
       }
       const clipId = String(input.clipId ?? '');
-      const trackId = String(input.trackId ?? '');
       const barStart = Math.max(1, Math.round(Number(input.barStart ?? 1)));
       const detail = await getDesktopApi().content.midi.getClip(clipId);
       if (!detail) throw new ToolFailure(`Unknown library clip id ${clipId}. Search with searchLibraryMidi first.`);
       const project = ctx.getProject();
       if (!project) throw new ToolFailure('No project loaded.');
-      if (!project.tracks.some((track) => track.id === trackId)) {
-        throw new ToolFailure(`Unknown trackId ${trackId}.`);
-      }
+      const target = resolveTrackFromInput(project, input);
+      if (!target) throw new ToolFailure('Pass trackId or trackQuery.');
+      const trackId = target.id;
       await ctx.updateProject(
         (p) =>
           insertLibraryMidiClip(p, {
