@@ -860,7 +860,7 @@ function formatCopilotToolLabel(
     case 'searchLibraryMidi':
       return `search MIDI library: "${String(tool.input.query ?? '')}"`;
     case 'insertLibraryMidi':
-      return `insert MIDI clip on "${trName(String(tool.input.trackId ?? ''))}"`;
+      return `insert MIDI clip on "${tool.input.trackId ? trName(String(tool.input.trackId)) : String(tool.input.trackQuery ?? 'track')}"`;
     case 'searchLibraryInstruments':
       return `search instruments: "${String(tool.input.query ?? '')}"`;
     case 'setTrackInstrument':
@@ -1067,7 +1067,7 @@ async function runAirouterAgent(
     const allToolCards: CopilotToolCard[] = [];
     const maxRounds = 30;
     let exhaustedRounds = false;
-    const usageTotals = { rounds: 0, prompt: 0, cached: 0, completion: 0 };
+    const usageTotals = { rounds: 0, prompt: 0, cached: 0, completion: 0, costUsd: 0, costReported: false };
 
     for (let round = 0; round < maxRounds; round += 1) {
       const projectNow = useAppStore.getState().currentProject ?? snapshot;
@@ -1127,6 +1127,10 @@ async function runAirouterAgent(
         usageTotals.prompt += usage.promptTokens;
         usageTotals.cached += usage.cachedTokens ?? 0;
         usageTotals.completion += usage.completionTokens;
+        if (typeof usage.costUsd === 'number') {
+          usageTotals.costUsd += usage.costUsd;
+          usageTotals.costReported = true;
+        }
         console.log(
           `[AI Agent] round ${round + 1}: tools=[${toolUses.map((t) => t.name).join(', ') || 'none'}] in=${usage.promptTokens} cached=${usage.cachedTokens ?? 0} out=${usage.completionTokens}`
         );
@@ -1241,9 +1245,11 @@ async function runAirouterAgent(
     // -------------------------------------------------------------------
     if (usageTotals.rounds > 0) {
       const uncached = usageTotals.prompt - usageTotals.cached;
-      const cost = (uncached * 3 + usageTotals.cached * 0.3 + usageTotals.completion * 15) / 1_000_000;
+      const cost = usageTotals.costReported
+        ? usageTotals.costUsd
+        : (uncached * 3 + usageTotals.cached * 0.3 + usageTotals.completion * 15) / 1_000_000;
       console.log(
-        `[AI Agent] turn usage: rounds=${usageTotals.rounds} input=${usageTotals.prompt} cached=${usageTotals.cached} uncached=${uncached} output=${usageTotals.completion} approxCost=$${cost.toFixed(4)}${usageTotals.cached === 0 ? ' (NO cache hits: prompt caching is not being applied)' : ''}`
+        `[AI Agent] turn usage: rounds=${usageTotals.rounds} input=${usageTotals.prompt} cached=${usageTotals.cached} uncached=${uncached} output=${usageTotals.completion} ${usageTotals.costReported ? 'cost' : 'approxCost'}=$${cost.toFixed(4)}${usageTotals.cached === 0 ? ' (NO cache hits: prompt caching is not being applied)' : ''}`
       );
     }
     const projectAfter = useAppStore.getState().currentProject ?? snapshot;
