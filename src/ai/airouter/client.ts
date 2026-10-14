@@ -204,6 +204,7 @@ interface ChatCompletionsPayload {
     prompt_tokens?: number;
     completion_tokens?: number;
     prompt_tokens_details?: { cached_tokens?: number };
+    total_cost?: number;
   };
 }
 
@@ -214,7 +215,8 @@ function usageFromPayload(payload: ChatCompletionsPayload): AirouterCompleteResu
   return {
     promptTokens: u.prompt_tokens,
     completionTokens: u.completion_tokens ?? 0,
-    ...(typeof cached === 'number' ? { cachedTokens: cached } : {})
+    ...(typeof cached === 'number' ? { cachedTokens: cached } : {}),
+    ...(typeof u.total_cost === 'number' ? { costUsd: u.total_cost } : {})
   };
 }
 
