@@ -39,7 +39,8 @@ function defaultLog(entry: AirouterLogEntry): void {
     ok: entry.ok,
     status: entry.status,
     latencyMs: entry.latencyMs,
-    retryCount: entry.retryCount
+    retryCount: entry.retryCount,
+    ...(entry.usage ? { promptTokens: entry.usage.promptTokens, completionTokens: entry.usage.completionTokens, cachedTokens: entry.usage.cachedTokens ?? 0 } : {})
   });
 }
 
@@ -104,6 +105,14 @@ function parseToolInput(raw: string): Record<string, unknown> {
   }
 }
 
+/** Provider function names must match ^[a-zA-Z0-9_-]{1,64}$; DAW tool names may contain dots. */
+export function encodeToolName(name: string): string {
+  return name.replace(/\./g, '_dot_');
+}
+export function decodeToolName(name: string): string {
+  return name.replace(/_dot_/g, '.');
+}
+
 function toolCallsFromMessage(toolCalls: unknown): AirouterToolCall[] {
   if (!Array.isArray(toolCalls)) {
     return [];
@@ -121,7 +130,7 @@ function toolCallsFromMessage(toolCalls: unknown): AirouterToolCall[] {
     }
     out.push({
       id,
-      name,
+      name: decodeToolName(name),
       input: parseToolInput(item.function?.arguments ?? '{}')
     });
   }
@@ -134,7 +143,7 @@ export function toOpenAiTools(
   return tools.map((tool) => ({
     type: 'function',
     function: {
-      name: tool.name,
+      name: encodeToolName(tool.name),
       description: tool.description ?? '',
       parameters: tool.input_schema
     }
@@ -191,6 +200,24 @@ interface ChatCompletionsPayload {
     };
   }>;
   error?: { message?: string; type?: string };
+  usage?: {
+    prompt_tokens?: number;
+    completion_tokens?: number;
+    prompt_tokens_details?: { cached_tokens?: number };
+    total_cost?: number;
+  };
+}
+
+function usageFromPayload(payload: ChatCompletionsPayload): AirouterCompleteResult['usage'] {
+  const u = payload.usage;
+  if (!u || typeof u.prompt_tokens !== 'number') return undefined;
+  const cached = u.prompt_tokens_details?.cached_tokens;
+  return {
+    promptTokens: u.prompt_tokens,
+    completionTokens: u.completion_tokens ?? 0,
+    ...(typeof cached === 'number' ? { cachedTokens: cached } : {}),
+    ...(typeof u.total_cost === 'number' ? { costUsd: u.total_cost } : {})
+  };
 }
 
 function resultFromPayload(payload: ChatCompletionsPayload, fallbackModel: string): AirouterCompleteResult {
@@ -200,7 +227,8 @@ function resultFromPayload(payload: ChatCompletionsPayload, fallbackModel: strin
     text,
     model: payload.model || fallbackModel,
     finishReason: choice?.finish_reason ?? null,
-    toolCalls: toolCallsFromMessage(choice?.message?.tool_calls)
+    toolCalls: toolCallsFromMessage(choice?.message?.tool_calls),
+    ...(usageFromPayload(payload) ? { usage: usageFromPayload(payload)! } : {})
   };
 }
 
@@ -228,6 +256,7 @@ async function parseSseStream(
   let text = '';
   let model = '';
   let finishReason: string | null = null;
+  let usage: AirouterCompleteResult['usage'];
   const toolAcc = new Map<number, { id: string; name: string; arguments: string }>();
 
   const consumeData = (data: string): void => {
@@ -240,9 +269,16 @@ async function parseSseStream(
     } catch {
       return;
     }
+    if (payload.error) {
+      throw new AirouterRequestError(
+        `AIRouter upstream error: ${payload.error.message || payload.error.type || 'unknown'}`,
+        502
+      );
+    }
     if (typeof payload.model === 'string' && payload.model.length > 0) {
       model = payload.model;
     }
+    usage = usageFromPayload(payload) ?? usage;
     const choice = payload.choices?.[0];
     if (!choice) {
       return;
@@ -309,7 +345,7 @@ async function parseSseStream(
     .sort((a, b) => a[0] - b[0])
     .map(([, call]) => ({
       id: call.id,
-      name: call.name,
+      name: decodeToolName(call.name),
       input: parseToolInput(call.arguments)
     }))
     .filter((call) => call.id && call.name);
@@ -318,7 +354,8 @@ async function parseSseStream(
     text: text.trim(),
     model,
     finishReason,
-    toolCalls
+    toolCalls,
+    ...(usage ? { usage } : {})
   };
 }
 
@@ -331,7 +368,8 @@ function buildRequestBody(
     model: request.model,
     messages: request.messages,
     max_tokens: request.maxTokens,
-    stream
+    stream,
+    ...(stream ? { stream_options: { include_usage: true } } : {})
   };
   if (typeof request.temperature === 'number') {
     body.temperature = request.temperature;
@@ -424,7 +462,8 @@ export function createAirouterClient(deps: AirouterClientDeps = {}) {
           ok: true,
           status: response.status,
           latencyMs: nowMs() - started,
-          retryCount: attempt - 1
+          retryCount: attempt - 1,
+          ...(result.usage ? { usage: result.usage } : {})
         });
         return {
           ...result,
@@ -532,7 +571,14 @@ export function toAirouterMessages(
     out.push({
       role: message.role,
       content,
-      ...(message.tool_calls && message.tool_calls.length > 0 ? { tool_calls: message.tool_calls } : {}),
+      ...(message.tool_calls && message.tool_calls.length > 0
+        ? {
+            tool_calls: message.tool_calls.map((c) => ({
+              ...c,
+              function: c.function ? { ...c.function, name: encodeToolName(c.function.name ?? '') } : c.function
+            }))
+          }
+        : {}),
       ...(typeof message.tool_call_id === 'string' ? { tool_call_id: message.tool_call_id } : {})
     });
   }

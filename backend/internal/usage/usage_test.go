@@ -35,11 +35,11 @@ func setupPaid(t *testing.T, product string, plan domain.PlanID) (*usage.Service
 	return usageSvc, gen, bill, db, user
 }
 
-func consume(t *testing.T, gen *generations.Service, user uuid.UUID, prompt string, tracks []string, n int) {
+func consume(t *testing.T, gen *generations.Service, user uuid.UUID, operation string, n int) {
 	t.Helper()
 	ctx := context.Background()
 	for i := 0; i < n; i++ {
-		res, err := gen.Create(ctx, generations.CreateInput{UserID: user, Provider: "local", Prompt: prompt, TrackTypes: tracks})
+		res, err := gen.Create(ctx, generations.CreateInput{UserID: user, Provider: "local", Operation: operation})
 		if err != nil {
 			t.Fatalf("create %d: %v", i, err)
 		}
@@ -55,8 +55,8 @@ func TestFreeLimits(t *testing.T) {
 	bill := billing.New(db, usageSvc, nil)
 	gen := generations.New(db, usageSvc, bill, nil)
 	user := uuid.New()
-	consume(t, gen, user, "Create a chill lo-fi beat at 85 BPM", nil, 2)
-	_, err := gen.Create(context.Background(), generations.CreateInput{UserID: user, Provider: "local", Prompt: "Create a chill lo-fi beat at 85 BPM"})
+	consume(t, gen, user, "song_generation", 2)
+	_, err := gen.Create(context.Background(), generations.CreateInput{UserID: user, Provider: "local", Operation: "song_generation"})
 	if !usage.IsInsufficient(err) {
 		t.Fatalf("expected insufficient gens, got %v", err)
 	}
@@ -64,9 +64,9 @@ func TestFreeLimits(t *testing.T) {
 	if meter != usage.MeterSong {
 		t.Fatalf("meter %s", meter)
 	}
-	consume(t, gen, user, "Make the chorus punchier", []string{"drums", "bass", "piano"}, 20)
+	consume(t, gen, user, "project_edit", 20)
 	_, err = gen.Create(context.Background(), generations.CreateInput{
-		UserID: user, Provider: "local", Prompt: "Make the chorus punchier", TrackTypes: []string{"drums", "bass"},
+		UserID: user, Provider: "local", Operation: "project_edit",
 	})
 	if !usage.IsInsufficient(err) {
 		t.Fatalf("expected insufficient edits, got %v", err)
@@ -79,9 +79,9 @@ func TestFreeExhaustOneMeterKeepsTheOther(t *testing.T) {
 	bill := billing.New(db, usageSvc, nil)
 	gen := generations.New(db, usageSvc, bill, nil)
 	user := uuid.New()
-	consume(t, gen, user, "Create a chill lo-fi beat at 85 BPM", nil, 2)
+	consume(t, gen, user, "song_generation", 2)
 	res, err := gen.Create(context.Background(), generations.CreateInput{
-		UserID: user, Provider: "local", Prompt: "Make the bass darker", TrackTypes: []string{"bass"},
+		UserID: user, Provider: "local", Operation: "project_edit",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -126,8 +126,8 @@ func TestPlanLimits(t *testing.T) {
 
 func TestMetersAreIndependent(t *testing.T) {
 	usageSvc, gen, _, _, user := setupPaid(t, "pdt_hobby", domain.PlanHobby)
-	consume(t, gen, user, "Create a chill lo-fi beat at 85 BPM", nil, 3)
-	consume(t, gen, user, "Change the bassline", []string{"bass"}, 2)
+	consume(t, gen, user, "song_generation", 3)
+	consume(t, gen, user, "project_edit", 2)
 	bal, _ := usageSvc.Balance(context.Background(), user)
 	if bal.GenerationAvailable != 7 || bal.EditAvailable != 98 || bal.MidiAvailable != 30 {
 		t.Fatalf("%+v", bal)
@@ -138,8 +138,7 @@ func TestOneTurnOneUnit(t *testing.T) {
 	usageSvc, gen, _, _, user := setupPaid(t, "pdt_hobby", domain.PlanHobby)
 	res, err := gen.Create(context.Background(), generations.CreateInput{
 		UserID: user, Provider: "local",
-		Prompt:     "Make the chorus more energetic, add strings and change the bassline",
-		TrackTypes: []string{"drums", "bass", "piano"},
+		Operation: "project_edit",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -292,11 +291,11 @@ func TestPeriodInputPaidVsFree(t *testing.T) {
 func TestDuplicateIdempotency(t *testing.T) {
 	usageSvc, gen, _, _, user := setupPaid(t, "pdt_hobby", domain.PlanHobby)
 	ctx := context.Background()
-	a, err := gen.Create(ctx, generations.CreateInput{UserID: user, Provider: "local", IdempotencyKey: "turn-1", Prompt: "Generate a cinematic track"})
+	a, err := gen.Create(ctx, generations.CreateInput{UserID: user, Provider: "local", IdempotencyKey: "turn-1", Operation: "song_generation"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := gen.Create(ctx, generations.CreateInput{UserID: user, Provider: "local", IdempotencyKey: "turn-1", Prompt: "Generate a cinematic track"})
+	b, err := gen.Create(ctx, generations.CreateInput{UserID: user, Provider: "local", IdempotencyKey: "turn-1", Operation: "song_generation"})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -225,12 +225,6 @@ export const MELODY_PHRASE_SHAPES: number[][] = [
   [0, 0.5, 1, 1.75],      // descending tail
 ];
 
-/**
- * Pick a melody phrase shape using the generation token.
- */
-export function pickMelodyShape(token: string, discriminator: string): number[] {
-  return pickVariation(MELODY_PHRASE_SHAPES, token, `melody-shape:${discriminator}`);
-}
 
 // ---------------------------------------------------------------------------
 // Melody rhythm shapes
@@ -257,12 +251,6 @@ export const MELODY_RHYTHM_SHAPES: number[][] = [
   [0, 0.5, 1, 1.75],         // descending tail
 ];
 
-/**
- * Deterministically pick a rhythm shape using the generation token.
- */
-export function pickRhythmShape(token: string, discriminator: string): number[] {
-  return pickVariation(MELODY_RHYTHM_SHAPES, token, `rhythm-shape:${discriminator}`);
-}
 
 // ---------------------------------------------------------------------------
 // Arrangement templates
@@ -279,12 +267,6 @@ export const ARRANGEMENT_TEMPLATES: ArrangementSection[][] = [
   ['verse', 'chorus', 'outro'],                      // Template E – minimal
 ];
 
-/**
- * Pick an arrangement template deterministically using the generation token.
- */
-export function pickArrangementTemplate(token: string): ArrangementSection[] {
-  return pickVariation(ARRANGEMENT_TEMPLATES, token, 'arrangement-template');
-}
 
 // ---------------------------------------------------------------------------
 // Chord rhythm patterns
@@ -309,9 +291,6 @@ export const CHORD_RHYTHM_PATTERNS: number[][] = [
   [1.5, 0.5, 1, 0.5, 0.5],      // long-short-short
 ];
 
-export function pickChordRhythm(token: string, discriminator: string): number[] {
-  return pickVariation(CHORD_RHYTHM_PATTERNS, token, `chord-rhythm:${discriminator}`);
-}
 
 // ---------------------------------------------------------------------------
 // Energy curves — [intro, verse, chorus, bridge, outro]
@@ -411,17 +390,7 @@ function pickFromPool(pool: readonly string[], token: string, offset: number): s
   return pool[index] ?? '';
 }
 
-export function getInstrumentForCategory(category: string, token: string, offset: number): string {
-  const pool = INSTRUMENT_LIBRARY[category] ?? [];
-  return pickFromPool(pool, token, offset);
-}
 
-export function shouldAddExtraTrack(token: string, trackType: 'texture' | 'counter_melody'): boolean {
-  const threshold = trackType === 'texture' ? 0.20 : 0.15;
-  const seed = trackType === 'texture' ? `${token}:add-texture` : `${token}:add-counter`;
-  const value = hashStr(seed) / 4294967296;
-  return value < threshold;
-}
 
 export const styleInstrumentMap: Record<MusicStyle, PaletteEntry[]> = {
   lofi: [
@@ -748,188 +717,7 @@ const STYLE_PROFILE_NAMES: Record<MusicStyle, string[]> = {
 
 const PROFILE_BY_NAME = new Map(INSTRUMENT_PROFILES.map((profile) => [profile.name, profile] as const));
 
-function profilesForStyle(style: MusicStyle): InstrumentProfile[] {
-  return (STYLE_PROFILE_NAMES[style] ?? [])
-    .map((name) => PROFILE_BY_NAME.get(name))
-    .filter((profile): profile is InstrumentProfile => Boolean(profile));
-}
 
-function instrumentTypeMatches(trackType: TrackType, profileType: TrackType): boolean {
-  return trackType === profileType ||
-    (trackType === 'guitar' && profileType === 'electric_guitar') ||
-    (trackType === 'lead' && profileType === 'pluck') ||
-    (trackType === 'pads' && profileType === 'ambient') ||
-    (trackType === 'electric_guitar' && profileType === 'guitar');
-}
 
-function inferPromptPreferredProfiles(prompt: string): string[] {
-  const lowered = prompt.toLowerCase();
-  const preferred = new Set<string>();
 
-  if (lowered.includes('guitar beat')) {
-    preferred.add('lofi_guitar');
-    preferred.add('electric_guitar_clean');
-  }
-  if (lowered.includes('ambient track') || lowered.includes('ambient')) {
-    preferred.add('warm_pad');
-    preferred.add('string_ensemble');
-    preferred.add('ambient_texture');
-  }
-  if (lowered.includes('lofi')) {
-    preferred.add('rhodes_piano');
-    preferred.add('lofi_guitar');
-    preferred.add('warm_pad');
-  }
-  if (lowered.includes('jazz')) {
-    preferred.add('jazz_guitar');
-    preferred.add('rhodes_piano');
-  }
-  if (lowered.includes('pad')) {
-    preferred.add('warm_pad');
-    preferred.add('analog_pad');
-  }
-  if (lowered.includes('pluck')) {
-    preferred.add('pluck_synth');
-  }
-  if (lowered.includes('bell')) {
-    preferred.add('bell');
-  }
 
-  return [...preferred];
-}
-
-function fallbackProfileForEntry(entry: PaletteEntry): InstrumentProfile {
-  return {
-    name: `${entry.type}_${entry.instrument}`,
-    instrument: entry.instrument,
-    instrumentType: entry.type,
-    registerRange: entry.type === 'bass' ? 'low' : entry.type === 'lead' || entry.type === 'strings' || entry.type === 'ambient' || entry.type === 'fx' ? 'high' : 'mid',
-    velocityRange: entry.type === 'pads' || entry.type === 'ambient' ? [0.2, 0.46] : [0.32, 0.78],
-    articulation: entry.type === 'pads' || entry.type === 'strings' || entry.type === 'ambient' ? 'sustained' : entry.type === 'drums' || entry.type === 'percussion' ? 'percussive' : 'clean',
-    rhythmDensity: entry.type === 'drums' || entry.type === 'percussion' || entry.type === 'pluck' ? 'dense' : entry.type === 'pads' || entry.type === 'ambient' ? 'sparse' : 'medium'
-  };
-}
-
-/**
- * For every TrackType that the style palette offers, deterministically pick
- * one specific instrument using the generation token.
- * Returns one entry per unique TrackType present in the palette.
- */
-export function pickStyleInstruments(
-  style: MusicStyle,
-  token: string,
-  prompt = ''
-): SelectedInstrument[] {
-  const plan = createInstrumentPlan(style, prompt, ['chorus'], new Set(), token);
-  const selected: SelectedInstrument[] = [];
-  const occupiedTimbres = new Set<string>();
-  const usedTrackTypes = new Set<TrackType>();
-
-  for (const planned of plan.plannedInstruments) {
-    if (usedTrackTypes.has(planned.trackType)) {
-      continue;
-    }
-
-    const instrumentEntry = planned.instrument;
-    const profileName = `${instrumentEntry.id}_${instrumentEntry.trackType}`;
-    let profile = PROFILE_BY_NAME.get(profileName);
-
-    if (!profile) {
-      profile = fallbackProfileForEntry({
-        type: instrumentEntry.trackType,
-        instrument: instrumentEntry.instrumentId
-      });
-      profile.name = profileName;
-    }
-
-    const timbreKey = `${profile.registerRange}:${profile.articulation}`;
-    if (occupiedTimbres.has(timbreKey)) {
-      continue;
-    }
-
-    occupiedTimbres.add(timbreKey);
-    usedTrackTypes.add(planned.trackType);
-
-    selected.push({
-      type: planned.trackType,
-      instrument: instrumentEntry.instrumentId,
-      profile
-    });
-
-    console.log(`[InstrumentPlanner] profile: ${profile.name} register: ${profile.registerRange} density: ${profile.rhythmDensity}`);
-  }
-
-  if (selected.length === 0) {
-    const palette = styleInstrumentMap[style];
-    const styleProfiles = profilesForStyle(style);
-    const preferredProfileNames = inferPromptPreferredProfiles(prompt);
-    const typeGroups = new Map<TrackType, InstrumentProfile[]>();
-
-    for (const entry of palette) {
-      const profileMatches = styleProfiles.filter((profile) =>
-        instrumentTypeMatches(entry.type, profile.instrumentType) && profile.instrument === entry.instrument
-      );
-
-      const candidates = profileMatches.length > 0
-        ? profileMatches
-        : styleProfiles.filter((profile) => instrumentTypeMatches(entry.type, profile.instrumentType));
-      const resolvedCandidates = candidates.length > 0 ? candidates : [fallbackProfileForEntry(entry)];
-
-      const group = typeGroups.get(entry.type) ?? [];
-      resolvedCandidates.forEach((candidate) => {
-        if (!group.some((existing) => existing.name === candidate.name)) {
-          group.push(candidate);
-        }
-      });
-      typeGroups.set(entry.type, group);
-    }
-
-    for (const [trackType, candidates] of typeGroups) {
-      if (candidates.length === 0) {
-        continue;
-      }
-
-      const prioritized = [...candidates].sort((left, right) => {
-        const leftPreferred = preferredProfileNames.includes(left.name) ? 1 : 0;
-        const rightPreferred = preferredProfileNames.includes(right.name) ? 1 : 0;
-        if (leftPreferred !== rightPreferred) {
-          return rightPreferred - leftPreferred;
-        }
-
-        return left.name.localeCompare(right.name);
-      });
-
-      const timbreSafe = prioritized.filter((candidate) => !occupiedTimbres.has(`${candidate.registerRange}:${candidate.articulation}`));
-      const resolvedPool = timbreSafe.length > 0 ? timbreSafe : prioritized;
-      const picked = pickVariation(resolvedPool, token, `instr:${style}:${trackType}:${prompt.toLowerCase()}`);
-      occupiedTimbres.add(`${picked.registerRange}:${picked.articulation}`);
-      selected.push({ type: trackType, instrument: picked.instrument, profile: picked });
-      console.log(`[InstrumentSelector] profile: ${picked.name} register: ${picked.registerRange} density: ${picked.rhythmDensity}`);
-    }
-  }
-
-  const categoryMap: Record<string, string> = {
-    drums: 'drums', bass: 'bass', keys: 'keys', pads: 'pads',
-    leads: 'leads', textures: 'textures', strings: 'strings',
-    brass: 'brass', guitar: 'guitar', percussion: 'percussion'
-  };
-
-  console.log(`InstrumentSelector:`);
-  for (const sel of selected) {
-    const cat = categoryMap[sel.type] ?? sel.type;
-    const instrument = getInstrumentForCategory(cat, token, selected.indexOf(sel));
-    console.log(`  ${cat} = ${instrument || sel.instrument}`);
-  }
-
-  if (shouldAddExtraTrack(token, 'texture')) {
-    const textureInstrument = getInstrumentForCategory('textures', token, 99);
-    console.log(`  texture = ${textureInstrument}`);
-  }
-
-  if (shouldAddExtraTrack(token, 'counter_melody')) {
-    const counterInstrument = getInstrumentForCategory('leads', token, 98);
-    console.log(`  counter_melody = ${counterInstrument}`);
-  }
-
-  return selected;
-}

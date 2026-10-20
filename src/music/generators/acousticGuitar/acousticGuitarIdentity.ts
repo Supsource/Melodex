@@ -28,48 +28,6 @@ export function isAcousticGuitarTrack(track: {
   return false;
 }
 
-export function promptMentionsAcousticGuitar(prompt: string | undefined): boolean {
-  if (!prompt) return false;
-  const text = prompt.toLowerCase();
-  if (/\belectric guitar\b/.test(text) && !/\bacoustic guitar\b/.test(text)) {
-    return false;
-  }
-  if (/\bnylon guitar\b/.test(text) && !/\bacoustic guitar\b/.test(text)) {
-    return false;
-  }
-  if (/\bacoustic guitar\b/.test(text) || /\bsteel[- ]?(?:string )?guitar\b/.test(text)) {
-    return true;
-  }
-  if (/\bfingerpick(?:ed)? guitar\b/.test(text) && !/\belectric\b/.test(text)) {
-    return true;
-  }
-  return false;
-}
-
-export function acousticGuitarRoleFromPrompt(prompt: string | undefined, current?: TrackRole): TrackRole {
-  if (current === 'lead' || current === 'melody') {
-    return 'lead';
-  }
-  if (prompt && /\b(solo|lead)\b/i.test(prompt) && !/\b(strum|chords?|rhythm|harmony)\b/i.test(prompt)) {
-    return 'lead';
-  }
-  return 'harmony';
-}
-
-export function stampAcousticGuitarIdentity(track: Track, name = ACOUSTIC_GUITAR_DISPLAY_NAME): Track {
-  const stamped = applyTrackInstrumentSelection(track, ACOUSTIC_GUITAR_INSTRUMENT_ID);
-  const role = acousticGuitarRoleFromPrompt(name, track.role);
-  const keepName = track.name.trim().length > 0 && promptMentionsAcousticGuitar(track.name);
-  return {
-    ...stamped,
-    type: 'acoustic_guitar',
-    role,
-    name: keepName ? track.name : name,
-    gmProgram: ACOUSTIC_GUITAR_GM_PROGRAM,
-    instrumentId: ACOUSTIC_GUITAR_INSTRUMENT_ID,
-  };
-}
-
 export function projectHasBassFloor(tracks: Array<{
   type?: string;
   name?: string;

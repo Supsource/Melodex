@@ -11,9 +11,16 @@ export interface AirouterToolCallDelta {
   };
 }
 
+/** Text block; `cache_control` marks the end of a cacheable prefix (Anthropic prompt caching). */
+export interface AirouterTextBlock {
+  type: 'text';
+  text: string;
+  cache_control?: { type: 'ephemeral' };
+}
+
 export interface AirouterChatMessage {
   role: AirouterRole;
-  content: string | null;
+  content: string | null | AirouterTextBlock[];
   tool_calls?: AirouterToolCallDelta[];
   tool_call_id?: string;
 }
@@ -53,6 +60,8 @@ export interface AirouterCompleteResult {
   model: string;
   finishReason: string | null;
   toolCalls: AirouterToolCall[];
+  /** Provider-reported token usage for this request, when the gateway returns it. */
+  usage?: { promptTokens: number; completionTokens: number; cachedTokens?: number; costUsd?: number };
 }
 
 export interface AirouterLogEntry {
@@ -62,6 +71,7 @@ export interface AirouterLogEntry {
   status: number | null;
   latencyMs: number;
   retryCount: number;
+  usage?: AirouterCompleteResult['usage'];
 }
 
 export class AirouterRequestError extends Error {

@@ -723,22 +723,7 @@ function hashString(str: string): number {
   return hash >>> 0;
 }
 
-function pickRandomly<T>(items: T[], seed: string): T {
-  const index = hashString(seed) % items.length;
-  return items[index] as T;
-}
 
-function pickMultipleRandomly<T>(items: T[], count: number, seed: string): T[] {
-  if (count >= items.length) {
-    return [...items];
-  }
-  const shuffled = [...items].sort((a, b) => {
-    const aHash = hashString(`${seed}:${JSON.stringify(a)}`);
-    const bHash = hashString(`${seed}:${JSON.stringify(b)}`);
-    return aHash - bHash;
-  });
-  return shuffled.slice(0, count);
-}
 
 const GENRE_ROLE_PREFERENCES: Record<MusicStyle, Record<TrackRole, string[]>> = {
   lofi: {
@@ -1018,9 +1003,6 @@ export function getInstrumentsByGenre(genre: MusicStyle): InstrumentEntry[] {
   return INSTRUMENT_LIBRARY.filter((inst) => inst.genres.includes(genre));
 }
 
-export function getInstrumentsByRole(role: TrackRole): InstrumentEntry[] {
-  return INSTRUMENT_LIBRARY.filter((inst) => inst.roles.includes(role));
-}
 
 export function getInstrumentsByCategory(category: InstrumentCategory): InstrumentEntry[] {
   return INSTRUMENT_LIBRARY.filter((inst) => inst.category === category);
@@ -1034,30 +1016,4 @@ export function getInstrumentById(id: string): InstrumentEntry | undefined {
   return INSTRUMENTS_BY_ID.get(id);
 }
 
-export function formatInstrumentPlanDebug(result: InstrumentPlanResult): string {
-  const lines: string[] = [];
-  lines.push('[InstrumentPlanner]');
-  lines.push(`  genre: ${result.genre}`);
-  lines.push(`  prompt: "${result.prompt}"`);
-  lines.push('  selected:');
-  for (const inst of result.plannedInstruments) {
-    lines.push(`    - ${inst.instrument.name} (${inst.instrument.id}) [${inst.role}]`);
-  }
-  if (result.forcedInstruments.length > 0) {
-    lines.push('  forced by prompt:');
-    for (const inst of result.forcedInstruments) {
-      lines.push(`    - ${inst.name} (${inst.id})`);
-    }
-  }
-  lines.push(`  total tracks: ${result.totalTracks}`);
-  return lines.join('\n');
-}
 
-export function logInstrumentSelection(genre: MusicStyle, prompt: string, selectedInstruments: InstrumentEntry[]): void {
-  console.log('[InstrumentPlanner]');
-  console.log(`  genre: ${genre}`);
-  console.log('  selected:');
-  for (const inst of selectedInstruments) {
-    console.log(`    - ${inst.name} (${inst.id}) [${inst.roles.join(', ')}]`);
-  }
-}

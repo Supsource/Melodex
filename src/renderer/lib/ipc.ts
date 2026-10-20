@@ -523,29 +523,6 @@ const fallbackBridge: DesktopBridge = {
     }
   },
   ai: {
-    async interpretPrompt(_prompt: string, _project?: MusicProject): Promise<IpcResult<AIResponse | null>> {
-      return createFallbackResult(
-        'AI interpreter unavailable. Launch the Electron shell to use project actions.',
-        null
-      );
-    },
-    async planMusicalEdit(_input: {
-      prompt: string;
-      project: MusicProject;
-      provider: 'gemini' | 'openai' | 'anthropic';
-      model?: string;
-      selectedTrackIds?: string[];
-      selectedClipIds?: string[];
-      explicitClips?: import('../../common/musicalContext').ExplicitClipContext[];
-      focusedSectionId?: string | null;
-      playbackLoop?: { startBar: number; endBar: number } | null;
-      playheadBar?: number;
-    }) {
-      return createFallbackResult(
-        'Musical edit planner requires the Electron shell.',
-        null
-      );
-    },
     async copilotRound(): Promise<
       IpcResult<{
         stopReason: string | null;
@@ -553,6 +530,7 @@ const fallbackBridge: DesktopBridge = {
         assistantText: string;
         toolUses: Array<{ id: string; name: string; input: Record<string, unknown> }>;
         model: string;
+        usage?: { promptTokens: number; completionTokens: number; cachedTokens?: number; costUsd?: number };
       } | null>
     > {
       return createFallbackResult('Copilot requires the Electron shell.', null);
@@ -723,6 +701,14 @@ const fallbackBridge: DesktopBridge = {
       });
     }
   },
+  midiGen: {
+    async generate() {
+      return { ok: false as const, error: 'Text2MIDI requires the Electron shell.' };
+    },
+    async status() {
+      return { state: 'failed' as const, error: 'Text2MIDI requires the Electron shell.' };
+    }
+  },
   async webSearch(_query: string): Promise<WebSearchResponse> {
     return {
       results: [],
@@ -845,6 +831,7 @@ function adaptElectronBridge(bridge: ElectronBridge): DesktopBridge {
     exportLocation: bridge.exportLocation ?? fallbackBridge.exportLocation,
     plugins: bridge.plugins ?? fallbackBridge.plugins,
     webSearch: bridge.webSearch,
+    midiGen: bridge.midiGen ?? fallbackBridge.midiGen,
     auth: bridge.auth ?? fallbackBridge.auth,
     entitlements: {
       get: bridge.entitlements?.get ?? fallbackBridge.entitlements.get,

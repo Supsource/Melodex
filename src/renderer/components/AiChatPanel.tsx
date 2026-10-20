@@ -5,11 +5,8 @@ import { PACKAGED_CLOUD_AI_SIGN_IN } from '@common/desktopRelease';
 import type { AIResponse, ChatMessage, GenerationStage, MusicProject } from '@common/types';
 import { Button } from '@/components/ui/button';
 import { MusicalAttachmentChip } from '@/components/copilot/MusicalAttachmentChip';
-import { EditProposalCard } from '@/components/EditProposalCard';
 import { CopilotComposer } from '@/components/CopilotComposer';
 import { useAppStore } from '@/hooks/useAppStore';
-import { buildProposalCardSummary } from '../../music-ops/proposalSummary';
-import { currentUserRequestText } from '../../music-ops/scope';
 
 interface AiChatPanelProps {
   draft: string;
@@ -24,8 +21,6 @@ interface AiChatPanelProps {
   onRegenerate: () => Promise<void>;
   onSend: () => Promise<void>;
   onRetryPrompt: (prompt: string) => Promise<void>;
-  onApply: () => Promise<void>;
-  onDismiss: () => void;
   projectName?: string;
 }
 
@@ -102,8 +97,6 @@ export function AiChatPanel({
   onRegenerate,
   onSend,
   onRetryPrompt,
-  onApply,
-  onDismiss,
   projectName: _projectName
 }: AiChatPanelProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -115,8 +108,6 @@ export function AiChatPanel({
   const copilotAwaitingFirstToken = useAppStore((s) => s.copilotAwaitingFirstToken);
   const copilotToolsWorking = useAppStore((s) => s.copilotToolsWorking);
   const copilotActiveToolCards = useAppStore((s) => s.copilotActiveToolCards);
-  const pendingEdit = useAppStore((s) => s.pendingEdit);
-  const previewPendingEdit = useAppStore((s) => s.previewPendingEdit);
   const audioState = useAppStore((s) => s.audioState);
   const packagedDesktop = useAppStore((s) => s.appInfo?.packaged === true);
   const isAuthenticated = useAppStore((s) => s.isAuthenticated);
@@ -175,9 +166,7 @@ export function AiChatPanel({
               </div>
             ) : (
               <div className="space-y-2 text-[13px] leading-relaxed text-white/78">
-              {pendingEdit && pendingEdit.messageId === message.id ? null : (
               <div className="whitespace-pre-wrap">{renderInlineBold(message.content)}</div>
-              )}
               {(message.webSearchQuery || (message.webSearchResults && message.webSearchResults.length > 0) || message.webSearchError) ? (
                 <div className="mt-2 space-y-1.5 rounded-lg border border-[#4d9bff]/20 bg-[#4d9bff]/[0.05] p-2">
                   <div className="text-[10px] font-medium uppercase tracking-[0.14em] text-[#4d9bff]/85">
@@ -244,58 +233,16 @@ export function AiChatPanel({
                   ))}
                 </div>
               ) : null}
-              {pendingEdit && pendingEdit.messageId === message.id ? (
-                <EditProposalCard
-                  summary={buildProposalCardSummary(
-                    currentProject ?? pendingEdit.proposedProject,
-                    pendingEdit.proposedProject,
-                    pendingEdit.proposal,
-                    pendingEdit.mutations,
-                    pendingEdit.affected,
-                    currentUserRequestText(pendingEdit.prompt)
-                  )}
-                  verification={pendingEdit.verification}
-                  status={pendingEdit.status}
-                  busy={isBusy}
-                  previewing={audioState.playbackMode === 'previewing_proposal'}
-                  clarification={pendingEdit.proposal.clarificationQuestion ?? pendingEdit.proposal.explanation}
-                  commitFailure={pendingEdit.commitFailure}
-                  onAccept={() => void onApply()}
-                  onReject={onDismiss}
-                  onPreview={() => void previewPendingEdit()}
-                  onRegenerate={() => void useAppStore.getState().sendMutationPrompt(pendingEdit.prompt)}
-                />
-              ) : message.projectDiffSummary && message.projectDiffSummary.length > 0 && !message.pendingApply ? (
+              {message.projectDiffSummary && message.projectDiffSummary.length > 0 ? (
                 <div className="mt-2 rounded-lg border border-[#4d9bff]/25 bg-[#4d9bff]/[0.07] px-2.5 py-2">
                   <div className="text-[10px] font-medium uppercase tracking-[0.14em] text-[#4d9bff]/85">
-                    Applied
+                    Verified result
                   </div>
                   <ul className="mt-1 list-inside list-disc space-y-0.5 text-[12px] text-white/72">
                     {message.projectDiffSummary.map((line, i) => (
                       <li key={`${message.id}-diff-${i}`}>{line}</li>
                     ))}
                   </ul>
-                </div>
-              ) : null}
-              {message.pendingApply && !isBusy && !(pendingEdit && pendingEdit.messageId === message.id) ? (
-                <div className="mt-2 flex gap-2">
-                  <Button
-                    type="button"
-                    size="sm"
-                    className="h-8 rounded-none border border-white/[0.12] bg-white/[0.08] text-[11px] text-white/90 hover:bg-white/[0.12]"
-                    onClick={() => void onApply()}
-                  >
-                    Apply
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    className="h-8 rounded-none text-[11px] text-white/60 hover:text-white/85"
-                    onClick={onDismiss}
-                  >
-                    Dismiss
-                  </Button>
                 </div>
               ) : null}
               {message.changes && message.changes.length > 0 && !message.projectDiffSummary ? (

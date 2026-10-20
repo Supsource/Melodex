@@ -289,15 +289,15 @@ func (s *Server) handleCreateGeneration(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	var body struct {
-		Kind           string   `json:"kind"`
-		Provider       string   `json:"provider"`
-		RequestHash    string   `json:"requestHash"`
-		ProjectID      string   `json:"projectId"`
-		Prompt         string   `json:"prompt"`
-		TrackTypes     []string `json:"trackTypes"`
-		Meter          string   `json:"meter"`
-		Type           string   `json:"type"`
-		GenerationMode string   `json:"generationMode"`
+		Kind           string `json:"kind"`
+		Provider       string `json:"provider"`
+		RequestHash    string `json:"requestHash"`
+		ProjectID      string `json:"projectId"`
+		Prompt         string `json:"prompt"`
+		Meter          string `json:"meter"`
+		Type           string `json:"type"`
+		GenerationMode string `json:"generationMode"`
+		Operation      string `json:"operation"`
 	}
 	_ = json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&body)
 	var projectID *uuid.UUID
@@ -317,9 +317,13 @@ func (s *Server) handleCreateGeneration(w http.ResponseWriter, r *http.Request) 
 		ProjectID:      projectID,
 		IdempotencyKey: r.Header.Get("Idempotency-Key"),
 		Prompt:         body.Prompt,
-		TrackTypes:     body.TrackTypes,
 		GenerationMode: body.GenerationMode,
+		Operation:      body.Operation,
 	})
+	if errors.Is(err, generations.ErrOperationRequired) {
+		writeError(w, r, http.StatusBadRequest, err.Error())
+		return
+	}
 	if err != nil {
 		s.writeDomainError(w, r, err)
 		return

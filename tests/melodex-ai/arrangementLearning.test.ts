@@ -232,21 +232,6 @@ describe('Milestone 16 arrangement learning', () => {
     );
   });
 
-  it('adds lead for lofi only when prompt asks', () => {
-    const action: MusicAction = {
-      type: 'create_song',
-      parameters: {
-        genre: 'lofi',
-        mood: 'chill',
-        bpm: 85,
-      },
-    };
-    const plan = buildProductionPlanFromCreateSong(
-      action,
-      'lofi beat with a soft flute lead melody',
-    );
-    expect(plan.tracks.some((t) => t.type === 'melody')).toBe(true);
-  });
 
   it('strips planner melody from lofi and ensures pads', () => {
     const action: MusicAction = {

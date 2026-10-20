@@ -104,20 +104,9 @@ const bridge: ElectronBridge = {
       ipcRenderer.invoke(IPC_CHANNELS.dialogOpenDirectory, defaultPath ?? null) as Promise<string | null>
   },
   ai: {
-    interpretPrompt: (prompt: string, project?: MusicProject) =>
-      ipcRenderer.invoke(IPC_CHANNELS.aiInterpretPrompt, prompt, project),
-    planMusicalEdit: (input: {
-      prompt: string;
-      project: MusicProject;
-      provider: 'gemini' | 'openai' | 'anthropic';
-      model?: string;
-      selectedTrackIds?: string[];
-      selectedClipIds?: string[];
-      explicitClips?: import('../src/common/musicalContext').ExplicitClipContext[];
-      focusedSectionId?: string | null;
-      playbackLoop?: { startBar: number; endBar: number } | null;
-      playheadBar?: number;
-    }) => ipcRenderer.invoke(IPC_CHANNELS.aiPlanMusicalEdit, input),
+    // interpretPrompt + planMusicalEdit bridges were removed in the
+    // agent-first migration. The renderer talks to the AIRouter agent
+    // exclusively over `ai:copilot-round`.
     copilotRound: (project: MusicProject, messages: CopilotApiMessage[]) =>
       ipcRenderer.invoke(IPC_CHANNELS.aiCopilotRound, project, messages),
     onCopilotStream: (listener: (event: CopilotStreamEvent) => void) => {
@@ -355,6 +344,17 @@ const bridge: ElectronBridge = {
   },
   webSearch: (query: string) =>
     ipcRenderer.invoke(IPC_CHANNELS.webSearch, query) as Promise<WebSearchResponse>,
+  midiGen: {
+    generate: (req) => ipcRenderer.invoke(IPC_CHANNELS.midiGenGenerate, req),
+    status: () => ipcRenderer.invoke(IPC_CHANNELS.midiGenStatus),
+    onProgress: (listener) => {
+      const handler = (_event: Electron.IpcRendererEvent, payload: Parameters<typeof listener>[0]) => listener(payload);
+      ipcRenderer.on(IPC_CHANNELS.midiGenProgress, handler);
+      return () => {
+        ipcRenderer.removeListener(IPC_CHANNELS.midiGenProgress, handler);
+      };
+    }
+  },
   auth: {
     login: () => ipcRenderer.invoke(IPC_CHANNELS.authLogin) as Promise<void>,
     logout: () => ipcRenderer.invoke(IPC_CHANNELS.authLogout) as Promise<void>,
@@ -393,7 +393,7 @@ const bridge: ElectronBridge = {
     getCredits: () => ipcRenderer.invoke(IPC_CHANNELS.creditsGet) as Promise<CreditBalance>
   },
   controlPlane: {
-    beginGeneration: (input: { prompt: string; trackTypes?: string[]; provider?: string; generationMode?: string; idempotencyKey: string }) =>
+    beginGeneration: (input: { prompt: string; provider?: string; generationMode?: string; operation?: string; idempotencyKey: string }) =>
       ipcRenderer.invoke(IPC_CHANNELS.generationBegin, input) as Promise<ControlPlaneResult<GenerationJobStart>>,
     completeGeneration: (id: string) =>
       ipcRenderer.invoke(IPC_CHANNELS.generationComplete, id) as Promise<ControlPlaneResult<GenerationJobStart>>,

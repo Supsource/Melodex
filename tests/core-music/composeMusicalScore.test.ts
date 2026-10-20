@@ -6,7 +6,6 @@ import { buildComposerRequest } from '../../src/core-music/composer/buildRequest
 import {
   attachLlmComposerToCreateSong,
   composeMusicalScore,
-  parseComposerDirective,
 } from '../../src/core-music/composer/composeScore';
 import { SIMPLE_COMPOSER_SCORE } from '../../src/core-music/composer/fixture';
 import type { ComposerRequest } from '../../src/core-music/composer/types';
@@ -67,21 +66,6 @@ function createSongResponse(): AIResponse {
   };
 }
 
-describe('parseComposerDirective', () => {
-  it('strips a leading /composer token', () => {
-    expect(parseComposerDirective('/composer generate a lofi beat')).toEqual({
-      enabled: true,
-      prompt: 'generate a lofi beat',
-    });
-  });
-
-  it('leaves ordinary prompts unchanged', () => {
-    expect(parseComposerDirective('generate a lofi beat')).toEqual({
-      enabled: false,
-      prompt: 'generate a lofi beat',
-    });
-  });
-});
 
 describe('composeMusicalScore', () => {
   it('calls the mocked AIRouter completeChat when mode is llm_composed', async () => {

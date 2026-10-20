@@ -224,9 +224,9 @@ export async function fetchCreditBalance(): Promise<CreditBalance | null> {
 
 export async function beginGenerationJob(input: {
   prompt: string;
-  trackTypes?: string[];
   provider?: string;
   generationMode?: string;
+  operation?: string;
   idempotencyKey: string;
 }): Promise<ControlRequestResult<{ id: string; status: string; meter?: string }>> {
   return controlSend(
@@ -234,9 +234,9 @@ export async function beginGenerationJob(input: {
     '/v1/generations',
     {
       prompt: input.prompt,
-      trackTypes: input.trackTypes ?? [],
       provider: input.provider ?? 'local',
-      ...(input.generationMode ? { generationMode: input.generationMode } : {})
+      ...(input.generationMode ? { generationMode: input.generationMode } : {}),
+      ...(input.operation ? { operation: input.operation } : {})
     },
     { 'Idempotency-Key': input.idempotencyKey }
   );

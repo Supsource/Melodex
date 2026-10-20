@@ -43,6 +43,10 @@ func New(db store.Store, usageSvc *usage.Service, billingSvc *billing.Service, r
 	return &Service{db: db, usage: usageSvc, billing: billingSvc, remote: remote, now: time.Now}
 }
 
+// ErrOperationRequired is returned when a reservation names neither an executed operation nor a
+// generation mode. Billing never falls back to reading the user's prompt.
+var ErrOperationRequired = errors.New("generation requires an explicit operation or mode")
+
 type CreateInput struct {
 	UserID         uuid.UUID
 	Kind           string
@@ -51,8 +55,10 @@ type CreateInput struct {
 	ProjectID      *uuid.UUID
 	IdempotencyKey string
 	Prompt         string
-	TrackTypes     []string
 	GenerationMode string
+	// Operation is the operation that actually ran (set by the desktop agent from executed tools).
+	// Authoritative when valid; the prompt is never inspected.
+	Operation string
 }
 
 type CreateResult struct {
@@ -83,7 +89,13 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (CreateResult, err
 		return CreateResult{}, err
 	}
 
-	classified := usage.ResolveBilling(in.Prompt, in.GenerationMode, usage.ProjectContext{TrackTypes: in.TrackTypes})
+	classified, ok := usage.FromOperation(in.Operation)
+	if !ok {
+		classified, ok = usage.FromMode(in.GenerationMode)
+	}
+	if !ok {
+		return CreateResult{}, ErrOperationRequired
+	}
 	meter := classified.Meter
 	op := classified.Operation
 	if in.Kind == "" {

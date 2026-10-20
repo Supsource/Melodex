@@ -72,9 +72,11 @@ export function replaceClipNotesInProject(
     if (!Number.isFinite(durationTicks) || durationTicks <= 0) {
       return { ok: false, error: `Invalid durationTicks at index ${index}` };
     }
-    if (startTick + durationTicks > clipTicks + CLIP_TICK_EPS) {
-      return { ok: false, error: `Note at index ${index} exceeds clip length` };
+    if (startTick >= clipTicks) {
+      return { ok: false, error: `Note at index ${index} starts after the clip ends` };
     }
+    // A note that starts inside the clip but rings past its end is trimmed to the clip boundary.
+    const clampedDuration = Math.min(durationTicks, clipTicks - startTick);
     const velocity = normalizeNoteVelocity(rec.velocity);
     const channel =
       typeof rec.channel === 'number' && Number.isFinite(rec.channel)
@@ -86,7 +88,7 @@ export function replaceClipNotesInProject(
       id,
       pitch: Math.round(pitch),
       startTick: Math.round(startTick),
-      durationTicks: Math.round(durationTicks),
+      durationTicks: Math.max(1, Math.round(clampedDuration)),
       velocity,
       channel
     });

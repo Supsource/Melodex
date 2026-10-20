@@ -38,7 +38,7 @@ func TestGenerationLifecycle(t *testing.T) {
 
 	res, err := svc.Create(ctx, generations.CreateInput{
 		UserID: user, Provider: "local", IdempotencyKey: "idem-1",
-		Prompt: "Create a chill lo-fi beat at 85 BPM",
+		Prompt: "Create a chill lo-fi beat at 85 BPM", Operation: "song_generation",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -54,7 +54,7 @@ func TestGenerationLifecycle(t *testing.T) {
 	}
 	again, err := svc.Create(ctx, generations.CreateInput{
 		UserID: user, Provider: "local", IdempotencyKey: "idem-1",
-		Prompt: "Create a chill lo-fi beat at 85 BPM",
+		Prompt: "Create a chill lo-fi beat at 85 BPM", Operation: "song_generation",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -75,7 +75,7 @@ func TestGenerationLifecycle(t *testing.T) {
 
 	res2, err := svc.Create(ctx, generations.CreateInput{
 		UserID: user, Provider: "local",
-		Prompt: "Make the chorus punchier", TrackTypes: []string{"drums", "bass", "piano"},
+		Prompt: "Tighten the drums", Operation: "project_edit",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -114,7 +114,7 @@ func TestLyriaProviderReservesWithoutRemote(t *testing.T) {
 	svc := generations.New(db, usageSvc, bill, rejectRemote{})
 	user := uuid.New()
 	res, err := svc.Create(context.Background(), generations.CreateInput{
-		UserID: user, Provider: "lyria", Prompt: "Generate an 8-bar bassline",
+		UserID: user, Provider: "lyria", Prompt: "Create a chill lo-fi beat at 85 BPM", Operation: "song_generation",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -130,7 +130,7 @@ func TestFreeUserCanCreate(t *testing.T) {
 	bill := billing.New(db, usageSvc, nil)
 	svc := generations.New(db, usageSvc, bill, nil)
 	user := uuid.New()
-	res, err := svc.Create(context.Background(), generations.CreateInput{UserID: user, Provider: "local", Prompt: "Generate a cinematic track"})
+	res, err := svc.Create(context.Background(), generations.CreateInput{UserID: user, Provider: "local", Prompt: "Create a chill lo-fi beat at 85 BPM", Operation: "song_generation"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,7 +147,7 @@ func TestClientKindCannotPickMeter(t *testing.T) {
 	user := uuid.New()
 	res, err := svc.Create(context.Background(), generations.CreateInput{
 		UserID: user, Provider: "local", Kind: "project_edit",
-		Prompt: "Create a chill lo-fi beat at 85 BPM",
+		Prompt: "Create a chill lo-fi beat at 85 BPM", Operation: "song_generation",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -164,7 +164,7 @@ func TestFailDoesNotWriteUsageEvent(t *testing.T) {
 	svc := generations.New(db, usageSvc, bill, nil)
 	user := uuid.New()
 	ctx := context.Background()
-	res, err := svc.Create(ctx, generations.CreateInput{UserID: user, Provider: "local", Prompt: "Generate a cinematic track"})
+	res, err := svc.Create(ctx, generations.CreateInput{UserID: user, Provider: "local", Prompt: "Create a chill lo-fi beat at 85 BPM", Operation: "song_generation"})
 	if err != nil {
 		t.Fatal(err)
 	}

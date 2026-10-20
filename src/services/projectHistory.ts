@@ -89,6 +89,12 @@ export class CommandHistory {
     return after;
   }
 
+  /** The most recent committed entry (the one `undo` would revert), without changing history. */
+  peekLastCommitted(): { label: string; before: MusicProject; after: MusicProject } | null {
+    const entry = this.cursor >= 0 ? this.stack[this.cursor] : null;
+    return entry ? { label: entry.label, before: cloneProject(entry.before), after: cloneProject(entry.after) } : null;
+  }
+
   undo(current: MusicProject): MusicProject | null {
     if (this.cursor < 0) {
       return null;

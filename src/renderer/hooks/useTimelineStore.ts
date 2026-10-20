@@ -102,6 +102,9 @@ interface TimelineState {
   setEditorTool: (editorTool: EditorTool) => void;
   setEditorDockOpen: (open: boolean) => void;
   setZoomLevel: (zoomLevel: number) => void;
+  /** Latest request to bring a bar range into view. Playback position is untouched. */
+  focusRequest: { startBar: number; endBar: number; nonce: number } | null;
+  requestTimelineFocus: (startBar: number, endBar: number) => void;
   setGridSize: (gridSize: GridSize) => void;
   setViewport: (payload: { scrollX?: number; scrollY?: number; viewportWidth?: number; viewportHeight?: number }) => void;
   openClipEditor: (clipId: string, trackId: string) => void;
@@ -130,6 +133,9 @@ export const useTimelineStore = create<TimelineState>((set) => ({
   activeClipTrackId: null,
   clipboard: null,
   zoomLevel: 1.5,
+  focusRequest: null,
+  requestTimelineFocus: (startBar, endBar) =>
+    set((s) => ({ focusRequest: { startBar, endBar, nonce: (s.focusRequest?.nonce ?? 0) + 1 } })),
   gridSize: readGridSize(),
   scrollX: 0,
   scrollY: 0,

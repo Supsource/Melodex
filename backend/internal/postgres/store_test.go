@@ -90,7 +90,7 @@ func TestPostgresCreditsAndJobs(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	res, err := gen.Create(ctx, generations.CreateInput{UserID: user, Provider: "local", Prompt: "Create a chill lo-fi beat at 85 BPM"})
+	res, err := gen.Create(ctx, generations.CreateInput{UserID: user, Provider: "local", Prompt: "a private prompt", Operation: "song_generation"})
 	if err != nil {
 		t.Fatal(err)
 	}

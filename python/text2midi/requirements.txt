@@ -1,0 +1,16 @@
+# Pinned to versions verified on macOS arm64 / Python 3.13 (binary wheels available).
+# torch is intentionally unpinned per platform: Apple Silicon (MPS) and NVIDIA (CUDA) both use the
+# standard PyPI wheel; CPU works everywhere. Verified with torch 2.14.0.
+torch>=2.5
+transformers==4.47.0
+tokenizers==0.21.4
+sentencepiece==0.2.2
+huggingface-hub==0.36.2
+miditok==3.0.3   # must match the version that pickled vocab_remi.pkl (3.0.6 breaks decode)
+symusic==0.6.0
+st-moe-pytorch==0.1.8
+einops==0.8.2
+accelerate==1.15.0
+jsonlines==4.0.0
+tqdm>=4.67
+numpy>=2.0

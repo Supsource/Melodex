@@ -134,9 +134,13 @@ export function summarizeProjectDelta(before: MusicProject | null, after: MusicP
   if (addedSections.length) lines.push(`Added section(s): ${addedSections.map((s) => s.type).join(', ')}.`);
   if (removedSections.length) lines.push(`Removed section(s): ${removedSections.map((s) => s.type).join(', ')}.`);
 
-  if (lines.length === 0) {
-    lines.push('Project metadata updated (no structural changes detected).');
-  }
-
-  return lines;
+  // Honest empty diff. Callers must treat `[]` as "no musical change happened"
+  // and refuse to commit or claim success. We intentionally do NOT emit a
+  // placeholder line here — the previous "Project metadata updated (no
+  // structural changes detected)" text was a fake-success sentinel that
+  // reached the chat as "Done." even when nothing musical had happened.
+  // Collapse identical lines (e.g. the same section type repeated) into "(×N)".
+  const counts = new Map<string, number>();
+  for (const line of lines) counts.set(line, (counts.get(line) ?? 0) + 1);
+  return [...counts].map(([line, n]) => (n > 1 ? line.replace(/\.$/, '') + ` (×${n}).` : line));
 }

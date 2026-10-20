@@ -51,15 +51,6 @@ export interface AttachLlmComposerOptions {
 
 const PROVIDER_FALLBACK_TRACK = 'melody' as const;
 
-export function parseComposerDirective(prompt: string): { enabled: boolean; prompt: string } {
-  const match = prompt.match(/^\s*\/composer(?:\s+|$)/i);
-  if (!match) {
-    return { enabled: false, prompt };
-  }
-  const stripped = prompt.slice(match[0].length).trim();
-  return { enabled: true, prompt: stripped.length > 0 ? stripped : 'generate a song' };
-}
-
 export function composerMarkerLine(source: ComposerSource, provider: AiPlannerProvider, reason?: string): string {
   if (source === 'llm') {
     return `COMPOSER_SOURCE=llm | Composer: AIRouter → ${composerProviderLabel(provider)}`;

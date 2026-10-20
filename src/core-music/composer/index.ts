@@ -46,7 +46,6 @@ export {
   attachLlmComposerToCreateSong,
   composeMusicalScore,
   composerMarkerLine,
-  parseComposerDirective,
 } from './composeScore';
 export type {
   AttachLlmComposerOptions,

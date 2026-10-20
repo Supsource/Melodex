@@ -374,36 +374,9 @@ export const ClipEditorPanel = memo(function ClipEditorPanel({
   const midiCopilotSettings = useAppStore((s) => s.midiCopilotSettings);
   const projectBpm = useAppStore((s) => s.currentProject?.bpm ?? 85);
   const currentProject = useAppStore((s) => s.currentProject);
-  const pendingEdit = useAppStore((s) => s.pendingEdit);
-  const pendingPreview = pendingEdit?.status === 'preview'
-    ? {
-        status: pendingEdit.status,
-        proposedProject: pendingEdit.proposedProject,
-        affected: pendingEdit.affected
-      }
-    : null;
-  const previewThisClip = Boolean(
-    pendingPreview
-    && (pendingPreview.affected.clipIdsModified.includes(clip.id)
-      || pendingPreview.affected.clipIdsAdded.includes(clip.id))
-  );
-  const proposalNotes = useMemo(() => {
-    if (!previewThisClip || !pendingPreview) {
-      return [] as MidiNoteEvent[];
-    }
-    return notesForClipPreview({
-      clip,
-      liveProject: currentProject,
-      pending: pendingPreview,
-      beatsPerBar
-    });
-  }, [beatsPerBar, clip, currentProject, pendingPreview, previewThisClip]);
   const editorNotes = useMemo(
-    () =>
-      previewThisClip
-        ? proposalNotes
-        : resolveEditableClipNotes(clip, currentProject, beatsPerBar),
-    [beatsPerBar, clip, currentProject, previewThisClip, proposalNotes]
+    () => resolveEditableClipNotes(clip, currentProject, beatsPerBar),
+    [beatsPerBar, clip, currentProject]
   );
   const [ghostNotes, setGhostNotes] = useState<MidiNoteEvent[]>([]);
   const copilotRequestId = useRef(0);
@@ -626,7 +599,7 @@ export const ClipEditorPanel = memo(function ClipEditorPanel({
           <EmptyEditorState message="No MIDI clips on this track — project data may need normalization." />
         ) : track.type === 'drums' ? (
           <DrumRoll
-            clip={previewThisClip ? clipWithPreviewNotes(clip, proposalNotes) : clip}
+            clip={clip}
             trackId={track.id}
             onUpdateNotes={onUpdateNotes}
             pixelsPerBar={pixelsPerBar}
@@ -636,7 +609,7 @@ export const ClipEditorPanel = memo(function ClipEditorPanel({
           />
         ) : (
           <PianoRoll
-            clip={previewThisClip ? clipWithPreviewNotes(clip, proposalNotes) : clip}
+            clip={clip}
             trackId={track.id}
             onUpdateNotes={onUpdateNotes}
             pixelsPerBar={pixelsPerBar}

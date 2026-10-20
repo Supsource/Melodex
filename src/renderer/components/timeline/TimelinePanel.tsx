@@ -18,7 +18,6 @@ import { InstrumentPicker } from '../tracks/InstrumentPicker';
 import { SnapGuides } from './SnapGuides';
 import { TimeRuler } from './TimeRuler';
 import { TimelineLoopOverlay } from './TimelineLoopOverlay';
-import { TimelineProposalRangeOverlay } from './TimelineProposalRangeOverlay';
 import { TimelineClipsLayer } from './TimelineClipsLayer';
 import { TimelineGrid } from './TimelineGrid';
 import { TimelinePlayhead } from './TimelinePlayhead';
@@ -317,6 +316,41 @@ export function TimelinePanel({
     setZoomLevel(safeZoom);
     persistZoomLevel(safeZoom);
   };
+
+  // Bring newly placed material into view (viewport only; playback position and project are untouched).
+  const focusRequest = useTimelineStore((state) => state.focusRequest);
+  const handledFocusNonceRef = useRef(0);
+  const pendingFocusRef = useRef<{ startBar: number } | null>(null);
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!focusRequest || !el || focusRequest.nonce === handledFocusNonceRef.current) return;
+    const viewportW = el.clientWidth;
+    if (viewportW <= 0) return;
+    handledFocusNonceRef.current = focusRequest.nonce;
+    const { startBar, endBar } = focusRequest;
+    const margin = 48;
+    const rangeWidth = (endBar - startBar + 1) * pixelsPerBar(zoomLevel, beatsPerBar);
+    // Only zoom out when the whole range does not fit at the current zoom.
+    const fitZoom = clampZoomLevel(zoomLevel * ((viewportW - margin * 2) / Math.max(1, rangeWidth)));
+    if (fitZoom < zoomLevel) {
+      pendingFocusRef.current = { startBar };
+      setZoomLevel(fitZoom);
+      persistZoomLevel(fitZoom);
+      return;
+    }
+    const x0 = barToX(startBar, zoomLevel, beatsPerBar);
+    const x1 = barToX(endBar + 1, zoomLevel, beatsPerBar);
+    if (x0 >= el.scrollLeft && x1 <= el.scrollLeft + viewportW) return;
+    writeScrollLeft(el, Math.max(0, x0 - margin));
+  }, [beatsPerBar, focusRequest, setZoomLevel, writeScrollLeft, zoomLevel]);
+
+  useEffect(() => {
+    const pending = pendingFocusRef.current;
+    const el = scrollRef.current;
+    if (!pending || !el) return;
+    pendingFocusRef.current = null;
+    writeScrollLeft(el, Math.max(0, barToX(pending.startBar, zoomLevel, beatsPerBar) - 48));
+  }, [beatsPerBar, writeScrollLeft, zoomLevel]);
 
   const tracks = useMemo(
     () => sortTracksForTimeline(currentProject?.tracks.filter(shouldDisplayTrack) ?? []),
@@ -1272,11 +1306,6 @@ export function TimelinePanel({
                         beatsPerBar={beatsPerBar}
                       />
                       <TimelineLoopOverlay
-                        zoomLevel={zoomLevel}
-                        trackAreaHeight={trackContentHeight}
-                        beatsPerBar={beatsPerBar}
-                      />
-                      <TimelineProposalRangeOverlay
                         zoomLevel={zoomLevel}
                         trackAreaHeight={trackContentHeight}
                         beatsPerBar={beatsPerBar}
